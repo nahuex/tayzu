@@ -63,6 +63,7 @@ import {
 import { TEST_PASSWORD, TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
 import { enrollTotp } from './__fixtures__/fresh-mfa.js';
 import { harnessPools } from './__fixtures__/pools.js';
+import { guardVerificationRow } from './__fixtures__/verification-row-guard.js';
 import { createResetTokenStore } from './identity/reset-token-store.js';
 import { createWithUserLock } from './identity/user-lock.js';
 import { createApp, type App } from './server.js';
@@ -261,11 +262,6 @@ describe('POST /v1/auth/password-reset/confirm over HTTP (task 8.3)', () => {
 
       const expiredAccount = await createAccount();
       const expiredIssued = await store().issue(expiredAccount.userId);
-      await authPool.query(
-        `update auth.verification set expires_at = now() - interval '1 second'
-          where identifier = $1`,
-        [`password-reset:${expiredIssued.id}`],
-      );
 
       const usedAccount = await createAccount();
       const usedIssued = await store().issue(usedAccount.userId);
@@ -277,11 +273,26 @@ describe('POST /v1/auth/password-reset/confirm over HTTP (task 8.3)', () => {
         bannedAccount.userId,
       ]);
 
-      const unknownId = await post({ id: randomId(), token: randomToken() });
-      const wrongToken = await post({ id: issued.id, token: randomToken() });
-      const expired = await post({ id: expiredIssued.id, token: expiredIssued.token });
-      const used = await post({ id: usedIssued.id, token: usedIssued.token });
-      const banned = await post({ id: bannedIssued.id, token: bannedIssued.token });
+      // issue() (this suite's above and every other suite's) and Better Auth's cleanup
+      // delete every expired row, so the row is expired only after the last issue() here,
+      // under a guard that keeps it until the posts have read it (see the fixture).
+      const guard = await guardVerificationRow(authPool, `password-reset:${expiredIssued.id}`);
+      let unknownId: Answer, wrongToken: Answer, expired: Answer, used: Answer, banned: Answer;
+      try {
+        await authPool.query(
+          `update auth.verification set expires_at = now() - interval '1 second'
+            where identifier = $1`,
+          [`password-reset:${expiredIssued.id}`],
+        );
+
+        unknownId = await post({ id: randomId(), token: randomToken() });
+        wrongToken = await post({ id: issued.id, token: randomToken() });
+        expired = await post({ id: expiredIssued.id, token: expiredIssued.token });
+        used = await post({ id: usedIssued.id, token: usedIssued.token });
+        banned = await post({ id: bannedIssued.id, token: bannedIssued.token });
+      } finally {
+        await guard.release();
+      }
 
       expect(unknownId.status).toBe(404);
       expect(unknownId.body).toMatchObject({ code: 'CATALOG_NOT_FOUND' });
