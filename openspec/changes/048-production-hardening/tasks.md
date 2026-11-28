@@ -359,7 +359,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       keys, `backend: file`, `file.path: stdout`, decision logs on, access logs off, strict
       evaluation, disk storage without watch, and the metadata keys set explicitly in both
       files so that no request metadata key is logged).
-- [ ] 9.2 The pinned image accepts the production file and writes decisions to stdout
+- [x] 9.2 The pinned image accepts the production file and writes decisions to stdout
       (design D10). Verify: `packages/authz/src/cerbos-production-config.int.test.ts` starts the
       pinned image by digest (the digest of
       `packages/catalog/src/service/authz-pipeline.int.test.ts`) with the production file and
