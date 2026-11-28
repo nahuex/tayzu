@@ -125,12 +125,26 @@ Two facts of the stack shaped the details:
 8. **DAST stays green** (Q22, Q46, Q61). `scripts/ci/dast.sh` builds the app
    and starts the API with `WEB_DIST_DIR`, so the ZAP baseline runs its CSP
    and header rules against the pages and assets. Only 10109 "Modern Web
-   Application", which fires on any single-page app, is set to `INFO` in
-   `.zap/rules.tsv`; 10027 (a comment in `theme-init.js`) was fixed by
+   Application", which fires on any single-page app, and (since `048` Q37) 10055,
+   whose only alert is the `report-uri` deprecation notice of point 9, are set
+   to `INFO` in `.zap/rules.tsv`; 10027 (a comment in `theme-init.js`) was fixed by
    shipping that file minified, not by ignoring the rule.
-9. **No violation reporting yet** (Q30). The policy has no `report-to` or
-   `report-uri`. A same-origin report endpoint with a sanitized log is a gate
-   of the first deployment (`046`).
+9. **Violation reports go to the app's own origin** (Q30, amended by `048`
+   design D9, Q10, Q26, Q37). The policy ends with
+   `report-uri /v1/csp-reports; report-to csp-endpoint`, and every response
+   carries `Reporting-Endpoints: csp-endpoint="/v1/csp-reports"`: Chromium
+   uses `report-to`, Firefox and Safari still use `report-uri`.
+   `POST /v1/csp-reports` is public, reads no session and always answers an
+   empty `204`. It accepts only `application/csp-report` and
+   `application/reports+json` (anything else is the `/v1` hook's `415`),
+   reads at most 8 KiB, at most 20 entries of a batch and 60 reports per
+   minute per address (a capped store), and reads nothing of a report but its
+   directive. Each counted report adds one to `tayzu.web.csp_violations`, whose
+   only attribute is the directive (one of the policy's fourteen names, or
+   `other`); no log line is written. Anyone can post a report, so the counts
+   are spoofable: `046` alerts on trends only. ZAP's notice that `report-uri`
+   is deprecated is why rule 10055 is `INFO` (`048` Q37), with the exact
+   policy guarded by the header tests.
 
 ## Alternatives considered
 
