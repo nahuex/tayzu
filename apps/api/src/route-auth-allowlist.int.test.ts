@@ -299,6 +299,42 @@ describe('every Fastify route is public-allowlisted or behind resolveContext (ta
     ).not.toContain('POST');
   });
 
+  /*
+   * 048 task 8.5 (design D9): "`route-auth-allowlist.int.test.ts` asserts the new allowlist
+   * entry with its reason." D9: "`POST /v1/csp-reports`, a plain Fastify route in its own
+   * encapsulated scope [...] on `PUBLIC_ROUTE_ALLOWLIST` with the reason "browser CSP
+   * violation reports: no session, counted by directive only (048 D9)"." Spec scenario "The
+   * report route is public and reads no session": "THEN `POST /v1/csp-reports` is on the list
+   * with its reason".
+   */
+  it('the CSP report route is allowlisted for POST only, at its exact path, with the reason of 048 D9, and only POST is registered (048 task 8.5)', async () => {
+    const CSP_REPORTS_PATH = '/v1/csp-reports';
+    const entries = allowlist.filter((entry) => entry.path === CSP_REPORTS_PATH);
+
+    expect(entries).toEqual([
+      {
+        method: 'POST',
+        path: CSP_REPORTS_PATH,
+        reason: 'browser CSP violation reports: no session, counted by directive only (048 D9)',
+      },
+    ]);
+    expect(
+      allowlist.filter((entry) => entry.path.startsWith('/v1/csp-report')),
+      'no other entry (no prefix, no near-miss path) covers the report route',
+    ).toEqual(entries);
+    expect(real.pairs).toContainEqual({ method: 'POST', path: CSP_REPORTS_PATH });
+    expect(
+      real.pairs.filter((pair) => pair.path === CSP_REPORTS_PATH).map((pair) => pair.method),
+      'only POST is registered at the report path',
+    ).toEqual(['POST']);
+
+    // The entry is load-bearing: without it, the public route is an offender.
+    const withoutEntry = allowlist.filter((entry) => entry.path !== CSP_REPORTS_PATH);
+    expect(await unguardedRoutes(app, real.pairs, withoutEntry)).toEqual([
+      `POST ${CSP_REPORTS_PATH}`,
+    ]);
+  }, 120_000);
+
   it('a scratch route added to the server outside both fails the check', async () => {
     expect(scratch.pairs).toContainEqual({ method: 'GET', path: scratchPublic });
     expect(scratch.pairs).toContainEqual({ method: 'GET', path: scratchUnderV1 });

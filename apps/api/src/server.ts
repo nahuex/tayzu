@@ -56,10 +56,13 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 
 import type { AuthSecret } from './auth-secrets.js';
 import {
+  CSP_REPORT_BUDGET,
   CSP_REPORT_MEDIA_TYPES,
   CSP_REPORTS_PATH,
+  createCspReportBudget,
   mediaTypeOf,
   registerCspReportsRoute,
+  type CspReportBudget,
 } from './csp-reports-route.js';
 import { createIdentityRouter } from './identity-router.js';
 import { createAcceptFlow } from './identity/accept-flow.js';
@@ -242,6 +245,11 @@ export interface CreateAppOptions {
    * (`TEST_TRUST_PROXY`), which `loadConfig` keeps only under `NODE_ENV=test`.
    */
   readonly trustProxy?: TrustProxy;
+  /**
+   * 048 D9 (Q26): the per-address budget of `POST /v1/csp-reports`. A test seam; omitted,
+   * each app builds its own `createCspReportBudget(CSP_REPORT_BUDGET)`.
+   */
+  readonly cspReportBudget?: CspReportBudget;
 }
 
 export interface App {
@@ -854,11 +862,13 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
       return;
     }
     const mediaType = mediaTypeOf(request);
-    // 048 D9: the CSP report route has its own scoped parser for its two media types only.
-    if (pathname === CSP_REPORTS_PATH && CSP_REPORT_MEDIA_TYPES.has(mediaType)) {
-      return;
-    }
-    if (mediaType !== 'application/json') {
+    // 048 D9: the CSP report route accepts its two media types only, `application/json`
+    // included in the refusal; its scope has a parser for those two alone.
+    const accepted =
+      pathname === CSP_REPORTS_PATH
+        ? CSP_REPORT_MEDIA_TYPES.has(mediaType)
+        : mediaType === 'application/json';
+    if (!accepted) {
       return reply
         .status(415)
         .send({ code: 'UNSUPPORTED_MEDIA_TYPE', status: 415, message: 'Unsupported media type' });
@@ -1073,7 +1083,10 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
   });
 
   // 048 D9: browser CSP violation reports; public, no session, counted by directive only.
-  await registerCspReportsRoute(app);
+  await registerCspReportsRoute(
+    app,
+    options.cspReportBudget ?? createCspReportBudget(CSP_REPORT_BUDGET),
+  );
 
   // Q36: the re-authorization callback, a `GET` query redirect only (048 D6: a `POST`
   // reaches the `/v1/*` catch-all). The single-use `state`, the nonce and the session

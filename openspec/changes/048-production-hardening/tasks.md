@@ -333,7 +333,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       only" (the marker in no signal and no log record), "A Reporting API batch is counted per
       violation", "A malformed, hostile or oversized report still answers 204" and "The report
       route is public and reads no session".
-- [ ] 8.5 The route's media types, size and budget (design D9, Q26). Verify:
+- [x] 8.5 The route's media types, size and budget (design D9, Q26). Verify:
       `apps/api/src/csp-reports.http.int.test.ts` covers "Other media types are refused like
       any `/v1` body" (`application/json` and `text/plain` each answer the hook's exact `415`
       body and count nothing), "A flood from one address is dropped" (keyed on `request.ip`

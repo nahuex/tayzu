@@ -51,8 +51,9 @@
  * ## Not covered here
  *
  * - "Other media types are refused like any `/v1` body", "A flood from one address is
- *   dropped", the bucket's bounded memory and the allowlist entry with its reason (the first
- *   half of the last scenario's THEN) are task 8.5.
+ *   dropped" and the bucket's bounded memory are task 8.5, in the second half of this file;
+ *   the allowlist entry with its reason (the first half of the last scenario's THEN) is
+ *   task 8.5's case of `route-auth-allowlist.int.test.ts`.
  * - "An unknown directive is counted as other" is covered by task 8.3's unit test.
  *
  * ## Harness
@@ -74,7 +75,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 
 import { registration, type TelemetryTestHarness } from './__fixtures__/link-telemetry.js';
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   bootstrapTestTenant,
@@ -83,7 +84,13 @@ import {
 } from '../../../packages/auth/src/__fixtures__/admin-user.js';
 import { TEST_PASSWORD, TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
 import { harnessPools } from './__fixtures__/pools.js';
+import {
+  CSP_REPORT_BUDGET,
+  createCspReportBudget,
+  type CspReportBudget,
+} from './csp-reports-route.js';
 import { createApp, type App } from './server.js';
+import { createTrustProxy } from './trust-proxy.js';
 
 const ORIGIN = 'https://app.tayzu.test';
 const ROUTE = '/v1/csp-reports';
@@ -477,5 +484,523 @@ describe('POST /v1/csp-reports answers 204 and counts (048 task 8.4, design D9)'
         'control: /v1/me reads the session through the spied API',
       ).toHaveBeenCalled();
     });
+  });
+});
+
+/*
+ * Task 8.5 of `openspec/changes/048-production-hardening` (design D9, Resolved decision Q26):
+ * "The route's media types, size and budget (design D9, Q26). Verify:
+ * `apps/api/src/csp-reports.http.int.test.ts` covers "Other media types are refused like any
+ * `/v1` body" (`application/json` and `text/plain` each answer the hook's exact `415` body and
+ * count nothing), "A flood from one address is dropped" (keyed on `request.ip` under the
+ * configured trust), the bucket's bounded memory (many distinct addresses keep the store at its
+ * configured cap, design D9), and the `/v1` media-type hook unchanged for every other path".
+ *
+ * Spec `specs/catalog-ui-core/spec.md` (quoted from the file):
+ *
+ * > #### Scenario: Other media types are refused like any `/v1` body
+ * >
+ * > - **WHEN** a client posts `application/json` or `text/plain` to `/v1/csp-reports`
+ * > - **THEN** the answer is the same `415` as for any other non-JSON body under `/v1`, and
+ * >   nothing is counted
+ *
+ * > #### Scenario: A flood from one address is dropped
+ * >
+ * > - **WHEN** one address sends more reports than its per-address budget
+ * > - **THEN** every answer is still `204`, and only the reports within the budget are counted
+ *
+ * The requirement adds: "those two media types MUST be the only non-JSON bodies this route
+ * accepts", "It MUST answer `204` with no body to every report it accepts, [...] whether or not
+ * the caller's address is over its per-address budget", and "a report over the budget [...]
+ * MUST be dropped without being counted".
+ *
+ * Design D9 (excerpts): "the scope refuses every media type except its two, `application/json`
+ * included, with the hook's exact `415` body, before any parsing or counting"; "**Budget.** An
+ * in-process per-address bucket of 60 reports per 60 seconds (`clientIpKey(request.ip)`, so it
+ * relies on D2), checked before parsing. Its memory is bounded [...] an LRU [...] or another
+ * store with an explicit cap, so a sender that rotates addresses (an IPv6 prefix) evicts old
+ * keys instead of growing the map. A request over the budget is answered `204` and not counted,
+ * and emits no rate-limit event". Q26: "60 reports per 60 seconds per address, at most 20
+ * entries counted per `reports+json` body, fixed in code, over-budget reports dropped with no
+ * event."
+ *
+ * ## Production symbols expected (the red phase)
+ *
+ * D9 names the mechanism (an LRU or another store with an explicit cap) but no API through
+ * which a test can observe the cap, so this file fixes the minimal one, in
+ * `./csp-reports-route.js`:
+ *
+ * ```ts
+ * export interface CspReportBudget {
+ *   // Spends one report from `key`'s bucket: true within the budget, false over it.
+ *   take(key: string): boolean;
+ *   // How many keys the store holds now; never above `maxEntries`.
+ *   readonly size: number;
+ * }
+ * export function createCspReportBudget(options: {
+ *   readonly max: number;        // reports per window per key
+ *   readonly windowMs: number;   // the window
+ *   readonly maxEntries: number; // the LRU cap on keys
+ * }): CspReportBudget;
+ * // Q26, fixed in code: { max: 60, windowMs: 60_000, maxEntries: <a positive integer> }.
+ * export const CSP_REPORT_BUDGET: { readonly max: number; readonly windowMs: number; readonly maxEntries: number };
+ * ```
+ *
+ * and `CreateAppOptions.cspReportBudget?: CspReportBudget` (`./server.js`), a test seam:
+ * omitted, each app builds its own `createCspReportBudget(CSP_REPORT_BUDGET)`. The route spends
+ * one unit per request (D9 "checked before parsing") under the key `clientIpKey(request.ip)`.
+ * The window is read from `Date.now()` or `performance.now()` (both are faked below).
+ *
+ * The `415` route-scope refusal of `application/json` is missing too: today the scope inherits
+ * Fastify's JSON parser and answers `204`.
+ *
+ * ## Harness
+ *
+ * Two apps over the same in-memory telemetry harness. The default app (the test trust list,
+ * loopback peer trusted, the default budget) covers the scenarios as shipped. A second app,
+ * built with the production `createTrustProxy` (one hop, one ingress address) and a small
+ * budget through the seam, covers the keying under the configured trust and the memory cap.
+ * Each case uses fresh random addresses, so the buckets of one case never meet another's.
+ */
+
+const UNSUPPORTED_MEDIA_TYPE_BODY = {
+  code: 'UNSUPPORTED_MEDIA_TYPE',
+  status: 415,
+  message: 'Unsupported media type',
+} as const;
+
+/** A well-formed legacy report: counted under `img-src` whenever it is accepted and in budget. */
+const IMG_REPORT = JSON.stringify({ 'csp-report': { 'effective-directive': 'img-src' } });
+
+/** An address outside loopback, link-local and unique-local: an untrusted peer in both apps. */
+function randomPublicIp(): string {
+  return `198.${String(randomInt(18, 20))}.${String(randomInt(0, 256))}.${String(randomInt(1, 255))}`;
+}
+
+/** A random IPv6 /64 prefix in the documentation range, as four groups. */
+function randomIpv6Prefix(): string {
+  const group = (): string => randomInt(0, 0x10000).toString(16);
+  return `2001:db8:${group()}:${group()}`;
+}
+
+async function cspCounterTotals(harness: TelemetryTestHarness): Promise<Record<string, number>> {
+  await harness.forceFlush();
+  const totals: Record<string, number> = {};
+  for (const resourceMetrics of harness.metricExporter.getMetrics()) {
+    for (const scopeMetrics of resourceMetrics.scopeMetrics) {
+      for (const metric of scopeMetrics.metrics) {
+        if (metric.descriptor.name !== METRIC) continue;
+        for (const point of metric.dataPoints) {
+          const directive = String(point.attributes[DIRECTIVE]);
+          totals[directive] = (totals[directive] ?? 0) + Number(point.value);
+        }
+      }
+    }
+  }
+  return totals;
+}
+
+async function logRecordsSinceReset(harness: TelemetryTestHarness): Promise<number> {
+  await harness.forceFlush();
+  return harness.logExporter.getFinishedLogRecords().length;
+}
+
+/** Span events, metric names and log event names since the last reset that name a rate limit. */
+async function rateLimitSignals(harness: TelemetryTestHarness): Promise<string[]> {
+  await harness.forceFlush();
+  const rateLimit = /rate[._ -]?limit/i;
+  const found: string[] = [];
+  for (const span of harness.spanExporter.getFinishedSpans()) {
+    for (const event of span.events) {
+      if (rateLimit.test(event.name)) found.push(`span event ${event.name}`);
+    }
+    if (rateLimit.test(JSON.stringify(span.attributes))) found.push(`span ${span.name}`);
+  }
+  for (const resourceMetrics of harness.metricExporter.getMetrics()) {
+    for (const scopeMetrics of resourceMetrics.scopeMetrics) {
+      for (const metric of scopeMetrics.metrics) {
+        if (rateLimit.test(metric.descriptor.name)) found.push(`metric ${metric.descriptor.name}`);
+      }
+    }
+  }
+  for (const record of harness.logExporter.getFinishedLogRecords()) {
+    found.push(`log ${String(record.eventName)}`);
+  }
+  return found;
+}
+
+describe("POST /v1/csp-reports: the route's media types and budget (048 task 8.5, design D9, Q26)", () => {
+  let harness: TelemetryTestHarness;
+  let app: App;
+
+  beforeAll(async () => {
+    harness = registeredHarness();
+    app = await createApp({
+      ...(await harnessPools()),
+      authSecret: TEST_SECRET,
+      cerbosAddress: 'localhost:3593',
+      allowedOrigins: [ORIGIN],
+    });
+  }, 120_000);
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    await harness.reset();
+  });
+
+  function postTo(
+    url: string,
+    contentType: string | undefined,
+    payload: string,
+    extraHeaders: Record<string, string> = {},
+  ) {
+    return app.app.inject({
+      method: 'POST',
+      url,
+      headers: {
+        ...(contentType === undefined ? {} : { 'content-type': contentType }),
+        'x-forwarded-for': randomIp(),
+        ...extraHeaders,
+      },
+      payload,
+    });
+  }
+
+  /** The `/v1` media-type hook's own `415`, from a path that is not the report route. */
+  async function referenceRefusal(contentType: string) {
+    const response = await postTo(`/v1/not-a-route-${randomUUID()}`, contentType, IMG_REPORT);
+    expect(response.statusCode, `reference ${contentType}: ${response.body}`).toBe(415);
+    expect(response.json(), 'the reference is the hook body').toEqual(UNSUPPORTED_MEDIA_TYPE_BODY);
+    return response;
+  }
+
+  describe('Scenario: Other media types are refused like any `/v1` body', () => {
+    it.each(['application/json', 'text/plain'])(
+      '%s to /v1/csp-reports answers the same 415 as a non-JSON body to any other /v1 path, and nothing is counted',
+      async (contentType) => {
+        const reference = await referenceRefusal('text/plain');
+        await harness.reset();
+
+        const response = await postTo(ROUTE, contentType, IMG_REPORT);
+
+        expect(response.statusCode, response.body).toBe(415);
+        expect(response.json()).toEqual(reference.json());
+        expect(response.json()).toEqual(UNSUPPORTED_MEDIA_TYPE_BODY);
+        expect(response.headers['content-type']).toBe(reference.headers['content-type']);
+        expect(await cspCounterTotals(harness), 'nothing is counted').toEqual({});
+      },
+    );
+
+    const otherTypes: readonly (readonly [label: string, contentType: string | undefined])[] = [
+      ['application/json with a charset', 'application/json; charset=utf-8'],
+      ['text/plain with a charset', 'text/plain;charset=UTF-8'],
+      ['a form body', 'application/x-www-form-urlencoded'],
+      ['a multipart body', 'multipart/form-data; boundary=x'],
+      ['application/xml', 'application/xml'],
+      ['the near miss application/reports', 'application/reports'],
+      ['the near miss application/csp-reports', 'application/csp-reports'],
+      ['the near miss application/csp-report+json', 'application/csp-report+json'],
+      ['a body without a content type', undefined],
+    ];
+
+    it.each(otherTypes)(
+      '%s is refused with the same 415 before any parsing or counting (D9: every type but the two)',
+      async (_label, contentType) => {
+        const response = await postTo(ROUTE, contentType, IMG_REPORT);
+
+        expect(response.statusCode, response.body).toBe(415);
+        expect(response.json()).toEqual(UNSUPPORTED_MEDIA_TYPE_BODY);
+        expect(await cspCounterTotals(harness), 'nothing is counted').toEqual({});
+      },
+    );
+  });
+
+  describe('the /v1 media-type hook is unchanged for every other path', () => {
+    const otherPaths = [
+      () => `/v1/not-a-route-${randomUUID()}`,
+      () => '/v1/me',
+      () => '/v1/csp-reports/',
+      () => '/v1/csp-reports/extra',
+      () => '/v1/csp-reports-x',
+      () => '/v1/csp-report',
+      () => '/v1/CSP-REPORTS',
+      () => '/v1/auth/token',
+      () => '/v1',
+    ] as const;
+    const cases = otherPaths.flatMap((path) =>
+      [CSP_REPORT, REPORTS_JSON, 'text/plain'].map((contentType) => [path(), contentType] as const),
+    );
+
+    it.each(cases)('POST %s with %s still answers the hook 415', async (path, contentType) => {
+      const payload = contentType === REPORTS_JSON ? '[]' : IMG_REPORT;
+      const response = await postTo(path, contentType, payload);
+
+      expect(response.statusCode, response.body).toBe(415);
+      expect(response.json()).toEqual(UNSUPPORTED_MEDIA_TYPE_BODY);
+      expect(await cspCounterTotals(harness), 'nothing is counted').toEqual({});
+    });
+
+    it('application/json to any other /v1 path still passes the hook', async () => {
+      const response = await postTo(`/v1/not-a-route-${randomUUID()}`, 'application/json', '{}');
+
+      expect(response.statusCode, response.body).not.toBe(415);
+    });
+  });
+
+  describe('Scenario: A flood from one address is dropped', () => {
+    it('the budget is the fixed one of Q26: 60 reports per 60 seconds', () => {
+      expect(CSP_REPORT_BUDGET.max).toBe(60);
+      expect(CSP_REPORT_BUDGET.windowMs).toBe(60_000);
+    });
+
+    it('one address: the first 60 reports are counted; the 61st and later still answer 204 with no body, are not counted and emit no event; another address still counts', async () => {
+      const flooder = randomIp();
+      for (let index = 0; index < 60; index += 1) {
+        const response = await postTo(ROUTE, CSP_REPORT, IMG_REPORT, {
+          'x-forwarded-for': flooder,
+        });
+        expect(response.statusCode, `report ${String(index + 1)}: ${response.body}`).toBe(204);
+      }
+      expect(await cspCounterTotals(harness), 'the 60 within the budget are counted').toEqual({
+        'img-src': 60,
+      });
+      await harness.reset();
+
+      for (let index = 0; index < 5; index += 1) {
+        const over = await postTo(ROUTE, CSP_REPORT, IMG_REPORT, { 'x-forwarded-for': flooder });
+        expect(over.statusCode, `over-budget report ${String(index + 1)}: ${over.body}`).toBe(204);
+        expect(over.body).toBe('');
+      }
+      expect(await cspCounterTotals(harness), 'over the budget, nothing is counted').toEqual({});
+      expect(await logRecordsSinceReset(harness), 'no log record for a dropped report').toBe(0);
+      expect(await rateLimitSignals(harness), 'no rate-limit event').toEqual([]);
+
+      const other = await postTo(ROUTE, CSP_REPORT, IMG_REPORT, { 'x-forwarded-for': randomIp() });
+      expect(other.statusCode, other.body).toBe(204);
+      expect(await cspCounterTotals(harness), 'another address has its own budget').toEqual({
+        'img-src': 1,
+      });
+    });
+
+    it('the budget is checked before parsing: 60 malformed reports spend it, and a well-formed 61st is not counted', async () => {
+      const sender = randomIp();
+      for (let index = 0; index < 60; index += 1) {
+        const response = await postTo(ROUTE, CSP_REPORT, 'not json', {
+          'x-forwarded-for': sender,
+        });
+        expect(response.statusCode, response.body).toBe(204);
+      }
+      const wellFormed = await postTo(ROUTE, CSP_REPORT, IMG_REPORT, {
+        'x-forwarded-for': sender,
+      });
+
+      expect(wellFormed.statusCode, wellFormed.body).toBe(204);
+      expect(await cspCounterTotals(harness)).toEqual({});
+    });
+
+    it('a spoofed X-Forwarded-For from an untrusted peer picks no bucket: fresh forwarded addresses still share the peer budget', async () => {
+      const peer = randomPublicIp();
+      const spoofed = (): Promise<Awaited<ReturnType<typeof postTo>>> =>
+        app.app.inject({
+          method: 'POST',
+          url: ROUTE,
+          remoteAddress: peer,
+          headers: { 'content-type': CSP_REPORT, 'x-forwarded-for': randomIp() },
+          payload: IMG_REPORT,
+        });
+      for (let index = 0; index < 60; index += 1) {
+        expect((await spoofed()).statusCode).toBe(204);
+      }
+      expect(await cspCounterTotals(harness)).toEqual({ 'img-src': 60 });
+      await harness.reset();
+
+      const over = await spoofed();
+
+      expect(over.statusCode, over.body).toBe(204);
+      expect(await cspCounterTotals(harness), 'the peer is over its budget').toEqual({});
+    });
+  });
+});
+
+describe('the CSP report budget under the configured trust, and its bounded memory (048 task 8.5, design D9)', () => {
+  /** The one ingress address `createTrustProxy` trusts in this app. */
+  const INGRESS = '192.0.2.10';
+  const SEAM_MAX = 5;
+  const SEAM_CAP = 20;
+  let harness: TelemetryTestHarness;
+  // Undefined when `beforeAll` fails, so `afterAll` reports only the first failure.
+  let app: App | undefined;
+  let budget: CspReportBudget;
+
+  beforeAll(async () => {
+    harness = registeredHarness();
+    budget = createCspReportBudget({ max: SEAM_MAX, windowMs: 60_000, maxEntries: SEAM_CAP });
+    app = await createApp({
+      ...(await harnessPools()),
+      authSecret: TEST_SECRET,
+      cerbosAddress: 'localhost:3593',
+      allowedOrigins: [ORIGIN],
+      trustProxy: createTrustProxy({ hops: 1, cidrs: [`${INGRESS}/32`] }),
+      // Spread so this file type-checks before `CreateAppOptions.cspReportBudget` exists.
+      ...{ cspReportBudget: budget },
+    });
+  }, 120_000);
+
+  afterAll(async () => {
+    await app?.close();
+  });
+
+  beforeEach(async () => {
+    vi.restoreAllMocks();
+    await harness.reset();
+  });
+
+  function report(peer: string, forwardedFor?: string) {
+    if (app === undefined) throw new Error('the app failed to start');
+    return app.app.inject({
+      method: 'POST',
+      url: ROUTE,
+      remoteAddress: peer,
+      headers: {
+        'content-type': CSP_REPORT,
+        ...(forwardedFor === undefined ? {} : { 'x-forwarded-for': forwardedFor }),
+      },
+      payload: IMG_REPORT,
+    });
+  }
+
+  async function sendAll(count: number, send: () => ReturnType<typeof report>): Promise<void> {
+    for (let index = 0; index < count; index += 1) {
+      const response = await send();
+      expect(response.statusCode, `report ${String(index + 1)}: ${response.body}`).toBe(204);
+      expect(response.body).toBe('');
+    }
+  }
+
+  it('through the trusted ingress, the bucket is the forwarded address: over its budget it is dropped, and another forwarded address still counts', async () => {
+    const client = randomPublicIp();
+    await sendAll(SEAM_MAX, () => report(INGRESS, client));
+    expect(await cspCounterTotals(harness)).toEqual({ 'img-src': SEAM_MAX });
+    await harness.reset();
+
+    await sendAll(1, () => report(INGRESS, client));
+    expect(await cspCounterTotals(harness), 'over budget: not counted').toEqual({});
+
+    await sendAll(1, () => report(INGRESS, randomPublicIp()));
+    expect(await cspCounterTotals(harness), 'the ingress itself is not the key').toEqual({
+      'img-src': 1,
+    });
+  });
+
+  it('from an untrusted peer, a spoofed X-Forwarded-For is ignored: fresh forwarded addresses share the peer budget, and another peer still counts', async () => {
+    const peer = randomPublicIp();
+    await sendAll(SEAM_MAX, () => report(peer, randomPublicIp()));
+    expect(await cspCounterTotals(harness)).toEqual({ 'img-src': SEAM_MAX });
+    await harness.reset();
+
+    await sendAll(1, () => report(peer, randomPublicIp()));
+    expect(await cspCounterTotals(harness), 'a fresh spoofed address picks no bucket').toEqual({});
+
+    await sendAll(1, () => report(randomPublicIp(), randomPublicIp()));
+    expect(await cspCounterTotals(harness)).toEqual({ 'img-src': 1 });
+  });
+
+  it('the key is clientIpKey(request.ip): IPv6 peers in one /64 share a bucket, another /64 has its own', async () => {
+    const prefix = randomIpv6Prefix();
+    let host = 0;
+    await sendAll(SEAM_MAX, () => {
+      host += 1;
+      return report(`${prefix}::${host.toString(16)}`);
+    });
+    expect(await cspCounterTotals(harness)).toEqual({ 'img-src': SEAM_MAX });
+    await harness.reset();
+
+    await sendAll(1, () => report(`${prefix}::ffff:1234`));
+    expect(await cspCounterTotals(harness), 'a rotated address in the same /64 is over').toEqual(
+      {},
+    );
+
+    await sendAll(1, () => report(`${randomIpv6Prefix()}::1`));
+    expect(await cspCounterTotals(harness)).toEqual({ 'img-src': 1 });
+  });
+
+  it('many distinct addresses keep the store at its configured cap, evicting old keys instead of growing', async () => {
+    const exhausted = randomPublicIp();
+    await sendAll(SEAM_MAX + 1, () => report(INGRESS, exhausted));
+    expect(budget.size).toBeLessThanOrEqual(SEAM_CAP);
+    await harness.reset();
+
+    const rotations = SEAM_CAP * 3;
+    await sendAll(rotations, () => report(INGRESS, randomPublicIp()));
+
+    expect(budget.size, 'the store stays at its cap').toBe(SEAM_CAP);
+    expect(await cspCounterTotals(harness), 'every fresh address is within its budget').toEqual({
+      'img-src': rotations,
+    });
+    await harness.reset();
+
+    // The exhausted address was evicted, so it starts a fresh bucket.
+    await sendAll(1, () => report(INGRESS, exhausted));
+    expect(await cspCounterTotals(harness)).toEqual({ 'img-src': 1 });
+    expect(budget.size).toBe(SEAM_CAP);
+  });
+});
+
+describe('createCspReportBudget: the per-address bucket and its LRU cap (048 task 8.5, design D9, Q26)', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('CSP_REPORT_BUDGET caps its store explicitly', () => {
+    expect(Number.isSafeInteger(CSP_REPORT_BUDGET.maxEntries)).toBe(true);
+    expect(CSP_REPORT_BUDGET.maxEntries).toBeGreaterThan(0);
+  });
+
+  it('many distinct addresses keep the store at its configured cap', () => {
+    const store = createCspReportBudget({ max: 60, windowMs: 60_000, maxEntries: 100 });
+    for (let index = 0; index < 10_000; index += 1) {
+      expect(store.take(`10.0.${String(index >> 8)}.${String(index & 0xff)}`)).toBe(true);
+      expect(store.size).toBeLessThanOrEqual(100);
+    }
+    expect(store.size).toBe(100);
+  });
+
+  it('the least recently used address is evicted first, and an evicted address starts a fresh budget', () => {
+    const store = createCspReportBudget({ max: 1, windowMs: 60_000, maxEntries: 3 });
+    expect(store.take('a')).toBe(true);
+    expect(store.take('b')).toBe(true);
+    expect(store.take('c')).toBe(true);
+    expect(store.size).toBe(3);
+
+    expect(store.take('a'), 'a is over its budget, and now the most recently used').toBe(false);
+    expect(store.take('d'), 'a new key evicts the least recently used, b').toBe(true);
+    expect(store.size).toBe(3);
+
+    expect(store.take('a'), 'a was kept: still over its budget').toBe(false);
+    expect(store.take('b'), 'b was evicted: a fresh budget').toBe(true);
+    expect(store.size).toBe(3);
+  });
+
+  it('60 reports per 60 seconds: the 61st is refused until the window has passed', () => {
+    vi.useFakeTimers({
+      toFake: ['Date', 'performance'],
+      now: new Date('2026-01-01T00:00:00.000Z'),
+    });
+    const store = createCspReportBudget(CSP_REPORT_BUDGET);
+    for (let index = 0; index < 60; index += 1) {
+      expect(store.take('198.51.100.7'), `report ${String(index + 1)}`).toBe(true);
+    }
+    expect(store.take('198.51.100.7')).toBe(false);
+    expect(store.take('198.51.100.8'), 'another address has its own budget').toBe(true);
+
+    vi.advanceTimersByTime(59_000);
+    expect(store.take('198.51.100.7'), 'still inside the window').toBe(false);
+
+    vi.advanceTimersByTime(1_001);
+    expect(store.take('198.51.100.7'), 'a new window').toBe(true);
   });
 });
