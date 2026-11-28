@@ -345,7 +345,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       `apps/api/src/dast-probe.test.ts` (extended) asserts the probe sends malformed, oversized
       and prototype-polluting reports to `/v1/csp-reports` and fails the run on any answer but
       `204`, and `bash scripts/ci/dast.sh` passes locally.
-- [ ] 8.7 _(setup)_ Run the `observability-auditor` over group 8; rewrite point 9 of
+- [x] 8.7 _(setup)_ Run the `observability-auditor` over group 8; rewrite point 9 of
       `docs/adr/0026-strict-content-security-policy.md` (the endpoint, the directive-only
       counter, spoofable counts, trend alerts in `046`); add the route to
       `docs/security/attack-surfaces.md`. Verify: the auditor reports no undeclared or missing
