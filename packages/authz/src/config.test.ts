@@ -3,10 +3,17 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 // Minimal reader for the flat "key: value" / nested-map subset used by
-// config/cerbos.yaml (no yaml dependency is declared for this package).
+// config/cerbos.yaml and config/cerbos.production.yaml (no yaml dependency is
+// declared for this package). Flow sequences (`[]`, `[a, b]`) are read as
+// arrays of strings, so that list-valued audit keys can be asserted.
 type Scalar = string | boolean;
 interface Tree {
-  [key: string]: Scalar | Tree;
+  [key: string]: Scalar | Scalar[] | Tree;
+}
+
+function parseScalar(value: string): Scalar {
+  if (value === 'true' || value === 'false') return value === 'true';
+  return value.replace(/^['"]|['"]$/g, '');
 }
 
 function parseSimpleYaml(text: string): Tree {
@@ -28,16 +35,39 @@ function parseSimpleYaml(text: string): Tree {
       const child: Tree = {};
       parent[key] = child;
       stack.push({ indent, node: child });
-    } else if (value === 'true' || value === 'false') {
-      parent[key] = value === 'true';
+    } else if (value.startsWith('[')) {
+      const flow = /^\[(.*)\]$/.exec(value);
+      if (!flow) throw new Error(`Unsupported YAML flow sequence: ${line}`);
+      const inner = (flow[1] ?? '').trim();
+      parent[key] = inner === '' ? [] : inner.split(',').map((item) => parseScalar(item.trim()));
     } else {
-      parent[key] = value.replace(/^['"]|['"]$/g, '');
+      parent[key] = parseScalar(value);
     }
   }
   return root;
 }
 
 const configPath = fileURLToPath(new URL('../../../config/cerbos.yaml', import.meta.url));
+const productionConfigPath = fileURLToPath(
+  new URL('../../../config/cerbos.production.yaml', import.meta.url),
+);
+
+function readConfig(path: string): Tree {
+  return parseSimpleYaml(readFileSync(path, 'utf8'));
+}
+
+// The audit backend keys, the only keys allowed to differ between the local
+// and the production engine configuration (048 design D10).
+function withoutAuditBackend(config: Tree): Tree {
+  const copy = structuredClone(config);
+  const audit = copy['audit'];
+  if (audit !== undefined && typeof audit === 'object' && !Array.isArray(audit)) {
+    delete audit['backend'];
+    delete audit['local'];
+    delete audit['file'];
+  }
+  return copy;
+}
 
 describe('Cerbos deployment config (config/cerbos.yaml)', () => {
   const config = parseSimpleYaml(readFileSync(configPath, 'utf8'));
@@ -63,4 +93,67 @@ describe('Cerbos deployment config (config/cerbos.yaml)', () => {
     expect(storage['driver']).toBe('disk');
     expect(disk['watchForChanges']).toBe(false);
   });
+});
+
+describe('The production engine configuration exports the decision log', () => {
+  it('is equal to the local configuration except for the audit backend keys', () => {
+    const local = readConfig(configPath);
+    const production = readConfig(productionConfigPath);
+    expect(withoutAuditBackend(production)).toEqual(withoutAuditBackend(local));
+  });
+
+  it('writes the decision log to standard output through the file backend, with no local block', () => {
+    const production = readConfig(productionConfigPath);
+    const audit = production['audit'] as Tree;
+    expect(audit['enabled']).toBe(true);
+    expect(audit['backend']).toBe('file');
+    const file = audit['file'] as Tree | undefined;
+    expect(file).toBeDefined();
+    expect(file?.['path']).toBe('stdout');
+    expect(audit['local']).toBeUndefined();
+  });
+
+  it('keeps the local configuration on the local audit backend', () => {
+    const local = readConfig(configPath);
+    const audit = local['audit'] as Tree;
+    expect(audit['backend']).toBe('local');
+  });
+
+  it.each([
+    ['local', configPath],
+    ['production', productionConfigPath],
+  ])(
+    'the %s configuration has decision logs on, access logs off, strict evaluation and disk storage without watch',
+    (_name, path) => {
+      const config = readConfig(path);
+      const audit = config['audit'] as Tree;
+      const engine = config['engine'] as Tree;
+      const storage = config['storage'] as Tree;
+      const disk = storage['disk'] as Tree;
+      expect(audit['decisionLogsEnabled']).toBe(true);
+      expect(audit['accessLogsEnabled']).toBe(false);
+      expect(engine['strictEvaluation']).toBe(true);
+      expect(storage['driver']).toBe('disk');
+      expect(disk['watchForChanges']).toBe(false);
+    },
+  );
+
+  // Cerbos 0.55 (internal/audit/metadata.go): when both includeMetadataKeys and
+  // excludeMetadataKeys are empty, no request metadata key is written to the
+  // audit log; a non-empty excludeMetadataKeys with an empty
+  // includeMetadataKeys logs every other key. Both are therefore set
+  // explicitly to empty lists.
+  it.each([
+    ['local', configPath],
+    ['production', productionConfigPath],
+  ])(
+    'the %s configuration sets the audit metadata keys explicitly so that no request metadata key is logged',
+    (_name, path) => {
+      const audit = readConfig(path)['audit'] as Tree;
+      expect(Object.hasOwn(audit, 'includeMetadataKeys')).toBe(true);
+      expect(Object.hasOwn(audit, 'excludeMetadataKeys')).toBe(true);
+      expect(audit['includeMetadataKeys']).toEqual([]);
+      expect(audit['excludeMetadataKeys']).toEqual([]);
+    },
+  );
 });

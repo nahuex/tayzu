@@ -353,7 +353,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 9. The Cerbos decision log (G3)
 
-- [ ] 9.1 `config/cerbos.production.yaml` equals the local file except for the audit backend
+- [x] 9.1 `config/cerbos.production.yaml` equals the local file except for the audit backend
       (design D10). Verify: `packages/authz/src/config.test.ts` covers "The production engine
       configuration exports the decision log" (deep equality after removing the audit backend
       keys, `backend: file`, `file.path: stdout`, decision logs on, access logs off, strict

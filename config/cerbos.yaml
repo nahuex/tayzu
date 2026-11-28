@@ -23,6 +23,10 @@ audit:
   enabled: true
   decisionLogsEnabled: true
   accessLogsEnabled: false
+  # 048 design D10: with both lists empty, no request metadata key is
+  # written to the decision log.
+  includeMetadataKeys: []
+  excludeMetadataKeys: []
   backend: local
   local:
     storagePath: /tmp/cerbos-audit
