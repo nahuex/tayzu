@@ -341,7 +341,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       the store at its configured cap, design D9), and the `/v1` media-type hook unchanged for
       every other path; and
       `route-auth-allowlist.int.test.ts` asserts the new allowlist entry with its reason.
-- [ ] 8.6 The scripted DAST probe covers the route (design D9, Q29). Verify:
+- [x] 8.6 The scripted DAST probe covers the route (design D9, Q29). Verify:
       `apps/api/src/dast-probe.test.ts` (extended) asserts the probe sends malformed, oversized
       and prototype-polluting reports to `/v1/csp-reports` and fails the run on any answer but
       `204`, and `bash scripts/ci/dast.sh` passes locally.
