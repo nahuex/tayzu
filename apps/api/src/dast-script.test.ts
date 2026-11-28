@@ -20,7 +20,9 @@
  * - `up()` exports `WEB_DIST_DIR="$REPO_ROOT/apps/web/dist"`, the one assignment of
  *   the variable in the script, before it starts `apps/api`.
  * - `.zap/rules.tsv` has exactly one 10109 row, `INFO`, `(Modern Web Application)`,
- *   with a non-empty note; it lists only 10049 and 10109, so 10027 stays a WARN.
+ *   with a non-empty note; it lists only 10049, 10055 and 10109, all `INFO` with a
+ *   note, so 10027 stays a WARN. The 10055 row is `(CSP)` and its note names 048
+ *   Q37 and the tests that guard the exact policy (048 design D9, Q10, Q37).
  * - The `dast-zap` CI job still runs `bash scripts/ci/dast.sh up` before the
  *   baseline scan, so the job builds the app through the script.
  */
@@ -682,15 +684,28 @@ describe('dast.sh serves the web app to the ZAP baseline (003 task 4.7, design D
     expect(rule?.note?.trim() ?? '').not.toBe('');
   });
 
-  it('.zap/rules.tsv lists only 10049 and 10109, both INFO with a note: 10027 stays WARN (Q42, Q46)', () => {
+  it('.zap/rules.tsv lists only 10049, 10055 and 10109, all INFO with a note: 10027 stays WARN (Q42, Q46, 048 Q37)', () => {
     const rules = zapRules();
 
-    expect(rules.map((rule) => rule.id).sort()).toEqual(['10049', '10109']);
+    expect(rules.map((rule) => rule.id).sort()).toEqual(['10049', '10055', '10109']);
     expect(rules.some((rule) => rule.id === '10027')).toBe(false);
     for (const rule of rules) {
       expect(rule.level, rule.id).toBe('INFO');
       expect(rule.note?.trim() ?? '', rule.id).not.toBe('');
     }
+
+    // 10055 (CSP) is INFO only for its 10055-3 report-uri notice (048 design D9,
+    // Q10): the note names the decision and the tests that guard the exact policy.
+    const csp = rules.filter((rule) => rule.id === '10055');
+    expect(csp).toHaveLength(1);
+    const [cspRule] = csp;
+    expect(cspRule?.name).toBe('(CSP)');
+    expect(cspRule?.fields).toBe(4);
+    const note = cspRule?.note ?? '';
+    expect(note).toMatch(/\b048\b[^\t]*\bQ37\b/);
+    expect(note).toContain('headers.int.test.ts');
+    expect(note).toContain('csp-nonce.http.int.test.ts');
+    expect(note).toContain('web-page-rules.http.int.test.ts');
   });
 
   it('the dast-zap CI job still starts the stack through dast.sh up, before the baseline scan', () => {
