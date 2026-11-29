@@ -88,10 +88,61 @@
  * dispatcher returning without reporting a failure: a suppressed warning (kill switch) counts
  * `dispatched`, never `failed`.
  *
+ * Task 12.8 (design D14 "Job" and "Run") adds the telemetry guard, the role check and the
+ * final flush (quoted):
+ *
+ * > #### Scenario: The warning job needs telemetry
+ * >
+ * > - **WHEN** the warning job starts with telemetry disabled, or with no export endpoint
+ * > - **THEN** it exits non-zero before any database or email work and warns no one
+ *
+ * The requirement adds: "The job MUST run as its own database role ... Like the purge and the
+ * reversal, the job MUST refuse to run with telemetry disabled or without an export endpoint,
+ * before any database or email work, and MUST flush its telemetry before it exits." D14: "It
+ * refuses to start, before any pool or email, with `TAYZU_TELEMETRY_DISABLED=true` or no OTLP
+ * endpoint (`045` Q178), and refuses a database role other than its own"; "One span,
+ * `identity.organization.purge_warning`, per tenant"; "the job flushes telemetry before it
+ * exits". The span table: `INTERNAL`, required attribute `tayzu.tenant.id`, no conditional
+ * attribute. The task's Verify clause: the guard "under any `NODE_ENV`", "a run under another
+ * database role refused before any claim", and "the audit event exported by the time the
+ * process ends".
+ *
+ * - The guard is tested on `main` with an injected environment under `NODE_ENV` `test`,
+ *   `production`, `development` and unset, and once more on the real entry point in a child
+ *   process (its exit status and its stderr line). The fixed messages follow the purge job's and
+ *   the reversal's (`045` Q178): `purge-warning-job refuses to run with
+ *   TAYZU_TELEMETRY_DISABLED=true.` and `purge-warning-job requires an OTLP endpoint
+ *   (OTEL_EXPORTER_OTLP_ENDPOINT).`, as a `FixedMessageError`, which the entry point prints as
+ *   it is. "Before any database or email work" is no `createPool` call, no `createEmailSender`
+ *   call and no telemetry started (so none flushed).
+ * - The role is `runScript`'s check (`043` task 2.0, Q79), as the purge job's: `current_user`
+ *   must be `tayzu_purge_warning` on the warning pool, else the fixed `script database role is
+ *   not one of its declared roles`, before the claim statement reaches the pool.
+ * - The flush: the harness exports log records and spans as they end, but metric points only on
+ *   a flush, so the counter's point being exported once `main` (or `runPurgeWarning`) resolves,
+ *   with no flush by the test, shows that the job's own flush ran; a delayed `shutdown` shows
+ *   that the run waited for it.
+ *
+ * `main` has no `tenantIds` seam, so a `main` run here never reaches the shared database's
+ * claim: a refused start builds no pool (its pools would be sentinels that reject every use); a
+ * start under another role gets a view whose claim statement is recorded and rejected without
+ * reaching the database; and the one `main` run under the right role gets a view of the
+ * `tayzu_purge_warning` pool that runs, in place of the claim statement, the same statement
+ * scoped to this file's tenant (what the seam does). Every other run passes `tenantIds`.
+ *
  * ## Production symbols expected
  *
  * ```ts
  * // apps/api/scripts/purge-warning-job.ts
+ * export interface PurgeWarningJobOptions {
+ *   readonly env?: Readonly<Record<string, string | undefined>>; // default process.env
+ *   readonly telemetry?: Telemetry; // replaces startTelemetry(env); forwarded to runScript
+ * }
+ * // The guard first (before any pool, sender or telemetry), then the pools from
+ * // PURGE_WARNING_DATABASE_URL and AUTH_DATABASE_URL (`createPool` of `@tayzu/db`), the sender
+ * // (`createEmailSender` of `src/email-sender.ts`), and one pass.
+ * export function main(options?: PurgeWarningJobOptions): Promise<void>;
+ *
  * export interface RunPurgeWarningOptions {
  *   // A `tayzu_purge_warning` pool (PURGE_WARNING_DATABASE_URL in production).
  *   readonly pool: Pool;
@@ -149,8 +200,13 @@
 // Load-bearing import order (design D1 of `043`): the telemetry harness registers before
 // `../scripts/purge-warning-job.js` (and anything it loads) obtains its logger.
 import { registration, type TelemetryTestHarness } from './__fixtures__/link-telemetry.js';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 
+import { api } from '@opentelemetry/sdk-node';
 import {
   AuthRateLimitedError,
   authSchema,
@@ -161,18 +217,53 @@ import {
 } from '@tayzu/auth';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Pool, PoolClient } from 'pg';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   getAuthTestDatabase,
   getOwnerPool,
+  getPurgeTestDatabase,
   getPurgeWarningTestDatabase,
+  getTestDatabase,
 } from '../../../packages/db/src/harness.js';
-import { runPurgeWarning } from '../scripts/purge-warning-job.js';
+import { main, runPurgeWarning } from '../scripts/purge-warning-job.js';
+import { FixedMessageError } from '../scripts/script-config.js';
 import { createDbEmailCapStore } from './identity/email-cap-store.js';
 import type { EmailCapStore } from './identity/email-tenant-gate.js';
 import { recipientKey } from './identity/recipient-key.js';
 import type { Telemetry } from './telemetry.js';
+
+/**
+ * `createPool` of `@tayzu/db`, mocked for `main` (task 12.8): the injected env carries sentinel
+ * URLs, and a test hands back a harness pool (or a view of one) per sentinel. No other test of
+ * this file builds a pool through it.
+ */
+const createPoolMock = vi.hoisted(() => vi.fn<(url: string) => Pool>());
+
+vi.mock('@tayzu/db', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tayzu/db')>()),
+  createPool: createPoolMock,
+}));
+
+/**
+ * `createEmailSender` of `src/email-sender.ts`, counted (task 12.8): `built` is how many senders
+ * `main` built, and `next`, when set, is the sender it gets instead of the environment's.
+ */
+const emailSenders = vi.hoisted(() => ({
+  built: 0,
+  next: undefined as EmailSender | undefined,
+}));
+
+vi.mock('./email-sender.js', async (importOriginal) => {
+  const original = await importOriginal<typeof import('./email-sender.js')>();
+  return {
+    ...original,
+    createEmailSender: (...args: Parameters<typeof original.createEmailSender>): EmailSender => {
+      emailSenders.built += 1;
+      return emailSenders.next ?? original.createEmailSender(...args);
+    },
+  };
+});
 
 const SEEN_EVENT = 'catalog.audit.org_deletion_marker_seen';
 const SUPPRESSED_EVENT = 'catalog.security.notice_suppressed';
@@ -1373,6 +1464,555 @@ describe('a failed warning never blocks other tenants (048 task 12.7, D14, Q24)'
         dispatched: 1,
         failed: 0,
       });
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 12.8: the job needs telemetry and its own role, and flushes before it exits (D14).
+
+const PURGE_WARNING_SPAN = 'identity.organization.purge_warning';
+const TELEMETRY_DISABLED_MESSAGE =
+  'purge-warning-job refuses to run with TAYZU_TELEMETRY_DISABLED=true.';
+const NO_ENDPOINT_MESSAGE =
+  'purge-warning-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT).';
+const ROLE_MESSAGE = 'script database role is not one of its declared roles';
+
+const WARNING_URL_SENTINEL =
+  'postgres://tayzu_purge_warning@warning.invalid:5432/tayzu?sslmode=verify-full';
+const AUTH_URL_SENTINEL = 'postgres://tayzu_auth@auth.invalid:5432/tayzu?sslmode=verify-full';
+
+/**
+ * The job's environment with every variable it reads, `EMAIL_PROVIDER=none` and an OTLP
+ * endpoint (never dialled: the telemetry is injected), with `changes` applied (`undefined`
+ * removes a variable).
+ */
+function jobEnv(
+  changes: Readonly<Record<string, string | undefined>> = {},
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = {
+    PURGE_WARNING_DATABASE_URL: WARNING_URL_SENTINEL,
+    AUTH_DATABASE_URL: AUTH_URL_SENTINEL,
+    IDENTITY_TOKEN_HMAC_SECRET: `purge-warning-test-only-secret-${randomUUID()}`,
+    EMAIL_PROVIDER: 'none',
+    OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:4318',
+  };
+  for (const [name, value] of Object.entries(changes)) {
+    if (value === undefined) {
+      Reflect.deleteProperty(env, name);
+    } else {
+      env[name] = value;
+    }
+  }
+  return env;
+}
+
+/** `runScript`'s flush, counted: a refused start starts no telemetry, so it flushes none. */
+function countedTelemetry(): { readonly telemetry: Telemetry; readonly shutdowns: () => number } {
+  let shutdowns = 0;
+  return {
+    telemetry: {
+      async shutdown() {
+        shutdowns += 1;
+      },
+    },
+    shutdowns: () => shutdowns,
+  };
+}
+
+/**
+ * `runScript`'s flush, delayed: `shutdown` records how many seen events of `tenantId` were
+ * already exported when it was called, waits a macrotask, flushes the harness, and only then
+ * marks itself complete.
+ */
+function delayedFlush(
+  harness: TelemetryTestHarness,
+  tenantId: string,
+): {
+  readonly telemetry: Telemetry;
+  readonly state: () => {
+    readonly calls: number;
+    readonly seenAtShutdown: number;
+    readonly complete: boolean;
+  };
+} {
+  let calls = 0;
+  let seenAtShutdown = -1;
+  let complete = false;
+  return {
+    telemetry: {
+      async shutdown() {
+        calls += 1;
+        seenAtShutdown = seenRecords(harness, tenantId).length;
+        await new Promise<void>((resolveDelay) => {
+          setTimeout(resolveDelay, 25);
+        });
+        await harness.forceFlush();
+        complete = true;
+      },
+    },
+    state: () => ({ calls, seenAtShutdown, complete }),
+  };
+}
+
+/** A pool whose every use rejects with `sentinel` and is recorded; `end` resolves. */
+function sentinelPool(sentinel: Error): { readonly pool: Pool; readonly reached: string[] } {
+  const reached: string[] = [];
+  const pool = {
+    query: (statement: unknown): Promise<never> => {
+      reached.push(typeof statement === 'string' ? statement : 'a non-text query');
+      return Promise.reject(sentinel);
+    },
+    connect: (): Promise<never> => {
+      reached.push('connect');
+      return Promise.reject(sentinel);
+    },
+    end: (): Promise<void> => Promise.resolve(),
+  };
+  return { pool: pool as unknown as Pool, reached };
+}
+
+/**
+ * A view of `target` (a shared harness pool, or a client of it) whose claim statements go to
+ * `onClaim` instead of the target; every other query is the target's, and the pool's `end`
+ * leaves the shared pool open.
+ */
+function claimHooked<T extends Pool | PoolClient>(
+  target: T,
+  onClaim: (args: readonly unknown[]) => Promise<unknown>,
+): T {
+  return new Proxy(target, {
+    get(object, property) {
+      if (property === 'query') {
+        const query: unknown = Reflect.get(object, 'query', object);
+        return async (...args: unknown[]) => {
+          if (isClaim(args)) return await onClaim(args);
+          return await (query as QueryFn).apply(object, args);
+        };
+      }
+      if ('totalCount' in object) {
+        if (property === 'connect') {
+          return async () => claimHooked(await object.connect(), onClaim);
+        }
+        if (property === 'end') return async () => undefined;
+      }
+      const value: unknown = Reflect.get(object, property, object);
+      return typeof value === 'function'
+        ? (value as (...args: unknown[]) => unknown).bind(object)
+        : value;
+    },
+  });
+}
+
+/** `pool` as `main` may end it: `end` leaves the shared harness pool open. */
+function unended(pool: Pool): Pool {
+  return claimHooked(pool, (args) => (pool.query as unknown as QueryFn).apply(pool, [...args]));
+}
+
+/** The claim statement scoped to `tenantIds` (what the `tenantIds` seam does), bound. */
+const SCOPED_CLAIM_SQL = `update tenant_deletion_marker
+    set warned_at = now()
+  where state = 'pending'
+    and purge_after > now() + interval '24 hours'
+    and purge_after <= now() + interval '48 hours'
+    and warned_at is null
+    and tenant_id = any($1::text[])
+  returning tenant_id, purge_after`;
+
+function purgeWarningSpans(harness: TelemetryTestHarness) {
+  return harness.spanExporter.getFinishedSpans().filter((span) => span.name === PURGE_WARNING_SPAN);
+}
+
+/** Nothing of the job's own names reached the harness: no seen or failure event, no point, no span. */
+async function expectNoJobSignal(harness: TelemetryTestHarness): Promise<void> {
+  await harness.forceFlush();
+  const records = harness.logExporter
+    .getFinishedLogRecords()
+    .filter((record) => record.eventName === SEEN_EVENT || record.eventName === FAILED_EVENT);
+  expect(records, 'no seen or failure event').toEqual([]);
+  expect(warningCounterPoints(harness), `no ${WARNINGS_COUNTER} point`).toEqual([]);
+  expect(purgeWarningSpans(harness), `no ${PURGE_WARNING_SPAN} span`).toEqual([]);
+}
+
+function messageOf(error: unknown): string {
+  expect(error, 'the job refuses').toBeInstanceOf(Error);
+  return (error as Error).message;
+}
+
+/** The message names no URL and no host. */
+function expectNoUrl(message: string): void {
+  for (const secret of [
+    process.env['DATABASE_URL'] ?? '',
+    WARNING_URL_SENTINEL,
+    AUTH_URL_SENTINEL,
+  ]) {
+    expect(secret !== '' && message.includes(secret), 'the message names no URL').toBe(false);
+  }
+  expect(message, 'the message names no host').not.toMatch(/\.invalid|localhost|postgres:\/\//);
+}
+
+const OTHER_ROLES = [
+  { role: 'tayzu_app', why: 'the request role', pool: async () => (await getTestDatabase()).pool },
+  {
+    role: 'tayzu_auth',
+    why: 'the job’s other pool',
+    pool: async () => (await getAuthTestDatabase()).pool,
+  },
+  {
+    role: 'tayzu_purge',
+    why: 'the purge job’s role',
+    pool: async () => (await getPurgeTestDatabase()).pool,
+  },
+  { role: 'the database owner', why: 'can stamp any marker', pool: getOwnerPool },
+] as const;
+
+describe('the warning job needs telemetry and its own role, and flushes before it exits (048 task 12.8, D14)', () => {
+  let harness: TelemetryTestHarness;
+
+  beforeEach(async () => {
+    harness = registeredHarness();
+    await harness.reset();
+    emailSenders.built = 0;
+    emailSenders.next = undefined;
+  });
+
+  afterEach(() => {
+    createPoolMock.mockReset();
+    emailSenders.next = undefined;
+  });
+
+  describe('Scenario: The warning job needs telemetry', () => {
+    describe.each([
+      { nodeEnv: 'test' },
+      { nodeEnv: 'production' },
+      { nodeEnv: 'development' },
+      { nodeEnv: undefined },
+    ])('under NODE_ENV=$nodeEnv', ({ nodeEnv }) => {
+      it.each([
+        {
+          start: 'TAYZU_TELEMETRY_DISABLED=true, even with an endpoint set',
+          changes: { TAYZU_TELEMETRY_DISABLED: 'true' },
+          message: TELEMETRY_DISABLED_MESSAGE,
+        },
+        {
+          start: 'no OTLP endpoint variable set',
+          changes: { OTEL_EXPORTER_OTLP_ENDPOINT: undefined },
+          message: NO_ENDPOINT_MESSAGE,
+        },
+        {
+          start: 'an empty OTLP endpoint value',
+          changes: { OTEL_EXPORTER_OTLP_ENDPOINT: '' },
+          message: NO_ENDPOINT_MESSAGE,
+        },
+      ])(
+        'WHEN the warning job starts with $start, THEN main rejects with the fixed message before any pool, sender or telemetry, and warns no one',
+        async ({ changes, message }) => {
+          const tenant = await seedTenant(30, 'pending');
+          const sender = recordingSender(harness, [tenant]);
+          emailSenders.next = sender;
+          const sentinel = new Error('the refused start reached a pool');
+          createPoolMock.mockImplementation(() => sentinelPool(sentinel).pool);
+          const { telemetry, shutdowns } = countedTelemetry();
+
+          const error: unknown = await main({
+            env: jobEnv({ NODE_ENV: nodeEnv, ...changes }),
+            telemetry,
+          }).then(
+            () => undefined,
+            (reason: unknown) => reason,
+          );
+
+          // THEN it exits non-zero: main rejects, with the fixed message the entry point prints.
+          expect(error, 'a refusal of the guard').toBeInstanceOf(FixedMessageError);
+          expect(messageOf(error), 'the fixed message').toBe(message);
+          // before any database or email work
+          expect(createPoolMock, 'no pool is built').not.toHaveBeenCalled();
+          expect(emailSenders.built, 'no email sender is built').toBe(0);
+          expect(shutdowns(), 'no telemetry was started, so none is flushed').toBe(0);
+          // AND warns no one
+          expectNotWarned(sender.sent, tenant);
+          expect(
+            (await readMarker(tenant.tenantId)).warnedAt,
+            'the marker is not claimed',
+          ).toBeNull();
+          await expectNoJobSignal(harness);
+        },
+      );
+    });
+
+    it('accepts a start with only a per-signal endpoint set: it reaches its pools (the guard shares the endpoint list of src/telemetry.ts)', async () => {
+      const sentinel = new Error('the accepted start reached the database');
+      const warning = sentinelPool(sentinel);
+      const auth = sentinelPool(sentinel);
+      createPoolMock.mockImplementation((url: string) =>
+        url === WARNING_URL_SENTINEL ? warning.pool : auth.pool,
+      );
+      const { telemetry, shutdowns } = countedTelemetry();
+
+      const error: unknown = await main({
+        env: jobEnv({
+          NODE_ENV: 'production',
+          OTEL_EXPORTER_OTLP_ENDPOINT: undefined,
+          OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: 'http://127.0.0.1:4318/v1/logs',
+        }),
+        telemetry,
+      }).then(
+        () => undefined,
+        (reason: unknown) => reason,
+      );
+
+      expect(error, 'the guard let the start through to the database').toBe(sentinel);
+      expect(warning.reached.length, 'the warning pool was used').toBeGreaterThan(0);
+      expect(shutdowns(), 'the final flush ran once').toBe(1);
+    });
+
+    const here = dirname(fileURLToPath(import.meta.url));
+    const scriptPath = resolve(here, '../scripts/purge-warning-job.ts');
+    const apiRoot = resolve(here, '..');
+    const execFileAsync = promisify(execFile);
+
+    it.each([
+      {
+        start: 'TAYZU_TELEMETRY_DISABLED=true under NODE_ENV=production',
+        changes: { NODE_ENV: 'production', TAYZU_TELEMETRY_DISABLED: 'true' },
+        message: TELEMETRY_DISABLED_MESSAGE,
+      },
+      {
+        start: 'no OTLP endpoint with NODE_ENV unset',
+        changes: { OTEL_EXPORTER_OTLP_ENDPOINT: undefined },
+        message: NO_ENDPOINT_MESSAGE,
+      },
+    ])(
+      'WHEN the real entry point starts with $start, THEN it exits non-zero with the fixed message on stderr and nothing on stdout',
+      async ({ changes, message }) => {
+        // Sentinel database URLs (`.invalid` hosts): the child never reaches a database.
+        const childEnv: Record<string, string> = { PATH: process.env['PATH'] ?? '' };
+        for (const [name, value] of Object.entries(jobEnv(changes))) {
+          if (value !== undefined) childEnv[name] = value;
+        }
+
+        const outcome = await execFileAsync(process.execPath, ['--import', 'tsx', scriptPath], {
+          cwd: apiRoot,
+          env: childEnv,
+          timeout: 90_000,
+        }).then(
+          () => ({ code: 0, stdout: '', stderr: '' }),
+          (error: unknown) => {
+            const failure = error as { code?: number; stdout?: string; stderr?: string };
+            return {
+              code: failure.code ?? 1,
+              stdout: failure.stdout ?? '',
+              stderr: failure.stderr ?? '',
+            };
+          },
+        );
+
+        expect(outcome.code, 'a non-zero exit').not.toBe(0);
+        expect(outcome.stderr, 'the fixed message').toContain(message);
+        expectNoUrl(outcome.stderr);
+        expect(outcome.stdout.trim(), 'nothing on stdout').toBe('');
+      },
+      120_000,
+    );
+  });
+
+  describe.each(OTHER_ROLES)(
+    'a run as $role ($why) is refused before any claim',
+    ({ role, pool }) => {
+      it(`runPurgeWarning rejects with the fixed role message as ${role}: the claim statement never reaches the pool, the marker keeps no warned time, and no one is warned`, async () => {
+        const tenant = await seedTenant(30, 'pending');
+        const sender = recordingSender(harness, [tenant]);
+        const target = await pool();
+        let claims = 0;
+        const view = claimHooked(target, async (args) => {
+          claims += 1;
+          return await (target.query as unknown as QueryFn).apply(target, [...args]);
+        });
+
+        const error: unknown = await runPurgeWarning({
+          pool: view,
+          authPool: await authPool(),
+          sender,
+          recipientKeySecret: `purge-warning-test-only-secret-${randomUUID()}`,
+          capStore: roomyNoticeStore(),
+          tenantIds: [tenant.tenantId],
+          telemetry: harnessTelemetry(harness),
+        }).then(
+          () => undefined,
+          (reason: unknown) => reason,
+        );
+
+        expect(messageOf(error), 'the fixed role message').toBe(ROLE_MESSAGE);
+        expectNoUrl(messageOf(error));
+        expect(claims, 'no claim statement reached the pool').toBe(0);
+        expect(
+          (await readMarker(tenant.tenantId)).warnedAt,
+          'the marker is not claimed',
+        ).toBeNull();
+        expectNotWarned(sender.sent, tenant);
+        await expectNoJobSignal(harness);
+      });
+
+      it(`main refuses to start as ${role}: the claim statement never reaches the pool and no one is warned`, async () => {
+        const tenant = await seedTenant(30, 'pending');
+        const sender = recordingSender(harness, [tenant]);
+        emailSenders.next = sender;
+        const target = await pool();
+        let claims = 0;
+        const fenced = claimHooked(target, () => {
+          claims += 1;
+          return Promise.reject(new Error('a claim reached the fenced pool'));
+        });
+        const auth = unended(await authPool());
+        createPoolMock.mockImplementation((url: string) => {
+          if (url === WARNING_URL_SENTINEL) return fenced;
+          if (url === AUTH_URL_SENTINEL) return auth;
+          throw new Error('an unexpected pool URL');
+        });
+
+        const error: unknown = await main({
+          env: jobEnv({ NODE_ENV: 'production' }),
+          telemetry: harnessTelemetry(harness),
+        }).then(
+          () => undefined,
+          (reason: unknown) => reason,
+        );
+
+        expect(messageOf(error), 'the fixed role message').toBe(ROLE_MESSAGE);
+        expectNoUrl(messageOf(error));
+        expect(claims, 'no claim statement reached the pool').toBe(0);
+        expect(
+          (await readMarker(tenant.tenantId)).warnedAt,
+          'the marker is not claimed',
+        ).toBeNull();
+        expectNotWarned(sender.sent, tenant);
+        await expectNoJobSignal(harness);
+      });
+    },
+  );
+
+  describe(`one ${PURGE_WARNING_SPAN} span per claimed tenant`, () => {
+    it('GIVEN two tenants due in 30 hours and one due in 49 hours, WHEN the warning job runs, THEN each claimed tenant has exactly one INTERNAL span carrying exactly tayzu.tenant.id, and the unclaimed tenant none', async () => {
+      const claimed = [await seedTenant(30, 'pending'), await seedTenant(30, 'pending')];
+      const unclaimed = await seedTenant(49, 'pending');
+      const tenants = [...claimed, unclaimed];
+      const sender = recordingSender(harness, tenants);
+
+      await runPurgeWarning({
+        pool: await warningPool(),
+        authPool: await authPool(),
+        sender,
+        recipientKeySecret: `purge-warning-test-only-secret-${randomUUID()}`,
+        capStore: roomyNoticeStore(),
+        tenantIds: tenants.map((tenant) => tenant.tenantId),
+        telemetry: harnessTelemetry(harness),
+      });
+
+      await harness.forceFlush();
+      const spans = purgeWarningSpans(harness);
+      expect(spans, 'one span per claimed tenant, and no other').toHaveLength(claimed.length);
+      for (const tenant of claimed) {
+        const own = spans.filter((span) => span.attributes['tayzu.tenant.id'] === tenant.tenantId);
+        expect(own, `exactly one ${PURGE_WARNING_SPAN} for the claimed tenant`).toHaveLength(1);
+        expect(own[0]?.kind, 'INTERNAL').toBe(api.SpanKind.INTERNAL);
+        expect(own[0]?.attributes, 'exactly the declared attribute').toEqual({
+          'tayzu.tenant.id': tenant.tenantId,
+        });
+      }
+      expect(
+        spans.filter((span) => span.attributes['tayzu.tenant.id'] === unclaimed.tenantId),
+        'no span for a marker the job did not claim',
+      ).toEqual([]);
+    });
+
+    it('GIVEN two tenants due in 30 hours and a provider that fails for the first one reached, WHEN the warning job runs, THEN the failed tenant still has exactly one span, with its tenant id and no provider text', async () => {
+      const tenants = [await seedTenant(30, 'pending'), await seedTenant(30, 'pending')];
+      const text = failureText();
+      const sender = failingSender(harness, tenants, text);
+
+      await runPurgeWarning({
+        pool: await warningPool(),
+        authPool: await authPool(),
+        sender,
+        recipientKeySecret: `purge-warning-test-only-secret-${randomUUID()}`,
+        capStore: roomyNoticeStore(),
+        tenantIds: tenants.map((tenant) => tenant.tenantId),
+        telemetry: harnessTelemetry(harness),
+      });
+
+      const failing = sender.failing();
+      if (failing === undefined) throw new Error('the failure was never triggered');
+      await harness.forceFlush();
+      const spans = purgeWarningSpans(harness);
+      expect(spans, 'one span per claimed tenant').toHaveLength(tenants.length);
+      const own = spans.filter((span) => span.attributes['tayzu.tenant.id'] === failing.tenantId);
+      expect(own, `exactly one ${PURGE_WARNING_SPAN} for the failed tenant`).toHaveLength(1);
+      expect(own[0]?.kind, 'INTERNAL').toBe(api.SpanKind.INTERNAL);
+      expectInNoSignal(harness, text);
+    });
+  });
+
+  describe('the audit event is exported by the time the job ends', () => {
+    it('runPurgeWarning resolves only after its final flush: org_deletion_marker_seen and the counter point are exported with no flush by the test', async () => {
+      const tenant = await seedTenant(30, 'pending');
+      const sender = recordingSender(harness, [tenant]);
+      const flush = delayedFlush(harness, tenant.tenantId);
+
+      await runPurgeWarning({
+        pool: await warningPool(),
+        authPool: await authPool(),
+        sender,
+        recipientKeySecret: `purge-warning-test-only-secret-${randomUUID()}`,
+        capStore: roomyNoticeStore(),
+        tenantIds: [tenant.tenantId],
+        telemetry: flush.telemetry,
+      });
+
+      expect(flush.state(), 'one final flush, after the seen event, awaited').toEqual({
+        calls: 1,
+        seenAtShutdown: 1,
+        complete: true,
+      });
+      // No `harness.forceFlush()` here: what is exported is what the job's flush exported.
+      expectSeenOnce(harness, tenant.tenantId);
+      expect(warningOutcomes(harness), 'the counter point, exported by the job’s flush').toEqual({
+        dispatched: 1,
+        failed: 0,
+      });
+      await expectWarnedOnce(sender.sent, tenant);
+    });
+
+    it('main resolves only after its final flush: on its own role, the tenant is warned, and org_deletion_marker_seen and the counter point are exported with no flush by the test', async () => {
+      const tenant = await seedTenant(30, 'pending');
+      const sender = recordingSender(harness, [tenant]);
+      emailSenders.next = sender;
+      const warning = await warningPool();
+      // The claim scoped to this file's tenant: `main` has no `tenantIds` seam.
+      const scoped = claimHooked(warning, () =>
+        warning.query(SCOPED_CLAIM_SQL, [[tenant.tenantId]]),
+      );
+      const auth = unended(await authPool());
+      createPoolMock.mockImplementation((url: string) => {
+        if (url === WARNING_URL_SENTINEL) return scoped;
+        if (url === AUTH_URL_SENTINEL) return auth;
+        throw new Error('an unexpected pool URL');
+      });
+      const flush = delayedFlush(harness, tenant.tenantId);
+
+      await main({ env: jobEnv({ NODE_ENV: 'production' }), telemetry: flush.telemetry });
+
+      expect(flush.state(), 'one final flush, after the seen event, awaited').toEqual({
+        calls: 1,
+        seenAtShutdown: 1,
+        complete: true,
+      });
+      expectSeenOnce(harness, tenant.tenantId);
+      expect(warningOutcomes(harness), 'the counter point, exported by the job’s flush').toEqual({
+        dispatched: 1,
+        failed: 0,
+      });
+      await expectWarnedOnce(sender.sent, tenant);
+      expect((await readMarker(tenant.tenantId)).warnedAt, 'the marker is claimed').not.toBeNull();
     });
   });
 });

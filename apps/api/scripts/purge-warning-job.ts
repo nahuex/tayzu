@@ -13,6 +13,7 @@ import {
   createRateLimitBucketStore,
   emitIdentityEvent,
   recordIdentityMetric,
+  withIdentitySpan,
   type EmailSender,
 } from '@tayzu/auth';
 import { createPool } from '@tayzu/db';
@@ -24,7 +25,7 @@ import { createAuthRepository } from '../src/identity/auth-repository.js';
 import { createDbEmailCapStore } from '../src/identity/email-cap-store.js';
 import type { EmailCapStore } from '../src/identity/email-tenant-gate.js';
 import { createNoticeDispatcher, type NoticeDispatcher } from '../src/identity/notices.js';
-import type { Telemetry } from '../src/telemetry.js';
+import { hasOtlpEndpoint, type Telemetry } from '../src/telemetry.js';
 import { runScript, type RunScriptOptions } from './run-script.js';
 import { FixedMessageError, loadScriptConfig } from './script-config.js';
 
@@ -32,6 +33,7 @@ const MARKER_SEEN_EVENT = 'catalog.audit.org_deletion_marker_seen';
 const WARNING_FAILED_EVENT = 'catalog.security.org_deletion_warning_failed';
 const WARNINGS_METRIC = 'tayzu.identity.org_deletion_warnings';
 const WARNING_OUTCOME = 'tayzu.identity.org_deletion_warning.outcome';
+const PURGE_WARNING_SPAN = 'identity.organization.purge_warning';
 
 type WarningOutcome = 'dispatched' | 'failed';
 
@@ -171,12 +173,32 @@ function recordOutcome(tenantId: string, outcome: WarningOutcome): void {
 }
 
 /**
- * One warning pass inside `runScript('purge-warning-job', ...)`, whose final flush exports the
- * audit events before this resolves. One statement claims the markers; then, for each claimed
- * marker in its own `try`, `catalog.audit.org_deletion_marker_seen` with the tenant id alone,
- * then the fixed `OrgPurgeWarningNotice { purgeDate }` to the tenant's administrators through
- * the notice dispatcher (kill switch, disabled tenants, the notice caps, at most 20
- * recipients), then the outcome (`recordOutcome`). A marker whose warning fails stays
+ * One claimed marker's work in its `identity.organization.purge_warning` span (INTERNAL, the
+ * tenant id alone). `warnMarker` never throws, so a failed warning still ends its one span; the
+ * span is failed with the bounded `error.type` `internal` and carries no error text.
+ */
+async function warnTenant(
+  repository: ReturnType<typeof createAuthRepository>,
+  notices: NoticeDispatcher,
+  marker: ClaimedMarker,
+): Promise<void> {
+  const tenantId = marker.tenant_id;
+  await withIdentitySpan(PURGE_WARNING_SPAN, { 'tayzu.tenant.id': tenantId }, async (span) => {
+    const outcome = await warnMarker(repository, notices, marker);
+    if (outcome === 'failed') span.fail('internal');
+    recordOutcome(tenantId, outcome);
+  });
+}
+
+/**
+ * One warning pass inside `runScript('purge-warning-job', ...)`, which first asserts
+ * `current_user = 'tayzu_purge_warning'` on `pool` and `'tayzu_auth'` on `authPool` and rejects
+ * with its fixed message under any other role (the owner included), before the claim. Its final
+ * flush exports the audit events before this resolves. One statement claims the markers; then,
+ * for each claimed marker in its own span (`warnTenant`), `catalog.audit.org_deletion_marker_seen`
+ * with the tenant id alone, then the fixed `OrgPurgeWarningNotice { purgeDate }` to the tenant's
+ * administrators through the notice dispatcher (kill switch, disabled tenants, the notice caps,
+ * at most 20 recipients), then the outcome (`recordOutcome`). A marker whose warning fails stays
  * claimed: the warning is at most once, and one tenant's failure never stops the others.
  */
 export async function runPurgeWarning(options: RunPurgeWarningOptions): Promise<void> {
@@ -194,10 +216,17 @@ export async function runPurgeWarning(options: RunPurgeWarningOptions): Promise<
     async () => {
       const claimed = await claimMarkers(pool, options.tenantIds);
       for (const marker of claimed) {
-        recordOutcome(marker.tenant_id, await warnMarker(repository, notices, marker));
+        await warnTenant(repository, notices, marker);
       }
     },
-    { env: options.env, telemetry: options.telemetry },
+    {
+      env: options.env,
+      roles: [
+        { pool, roles: ['tayzu_purge_warning'] },
+        { pool: authPool, roles: ['tayzu_auth'] },
+      ],
+      telemetry: options.telemetry,
+    },
   );
 }
 
@@ -244,9 +273,24 @@ export interface PurgeWarningJobOptions {
  * The entry point: one warning pass over every marker in the window, on a `tayzu_purge_warning`
  * pool (`PURGE_WARNING_DATABASE_URL`) and a `tayzu_auth` pool (`AUTH_DATABASE_URL`), both built
  * by `createPool` (which requires `sslmode=verify-full`) and ended before it returns.
+ *
+ * The guard ignores `NODE_ENV` (`045` Resolved decision Q178, 048 D14): it refuses to start,
+ * before any configuration, pool, sender, telemetry or event, with `TAYZU_TELEMETRY_DISABLED=true`
+ * or without an OTLP endpoint, because the marker-seen events are what `046` joins to detect an
+ * orphan marker.
  */
 export async function main(options: PurgeWarningJobOptions = {}): Promise<void> {
   const env = options.env ?? process.env;
+  if (env['TAYZU_TELEMETRY_DISABLED'] === 'true') {
+    throw new FixedMessageError(
+      'purge-warning-job refuses to run with TAYZU_TELEMETRY_DISABLED=true.',
+    );
+  }
+  if (!hasOtlpEndpoint(env)) {
+    throw new FixedMessageError(
+      'purge-warning-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT).',
+    );
+  }
   const config = loadScriptConfig('purge-warning-job', env);
   const killSwitch = parseKillSwitch(config.INVITATION_EMAIL_KILL_SWITCH);
   const sender = createJobEmailSender(config);

@@ -510,7 +510,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       `apps/api/src/purge-warning-job.int.test.ts` covers "A failed send does not block other
       tenants", with the counter's `failed` and `dispatched` outcomes and the provider's error
       text in no signal.
-- [ ] 12.8 The job needs telemetry and its own role, and flushes before it exits (design
+- [x] 12.8 The job needs telemetry and its own role, and flushes before it exits (design
       D14). Verify: `apps/api/src/purge-warning-job.int.test.ts` covers "The warning job needs
       telemetry" (under any `NODE_ENV`), a run under another database role refused before any
       claim, and the audit event exported by the time the process ends; and
