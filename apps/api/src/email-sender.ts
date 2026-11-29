@@ -3,6 +3,7 @@
  * the recording fake under test when no provider is set, the non-sending sender
  * for `none`, and the Azure Communication Services adapter for `acs`.
  */
+import { ManagedIdentityCredential } from '@azure/identity';
 import {
   createAllowlistEmailSender,
   createAzureCommunicationEmailSender,
@@ -18,7 +19,11 @@ import type { Config } from './config.js';
 /** The fields the sender reads, so a script needs no full `Config` (044 task 11.2). */
 export type EmailSenderConfig = Pick<
   Config,
-  'emailProvider' | 'acsEndpoint' | 'emailSenderAddress' | 'emailRecipientDomainAllowlist'
+  | 'emailProvider'
+  | 'acsEndpoint'
+  | 'emailSenderAddress'
+  | 'emailRecipientDomainAllowlist'
+  | 'azureClientId'
 >;
 
 export interface EmailSenderOptions {
@@ -26,12 +31,14 @@ export interface EmailSenderOptions {
   readonly credential?: AcsCredential;
 }
 
-/** Raised when `acs` is selected and no credential was given. Fixed message. */
-class MissingEmailCredentialError extends Error {
-  constructor() {
-    super('The acs email provider requires a token credential.');
-    this.name = 'MissingEmailCredentialError';
-  }
+/**
+ * The API's own identity (048 D13): the user-assigned identity named by `AZURE_CLIENT_ID`, else
+ * the system-assigned one. Construction is lazy, so no token is requested until the first send.
+ */
+function managedIdentityCredential(config: EmailSenderConfig): AcsCredential {
+  return config.azureClientId === undefined
+    ? new ManagedIdentityCredential()
+    : new ManagedIdentityCredential({ clientId: config.azureClientId });
 }
 
 export function createEmailSender(
@@ -56,9 +63,9 @@ function selectEmailSender(config: EmailSenderConfig, options: EmailSenderOption
         ACS_ENDPOINT: config.acsEndpoint,
         EMAIL_SENDER_ADDRESS: config.emailSenderAddress,
       });
-      // Fail closed: without an injected credential there is no way to reach the provider.
-      if (options.credential === undefined) throw new MissingEmailCredentialError();
-      return createAzureCommunicationEmailSender({ ...azure, credential: options.credential });
+      // An injected credential (the operator CLI, tests) wins; otherwise the managed identity.
+      const credential = options.credential ?? managedIdentityCredential(config);
+      return createAzureCommunicationEmailSender({ ...azure, credential });
     }
   }
 }

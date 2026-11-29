@@ -20,18 +20,54 @@ import { createEmailSender } from './email-sender.js';
  */
 
 const acsCalls = vi.hoisted(() => [] as { recipients: { to: { address: string }[] } }[]);
+// 048 task 11.3: the configuration each adapter was built with, so a test sees its credential.
+const adapterConfigs = vi.hoisted(() => [] as { readonly credential?: unknown }[]);
+// 048 task 11.3: every `@azure/identity` credential constructed, in order, with its arguments.
+const credentialsBuilt = vi.hoisted(
+  () => [] as { readonly name: string; readonly args: unknown[]; readonly instance: object }[],
+);
 
 // Only the provider's sender is replaced by a recording stub, so nothing leaves the process;
 // the allowlist wrapper and everything else stay the real `@tayzu/auth` exports.
 vi.mock('@tayzu/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tayzu/auth')>()),
-  createAzureCommunicationEmailSender: () => ({
-    send: (to: string) => {
-      acsCalls.push({ recipients: { to: [{ address: to }] } });
-      return Promise.resolve();
-    },
-  }),
+  createAzureCommunicationEmailSender: (config: { readonly credential?: unknown }) => {
+    adapterConfigs.push(config);
+    return {
+      send: (to: string) => {
+        acsCalls.push({ recipients: { to: [{ address: to }] } });
+        return Promise.resolve();
+      },
+    };
+  },
 }));
+
+// 048 design D13: no real identity endpoint is ever reached. Every credential class the API could
+// build records its construction; a class missing here fails the import of the mocked module.
+vi.mock('@azure/identity', () => {
+  function recordingCredential(name: string) {
+    return class {
+      constructor(...args: unknown[]) {
+        credentialsBuilt.push({ name, args, instance: this });
+      }
+
+      getToken() {
+        return Promise.resolve({ token: 'stub-token', expiresOnTimestamp: 0 });
+      }
+    };
+  }
+  return {
+    ManagedIdentityCredential: recordingCredential('ManagedIdentityCredential'),
+    AzureCliCredential: recordingCredential('AzureCliCredential'),
+    AzureDeveloperCliCredential: recordingCredential('AzureDeveloperCliCredential'),
+    AzurePowerShellCredential: recordingCredential('AzurePowerShellCredential'),
+    ChainedTokenCredential: recordingCredential('ChainedTokenCredential'),
+    ClientSecretCredential: recordingCredential('ClientSecretCredential'),
+    DefaultAzureCredential: recordingCredential('DefaultAzureCredential'),
+    EnvironmentCredential: recordingCredential('EnvironmentCredential'),
+    WorkloadIdentityCredential: recordingCredential('WorkloadIdentityCredential'),
+  };
+});
 
 const RECIPIENT = 'marker-recipient@example.com';
 const TEMPLATE = {
@@ -156,5 +192,95 @@ describe('the recipient-domain allowlist wraps the real sender (043 task 14.14)'
       (record) => record.eventName === BLOCKED_EVENT,
     );
     expect(blocked).toHaveLength(0);
+  });
+});
+
+describe('the API builds a managed-identity credential (048 task 11.3, design D13)', () => {
+  const CLIENT_ID = '00000000-0000-4000-8000-0000000011a3';
+
+  function acsEnv(overrides: Record<string, string | undefined> = {}) {
+    return env({
+      NODE_ENV: 'production',
+      EMAIL_PROVIDER: 'acs',
+      ACS_ENDPOINT: 'https://acs.invalid/',
+      EMAIL_SENDER_ADDRESS: 'donotreply@allowed.example',
+      ...overrides,
+    });
+  }
+
+  beforeEach(() => {
+    credentialsBuilt.length = 0;
+    adapterConfigs.length = 0;
+    acsCalls.length = 0;
+  });
+
+  it('A user-assigned identity is selected by its client id', async () => {
+    const sender = createEmailSender(loadConfig(acsEnv({ AZURE_CLIENT_ID: CLIENT_ID })));
+
+    expect(
+      credentialsBuilt.map(({ name, args }) => ({ name, args })),
+      'exactly one ManagedIdentityCredential, for the configured client id, and no other credential',
+    ).toEqual([{ name: 'ManagedIdentityCredential', args: [{ clientId: CLIENT_ID }] }]);
+    expect(adapterConfigs).toHaveLength(1);
+    expect(
+      adapterConfigs[0]?.credential,
+      'the credential handed to the adapter is the one built',
+    ).toBe(credentialsBuilt[0]?.instance);
+
+    await sender.send(RECIPIENT, TEMPLATE);
+    expect(acsCalls.map((message) => message.recipients.to.map((to) => to.address))).toEqual([
+      [RECIPIENT],
+    ]);
+  });
+
+  it('A user-assigned identity is selected by its client id: without one the system-assigned identity is used', () => {
+    createEmailSender(loadConfig(acsEnv()));
+
+    expect(
+      credentialsBuilt.map(({ name, args }) => ({ name, args })),
+      'exactly one ManagedIdentityCredential, built with no argument, and no other credential',
+    ).toEqual([{ name: 'ManagedIdentityCredential', args: [] }]);
+    expect(adapterConfigs).toHaveLength(1);
+    expect(adapterConfigs[0]?.credential).toBe(credentialsBuilt[0]?.instance);
+  });
+
+  it('A user-assigned identity is selected by its client id: a blank AZURE_CLIENT_ID is the system-assigned identity', () => {
+    createEmailSender(loadConfig(acsEnv({ AZURE_CLIENT_ID: '   ' })));
+
+    expect(credentialsBuilt.map(({ name, args }) => ({ name, args }))).toEqual([
+      { name: 'ManagedIdentityCredential', args: [] },
+    ]);
+  });
+
+  it('an injected credential (the operator CLI seam) wins: no managed-identity credential is built', () => {
+    const injected = {
+      getToken: () => Promise.resolve({ token: 'injected', expiresOnTimestamp: 0 }),
+    };
+
+    createEmailSender(loadConfig(acsEnv({ AZURE_CLIENT_ID: CLIENT_ID })), {
+      credential: injected,
+    });
+
+    expect(credentialsBuilt, 'no @azure/identity credential is built').toHaveLength(0);
+    expect(adapterConfigs).toHaveLength(1);
+    expect(adapterConfigs[0]?.credential).toBe(injected);
+  });
+
+  it('EMAIL_PROVIDER=none builds no credential', () => {
+    createEmailSender(
+      loadConfig(
+        env({ NODE_ENV: 'production', EMAIL_PROVIDER: 'none', AZURE_CLIENT_ID: CLIENT_ID }),
+      ),
+    );
+
+    expect(credentialsBuilt).toHaveLength(0);
+    expect(adapterConfigs).toHaveLength(0);
+  });
+
+  it('the test configuration (no EMAIL_PROVIDER) builds no credential', () => {
+    createEmailSender(loadConfig(env({ NODE_ENV: 'test', AZURE_CLIENT_ID: CLIENT_ID })));
+
+    expect(credentialsBuilt).toHaveLength(0);
+    expect(adapterConfigs).toHaveLength(0);
   });
 });

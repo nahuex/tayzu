@@ -438,7 +438,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       sender address, and refuses a set `ACS_CONNECTION_STRING`; `scripts-smoke.test.ts` loads
       it, and no file under `packages/auth/` reads `ACS_CONNECTION_STRING` except the refusal
       tests.
-- [ ] 11.3 The API builds a managed-identity credential (design D13). Verify:
+- [x] 11.3 The API builds a managed-identity credential (design D13). Verify:
       `apps/api/src/email-sender.test.ts` covers "A user-assigned identity is selected by its
       client id" (a `ManagedIdentityCredential` for the configured client id, the
       system-assigned one without it), with `@azure/identity` mocked.
