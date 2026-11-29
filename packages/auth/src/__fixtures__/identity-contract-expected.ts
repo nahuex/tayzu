@@ -1,7 +1,7 @@
 /**
  * The identity change's telemetry contract as design.md's "Observability
  * contract" tables state it (043, task 15.1; extended by 044 task 12.1,
- * 045 task 9.1, 003 tasks 3.9 and 3.11 and 048 tasks 8.1, 10.1 and 12.3), written out once so that
+ * 045 task 9.1, 003 tasks 3.9 and 3.11 and 048 tasks 8.1, 10.1, 12.3 and 12.8 (Q39)), written out once so that
  * `telemetry/identity-contract.test.ts` and `apps/api`'s
  * `otel-smoke-check.int.test.ts` assert the same thing. It is the spec side of
  * the comparison: nothing here is derived from `identity-contract.ts`.
@@ -22,6 +22,13 @@ export interface ExpectedSpan {
   readonly attributes: readonly string[];
   /** Attributes that a span may omit (set only once a step has run). */
   readonly conditional?: readonly string[];
+  /**
+   * The closed value set of an attribute on this span only (048 Q39), for a key whose
+   * contract-wide set in `EXPECTED_ATTRIBUTE_VALUES` belongs to another signal: `error.type` is
+   * `authz_unavailable` on `identity.internal_error` and `warning_failed` on
+   * `identity.organization.purge_warning`, so neither set may absorb the other.
+   */
+  readonly values?: Readonly<Record<string, readonly string[]>>;
 }
 
 export interface ExpectedMetric {
@@ -99,8 +106,16 @@ export const EXPECTED_SPANS: readonly ExpectedSpan[] = [
     conditional: [TENANT],
   },
   // 048 (design D14 and "Observability contract", Spans): the pre-purge warning job, `INTERNAL`,
-  // one span per claimed marker, with the tenant required and no conditional attribute.
-  { name: 'identity.organization.purge_warning', attributes: [TENANT] },
+  // one span per claimed marker, with the tenant required. Q39: a failed warning (the provider
+  // refused an administrator, or the administrator lookup failed) is an expected, handled error,
+  // so `error.type` is its only conditional attribute and `warning_failed` its only value on this
+  // span (`internal` stays for unexpected throws, which `001`'s rule covers).
+  {
+    name: 'identity.organization.purge_warning',
+    attributes: [TENANT],
+    conditional: ['error.type'],
+    values: { 'error.type': ['warning_failed'] },
+  },
 ];
 
 export const EXPECTED_METRICS: readonly ExpectedMetric[] = [
@@ -664,7 +679,8 @@ export const EXPECTED_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
     'other',
   ],
   // 048 design D11 and "Observability contract", Log events: the only `error.type` of
-  // `identity.internal_error`.
+  // `identity.internal_error`. The span-scoped `warning_failed` of
+  // `identity.organization.purge_warning` (Q39) is in that span's `values`, not here.
   'error.type': ['authz_unavailable'],
   // 048 design D14 and "Observability contract", Metrics: the outcome of one pre-purge warning.
   'tayzu.identity.org_deletion_warning.outcome': ['dispatched', 'failed'],

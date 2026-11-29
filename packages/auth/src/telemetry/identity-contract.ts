@@ -14,6 +14,11 @@ export interface IdentitySpanDeclaration {
   readonly attributes: readonly string[];
   /** Attributes that a span may omit (set only once a step has run). */
   readonly conditional?: readonly string[];
+  /**
+   * Closed value sets of this span's own attributes (048 Q39), for a key whose contract-wide set
+   * in `IDENTITY_ATTRIBUTE_VALUES` belongs to another signal.
+   */
+  readonly values?: Readonly<Record<string, readonly string[]>>;
 }
 
 export interface IdentityMetricDeclaration {
@@ -106,8 +111,14 @@ export const IDENTITY_SPANS: readonly IdentitySpanDeclaration[] = [
   // when the session has an active organization, so never on the uniform `401`.
   { name: 'identity.session.me', attributes: [SESSION_GATE], conditional: [TENANT] },
   // 048 (design D14 and "Observability contract", Spans): the pre-purge warning job, `INTERNAL`,
-  // one span per claimed marker. The tenant is always set.
-  { name: 'identity.organization.purge_warning', attributes: [TENANT] },
+  // one span per claimed marker. The tenant is always set. Q39: a failed warning is an expected,
+  // handled error, so `error.type` is set only then, and only to `warning_failed`.
+  {
+    name: 'identity.organization.purge_warning',
+    attributes: [TENANT],
+    conditional: ['error.type'],
+    values: { 'error.type': ['warning_failed'] },
+  },
 ];
 
 export const IDENTITY_METRICS: readonly IdentityMetricDeclaration[] = [

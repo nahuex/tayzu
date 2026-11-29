@@ -174,8 +174,9 @@ function recordOutcome(tenantId: string, outcome: WarningOutcome): void {
 
 /**
  * One claimed marker's work in its `identity.organization.purge_warning` span (INTERNAL, the
- * tenant id alone). `warnMarker` never throws, so a failed warning still ends its one span; the
- * span is failed with the bounded `error.type` `internal` and carries no error text.
+ * tenant id alone). `warnMarker` never throws, so a failed warning still ends its one span. A
+ * failed warning is an expected, handled error (048 Q39): the span gets status ERROR and the
+ * bounded `error.type` `warning_failed`, with no exception event and no error text.
  */
 async function warnTenant(
   repository: ReturnType<typeof createAuthRepository>,
@@ -185,7 +186,7 @@ async function warnTenant(
   const tenantId = marker.tenant_id;
   await withIdentitySpan(PURGE_WARNING_SPAN, { 'tayzu.tenant.id': tenantId }, async (span) => {
     const outcome = await warnMarker(repository, notices, marker);
-    if (outcome === 'failed') span.fail('internal');
+    if (outcome === 'failed') span.fail('warning_failed');
     recordOutcome(tenantId, outcome);
   });
 }

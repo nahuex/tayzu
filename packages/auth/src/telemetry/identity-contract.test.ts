@@ -111,6 +111,8 @@ interface Declared {
   readonly attributes?: readonly string[];
   readonly forms?: Readonly<Record<string, readonly string[]>>;
   readonly conditional?: readonly string[];
+  /** 048 Q39: span-scoped closed value sets (see the fixture's `ExpectedSpan.values`). */
+  readonly values?: Readonly<Record<string, readonly string[]>>;
 }
 
 function asDeclared(list: unknown): Declared[] {
@@ -140,6 +142,18 @@ describe('the identity contract declares every remaining span, metric and log ev
     'span %s carries its required attributes',
     (name, expected) => {
       expect(sorted(byName(spans, name)?.attributes)).toEqual(sorted(expected.attributes));
+    },
+  );
+
+  // 048 Q39: every span's conditional attributes and span-scoped value sets equal the fixture's
+  // (a span with none in the fixture declares none).
+  it.each(EXPECTED_SPANS.map((span) => [span.name, span] as const))(
+    'span %s declares exactly its conditional attributes and span-scoped value sets',
+    (name, expected) => {
+      const declared = byName(spans, name);
+      expect(declared, `${name} is declared`).toBeDefined();
+      expect(sorted(declared?.conditional)).toEqual(sorted(expected.conditional));
+      expect(declared?.values ?? {}).toEqual(expected.values ?? {});
     },
   );
 
@@ -911,17 +925,19 @@ describe('the identity contract declares the 048 pre-purge warning names (task 1
   const metrics = asDeclared(contract.IDENTITY_METRICS);
   const events = asDeclared(contract.IDENTITY_LOG_EVENTS);
 
-  it('declares identity.organization.purge_warning once, with only the tenant id, required and never conditional', () => {
+  // Q39 (task 12.8) replaced "no conditional attribute": `error.type` is the span's only
+  // conditional attribute (the 12.8 describe below pins it); the tenant stays the only required one.
+  it('declares identity.organization.purge_warning once, with only the tenant id required, never conditional', () => {
     const expected = EXPECTED_SPANS.find((span) => span.name === PURGE_WARNING_SPAN);
     expect(expected, `fixture has ${PURGE_WARNING_SPAN}`).toBeDefined();
     expect(expected?.attributes).toEqual([TENANT_ID]);
-    expect(expected?.conditional ?? []).toEqual([]);
+    expect(expected?.conditional ?? []).not.toContain(TENANT_ID);
 
     expect(spans.filter((span) => span.name === PURGE_WARNING_SPAN)).toHaveLength(1);
     const declared = byName(spans, PURGE_WARNING_SPAN);
     expect(declared, `${PURGE_WARNING_SPAN} is declared`).toBeDefined();
     expect(declared?.attributes).toEqual([TENANT_ID]);
-    expect(declared?.conditional ?? []).toEqual([]);
+    expect(declared?.conditional ?? []).not.toContain(TENANT_ID);
   });
 
   it('declares tayzu.identity.org_deletion_warnings once, with only its outcome attribute', () => {
@@ -1000,11 +1016,100 @@ describe('the identity contract declares the 048 pre-purge warning names (task 1
         ];
       }),
     ];
-    expect(keys.sort()).toEqual(sorted([TENANT_ID, WARNING_OUTCOME, TENANT_ID, TENANT_ID]));
+    // Q39: the span's conditional `error.type` (a bounded code, `warning_failed`) is the one key
+    // besides the tenant ids and the outcome.
+    expect(keys.sort()).toEqual(
+      sorted([TENANT_ID, 'error.type', WARNING_OUTCOME, TENANT_ID, TENANT_ID]),
+    );
     for (const key of keys) {
       expect(key).not.toMatch(
         /email|recipient|address|name|url|link|subject|body|message|stack|exception|actor|user/,
       );
     }
+  });
+});
+
+/*
+ * Task 12.8 of openspec/changes/048-production-hardening (design D14, Resolved decision Q39, and
+ * "Observability contract" -> Spans: "`identity.organization.purge_warning` | job, one per
+ * claimed marker | `tayzu.tenant.id` | `error.type` (`warning_failed`) on a failed warning
+ * (Q39)"). Q39: "A failed warning (the provider refused an administrator, or the administrator
+ * lookup failed) is an expected, handled error under `001`'s rule: its
+ * `identity.organization.purge_warning` span gets status ERROR and `error.type`
+ * `warning_failed`, a bounded code, with no exception event ... `internal` stays for unexpected
+ * throws."
+ *
+ * ## Representation
+ *
+ * `IDENTITY_ATTRIBUTE_VALUES` is keyed by attribute only, and its `error.type` entry is pinned
+ * (task 10.1) as "the only `error.type` of `identity.internal_error`", `['authz_unavailable']`.
+ * Span `error.type` values are not in it today (the catalog codes and `internal` of the other
+ * identity spans are bounded by `001`'s rule, and the smoke check's closed-set guard reads only
+ * `tayzu.identity.*` keys). Widening that entry to `['authz_unavailable', 'warning_failed']`
+ * would let `identity.internal_error` carry `warning_failed` and the span carry
+ * `authz_unavailable` without any test noticing, so the span records its own set instead: a new
+ * optional `values` field on the span declaration, `Record<attributeKey, string[]>`, the closed
+ * set of that attribute on that span only, the same shape as `IDENTITY_ATTRIBUTE_VALUES`.
+ *
+ * ## Production symbols expected (`./identity-contract.js`)
+ *
+ * - `IdentitySpanDeclaration` gains `readonly values?: Readonly<Record<string, readonly
+ *   string[]>>`.
+ * - The `identity.organization.purge_warning` entry becomes `{ name, attributes:
+ *   ['tayzu.tenant.id'], conditional: ['error.type'], values: { 'error.type':
+ *   ['warning_failed'] } }`.
+ * - `IDENTITY_ATTRIBUTE_VALUES['error.type']` stays `['authz_unavailable']`.
+ *
+ * ## Why this fails right now
+ *
+ * The span declares no conditional attribute and no span-scoped value set (assertion failures);
+ * the 043 per-span conditional check above fails for the same reason.
+ */
+describe('the identity contract declares the failed-warning error.type of the purge warning span (048 task 12.8, Q39)', () => {
+  const ERROR_TYPE = 'error.type';
+  const contract = identityContract as unknown as {
+    IDENTITY_SPANS: readonly Declared[];
+    IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[]>>;
+  };
+  const spans = asDeclared(contract.IDENTITY_SPANS);
+
+  it('the fixture states the design row: tenant required, error.type the only conditional attribute, warning_failed its only value', () => {
+    const expected = EXPECTED_SPANS.find((span) => span.name === PURGE_WARNING_SPAN);
+    expect(expected, `fixture has ${PURGE_WARNING_SPAN}`).toBeDefined();
+    expect(expected?.attributes).toEqual([TENANT_ID]);
+    expect(expected?.conditional).toEqual([ERROR_TYPE]);
+    expect(expected?.values).toEqual({ [ERROR_TYPE]: ['warning_failed'] });
+  });
+
+  it('declares error.type as the only conditional attribute of identity.organization.purge_warning', () => {
+    const declared = byName(spans, PURGE_WARNING_SPAN);
+    expect(declared, `${PURGE_WARNING_SPAN} is declared`).toBeDefined();
+    expect(declared?.attributes).toEqual([TENANT_ID]);
+    expect(declared?.conditional).toEqual([ERROR_TYPE]);
+  });
+
+  it('declares warning_failed as the only error.type of identity.organization.purge_warning, never internal', () => {
+    const declared = byName(spans, PURGE_WARNING_SPAN);
+    expect(declared?.values, `${PURGE_WARNING_SPAN} declares its span-scoped value sets`).toEqual({
+      [ERROR_TYPE]: ['warning_failed'],
+    });
+    expect(declared?.values?.[ERROR_TYPE] ?? []).not.toContain('internal');
+  });
+
+  it('keeps authz_unavailable as the only contract-wide error.type (identity.internal_error), not widened by the span', () => {
+    expect(EXPECTED_ATTRIBUTE_VALUES[ERROR_TYPE]).toEqual(['authz_unavailable']);
+    expect(contract.IDENTITY_ATTRIBUTE_VALUES[ERROR_TYPE]).toEqual(['authz_unavailable']);
+  });
+
+  it('no other identity span declares a span-scoped value set', () => {
+    const others = spans.filter(
+      (span) => span.name !== PURGE_WARNING_SPAN && Object.keys(span.values ?? {}).length > 0,
+    );
+    expect(others.map((span) => span.name)).toEqual([]);
+    expect(
+      EXPECTED_SPANS.filter(
+        (span) => span.name !== PURGE_WARNING_SPAN && Object.keys(span.values ?? {}).length > 0,
+      ).map((span) => span.name),
+    ).toEqual([]);
   });
 });

@@ -102,8 +102,15 @@
  * refuses to start, before any pool or email, with `TAYZU_TELEMETRY_DISABLED=true` or no OTLP
  * endpoint (`045` Q178), and refuses a database role other than its own"; "One span,
  * `identity.organization.purge_warning`, per tenant"; "the job flushes telemetry before it
- * exits". The span table: `INTERNAL`, required attribute `tayzu.tenant.id`, no conditional
- * attribute. The task's Verify clause: the guard "under any `NODE_ENV`", "a run under another
+ * exits". The span table: `INTERNAL`, required attribute `tayzu.tenant.id`, and
+ * "`error.type` (`warning_failed`) on a failed warning (Q39)". Q39: "A failed warning (the
+ * provider refused an administrator, or the administrator lookup failed) is an expected, handled
+ * error under `001`'s rule: its `identity.organization.purge_warning` span gets status ERROR and
+ * `error.type` `warning_failed`, a bounded code, with no exception event ... `internal` stays
+ * for unexpected throws." So a failed tenant's span carries exactly `{ tayzu.tenant.id,
+ * error.type: 'warning_failed' }`, status ERROR with no status message and no `exception`
+ * event, and a warned tenant's span exactly `{ tayzu.tenant.id }` with status UNSET or OK. The
+ * task's Verify clause: the guard "under any `NODE_ENV`", "a run under another
  * database role refused before any claim", and "the audit event exported by the time the
  * process ends".
  *
@@ -1623,6 +1630,27 @@ function purgeWarningSpans(harness: TelemetryTestHarness) {
   return harness.spanExporter.getFinishedSpans().filter((span) => span.name === PURGE_WARNING_SPAN);
 }
 
+/**
+ * A warned (not failed) tenant's span: exactly `tayzu.tenant.id`, status UNSET or OK, and no
+ * `exception` event (Q39: only a failed warning sets `error.type` and ERROR).
+ */
+function expectWarnedSpan(
+  span: ReturnType<typeof purgeWarningSpans>[number] | undefined,
+  tenant: SeededTenant,
+): void {
+  expect(span, `a ${PURGE_WARNING_SPAN} span for the warned tenant`).toBeDefined();
+  expect(span?.attributes, 'exactly the declared attribute').toEqual({
+    'tayzu.tenant.id': tenant.tenantId,
+  });
+  expect([api.SpanStatusCode.UNSET, api.SpanStatusCode.OK], 'status UNSET or OK').toContain(
+    span?.status.code,
+  );
+  expect(
+    span?.events.filter((event) => event.name === 'exception'),
+    'no exception event',
+  ).toEqual([]);
+}
+
 /** Nothing of the job's own names reached the harness: no seen or failure event, no point, no span. */
 async function expectNoJobSignal(harness: TelemetryTestHarness): Promise<void> {
   await harness.forceFlush();
@@ -1915,9 +1943,7 @@ describe('the warning job needs telemetry and its own role, and flushes before i
         const own = spans.filter((span) => span.attributes['tayzu.tenant.id'] === tenant.tenantId);
         expect(own, `exactly one ${PURGE_WARNING_SPAN} for the claimed tenant`).toHaveLength(1);
         expect(own[0]?.kind, 'INTERNAL').toBe(api.SpanKind.INTERNAL);
-        expect(own[0]?.attributes, 'exactly the declared attribute').toEqual({
-          'tayzu.tenant.id': tenant.tenantId,
-        });
+        expectWarnedSpan(own[0], tenant);
       }
       expect(
         spans.filter((span) => span.attributes['tayzu.tenant.id'] === unclaimed.tenantId),
@@ -1950,6 +1976,84 @@ describe('the warning job needs telemetry and its own role, and flushes before i
       expect(own[0]?.kind, 'INTERNAL').toBe(api.SpanKind.INTERNAL);
       expectInNoSignal(harness, text);
     });
+
+    /*
+     * Q39 (task 12.8): each kind of failed warning ends its span as an expected, handled error,
+     * and the other tenant's span is a success.
+     */
+    it.each([
+      {
+        failure: 'a provider that fails every administrator of the first tenant reached',
+        drive: (tenants: readonly SeededTenant[], text: string) =>
+          Promise.resolve(failingSender(harness, tenants, text)),
+      },
+      {
+        failure: 'a provider that refuses only one administrator of the first tenant reached',
+        drive: (tenants: readonly SeededTenant[], text: string) =>
+          Promise.resolve(failingSender(harness, tenants, text, true)),
+      },
+      {
+        failure: 'an administrator lookup that fails for the first tenant reached',
+        drive: async (tenants: readonly SeededTenant[], text: string) => {
+          const lookup = failingLookupPool(await authPool(), tenants, text);
+          return Object.assign(recordingSender(harness, tenants), {
+            authPool: lookup,
+            failing: lookup.failing,
+          });
+        },
+      },
+    ])(
+      'GIVEN two tenants due in 30 hours and $failure, WHEN the warning job runs, THEN the failed tenant span has status ERROR with no status message, exactly tayzu.tenant.id and error.type warning_failed and no exception event, and the other tenant span exactly tayzu.tenant.id with status UNSET or OK',
+      async ({ drive }) => {
+        const tenants = [await seedTenant(30, 'pending'), await seedTenant(30, 'pending')];
+        const text = failureText();
+        const driven: EmailSender & {
+          readonly failing: () => SeededTenant | undefined;
+          readonly authPool?: Pool;
+        } = await drive(tenants, text);
+
+        await runPurgeWarning({
+          pool: await warningPool(),
+          authPool: driven.authPool ?? (await authPool()),
+          sender: driven,
+          recipientKeySecret: `purge-warning-test-only-secret-${randomUUID()}`,
+          capStore: roomyNoticeStore(),
+          tenantIds: tenants.map((tenant) => tenant.tenantId),
+          telemetry: harnessTelemetry(harness),
+        });
+
+        const failing = driven.failing();
+        if (failing === undefined) throw new Error('the failure was never triggered');
+        const [other] = tenants.filter((tenant) => tenant !== failing);
+        if (other === undefined) throw new Error('a second tenant');
+        await harness.forceFlush();
+        const spans = purgeWarningSpans(harness);
+        expect(spans, 'one span per claimed tenant').toHaveLength(tenants.length);
+        const spanOf = (tenant: SeededTenant) =>
+          spans.filter((span) => span.attributes['tayzu.tenant.id'] === tenant.tenantId);
+
+        const failed = spanOf(failing);
+        expect(failed, `exactly one ${PURGE_WARNING_SPAN} for the failed tenant`).toHaveLength(1);
+        expect(failed[0]?.kind, 'INTERNAL').toBe(api.SpanKind.INTERNAL);
+        expect(failed[0]?.status.code, 'a failed warning ends its span with ERROR').toBe(
+          api.SpanStatusCode.ERROR,
+        );
+        expect(failed[0]?.status.message ?? '', 'no status message').toBe('');
+        expect(failed[0]?.attributes, 'exactly the tenant and the bounded error.type').toEqual({
+          'tayzu.tenant.id': failing.tenantId,
+          'error.type': 'warning_failed',
+        });
+        expect(
+          failed[0]?.events.filter((event) => event.name === 'exception'),
+          'an expected, handled error records no exception event',
+        ).toEqual([]);
+
+        const warned = spanOf(other);
+        expect(warned, `exactly one ${PURGE_WARNING_SPAN} for the warned tenant`).toHaveLength(1);
+        expectWarnedSpan(warned[0], other);
+        expectInNoSignal(harness, text);
+      },
+    );
   });
 
   describe('the audit event is exported by the time the job ends', () => {

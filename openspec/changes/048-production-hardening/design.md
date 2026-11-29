@@ -695,7 +695,7 @@ email and URL.
 
 | Span name                              | When | Required attributes | Conditional attributes |
 | -------------------------------------- | ---- | ------------------- | ---------------------- |
-| `identity.organization.purge_warning`  | job, one per claimed marker | `tayzu.tenant.id` | — |
+| `identity.organization.purge_warning`  | job, one per claimed marker | `tayzu.tenant.id` | `error.type` (`warning_failed`) on a failed warning (Q39) |
 
 `INTERNAL`, `001`'s error and sanitization rules verbatim. The HTTP server span of
 `POST /v1/csp-reports` comes from the existing instrumentation with its fixed path; no other
@@ -941,6 +941,7 @@ con las opciones recomendadas"). Q2 to Q4 govern `046` and are recorded here for
 | Q36 | ⛔ Checkpoint 3: migration `0016_backchannel_logout_replay_uq` (task 7.4, D8) | The partial unique index `verification_backchannel_logout_uq` on `auth.verification (identifier)` where `starts_with(identifier, 'backchannel-logout:')`, and its down script, as presented in chat. Approved by the human in chat on 2026-11-28 ("apruebo contina"). |
 | Q37 | ZAP's CSP notice on `report-uri` (DAST, rule 10055) | ZAP's baseline flags alertRef 10055-3 ("report-uri is deprecated in favor of report-to") once D9 adds the report directives, and its rules file takes only plugin ids. Rule 10055 is set to INFO in `.zap/rules.tsv` with that reason; the exact policy stays guarded on every response by `headers.int.test.ts`, `csp-nonce.http.int.test.ts` and `web-page-rules.http.int.test.ts`. Answered by the human in chat on 2026-11-28, recommended option (the alternatives were dropping `report-uri`, which reverses Q10, or an alert filter by alertRef in both the script and the CI action). |
 | Q38 | Checkpoint 3: migration `0017_tenant_deletion_warning` (task 12.1, D14) | Approved as presented in chat on 2026-11-29: the `warned_at` column, the guarded `tayzu_purge_warning` role, its `USAGE` on `public`, the column-level `SELECT (tenant_id, purge_after, state, warned_at)` and `UPDATE (warned_at)` grants and the `purge_warning_select` and `purge_warning_update` policies; the down script leaves the role (it is cluster-wide), unlike `0013`'s down, which drops its roles. Answered by the human in chat, recommended option. |
+| Q39 | The span of a failed pre-purge warning (12.8, D14) | A failed warning (the provider refused an administrator, or the administrator lookup failed) is an expected, handled error under `001`'s rule: its `identity.organization.purge_warning` span gets status ERROR and `error.type` `warning_failed`, a bounded code, with no exception event, because the error is never read (no provider text reaches a signal) and `catalog.security.org_deletion_warning_failed` already reports it. `internal` stays for unexpected throws. Found by the group 12 observability audit (the job set `internal` with no exception event). Answered by the human in chat on 2026-11-29, recommended option. |
 
 ## Open Questions
 
