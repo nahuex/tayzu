@@ -497,7 +497,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       subject), and the ACS adapter, the non-sending sender and the notice dispatcher's
       template list accept the new kind (`azure-communication-email.test.ts`,
       `non-sending-sender.test.ts`, `notices.test.ts`).
-- [ ] 12.5 The job claims each marker in the window once (design D14, Q24). Verify:
+- [x] 12.5 The job claims each marker in the window once (design D14, Q24). Verify:
       `apps/api/src/purge-warning-job.int.test.ts` covers "Only markers due in 24 to 48 hours
       are warned" and "A marker is warned once" (two runs in sequence and two concurrent runs),
       with `catalog.audit.org_deletion_marker_seen` emitted once per claimed marker before its

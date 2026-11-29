@@ -95,6 +95,7 @@ export {
   type RateLimitScope,
 } from './rate-limit/pre-auth-rate-limit.js';
 export {
+  createBucketStoreAdapter,
   createRateLimitBucketStore,
   type RateLimitBucketStore,
   type RateLimitBucketStoreOptions,

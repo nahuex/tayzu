@@ -3,6 +3,7 @@
  * (task 6.10 of change 043; `auth.rate_limit`, hashed keys, no migration).
  * Windows follow `002`'s store semantics (Resolved decision Q66).
  */
+import { drizzleAdapter, type DB } from '@better-auth/drizzle-adapter';
 import type { DBAdapter } from 'better-auth/types';
 
 import {
@@ -49,4 +50,18 @@ export function createRateLimitBucketStore(
       return result;
     },
   };
+}
+
+/**
+ * The store's adapter for a host that builds no Better Auth instance (`048` design D14,
+ * Resolved decision Q23): the pre-purge warning job holds `tayzu_auth` for the notice buckets
+ * but no `BETTER_AUTH_SECRETS`. It is the adapter `createAuth` configures (Drizzle, schema
+ * `auth`, the `rateLimit` table registered by `storage: 'database'`), so both share one
+ * `auth.rate_limit` row per bucket. `db` is a Drizzle handle of a `tayzu_auth` pool with
+ * `authSchema`.
+ */
+export function createBucketStoreAdapter(db: DB): DBAdapter {
+  return drizzleAdapter(db, { provider: 'pg', schemaName: 'auth' })({
+    rateLimit: { enabled: false, storage: 'database' },
+  });
 }
