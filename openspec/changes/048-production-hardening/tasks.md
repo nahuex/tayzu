@@ -502,7 +502,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       are warned" and "A marker is warned once" (two runs in sequence and two concurrent runs),
       with `catalog.audit.org_deletion_marker_seen` emitted once per claimed marker before its
       send.
-- [ ] 12.6 The warning goes through the notice controls (design D14). Verify:
+- [x] 12.6 The warning goes through the notice controls (design D14). Verify:
       `apps/api/src/purge-warning-job.int.test.ts` covers "The warning is under the notice
       controls" (kill switch, per-tenant cap, recipient bucket, disabled tenant) and "The
       warning goes to at most 20 administrators".

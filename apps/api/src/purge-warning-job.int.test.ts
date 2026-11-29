@@ -29,8 +29,39 @@
  * purgeDate }` through the notice dispatcher of `src/identity/notices.ts` to the tenant's
  * administrators (`authRepository.administratorsOf`: the `owner` and `admin` members). The
  * cancelled scenario is extended with a purged marker inside the window (task 12.1's matrix).
- * The notice controls (12.6), failures, the counter and the span (12.7, 12.8) are not
- * asserted here.
+ * Failures, the counter and the span (12.7, 12.8) are not asserted here.
+ *
+ * Task 12.6 (design D14, Resolved decision Q24) adds the notice controls (quoted):
+ *
+ * > #### Scenario: The warning is under the notice controls
+ * >
+ * > - **GIVEN** the kill switch is on, or the per-tenant notice cap is exhausted, or a
+ * >   recipient's notice bucket is full, or the tenant is on the list of disabled tenants
+ * > - **WHEN** the warning job runs for that tenant's due marker
+ * > - **THEN** no email goes to the affected recipients, the suppression is logged with the
+ * >   template `org_deletion_warning` and the reason, and the marker is still recorded as
+ * >   warned
+ *
+ * > #### Scenario: The warning goes to at most 20 administrators
+ * >
+ * > - **GIVEN** an organization with 25 administrators and a marker due in 30 hours
+ * > - **WHEN** the warning job runs
+ * > - **THEN** exactly 20 warnings are sent, to the administrators who have been members the
+ * >   longest, and the truncation is logged
+ *
+ * D14 sends through the notice dispatcher of `src/identity/notices.ts` (kill switch, disabled
+ * tenants, per-tenant notice cap, the notices' own per-recipient bucket, 20 longest-standing
+ * administrators, the suppression and truncation events). Its events are `043`'s:
+ * `catalog.security.notice_suppressed` (WARN; `tayzu.tenant.id`,
+ * `tayzu.identity.notice.template`, `tayzu.identity.notice.suppression` = `global` | `tenant`
+ * | `recipient` | `truncated`, `tayzu.identity.notice.dropped`) and, for a disabled tenant,
+ * `catalog.security.email_tenant_blocked` (WARN; `tayzu.tenant.id`,
+ * `tayzu.identity.email.template`), whose name is the reason. "Still recorded as warned" is
+ * at most once (Q24): a suppressed warning is never retried, so a later run with every
+ * control lifted sends nothing for that marker. The controls are driven through a cap store
+ * double, and once more through the job's default store over `auth.rate_limit`, filled with
+ * the request path's notice rules (`server.ts`: `notice_tenant` 60 per hour,
+ * `notice_recipient` 3 per day), so the job counts in the same buckets as the request path.
  *
  * ## Production symbols expected
  *
@@ -95,7 +126,15 @@
 import { registration, type TelemetryTestHarness } from './__fixtures__/link-telemetry.js';
 import { randomUUID } from 'node:crypto';
 
-import type { EmailSender, EmailTemplate } from '@tayzu/auth';
+import {
+  AuthRateLimitedError,
+  authSchema,
+  createBucketStoreAdapter,
+  createRateLimitBucketStore,
+  type EmailSender,
+  type EmailTemplate,
+} from '@tayzu/auth';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Pool, PoolClient } from 'pg';
 import { beforeEach, describe, expect, it } from 'vitest';
 
@@ -105,10 +144,15 @@ import {
   getPurgeWarningTestDatabase,
 } from '../../../packages/db/src/harness.js';
 import { runPurgeWarning } from '../scripts/purge-warning-job.js';
+import { createDbEmailCapStore } from './identity/email-cap-store.js';
 import type { EmailCapStore } from './identity/email-tenant-gate.js';
+import { recipientKey } from './identity/recipient-key.js';
 import type { Telemetry } from './telemetry.js';
 
 const SEEN_EVENT = 'catalog.audit.org_deletion_marker_seen';
+const SUPPRESSED_EVENT = 'catalog.security.notice_suppressed';
+const BLOCKED_EVENT = 'catalog.security.email_tenant_blocked';
+const WARNING_TEMPLATE = 'org_deletion_warning';
 
 function registeredHarness(): TelemetryTestHarness {
   if ('error' in registration) {
@@ -159,8 +203,15 @@ interface SeededTenant {
   readonly member: string;
 }
 
-/** A user of `tenantId` with `role`; returns the address. */
-async function seedMember(tenantId: string, role: 'owner' | 'admin' | 'member'): Promise<string> {
+/**
+ * A user of `tenantId` with `role`, a member since `minutesAgo` minutes before the seeding
+ * statement's `now()`; returns the address.
+ */
+async function seedMember(
+  tenantId: string,
+  role: 'owner' | 'admin' | 'member',
+  minutesAgo = 0,
+): Promise<string> {
   const userId = `user-${randomUUID()}`;
   const email = `purge-warning-${role}-${randomUUID()}@example.test`;
   await ownerQuery(
@@ -170,8 +221,8 @@ async function seedMember(tenantId: string, role: 'owner' | 'admin' | 'member'):
   );
   await ownerQuery(
     `insert into auth.member (id, organization_id, user_id, role, created_at)
-     values ($1, $2, $3, $4, now())`,
-    [`member-${randomUUID()}`, tenantId, userId, role],
+     values ($1, $2, $3, $4, now() - make_interval(mins => $5::int))`,
+    [`member-${randomUUID()}`, tenantId, userId, role, minutesAgo],
   );
   return email;
 }
@@ -184,6 +235,15 @@ async function seedMember(tenantId: string, role: 'owner' | 'admin' | 'member'):
  * carries a warned time.
  */
 async function seedTenant(hoursToPurge: number, state: MarkerState): Promise<SeededTenant> {
+  const tenantId = await seedOrganization(hoursToPurge, state);
+  const owner = await seedMember(tenantId, 'owner');
+  const admin = await seedMember(tenantId, 'admin');
+  const member = await seedMember(tenantId, 'member');
+  return { tenantId, administrators: [owner, admin], member };
+}
+
+/** An organization and its marker (as `seedTenant`), with no member yet; returns the id. */
+async function seedOrganization(hoursToPurge: number, state: MarkerState): Promise<string> {
   const tenantId = `org-${randomUUID()}`;
   await ownerQuery(
     'insert into auth.organization (id, name, slug, created_at) values ($1, $2, $3, now())',
@@ -203,10 +263,7 @@ async function seedTenant(hoursToPurge: number, state: MarkerState): Promise<See
              case when $4::text = 'cancelled' then $5::text end)`,
     [tenantId, hoursToPurge, `actor-${randomUUID()}`, state, `actor-${randomUUID()}`],
   );
-  const owner = await seedMember(tenantId, 'owner');
-  const admin = await seedMember(tenantId, 'admin');
-  const member = await seedMember(tenantId, 'member');
-  return { tenantId, administrators: [owner, admin], member };
+  return tenantId;
 }
 
 // ---------------------------------------------------------------------------
@@ -528,6 +585,386 @@ describe('the pre-purge warning claims each marker in the window once (048 task 
       expect((await readMarker(unlisted.tenantId)).warnedAt, 'not claimed').toBeNull();
       await harness.forceFlush();
       expect(seenRecords(harness, unlisted.tenantId), 'no seen event').toHaveLength(0);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 12.6: the notice controls (D14, Q24).
+
+function eventRecords(harness: TelemetryTestHarness, eventName: string, tenantId: string) {
+  return harness.logExporter
+    .getFinishedLogRecords()
+    .filter(
+      (record) =>
+        record.eventName === eventName && record.attributes['tayzu.tenant.id'] === tenantId,
+    );
+}
+
+/** Exactly one `notice_suppressed` for the tenant, with the warning template and the reason. */
+function expectSuppressedOnce(
+  harness: TelemetryTestHarness,
+  tenant: { readonly tenantId: string; readonly administrators: readonly string[] },
+  suppression: 'global' | 'tenant' | 'recipient' | 'truncated',
+  dropped: number,
+): void {
+  const records = eventRecords(harness, SUPPRESSED_EVENT, tenant.tenantId);
+  expect(records, `exactly one ${SUPPRESSED_EVENT} for the tenant`).toHaveLength(1);
+  expect(records[0]?.severityText, 'the declared severity').toBe('WARN');
+  expect(records[0]?.attributes, 'the template, the reason and a count').toEqual({
+    'tayzu.tenant.id': tenant.tenantId,
+    'tayzu.identity.notice.template': WARNING_TEMPLATE,
+    'tayzu.identity.notice.suppression': suppression,
+    'tayzu.identity.notice.dropped': dropped,
+  });
+  expectNoAddress(records, tenant.administrators);
+}
+
+/** A suppression or truncation event never carries an address. */
+function expectNoAddress(
+  records: readonly { readonly attributes: unknown; readonly body?: unknown }[],
+  addresses: readonly string[],
+): void {
+  const serialized = JSON.stringify(
+    records.map((record) => ({ attributes: record.attributes, body: record.body })),
+  );
+  for (const address of addresses) {
+    expect(serialized, 'no address in the event').not.toContain(address);
+  }
+}
+
+interface ConsumedCap {
+  readonly scope: string;
+  readonly key: string;
+}
+
+/**
+ * A notice cap store double: `notice_tenant` refuses for the tenants in `exhaustedTenants`,
+ * `notice_recipient` refuses for the recipient keys in `fullRecipientKeys`, both with the
+ * dispatcher's `AuthRateLimitedError`; everything else in those two scopes is allowed. Any
+ * other scope is unexpected.
+ */
+function controlledNoticeStore(controls: {
+  readonly exhaustedTenants?: readonly string[];
+  readonly fullRecipientKeys?: readonly string[];
+}): EmailCapStore & { readonly consumed: readonly ConsumedCap[] } {
+  const exhausted = new Set(controls.exhaustedTenants ?? []);
+  const full = new Set(controls.fullRecipientKeys ?? []);
+  const consumed: ConsumedCap[] = [];
+  return {
+    consumed,
+    consume(scope, key) {
+      consumed.push({ scope, key });
+      if (scope === 'notice_tenant') {
+        return exhausted.has(key)
+          ? Promise.reject(new AuthRateLimitedError(3600))
+          : Promise.resolve();
+      }
+      if (scope === 'notice_recipient') {
+        return full.has(key) ? Promise.reject(new AuthRateLimitedError(3600)) : Promise.resolve();
+      }
+      return Promise.reject(new Error(`unexpected scope ${scope}`));
+    },
+  };
+}
+
+/**
+ * The request path's notice buckets on `auth.rate_limit` (`server.ts` defaults:
+ * `notice_tenant` 60 per hour, `notice_recipient` 3 per day), over the `tayzu_auth` pool.
+ */
+async function requestPathNoticeStore(): Promise<EmailCapStore> {
+  return createDbEmailCapStore({
+    store: createRateLimitBucketStore({
+      adapter: createBucketStoreAdapter(drizzle(await authPool(), { schema: authSchema })),
+      rules: {
+        notice_tenant: { max: 60, window: 3600 },
+        notice_recipient: { max: 3, window: 86_400 },
+      },
+    }),
+  });
+}
+
+/** Consumes `count` hits of `scope` for `key` through `store`; each must be allowed. */
+async function fillBucket(
+  store: EmailCapStore,
+  scope: 'notice_tenant' | 'notice_recipient',
+  key: string,
+  count: number,
+): Promise<void> {
+  for (let hit = 0; hit < count; hit += 1) {
+    await store.consume(scope, key);
+  }
+}
+
+describe('the pre-purge warning goes through the notice controls (048 task 12.6, D14, Q24)', () => {
+  let harness: TelemetryTestHarness;
+
+  beforeEach(async () => {
+    harness = registeredHarness();
+    await harness.reset();
+  });
+
+  interface ControlledRun {
+    readonly sender: EmailSender;
+    readonly tenants: readonly { readonly tenantId: string }[];
+    readonly recipientKeySecret: string;
+    /** `'default'` leaves `capStore` unset: the job's own store over `authPool`. */
+    readonly capStore: EmailCapStore | 'default';
+    readonly killSwitch?: boolean;
+    readonly disabledTenantIds?: readonly string[];
+  }
+
+  async function run(options: ControlledRun): Promise<unknown> {
+    return await runPurgeWarning({
+      pool: await warningPool(),
+      authPool: await authPool(),
+      sender: options.sender,
+      recipientKeySecret: options.recipientKeySecret,
+      ...(options.capStore === 'default' ? {} : { capStore: options.capStore }),
+      ...(options.killSwitch === undefined ? {} : { killSwitch: options.killSwitch }),
+      ...(options.disabledTenantIds === undefined
+        ? {}
+        : { disabledTenantIds: options.disabledTenantIds }),
+      tenantIds: options.tenants.map((tenant) => tenant.tenantId),
+      telemetry: harnessTelemetry(harness),
+    });
+  }
+
+  function testSecret(): string {
+    return `purge-warning-test-only-secret-${randomUUID()}`;
+  }
+
+  /**
+   * At most once (Q24): the marker keeps its warned time, and a later run with every control
+   * lifted claims nothing and sends nothing for that tenant.
+   */
+  async function expectNeverRetried(
+    sender: EmailSender & { readonly sent: readonly RecordedSend[] },
+    tenant: SeededTenant,
+  ): Promise<void> {
+    const marker = await readMarker(tenant.tenantId);
+    expect(marker.warnedAt, 'the marker is still recorded as warned').not.toBeNull();
+    const before = [...tenant.administrators, tenant.member].map(
+      (address) => sendsTo(sender.sent, address).length,
+    );
+
+    await run({
+      sender,
+      tenants: [tenant],
+      recipientKeySecret: testSecret(),
+      capStore: roomyNoticeStore(),
+      killSwitch: false,
+      disabledTenantIds: [],
+    });
+
+    const after = [...tenant.administrators, tenant.member].map(
+      (address) => sendsTo(sender.sent, address).length,
+    );
+    expect(after, 'a suppressed warning is never retried').toEqual(before);
+    expect((await readMarker(tenant.tenantId)).warnedAt, 'warned_at is unchanged').toBe(
+      marker.warnedAt,
+    );
+    await harness.forceFlush();
+    expectSeenOnce(harness, tenant.tenantId);
+  }
+
+  describe('Scenario: The warning is under the notice controls', () => {
+    it('GIVEN the kill switch is on, WHEN the warning job runs for the tenant due marker, THEN no administrator is emailed, notice_suppressed names org_deletion_warning with the reason global, and the marker is still recorded as warned (never retried)', async () => {
+      const tenant = await seedTenant(30, 'pending');
+      const sender = recordingSender(harness, [tenant]);
+
+      await run({
+        sender,
+        tenants: [tenant],
+        recipientKeySecret: testSecret(),
+        capStore: roomyNoticeStore(),
+        killSwitch: true,
+      });
+
+      expectNotWarned(sender.sent, tenant);
+      await harness.forceFlush();
+      expectSuppressedOnce(harness, tenant, 'global', tenant.administrators.length);
+      expectSeenOnce(harness, tenant.tenantId);
+      await expectNeverRetried(sender, tenant);
+    });
+
+    it('GIVEN the per-tenant notice cap is exhausted for one tenant, WHEN the warning job runs, THEN none of its administrators is emailed, notice_suppressed names org_deletion_warning with the reason tenant, its marker is still recorded as warned (never retried), and another tenant is warned', async () => {
+      const capped = await seedTenant(30, 'pending');
+      const other = await seedTenant(30, 'pending');
+      const sender = recordingSender(harness, [capped, other]);
+      const store = controlledNoticeStore({ exhaustedTenants: [capped.tenantId] });
+
+      await run({
+        sender,
+        tenants: [capped, other],
+        recipientKeySecret: testSecret(),
+        capStore: store,
+      });
+
+      expectNotWarned(sender.sent, capped);
+      await expectWarnedOnce(sender.sent, other);
+      expect(
+        store.consumed.filter((call) => call.scope === 'notice_tenant').map((call) => call.key),
+        'the per-tenant cap is keyed by the tenant id',
+      ).toEqual(expect.arrayContaining([capped.tenantId, other.tenantId]));
+      await harness.forceFlush();
+      expectSuppressedOnce(harness, capped, 'tenant', capped.administrators.length);
+      expect(
+        eventRecords(harness, SUPPRESSED_EVENT, other.tenantId),
+        'nothing suppressed for the other tenant',
+      ).toHaveLength(0);
+      await expectNeverRetried(sender, capped);
+    });
+
+    it('GIVEN one administrator notice bucket is full, WHEN the warning job runs, THEN that administrator is skipped, the other is warned, notice_suppressed names org_deletion_warning with the reason recipient, and the marker is still recorded as warned (never retried)', async () => {
+      const tenant = await seedTenant(30, 'pending');
+      const [full, open] = tenant.administrators;
+      if (full === undefined || open === undefined) throw new Error('two administrators');
+      const secret = testSecret();
+      const sender = recordingSender(harness, [tenant]);
+      const store = controlledNoticeStore({ fullRecipientKeys: [recipientKey(full, secret)] });
+
+      await run({ sender, tenants: [tenant], recipientKeySecret: secret, capStore: store });
+
+      expect(sendsTo(sender.sent, full), 'the full bucket is skipped').toHaveLength(0);
+      const marker = await readMarker(tenant.tenantId);
+      const openSends = sendsTo(sender.sent, open);
+      expect(openSends, 'the other administrator is warned once').toHaveLength(1);
+      expect(openSends[0]?.template, 'the fixed warning with the purge date').toEqual({
+        kind: 'OrgPurgeWarningNotice',
+        purgeDate: marker.purgeDate,
+      });
+      expect(sendsTo(sender.sent, tenant.member), 'a plain member is never warned').toHaveLength(0);
+      for (const call of store.consumed) {
+        expect(call.key, 'a bucket key is never an address').not.toContain('example.test');
+      }
+      await harness.forceFlush();
+      expectSuppressedOnce(harness, tenant, 'recipient', 1);
+      await expectNeverRetried(sender, tenant);
+    });
+
+    it('GIVEN the tenant is on the list of disabled tenants, WHEN the warning job runs, THEN none of its administrators is emailed, email_tenant_blocked names org_deletion_warning, its marker is still recorded as warned (never retried), and another tenant is warned', async () => {
+      const disabled = await seedTenant(30, 'pending');
+      const other = await seedTenant(30, 'pending');
+      const sender = recordingSender(harness, [disabled, other]);
+
+      await run({
+        sender,
+        tenants: [disabled, other],
+        recipientKeySecret: testSecret(),
+        capStore: roomyNoticeStore(),
+        disabledTenantIds: [disabled.tenantId],
+      });
+
+      expectNotWarned(sender.sent, disabled);
+      await expectWarnedOnce(sender.sent, other);
+      await harness.forceFlush();
+      const blocked = eventRecords(harness, BLOCKED_EVENT, disabled.tenantId);
+      expect(blocked, `exactly one ${BLOCKED_EVENT} for the disabled tenant`).toHaveLength(1);
+      expect(blocked[0]?.severityText, 'the declared severity').toBe('WARN');
+      expect(blocked[0]?.attributes, 'the tenant and the warning template').toEqual({
+        'tayzu.tenant.id': disabled.tenantId,
+        'tayzu.identity.email.template': WARNING_TEMPLATE,
+      });
+      expectNoAddress(blocked, disabled.administrators);
+      expect(
+        eventRecords(harness, BLOCKED_EVENT, other.tenantId),
+        'the other tenant is not blocked',
+      ).toHaveLength(0);
+      expectSeenOnce(harness, disabled.tenantId);
+      await expectNeverRetried(sender, disabled);
+    });
+
+    it('GIVEN one administrator bucket of the request path is full (3 notices today), WHEN the warning job runs with its default store, THEN that administrator is skipped, the other is warned, and notice_suppressed names org_deletion_warning with the reason recipient', async () => {
+      const tenant = await seedTenant(30, 'pending');
+      const [full, open] = tenant.administrators;
+      if (full === undefined || open === undefined) throw new Error('two administrators');
+      const secret = testSecret();
+      await fillBucket(
+        await requestPathNoticeStore(),
+        'notice_recipient',
+        recipientKey(full, secret),
+        3,
+      );
+      const sender = recordingSender(harness, [tenant]);
+
+      await run({ sender, tenants: [tenant], recipientKeySecret: secret, capStore: 'default' });
+
+      expect(sendsTo(sender.sent, full), 'the full bucket is skipped').toHaveLength(0);
+      expect(sendsTo(sender.sent, open), 'the other administrator is warned once').toHaveLength(1);
+      expect((await readMarker(tenant.tenantId)).warnedAt, 'still warned').not.toBeNull();
+      await harness.forceFlush();
+      expectSuppressedOnce(harness, tenant, 'recipient', 1);
+    });
+
+    it('GIVEN the request path exhausted the per-tenant notice cap (60 notices this hour), WHEN the warning job runs with its default store, THEN none of its administrators is emailed and notice_suppressed names org_deletion_warning with the reason tenant', async () => {
+      const tenant = await seedTenant(30, 'pending');
+      await fillBucket(await requestPathNoticeStore(), 'notice_tenant', tenant.tenantId, 60);
+      const sender = recordingSender(harness, [tenant]);
+
+      await run({
+        sender,
+        tenants: [tenant],
+        recipientKeySecret: testSecret(),
+        capStore: 'default',
+      });
+
+      expectNotWarned(sender.sent, tenant);
+      expect((await readMarker(tenant.tenantId)).warnedAt, 'still warned').not.toBeNull();
+      await harness.forceFlush();
+      expectSuppressedOnce(harness, tenant, 'tenant', tenant.administrators.length);
+    });
+  });
+
+  describe('Scenario: The warning goes to at most 20 administrators', () => {
+    it('GIVEN an organization with 25 administrators and a marker due in 30 hours, WHEN the warning job runs, THEN exactly 20 warnings are sent, to the 20 longest-standing administrators, and the truncation is logged', async () => {
+      const tenantId = await seedOrganization(30, 'pending');
+      // Seeded out of tenure order: administrator `index` has been a member for
+      // `tenure[index]` minutes, a permutation of 1..25 (7 and 25 are coprime).
+      const tenure = Array.from({ length: 25 }, (_, index) => ((index * 7) % 25) + 1);
+      const administrators: { readonly email: string; readonly minutes: number }[] = [];
+      for (const [index, minutes] of tenure.entries()) {
+        const role = index === 0 ? 'owner' : 'admin';
+        administrators.push({ email: await seedMember(tenantId, role, minutes), minutes });
+      }
+      // A plain member older than every administrator: never a recipient, never counted.
+      const member = await seedMember(tenantId, 'member', 10_000);
+      const tenant: SeededTenant = {
+        tenantId,
+        administrators: administrators.map((admin) => admin.email),
+        member,
+      };
+      const longestStanding = [...administrators]
+        .sort((a, b) => b.minutes - a.minutes)
+        .slice(0, 20)
+        .map((admin) => admin.email);
+      const sender = recordingSender(harness, [tenant]);
+
+      await run({
+        sender,
+        tenants: [tenant],
+        recipientKeySecret: testSecret(),
+        capStore: roomyNoticeStore(),
+      });
+
+      const marker = await readMarker(tenantId);
+      const tenantSends = sender.sent.filter((send) => tenant.administrators.includes(send.to));
+      expect(tenantSends, 'exactly 20 warnings').toHaveLength(20);
+      expect(
+        tenantSends.map((send) => send.to).sort(),
+        'to the 20 longest-standing administrators',
+      ).toEqual([...longestStanding].sort());
+      for (const send of tenantSends) {
+        expect(send.template, 'the fixed warning with the purge date').toEqual({
+          kind: 'OrgPurgeWarningNotice',
+          purgeDate: marker.purgeDate,
+        });
+      }
+      expect(sendsTo(sender.sent, member), 'a plain member is never warned').toHaveLength(0);
+      expect(marker.warnedAt, 'the marker is recorded as warned').not.toBeNull();
+      await harness.forceFlush();
+      expectSuppressedOnce(harness, tenant, 'truncated', 5);
+      expectSeenOnce(harness, tenantId);
     });
   });
 });
