@@ -1,4 +1,31 @@
 /**
+ * The closed set of principal attribute keys sent to Cerbos (048 design D10,
+ * "Cerbos attribute key inventory"). Every value is an identifier, never
+ * tenant free text; a new key is a reviewed change to this constant.
+ */
+export const CERBOS_PRINCIPAL_ATTRIBUTE_KEYS = [
+  'tenantId',
+  'teams',
+  'moderatedBlueprints',
+] as const;
+
+/**
+ * The closed set of resource attribute keys sent to Cerbos (048 design D10,
+ * "Cerbos attribute key inventory"): identifiers, roles and flags only.
+ */
+export const CERBOS_RESOURCE_ATTRIBUTE_KEYS = [
+  'tenantId',
+  'blueprintId',
+  'createdBy',
+  'locked',
+  'ownerTeam',
+  'accountKind',
+  'memberRole',
+  'portRole',
+  'moderatedBlueprints',
+] as const;
+
+/**
  * Builds a Cerbos attribute map with `tenantId` as the first key. `tenantId`
  * is a plain attribute, never a Cerbos scope (D7). It is placed last in the
  * spread so `extra` can never override it.

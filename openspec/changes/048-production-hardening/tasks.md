@@ -375,7 +375,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       pass unchanged, a `_` blueprint or team is denied (fail closed), and each operation's
       answer and error code are the same as without the guard
       (`pipeline-sanitize.int.test.ts` and `authz-pipeline.int.test.ts` stay green).
-- [ ] 9.3 The attributes sent to Cerbos are a closed set (design D10). Verify:
+- [x] 9.3 The attributes sent to Cerbos are a closed set (design D10). Verify:
       `apps/api/src/cerbos-attribute-keys.int.test.ts` covers "The decision log carries no
       tenant free text" over the catalog operations and the identity operations through a
       recording Cerbos client, with `CERBOS_PRINCIPAL_ATTRIBUTE_KEYS` and
