@@ -554,15 +554,16 @@ describe('pre-auth password-check limit from the environment (task 24.12, Q39, Q
  *
  * Production symbols expected on `Config` (`apps/api/src/config.ts`):
  * - `emailProvider?: 'acs' | 'none'` (undefined only under test when unset);
- * - `acsConnectionString?: string` (from `ACS_CONNECTION_STRING`);
+ * - `acsEndpoint?: string` (from `ACS_ENDPOINT`; `048` task 11.1, design D13, replaces the
+ *   retired connection string, which is refused below);
  * - `emailRecipientDomainAllowlist: readonly string[]` (from
  *   `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST`, a comma-separated list; `[]` when unset).
  * `acs` also reads `EMAIL_SENDER_ADDRESS` (6.4); no test here depends on how.
  * Errors name the variable and never echo its value.
  */
 describe('email provider selection (043 task 6.5, Q28, Q67, Q96, Q99)', () => {
-  const ACCESS_KEY = Buffer.from('acs-'.repeat(8)).toString('base64');
-  const CONNECTION_STRING = `endpoint=https://acs-test.communication.azure.com/;accesskey=${ACCESS_KEY}`;
+  // 048 D13: the non-secret endpoint replaces the retired connection string.
+  const ENDPOINT = 'https://acs-test.communication.azure.com/';
   const mail = (
     nodeEnv: string,
     overrides: Record<string, string | undefined> = {},
@@ -598,42 +599,42 @@ describe('email provider selection (043 task 6.5, Q28, Q67, Q96, Q99)', () => {
     expect(field(config, 'emailProvider')).toBe('none');
   });
 
-  it('EMAIL_PROVIDER=acs starts in a deployed environment and reads the connection string', () => {
+  it('EMAIL_PROVIDER=acs starts in a deployed environment and reads the endpoint (048 D13)', () => {
     const config = loadConfig(
-      mail('production', { EMAIL_PROVIDER: 'acs', ACS_CONNECTION_STRING: CONNECTION_STRING }),
+      mail('production', { EMAIL_PROVIDER: 'acs', ACS_ENDPOINT: ENDPOINT }),
     );
     expect(field(config, 'emailProvider')).toBe('acs');
-    expect(field(config, 'acsConnectionString')).toBe(CONNECTION_STRING);
+    expect(field(config, 'acsEndpoint')).toBe(ENDPOINT);
   });
 
-  it('EMAIL_PROVIDER=acs without ACS_CONNECTION_STRING fails startup naming the variable', () => {
+  it('EMAIL_PROVIDER=acs without ACS_ENDPOINT fails startup naming the variable (048 D13)', () => {
     const error = thrown(() => loadConfig(mail('production', { EMAIL_PROVIDER: 'acs' })));
-    expect(error.message).toContain('ACS_CONNECTION_STRING');
+    expect(error.message).toContain('ACS_ENDPOINT');
   });
 
-  it('EMAIL_PROVIDER=acs with a blank ACS_CONNECTION_STRING fails startup naming the variable', () => {
+  it('EMAIL_PROVIDER=acs with a blank ACS_ENDPOINT fails startup naming the variable (048 D13)', () => {
     const error = thrown(() =>
-      loadConfig(mail('production', { EMAIL_PROVIDER: 'acs', ACS_CONNECTION_STRING: '  ' })),
+      loadConfig(mail('production', { EMAIL_PROVIDER: 'acs', ACS_ENDPOINT: '  ' })),
     );
-    expect(error.message).toContain('ACS_CONNECTION_STRING');
+    expect(error.message).toContain('ACS_ENDPOINT');
   });
 
-  it('no error message echoes the connection string', () => {
+  it('no error message echoes the endpoint', () => {
     const failing = [
-      mail('test', { EMAIL_PROVIDER: 'acs', ACS_CONNECTION_STRING: CONNECTION_STRING }),
-      mail('production', { EMAIL_PROVIDER: 'smtp', ACS_CONNECTION_STRING: CONNECTION_STRING }),
+      mail('test', { EMAIL_PROVIDER: 'acs', ACS_ENDPOINT: ENDPOINT }),
+      mail('production', { EMAIL_PROVIDER: 'smtp', ACS_ENDPOINT: ENDPOINT }),
     ];
     for (const attempt of failing) {
       const error = thrown(() => loadConfig(attempt));
       expect(error.message).toMatch(/EMAIL_/);
-      expect(error.message).not.toContain(CONNECTION_STRING);
-      expect(error.message).not.toContain(ACCESS_KEY);
+      expect(error.message).not.toContain(ENDPOINT);
+      expect(error.message).not.toContain('acs-test.communication.azure.com');
     }
   });
 
   it('a real provider under NODE_ENV=test without the allowlist fails startup naming it', () => {
     const error = thrown(() =>
-      loadConfig(mail('test', { EMAIL_PROVIDER: 'acs', ACS_CONNECTION_STRING: CONNECTION_STRING })),
+      loadConfig(mail('test', { EMAIL_PROVIDER: 'acs', ACS_ENDPOINT: ENDPOINT })),
     );
     expect(error.message).toContain('EMAIL_RECIPIENT_DOMAIN_ALLOWLIST');
   });
@@ -643,7 +644,7 @@ describe('email provider selection (043 task 6.5, Q28, Q67, Q96, Q99)', () => {
       loadConfig(
         mail('test', {
           EMAIL_PROVIDER: 'acs',
-          ACS_CONNECTION_STRING: CONNECTION_STRING,
+          ACS_ENDPOINT: ENDPOINT,
           EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: ' , ',
         }),
       ),
@@ -655,7 +656,7 @@ describe('email provider selection (043 task 6.5, Q28, Q67, Q96, Q99)', () => {
     const config = loadConfig(
       mail('test', {
         EMAIL_PROVIDER: 'acs',
-        ACS_CONNECTION_STRING: CONNECTION_STRING,
+        ACS_ENDPOINT: ENDPOINT,
         EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'example.com, tayzu.test',
       }),
     );
@@ -667,12 +668,12 @@ describe('email provider selection (043 task 6.5, Q28, Q67, Q96, Q99)', () => {
     const withList = loadConfig(
       mail('production', {
         EMAIL_PROVIDER: 'acs',
-        ACS_CONNECTION_STRING: CONNECTION_STRING,
+        ACS_ENDPOINT: ENDPOINT,
         EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'example.com',
       }),
     );
     const without = loadConfig(
-      mail('production', { EMAIL_PROVIDER: 'acs', ACS_CONNECTION_STRING: CONNECTION_STRING }),
+      mail('production', { EMAIL_PROVIDER: 'acs', ACS_ENDPOINT: ENDPOINT }),
     );
     expect(field(withList, 'emailRecipientDomainAllowlist')).toEqual(['example.com']);
     expect(field(without, 'emailRecipientDomainAllowlist')).toEqual([]);
@@ -2065,5 +2066,233 @@ describe('TOKEN_EXCHANGE_CLIENT_RATE_LIMIT_* (048 task 7.2, design D7, Q21)', ()
     expect(error.message).not.toContain(value);
     const other = name === MAX ? WINDOW : MAX;
     expect(error.message).not.toContain(other);
+  });
+});
+
+/**
+ * `048` task 11.1 (design D13, Resolved decision Q13): `ACS_ENDPOINT` (non-secret, an absolute
+ * `https` URL) replaces `ACS_CONNECTION_STRING` wherever `EMAIL_PROVIDER=acs`;
+ * `AZURE_CLIENT_ID` is optional; a set `ACS_CONNECTION_STRING` fails startup in every
+ * environment, whatever the provider, naming only the variable.
+ *
+ * ## Production symbols expected (ASSUMED names, mirroring the variables)
+ *
+ * ```ts
+ * // apps/api/src/config.ts
+ * export interface Config {
+ *   readonly acsEndpoint?: string; // replaces `acsConnectionString?: string`
+ *   readonly azureClientId?: string; // AZURE_CLIENT_ID, optional (D13)
+ * }
+ * ```
+ *
+ * Spec (identity-lifecycle-and-org-admin, "The email provider is reached through a managed
+ * identity"):
+ *
+ * - "The real sender needs its endpoint": WHEN the platform starts with the real provider
+ *   selected and no endpoint, or an endpoint that is not an `https` URL, THEN startup fails,
+ *   naming only the endpoint variable.
+ * - "A connection string is refused": WHEN the platform or a job starts with the retired
+ *   connection string variable set, whatever the provider and the environment, THEN startup
+ *   fails, naming only that variable.
+ *
+ * "Set" follows the precedent of the retired `BETTER_AUTH_SECRET` (`048` task 4.1, design D4):
+ * a non-blank value is set, and a blank one carries nothing and is not set.
+ */
+describe('ACS_ENDPOINT replaces ACS_CONNECTION_STRING (048 task 11.1, design D13, Q13)', () => {
+  const ENDPOINT_VARIABLE = 'ACS_ENDPOINT';
+  const RETIRED = 'ACS_CONNECTION_STRING';
+  const CLIENT_ID_VARIABLE = 'AZURE_CLIENT_ID';
+  const EVERY_ENVIRONMENT = ['test', 'production', 'staging', 'development'] as const;
+  const ENDPOINT = 'https://acs-endpoint-marker-7c3e.communication.azure.com/';
+  /** Value markers with no English word inside, so a message cannot contain them by chance. */
+  const ACCESS_KEY = Buffer.from('Kq7Zx2Wm9Rt4Lp1V').toString('base64');
+  const CONNECTION_STRING = `endpoint=https://acs-retired-marker-5b2d.communication.azure.com/;accesskey=${ACCESS_KEY}`;
+  const CLIENT_ID = '3f9c2a71-5d4e-4b8a-9e61-0c7d2b4f8a13';
+  const field = (config: Config, name: string): unknown =>
+    (config as unknown as Record<string, unknown>)[name];
+
+  /** A complete environment; `acs` also carries its allowlist, so it starts under test too. */
+  const base = (
+    nodeEnv: string,
+    provider: 'acs' | 'none' | undefined,
+    overrides: Record<string, string | undefined> = {},
+  ): Record<string, string | undefined> =>
+    env({
+      NODE_ENV: nodeEnv,
+      // 048 D3: the origin of BETTER_AUTH_URL is one of ALLOWED_ORIGINS.
+      BETTER_AUTH_URL: 'https://app.tayzu.test',
+      EMAIL_PROVIDER: provider,
+      ...(provider === 'acs'
+        ? {
+            ACS_ENDPOINT: ENDPOINT,
+            EMAIL_SENDER_ADDRESS: 'DoNotReply@mail.tayzu.example',
+            EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'example.com',
+          }
+        : {}),
+      ...overrides,
+    });
+
+  describe('scenario: The real sender needs its endpoint', () => {
+    it.each(EVERY_ENVIRONMENT)(
+      'EMAIL_PROVIDER=acs with an absolute https ACS_ENDPOINT starts and carries it (NODE_ENV=%s)',
+      (nodeEnv) => {
+        const config = loadConfig(base(nodeEnv, 'acs'));
+        expect(field(config, 'emailProvider')).toBe('acs');
+        expect(field(config, 'acsEndpoint')).toBe(ENDPOINT);
+        expect(field(config, 'acsConnectionString')).toBeUndefined();
+      },
+    );
+
+    it.each(EVERY_ENVIRONMENT)(
+      'EMAIL_PROVIDER=acs without ACS_ENDPOINT fails startup naming only the endpoint variable (NODE_ENV=%s)',
+      (nodeEnv) => {
+        const error = thrown(() =>
+          loadConfig(base(nodeEnv, 'acs', { [ENDPOINT_VARIABLE]: undefined })),
+        );
+        expect(error.message).toContain(ENDPOINT_VARIABLE);
+        expect(error.message).not.toContain(RETIRED);
+        expect(error.message).not.toContain(CLIENT_ID_VARIABLE);
+      },
+    );
+
+    const NOT_AN_HTTPS_URL = [
+      ['empty', ''],
+      ['blank', '   '],
+      ['a bare host (relative)', 'acs-bad-marker-1a.communication.azure.com'],
+      ['a relative path', '/acs-bad-marker-2b/emails'],
+      ['a protocol-relative reference', '//acs-bad-marker-3c.communication.azure.com/'],
+      ['an http URL', 'http://acs-bad-marker-4d.communication.azure.com/'],
+      ['another scheme', 'ftp://acs-bad-marker-5e.communication.azure.com/'],
+      ['not a URL', 'acs bad marker 6f'],
+      ['an https scheme with no host', 'https://'],
+    ] as const;
+
+    it.each(
+      EVERY_ENVIRONMENT.flatMap((nodeEnv) =>
+        NOT_AN_HTTPS_URL.map(([label, value]) => [nodeEnv, label, value] as const),
+      ),
+    )(
+      'NODE_ENV=%s: EMAIL_PROVIDER=acs with %s as ACS_ENDPOINT fails startup naming only the endpoint variable',
+      (nodeEnv, _label, value) => {
+        const error = thrown(() =>
+          loadConfig(base(nodeEnv, 'acs', { [ENDPOINT_VARIABLE]: value })),
+        );
+        expect(error.message).toContain(ENDPOINT_VARIABLE);
+        expect(error.message).not.toContain(RETIRED);
+        expect(error.message).not.toContain(CLIENT_ID_VARIABLE);
+      },
+    );
+
+    it('the endpoint error is fixed text that never echoes the value', () => {
+      // Every marked value is malformed; no part of it may reach the message.
+      const marked = NOT_AN_HTTPS_URL.filter(([, value]) => /acs.bad.marker/.test(value));
+      expect(marked.length).toBeGreaterThan(0);
+      for (const [, value] of marked) {
+        const message = thrown(() =>
+          loadConfig(base('production', 'acs', { [ENDPOINT_VARIABLE]: value })),
+        ).message;
+        expect(message).toContain(ENDPOINT_VARIABLE);
+        expect(message).not.toContain(value);
+        expect(message).not.toMatch(/acs.bad.marker|communication\.azure\.com|emails/);
+      }
+    });
+
+    it('EMAIL_PROVIDER=none needs no ACS_ENDPOINT', () => {
+      expect(field(loadConfig(base('production', 'none')), 'emailProvider')).toBe('none');
+      expect(field(loadConfig(base('test', 'none')), 'emailProvider')).toBe('none');
+    });
+  });
+
+  describe('scenario: A connection string is refused', () => {
+    const PROVIDERS = ['acs', 'none', undefined] as const;
+    const RETIRED_VALUES = [CONNECTION_STRING, 'x'] as const;
+    const cases = EVERY_ENVIRONMENT.flatMap((nodeEnv) =>
+      PROVIDERS.flatMap((provider) =>
+        RETIRED_VALUES.map((value) => [nodeEnv, String(provider), provider, value] as const),
+      ),
+    );
+
+    it.each(cases)(
+      'NODE_ENV=%s, EMAIL_PROVIDER=%s: a set ACS_CONNECTION_STRING fails startup naming only that variable',
+      (nodeEnv, _label, provider, value) => {
+        const error = thrown(() => loadConfig(base(nodeEnv, provider, { [RETIRED]: value })));
+        expect(error.message).toContain(RETIRED);
+        expect(error.message).not.toContain(ENDPOINT_VARIABLE);
+        expect(error.message).not.toContain('EMAIL_PROVIDER');
+        expect(error.message).not.toContain(CLIENT_ID_VARIABLE);
+      },
+    );
+
+    it.each(EVERY_ENVIRONMENT)(
+      'the retired shape (EMAIL_PROVIDER=acs with the connection string and no endpoint) is refused for the connection string (NODE_ENV=%s)',
+      (nodeEnv) => {
+        const error = thrown(() =>
+          loadConfig(
+            base(nodeEnv, 'acs', { [ENDPOINT_VARIABLE]: undefined, [RETIRED]: CONNECTION_STRING }),
+          ),
+        );
+        expect(error.message).toContain(RETIRED);
+        expect(error.message).not.toContain(ENDPOINT_VARIABLE);
+      },
+    );
+
+    it('the refusal is one fixed message that never echoes the value', () => {
+      const messages = cases.map(
+        ([nodeEnv, , provider, value]) =>
+          thrown(() => loadConfig(base(nodeEnv, provider, { [RETIRED]: value }))).message,
+      );
+      for (const message of messages) {
+        expect(message).not.toContain(CONNECTION_STRING);
+        expect(message).not.toContain(ACCESS_KEY);
+        expect(message).not.toMatch(/acs-retired-marker/);
+        for (const value of SECRET_VALUES) {
+          expect(message).not.toContain(value);
+        }
+      }
+      expect(new Set(messages).size).toBe(1);
+    });
+
+    it.each(['', '   '])(
+      'a blank ACS_CONNECTION_STRING (%j) is not set and is accepted',
+      (blank) => {
+        const config = loadConfig(base('production', 'acs', { [RETIRED]: blank }));
+        expect(field(config, 'acsEndpoint')).toBe(ENDPOINT);
+        expect(field(config, 'acsConnectionString')).toBeUndefined();
+      },
+    );
+
+    it('createAppFromEnv refuses a set ACS_CONNECTION_STRING before building any pool', async () => {
+      vi.mocked(createPool).mockClear();
+      const error: unknown = await createAppFromEnv(
+        base('production', 'acs', { [RETIRED]: CONNECTION_STRING }),
+      ).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect((error as Error).message).toContain(RETIRED);
+      expect((error as Error).message).not.toContain(CONNECTION_STRING);
+      expect(vi.mocked(createPool)).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('AZURE_CLIENT_ID is optional (design D13)', () => {
+    it.each(EVERY_ENVIRONMENT)(
+      'EMAIL_PROVIDER=acs without AZURE_CLIENT_ID starts with no client id (NODE_ENV=%s)',
+      (nodeEnv) => {
+        const config = loadConfig(base(nodeEnv, 'acs', { [CLIENT_ID_VARIABLE]: undefined }));
+        expect(field(config, 'emailProvider')).toBe('acs');
+        expect(field(config, 'azureClientId')).toBeUndefined();
+      },
+    );
+
+    it.each(EVERY_ENVIRONMENT)(
+      'EMAIL_PROVIDER=acs with AZURE_CLIENT_ID carries it into the configuration (NODE_ENV=%s)',
+      (nodeEnv) => {
+        const config = loadConfig(base(nodeEnv, 'acs', { [CLIENT_ID_VARIABLE]: CLIENT_ID }));
+        expect(field(config, 'azureClientId')).toBe(CLIENT_ID);
+        expect(field(config, 'acsEndpoint')).toBe(ENDPOINT);
+      },
+    );
   });
 });

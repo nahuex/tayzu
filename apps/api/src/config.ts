@@ -29,8 +29,10 @@ export interface Config {
   readonly identityTokenHmacSecret?: string;
   /** Email provider (Q96): required outside test; undefined only under test when unset. */
   readonly emailProvider?: 'acs' | 'none';
-  /** Communication Services connection string (Q28); set only for `acs`. */
-  readonly acsConnectionString?: string;
+  /** `ACS_ENDPOINT` (048 D13): absolute `https` URL of Communication Services; set only for `acs`. */
+  readonly acsEndpoint?: string;
+  /** `AZURE_CLIENT_ID` (048 D13): the user-assigned identity of the `acs` sender; optional. */
+  readonly azureClientId?: string;
   /** Sender address of the `acs` provider; set only for `acs`. */
   readonly emailSenderAddress?: string;
   /** Recipient domains a real sender may reach (Q67, Q99); empty when unset. */
@@ -354,13 +356,55 @@ function validateAllowedOrigins(env: Env, origins: readonly string[]): void {
 
 interface EmailSettings {
   readonly emailProvider?: 'acs' | 'none';
-  readonly acsConnectionString?: string;
+  readonly acsEndpoint?: string;
+  readonly azureClientId?: string;
   readonly emailSenderAddress?: string;
   readonly emailRecipientDomainAllowlist: readonly string[];
 }
 
-/** `EMAIL_PROVIDER` (Q96, Q67, Q99): unset fails closed outside test; values are never echoed. */
+const ACS_ENDPOINT = 'ACS_ENDPOINT';
+const RETIRED_ACS_CONNECTION_STRING = 'ACS_CONNECTION_STRING';
+
+/**
+ * The retired connection string (048 D13, Q13): when set (non-blank) it fails startup in
+ * every environment, whatever the provider, so no access key is ever read.
+ */
+function refuseAcsConnectionString(env: Env): void {
+  const retired = env[RETIRED_ACS_CONNECTION_STRING];
+  if (retired !== undefined && retired.trim() !== '') {
+    throw new Error(
+      'ACS_CONNECTION_STRING is retired: the email provider is reached through a managed identity.',
+    );
+  }
+}
+
+/** `ACS_ENDPOINT` (048 D13): an absolute `https` URL with a host in every environment; never echoed. */
+function loadAcsEndpoint(env: Env): string {
+  const value = required(env, ACS_ENDPOINT).trim();
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new Error(`${ACS_ENDPOINT} is malformed (an absolute https URL is required).`);
+  }
+  if (url.protocol !== 'https:' || url.hostname === '') {
+    throw new Error(`${ACS_ENDPOINT} is malformed (an absolute https URL is required).`);
+  }
+  return value;
+}
+
+/** `AZURE_CLIENT_ID` (048 D13): optional; a blank value is unset. */
+function loadAzureClientId(env: Env): { azureClientId?: string } {
+  const value = env['AZURE_CLIENT_ID']?.trim();
+  return value === undefined || value === '' ? {} : { azureClientId: value };
+}
+
+/**
+ * `EMAIL_PROVIDER` (Q96, Q67, Q99): unset fails closed outside test; values are never echoed.
+ * The retired connection string is refused before the provider is read (048 D13).
+ */
 function loadEmail(env: Env): EmailSettings {
+  refuseAcsConnectionString(env);
   const isTest = (env['NODE_ENV'] ?? process.env['NODE_ENV']) === 'test';
   const allowlist = (env['EMAIL_RECIPIENT_DOMAIN_ALLOWLIST'] ?? '')
     .split(',')
@@ -376,14 +420,15 @@ function loadEmail(env: Env): EmailSettings {
   if (provider !== 'acs') {
     throw new Error('EMAIL_PROVIDER is required and must be acs or none.');
   }
-  const acsConnectionString = required(env, 'ACS_CONNECTION_STRING');
+  const acsEndpoint = loadAcsEndpoint(env);
   const emailSenderAddress = required(env, 'EMAIL_SENDER_ADDRESS');
   if (isTest && allowlist.length === 0) {
     throw new Error('EMAIL_RECIPIENT_DOMAIN_ALLOWLIST is required for a real email provider.');
   }
   return {
     emailProvider: 'acs',
-    acsConnectionString,
+    acsEndpoint,
+    ...loadAzureClientId(env),
     emailSenderAddress,
     emailRecipientDomainAllowlist: allowlist,
   };

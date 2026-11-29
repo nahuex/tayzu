@@ -100,7 +100,8 @@ describe('the recipient-domain allowlist wraps the real sender (043 task 14.14)'
       env({
         NODE_ENV: 'production',
         EMAIL_PROVIDER: 'acs',
-        ACS_CONNECTION_STRING: 'endpoint=https://acs.invalid/;accesskey=dGVzdA==',
+        // 048 D13: the non-secret endpoint replaces the retired connection string.
+        ACS_ENDPOINT: 'https://acs.invalid/',
         EMAIL_SENDER_ADDRESS: 'donotreply@allowed.example',
         EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'allowed.example',
       }),

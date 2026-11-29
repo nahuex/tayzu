@@ -14,11 +14,16 @@ import {
 
 import type { Config } from './config.js';
 
-/** The four fields the sender reads, so a script needs no full `Config` (044 task 11.2). */
+/**
+ * The fields the sender reads, so a script needs no full `Config` (044 task 11.2).
+ * `acsConnectionString` is transitional (048 D13): `loadConfig` refuses the variable, so the
+ * API never sets it, and only `recover-admin-mfa` still passes it until 048 tasks 11.2 to 11.4
+ * move the adapter to `acsEndpoint` and an injected credential.
+ */
 export type EmailSenderConfig = Pick<
   Config,
-  'emailProvider' | 'acsConnectionString' | 'emailSenderAddress' | 'emailRecipientDomainAllowlist'
->;
+  'emailProvider' | 'acsEndpoint' | 'emailSenderAddress' | 'emailRecipientDomainAllowlist'
+> & { readonly acsConnectionString?: string };
 
 export function createEmailSender(config: EmailSenderConfig): EmailSender {
   const sender = selectEmailSender(config);

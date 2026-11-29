@@ -422,7 +422,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 11. ACS through a managed identity (C1)
 
-- [ ] 11.1 `ACS_ENDPOINT` replaces `ACS_CONNECTION_STRING` (design D13). Verify:
+- [x] 11.1 `ACS_ENDPOINT` replaces `ACS_CONNECTION_STRING` (design D13). Verify:
       `apps/api/src/config.test.ts` covers "The real sender needs its endpoint" and "A
       connection string is refused" (for `acs`, `none` and unset providers, under test and
       outside it), and `AZURE_CLIENT_ID` optional; the fixtures and the CI scripts stop setting
