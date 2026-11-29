@@ -24,13 +24,16 @@ export {
  * The runtime database roles: every login role the migrations create except
  * the migration role, `tayzu_migrator` (048 design D1). `db:migrate` refuses
  * to run as any of them. The list is hand-kept; a role added by a migration
- * must be added here too.
+ * must be added here too; the drift test `runtime-database-roles.test.ts`
+ * (048 task 12.1a) fails when one is missing. `tayzu_purge_warning` is the
+ * pre-purge warning job's role, created by `0017` (048 design D14).
  */
 export const RUNTIME_DATABASE_ROLES: readonly string[] = Object.freeze([
   'tayzu_app',
   'tayzu_auth',
   'tayzu_purge',
   'tayzu_deletion_admin',
+  'tayzu_purge_warning',
 ]);
 
 const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url));

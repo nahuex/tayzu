@@ -472,7 +472,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       `SET ROLE tayzu_purge_warning`) and the down script; `tenant-deletion-grants.int.test.ts`
       and `schema.int.test.ts` stay green with their lists updated. ⛔ **Checkpoint 3: present
       the SQL in chat and wait for the human's explicit approval before applying.**
-- [ ] 12.1a `RUNTIME_DATABASE_ROLES` cannot drift from the roles the migrations create
+- [x] 12.1a `RUNTIME_DATABASE_ROLES` cannot drift from the roles the migrations create
       (design D1). Verify: `packages/db/src/runtime-database-roles.test.ts` reads the
       migrations under `packages/db/migrations/` and asserts that every role they create with
       `LOGIN`, other than `tayzu_migrator`, is in `RUNTIME_DATABASE_ROLES`; it fails for
