@@ -63,6 +63,31 @@
  * the request path's notice rules (`server.ts`: `notice_tenant` 60 per hour,
  * `notice_recipient` 3 per day), so the job counts in the same buckets as the request path.
  *
+ * Task 12.7 (design D14, Resolved decision Q24) adds the failure path (quoted):
+ *
+ * > #### Scenario: A failed send does not block other tenants
+ * >
+ * > - **GIVEN** two tenants with markers due in 30 hours, and an email provider that fails
+ * >   for the first
+ * > - **WHEN** the warning job runs
+ * > - **THEN** `catalog.security.org_deletion_warning_failed` is logged for the first tenant,
+ * >   the second tenant's administrators are warned, and the job completes
+ *
+ * D14: after the notice dispatcher, "`tayzu.identity.org_deletion_warnings` with
+ * `dispatched`, or, on any failure, `catalog.security.org_deletion_warning_failed` (WARN,
+ * tenant id) and the counter with `failed` ... A failure never stops the other tenants". The
+ * Observability contract: the counter (`{marker}`) carries exactly
+ * `tayzu.identity.org_deletion_warning.outcome` (`dispatched` | `failed`); the event (WARN)
+ * exactly `tayzu.tenant.id`. "The first" tenant is whichever claimed tenant the job reaches
+ * first (the claim's row order is the database's), so the failure always comes before the
+ * other tenants. "Any failure" covers a provider refusal (which the dispatcher swallows and
+ * reports only through `onSendFailure`), a refusal for only one of the administrators, and a
+ * failure of the administrator lookup itself. The failing error's message is a random marker
+ * string that must reach no span, metric point or log record (no tenant free text, no
+ * provider text). A failed marker stays claimed (at most once, Q24). "Dispatched" is the
+ * dispatcher returning without reporting a failure: a suppressed warning (kill switch) counts
+ * `dispatched`, never `failed`.
+ *
  * ## Production symbols expected
  *
  * ```ts
@@ -965,6 +990,389 @@ describe('the pre-purge warning goes through the notice controls (048 task 12.6,
       await harness.forceFlush();
       expectSuppressedOnce(harness, tenant, 'truncated', 5);
       expectSeenOnce(harness, tenantId);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 12.7: a failed warning never blocks other tenants (D14, Q24).
+
+const FAILED_EVENT = 'catalog.security.org_deletion_warning_failed';
+const WARNINGS_COUNTER = 'tayzu.identity.org_deletion_warnings';
+const OUTCOME = 'tayzu.identity.org_deletion_warning.outcome';
+
+interface CounterPoint {
+  readonly value: number;
+  readonly attributes: Readonly<Record<string, unknown>>;
+}
+
+/** Every exported point of the warnings counter since the last `reset()` (delta temporality). */
+function warningCounterPoints(harness: TelemetryTestHarness): readonly CounterPoint[] {
+  const points: CounterPoint[] = [];
+  for (const resourceMetrics of harness.metricExporter.getMetrics()) {
+    for (const scopeMetrics of resourceMetrics.scopeMetrics) {
+      for (const metric of scopeMetrics.metrics) {
+        if (metric.descriptor.name !== WARNINGS_COUNTER) continue;
+        for (const point of metric.dataPoints) {
+          if (typeof point.value !== 'number') {
+            throw new Error(`${WARNINGS_COUNTER} is a counter: a numeric point`);
+          }
+          points.push({ value: point.value, attributes: point.attributes });
+        }
+      }
+    }
+  }
+  return points;
+}
+
+/**
+ * The counter's total per outcome. Every point carries exactly the outcome attribute (no
+ * tenant id: the counter is not per tenant). This file's tests run one after the other and
+ * each starts from `reset()`, so the totals are this test's own.
+ */
+function warningOutcomes(harness: TelemetryTestHarness): {
+  readonly dispatched: number;
+  readonly failed: number;
+} {
+  let dispatched = 0;
+  let failed = 0;
+  for (const point of warningCounterPoints(harness)) {
+    const outcome = point.attributes[OUTCOME];
+    expect(point.attributes, `${WARNINGS_COUNTER} carries exactly the outcome`).toEqual({
+      [OUTCOME]: outcome,
+    });
+    if (outcome === 'dispatched') dispatched += point.value;
+    else if (outcome === 'failed') failed += point.value;
+    else throw new Error(`unexpected ${OUTCOME}: ${String(outcome)}`);
+  }
+  return { dispatched, failed };
+}
+
+/** Exactly one failure event for the tenant: WARN, exactly the tenant id, no body. */
+function expectFailedOnce(harness: TelemetryTestHarness, tenant: SeededTenant): void {
+  const records = eventRecords(harness, FAILED_EVENT, tenant.tenantId);
+  expect(records, `exactly one ${FAILED_EVENT} for the failing tenant`).toHaveLength(1);
+  expect(records[0]?.severityText, 'the declared severity').toBe('WARN');
+  expect(records[0]?.attributes, 'exactly the declared attribute').toEqual({
+    'tayzu.tenant.id': tenant.tenantId,
+  });
+  expect(records[0]?.body, 'no body: no free text').toBeUndefined();
+  expectNoAddress(records, [...tenant.administrators, tenant.member]);
+}
+
+function failedEventsInTotal(harness: TelemetryTestHarness): number {
+  return harness.logExporter
+    .getFinishedLogRecords()
+    .filter((record) => record.eventName === FAILED_EVENT).length;
+}
+
+/** Every exported span, metric point and log record since the last `reset()`, serialized. */
+function exportedSignals(harness: TelemetryTestHarness): string[] {
+  const serialized: string[] = [];
+  for (const span of harness.spanExporter.getFinishedSpans()) {
+    serialized.push(
+      JSON.stringify({
+        span: span.name,
+        attributes: span.attributes,
+        status: span.status,
+        events: span.events.map((event) => ({ name: event.name, attributes: event.attributes })),
+        links: span.links.map((link) => link.attributes),
+      }),
+    );
+  }
+  for (const resourceMetrics of harness.metricExporter.getMetrics()) {
+    for (const scopeMetrics of resourceMetrics.scopeMetrics) {
+      for (const metric of scopeMetrics.metrics) {
+        for (const point of metric.dataPoints) {
+          serialized.push(
+            JSON.stringify({
+              metric: metric.descriptor.name,
+              description: metric.descriptor.description,
+              attributes: point.attributes,
+            }),
+          );
+        }
+      }
+    }
+  }
+  for (const record of harness.logExporter.getFinishedLogRecords()) {
+    serialized.push(
+      JSON.stringify({
+        log: record.eventName,
+        severity: record.severityText,
+        body: record.body,
+        attributes: record.attributes,
+      }),
+    );
+  }
+  return serialized;
+}
+
+function expectInNoSignal(harness: TelemetryTestHarness, text: string): void {
+  const leaking = exportedSignals(harness).filter((signal) => signal.includes(text));
+  expect(leaking, "the failure's text reaches no span, metric or log record").toEqual([]);
+}
+
+function failureText(): string {
+  return `provider-refused-${randomUUID()}`;
+}
+
+/**
+ * A recording sender (as `recordingSender`) that rejects, with `message`, every send to the
+ * administrators of the first of `tenants` it is asked to send to; with `onlyOne`, only the
+ * first such administrator's send. `failing()` names that tenant.
+ */
+function failingSender(
+  harness: TelemetryTestHarness,
+  tenants: readonly SeededTenant[],
+  message: string,
+  onlyOne = false,
+): EmailSender & {
+  readonly sent: readonly RecordedSend[];
+  readonly refused: readonly string[];
+  readonly failing: () => SeededTenant | undefined;
+} {
+  const inner = recordingSender(harness, tenants);
+  let failing: SeededTenant | undefined;
+  const refused: string[] = [];
+  return {
+    sent: inner.sent,
+    refused,
+    failing: () => failing,
+    async send(to, template) {
+      const tenant = tenants.find((candidate) => candidate.administrators.includes(to));
+      failing ??= tenant;
+      if (tenant !== undefined && tenant === failing && !(onlyOne && refused.length > 0)) {
+        refused.push(to);
+        throw new Error(message);
+      }
+      await inner.send(to, template);
+    },
+  };
+}
+
+/**
+ * A view of the `tayzu_auth` pool whose queries reject, with `message`, once their bind values
+ * name the first of `tenants` to be looked up (the administrator lookup), and for that tenant
+ * from then on; `failing()` names it. Every other query is the pool's.
+ */
+function failingLookupPool(
+  pool: Pool,
+  tenants: readonly SeededTenant[],
+  message: string,
+): Pool & { readonly failing: () => SeededTenant | undefined } {
+  let failing: SeededTenant | undefined;
+  const tenantIn = (args: readonly unknown[]): SeededTenant | undefined => {
+    const params = args.find((arg): arg is unknown[] => Array.isArray(arg)) ?? [];
+    const first = args[0];
+    const configValues =
+      typeof first === 'object' &&
+      first !== null &&
+      'values' in first &&
+      Array.isArray(first.values)
+        ? (first.values as unknown[])
+        : [];
+    const bound = [...params, ...configValues];
+    return tenants.find((tenant) => bound.includes(tenant.tenantId));
+  };
+  const view = new Proxy(pool, {
+    get(object, property) {
+      if (property === 'failing') return () => failing;
+      if (property === 'query') {
+        const query: unknown = Reflect.get(object, 'query', object);
+        return async (...args: unknown[]) => {
+          const tenant = tenantIn(args);
+          failing ??= tenant;
+          if (tenant !== undefined && tenant === failing) throw new Error(message);
+          return await (query as QueryFn).apply(object, args);
+        };
+      }
+      const value: unknown = Reflect.get(object, property, object);
+      return typeof value === 'function'
+        ? (value as (...args: unknown[]) => unknown).bind(object)
+        : value;
+    },
+  });
+  return view as Pool & { readonly failing: () => SeededTenant | undefined };
+}
+
+describe('a failed warning never blocks other tenants (048 task 12.7, D14, Q24)', () => {
+  let harness: TelemetryTestHarness;
+
+  beforeEach(async () => {
+    harness = registeredHarness();
+    await harness.reset();
+  });
+
+  async function run(
+    sender: EmailSender,
+    tenants: readonly SeededTenant[],
+    options: { readonly authPool?: Pool; readonly killSwitch?: boolean } = {},
+  ): Promise<void> {
+    await runPurgeWarning({
+      pool: await warningPool(),
+      authPool: options.authPool ?? (await authPool()),
+      sender,
+      recipientKeySecret: `purge-warning-test-only-secret-${randomUUID()}`,
+      capStore: roomyNoticeStore(),
+      ...(options.killSwitch === undefined ? {} : { killSwitch: options.killSwitch }),
+      tenantIds: tenants.map((tenant) => tenant.tenantId),
+      telemetry: harnessTelemetry(harness),
+    });
+  }
+
+  function requireFailing(tenant: SeededTenant | undefined): SeededTenant {
+    if (tenant === undefined) throw new Error('the failure was never triggered');
+    return tenant;
+  }
+
+  /**
+   * At most once (Q24): a later healthy run claims nothing for the failed marker, sends it
+   * nothing, logs no new failure and counts nothing.
+   */
+  async function expectFailedNeverRetried(
+    tenant: SeededTenant,
+    sent: readonly RecordedSend[],
+  ): Promise<void> {
+    const marker = await readMarker(tenant.tenantId);
+    expect(marker.warnedAt, 'the failed marker stays claimed').not.toBeNull();
+    await harness.reset();
+    const healthy = recordingSender(harness, [tenant]);
+
+    await run(healthy, [tenant]);
+
+    expectNotWarned(healthy.sent, tenant);
+    expect(
+      [...tenant.administrators, tenant.member].filter((address) =>
+        sent.some((send) => send.to === address),
+      ),
+      'nothing was ever delivered to the failed tenant',
+    ).toEqual([]);
+    expect((await readMarker(tenant.tenantId)).warnedAt, 'warned_at is unchanged').toBe(
+      marker.warnedAt,
+    );
+    await harness.forceFlush();
+    expect(failedEventsInTotal(harness), 'no new failure event').toBe(0);
+    expect(warningOutcomes(harness), 'nothing counted: nothing was claimed').toEqual({
+      dispatched: 0,
+      failed: 0,
+    });
+    expect(seenRecords(harness, tenant.tenantId), 'no new seen event').toHaveLength(0);
+  }
+
+  describe('Scenario: A failed send does not block other tenants', () => {
+    it('GIVEN three tenants with markers due in 30 hours and an email provider that fails for the first one reached, WHEN the warning job runs, THEN org_deletion_warning_failed is logged once for the first tenant, the other tenants are warned, the job completes, the counter counts failed once and dispatched twice, the provider error text is in no signal, and the failed marker stays warned', async () => {
+      const tenants = [
+        await seedTenant(30, 'pending'),
+        await seedTenant(30, 'pending'),
+        await seedTenant(30, 'pending'),
+      ];
+      const text = failureText();
+      const sender = failingSender(harness, tenants, text);
+
+      // AND the job completes: the run resolves.
+      await run(sender, tenants);
+
+      const failing = requireFailing(sender.failing());
+      const others = tenants.filter((tenant) => tenant !== failing);
+      expect(
+        [...sender.refused].sort(),
+        'the provider refused every administrator of the first tenant',
+      ).toEqual([...failing.administrators].sort());
+
+      // THEN the other tenants' administrators are warned.
+      for (const tenant of others) {
+        await expectWarnedOnce(sender.sent, tenant);
+      }
+      expectNotWarned(sender.sent, failing);
+
+      await harness.forceFlush();
+      // AND org_deletion_warning_failed is logged for the first tenant, and for no other.
+      expectFailedOnce(harness, failing);
+      expect(failedEventsInTotal(harness), `${FAILED_EVENT} only for the failing tenant`).toBe(1);
+      // The counter: failed once, dispatched once per warned tenant.
+      expect(warningOutcomes(harness), 'one failed marker, two dispatched').toEqual({
+        dispatched: 2,
+        failed: 1,
+      });
+      for (const tenant of tenants) {
+        expectSeenOnce(harness, tenant.tenantId);
+      }
+      // The provider's error text is in no span, metric or log record.
+      expectInNoSignal(harness, text);
+
+      await expectFailedNeverRetried(failing, sender.sent);
+    });
+
+    it('GIVEN two tenants and a provider that refuses only one administrator of the first tenant reached, WHEN the warning job runs, THEN that marker counts failed (any failure) with one org_deletion_warning_failed, and the second tenant counts dispatched', async () => {
+      const tenants = [await seedTenant(30, 'pending'), await seedTenant(30, 'pending')];
+      const text = failureText();
+      const sender = failingSender(harness, tenants, text, true);
+
+      await run(sender, tenants);
+
+      const failing = requireFailing(sender.failing());
+      const [other] = tenants.filter((tenant) => tenant !== failing);
+      if (other === undefined) throw new Error('a second tenant');
+      expect(sender.refused, 'one administrator refused').toHaveLength(1);
+      await expectWarnedOnce(sender.sent, other);
+
+      await harness.forceFlush();
+      expectFailedOnce(harness, failing);
+      expect(failedEventsInTotal(harness), `${FAILED_EVENT} only for the failing tenant`).toBe(1);
+      expect(warningOutcomes(harness), 'one failed marker, one dispatched').toEqual({
+        dispatched: 1,
+        failed: 1,
+      });
+      expectInNoSignal(harness, text);
+      expect((await readMarker(failing.tenantId)).warnedAt, 'still warned').not.toBeNull();
+    });
+
+    it('GIVEN two tenants and an administrator lookup that fails for the first tenant reached, WHEN the warning job runs, THEN org_deletion_warning_failed is logged once for it, the second tenant is warned, the job completes, the counter counts failed once and dispatched once, the error text is in no signal, and the failed marker stays warned', async () => {
+      const tenants = [await seedTenant(30, 'pending'), await seedTenant(30, 'pending')];
+      const text = failureText();
+      const lookup = failingLookupPool(await authPool(), tenants, text);
+      const sender = recordingSender(harness, tenants);
+
+      await run(sender, tenants, { authPool: lookup });
+
+      const failing = requireFailing(lookup.failing());
+      const [other] = tenants.filter((tenant) => tenant !== failing);
+      if (other === undefined) throw new Error('a second tenant');
+      expectNotWarned(sender.sent, failing);
+      await expectWarnedOnce(sender.sent, other);
+
+      await harness.forceFlush();
+      expectFailedOnce(harness, failing);
+      expect(failedEventsInTotal(harness), `${FAILED_EVENT} only for the failing tenant`).toBe(1);
+      expect(warningOutcomes(harness), 'one failed marker, one dispatched').toEqual({
+        dispatched: 1,
+        failed: 1,
+      });
+      for (const tenant of tenants) {
+        expectSeenOnce(harness, tenant.tenantId);
+      }
+      expectInNoSignal(harness, text);
+
+      await expectFailedNeverRetried(failing, sender.sent);
+    });
+  });
+
+  describe('what dispatched means', () => {
+    it('GIVEN the kill switch is on, WHEN the warning job runs, THEN the suppressed warning counts dispatched (the dispatcher returned without a failure), never failed, and no org_deletion_warning_failed is logged', async () => {
+      const tenant = await seedTenant(30, 'pending');
+      const sender = recordingSender(harness, [tenant]);
+
+      await run(sender, [tenant], { killSwitch: true });
+
+      expectNotWarned(sender.sent, tenant);
+      await harness.forceFlush();
+      expectSuppressedOnce(harness, tenant, 'global', tenant.administrators.length);
+      expect(failedEventsInTotal(harness), `no ${FAILED_EVENT}`).toBe(0);
+      expect(warningOutcomes(harness), 'one dispatched marker').toEqual({
+        dispatched: 1,
+        failed: 0,
+      });
     });
   });
 });

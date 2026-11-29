@@ -12,6 +12,7 @@ import {
   createBucketStoreAdapter,
   createRateLimitBucketStore,
   emitIdentityEvent,
+  recordIdentityMetric,
   type EmailSender,
 } from '@tayzu/auth';
 import { createPool } from '@tayzu/db';
@@ -22,12 +23,17 @@ import { createEmailSender } from '../src/email-sender.js';
 import { createAuthRepository } from '../src/identity/auth-repository.js';
 import { createDbEmailCapStore } from '../src/identity/email-cap-store.js';
 import type { EmailCapStore } from '../src/identity/email-tenant-gate.js';
-import { createNoticeDispatcher } from '../src/identity/notices.js';
+import { createNoticeDispatcher, type NoticeDispatcher } from '../src/identity/notices.js';
 import type { Telemetry } from '../src/telemetry.js';
 import { runScript, type RunScriptOptions } from './run-script.js';
 import { FixedMessageError, loadScriptConfig } from './script-config.js';
 
 const MARKER_SEEN_EVENT = 'catalog.audit.org_deletion_marker_seen';
+const WARNING_FAILED_EVENT = 'catalog.security.org_deletion_warning_failed';
+const WARNINGS_METRIC = 'tayzu.identity.org_deletion_warnings';
+const WARNING_OUTCOME = 'tayzu.identity.org_deletion_warning.outcome';
+
+type WarningOutcome = 'dispatched' | 'failed';
 
 /**
  * The notice buckets' rules: the request path's defaults (`NOTICE_TENANT_RATE_LIMIT_*` unset in
@@ -119,12 +125,59 @@ function createNoticeCapStore(authPool: Pool): EmailCapStore {
 }
 
 /**
+ * Warns one claimed marker's administrators. The outcome is `failed` when the administrator
+ * lookup throws or the dispatcher reports any refused send through `onSendFailure`, and
+ * `dispatched` otherwise: a suppression (kill switch, disabled tenant, caps) is not a failure.
+ * The error itself is never read, so no provider or driver text can reach a signal.
+ */
+async function warnMarker(
+  repository: ReturnType<typeof createAuthRepository>,
+  notices: NoticeDispatcher,
+  marker: ClaimedMarker,
+): Promise<WarningOutcome> {
+  const tenantId = marker.tenant_id;
+  let failed = false;
+  try {
+    emitIdentityEvent({
+      name: MARKER_SEEN_EVENT,
+      severity: 'INFO',
+      attributes: { 'tayzu.tenant.id': tenantId },
+    });
+    const recipients = await repository.administratorsOf(tenantId);
+    await notices.send({
+      tenantId,
+      template: { kind: 'OrgPurgeWarningNotice', purgeDate: marker.purge_after.toISOString() },
+      recipients,
+      onSendFailure: () => {
+        failed = true;
+      },
+    });
+  } catch {
+    failed = true;
+  }
+  return failed ? 'failed' : 'dispatched';
+}
+
+/** The outcome's signals: the counter always, and on a failure the event with the tenant id. */
+function recordOutcome(tenantId: string, outcome: WarningOutcome): void {
+  if (outcome === 'failed') {
+    emitIdentityEvent({
+      name: WARNING_FAILED_EVENT,
+      severity: 'WARN',
+      attributes: { 'tayzu.tenant.id': tenantId },
+    });
+  }
+  recordIdentityMetric(WARNINGS_METRIC, 1, { [WARNING_OUTCOME]: outcome });
+}
+
+/**
  * One warning pass inside `runScript('purge-warning-job', ...)`, whose final flush exports the
  * audit events before this resolves. One statement claims the markers; then, for each claimed
  * marker in its own `try`, `catalog.audit.org_deletion_marker_seen` with the tenant id alone,
  * then the fixed `OrgPurgeWarningNotice { purgeDate }` to the tenant's administrators through
  * the notice dispatcher (kill switch, disabled tenants, the notice caps, at most 20
- * recipients). A marker whose warning fails stays claimed: the warning is at most once.
+ * recipients), then the outcome (`recordOutcome`). A marker whose warning fails stays
+ * claimed: the warning is at most once, and one tenant's failure never stops the others.
  */
 export async function runPurgeWarning(options: RunPurgeWarningOptions): Promise<void> {
   const { pool, authPool } = options;
@@ -141,25 +194,7 @@ export async function runPurgeWarning(options: RunPurgeWarningOptions): Promise<
     async () => {
       const claimed = await claimMarkers(pool, options.tenantIds);
       for (const marker of claimed) {
-        const tenantId = marker.tenant_id;
-        try {
-          emitIdentityEvent({
-            name: MARKER_SEEN_EVENT,
-            severity: 'INFO',
-            attributes: { 'tayzu.tenant.id': tenantId },
-          });
-          const recipients = await repository.administratorsOf(tenantId);
-          await notices.send({
-            tenantId,
-            template: {
-              kind: 'OrgPurgeWarningNotice',
-              purgeDate: marker.purge_after.toISOString(),
-            },
-            recipients,
-          });
-        } catch {
-          // One tenant's failure never stops the others; the error itself is never recorded.
-        }
+        recordOutcome(marker.tenant_id, await warnMarker(repository, notices, marker));
       }
     },
     { env: options.env, telemetry: options.telemetry },

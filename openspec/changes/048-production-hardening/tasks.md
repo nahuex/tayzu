@@ -506,7 +506,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       `apps/api/src/purge-warning-job.int.test.ts` covers "The warning is under the notice
       controls" (kill switch, per-tenant cap, recipient bucket, disabled tenant) and "The
       warning goes to at most 20 administrators".
-- [ ] 12.7 A failed send never blocks other tenants (design D14). Verify:
+- [x] 12.7 A failed send never blocks other tenants (design D14). Verify:
       `apps/api/src/purge-warning-job.int.test.ts` covers "A failed send does not block other
       tenants", with the counter's `failed` and `dispatched` outcomes and the provider's error
       text in no signal.

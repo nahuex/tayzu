@@ -125,6 +125,8 @@ const METRIC_UNITS: Readonly<Record<string, string>> = {
   'tayzu.identity.org_deletions': '{deletion}',
   // 048 D9: browser CSP violation reports, by mapped directive.
   'tayzu.web.csp_violations': '{report}',
+  // 048 D14: pre-purge warnings by outcome, `dispatched` or `failed`.
+  'tayzu.identity.org_deletion_warnings': '{marker}',
 };
 
 export function recordIdentityMetric(
