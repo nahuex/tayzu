@@ -881,6 +881,129 @@ describe('otel-smoke-check, 002: every auth/authz operation is driven (task 13.2
       spy.mockRestore();
     }
   }, 60_000);
+
+  /*
+   * 048 task 10.5 (design D11, Q16 and Q28): an authorization-engine outage on an identity
+   * operation. The router client below is a second one over the same app, whose Cerbos client is
+   * the real one wrapped so that every `checkResources` rejects; nothing else in this file uses
+   * it. The identity wrapper's caller check is its first engine call, so the operation fails
+   * closed with `AUTH_FORBIDDEN` before its handler runs, and emits `identity.internal_error`
+   * and `tayzu.authz.errors` (checked by the 002 and 043 per-name checks below). It records no
+   * `tayzu.authz.decisions` point, so "authorization decisions cover allow and deny" still holds.
+   */
+  it('engine outage (048 task 10.5): an identity operation whose Cerbos check rejects fails closed with AUTH_FORBIDDEN', async () => {
+    const harness = registeredHarness();
+    const real = createCerbosClient({ address: 'localhost:3593', tls: false });
+    let rejectedChecks = 0;
+    const outageAuthz = new Proxy(real, {
+      get(target, prop) {
+        const value: unknown = Reflect.get(target, prop);
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]): unknown => {
+          if (prop === 'checkResources') {
+            rejectedChecks += 1;
+            return Promise.reject(new Error('smoke: the authorization engine is unavailable'));
+          }
+          return Reflect.apply(value as (...a: unknown[]) => unknown, target, args);
+        };
+      },
+    });
+    const outageIdentity = createRouterClient(
+      createIdentityRouter({
+        authRepository: createAuthRepository(authPool),
+        withUserLock: createWithUserLock(authPool),
+        auth: app.auth,
+        authz: outageAuthz,
+      }),
+      { context: (raw: Record<string, unknown>) => raw },
+    );
+    const context = {
+      tenantId: admin.organizationId,
+      actor: { type: 'user', id: admin.userId },
+      principal: { roles: ['admin'] },
+    };
+
+    const answer = await outageIdentity.identity.users
+      .linkSsoAccount(
+        {
+          params: { user: `smoke-outage-${randomUUID()}@example.test` },
+          body: { subject: `smoke-outage-sub-${randomUUID()}` },
+        },
+        { context },
+      )
+      .catch((error: unknown) => error);
+
+    // The drive behaved as its class says (not a telemetry finding).
+    expect(answer).toMatchObject({ code: 'AUTH_FORBIDDEN' });
+    expect(rejectedChecks, 'exactly one engine call, the caller check, was made').toBe(1);
+    await harness.forceFlush();
+    expect(logValues(harness, 'identity.internal_error', 'tayzu.catalog.operation')).toContain(
+      'identity.users.linkSsoAccount',
+    );
+    expect(logValues(harness, 'identity.internal_error', 'error.type')).toContain(
+      'authz_unavailable',
+    );
+    expect(metricValues(harness, 'tayzu.authz.errors', 'tayzu.authz.resource.kind')).toContain(
+      'user',
+    );
+  }, 60_000);
+
+  /*
+   * 048 task 10.5 (design D12, Q17): a rejected tenant switch. A signed-in owner asks Better
+   * Auth's `/organization/set-active` for an existing organization of another tenant; Better
+   * Auth refuses it with its membership error, and the after hook emits
+   * `auth.security.active_organization_rejected` (`not_member`) and adds `set_active_rejected`
+   * to `tayzu.auth.session.events` (checked by the 002 per-name check below). The supplied
+   * organization id never reaches the event.
+   */
+  it('rejected tenant switch (048 task 10.5): set-active to a foreign organization is refused and the active organization is unchanged', async () => {
+    const harness = registeredHarness();
+    const user = await newTenant('Smoke Set Active');
+    const foreign = await newTenant('Smoke Set Active Foreign');
+    expect(foreign.organizationId, 'control: a different organization').not.toBe(
+      user.organizationId,
+    );
+
+    const response = await postJson(
+      handler,
+      '/organization/set-active',
+      { organizationId: foreign.organizationId },
+      { cookie: user.cookie },
+    );
+
+    // The drive behaved as its class says (not a telemetry finding).
+    expect(response.status, 'the tenant switch is rejected').toBe(403);
+    const body = (await response.json()) as { code?: unknown };
+    expect(body.code, 'the rejection is the membership refusal').toBe(
+      'USER_IS_NOT_A_MEMBER_OF_THE_ORGANIZATION',
+    );
+    const active = await authPool.query<{ active_organization_id: string | null }>(
+      'select active_organization_id from auth.session where user_id = $1',
+      [user.userId],
+    );
+    expect(
+      active.rows.map((row) => row.active_organization_id),
+      'the active organization is unchanged',
+    ).toEqual(active.rows.map(() => user.organizationId));
+    expect(active.rows.length, 'the user has a session').toBeGreaterThan(0);
+
+    await harness.forceFlush();
+    const rejected = logRecords(harness, 'auth.security.active_organization_rejected');
+    expect(rejected.map((record) => record.attributes['tayzu.auth.set_active.outcome'])).toContain(
+      'not_member',
+    );
+    expect(
+      rejected.map((record) => record.attributes['tayzu.actor.id']),
+      'the event names the user who attempted the switch',
+    ).toContain(user.userId);
+    expect(
+      JSON.stringify(rejected.map((record) => [record.attributes, record.body])),
+      'the supplied organization id reaches no rejection record',
+    ).not.toContain(foreign.organizationId);
+    expect(metricValues(harness, 'tayzu.auth.session.events', 'tayzu.auth.event')).toContain(
+      'set_active_rejected',
+    );
+  }, 60_000);
 });
 
 /*

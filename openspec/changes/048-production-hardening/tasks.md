@@ -414,7 +414,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       without the supplied organization" (the `not_member` outcome, the counter value, the
       supplied organization id in no exported signal) and "Setting an active organization you
       are not a member of is rejected" still green.
-- [ ] 10.5 _(setup)_ Run the `observability-auditor` over group 10; `otel-smoke-check`
+- [x] 10.5 _(setup)_ Run the `observability-auditor` over group 10; `otel-smoke-check`
       (`apps/api/src/otel-smoke-check.int.test.ts`) drives an engine outage on an identity
       operation and a rejected tenant switch once; update `docs/catalog/auth-and-rbac.md`'s
       telemetry reference with every name of groups 6 to 10. Verify: the auditor reports no
