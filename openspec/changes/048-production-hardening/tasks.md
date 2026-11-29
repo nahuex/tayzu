@@ -384,7 +384,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       `ownerTeam` inputs as well as in the title, description and properties, asserted absent
       from every attribute value, every resource id and every principal id, each of which
       matches an identifier, role or flag shape.
-- [ ] 9.4 _(setup)_ Docs: the "Cerbos audit log (Q58)" row (G3) of the Pending table of
+- [x] 9.4 _(setup)_ Docs: the "Cerbos audit log (Q58)" row (G3) of the Pending table of
       `attack-surfaces.md` is closed with `046`'s mount step; the header comment of
       `config/cerbos.yaml` (lines 6-8, which cite a stale "task 7.2") points at the production
       file; `docs/security/data-retention.md` names the decision log's stdout path

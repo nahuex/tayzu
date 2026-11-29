@@ -3,9 +3,10 @@
 # openspec/changes/archive/2026-10-15-002-auth-and-rbac/design.md: disk storage over the
 # Checkpoint-3-reviewed `policies/` tree, no watch (Tayzu doesn't need
 # runtime-mutable policies in Phase 1), and fail-closed strict evaluation.
-# The Azure Container Apps deployment config (task 7.2) is the authoritative,
-# tested version of this file; this copy only has to be enough to compile and
-# serve an empty policy tree locally.
+# config/cerbos.production.yaml is the deployed version (change 048 design D10):
+# it must equal this file except for the audit backend, which there writes the
+# decision log to stdout (packages/authz/src/config.test.ts enforces it). This
+# copy keeps the `local` audit backend for local, CI and the sandbox.
 server:
   httpListenAddr: ':3592'
   grpcListenAddr: ':3593'
