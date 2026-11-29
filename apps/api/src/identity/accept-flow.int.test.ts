@@ -60,14 +60,36 @@
  * ## Why this fails right now
  *
  * `./accept-flow.js` does not exist.
+ *
+ * ## 048 task 10.3 (design D11, Resolved decisions Q16 and Q28)
+ *
+ * Scenario (spec "identity-lifecycle-and-org-admin"): "An engine outage during an acceptance
+ * re-check fails closed"
+ *
+ * - GIVEN a valid pending invitation and an authorization engine that fails the inviter re-check
+ * - WHEN the invitee accepts it
+ * - THEN the acceptance is refused with the uniform rejection, no user or membership is created,
+ *   and `identity.internal_error` and `tayzu.authz.errors` are recorded
+ *
+ * Scenario: "The internal error carries no free text" (the marker of the engine error appears in
+ * no exported signal), plus D11's "a repository error in the same function keeps today's
+ * behaviour": the uniform rejection and no internal-error event or error count.
+ *
+ * `inviterMayStillInvite` wraps only its `checkResources` call: on an engine error it emits
+ * `identity.internal_error` (ERROR, `tayzu.catalog.operation` = `identity.invitations.accept`,
+ * `error.type` = `authz_unavailable`) and adds 1 to `tayzu.authz.errors`
+ * (`tayzu.authz.resource.kind` = `user`, `tayzu.authz.action` = `invite`), records no `deny`
+ * decision, and the acceptance answers the same uniform rejection as an inviter who may no
+ * longer invite.
  */
 // Load-bearing import order (design D1): the telemetry harness registers
 // before anything that loads `@tayzu/auth` creates its logger.
 import { registration, type TelemetryTestHarness } from '../__fixtures__/link-telemetry.js';
 import { randomInt, randomUUID } from 'node:crypto';
+import { inspect } from 'node:util';
 
 import { authSchema, createAuth, createStepUpGuard, type AuthInstance } from '@tayzu/auth';
-import { createCerbosClient } from '@tayzu/authz';
+import { createCerbosClient, type CerbosClient } from '@tayzu/authz';
 import { createUserSync, type UserSync } from '@tayzu/catalog';
 import { runMigrations } from '@tayzu/db';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -103,6 +125,14 @@ const sharedCerbos = createCerbosClient({ address: 'localhost:3593', tls: false 
 const STATUS_EVENT = 'catalog.audit.user_status_changed';
 const DENIED_EVENT = 'catalog.security.invitation_acceptance_denied';
 const COMPENSATION_EVENT = 'catalog.security.invitation_accept_compensation_failed';
+
+// 048 task 10.3 (design D11).
+const INTERNAL_ERROR = 'identity.internal_error';
+const AUTHZ_DENIED = 'catalog.security.authz_denied';
+const ERRORS_COUNTER = 'tayzu.authz.errors';
+const DECISIONS_COUNTER = 'tayzu.authz.decisions';
+const ACCEPT_OPERATION = 'identity.invitations.accept';
+const ENGINE_MARKER = 'engine-marker-5b0e93d4';
 
 function randomIp(): string {
   const octet = (): string => randomInt(1, 255).toString(10);
@@ -760,4 +790,217 @@ describe('the acceptance as idempotent steps (task 8.1e, design D4, Resolved dec
     expect(own[0]?.status).toBe('Active');
     expect(await userStatus(tenant.tenantId, email)).toBe('Active');
   }, 60_000);
+
+  describe('an engine error in the inviter re-check is an internal error (048 task 10.3, design D11)', () => {
+    type Answer = 'allow' | 'deny' | 'error';
+
+    /** A Cerbos client whose every `checkResources` answers `answer`; `error` rejects with the marker. */
+    function stubCerbos(answer: Answer): { authz: CerbosClient; calls: () => number } {
+      let calls = 0;
+      const authz = {
+        checkResources: () => {
+          calls += 1;
+          if (answer === 'error') {
+            return Promise.reject(new Error(`cerbos unavailable: ${ENGINE_MARKER}`));
+          }
+          return Promise.resolve({ results: [{ isAllowed: () => answer === 'allow' }] });
+        },
+      } as unknown as CerbosClient;
+      return { authz, calls: () => calls };
+    }
+
+    function flowWithAuthz(authz: CerbosClient, authRepository: AuthRepository = repository) {
+      return createAcceptFlow({ auth, authz, authRepository, authPool, userSync: adapter });
+    }
+
+    /** The rejection as the client receives it: status, code, message and data. */
+    async function rejectionOf(attempt: Promise<unknown>): Promise<{
+      raw: unknown;
+      answer: ReturnType<ReturnType<typeof toOrpcError>['toJSON']> | undefined;
+    }> {
+      try {
+        await attempt;
+        return { raw: undefined, answer: undefined };
+      } catch (error) {
+        return { raw: error, answer: toOrpcError(error).toJSON() };
+      }
+    }
+
+    function metricPoints(name: string) {
+      const points: { attributes: Readonly<Record<string, unknown>>; value: unknown }[] = [];
+      for (const resourceMetrics of harness.metricExporter.getMetrics()) {
+        for (const scopeMetrics of resourceMetrics.scopeMetrics) {
+          for (const metric of scopeMetrics.metrics) {
+            if (metric.descriptor.name !== name) continue;
+            for (const point of metric.dataPoints) {
+              points.push({ attributes: point.attributes, value: point.value });
+            }
+          }
+        }
+      }
+      return points;
+    }
+
+    function counterTotal(name: string, attributes: Readonly<Record<string, string>>): number {
+      return metricPoints(name)
+        .filter((point) =>
+          Object.entries(attributes).every(([key, value]) => point.attributes[key] === value),
+        )
+        .reduce((sum, point) => sum + (typeof point.value === 'number' ? point.value : 0), 0);
+    }
+
+    function logRecords(eventName: string) {
+      return harness.logExporter
+        .getFinishedLogRecords()
+        .filter((record) => record.eventName === eventName);
+    }
+
+    /** Every exported signal, serialized: spans (attributes, events, status), log records, metrics. */
+    function exportedSignalsText(): string {
+      const spans = harness.spanExporter.getFinishedSpans().map((span) => ({
+        name: span.name,
+        attributes: span.attributes,
+        status: span.status,
+        events: span.events.map((event) => ({ name: event.name, attributes: event.attributes })),
+      }));
+      const logs = harness.logExporter.getFinishedLogRecords().map((record) => ({
+        eventName: record.eventName,
+        body: record.body,
+        severityText: record.severityText,
+        attributes: record.attributes,
+      }));
+      const metrics = harness.metricExporter.getMetrics().flatMap((resourceMetrics) =>
+        resourceMetrics.scopeMetrics.flatMap((scopeMetrics) =>
+          scopeMetrics.metrics.map((metric) => ({
+            name: metric.descriptor.name,
+            description: metric.descriptor.description,
+            points: metric.dataPoints.map((point) => point.attributes),
+          })),
+        ),
+      );
+      return JSON.stringify({ spans, logs, metrics });
+    }
+
+    async function onlyTheAdminIsAMember(tenantId: string): Promise<boolean> {
+      const members = await authPool.query(`select 1 from auth.member where organization_id = $1`, [
+        tenantId,
+      ]);
+      return members.rowCount === 1;
+    }
+
+    it('An engine outage during an acceptance re-check fails closed: the uniform rejection, no user or membership, one identity.internal_error and one tayzu.authz.errors point, no deny decision, and the engine message in no signal or response', async () => {
+      // GIVEN a valid pending invitation...
+      const tenant = await freshTenant();
+      const email = `erin-${randomUUID()}@example.test`;
+      const invitation = await invite(tenant, email);
+
+      // (today's uniform rejection: the answer when Cerbos says the inviter may no longer invite)
+      const denied = await rejectionOf(
+        flowWithAuthz(stubCerbos('deny').authz).accept({ ...invitation, password: TEST_PASSWORD }),
+      );
+      expect(denied.answer, 'the baseline denial is a rejection').toBeDefined();
+      expect(denied.answer?.code).toBe('CATALOG_NOT_FOUND');
+
+      // ...and an authorization engine that fails the inviter re-check
+      const outage = stubCerbos('error');
+      await harness.reset();
+
+      // WHEN the invitee accepts it
+      const refused = await rejectionOf(
+        flowWithAuthz(outage.authz).accept({ ...invitation, password: TEST_PASSWORD }),
+      );
+      await harness.forceFlush();
+
+      // THEN the acceptance is refused with the uniform rejection (Q28: unchanged answer)
+      expect(outage.calls(), 'the re-check reached Cerbos').toBe(1);
+      expect(refused.answer, 'the acceptance is refused').toBeDefined();
+      expect(refused.answer, 'the same status, code, message and data as a denial').toEqual(
+        denied.answer,
+      );
+
+      // AND no user or membership is created
+      expect(await userByEmail(email), 'no user').toBeUndefined();
+      expect(await onlyTheAdminIsAMember(tenant.tenantId), 'only the admin is a member').toBe(true);
+
+      // AND identity.internal_error is recorded once, with the operation and the error type only
+      const internalErrors = logRecords(INTERNAL_ERROR);
+      expect(internalErrors, `one ${INTERNAL_ERROR} record`).toHaveLength(1);
+      expect(internalErrors[0]?.severityText, 'the declared severity').toBe('ERROR');
+      expect({ ...internalErrors[0]?.attributes }, 'exactly the declared attributes').toEqual({
+        'tayzu.catalog.operation': ACCEPT_OPERATION,
+        'error.type': 'authz_unavailable',
+      });
+
+      // AND tayzu.authz.errors is recorded once, for the `user` kind and the `invite` action
+      const errorPoints = metricPoints(ERRORS_COUNTER);
+      expect(errorPoints, `one ${ERRORS_COUNTER} data point`).toHaveLength(1);
+      expect({ ...errorPoints[0]?.attributes }, 'exactly the declared attributes').toEqual({
+        'tayzu.authz.resource.kind': 'user',
+        'tayzu.authz.action': 'invite',
+      });
+      expect(errorPoints[0]?.value).toBe(1);
+
+      // AND the outage is not recorded as a denial
+      expect(
+        counterTotal(DECISIONS_COUNTER, { 'tayzu.authz.decision': 'deny' }),
+        'no deny decision',
+      ).toBe(0);
+      expect(logRecords(AUTHZ_DENIED), `no ${AUTHZ_DENIED} record`).toHaveLength(0);
+
+      // AND (The internal error carries no free text) the engine message is in no exported
+      // span, metric or log attribute, nor in the error or the answer the caller receives
+      expect(exportedSignalsText()).not.toContain(ENGINE_MARKER);
+      expect(inspect(refused.raw, { depth: Infinity, showHidden: true })).not.toContain(
+        ENGINE_MARKER,
+      );
+      expect(JSON.stringify(refused.answer)).not.toContain(ENGINE_MARKER);
+    }, 60_000);
+
+    it('A repository error in the inviter re-check keeps today behaviour: the uniform rejection with no identity.internal_error and no tayzu.authz.errors point', async () => {
+      // GIVEN a valid pending invitation...
+      const tenant = await freshTenant();
+      const email = `erin-${randomUUID()}@example.test`;
+      const invitation = await invite(tenant, email);
+
+      // (today's uniform rejection: the answer when Cerbos says the inviter may no longer invite)
+      const denied = await rejectionOf(
+        flowWithAuthz(stubCerbos('deny').authz).accept({ ...invitation, password: TEST_PASSWORD }),
+      );
+      expect(denied.answer?.code).toBe('CATALOG_NOT_FOUND');
+
+      // ...a working engine, and an inviter lookup that fails
+      const engine = stubCerbos('allow');
+      const failingInviterLookup: AuthRepository = {
+        ...repository,
+        memberOf: async (tenantId, userId, db) => {
+          if (tenantId === tenant.tenantId && userId === tenant.adminId) {
+            throw new Error('member lookup unavailable');
+          }
+          return await repository.memberOf(tenantId, userId, db);
+        },
+      };
+      await harness.reset();
+
+      // WHEN the invitee accepts it
+      const refused = await rejectionOf(
+        flowWithAuthz(engine.authz, failingInviterLookup).accept({
+          ...invitation,
+          password: TEST_PASSWORD,
+        }),
+      );
+      await harness.forceFlush();
+
+      // THEN the acceptance gets today's uniform rejection, before the engine is asked
+      expect(refused.answer, 'the same status, code, message and data as a denial').toEqual(
+        denied.answer,
+      );
+      expect(engine.calls(), 'the engine is not asked').toBe(0);
+      expect(await userByEmail(email), 'no user').toBeUndefined();
+      expect(await onlyTheAdminIsAMember(tenant.tenantId), 'only the admin is a member').toBe(true);
+
+      // AND no internal error is logged or counted
+      expect(logRecords(INTERNAL_ERROR), `no ${INTERNAL_ERROR} record`).toHaveLength(0);
+      expect(metricPoints(ERRORS_COUNTER), `no ${ERRORS_COUNTER} point`).toHaveLength(0);
+    }, 60_000);
+  });
 });

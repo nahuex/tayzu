@@ -405,7 +405,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       caller check and the target check (`define-operation.ts:200-244`, whose denial records
       the second `recordAuthzDecision`), "An explicit denial is still a denial" and "The
       internal error carries no free text".
-- [ ] 10.3 The accept flow's inviter re-check reports an engine error the same way (design
+- [x] 10.3 The accept flow's inviter re-check reports an engine error the same way (design
       D11). Verify: `apps/api/src/identity/accept-flow.int.test.ts` covers "An engine outage
       during an acceptance re-check fails closed", with a repository error still giving the
       uniform rejection and no internal-error event.

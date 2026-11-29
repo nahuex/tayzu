@@ -16,8 +16,9 @@ import {
   type ResourceKind,
 } from '@tayzu/authz';
 import { emitIdentityEvent } from '@tayzu/auth';
-import { recordAuthzDecision, recordAuthzError } from '@tayzu/catalog';
+import { recordAuthzDecision } from '@tayzu/catalog';
 
+import { reportAuthzEngineError } from './authz-engine-error.js';
 import { buildIdentityResource, type IdentityOperation } from './identity-attributes.js';
 import type {
   IdentityTargetKind,
@@ -152,12 +153,7 @@ function engineErrorForbidden(
   kind: ResourceKind,
   action: string,
 ): IdentityForbiddenError {
-  emitIdentityEvent({
-    name: 'identity.internal_error',
-    severity: 'ERROR',
-    attributes: { 'tayzu.catalog.operation': operation, 'error.type': 'authz_unavailable' },
-  });
-  recordAuthzError(kind, action);
+  reportAuthzEngineError(operation, kind, action);
   return new IdentityForbiddenError();
 }
 
