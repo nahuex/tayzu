@@ -16,4 +16,4 @@ export {
 } from './service/user-sync.js';
 export { USER_BLUEPRINT, buildUserBlueprintInput } from './service/system-blueprints.js';
 export { ENTITY_IDENTIFIER_PATTERN } from './domain/identifiers.js';
-export { recordAuthzDecision } from './service/pipeline.js';
+export { recordAuthzDecision, recordAuthzError } from './service/pipeline.js';

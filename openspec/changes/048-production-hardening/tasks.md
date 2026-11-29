@@ -399,7 +399,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       `set_active_rejected` value in `packages/auth/src/telemetry/contract.ts` and its mirror.
       Verify: `contract.test.ts` and `identity-contract.test.ts` assert every name against
       their fixtures, the `auth.*` subsets stay equal, and `pnpm otel-smoke-check` stays green.
-- [ ] 10.2 The identity wrapper reports an engine error as an internal error (design D11,
+- [x] 10.2 The identity wrapper reports an engine error as an internal error (design D11,
       Q28). Verify: `apps/api/src/identity/define-identity-operation-failclosed.test.ts`
       covers "An engine outage on an identity operation is not counted as a denial" for the
       caller check and the target check (`define-operation.ts:200-244`, whose denial records

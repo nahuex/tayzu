@@ -72,6 +72,7 @@ import { pgErrorInfo } from '../persistence/db-errors.js';
 import {
   authzCheckDurationHistogram,
   authzDecisionsCounter,
+  authzErrorsCounter,
   contextRejectionsCounter,
   logger,
   operationDurationHistogram,
@@ -521,6 +522,17 @@ export function recordAuthzDecision(
       [AUTHZ_KIND_ATTRIBUTE]: kind,
       [AUTHZ_ACTION_ATTRIBUTE]: action,
     },
+  });
+}
+
+/**
+ * Counts one authorization-engine error, apart from `tayzu.authz.decisions`, so an outage
+ * is never read as a deny (048 design D11). Resource kind and action only.
+ */
+export function recordAuthzError(kind: string, action: string): void {
+  authzErrorsCounter.add(1, {
+    [AUTHZ_KIND_ATTRIBUTE]: kind,
+    [AUTHZ_ACTION_ATTRIBUTE]: action,
   });
 }
 

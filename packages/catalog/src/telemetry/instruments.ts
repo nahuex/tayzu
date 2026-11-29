@@ -76,6 +76,11 @@ export const authzDecisionsCounter = meter.createCounter('tayzu.authz.decisions'
   unit: '{decision}',
 });
 
+/** 048 design D11: an authorization-engine error in the identity pipeline, apart from denials. */
+export const authzErrorsCounter = meter.createCounter('tayzu.authz.errors', {
+  unit: '{error}',
+});
+
 /** 002 design D14, Metrics table: Cerbos call latency. */
 export const authzCheckDurationHistogram = meter.createHistogram('tayzu.authz.check.duration', {
   unit: 's',
