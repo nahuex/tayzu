@@ -54,7 +54,9 @@ flowchart TB
 
     subgraph tayzu["Tayzu (product boundary)"]
         subgraph acaEnv["Azure Container Apps environment (010)"]
+        logSink["Container Apps log sink (048, configured by 046)<br/>console logs of every container, sent to Azure Monitor"]
             subgraph apiApp["apps/api: Fastify listener (002, code exists; not deployed until 010)"]
+        cspReportsApi["CSP violation reports (048)<br/>POST /v1/csp-reports<br/>no session, counted by directive only, per-address budget"]
                 direction TB
                 api["Fastify + oRPC API server<br/>onRequest allowlist · CORS · helmet · CSRF · body limit<br/>rate limits · resolveContext · error mapping<br/>Web UI (003)"]
                 catalogApi["/v1 catalog API<br/>13 oRPC routes: 12 under /v1/blueprints, GET /v1/search/entities (003)"]
@@ -63,7 +65,7 @@ flowchart TB
                 tokenApi["POST /v1/auth/token<br/>machine credential exchange"]
                 ssoApi["Visma Connect sign-in and callback<br/>/api/auth/sign-in/social<br/>/api/auth/callback/visma-connect<br/>/api/auth/link-social · /api/auth/unlink-account"]
                 bclApi["Back-channel logout endpoint<br/>POST /v1/auth/visma-connect/backchannel-logout"]
-                reauthApi["SSO step-up callback<br/>GET and POST /v1/auth/visma-connect/reauthorize/callback<br/>URL built on BETTER_AUTH_URL"]
+                reauthApi["SSO step-up callback<br/>GET /v1/auth/visma-connect/reauthorize/callback (response_mode=query)<br/>URL built on BETTER_AUTH_URL"]
                 inviteApi["Invitation routes (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/users/invitations<br/>POST /v1/users/invitations/{invitation}/cancel<br/>POST /v1/users/invitations/{invitation}/resend"]
                 acceptApi["Public accept route (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/auth/invitations/accept<br/>unauthenticated, invitation token"]
                 userApi["User lifecycle routes (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>PUT /v1/users/{user}/status<br/>POST /v1/users<br/>POST /v1/users/{user}/sso-account<br/>DELETE /v1/users/{user}/sso-account"]
@@ -99,6 +101,7 @@ flowchart TB
     end
 
     subgraph external["Supporting systems (external)"]
+        entraId(["Microsoft Entra ID<br/>issues the workload tokens of the managed identities<br/>and the operator's az login tokens"])
         llm["LLM API: Anthropic Claude<br/>via DecisionProvider (004/006/014)"]
         toolApis["Integration tool APIs<br/>GitHub, Jira Cloud, Azure DevOps, Aikido, Escape"]
         visma(["Visma Connect (002)<br/>external OIDC identity provider<br/>connect.visma.com"])
@@ -110,6 +113,7 @@ flowchart TB
     end
 
     subgraph identityJobs["Identity jobs (043, 045), started by the platform operator, the maintenance workflow or a schedule"]
+        purgeWarningJob["Pre-purge warning job (048)<br/>daily Container Apps Job, scripts/purge-warning-job.ts<br/>own identity, warns the administrators 24 to 48 hours before the purge"]
         direction TB
         backfillJob["Backfill job<br/>scripts/backfill-user-blueprint.ts"]
         cerbosBackfill["Cerbos sidecar of the backfill job<br/>own container, loopback only"]
@@ -151,8 +155,8 @@ flowchart TB
     agent -->|"HTTPS (client id and secret)"| tokenApi
     ssoApi -->|"outbound HTTPS: discovery, authorize redirect,<br/>token, userinfo, JWKS"| visma
     visma -->|"inbound HTTPS: callback with code and state<br/>(response_mode form_post via the browser)"| ssoApi
-    user -->|"HTTPS (browser redirect back from the step-up re-authorization)"| reauthApi
-    visma -->|"inbound HTTPS: step-up callback with code and state<br/>(query or form_post via the browser)"| reauthApi
+    user -->|"HTTPS GET (browser redirect back from the step-up re-authorization, query)"| reauthApi
+    visma -->|"inbound HTTPS GET: step-up callback with code and state<br/>(response_mode=query via the browser)"| reauthApi
     reauthApi -->|"outbound HTTPS: one token exchange<br/>(5-second timeout)"| visma
     visma -->|"inbound-only HTTPS POST: logout_token<br/>(public, no cookie, unauthenticated by design)"| bclApi
     api -->|"in-process call (resolveContext, auth.handler)"| authn
@@ -169,19 +173,19 @@ flowchart TB
     agent -->|"HTTPS (Bearer machine access token): service accounts"| saApi
     admin -->|"HTTPS (browser, session cookie, step-up): credential rotation, revoke, create"| credApi
     agent -->|"HTTPS (Bearer machine access token): credential rotation, revoke, create"| credApi
-    inviteApi -->|"HTTPS (ACS egress, Communication Services email API): invitation email"| emailProvider
+    inviteApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): invitation email"| emailProvider
     emailProvider -->|"SMTP (invitation email delivered to the mailbox)"| invitee
     invitee -->|"HTTPS (browser, public link with the invitation token)"| acceptApi
     authn -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>haveIBeenPwned plugin on the BREACH_CHECKED_PATHS"| pwned
     acceptApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>createUser of the new-account path, through Better Auth"| pwned
     %% Current interactions (045)
     admin -->|"HTTPS (browser, session cookie, step-up): organization deletion request"| orgDeleteApi
-    orgDeleteApi -->|"HTTPS (ACS egress, Communication Services email API): org-deletion notice to the administrators"| emailProvider
+    orgDeleteApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): org-deletion notice to the administrators"| emailProvider
     %% Current interactions (044)
     user -->|"HTTPS/JSON (browser, request a reset link)"| resetRequestApi
     user -->|"HTTPS/JSON (browser, confirm the reset with the token)"| resetConfirmApi
-    resetRequestApi -->|"HTTPS (ACS egress, Communication Services email API): reset email"| emailProvider
-    resetConfirmApi -->|"HTTPS (ACS egress, Communication Services email API): password and MFA change notices"| emailProvider
+    resetRequestApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): reset email"| emailProvider
+    resetConfirmApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): password and MFA change notices"| emailProvider
     emailProvider -->|"SMTP (reset and notice mail delivered to the mailbox)"| mailClient
     mailClient -->|"IMAP protocol (the user fetches the mail from the mailbox)"| emailProvider
     resetRequestApi -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification writes (token digest)"| pg
@@ -189,7 +193,7 @@ flowchart TB
     resetConfirmApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only)"| pwned
     operator -->|"CLI (pnpm tsx, break-glass recover:admin-mfa)"| breakGlass
     breakGlass -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification and auth.two_factor writes"| pg
-    breakGlass -->|"HTTPS (ACS egress, Communication Services email API): notice mail"| emailProvider
+    breakGlass -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): notice mail"| emailProvider
     breakGlass -->|"OTLP/HTTP (traces, metrics, logs): the CLI refuses to start without<br/>OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled; collector chosen in 010"| monitor
     api -->|"OTLP/HTTP (traces, metrics, logs), only when<br/>OTEL_EXPORTER_OTLP_ENDPOINT is set; collector chosen in 010"| monitor
     ci -->|"HTTPS (docker pull of the Cerbos and ZAP images by digest)"| ghcr
@@ -217,7 +221,7 @@ flowchart TB
     browserSpa -->|"HTTPS (browser redirect to the Visma Connect sign-in)"| visma
     browserSpa -->|"HTTPS POST (form_post callback from Visma Connect): /api/auth/callback/visma-connect"| ssoApi
     browserSpa -->|"HTTPS (browser redirect to the Visma Connect step-up re-authorization)"| visma
-    browserSpa -->|"HTTPS (step-up callback, query or form_post): 303 See Other to /step-up/complete"| reauthApi
+    browserSpa -->|"HTTPS GET (step-up callback, query): 303 See Other to /step-up/complete"| reauthApi
 
     %% Planned interactions
     agent -.->|"MCP Streamable HTTP over HTTPS"| mcp
@@ -244,6 +248,17 @@ flowchart TB
     e2e -->|"HTTPS (Chromium download: playwright install --with-deps chromium)"| playwrightCdn
     e2e -->|"HTTPS (docker pull of the Cerbos image by digest)"| ghcr
     e2e -->|"PostgreSQL over verified TLS (per-run CA, sslmode=verify-full):<br/>owner migrates, apps/api and the seed run as tayzu_app and tayzu_auth"| pg
+
+    purgeWarningJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_purge_warning): claims the markers due in 24 to 48 hours"| pg
+    purgeWarningJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_auth): reads the administrators, holds the notice buckets"| pg
+    purgeWarningJob -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): the pre-purge warning to the administrators"| emailProvider
+    purgeWarningJob -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT), which requests an Entra ID token for ACS over HTTPS"| entraId
+    purgeWarningJob -->|"OTLP/HTTP (traces, metrics, logs): the job refuses to start without<br/>OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled; collector chosen in 010"| monitor
+    api -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT, AZURE_CLIENT_ID when user-assigned), which requests an Entra ID token for ACS over HTTPS"| entraId
+    breakGlass -->|"HTTPS (AzureCliCredential: Entra ID token of the operator's az login session, just-in-time access through PIM)"| entraId
+    browserSpa -->|"HTTPS POST (same origin, browser CSP violation report): /v1/csp-reports"| cspReportsApi
+    cerbos -->|"container stdout (audit backend file, path stdout): JSON decision-log records, no network protocol"| logSink
+    logSink -->|"HTTPS (Container Apps log streaming of the console logs, the Cerbos decision log included)"| monitor
 
     classDef current fill:#e8f1fb,stroke:#1f5f99,stroke-width:2px,color:#0b2540
     classDef planned fill:#f6f6f6,stroke:#777777,stroke-width:1.5px,stroke-dasharray:6 4,color:#333333
@@ -308,7 +323,7 @@ flowchart TB
     healthApi["GET /healthz<br/>liveness only, unauthenticated"]
     visma(["Visma Connect (002)<br/>external OIDC identity provider<br/>connect.visma.com"])
     tokenApi["POST /v1/auth/token<br/>machine credential exchange"]
-    reauthApi["SSO step-up callback<br/>GET and POST /v1/auth/visma-connect/reauthorize/callback<br/>URL built on BETTER_AUTH_URL"]
+    reauthApi["SSO step-up callback<br/>GET /v1/auth/visma-connect/reauthorize/callback (response_mode=query)<br/>URL built on BETTER_AUTH_URL"]
     inviteApi["Invitation routes (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/users/invitations<br/>POST /v1/users/invitations/{invitation}/cancel<br/>POST /v1/users/invitations/{invitation}/resend"]
     userApi["User lifecycle routes (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>PUT /v1/users/{user}/status<br/>POST /v1/users<br/>POST /v1/users/{user}/sso-account<br/>DELETE /v1/users/{user}/sso-account"]
     saApi["Service account routes (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/service-accounts<br/>DELETE /v1/service-accounts/{user}"]
@@ -329,7 +344,7 @@ flowchart TB
     user -->|"HTTPS (browser redirect to sign in and back)"| visma
     agent -->|"HTTPS (Bearer machine access token)"| catalogApi
     agent -->|"HTTPS (client id and secret)"| tokenApi
-    user -->|"HTTPS (browser redirect back from the step-up re-authorization)"| reauthApi
+    user -->|"HTTPS GET (browser redirect back from the step-up re-authorization, query)"| reauthApi
     admin -->|"HTTPS (browser, session cookie, step-up): invitations"| inviteApi
     admin -->|"HTTPS (browser, session cookie, step-up): user lifecycle"| userApi
     agent -->|"HTTPS (Bearer machine access token): service accounts"| saApi
@@ -350,7 +365,7 @@ flowchart TB
     browserSpa -->|"HTTPS (browser redirect to the Visma Connect sign-in)"| visma
     browserSpa -->|"HTTPS POST (form_post callback from Visma Connect): /api/auth/callback/visma-connect"| ssoApi
     browserSpa -->|"HTTPS (browser redirect to the Visma Connect step-up re-authorization)"| visma
-    browserSpa -->|"HTTPS (step-up callback, query or form_post): 303 See Other to /step-up/complete"| reauthApi
+    browserSpa -->|"HTTPS GET (step-up callback, query): 303 See Other to /step-up/complete"| reauthApi
 
     meApi["Session state route (003)<br/>GET /v1/me<br/>session cookie only, uniform 401, per-principal rate limit"]
     browserSpa -->|"HTTPS GET, same origin, session cookie: /v1/me"| meApi
@@ -364,6 +379,8 @@ flowchart TB
     class user,admin,agent,integ,invitee,visma,mailClient,browserSpa actor
     class emailProvider externalSys
     style zone fill:#f3f8fd,stroke:#1f5f99,stroke-width:2px
+    cspReportsApi["CSP violation reports (048)<br/>POST /v1/csp-reports<br/>no session, counted by directive only, per-address budget"]
+    browserSpa -->|"HTTPS POST (same origin, browser CSP violation report): /v1/csp-reports"| cspReportsApi
 ```
 
 ### Development and delivery (outside the product boundary)
@@ -455,6 +472,8 @@ config:
 ---
 flowchart TB
     subgraph zone["Azure Container Apps environment (010): API and sidecars"]
+        cspReportsApi["CSP violation reports (048)<br/>POST /v1/csp-reports<br/>no session, counted by directive only, per-address budget"]
+        logSink["Container Apps log sink (048, configured by 046)<br/>console logs of every container, sent to Azure Monitor"]
         direction TB
         meApi["Session state route (003)<br/>GET /v1/me<br/>session cookie only, uniform 401, per-principal rate limit"]
         api["Fastify + oRPC API server<br/>onRequest allowlist · CORS · helmet · CSRF · body limit<br/>rate limits · resolveContext · error mapping<br/>Web UI (003)"]
@@ -464,7 +483,7 @@ flowchart TB
         tokenApi["POST /v1/auth/token<br/>machine credential exchange"]
         ssoApi["Visma Connect sign-in and callback<br/>/api/auth/sign-in/social<br/>/api/auth/callback/visma-connect<br/>/api/auth/link-social · /api/auth/unlink-account"]
         bclApi["Back-channel logout endpoint<br/>POST /v1/auth/visma-connect/backchannel-logout"]
-        reauthApi["SSO step-up callback<br/>GET and POST /v1/auth/visma-connect/reauthorize/callback<br/>URL built on BETTER_AUTH_URL"]
+        reauthApi["SSO step-up callback<br/>GET /v1/auth/visma-connect/reauthorize/callback (response_mode=query)<br/>URL built on BETTER_AUTH_URL"]
         inviteApi["Invitation routes (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/users/invitations<br/>POST /v1/users/invitations/{invitation}/cancel<br/>POST /v1/users/invitations/{invitation}/resend"]
         acceptApi["Public accept route (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/auth/invitations/accept<br/>unauthenticated, invitation token"]
         userApi["User lifecycle routes (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>PUT /v1/users/{user}/status<br/>POST /v1/users<br/>POST /v1/users/{user}/sso-account<br/>DELETE /v1/users/{user}/sso-account"]
@@ -530,8 +549,8 @@ flowchart TB
     agent -->|"HTTPS (client id and secret)"| tokenApi
     ssoApi -->|"outbound HTTPS: discovery, authorize redirect,<br/>token, userinfo, JWKS"| visma
     visma -->|"inbound HTTPS: callback with code and state<br/>(response_mode form_post via the browser)"| ssoApi
-    user -->|"HTTPS (browser redirect back from the step-up re-authorization)"| reauthApi
-    visma -->|"inbound HTTPS: step-up callback with code and state<br/>(query or form_post via the browser)"| reauthApi
+    user -->|"HTTPS GET (browser redirect back from the step-up re-authorization, query)"| reauthApi
+    visma -->|"inbound HTTPS GET: step-up callback with code and state<br/>(response_mode=query via the browser)"| reauthApi
     reauthApi -->|"outbound HTTPS: one token exchange<br/>(5-second timeout)"| visma
     visma -->|"inbound-only HTTPS POST: logout_token<br/>(public, no cookie, unauthenticated by design)"| bclApi
     authn -->|"in-process call (Drizzle adapter, role tayzu_auth)"| db
@@ -542,7 +561,7 @@ flowchart TB
     agent -->|"HTTPS (Bearer machine access token): service accounts"| saApi
     admin -->|"HTTPS (browser, session cookie, step-up): credential rotation, revoke, create"| credApi
     agent -->|"HTTPS (Bearer machine access token): credential rotation, revoke, create"| credApi
-    inviteApi -->|"HTTPS (ACS egress, Communication Services email API): invitation email"| emailProvider
+    inviteApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): invitation email"| emailProvider
     invitee -->|"HTTPS (browser, public link with the invitation token)"| acceptApi
     authn -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>haveIBeenPwned plugin on the BREACH_CHECKED_PATHS"| pwned
     acceptApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>createUser of the new-account path, through Better Auth"| pwned
@@ -561,19 +580,19 @@ flowchart TB
     ci -.->|"HTTPS (Azure Resource Manager:<br/>az containerapp update)"| zone
     user -->|"HTTPS/JSON (browser, request a reset link)"| resetRequestApi
     user -->|"HTTPS/JSON (browser, confirm the reset with the token)"| resetConfirmApi
-    resetRequestApi -->|"HTTPS (ACS egress, Communication Services email API): reset email"| emailProvider
-    resetConfirmApi -->|"HTTPS (ACS egress, Communication Services email API): password and MFA change notices"| emailProvider
+    resetRequestApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): reset email"| emailProvider
+    resetConfirmApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): password and MFA change notices"| emailProvider
     resetRequestApi -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification writes (token digest)"| pg
     resetConfirmApi -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification, auth.account, auth.session writes in one transaction"| pg
     resetConfirmApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only)"| pwned
     admin -->|"HTTPS (browser, session cookie, step-up): organization deletion request"| orgDeleteApi
-    orgDeleteApi -->|"HTTPS (ACS egress, Communication Services email API): org-deletion notice to the administrators"| emailProvider
+    orgDeleteApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): org-deletion notice to the administrators"| emailProvider
     browserSpa(["Browser running the web app SPA (003)<br/>apps/web, loaded from the apps/api origin"])
     browserSpa -->|"HTTPS GET (same origin): /, /assets/* and the app pages"| webRoutesApi
     browserSpa -->|"HTTPS (same origin, session cookie, CSRF header): /v1"| catalogApi
     browserSpa -->|"HTTPS (same origin, session cookie): /api/auth"| authApi
     browserSpa -->|"HTTPS POST (form_post callback from Visma Connect): /api/auth/callback/visma-connect"| ssoApi
-    browserSpa -->|"HTTPS (step-up callback, query or form_post): 303 See Other to /step-up/complete"| reauthApi
+    browserSpa -->|"HTTPS GET (step-up callback, query): 303 See Other to /step-up/complete"| reauthApi
 
     browserSpa -->|"HTTPS GET, same origin, session cookie: /v1/me"| meApi
 
@@ -586,6 +605,10 @@ flowchart TB
     class user,agent,visma,browserSpa,dast,admin,invitee,integ,kv,ci actor
     class emailProvider,pwned,toolApis,llm,ghcr externalSys
     style zone fill:#f3f8fd,stroke:#1f5f99,stroke-width:2px
+    entraId(["Microsoft Entra ID<br/>issues the workload tokens of the managed identities<br/>and the operator's az login tokens"])
+    api -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT, AZURE_CLIENT_ID when user-assigned), which requests an Entra ID token for ACS over HTTPS"| entraId
+    browserSpa -->|"HTTPS POST (same origin, browser CSP violation report): /v1/csp-reports"| cspReportsApi
+    logSink -->|"HTTPS (Container Apps log streaming of the console logs, the Cerbos decision log included)"| monitor
 ```
 
 ### Catalog core (001): no network attack surface, in-process only
@@ -656,6 +679,9 @@ flowchart TB
     class workers,intg,monitor planned
     class system,dev,ci,dast,e2e actor
     style zone fill:#f3f8fd,stroke:#1f5f99,stroke-width:2px
+    purgeWarningJob["Pre-purge warning job (048)<br/>daily Container Apps Job, scripts/purge-warning-job.ts<br/>own identity, warns the administrators 24 to 48 hours before the purge"]
+    purgeWarningJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_purge_warning): claims the markers due in 24 to 48 hours"| pg
+    purgeWarningJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_auth): reads the administrators, holds the notice buckets"| pg
 ```
 
 ### Azure platform services (010)
@@ -707,6 +733,10 @@ flowchart TB
     class redis,monitor,acr,workers planned
     class ci,dev actor
     style zone fill:#f3f8fd,stroke:#1f5f99,stroke-width:2px
+    purgeWarningJob["Pre-purge warning job (048)<br/>daily Container Apps Job, scripts/purge-warning-job.ts<br/>own identity, warns the administrators 24 to 48 hours before the purge"]
+    logSink["Container Apps log sink (048, configured by 046)<br/>console logs of every container, sent to Azure Monitor"]
+    purgeWarningJob -->|"OTLP/HTTP (traces, metrics, logs): the job refuses to start without<br/>OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled; collector chosen in 010"| monitor
+    logSink -->|"HTTPS (Container Apps log streaming of the console logs, the Cerbos decision log included)"| monitor
 ```
 
 ### Supporting systems (external)
@@ -721,6 +751,7 @@ config:
 ---
 flowchart TB
     subgraph zone["Supporting systems (external)"]
+        entraId(["Microsoft Entra ID<br/>issues the workload tokens of the managed identities<br/>and the operator's az login tokens"])
         direction TB
         playwrightCdn(["Playwright CDN<br/>Chromium builds for the pinned @playwright/test"])
         llm["LLM API: Anthropic Claude<br/>via DecisionProvider (004/006/014)"]
@@ -740,7 +771,7 @@ flowchart TB
 
     user(["End user (human)"])
     ssoApi["Visma Connect sign-in and callback<br/>/api/auth/sign-in/social<br/>/api/auth/callback/visma-connect<br/>/api/auth/link-social · /api/auth/unlink-account"]
-    reauthApi["SSO step-up callback<br/>GET and POST /v1/auth/visma-connect/reauthorize/callback<br/>URL built on BETTER_AUTH_URL"]
+    reauthApi["SSO step-up callback<br/>GET /v1/auth/visma-connect/reauthorize/callback (response_mode=query)<br/>URL built on BETTER_AUTH_URL"]
     bclApi["Back-channel logout endpoint<br/>POST /v1/auth/visma-connect/backchannel-logout"]
     inviteApi["Invitation routes (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/users/invitations<br/>POST /v1/users/invitations/{invitation}/cancel<br/>POST /v1/users/invitations/{invitation}/resend"]
     invitee(["Invitee (human)<br/>with their mailbox"])
@@ -760,10 +791,10 @@ flowchart TB
     user -->|"HTTPS (browser redirect to sign in and back)"| visma
     ssoApi -->|"outbound HTTPS: discovery, authorize redirect,<br/>token, userinfo, JWKS"| visma
     visma -->|"inbound HTTPS: callback with code and state<br/>(response_mode form_post via the browser)"| ssoApi
-    visma -->|"inbound HTTPS: step-up callback with code and state<br/>(query or form_post via the browser)"| reauthApi
+    visma -->|"inbound HTTPS GET: step-up callback with code and state<br/>(response_mode=query via the browser)"| reauthApi
     reauthApi -->|"outbound HTTPS: one token exchange<br/>(5-second timeout)"| visma
     visma -->|"inbound-only HTTPS POST: logout_token<br/>(public, no cookie, unauthenticated by design)"| bclApi
-    inviteApi -->|"HTTPS (ACS egress, Communication Services email API): invitation email"| emailProvider
+    inviteApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): invitation email"| emailProvider
     emailProvider -->|"SMTP (invitation email delivered to the mailbox)"| invitee
     authn -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>haveIBeenPwned plugin on the BREACH_CHECKED_PATHS"| pwned
     acceptApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>createUser of the new-account path, through Better Auth"| pwned
@@ -774,13 +805,13 @@ flowchart TB
     acaEnv -.->|"HTTPS (secret references, managed identity,<br/>resolved into environment variables at container start)"| kv
     ci -.->|"HTTPS (deployment pipeline reads and rotates secret versions)"| kv
     acaEnv -.->|"HTTPS (image pull of the Cerbos sidecar and the job sidecars)"| ghcr
-    resetRequestApi -->|"HTTPS (ACS egress, Communication Services email API): reset email"| emailProvider
-    resetConfirmApi -->|"HTTPS (ACS egress, Communication Services email API): password and MFA change notices"| emailProvider
+    resetRequestApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): reset email"| emailProvider
+    resetConfirmApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): password and MFA change notices"| emailProvider
     emailProvider -->|"SMTP (reset and notice mail delivered to the mailbox)"| mailClient
     mailClient -->|"IMAP protocol (the user fetches the mail from the mailbox)"| emailProvider
     resetConfirmApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only)"| pwned
-    breakGlass -->|"HTTPS (ACS egress, Communication Services email API): notice mail"| emailProvider
-    orgDeleteApi -->|"HTTPS (ACS egress, Communication Services email API): org-deletion notice to the administrators"| emailProvider
+    breakGlass -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): notice mail"| emailProvider
+    orgDeleteApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): org-deletion notice to the administrators"| emailProvider
     browserSpa(["Browser running the web app SPA (003)<br/>apps/web, loaded from the apps/api origin"])
     browserSpa -->|"HTTPS (browser redirect to the Visma Connect sign-in)"| visma
     browserSpa -->|"HTTPS (browser redirect to the Visma Connect step-up re-authorization)"| visma
@@ -798,6 +829,12 @@ flowchart TB
     class visma,kv,user,browserSpa,invitee,ci,dev,mailClient,e2e actor
     class llm,toolApis,emailProvider,ghcr,pwned,playwrightCdn externalSys
     style zone fill:#f3f8fd,stroke:#1f5f99,stroke-width:2px
+    purgeWarningJob["Pre-purge warning job (048)<br/>daily Container Apps Job, scripts/purge-warning-job.ts<br/>own identity, warns the administrators 24 to 48 hours before the purge"]
+    api["Fastify + oRPC API server<br/>onRequest allowlist · CORS · helmet · CSRF · body limit<br/>rate limits · resolveContext · error mapping<br/>Web UI (003)"]
+    purgeWarningJob -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): the pre-purge warning to the administrators"| emailProvider
+    purgeWarningJob -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT), which requests an Entra ID token for ACS over HTTPS"| entraId
+    api -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT, AZURE_CLIENT_ID when user-assigned), which requests an Entra ID token for ACS over HTTPS"| entraId
+    breakGlass -->|"HTTPS (AzureCliCredential: Entra ID token of the operator's az login session, just-in-time access through PIM)"| entraId
 ```
 
 ### Identity jobs (043, 045), started by the platform operator, the maintenance workflow or a schedule
@@ -812,6 +849,7 @@ config:
 ---
 flowchart TB
     subgraph zone["Identity jobs (043, 045), started by the platform operator, the maintenance workflow or a schedule"]
+        purgeWarningJob["Pre-purge warning job (048)<br/>daily Container Apps Job, scripts/purge-warning-job.ts<br/>own identity, warns the administrators 24 to 48 hours before the purge"]
         direction TB
         backfillJob["Backfill job<br/>scripts/backfill-user-blueprint.ts"]
         cerbosBackfill["Cerbos sidecar of the backfill job<br/>own container, loopback only"]
@@ -840,7 +878,7 @@ flowchart TB
     reconcileJob -->|"PostgreSQL wire protocol over TLS (roles tayzu_auth and tayzu_app)"| pg
     operator -->|"CLI (pnpm tsx, break-glass recover:admin-mfa)"| breakGlass
     breakGlass -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification and auth.two_factor writes"| pg
-    breakGlass -->|"HTTPS (ACS egress, Communication Services email API): notice mail"| emailProvider
+    breakGlass -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): notice mail"| emailProvider
     breakGlass -->|"OTLP/HTTP (traces, metrics, logs): the CLI refuses to start without<br/>OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled; collector chosen in 010"| monitor
     purgeJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_purge): deletes only tenants with a due deletion marker"| pg
     reversalJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_deletion_admin): tombstones a pending deletion marker"| pg
@@ -859,6 +897,13 @@ flowchart TB
     class emailProvider externalSys
     class monitor planned
     style zone fill:#f3f8fd,stroke:#1f5f99,stroke-width:2px
+    entraId(["Microsoft Entra ID<br/>issues the workload tokens of the managed identities<br/>and the operator's az login tokens"])
+    purgeWarningJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_purge_warning): claims the markers due in 24 to 48 hours"| pg
+    purgeWarningJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_auth): reads the administrators, holds the notice buckets"| pg
+    purgeWarningJob -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): the pre-purge warning to the administrators"| emailProvider
+    purgeWarningJob -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT), which requests an Entra ID token for ACS over HTTPS"| entraId
+    purgeWarningJob -->|"OTLP/HTTP (traces, metrics, logs): the job refuses to start without<br/>OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled; collector chosen in 010"| monitor
+    breakGlass -->|"HTTPS (AzureCliCredential: Entra ID token of the operator's az login session, just-in-time access through PIM)"| entraId
 ```
 
 ## Legend

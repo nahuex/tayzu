@@ -80,6 +80,7 @@ import {
   createRecordingEmailSender,
   createStepUpGuard,
   type AuthInstance,
+  type EmailSender,
   type EmailTemplate,
 } from '@tayzu/auth';
 import { createCerbosClient } from '@tayzu/authz';
@@ -113,8 +114,11 @@ import {
   EXPECTED_SPANS,
 } from '../../../packages/auth/src/__fixtures__/identity-contract-expected.js';
 import {
+  getAuthTestDatabase,
   getDeletionAdminTestDatabase,
+  getOwnerPool,
   getPurgeTestDatabase,
+  getPurgeWarningTestDatabase,
 } from '../../../packages/db/src/harness.js';
 import { csrfHeaders } from './__fixtures__/csrf.js';
 import {
@@ -141,6 +145,7 @@ import { main as bootstrapAdminMain } from '../scripts/bootstrap-admin.js';
 import { main as reconcileUsersMain } from '../scripts/reconcile-users.js';
 import { main as cancelOrgDeletionMain } from '../scripts/cancel-org-deletion.js';
 import { runPurge } from '../scripts/purge-job.js';
+import { runPurgeWarning } from '../scripts/purge-warning-job.js';
 import type { Telemetry } from './telemetry.js';
 import type * as MachineCredentialsModule from '@tayzu/auth/machine-credentials';
 import { TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
@@ -2586,11 +2591,15 @@ const IDENTITY_METRIC_UNITS: Readonly<Record<string, string>> = {
   'tayzu.identity.org_deletions': '{deletion}',
   // 048 (design D9 and "Observability contract", Metrics: "Counter, `{report}`").
   'tayzu.web.csp_violations': '{report}',
+  // 048 (design D14 and "Observability contract", Metrics: "Counter, `{marker}`").
+  'tayzu.identity.org_deletion_warnings': '{marker}',
 };
 
 /** Span attributes the design lists as conditional (its Spans table). */
 const IDENTITY_SPAN_CONDITIONAL: Readonly<Record<string, readonly string[]>> = {
   'identity.invitation.accept': ['tayzu.identity.invitation.path'],
+  // 048 Q39: "`error.type` (`warning_failed`) on a failed warning".
+  'identity.organization.purge_warning': ['error.type'],
 };
 
 type IdentityClient = ReturnType<
@@ -4766,6 +4775,201 @@ describe('otel-smoke-check, 048: POST /v1/csp-reports counts one report by its d
   });
 });
 
+/**
+ * 048 task 12.9 (design D14 "Run" and "Observability contract"): one pass of the pre-purge
+ * warning job (`runPurgeWarning` of `../scripts/purge-warning-job.js`) over two tenants this
+ * drive seeds, each with a pending marker due in 30 hours and an owner and an admin: one whose
+ * administrators the provider accepts, and one whose administrators it refuses. So the 043
+ * checks below get every 048 warning name with its declared attributes and level:
+ *
+ * - the span `identity.organization.purge_warning` (`tayzu.tenant.id`), once per tenant, and
+ *   (Q39) for the refused tenant status ERROR with `error.type` `warning_failed`, its declared
+ *   conditional attribute, and no exception event: an expected, handled error under `001`'s
+ *   rule, so the 043 span error rules below see `warning_failed`, never `internal`;
+ * - the counter `tayzu.identity.org_deletion_warnings` (`{marker}`,
+ *   `tayzu.identity.org_deletion_warning.outcome`), with both `dispatched` and `failed`;
+ * - `catalog.audit.org_deletion_marker_seen` (INFO, `tayzu.tenant.id`), once per tenant;
+ * - `catalog.security.org_deletion_warning_failed` (WARN, `tayzu.tenant.id`), for the refused
+ *   tenant only.
+ *
+ * As in `purge-warning-job.int.test.ts`, the job runs on the harness's
+ * `getPurgeWarningTestDatabase()` pool (`tayzu_purge_warning`) and `getAuthTestDatabase()` pool
+ * (`tayzu_auth`), so `runScript`'s role check passes for real; the claim is scoped to this
+ * drive's two tenants through the `tenantIds` seam, so no other file's in-window marker is
+ * claimed; and the `telemetry` seam is `harnessTelemetry`, whose `shutdown` only flushes the
+ * shared in-memory harness (it never shuts it down, and nothing here resets it). The notice
+ * caps are a roomy store (the controls are task 12.6's). Seeding goes through the owner pool.
+ * The provider's refusal carries a recognizable marker text that must reach no signal.
+ */
+const PURGE_WARNING_FAILURE_MESSAGE =
+  'injected provider refusal: 550 mailbox unavailable for purge-warning-smoke@example.test';
+
+describe('otel-smoke-check, 048: the pre-purge warning job warns one tenant and fails another (task 12.9)', () => {
+  let harness: TelemetryTestHarness;
+  let owner: Pool;
+  let warningPool: Pool;
+  let warningAuthPool: Pool;
+
+  beforeAll(async () => {
+    harness = registeredHarness();
+    owner = await getOwnerPool();
+    warningPool = (await getPurgeWarningTestDatabase()).pool;
+    warningAuthPool = (await getAuthTestDatabase()).pool;
+  }, 120_000);
+
+  interface DueTenant {
+    readonly tenantId: string;
+    /** The owner and the admin: the recipients of the warning. */
+    readonly administrators: readonly string[];
+  }
+
+  /** An organization, an owner and an admin, and a pending marker due in 30 hours. */
+  async function seedDueInThirtyHours(label: string): Promise<DueTenant> {
+    const tenantId = `org-${randomUUID()}`;
+    await owner.query(
+      'insert into auth.organization (id, name, slug, created_at) values ($1, $2, $3, now())',
+      [tenantId, 'Org', `slug-${tenantId}`],
+    );
+    await owner.query(
+      `insert into tenant_deletion_marker (tenant_id, requested_at, purge_after, requested_by)
+       values ($1, now() + interval '30 hours' - interval '10 days', now() + interval '30 hours', $2)`,
+      [tenantId, `actor-${randomUUID()}`],
+    );
+    const administrators: string[] = [];
+    for (const role of ['owner', 'admin'] as const) {
+      const userId = `user-${randomUUID()}`;
+      const email = `s048-warning-${label}-${role}-${randomUUID()}@example.test`;
+      await owner.query(
+        `insert into auth."user" (id, name, email, email_verified, created_at, updated_at)
+         values ($1, 'User', $2, true, now(), now())`,
+        [userId, email],
+      );
+      await owner.query(
+        `insert into auth.member (id, organization_id, user_id, role, created_at)
+         values ($1, $2, $3, $4, now())`,
+        [`member-${randomUUID()}`, tenantId, userId, role],
+      );
+      administrators.push(email);
+    }
+    return { tenantId, administrators };
+  }
+
+  async function warnedAt(tenantId: string): Promise<unknown> {
+    const { rows } = await owner.query<{ warned_at: unknown }>(
+      'select warned_at from tenant_deletion_marker where tenant_id = $1',
+      [tenantId],
+    );
+    return rows[0]?.warned_at ?? null;
+  }
+
+  it('one run: the accepted tenant counts dispatched, the refused tenant counts failed with org_deletion_warning_failed, and each claimed tenant has one span and one org_deletion_marker_seen', async () => {
+    const accepted = await seedDueInThirtyHours('accepted');
+    const refused = await seedDueInThirtyHours('refused');
+    const refusedAddresses = new Set(refused.administrators);
+    const delivered: string[] = [];
+    const rejected: string[] = [];
+    const sender: EmailSender = {
+      send(to) {
+        if (refusedAddresses.has(to)) {
+          rejected.push(to);
+          return Promise.reject(new Error(PURGE_WARNING_FAILURE_MESSAGE));
+        }
+        delivered.push(to);
+        return Promise.resolve();
+      },
+    };
+
+    await runPurgeWarning({
+      pool: warningPool,
+      authPool: warningAuthPool,
+      sender,
+      recipientKeySecret: IDENTITY_SECRET,
+      capStore: { consume: () => Promise.resolve() },
+      tenantIds: [accepted.tenantId, refused.tenantId],
+      telemetry: harnessTelemetry(harness),
+    });
+
+    // The drive behaved as its class says (not a telemetry finding).
+    expect(delivered.sort(), 'the accepted tenant’s administrators are warned').toEqual(
+      [...accepted.administrators].sort(),
+    );
+    expect(rejected.sort(), 'the provider refused the other tenant’s administrators').toEqual(
+      [...refused.administrators].sort(),
+    );
+    for (const tenant of [accepted, refused]) {
+      expect(await warnedAt(tenant.tenantId), 'the claimed marker has a warned time').not.toBe(
+        null,
+      );
+    }
+
+    await harness.forceFlush();
+    const tenantOf = (record: { attributes: Readonly<Record<string, unknown>> }) =>
+      record.attributes['tayzu.tenant.id'];
+    for (const tenant of [accepted, refused]) {
+      expect(
+        spansNamed(harness, 'identity.organization.purge_warning').filter(
+          (span) => tenantOf(span) === tenant.tenantId,
+        ),
+        'one identity.organization.purge_warning span per claimed tenant',
+      ).toHaveLength(1);
+      expect(
+        logRecords(harness, 'catalog.audit.org_deletion_marker_seen').filter(
+          (record) => tenantOf(record) === tenant.tenantId,
+        ),
+        'one catalog.audit.org_deletion_marker_seen per claimed tenant',
+      ).toHaveLength(1);
+    }
+    const failedFor = (tenantId: string) =>
+      logRecords(harness, 'catalog.security.org_deletion_warning_failed').filter(
+        (record) => tenantOf(record) === tenantId,
+      );
+    // Q39: the refused tenant's span is an expected, handled error; the accepted tenant's is not.
+    const spanOf = (tenantId: string) =>
+      spansNamed(harness, 'identity.organization.purge_warning').find(
+        (span) => tenantOf(span) === tenantId,
+      );
+    const refusedSpan = spanOf(refused.tenantId);
+    expect(refusedSpan?.status.code, 'the refused tenant’s span ends with ERROR').toBe(
+      SPAN_STATUS_ERROR,
+    );
+    expect(refusedSpan?.attributes, 'the tenant and the declared error.type only').toEqual({
+      'tayzu.tenant.id': refused.tenantId,
+      'error.type': 'warning_failed',
+    });
+    expect(
+      EXPECTED_SPANS.find((span) => span.name === 'identity.organization.purge_warning')?.values?.[
+        'error.type'
+      ],
+      'warning_failed is the declared error.type of the span',
+    ).toEqual(['warning_failed']);
+    expect(
+      refusedSpan?.events.filter((event) => event.name === 'exception'),
+      'an expected error records no exception event',
+    ).toEqual([]);
+    const acceptedSpan = spanOf(accepted.tenantId);
+    expect(acceptedSpan?.attributes, 'the accepted tenant’s span carries the tenant only').toEqual({
+      'tayzu.tenant.id': accepted.tenantId,
+    });
+    expect(
+      isErrorStatus(acceptedSpan?.status.code ?? SPAN_STATUS_ERROR),
+      'the accepted tenant’s span is not an error',
+    ).toBe(false);
+    expect(failedFor(refused.tenantId), 'the refused tenant’s failure is logged').toHaveLength(1);
+    expect(failedFor(accepted.tenantId), 'the accepted tenant logs no failure').toHaveLength(0);
+    const outcomes = metricValues(
+      harness,
+      'tayzu.identity.org_deletion_warnings',
+      'tayzu.identity.org_deletion_warning.outcome',
+    );
+    expect(outcomes, 'the counter counts dispatched').toContain('dispatched');
+    expect(outcomes, 'the counter counts failed').toContain('failed');
+    expect(
+      leaks(exportedCorpus(harness), PURGE_WARNING_FAILURE_MESSAGE),
+      'the provider’s refusal text reaches no signal',
+    ).toEqual([]);
+  }, 120_000);
+});
+
 interface SessionUser {
   readonly userId: string;
   readonly cookie: string;
@@ -4820,6 +5024,21 @@ describe('otel-smoke-check, 043: every declared identity signal appears with its
             spans.some((span) => key in span.attributes),
             `no "${name}" span carried the conditional attribute ${key}`,
           ).toBe(true);
+        }
+        // 048 Q39: a span-scoped closed value set (the fixture's and the module's) bounds every
+        // captured value of its key on this span.
+        const scoped = [
+          EXPECTED_SPANS.find((span) => span.name === name)?.values ?? {},
+          (contract as { readonly values?: Readonly<Record<string, readonly string[]>> }).values ??
+            {},
+        ];
+        for (const values of scoped) {
+          for (const [key, allowedValues] of Object.entries(values)) {
+            for (const span of spans) {
+              if (!(key in span.attributes)) continue;
+              expect(allowedValues, `${name} ${key}`).toContain(span.attributes[key]);
+            }
+          }
         }
       },
     );

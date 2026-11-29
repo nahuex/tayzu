@@ -210,6 +210,39 @@ It logs `catalog.audit.org_deletion_completed` before it deletes the
 organization row, and `catalog.security.org_deletion_failed` with the step when
 a step fails.
 
+### The pre-purge warning
+
+Since `048` (design D14, Resolved decisions Q12, Q23 and Q24) the
+organization's administrators get one fixed email 24 to 48 hours before the
+purge, so a deletion they did not expect can still be reversed.
+
+- **Cadence.** The warning job (`pnpm --filter @tayzu/api
+identity:purge-warning`, a Container Apps Job that `046` schedules **daily**)
+  runs as `tayzu_purge_warning` and `tayzu_auth` only. A daily run inside a
+  24-hour-wide window reaches every marker once, whatever the run time.
+- **Window.** It claims the pending markers whose `purge_after` is more than 24
+  and at most 48 hours away and that were not warned yet. The role's RLS
+  policies hold the same window, so it can read or stamp no other marker.
+- **At most once.** One `UPDATE ... SET warned_at = now() ... RETURNING`
+  claims the markers, so two overlapping runs never claim a marker twice, and a
+  claimed marker is never warned again, even when its send failed or a notice
+  control suppressed it. The job records the outcome
+  (`tayzu.identity.org_deletion_warnings`, `dispatched` or `failed`, and
+  `catalog.security.org_deletion_warning_failed` on a failure), and a failure
+  never stops the other tenants.
+- **What it sends.** The `OrgPurgeWarningNotice`: a fixed subject and a body
+  whose only variable is the purge date, with no link, to the 20
+  longest-standing administrators. It goes through the same notice controls as
+  the deletion notice: the kill switch, the disabled tenants, the per-tenant
+  notice cap and the notices' per-recipient bucket.
+- **What it keeps.** Only `warned_at` on the marker, a timestamp with no tenant
+  free text. It stays on the marker, which outlives the purge as its record
+  (state `purged`).
+- **Orphan-marker detection (`046`).** For each claimed marker the job emits
+  `catalog.audit.org_deletion_marker_seen` with the tenant id. `046` alerts on
+  a marker seen with no matching `catalog.audit.org_deletion_requested`: a
+  marker that no deletion request created.
+
 ### What the request removes at once
 
 Phase 1 (`identity.organization.delete`, `DELETE /v1/organization`) records the

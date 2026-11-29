@@ -516,7 +516,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       claim, and the audit event exported by the time the process ends; and
       `apps/api/src/identity-events.int.test.ts` (extended) covers the two new events with
       their required attributes and no email, name or secret.
-- [ ] 12.9 _(setup)_ Run the `observability-auditor` over group 12; update
+- [x] 12.9 _(setup)_ Run the `observability-auditor` over group 12; update
       `docs/architecture/system-diagram.md` (the warning job with its `tayzu_purge_warning` and
       `tayzu_auth` connections and its ACS connection; the managed-identity token flow of
       group 11, with the token requests of the API and the jobs (managed-identity endpoint)

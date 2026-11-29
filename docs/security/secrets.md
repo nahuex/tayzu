@@ -131,12 +131,13 @@ The owner is the team that holds the Key Vault secret and runs its rotation.
 Each procedure below follows the [Change procedure](#change-procedure): a new
 Key Vault version, a new app revision, then revocation of the old version.
 
-| Secret                                                                            | Owner    | Rotation                                                    |
-| --------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------- |
-| `IDENTITY_TOKEN_HMAC_SECRET`                                                      | Platform | [Recipient cap key secret](#recipient-cap-key-secret)       |
-| `AUTH_DATABASE_URL` of the jobs and the CLIs (the `tayzu_auth` password)          | Platform | [Maintenance jobs](#maintenance-jobs-and-the-bootstrap-cli) |
-| `PURGE_DATABASE_URL` of the purge job (the `tayzu_purge` password)                | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
-| `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password) | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
+| Secret                                                                               | Owner    | Rotation                                                    |
+| ------------------------------------------------------------------------------------ | -------- | ----------------------------------------------------------- |
+| `IDENTITY_TOKEN_HMAC_SECRET`                                                         | Platform | [Recipient cap key secret](#recipient-cap-key-secret)       |
+| `AUTH_DATABASE_URL` of the jobs and the CLIs (the `tayzu_auth` password)             | Platform | [Maintenance jobs](#maintenance-jobs-and-the-bootstrap-cli) |
+| `PURGE_DATABASE_URL` of the purge job (the `tayzu_purge` password)                   | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
+| `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password)    | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
+| `PURGE_WARNING_DATABASE_URL` of the warning job (the `tayzu_purge_warning` password) | Platform | [Pre-purge warning job](#pre-purge-warning-job)             |
 
 The credential lifecycle of machine credentials (the 90-day cadence and the
 immediate cutover of a rotation) is a policy, not a Key Vault secret: it is in
@@ -401,6 +402,46 @@ tayzu_deletion_admin PASSWORD`, then a new Key Vault version of
   version.
 - **Suspected exposure** of either is handled the same way, immediately.
 
+### Pre-purge warning job
+
+`048` (design D14, Resolved decisions Q12, Q23 and Q24) adds a third
+Container Apps Job, `identity:purge-warning`, run daily. It emails an
+organization's administrators 24 to 48 hours before its purge. Like the purge
+and the reversal, it has **its own identity** and its own Key Vault
+reference, and `runScript` asserts its roles (`current_user`) at start,
+refusing to run as any other role, the owner included. It refuses to start,
+before any pool or email, with `TAYZU_TELEMETRY_DISABLED=true` or no OTLP
+endpoint. Migration `0017` creates `tayzu_purge_warning` with no password.
+
+| Variable                                                                                     | Warning job       | Class     | Owner    |
+| -------------------------------------------------------------------------------------------- | ----------------- | --------- | -------- |
+| `PURGE_WARNING_DATABASE_URL`                                                                 | Yes               | Secret    | Platform |
+| `AUTH_DATABASE_URL` (`tayzu_auth`: the administrators' addresses and the notice buckets)     | Yes               | Secret    | Platform |
+| `IDENTITY_TOKEN_HMAC_SECRET` (the per-recipient notice key)                                  | Yes               | Secret    | Platform |
+| `EMAIL_PROVIDER`, `EMAIL_SENDER_ADDRESS`, `ACS_ENDPOINT`, `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST` | Yes               | Sensitive | Platform |
+| `AZURE_CLIENT_ID` (the job's user-assigned managed identity)                                 | Optional          | Sensitive | Platform |
+| `EMAIL_DISABLED_TENANT_IDS`, `INVITATION_EMAIL_KILL_SWITCH`                                  | Optional          | Sensitive | Platform |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` (and per-signal variants), `OTEL_EXPORTER_OTLP_*_HEADERS`      | Yes, required     | Sensitive | Platform |
+| `TAYZU_TELEMETRY_DISABLED`                                                                   | Refused when true | Setting   | Platform |
+| `DATABASE_URL`, `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL`, `BETTER_AUTH_SECRETS`         | **No**            | Secret    | Platform |
+
+- **`PURGE_WARNING_DATABASE_URL`** is the `tayzu_purge_warning` secret, held by
+  the warning job alone. The role reads only the tenant id, the purge date, the
+  state and the warned time of a pending marker due in 24 to 48 hours, never
+  the requesting actor, and writes only `warned_at`, once, to the database's
+  own `now()`. Rotation: `ALTER ROLE tayzu_purge_warning PASSWORD` with an
+  administrative role, then a new Key Vault version of
+  `PURGE_WARNING_DATABASE_URL` ([Change procedure](#change-procedure) steps 1
+  and 2). The job resolves the secret when an execution starts, so the
+  rotation affects the next daily run. Revoke the old version once a run on
+  the new one has succeeded. A run that fails on a revoked password claims
+  nothing, and the next run warns the markers still in the window.
+- **No ACS secret.** The job reaches Azure Communication Services through its
+  managed identity ([Communication Services access](#communication-services-access)).
+- **Suspected exposure** is handled the same way, immediately. The worst a
+  leaked URL allows is marking an in-window marker as warned, which suppresses
+  that organization's warning, never its purge or its reversal.
+
 ### OIDC federation of the maintenance workflow
 
 `.github/workflows/identity-maintenance.yml` (`045` design D3, Resolved
@@ -464,7 +505,7 @@ Rotation procedure, the same for every secret:
 2. For a database role password, first `ALTER ROLE ... PASSWORD` on the server
    (using an administrative role), then update the Key Vault secret and the
    URL that embeds it (`DATABASE_URL`, `AUTH_DATABASE_URL`,
-   `PURGE_DATABASE_URL` or `REVERSAL_DATABASE_URL`).
+   `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL` or `PURGE_WARNING_DATABASE_URL`).
 3. For `BETTER_AUTH_SECRETS` (`048` design D4), follow
    [Rotating the authentication secrets](#rotating-the-authentication-secrets)
    below instead of replacing the value.

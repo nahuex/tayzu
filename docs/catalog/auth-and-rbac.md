@@ -896,15 +896,19 @@ Values added to enums declared above:
 ### Production-hardening signals (change 048)
 
 Change `048` (design "Observability contract") adds these names in groups 6
-to 10. Each is declared in its contract module before the code that emits it,
+to 12. Each is declared in its contract module before the code that emits it,
 and `otel-smoke-check` drives every one of them.
 
-| Name                                         | Kind                | Attributes                                                                  | Purpose                                                                                                   |
-| -------------------------------------------- | ------------------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `tayzu.web.csp_violations`                   | Counter, `{report}` | `tayzu.web.csp.directive`                                                   | Browser-reported CSP violations from `POST /v1/csp-reports`. Reports can be spoofed: alert on trends only |
-| `tayzu.authz.errors`                         | Counter, `{error}`  | `tayzu.authz.resource.kind`, `tayzu.authz.action`                           | An authorization-engine error in the identity pipeline, counted apart from denials                        |
-| `identity.internal_error`                    | Log event, ERROR    | `tayzu.catalog.operation`, `error.type` (`authz_unavailable`)               | An engine error in an identity operation or an acceptance re-check, which still fails closed (D11)        |
-| `auth.security.active_organization_rejected` | Log event, WARN     | `tayzu.actor.id`, `tayzu.auth.set_active.outcome` (`not_member` or `other`) | A rejected `/organization/set-active`, without the organization id the caller supplied (D12)              |
+| Name                                           | Kind                | Attributes                                                                  | Purpose                                                                                                                              |
+| ---------------------------------------------- | ------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `tayzu.web.csp_violations`                     | Counter, `{report}` | `tayzu.web.csp.directive`                                                   | Browser-reported CSP violations from `POST /v1/csp-reports`. Reports can be spoofed: alert on trends only                            |
+| `tayzu.authz.errors`                           | Counter, `{error}`  | `tayzu.authz.resource.kind`, `tayzu.authz.action`                           | An authorization-engine error in the identity pipeline, counted apart from denials                                                   |
+| `identity.internal_error`                      | Log event, ERROR    | `tayzu.catalog.operation`, `error.type` (`authz_unavailable`)               | An engine error in an identity operation or an acceptance re-check, which still fails closed (D11)                                   |
+| `auth.security.active_organization_rejected`   | Log event, WARN     | `tayzu.actor.id`, `tayzu.auth.set_active.outcome` (`not_member` or `other`) | A rejected `/organization/set-active`, without the organization id the caller supplied (D12)                                         |
+| `identity.organization.purge_warning`          | Span, INTERNAL      | `tayzu.tenant.id`                                                           | One per marker the pre-purge warning job claims; a failed tenant ends it with `error.type` only (D14)                                |
+| `tayzu.identity.org_deletion_warnings`         | Counter, `{marker}` | `tayzu.identity.org_deletion_warning.outcome` (`dispatched` or `failed`)    | Pre-purge warnings handed to the notice dispatcher, or failed (D14)                                                                  |
+| `catalog.audit.org_deletion_marker_seen`       | Log event, INFO     | `tayzu.tenant.id`                                                           | The warning job claimed a pending marker; `046` joins it against `catalog.audit.org_deletion_requested` to find orphan markers (D14) |
+| `catalog.security.org_deletion_warning_failed` | Log event, WARN     | `tayzu.tenant.id`                                                           | The pre-purge warning could not be handed to the provider; no provider text (D14)                                                    |
 
 Values that `048` adds to existing names:
 
@@ -917,6 +921,10 @@ Values that `048` adds to existing names:
   the shared `auth.rate_limit` store (D7).
 - `tayzu.auth.event` on `tayzu.auth.session.events` gains
   `set_active_rejected` (D12).
+- `tayzu.identity.email.template` gains `org_deletion_warning`, its ninth
+  template, and `tayzu.identity.notice.template` gains it too, so
+  `catalog.security.notice_suppressed` and
+  `catalog.security.email_tenant_blocked` name the warning (D14).
 - `tayzu.web.csp.directive` is one of `default-src`, `script-src`,
   `style-src`, `img-src`, `font-src`, `connect-src`, `media-src`,
   `object-src`, `frame-src`, `worker-src`, `manifest-src`, `base-uri`,
@@ -925,9 +933,9 @@ Values that `048` adds to existing names:
 
 An engine error records neither a `deny` in `tayzu.authz.decisions` nor a
 `catalog.security.authz_denied`. The engine's own message reaches no signal
-and no error response. `identity.internal_error` and
-`auth.security.active_organization_rejected` are exempt from sampling and
-from drop rules, like every security event above.
+and no error response. `identity.internal_error`,
+`auth.security.active_organization_rejected` and the two warning events are
+exempt from sampling and from drop rules, like every security event above.
 
 ### Exporting traces (OpenTelemetry SDK)
 
