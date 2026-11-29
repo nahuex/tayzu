@@ -484,7 +484,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       the disabled tenants for `purge-warning-job`. Verify: `pnpm --filter @tayzu/db test` and
       `pnpm --filter @tayzu/api test` stay green, and `script-config.test.ts` covers the new
       script reading only its own variables.
-- [ ] 12.3 Declare the warning names before the job emits them: the span
+- [x] 12.3 Declare the warning names before the job emits them: the span
       `identity.organization.purge_warning`, the counter `tayzu.identity.org_deletion_warnings`
       with its outcome attribute, the events `catalog.audit.org_deletion_marker_seen` and
       `catalog.security.org_deletion_warning_failed`, and `org_deletion_warning` in

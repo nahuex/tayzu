@@ -403,6 +403,8 @@ describe('the identity contract declares the 044 telemetry of design D15 (task 1
         'account_created',
         // 045 task 9.1: the eighth template `org_deletion` (a superseded pin).
         'org_deletion',
+        // 048 task 12.3 (design D14): the ninth template (a superseded pin).
+        'org_deletion_warning',
       ]),
     );
   });
@@ -430,6 +432,8 @@ describe('the identity contract declares the 044 telemetry of design D15 (task 1
       'admin_accepted',
       // 045 task 9.1 (a superseded pin).
       'org_deletion',
+      // 048 task 12.3, design D14 (a superseded pin).
+      'org_deletion_warning',
     ]);
   });
 });
@@ -571,6 +575,8 @@ describe('the identity contract declares the 045 org-deletion telemetry (task 9.
     expect(sorted(contract.IDENTITY_ATTRIBUTE_VALUES['tayzu.identity.notice.template'])).toEqual([
       'admin_accepted',
       'org_deletion',
+      // 048 task 12.3, design D14 (a superseded pin).
+      'org_deletion_warning',
     ]);
     expect(
       sorted(contract.IDENTITY_ATTRIBUTE_VALUES['tayzu.identity.org_deletion.outcome']),
@@ -594,6 +600,8 @@ describe('the identity contract declares the 045 org-deletion telemetry (task 9.
       'mfa_reset',
       'account_created',
       'org_deletion',
+      // 048 task 12.3, design D14: the ninth, appended after it (a superseded pin).
+      'org_deletion_warning',
     ]);
   });
 });
@@ -826,5 +834,177 @@ describe('the identity contract declares the 048 internal error of an identity o
     const values = contract.IDENTITY_ATTRIBUTE_VALUES[ERROR_TYPE];
     expect(values, `${ERROR_TYPE} value set is declared`).toBeDefined();
     expect(values).toEqual(['authz_unavailable']);
+  });
+});
+
+/*
+ * Task 12.3 of openspec/changes/048-production-hardening (design D14 and "Observability
+ * contract"): "Declare the warning names before the job emits them: the span
+ * `identity.organization.purge_warning`, the counter `tayzu.identity.org_deletion_warnings` with
+ * its outcome attribute, the events `catalog.audit.org_deletion_marker_seen` and
+ * `catalog.security.org_deletion_warning_failed`, and `org_deletion_warning` in
+ * `tayzu.identity.email.template` and `tayzu.identity.notice.template`." Verify clause:
+ * "`identity-contract.test.ts` snapshot-asserts them against the fixture".
+ *
+ * Design tables:
+ * - Spans: "`identity.organization.purge_warning` | job, one per claimed marker |
+ *   `tayzu.tenant.id` | —", "`INTERNAL`".
+ * - Metrics: "`tayzu.identity.org_deletion_warnings` | Counter, `{marker}` |
+ *   `tayzu.identity.org_deletion_warning.outcome` (`dispatched`|`failed`)".
+ * - Log events: "`catalog.audit.org_deletion_marker_seen` | INFO | `tayzu.tenant.id`" and
+ *   "`catalog.security.org_deletion_warning_failed` | WARN | `tayzu.tenant.id`".
+ * - "`tayzu.identity.email.template` gains `org_deletion_warning` (the ninth template) and
+ *   `tayzu.identity.notice.template` gains `org_deletion_warning`".
+ * - "Forbidden on every signal": "... every name, email and URL"; the job never puts a recipient,
+ *   an administrator's name or the provider's error text on a signal (D14, task 12.7).
+ * - "Sampling exemption": "every `auth.security.*`, `catalog.audit.*` and `catalog.security.*`
+ *   event above is exempt from sampling and from drop rules".
+ *
+ * ## Production symbols expected (`./identity-contract.js`)
+ *
+ * - `IDENTITY_SPANS` gains `{ name: 'identity.organization.purge_warning', attributes:
+ *   ['tayzu.tenant.id'] }`, exactly once, with no conditional attribute.
+ * - `IDENTITY_METRICS` gains `{ name: 'tayzu.identity.org_deletion_warnings', attributes:
+ *   ['tayzu.identity.org_deletion_warning.outcome'] }`, exactly once.
+ * - `IDENTITY_LOG_EVENTS` gains `catalog.audit.org_deletion_marker_seen` (INFO) and
+ *   `catalog.security.org_deletion_warning_failed` (WARN), each with `attributes:
+ *   ['tayzu.tenant.id']` only, exactly once, with no `forms` and no `conditional`.
+ * - `IDENTITY_ATTRIBUTE_VALUES` gains `'tayzu.identity.org_deletion_warning.outcome':
+ *   ['dispatched', 'failed']`, and `org_deletion_warning` is appended to
+ *   `tayzu.identity.email.template` (ninth) and `tayzu.identity.notice.template`.
+ *
+ * The declaration shapes have no span-kind or unit field (as task 8.1 noted for
+ * `tayzu.web.csp_violations`): the `INTERNAL` kind and the `{marker}` unit are the tracer's and
+ * the instrument's concern, and `otel-smoke-check` asserts the unit through its own
+ * `IDENTITY_METRIC_UNITS`. As task 10.1 recorded, the identity contract has no sampling-exemption
+ * list of its own: every event it declares is exempt, so declaring the two events in
+ * `IDENTITY_LOG_EVENTS` under the `catalog.audit.` and `catalog.security.` prefixes is what
+ * records their exemption.
+ *
+ * ## Why this fails right now
+ *
+ * None of these names or values is declared (assertion failures). The 043 cases above compare the
+ * whole span, metric and log-event lists and every value set with the extended fixture, and the
+ * 044 and 045 template pins now name the ninth template, so they fail for the same reason.
+ */
+const PURGE_WARNING_SPAN = 'identity.organization.purge_warning';
+const WARNINGS_COUNTER = 'tayzu.identity.org_deletion_warnings';
+const WARNING_OUTCOME = 'tayzu.identity.org_deletion_warning.outcome';
+const MARKER_SEEN = 'catalog.audit.org_deletion_marker_seen';
+const WARNING_FAILED = 'catalog.security.org_deletion_warning_failed';
+const WARNING_TEMPLATE = 'org_deletion_warning';
+const TENANT_ID = 'tayzu.tenant.id';
+
+const EXPECTED_048_WARNING_EVENTS = [
+  { name: MARKER_SEEN, severity: 'INFO' },
+  { name: WARNING_FAILED, severity: 'WARN' },
+] as const;
+
+describe('the identity contract declares the 048 pre-purge warning names (task 12.3)', () => {
+  const contract = identityContract as unknown as {
+    IDENTITY_SPANS: readonly Declared[];
+    IDENTITY_METRICS: readonly Declared[];
+    IDENTITY_LOG_EVENTS: readonly Declared[];
+    IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[]>>;
+  };
+  const spans = asDeclared(contract.IDENTITY_SPANS);
+  const metrics = asDeclared(contract.IDENTITY_METRICS);
+  const events = asDeclared(contract.IDENTITY_LOG_EVENTS);
+
+  it('declares identity.organization.purge_warning once, with only the tenant id, required and never conditional', () => {
+    const expected = EXPECTED_SPANS.find((span) => span.name === PURGE_WARNING_SPAN);
+    expect(expected, `fixture has ${PURGE_WARNING_SPAN}`).toBeDefined();
+    expect(expected?.attributes).toEqual([TENANT_ID]);
+    expect(expected?.conditional ?? []).toEqual([]);
+
+    expect(spans.filter((span) => span.name === PURGE_WARNING_SPAN)).toHaveLength(1);
+    const declared = byName(spans, PURGE_WARNING_SPAN);
+    expect(declared, `${PURGE_WARNING_SPAN} is declared`).toBeDefined();
+    expect(declared?.attributes).toEqual([TENANT_ID]);
+    expect(declared?.conditional ?? []).toEqual([]);
+  });
+
+  it('declares tayzu.identity.org_deletion_warnings once, with only its outcome attribute', () => {
+    const expected = EXPECTED_METRICS.find((metric) => metric.name === WARNINGS_COUNTER);
+    expect(expected, `fixture has ${WARNINGS_COUNTER}`).toBeDefined();
+    expect(expected?.attributes).toEqual([WARNING_OUTCOME]);
+
+    expect(metrics.filter((metric) => metric.name === WARNINGS_COUNTER)).toHaveLength(1);
+    const declared = byName(metrics, WARNINGS_COUNTER);
+    expect(declared, `${WARNINGS_COUNTER} is declared`).toBeDefined();
+    expect(declared?.attributes).toEqual([WARNING_OUTCOME]);
+  });
+
+  it('declares dispatched and failed as the only outcomes of a warning', () => {
+    expect(sorted(EXPECTED_ATTRIBUTE_VALUES[WARNING_OUTCOME])).toEqual(['dispatched', 'failed']);
+    const values = contract.IDENTITY_ATTRIBUTE_VALUES[WARNING_OUTCOME];
+    expect(values, `${WARNING_OUTCOME} value set is declared`).toBeDefined();
+    expect(sorted(values)).toEqual(['dispatched', 'failed']);
+  });
+
+  it.each(EXPECTED_048_WARNING_EVENTS.map((event) => [event.name, event.severity] as const))(
+    'declares %s once at %s, with only the tenant id, as the fixture states',
+    (name, severity) => {
+      const expected = EXPECTED_LOG_EVENTS.find((event) => event.name === name);
+      expect(expected, `fixture has ${name}`).toBeDefined();
+      expect(expected?.severity).toBe(severity);
+      expect(expected?.attributes).toEqual([TENANT_ID]);
+      expect(expected?.forms).toBeUndefined();
+      expect(expected?.conditional ?? []).toEqual([]);
+
+      expect(events.filter((event) => event.name === name)).toHaveLength(1);
+      const declared = byName(events, name);
+      expect(declared, `${name} is declared`).toBeDefined();
+      expect(declared?.severity).toBe(severity);
+      expect(declared?.attributes).toEqual([TENANT_ID]);
+      expect(declared?.forms).toBeUndefined();
+      expect(declared?.conditional ?? []).toEqual([]);
+    },
+  );
+
+  it('the two warning events are under the sampling-exempt catalog.audit and catalog.security prefixes', () => {
+    expect(MARKER_SEEN.startsWith('catalog.audit.')).toBe(true);
+    expect(WARNING_FAILED.startsWith('catalog.security.')).toBe(true);
+    const declaredNames = events.map((event) => event.name);
+    expect(declaredNames).toContain(MARKER_SEEN);
+    expect(declaredNames).toContain(WARNING_FAILED);
+  });
+
+  it('org_deletion_warning is the ninth email template, appended after org_deletion', () => {
+    const emailTemplates = contract.IDENTITY_ATTRIBUTE_VALUES['tayzu.identity.email.template'];
+    expect(emailTemplates).toHaveLength(9);
+    expect(emailTemplates?.[8]).toBe(WARNING_TEMPLATE);
+    expect(emailTemplates?.[7]).toBe('org_deletion');
+    expect(emailTemplates).toEqual(EXPECTED_ATTRIBUTE_VALUES['tayzu.identity.email.template']);
+  });
+
+  it('org_deletion_warning is a notice template too, beside admin_accepted and org_deletion', () => {
+    const noticeTemplates = contract.IDENTITY_ATTRIBUTE_VALUES['tayzu.identity.notice.template'];
+    expect(sorted(noticeTemplates)).toEqual(['admin_accepted', 'org_deletion', WARNING_TEMPLATE]);
+    expect(sorted(noticeTemplates)).toEqual(
+      sorted(EXPECTED_ATTRIBUTE_VALUES['tayzu.identity.notice.template']),
+    );
+  });
+
+  it('carries no recipient, name, email, URL, provider error or other free text on any warning signal', () => {
+    const keys = [
+      ...(byName(spans, PURGE_WARNING_SPAN)?.attributes ?? []),
+      ...(byName(spans, PURGE_WARNING_SPAN)?.conditional ?? []),
+      ...(byName(metrics, WARNINGS_COUNTER)?.attributes ?? []),
+      ...EXPECTED_048_WARNING_EVENTS.flatMap(({ name }) => {
+        const declared = byName(events, name);
+        return [
+          ...(declared?.attributes ?? []),
+          ...Object.values(declared?.forms ?? {}).flat(),
+          ...(declared?.conditional ?? []),
+        ];
+      }),
+    ];
+    expect(keys.sort()).toEqual(sorted([TENANT_ID, WARNING_OUTCOME, TENANT_ID, TENANT_ID]));
+    for (const key of keys) {
+      expect(key).not.toMatch(
+        /email|recipient|address|name|url|link|subject|body|message|stack|exception|actor|user/,
+      );
+    }
   });
 });

@@ -1,7 +1,7 @@
 /**
  * The identity change's telemetry contract as design.md's "Observability
  * contract" tables state it (043, task 15.1; extended by 044 task 12.1,
- * 045 task 9.1, 003 tasks 3.9 and 3.11 and 048 tasks 8.1 and 10.1), written out once so that
+ * 045 task 9.1, 003 tasks 3.9 and 3.11 and 048 tasks 8.1, 10.1 and 12.3), written out once so that
  * `telemetry/identity-contract.test.ts` and `apps/api`'s
  * `otel-smoke-check.int.test.ts` assert the same thing. It is the spec side of
  * the comparison: nothing here is derived from `identity-contract.ts`.
@@ -98,6 +98,9 @@ export const EXPECTED_SPANS: readonly ExpectedSpan[] = [
     attributes: ['tayzu.identity.session.gate'],
     conditional: [TENANT],
   },
+  // 048 (design D14 and "Observability contract", Spans): the pre-purge warning job, `INTERNAL`,
+  // one span per claimed marker, with the tenant required and no conditional attribute.
+  { name: 'identity.organization.purge_warning', attributes: [TENANT] },
 ];
 
 export const EXPECTED_METRICS: readonly ExpectedMetric[] = [
@@ -146,6 +149,13 @@ export const EXPECTED_METRICS: readonly ExpectedMetric[] = [
   {
     name: 'tayzu.web.csp_violations',
     attributes: ['tayzu.web.csp.directive'],
+  },
+  // 048 (design D14, "Observability contract", Metrics: "Counter, `{marker}`"): pre-purge
+  // warnings handed to the notice dispatcher or failed, by outcome only. No tenant, recipient or
+  // provider error.
+  {
+    name: 'tayzu.identity.org_deletion_warnings',
+    attributes: ['tayzu.identity.org_deletion_warning.outcome'],
   },
 ];
 
@@ -441,6 +451,19 @@ export const EXPECTED_LOG_EVENTS: readonly ExpectedLogEvent[] = [
     severity: 'ERROR',
     attributes: ['tayzu.catalog.operation', 'error.type'],
   },
+  // 048 (design D14 and "Observability contract", Log events): the warning job claimed a pending
+  // marker (`046` joins it against `catalog.audit.org_deletion_requested`), and the warning could
+  // not be handed to the provider. The tenant id only; sampling-exempt like every event here.
+  {
+    name: 'catalog.audit.org_deletion_marker_seen',
+    severity: 'INFO',
+    attributes: [TENANT],
+  },
+  {
+    name: 'catalog.security.org_deletion_warning_failed',
+    severity: 'WARN',
+    attributes: [TENANT],
+  },
 ];
 
 /**
@@ -513,8 +536,9 @@ export const EXPECTED_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
     'admin_disable',
     'admin_enable',
   ],
-  // 045 appends `org_deletion` (the `OrgDeletionNotice`).
-  'tayzu.identity.notice.template': ['admin_accepted', 'org_deletion'],
+  // 045 appends `org_deletion` (the `OrgDeletionNotice`); 048 design D14 appends
+  // `org_deletion_warning` (the `OrgPurgeWarningNotice`).
+  'tayzu.identity.notice.template': ['admin_accepted', 'org_deletion', 'org_deletion_warning'],
   'tayzu.identity.notice.suppression': ['global', 'tenant', 'recipient', 'truncated'],
   'tayzu.identity.email.template': [
     'invitation',
@@ -526,6 +550,8 @@ export const EXPECTED_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
     'account_created',
     // 045: the eighth template, appended after 044's five.
     'org_deletion',
+    // 048 design D14: the ninth template, the pre-purge warning.
+    'org_deletion_warning',
   ],
   'tayzu.identity.reset.mfa': ['not_enrolled', 'totp', 'backup_code'],
   'tayzu.identity.reset.request_outcome': ['issued', 'ineligible', 'suppressed'],
@@ -640,4 +666,6 @@ export const EXPECTED_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
   // 048 design D11 and "Observability contract", Log events: the only `error.type` of
   // `identity.internal_error`.
   'error.type': ['authz_unavailable'],
+  // 048 design D14 and "Observability contract", Metrics: the outcome of one pre-purge warning.
+  'tayzu.identity.org_deletion_warning.outcome': ['dispatched', 'failed'],
 };

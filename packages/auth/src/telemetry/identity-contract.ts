@@ -4,7 +4,7 @@
  * contract's `auth.*` subset exactly. 13.3 declared the four `002` Q42 names
  * here and 15.1 declares the rest, as design.md's Observability contract
  * states them; 044 (task 12.1), 045 (task 9.1), 003 (task 3.9) and 048
- * (tasks 8.1 and 10.1) append theirs.
+ * (tasks 8.1, 10.1 and 12.3) append theirs.
  * `catalog.security.authz_denied` and `tayzu.authz.decisions` are reused from
  * 001 / 002 and are not declared here.
  */
@@ -62,6 +62,7 @@ const SESSION_GATE = 'tayzu.identity.session.gate';
 const CSP_DIRECTIVE = 'tayzu.web.csp.directive';
 const OPERATION = 'tayzu.catalog.operation';
 const ERROR_TYPE = 'error.type';
+const ORG_DELETION_WARNING_OUTCOME = 'tayzu.identity.org_deletion_warning.outcome';
 
 const STATUS_TAIL = [
   STATUS_TO,
@@ -104,6 +105,9 @@ export const IDENTITY_SPANS: readonly IdentitySpanDeclaration[] = [
   // 003 (design D8 and "Observability contract", Spans): `GET /v1/me`. The tenant is set only
   // when the session has an active organization, so never on the uniform `401`.
   { name: 'identity.session.me', attributes: [SESSION_GATE], conditional: [TENANT] },
+  // 048 (design D14 and "Observability contract", Spans): the pre-purge warning job, `INTERNAL`,
+  // one span per claimed marker. The tenant is always set.
+  { name: 'identity.organization.purge_warning', attributes: [TENANT] },
 ];
 
 export const IDENTITY_METRICS: readonly IdentityMetricDeclaration[] = [
@@ -140,6 +144,9 @@ export const IDENTITY_METRICS: readonly IdentityMetricDeclaration[] = [
   // 048 (design D9, "Observability contract"): a counter, unit `{report}`, of browser CSP
   // violation reports by mapped directive. No tenant: the report route reads no session.
   { name: 'tayzu.web.csp_violations', attributes: [CSP_DIRECTIVE] },
+  // 048 (design D14, "Observability contract"): a counter, unit `{marker}`, of pre-purge
+  // warnings by outcome only. No tenant, recipient or provider error.
+  { name: 'tayzu.identity.org_deletion_warnings', attributes: [ORG_DELETION_WARNING_OUTCOME] },
 ];
 
 export const IDENTITY_LOG_EVENTS: readonly IdentityLogEventDeclaration[] = [
@@ -376,6 +383,15 @@ export const IDENTITY_LOG_EVENTS: readonly IdentityLogEventDeclaration[] = [
     severity: 'ERROR',
     attributes: [OPERATION, ERROR_TYPE],
   },
+  // 048 design D14: the warning job claimed a pending marker (`046` joins it against
+  // `catalog.audit.org_deletion_requested`), and the warning could not be handed to the
+  // provider. The tenant id only.
+  { name: 'catalog.audit.org_deletion_marker_seen', severity: 'INFO', attributes: [TENANT] },
+  {
+    name: 'catalog.security.org_deletion_warning_failed',
+    severity: 'WARN',
+    attributes: [TENANT],
+  },
 ];
 
 /**
@@ -448,7 +464,8 @@ export const IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
     'admin_disable',
     'admin_enable',
   ],
-  'tayzu.identity.notice.template': ['admin_accepted', 'org_deletion'],
+  // 048 design D14 appends `org_deletion_warning` (the `OrgPurgeWarningNotice`).
+  'tayzu.identity.notice.template': ['admin_accepted', 'org_deletion', 'org_deletion_warning'],
   'tayzu.identity.notice.suppression': ['global', 'tenant', 'recipient', 'truncated'],
   'tayzu.identity.email.template': [
     'invitation',
@@ -460,6 +477,8 @@ export const IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
     'account_created',
     // 045: the eighth template.
     'org_deletion',
+    // 048 design D14: the ninth template, the pre-purge warning.
+    'org_deletion_warning',
   ],
   [RESET_MFA]: ['not_enrolled', 'totp', 'backup_code'],
   'tayzu.identity.reset.request_outcome': ['issued', 'ineligible', 'suppressed'],
@@ -567,4 +586,6 @@ export const IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
   ],
   // 048 design D11: the only `error.type` of `identity.internal_error`.
   [ERROR_TYPE]: ['authz_unavailable'],
+  // 048 design D14: the outcome of one pre-purge warning.
+  [ORG_DELETION_WARNING_OUTCOME]: ['dispatched', 'failed'],
 };
