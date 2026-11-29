@@ -287,6 +287,8 @@ function normalizedPasswordFields(body: unknown): Record<string, string> {
 interface ActiveOrganizationSnapshot {
   readonly sessionToken: string;
   readonly previousActiveOrganizationId: string | null;
+  /** 048 design D12: the session's user, the only actor attribute of the rejection event. */
+  readonly userId: string;
 }
 
 /** Task 7.2: calls whose `hooks.before` saw a session user without a verified factor on verify-totp. */
@@ -370,6 +372,27 @@ function emitLoginFailed(
     attributes: { [FAILURE_REASON_ATTRIBUTE]: reason },
   });
   sessionEventsCounter.add(1, { [AUTH_EVENT_ATTRIBUTE]: 'login_failed' });
+}
+
+/** Better Auth's own error code for its membership refusal on `/organization/set-active`. */
+const NOT_A_MEMBER_ERROR_CODE = 'USER_IS_NOT_A_MEMBER_OF_THE_ORGANIZATION';
+
+/**
+ * 048 design D12, Log events table: `auth.security.active_organization_rejected`, and the
+ * `set_active_rejected` session event. The outcome is matched on Better Auth's error code,
+ * never its message; the organization id the caller supplied is never read here.
+ */
+function emitActiveOrganizationRejected(userId: string, error: unknown): void {
+  const code = isAPIError(error) ? (error.body as { code?: unknown } | undefined)?.code : undefined;
+  logger.emit({
+    eventName: 'auth.security.active_organization_rejected',
+    severityNumber: SeverityNumber.WARN,
+    attributes: {
+      [sharedAttributeKeys.actorId]: userId,
+      'tayzu.auth.set_active.outcome': code === NOT_A_MEMBER_ERROR_CODE ? 'not_member' : 'other',
+    },
+  });
+  sessionEventsCounter.add(1, { [AUTH_EVENT_ATTRIBUTE]: 'set_active_rejected' });
 }
 
 /** Better Auth's own error code for a banned user, thrown by the admin plugin after the password verified. */
@@ -1387,6 +1410,7 @@ export function createAuth(options: CreateAuthOptions): AuthInstance {
                 sessionToken: session.session.token,
                 previousActiveOrganizationId:
                   (session.session.activeOrganizationId as string | null | undefined) ?? null,
+                userId: session.user.id,
               });
             }
             return undefined;
@@ -1517,6 +1541,7 @@ export function createAuth(options: CreateAuthOptions): AuthInstance {
             await ctx.context.internalAdapter.updateSession(snapshot.sessionToken, {
               activeOrganizationId: snapshot.previousActiveOrganizationId,
             });
+            emitActiveOrganizationRejected(snapshot.userId, ctx.context.returned);
           }
           return undefined;
         }

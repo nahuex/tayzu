@@ -93,9 +93,45 @@
  * automatically; this test supplies it explicitly for the same reason
  * `x-forwarded-for` is supplied explicitly throughout this package's int
  * tests.
+ *
+ * ## Task 10.4 (change `048-production-hardening`, design D12)
+ *
+ * The second test covers, quoted in full from
+ * `openspec/changes/048-production-hardening/specs/auth-and-rbac/spec.md`:
+ *
+ * #### Scenario: A rejected tenant switch is logged without the supplied organization
+ * - GIVEN a signed-in user who is not a member of organization `t2`
+ * - WHEN they attempt to set their active organization to `t2`
+ * - THEN `auth.security.active_organization_rejected` is logged with the
+ *   user's opaque id and a fixed outcome, the session-event counter records
+ *   the rejection, and `t2` appears in no exported signal
+ *
+ * Design D12: the `hooks.before` snapshot of `/organization/set-active` also
+ * keeps the session's user id; when `hooks.after` restores it, it emits
+ * `auth.security.active_organization_rejected` (WARN, `tayzu.actor.id`,
+ * `tayzu.auth.set_active.outcome` = `not_member` when Better Auth's error is
+ * its membership refusal, else `other`) and adds `set_active_rejected` to
+ * `tayzu.auth.session.events`. The body's `organizationId` is never read for
+ * telemetry, and the design's "Forbidden on every signal" list names "the
+ * organization id a caller supplied to `set-active`". The fixture is a real,
+ * existing foreign organization (a valid id the caller is simply not a
+ * member of), so Better Auth's refusal is its membership refusal, hence
+ * `not_member`. The rejection itself (status, error code, active
+ * organization unchanged) is asserted unchanged from the first test.
+ *
+ * The third test is a control the task allows: a successful switch to an
+ * organization the user does belong to emits no rejection event and no
+ * `set_active_rejected` increment.
+ *
+ * Both telemetry tests read the in-memory harness
+ * (`./__fixtures__/registered-harness.js`) after `harness.reset()` right
+ * before the WHEN step, so the sign-in and organization setup of the GIVEN
+ * step never count.
  */
 import { randomInt, randomUUID } from 'node:crypto';
 
+import type { Attributes } from '@opentelemetry/api';
+import { SeverityNumber } from '@opentelemetry/api-logs';
 import { runMigrations } from '@tayzu/db';
 import { sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -105,9 +141,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 // "Import order"): the harness must register before `./auth.js`, which
 // imports a telemetry/instruments module that creates its tracer, meter and
 // logger at import time. Same rationale as every other int test file in this
-// package; this file asserts no telemetry itself.
+// package; task 10.4's tests below read this harness.
 import { bootstrapTestTenant, createAdminUser, testAppPool } from './__fixtures__/admin-user.js';
-import './__fixtures__/registered-harness.js';
+import { registration, type TelemetryTestHarness } from './__fixtures__/registered-harness.js';
 import { createAuth, type AuthInstance } from './auth.js';
 import * as authSchema from './persistence/schema.js';
 import { TEST_SECRET } from './__fixtures__/test-secret.js';
@@ -300,4 +336,249 @@ describe('setActiveOrganization: rejects a non-member organization (task 3.5, de
       "user A's active organization is unchanged (still t1) after the rejected attempt",
     ).toBe(t1Id);
   });
+
+  // ---------------------------------------------------------------------------
+  // Task 10.4 (change 048, design D12): a rejected tenant switch is logged and
+  // counted, and the supplied organization id reaches no exported signal.
+  // ---------------------------------------------------------------------------
+
+  /** The harness `./__fixtures__/registered-harness.js` registered while the module graph loaded. */
+  function registeredHarness(): TelemetryTestHarness {
+    if ('error' in registration) {
+      throw new Error(
+        `createTelemetryTestHarness() failed while the test module graph loaded: ${String(registration.error)}`,
+        { cause: registration.error },
+      );
+    }
+    return registration.harness;
+  }
+
+  /** 048 design.md, Log events table. */
+  const REJECTED_EVENT = 'auth.security.active_organization_rejected';
+  /** 048 design.md, Metrics: `tayzu.auth.session.events` gains `set_active_rejected` (D12). */
+  const SESSION_EVENTS_METRIC = 'tayzu.auth.session.events';
+  const SET_ACTIVE_REJECTED = 'set_active_rejected';
+
+  /** `@opentelemetry/sdk-metrics`'s `DataPointType.SUM` value, inlined (same as `pre-auth-rate-limit.int.test.ts`). */
+  const METRIC_DATA_POINT_TYPE_SUM = 3;
+
+  interface CapturedSumPoint {
+    readonly attributes: Attributes;
+    readonly value: number;
+  }
+
+  function sumDataPoints(harness: TelemetryTestHarness, name: string): CapturedSumPoint[] {
+    const points: CapturedSumPoint[] = [];
+    for (const resourceMetrics of harness.metricExporter.getMetrics()) {
+      for (const scopeMetrics of resourceMetrics.scopeMetrics) {
+        for (const metric of scopeMetrics.metrics) {
+          if (
+            metric.descriptor.name === name &&
+            // eslint-disable-next-line @typescript-eslint/no-unsafe-enum-comparison
+            metric.dataPointType === METRIC_DATA_POINT_TYPE_SUM
+          ) {
+            for (const dataPoint of metric.dataPoints) {
+              points.push({ attributes: dataPoint.attributes, value: dataPoint.value });
+            }
+          }
+        }
+      }
+    }
+    return points;
+  }
+
+  function setActiveRejectedPoints(harness: TelemetryTestHarness): CapturedSumPoint[] {
+    return sumDataPoints(harness, SESSION_EVENTS_METRIC).filter(
+      (point) => point.attributes['tayzu.auth.event'] === SET_ACTIVE_REJECTED,
+    );
+  }
+
+  /**
+   * Every exported signal, projected onto the parts a value could leak
+   * through: span names, attributes, events, status and links; log event
+   * names, severity text, attributes and bodies; metric names, descriptions
+   * and data-point attributes.
+   */
+  function serializedSignals(harness: TelemetryTestHarness): string {
+    const spans = harness.spanExporter.getFinishedSpans().map((span) => ({
+      name: span.name,
+      attributes: span.attributes,
+      events: span.events.map((event) => ({ name: event.name, attributes: event.attributes })),
+      status: span.status,
+      links: span.links.map((link) => link.attributes),
+    }));
+    const logs = harness.logExporter.getFinishedLogRecords().map((record) => ({
+      eventName: record.eventName,
+      severityText: record.severityText,
+      attributes: record.attributes,
+      body: record.body,
+    }));
+    const metrics: unknown[] = [];
+    for (const resourceMetrics of harness.metricExporter.getMetrics()) {
+      for (const scopeMetrics of resourceMetrics.scopeMetrics) {
+        for (const metric of scopeMetrics.metrics) {
+          metrics.push({
+            name: metric.descriptor.name,
+            description: metric.descriptor.description,
+            dataPoints: metric.dataPoints.map((dataPoint) => dataPoint.attributes),
+          });
+        }
+      }
+    }
+    return JSON.stringify({ spans, logs, metrics }, (_key, value: unknown) =>
+      typeof value === 'bigint' ? value.toString() : value,
+    );
+  }
+
+  it('A rejected tenant switch is logged without the supplied organization', async () => {
+    const handler = handlerOf(auth);
+    const harness = registeredHarness();
+
+    // GIVEN "a signed-in user who is not a member of organization t2": the
+    // same fixture as the scenario above -- user A is t1's sole member, and
+    // t2 is a real, existing organization of an unrelated user B, so its id
+    // is valid but foreign to user A.
+    const userA = await bootstrapTestTenant(auth, {
+      pool: testAppPool(),
+      name: 'Active Org Telemetry User A',
+      email: randomEmail('active-org-tel-a'),
+      password: TEST_PASSWORD,
+      organizationName: 'Active Org Telemetry Org 1',
+      organizationSlug: randomSlug('active-org-tel-t1'),
+      ip: randomIp(),
+    });
+    const t1Id = userA.organizationId;
+
+    const adminB = await createAdminUser(auth, {
+      name: 'Active Org Telemetry User B',
+      email: randomEmail('active-org-tel-b'),
+      password: TEST_PASSWORD,
+    });
+    const t2 = await apiOf(auth).createOrganization({
+      body: {
+        name: 'Active Org Telemetry Org 2',
+        slug: randomSlug('active-org-tel-t2'),
+        userId: adminB.userId,
+      },
+    });
+    expect(t2.id, 'control: t2 is a different organization from t1').not.toBe(t1Id);
+
+    const beforeAttempt = await findSessionByToken(db, userA.token);
+    expect(
+      beforeAttempt?.active_organization_id,
+      "user A's session is active on their own organization (t1) before the attempt",
+    ).toBe(t1Id);
+
+    // Only the WHEN step's telemetry counts from here on.
+    await harness.reset();
+
+    // WHEN "they attempt to set their active organization to t2".
+    const setActiveResponse = await postJson(
+      handler,
+      '/organization/set-active',
+      { organizationId: t2.id },
+      { cookie: userA.cookie, origin: TEST_ORIGIN, 'x-forwarded-for': randomIp() },
+    );
+
+    // Today's rejection is unchanged: Better Auth's own membership refusal
+    // (403 USER_IS_NOT_A_MEMBER_OF_THE_ORGANIZATION), and the active
+    // organization is still t1.
+    expect(setActiveResponse.ok, 'the tenant switch is still rejected').toBe(false);
+    expect(setActiveResponse.status, 'the rejection status is unchanged').toBe(403);
+    const responseBody = (await setActiveResponse.json()) as { code?: unknown };
+    expect(responseBody.code, 'the rejection is still the membership refusal').toBe(
+      'USER_IS_NOT_A_MEMBER_OF_THE_ORGANIZATION',
+    );
+    const afterAttempt = await findSessionByToken(db, userA.token);
+    expect(
+      afterAttempt?.active_organization_id,
+      "user A's active organization is unchanged (still t1) after the rejected attempt",
+    ).toBe(t1Id);
+
+    await harness.forceFlush();
+
+    // THEN "auth.security.active_organization_rejected is logged with the
+    // user's opaque id and a fixed outcome": exactly one WARN record whose
+    // attributes are exactly the two the contract declares.
+    const rejectedLogs = harness.logExporter
+      .getFinishedLogRecords()
+      .filter((record) => record.eventName === REJECTED_EVENT);
+    expect(rejectedLogs, `exactly one ${REJECTED_EVENT} log record`).toHaveLength(1);
+    const record = rejectedLogs[0];
+    expect(record?.severityNumber, `${REJECTED_EVENT} is logged at WARN`).toBe(SeverityNumber.WARN);
+    expect(
+      record?.attributes,
+      `${REJECTED_EVENT} carries exactly the actor id and the not_member outcome`,
+    ).toEqual({
+      'tayzu.actor.id': userA.userId,
+      'tayzu.auth.set_active.outcome': 'not_member',
+    });
+
+    // AND "the session-event counter records the rejection": one
+    // `set_active_rejected` data point, incremented once.
+    const points = setActiveRejectedPoints(harness);
+    expect(
+      points,
+      `exactly one ${SESSION_EVENTS_METRIC} ${SET_ACTIVE_REJECTED} point`,
+    ).toHaveLength(1);
+    expect(points[0]?.value, `${SET_ACTIVE_REJECTED} is counted once`).toBe(1);
+    expect(points[0]?.attributes, 'the counter carries only tayzu.auth.event').toEqual({
+      'tayzu.auth.event': SET_ACTIVE_REJECTED,
+    });
+
+    // AND "t2 appears in no exported signal": not in any span, log or metric
+    // name, attribute or body.
+    const emitted = serializedSignals(harness);
+    expect(emitted.includes(t2.id), 'the supplied organization id reached telemetry').toBe(false);
+  }, 60_000);
+
+  it('A successful tenant switch emits no rejection event', async () => {
+    const handler = handlerOf(auth);
+    const harness = registeredHarness();
+
+    // GIVEN a signed-in user who is a member of a second organization (t3).
+    const userA = await bootstrapTestTenant(auth, {
+      pool: testAppPool(),
+      name: 'Active Org Switch User A',
+      email: randomEmail('active-org-switch-a'),
+      password: TEST_PASSWORD,
+      organizationName: 'Active Org Switch Org 1',
+      organizationSlug: randomSlug('active-org-switch-t1'),
+      ip: randomIp(),
+    });
+    const t3 = await apiOf(auth).createOrganization({
+      body: {
+        name: 'Active Org Switch Org 3',
+        slug: randomSlug('active-org-switch-t3'),
+        userId: userA.userId,
+      },
+    });
+
+    await harness.reset();
+
+    // WHEN they set their active organization to t3.
+    const setActiveResponse = await postJson(
+      handler,
+      '/organization/set-active',
+      { organizationId: t3.id },
+      { cookie: userA.cookie, origin: TEST_ORIGIN, 'x-forwarded-for': randomIp() },
+    );
+
+    // THEN the switch succeeds, and no rejection is logged or counted.
+    expect(setActiveResponse.ok, 'switching to an organization the user belongs to succeeds').toBe(
+      true,
+    );
+    const afterSwitch = await findSessionByToken(db, userA.token);
+    expect(afterSwitch?.active_organization_id, 'the session is now active on t3').toBe(t3.id);
+
+    await harness.forceFlush();
+    const rejectedLogs = harness.logExporter
+      .getFinishedLogRecords()
+      .filter((logRecord) => logRecord.eventName === REJECTED_EVENT);
+    expect(rejectedLogs, `a successful switch logs no ${REJECTED_EVENT}`).toHaveLength(0);
+    expect(
+      setActiveRejectedPoints(harness),
+      `a successful switch records no ${SET_ACTIVE_REJECTED}`,
+    ).toHaveLength(0);
+  }, 60_000);
 });

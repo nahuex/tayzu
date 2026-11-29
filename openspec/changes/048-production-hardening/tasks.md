@@ -409,7 +409,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       D11). Verify: `apps/api/src/identity/accept-flow.int.test.ts` covers "An engine outage
       during an acceptance re-check fails closed", with a repository error still giving the
       uniform rejection and no internal-error event.
-- [ ] 10.4 A rejected `/organization/set-active` is logged and counted (design D12). Verify:
+- [x] 10.4 A rejected `/organization/set-active` is logged and counted (design D12). Verify:
       `packages/auth/src/active-org.int.test.ts` covers "A rejected tenant switch is logged
       without the supplied organization" (the `not_member` outcome, the counter value, the
       supplied organization id in no exported signal) and "Setting an active organization you
