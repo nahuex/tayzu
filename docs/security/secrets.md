@@ -25,7 +25,8 @@ topology or trust configuration, so it is still never logged or echoed.
 | `AUTH_DATABASE_URL`                                                                              | Secret    | Better Auth pool as `tayzu_auth`. Never falls back to `DATABASE_URL`. Same startup role assertion as `DATABASE_URL`.                                                                                                                                                                                                                                                                                                                            | Required, non-blank. `sslmode=verify-full` outside the test harness.                                                                                                                                                                                                                                |
 | `BETTER_AUTH_SECRETS`                                                                            | Secret    | Better Auth's versioned secrets (`<version>:<value>,...`, the first current; `048` D4): the current one signs cookies, every listed one decrypts the data below.                                                                                                                                                                                                                                                                                | Required, each value at least 32 characters. `BETTER_AUTH_SECRET` is retired and refused.                                                                                                                                                                                                           |
 | `VISMA_CONNECT_CLIENT_SECRET`                                                                    | Secret    | OAuth client secret for Visma Connect.                                                                                                                                                                                                                                                                                                                                                                                                          | All three `VISMA_CONNECT_*` variables or none. When any is set, each is required and non-blank.                                                                                                                                                                                                     |
-| `ACS_CONNECTION_STRING`                                                                          | Secret    | Azure Communication Services connection string of the dedicated send-only resource for invitation and notice email (`043` design D5 and Q28). Read by `apps/api/src/config.ts` from `043` task 6.5.                                                                                                                                                                                                                                             | Required when `EMAIL_PROVIDER` is `acs` (`043` task 6.5).                                                                                                                                                                                                                                           |
+| `ACS_ENDPOINT`                                                                                   | Sensitive | Endpoint of the dedicated send-only Azure Communication Services resource for invitation and notice email (`043` design D5; `048` design D13). The API and the jobs authenticate to it with a managed identity, the operator CLI with the operator's Azure CLI login, so no ACS credential is stored. `046`'s IaC grants that identity its Azure role on the resource.                                                                          | Required when `EMAIL_PROVIDER` is `acs`: an absolute `https` URL. `ACS_CONNECTION_STRING` is retired: a set value fails startup of the API and of every script, naming only the variable.                                                                                                           |
+| `AZURE_CLIENT_ID`                                                                                | Sensitive | Client id of the user-assigned managed identity that the API and the jobs use for Azure Communication Services (`048` design D13). An identifier, not a credential. The operator CLI does not read it.                                                                                                                                                                                                                                          | Optional: without it the system-assigned identity is used.                                                                                                                                                                                                                                          |
 | `IDENTITY_TOKEN_HMAC_SECRET`                                                                     | Secret    | Key of the HMAC-SHA256 that turns a recipient email into the cap key stored in `auth.rate_limit` (`043` Q93, `apps/api/src/identity/recipient-key.ts`). Read by `apps/api/src/config.ts`.                                                                                                                                                                                                                                                       | Required outside `NODE_ENV=test`: a deployed environment without it fails startup. At least 32 bytes. Never printed.                                                                                                                                                                                |
 | `OTEL_EXPORTER_OTLP_HEADERS` and per-signal `OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_HEADERS`   | Secret    | Collector authentication headers, read by the OpenTelemetry exporters from the process environment, not by Tayzu code.                                                                                                                                                                                                                                                                                                                          | Not validated by Tayzu.                                                                                                                                                                                                                                                                             |
 | `EMAIL_PROVIDER`                                                                                 | Sensitive | Email provider: `acs` or `none` (the non-sending sender; DAST exports it). `043` task 6.5.                                                                                                                                                                                                                                                                                                                                                      | Required outside `NODE_ENV=test`; unset fails closed.                                                                                                                                                                                                                                               |
@@ -130,46 +131,42 @@ The owner is the team that holds the Key Vault secret and runs its rotation.
 Each procedure below follows the [Change procedure](#change-procedure): a new
 Key Vault version, a new app revision, then revocation of the old version.
 
-| Secret                                                                            | Owner    | Rotation                                                                              |
-| --------------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------- |
-| `ACS_CONNECTION_STRING`                                                           | Platform | [Communication Services connection string](#communication-services-connection-string) |
-| `IDENTITY_TOKEN_HMAC_SECRET`                                                      | Platform | [Recipient cap key secret](#recipient-cap-key-secret)                                 |
-| `AUTH_DATABASE_URL` of the jobs and the CLIs (the `tayzu_auth` password)          | Platform | [Maintenance jobs](#maintenance-jobs-and-the-bootstrap-cli)                           |
-| `PURGE_DATABASE_URL` of the purge job (the `tayzu_purge` password)                | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)                            |
-| `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password) | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)                            |
+| Secret                                                                            | Owner    | Rotation                                                    |
+| --------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------- |
+| `IDENTITY_TOKEN_HMAC_SECRET`                                                      | Platform | [Recipient cap key secret](#recipient-cap-key-secret)       |
+| `AUTH_DATABASE_URL` of the jobs and the CLIs (the `tayzu_auth` password)          | Platform | [Maintenance jobs](#maintenance-jobs-and-the-bootstrap-cli) |
+| `PURGE_DATABASE_URL` of the purge job (the `tayzu_purge` password)                | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
+| `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password) | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
 
 The credential lifecycle of machine credentials (the 90-day cadence and the
 immediate cutover of a rotation) is a policy, not a Key Vault secret: it is in
 [Data retention and identity runbooks](data-retention.md#credential-rotation-cadence)
 and [ADR-0018](../adr/0018-credential-rotation-immediate-cutover.md).
 
-### Communication Services connection string
+### Communication Services access
 
-`ACS_CONNECTION_STRING` is the connection string of a **dedicated send-only**
-Azure Communication Services resource that serves only the invitation and notice
+Since `048` (design D13, Resolved decision Q13) no ACS credential exists, so
+there is nothing to rotate. `ACS_ENDPOINT` names a **dedicated send-only** Azure
+Communication Services resource that serves only the invitation and notice
 email (`043` design D5 and Q28; the password reset email and the notices of `044`
-use it too). The resource is restricted to the verified
-sender domain, so a leaked string cannot send as another domain, but it can
-still send as this one. A managed identity instead of a connection string is a
-first-deployment gate (Q28). Two readers hold it: `apps/api`, and the
-`recover:admin-mfa` CLI (`044` D12), the first script to hold a secret that can
-send as the platform domain. Both read it only when `EMAIL_PROVIDER` is `acs`.
+use it too), restricted to the verified sender domain.
 
-Change procedure:
+- The API and the jobs authenticate with a managed identity
+  (`ManagedIdentityCredential`), user-assigned when `AZURE_CLIENT_ID` is set,
+  else system-assigned. `046`'s IaC grants that identity its Azure role on the
+  ACS resource and nothing else.
+- The `recover:admin-mfa` CLI (`044` D12) authenticates with the operator's own
+  Azure CLI login (`AzureCliCredential`), obtained under just-in-time access
+  through PIM. It reads neither a connection string nor `AZURE_CLIENT_ID`.
+- The manual smoke script `apps/api/scripts/acs-email-smoke.ts` uses the same
+  operator login. It is never run in CI.
+- A set `ACS_CONNECTION_STRING` fails startup of the API and of every script,
+  naming only the variable, so a leftover copy of the retired secret cannot be
+  used by mistake.
 
-1. Create the new key on the ACS resource and a new version of the Key Vault
-   secret with the new connection string.
-2. Start a new app revision so the new value is resolved. If the string is
-   missing the revision fails to start and the previous revision keeps serving.
-3. Update the operator environment's copy: the next `recover:admin-mfa` run must
-   read the new version from Key Vault (see
-   [Operator CLI](#operator-cli-recover-admin-mfa)). A CLI run started before
-   this step still holds the old string.
-4. Once the new revision is healthy and the operator environment reads the new
-   version, regenerate the old key on the ACS resource, which revokes it.
-
-Suspected exposure is handled the same way, immediately. While it is handled,
-flip the [kill switch](#email-controls) if mail must stop at once.
+Suspected misuse of the identity is handled by removing its role assignment on
+the ACS resource. While it is handled, flip the
+[kill switch](#email-controls) if mail must stop at once.
 
 ### Recipient cap key secret
 
@@ -243,7 +240,7 @@ error that names the variable and never a value.
 | `BETTER_AUTH_SECRETS`                                           | **No**   | **No**    | Yes           | **No**                  | Secret    | Platform                        |
 | `IDENTITY_TOKEN_HMAC_SECRET`                                    | No       | No        | No            | **No**                  | Secret    | Platform                        |
 | `EMAIL_PROVIDER`, `EMAIL_SENDER_ADDRESS`                        | No       | No        | No            | Yes                     | Sensitive | Platform                        |
-| `ACS_CONNECTION_STRING`                                         | No       | No        | No            | Yes, when `acs`         | Secret    | Platform                        |
+| `ACS_ENDPOINT`                                                  | No       | No        | No            | Yes, when `acs`         | Sensitive | Platform                        |
 | `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST`                              | No       | No        | No            | Yes, for a real sender  | Sensitive | Platform                        |
 | `EMAIL_DISABLED_TENANT_IDS`, `INVITATION_EMAIL_KILL_SWITCH`     | No       | No        | No            | Optional                | Sensitive | Platform                        |
 | `OTEL_EXPORTER_OTLP_*_ENDPOINT`, `OTEL_EXPORTER_OTLP_*_HEADERS` | Yes      | Yes       | Yes           | Yes, required           | Sensitive | Platform                        |
@@ -306,9 +303,10 @@ password: the person uses the reset flow for that.
 operator environment, under Azure PIM just-in-time access with a personal
 account. Never from a laptop, never with a shared account.
 
-**How the operator obtains the secrets.** `AUTH_DATABASE_URL` and
-`ACS_CONNECTION_STRING` are a Key Vault read under the PIM role. They are held in
-the process environment of the run only. They are never typed into a shell,
+**How the operator obtains the secrets.** `AUTH_DATABASE_URL` is a Key Vault
+read under the PIM role, held in the process environment of the run only. The
+email provider is reached with the operator's own `az login` under the same PIM
+activation (`048` design D13): no ACS secret exists. The secrets are never typed into a shell,
 never written to a file and never left in a shell history. The telemetry
 variables are set the same way. The environment is discarded at the end of the
 run.

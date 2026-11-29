@@ -447,7 +447,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       connection string refused when set by any script) and
       `apps/api/src/recover-admin-mfa.int.test.ts` covers "The command authenticates to the
       email provider as the operator" with an `AzureCliCredential` seam stubbed.
-- [ ] 11.5 _(setup)_ Docs: `docs/security/secrets.md` removes the connection-string secret
+- [x] 11.5 _(setup)_ Docs: `docs/security/secrets.md` removes the connection-string secret
       and its rotation section and adds `ACS_ENDPOINT`, `AZURE_CLIENT_ID` and the Azure role
       `046` assigns; `crypto-inventory.md` updates "Authentication to ACS";
       `data-retention.md` updates the operator environment (the `az login` under PIM) and the

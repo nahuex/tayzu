@@ -341,9 +341,9 @@ Reviewed on 2026-10-09:
   packages at the versions above.
 - **Advisories**: `pnpm audit --prod --audit-level=high` reports no known
   vulnerabilities.
-- **Runtime notes**: the SDK sends to the endpoint named in
-  `ACS_CONNECTION_STRING`, a Key Vault secret ([Secrets](secrets.md)) for a
-  dedicated send-only resource (design Q28). `@azure/core-rest-pipeline`
+- **Runtime notes**: the SDK sends to `ACS_ENDPOINT`, a dedicated send-only
+  resource (design Q28), with a token credential since `048` D13
+  ([Secrets](secrets.md#communication-services-access)). `@azure/core-rest-pipeline`
   honors the standard `HTTPS_PROXY` and `NO_PROXY` variables, which is where
   `http-proxy-agent` and `https-proxy-agent` come from. No deployed
   environment sets them.

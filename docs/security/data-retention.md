@@ -391,8 +391,10 @@ hours.
 
 ### Azure Communication Services: data location and retention
 
-The adapter sends over HTTPS through a connection string on a **dedicated
-send-only** ACS resource restricted to the verified sender domain (SPF, DKIM
+The adapter sends over HTTPS, authenticated by a managed identity (the API and
+the jobs) or the operator's Azure CLI login under PIM (`recover-admin-mfa` and
+the manual smoke script `apps/api/scripts/acs-email-smoke.ts`; `048` design
+D13), to a **dedicated send-only** ACS resource restricted to the verified sender domain (SPF, DKIM
 and DMARC aligned), with engagement and click tracking disabled. What leaves the
 system for ACS is the recipient address, the fixed subject and body, and, for
 an invitation, the accept link with its single-use token. Anyone who can read
