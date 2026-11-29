@@ -427,7 +427,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       connection string is refused" (for `acs`, `none` and unset providers, under test and
       outside it), and `AZURE_CLIENT_ID` optional; the fixtures and the CI scripts stop setting
       the connection string.
-- [ ] 11.2 The ACS adapter takes an injected token credential (design D13). Verify:
+- [x] 11.2 The ACS adapter takes an injected token credential (design D13). Verify:
       `packages/auth/src/identity/email/azure-communication-email.test.ts` and
       `azure-email-sender.test.ts` cover "The real sender uses a token credential" with a stub
       credential (the client built from the endpoint and that credential, no connection string

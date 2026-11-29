@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import type { EmailClient } from '@azure/communication-email';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { renderAdminAcceptedNotice } from './admin-accepted-notice-template.js';
-import { createAzureCommunicationEmailSender } from './azure-communication-email.js';
+import {
+  createAzureCommunicationEmailSender,
+  parseAzureEmailConfig,
+} from './azure-communication-email.js';
 import type { AcsEmailClient, AcsEmailMessage } from './azure-communication-email.js';
 import { renderInvitationEmail } from './invitation-email-template.js';
 import { renderPasswordResetEmail } from './password-reset-email-template.js';
@@ -18,6 +22,29 @@ import type { EmailTemplate } from './sender.js';
  * renders each template through the shared render function, so each body has one
  * definition. The ACS client is always a stub.
  */
+
+/**
+ * `048` task 11.2 (design D13): the real `EmailClient` is wrapped, not replaced, so the
+ * test sees the arguments it is built with while the SDK's own constructor still runs.
+ * Building it opens no connection, and no test here sends through it.
+ */
+const built = vi.hoisted(() => [] as unknown[][]);
+
+vi.mock('@azure/communication-email', async (importOriginal) => {
+  const real = await importOriginal<typeof import('@azure/communication-email')>();
+  class RecordingEmailClient extends real.EmailClient {
+    constructor(...args: ConstructorParameters<typeof real.EmailClient>) {
+      built.push(args);
+      super(...args);
+    }
+  }
+  return { ...real, EmailClient: RecordingEmailClient };
+});
+
+afterEach(() => {
+  built.length = 0;
+  vi.restoreAllMocks();
+});
 
 const SENDER = 'DoNotReply@mail.tayzu.example';
 const RECIPIENT = 'marker-recipient@example.com';
@@ -174,5 +201,64 @@ describe('The Azure sender and the org-deletion notice', () => {
     expect(message.recipients.cc).toBeUndefined();
     expect(message.recipients.bCC).toBeUndefined();
     expect(message.attachments).toBeUndefined();
+  });
+});
+
+/**
+ * `048` task 11.2 (design D13, Q13). Scenario: "The real sender uses a token credential".
+ * The adapter builds the SDK's own `EmailClient` from `ACS_ENDPOINT` and the credential its
+ * host injects (typed from that constructor), and never from a connection string.
+ */
+describe('The real sender uses a token credential', () => {
+  const ENDPOINT = 'https://acs-test.communication.azure.com/';
+  const ACCESS_KEY = Buffer.from('acs-'.repeat(8)).toString('base64');
+
+  type AcsCredential = ConstructorParameters<typeof EmailClient>[1];
+
+  it('the SDK client is built from the endpoint and the injected credential, with no connection string and no network', () => {
+    // GIVEN the real email provider is selected with an endpoint and a sender address
+    let tokenRequests = 0;
+    const credential: AcsCredential = {
+      getToken: () => {
+        tokenRequests += 1;
+        return Promise.reject(new Error('stub credential: no token in tests'));
+      },
+    };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const config = parseAzureEmailConfig({
+      ACS_ENDPOINT: ENDPOINT,
+      EMAIL_SENDER_ADDRESS: SENDER,
+      ACS_CONNECTION_STRING: `endpoint=${ENDPOINT};accesskey=${ACCESS_KEY}`,
+    });
+
+    const sender = createAzureCommunicationEmailSender({ ...config, credential });
+
+    // THEN the provider client is built with the endpoint and the injected token credential
+    expect(typeof sender.send).toBe('function');
+    expect(built).toHaveLength(1);
+    const args = built[0] ?? [];
+    expect(args[0]).toBe(ENDPOINT);
+    expect(args[1]).toBe(credential);
+    // AND no connection string reaches it
+    expect(JSON.stringify(args)).not.toContain('accesskey');
+    expect(JSON.stringify(args)).not.toContain(ACCESS_KEY);
+    // AND building it touches neither the network nor the credential
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(tokenRequests).toBe(0);
+  });
+
+  it('an injected client is used as it is: no SDK client is built', async () => {
+    const client: AcsEmailClient = {
+      beginSend: () =>
+        Promise.resolve({
+          pollUntilDone: () => Promise.resolve({ id: 'op-1', status: 'Succeeded' }),
+        }),
+    };
+
+    await createAzureCommunicationEmailSender({ client, senderAddress: SENDER }).send(RECIPIENT, {
+      kind: 'AdminAcceptedNotice',
+    });
+
+    expect(built).toHaveLength(0);
   });
 });

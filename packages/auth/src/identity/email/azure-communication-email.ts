@@ -1,6 +1,11 @@
 /**
  * The Azure Communication Services email adapter (`043` design D5, Q28).
  *
+ * `048` design D13: the client is built from the non-secret endpoint and a token credential
+ * the host injects (a managed identity for the API and the jobs, the operator's Azure CLI
+ * session for the scripts), so this package never reads a connection string and gains no
+ * `@azure/identity` dependency.
+ *
  * Tracking is disabled because a tracked link would be rewritten and would leak the
  * fragment token. No Reply-To is ever set. Every provider failure is replaced by a
  * fixed error: no address, message text or cause leaves this module.
@@ -55,13 +60,30 @@ export class EmailProviderError extends Error {
 }
 
 export interface AzureEmailConfig {
-  readonly connectionString: string;
+  readonly endpoint: string;
   readonly senderAddress: string;
 }
+
+/** The token credential the host injects, typed from `EmailClient`'s own constructor. */
+export type AcsCredential = ConstructorParameters<typeof EmailClient>[1];
 
 function required(value: string | undefined, name: string): string {
   if (value === undefined || value.trim().length === 0) {
     throw new Error(`${name} is required for the Azure email provider.`);
+  }
+  return value;
+}
+
+/** An absolute `https` URL with a host; the error names only the variable, never the value. */
+function httpsEndpoint(value: string, name: string): string {
+  let url: URL | undefined;
+  try {
+    url = new URL(value);
+  } catch {
+    url = undefined;
+  }
+  if (url?.protocol !== 'https:' || url.hostname.length === 0) {
+    throw new Error(`${name} must be an absolute https URL.`);
   }
   return value;
 }
@@ -71,14 +93,14 @@ export function parseAzureEmailConfig(
   env: Readonly<Record<string, string | undefined>>,
 ): AzureEmailConfig {
   return {
-    connectionString: required(env['ACS_CONNECTION_STRING'], 'ACS_CONNECTION_STRING'),
+    endpoint: httpsEndpoint(required(env['ACS_ENDPOINT'], 'ACS_ENDPOINT'), 'ACS_ENDPOINT'),
     senderAddress: required(env['EMAIL_SENDER_ADDRESS'], 'EMAIL_SENDER_ADDRESS'),
   };
 }
 
 export type AzureCommunicationEmailSenderOptions = { readonly senderAddress: string } & (
-  | { readonly client: AcsEmailClient; readonly connectionString?: never }
-  | { readonly connectionString: string; readonly client?: never }
+  | { readonly client: AcsEmailClient; readonly endpoint?: never; readonly credential?: never }
+  | { readonly endpoint: string; readonly credential: AcsCredential; readonly client?: never }
 );
 
 function content(template: EmailTemplate): AcsEmailMessage['content'] {
@@ -112,9 +134,9 @@ function content(template: EmailTemplate): AcsEmailMessage['content'] {
   return { subject: rendered.subject, plainText: rendered.text, html: rendered.html };
 }
 
-/** Wraps the real client; building it opens no connection. */
-function fromEmailClient(connectionString: string): AcsEmailClient {
-  const real = new EmailClient(connectionString);
+/** Wraps the real client; building it opens no connection and requests no token. */
+function fromEmailClient(endpoint: string, credential: AcsCredential): AcsEmailClient {
+  const real = new EmailClient(endpoint, credential);
   return {
     beginSend: (message) =>
       real.beginSend({
@@ -129,7 +151,8 @@ function fromEmailClient(connectionString: string): AcsEmailClient {
 export function createAzureCommunicationEmailSender(
   options: AzureCommunicationEmailSenderOptions,
 ): EmailSender {
-  const client: AcsEmailClient = options.client ?? fromEmailClient(options.connectionString);
+  const client: AcsEmailClient =
+    options.client ?? fromEmailClient(options.endpoint, options.credential);
   const senderAddress = options.senderAddress;
 
   return {

@@ -116,9 +116,6 @@ export async function recoverAdminMfa(
       ...(config.EMAIL_PROVIDER === 'acs' || config.EMAIL_PROVIDER === 'none'
         ? { emailProvider: config.EMAIL_PROVIDER }
         : {}),
-      ...(config.ACS_CONNECTION_STRING === undefined
-        ? {}
-        : { acsConnectionString: config.ACS_CONNECTION_STRING }),
       ...(config.EMAIL_SENDER_ADDRESS === undefined
         ? {}
         : { emailSenderAddress: config.EMAIL_SENDER_ADDRESS }),
