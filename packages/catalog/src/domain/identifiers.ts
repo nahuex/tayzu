@@ -16,13 +16,25 @@ const NAME_IDENTIFIER_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
  * such as the future `_workflow`"). A second leading `_` (`__proto__`) still
  * fails: the character after the optional `_` must be a letter.
  */
-const BLUEPRINT_IDENTIFIER_PATTERN = /^_?[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+export const BLUEPRINT_IDENTIFIER_PATTERN = /^_?[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
 /** Entity identifiers: max 256 chars, path-like character class. */
 export const ENTITY_IDENTIFIER_PATTERN = /^[A-Za-z0-9@_.:/=-]{1,256}$/;
 
 /** Rejected in every key position of catalog input (spec Conventions, "Unsafe keys"). */
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** The fixed value a guarded identifier is replaced with (048 design D10, Q32). */
+export const GUARDED_IDENTIFIER_PLACEHOLDER = '_';
+
+/**
+ * 048 design D10 (Q32): `value` when it is a string matching `pattern`,
+ * otherwise the fixed `_`. Shape-guards a caller-supplied identifier before
+ * it reaches the authorization engine and its decision log.
+ */
+export function guardIdentifier(value: unknown, pattern: RegExp): string {
+  return typeof value === 'string' && pattern.test(value) ? value : GUARDED_IDENTIFIER_PLACEHOLDER;
+}
 
 function invalidIdentifier(path: string): never {
   throw new CatalogError('CATALOG_VALIDATION_FAILED', 'Identifier is invalid', {

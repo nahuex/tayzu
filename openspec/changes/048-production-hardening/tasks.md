@@ -365,7 +365,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       `packages/catalog/src/service/authz-pipeline.int.test.ts`) with the production file and
       `policies/`, makes one check (with request metadata set) and finds its decision record on
       the container's standard output, with no metadata key in it.
-- [ ] 9.2a Caller-supplied identifiers are shape-guarded before the Cerbos call (design D10,
+- [x] 9.2a Caller-supplied identifiers are shape-guarded before the Cerbos call (design D10,
       Q32). Verify: `packages/catalog/src/service/authz-identifier-guard.int.test.ts` covers "A
       caller-supplied identifier that is not a valid identifier never reaches the decision
       log": through a recording Cerbos client around the real catalog services, a hostile
