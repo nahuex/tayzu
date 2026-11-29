@@ -685,3 +685,184 @@ describe('The dispatcher derives the template name from the kind (045 task 5.5, 
     }
   });
 });
+
+/**
+ * `048` task 12.4 (design D14): the dispatcher's template list gains the fixed pre-purge
+ * warning, `OrgPurgeWarningNotice { purgeDate }`, named `org_deletion_warning` in
+ * `tayzu.identity.notice.template` and `tayzu.identity.email.template`. The job of 12.5 to
+ * 12.8 hands it to this dispatcher, so it goes through the same controls.
+ *
+ * ## Production symbols expected
+ *
+ * `NoticeTemplate` of `notices.ts` includes
+ * `Extract<EmailTemplate, { kind: 'OrgPurgeWarningNotice' }>`, and its `TEMPLATE_NAMES`
+ * maps `OrgPurgeWarningNotice` to `org_deletion_warning`.
+ */
+describe('The dispatcher accepts the pre-purge warning (048 task 12.4, design D14)', () => {
+  const PURGE_DATE = new Date(Date.UTC(2026, 11, 3, 9, 30)).toISOString();
+  const WARNING: Extract<EmailTemplate, { kind: 'OrgPurgeWarningNotice' }> = {
+    kind: 'OrgPurgeWarningNotice',
+    purgeDate: PURGE_DATE,
+  };
+
+  it('sends the OrgPurgeWarningNotice unchanged, one email per recipient', async () => {
+    const sender = createRecordingEmailSender();
+    const admins = [admin(1), admin(2), admin(3)];
+    const dispatcher = createNoticeDispatcher({
+      disabledTenantIds: [],
+      capStore: fakeStore(),
+      sender,
+      recipientKeySecret: HMAC_SECRET,
+    });
+
+    await dispatcher.send({ tenantId: tenantId(), template: WARNING, recipients: admins });
+
+    expect(recipientsOf(sender).sort()).toEqual(admins.map((a) => a.email).sort());
+    for (const message of sender.sent) {
+      expect(message.template).toEqual(WARNING);
+    }
+    expect(await eventsNamed(SUPPRESSED)).toHaveLength(0);
+  });
+
+  it('names org_deletion_warning when the kill switch suppresses an OrgPurgeWarningNotice', async () => {
+    const tenant = tenantId();
+    const sender = createRecordingEmailSender();
+    const admins = [admin(1), admin(2)];
+    const dispatcher = createNoticeDispatcher({
+      disabledTenantIds: [],
+      capStore: fakeStore(),
+      sender,
+      recipientKeySecret: HMAC_SECRET,
+      killSwitch: true,
+    });
+
+    await expect(
+      dispatcher.send({ tenantId: tenant, template: WARNING, recipients: admins }),
+    ).resolves.toBeUndefined();
+
+    expect(sender.sent).toHaveLength(0);
+    const records = await eventsNamed(SUPPRESSED);
+    expect(records).toHaveLength(1);
+    const [record] = records;
+    expect(record?.attributes['tayzu.tenant.id']).toBe(tenant);
+    expect(record?.attributes['tayzu.identity.notice.template']).toBe('org_deletion_warning');
+    expect(record?.attributes['tayzu.identity.notice.suppression']).toBe('global');
+    expect(record?.attributes['tayzu.identity.notice.dropped']).toBe(2);
+    expectNoAddress(
+      records,
+      admins.map((a) => a.email),
+    );
+  });
+
+  it('names org_deletion_warning when the per-tenant notice cap suppresses an OrgPurgeWarningNotice', async () => {
+    const tenant = tenantId();
+    const sender = createRecordingEmailSender();
+    const admins = [admin(1), admin(2), admin(3)];
+    const dispatcher = createNoticeDispatcher({
+      disabledTenantIds: [],
+      capStore: fakeStore({ notice_tenant: 1 }),
+      sender,
+      recipientKeySecret: HMAC_SECRET,
+    });
+
+    await dispatcher.send({ tenantId: tenant, template: WARNING, recipients: admins });
+
+    expect(sender.sent).toHaveLength(1);
+    const records = await eventsNamed(SUPPRESSED);
+    expect(records).toHaveLength(1);
+    const [record] = records;
+    expect(record?.attributes['tayzu.tenant.id']).toBe(tenant);
+    expect(record?.attributes['tayzu.identity.notice.template']).toBe('org_deletion_warning');
+    expect(record?.attributes['tayzu.identity.notice.suppression']).toBe('tenant');
+    expect(record?.attributes['tayzu.identity.notice.dropped']).toBe(2);
+    expectNoAddress(
+      records,
+      admins.map((a) => a.email),
+    );
+  });
+
+  it('names org_deletion_warning when a full recipient bucket suppresses an OrgPurgeWarningNotice', async () => {
+    const tenant = tenantId();
+    const sender = createRecordingEmailSender();
+    const store = fakeStore();
+    const [full, ok] = [admin(1), admin(2)] as [NoticeRecipient, NoticeRecipient];
+    for (let i = 0; i < 3; i += 1) {
+      await store.consume('notice_recipient', recipientKey(full.email, HMAC_SECRET));
+    }
+    const dispatcher = createNoticeDispatcher({
+      disabledTenantIds: [],
+      capStore: store,
+      sender,
+      recipientKeySecret: HMAC_SECRET,
+    });
+
+    await dispatcher.send({ tenantId: tenant, template: WARNING, recipients: [full, ok] });
+
+    expect(sender.sent).toEqual([{ to: ok.email, template: WARNING }]);
+    const records = await eventsNamed(SUPPRESSED);
+    expect(records).toHaveLength(1);
+    const [record] = records;
+    expect(record?.attributes['tayzu.identity.notice.template']).toBe('org_deletion_warning');
+    expect(record?.attributes['tayzu.identity.notice.suppression']).toBe('recipient');
+    expect(record?.attributes['tayzu.identity.notice.dropped']).toBe(1);
+    expectNoAddress(records, [full.email, ok.email]);
+  });
+
+  it('names org_deletion_warning when it truncates an OrgPurgeWarningNotice to the 20 longest-standing administrators', async () => {
+    const tenant = tenantId();
+    const sender = createRecordingEmailSender();
+    const admins = Array.from({ length: 25 }, (_, index) => admin(index));
+    const dispatcher = createNoticeDispatcher({
+      disabledTenantIds: [],
+      capStore: fakeStore(),
+      sender,
+      recipientKeySecret: HMAC_SECRET,
+    });
+
+    await dispatcher.send({
+      tenantId: tenant,
+      template: WARNING,
+      recipients: [...admins].reverse(),
+    });
+
+    expect(recipientsOf(sender).sort()).toEqual(
+      admins
+        .slice(0, 20)
+        .map((a) => a.email)
+        .sort(),
+    );
+    const records = await eventsNamed(SUPPRESSED);
+    expect(records).toHaveLength(1);
+    const [record] = records;
+    expect(record?.attributes['tayzu.identity.notice.template']).toBe('org_deletion_warning');
+    expect(record?.attributes['tayzu.identity.notice.suppression']).toBe('truncated');
+    expect(record?.attributes['tayzu.identity.notice.dropped']).toBe(5);
+    expectNoAddress(
+      records,
+      admins.map((a) => a.email),
+    );
+  });
+
+  it('names org_deletion_warning when a tenant on the disabled list blocks an OrgPurgeWarningNotice', async () => {
+    const listed = tenantId();
+    const sender = createRecordingEmailSender();
+    const store = fakeStore();
+    const dispatcher = createNoticeDispatcher({
+      disabledTenantIds: [listed],
+      capStore: store,
+      sender,
+      recipientKeySecret: HMAC_SECRET,
+    });
+
+    await dispatcher.send({ tenantId: listed, template: WARNING, recipients: [admin(1)] });
+
+    expect(sender.sent).toHaveLength(0);
+    expect(store.consumed).toHaveLength(0);
+    const records = await eventsNamed(BLOCKED);
+    expect(records.length).toBeGreaterThanOrEqual(1);
+    for (const record of records) {
+      expect(record.attributes['tayzu.tenant.id']).toBe(listed);
+      expect(record.attributes['tayzu.identity.email.template']).toBe('org_deletion_warning');
+    }
+  });
+});

@@ -15,6 +15,7 @@ import { EmailClient } from '@azure/communication-email';
 import { renderAdminAcceptedNotice } from './admin-accepted-notice-template.js';
 import { renderInvitationEmail } from './invitation-email-template.js';
 import { renderOrgDeletionNotice } from './org-deletion-notice-template.js';
+import { renderOrgPurgeWarningNotice } from './org-purge-warning-notice-template.js';
 import { renderPasswordResetEmail } from './password-reset-email-template.js';
 import {
   renderAccountCreatedNotice,
@@ -129,6 +130,9 @@ function content(template: EmailTemplate): AcsEmailMessage['content'] {
       break;
     case 'OrgDeletionNotice':
       rendered = renderOrgDeletionNotice(template);
+      break;
+    case 'OrgPurgeWarningNotice':
+      rendered = renderOrgPurgeWarningNotice(template);
       break;
   }
   return { subject: rendered.subject, plainText: rendered.text, html: rendered.html };

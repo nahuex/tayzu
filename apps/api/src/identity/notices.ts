@@ -25,10 +25,13 @@ export interface NoticeRecipient {
   readonly status?: 'Active' | 'Disabled';
 }
 
-/** The templates the dispatcher sends: `043`'s admin notice and `045`'s deletion notice. */
+/**
+ * The templates the dispatcher sends: `043`'s admin notice, `045`'s deletion notice and
+ * `048`'s pre-purge warning (design D14).
+ */
 export type NoticeTemplate = Extract<
   EmailTemplate,
-  { kind: 'AdminAcceptedNotice' | 'OrgDeletionNotice' }
+  { kind: 'AdminAcceptedNotice' | 'OrgDeletionNotice' | 'OrgPurgeWarningNotice' }
 >;
 
 export interface NoticeDispatcher {
@@ -51,6 +54,7 @@ const MAX_RECIPIENTS = 20;
 const TEMPLATE_NAMES = {
   AdminAcceptedNotice: 'admin_accepted',
   OrgDeletionNotice: 'org_deletion',
+  OrgPurgeWarningNotice: 'org_deletion_warning',
 } as const satisfies Record<NoticeTemplate['kind'], string>;
 
 /** Tells the caller a send failed; the callback's own failure is swallowed too. */

@@ -205,6 +205,53 @@ describe('The Azure sender and the org-deletion notice', () => {
 });
 
 /**
+ * `048` task 12.4 (design D14): the ninth kind, `OrgPurgeWarningNotice`, has its case in the
+ * renderer and goes through the shared render function, like the eighth. The template module
+ * is imported where it is used so that the cases above do not depend on it.
+ */
+describe('The Azure sender and the pre-purge warning', () => {
+  const template = {
+    kind: 'OrgPurgeWarningNotice',
+    purgeDate: new Date(Date.UTC(2026, 11, 1, 9, 30)).toISOString(),
+  } as const;
+
+  it('the sent OrgPurgeWarningNotice body is the output of renderOrgPurgeWarningNotice', async () => {
+    const { renderOrgPurgeWarningNotice } = await import('./org-purge-warning-notice-template.js');
+    const rendered = renderOrgPurgeWarningNotice(template);
+
+    const message = await sentMessage(template);
+
+    expect(message.content.subject).toBe(rendered.subject);
+    expect(message.content.plainText).toBe(rendered.text);
+    expect(message.content.html).toBe(rendered.html);
+  });
+
+  it('is not rendered as the 045 deletion notice', async () => {
+    const { renderOrgDeletionNotice } = await import('./org-deletion-notice-template.js');
+    const notice = renderOrgDeletionNotice({
+      kind: 'OrgDeletionNotice',
+      purgeDate: template.purgeDate,
+    });
+
+    const message = await sentMessage(template);
+
+    expect(message.content.subject).not.toBe(notice.subject);
+  });
+
+  it('engagement and click tracking are off, no Reply-To is set and there is one recipient', async () => {
+    const message = await sentMessage(template);
+
+    expect(message.disableUserEngagementTracking).toBe(true);
+    expect(message.replyTo).toBeUndefined();
+    expect(message.headers).toBeUndefined();
+    expect(message.recipients.to).toEqual([{ address: RECIPIENT }]);
+    expect(message.recipients.cc).toBeUndefined();
+    expect(message.recipients.bCC).toBeUndefined();
+    expect(message.attachments).toBeUndefined();
+  });
+});
+
+/**
  * `048` task 11.2 (design D13, Q13). Scenario: "The real sender uses a token credential".
  * The adapter builds the SDK's own `EmailClient` from `ACS_ENDPOINT` and the credential its
  * host injects (typed from that constructor), and never from a connection string.

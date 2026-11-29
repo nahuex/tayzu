@@ -491,7 +491,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       `tayzu.identity.email.template` and `tayzu.identity.notice.template`. Verify:
       `identity-contract.test.ts` snapshot-asserts them against the fixture, and
       `pnpm otel-smoke-check` stays green.
-- [ ] 12.4 The fixed `OrgPurgeWarningNotice` template (design D14). Verify:
+- [x] 12.4 The fixed `OrgPurgeWarningNotice` template (design D14). Verify:
       `packages/auth/src/identity/email/org-purge-warning-notice-template.test.ts` covers "The
       warning carries no free text" (only the purge date interpolated, no link, a fixed
       subject), and the ACS adapter, the non-sending sender and the notice dispatcher's
