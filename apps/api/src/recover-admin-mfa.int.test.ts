@@ -63,6 +63,18 @@
  *
  * If the real names differ, the adaptation is `runCommand` below, in one place.
  *
+ * `048` task 11.4 (design D13, Resolved decision Q13) adds the scenario "The command authenticates
+ * to the email provider as the operator": GIVEN a real email provider configured for the command;
+ * WHEN the command sends its notice; THEN the provider is reached with a token from the operator's
+ * own signed-in cloud identity, and the command refuses to start when a connection string variable
+ * is set. Production behaviour assumed: with `EMAIL_PROVIDER=acs` and no injected sender, the
+ * command builds exactly one `new AzureCliCredential()` (never a `ManagedIdentityCredential`) and
+ * hands it to `createAzureCommunicationEmailSender` with `ACS_ENDPOINT` and the sender address
+ * (through `createEmailSender(config, { credential })`); a set `ACS_CONNECTION_STRING` makes
+ * `recoverAdminMfa` and `main` reject with a `FixedMessageError` naming only the variable, before
+ * any database, credential or email work. `@azure/identity` and the provider adapter are stubbed,
+ * so nothing leaves the process.
+ *
  * Harness: the shared test database. Every organization, user, slug, email and id is random per
  * test, the command touches only the user it is given, and the HTTP flows use the real server
  * (`createApp`, injected requests) with `auth.handler`-style requests carrying a fresh random
@@ -79,7 +91,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 
 import { createRecordingEmailSender, type EmailSender } from '@tayzu/auth';
 import type { Pool, PoolClient } from 'pg';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   bootstrapTestTenant,
@@ -87,10 +99,63 @@ import {
   testAppPool,
 } from '../../../packages/auth/src/__fixtures__/admin-user.js';
 import { TEST_PASSWORD, TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
-import { recoverAdminMfa, type RecoverAdminMfaResult } from '../scripts/recover-admin-mfa.js';
+import { main, recoverAdminMfa, type RecoverAdminMfaResult } from '../scripts/recover-admin-mfa.js';
+import { FixedMessageError } from '../scripts/script-config.js';
 import { enrollTotp } from './__fixtures__/fresh-mfa.js';
 import { harnessPools } from './__fixtures__/pools.js';
 import { createApp, type App } from './server.js';
+
+// ---- 048 task 11.4: the provider adapter and the identity library are stubbed --------------
+
+/** What the stubbed ACS adapter was built with, and what it was asked to send. */
+const acs = vi.hoisted(() => ({
+  adapterOptions: [] as Record<string, unknown>[],
+  sends: [] as { readonly to: string; readonly template: unknown }[],
+}));
+/** Every `@azure/identity` credential constructed, in order, with its arguments. */
+const credentialsBuilt = vi.hoisted(
+  () => [] as { readonly name: string; readonly args: unknown[]; readonly instance: object }[],
+);
+
+// Only the provider's sender is replaced; everything else is the real `@tayzu/auth`.
+vi.mock('@tayzu/auth', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@tayzu/auth')>()),
+  createAzureCommunicationEmailSender: (options: Record<string, unknown>) => {
+    acs.adapterOptions.push(options);
+    return {
+      send: (to: string, template: unknown) => {
+        acs.sends.push({ to, template });
+        return Promise.resolve();
+      },
+    };
+  },
+}));
+
+// No identity endpoint and no `az` process is ever reached: every credential class records itself.
+vi.mock('@azure/identity', () => {
+  function recordingCredential(name: string) {
+    return class {
+      constructor(...args: unknown[]) {
+        credentialsBuilt.push({ name, args, instance: this });
+      }
+
+      getToken() {
+        return Promise.resolve({ token: 'stub-token', expiresOnTimestamp: 0 });
+      }
+    };
+  }
+  return {
+    ManagedIdentityCredential: recordingCredential('ManagedIdentityCredential'),
+    AzureCliCredential: recordingCredential('AzureCliCredential'),
+    AzureDeveloperCliCredential: recordingCredential('AzureDeveloperCliCredential'),
+    AzurePowerShellCredential: recordingCredential('AzurePowerShellCredential'),
+    ChainedTokenCredential: recordingCredential('ChainedTokenCredential'),
+    ClientSecretCredential: recordingCredential('ClientSecretCredential'),
+    DefaultAzureCredential: recordingCredential('DefaultAzureCredential'),
+    EnvironmentCredential: recordingCredential('EnvironmentCredential'),
+    WorkloadIdentityCredential: recordingCredential('WorkloadIdentityCredential'),
+  };
+});
 
 const ORIGIN = 'https://app.tayzu.test';
 const LINK_BASE_URL = 'https://app.tayzu.test';
@@ -685,5 +750,139 @@ describe('The recover-admin-mfa command (task 11.2, design D12)', () => {
       ).toBeGreaterThanOrEqual(400);
       expect(await signInStatus(account.email, NEW_PASSWORD), 'the new password').toBe(200);
     }, 120_000);
+  });
+
+  // ---- 048 task 11.4 ---------------------------------------------------------------------
+
+  describe('The command authenticates to the email provider as the operator', () => {
+    const ACS_ENDPOINT = 'https://recover-acs.invalid/';
+    const SENDER_ADDRESS = 'donotreply@mail.recover.invalid';
+    const ACCESS_KEY = 'recover-acs-access-key-value-0123456789';
+    const CONNECTION_STRING = `endpoint=${ACS_ENDPOINT};accesskey=${ACCESS_KEY}`;
+
+    function acsEnv(extra: Record<string, string> = {}): Record<string, string> {
+      return {
+        ...commandEnv(),
+        EMAIL_PROVIDER: 'acs',
+        ACS_ENDPOINT,
+        EMAIL_SENDER_ADDRESS: SENDER_ADDRESS,
+        // The seeded addresses are `@example.test`.
+        EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'example.test',
+        ...extra,
+      };
+    }
+
+    function argsFor(target: Seeded, approver: string): string[] {
+      return ['--organization-slug', target.slug, '--email', target.email, '--approver', approver];
+    }
+
+    beforeEach(() => {
+      acs.adapterOptions.length = 0;
+      acs.sends.length = 0;
+      credentialsBuilt.length = 0;
+    });
+
+    it('with EMAIL_PROVIDER=acs it builds one AzureCliCredential, no managed identity, and the adapter sends the notice with it', async () => {
+      silenceOutput();
+      const fetchSpy = vi.spyOn(globalThis, 'fetch');
+      const admin = await seedTarget('admin');
+
+      const result = await recoverAdminMfa({
+        env: acsEnv(),
+        args: argsFor(admin, newApprover()),
+        authPool,
+      });
+
+      expect(result).toEqual({ userId: admin.userId, sessionsRevoked: 1, notice: 'sent' });
+      expect(await twoFactorRows(admin.userId), 'the factor is gone').toBe(0);
+
+      expect(
+        credentialsBuilt.map((built) => built.name),
+        'exactly one credential, the operator’s own az login',
+      ).toEqual(['AzureCliCredential']);
+      expect(
+        credentialsBuilt.filter((built) => built.name === 'ManagedIdentityCredential'),
+        'no managed identity',
+      ).toHaveLength(0);
+      expect(credentialsBuilt[0]?.args, 'new AzureCliCredential()').toEqual([]);
+
+      expect(acs.adapterOptions, 'one adapter').toHaveLength(1);
+      const options = acs.adapterOptions[0] ?? {};
+      expect(options['credential'], 'the adapter holds the operator’s credential').toBe(
+        credentialsBuilt[0]?.instance,
+      );
+      expect(options['endpoint']).toBe(ACS_ENDPOINT);
+      expect(options['senderAddress']).toBe(SENDER_ADDRESS);
+      expect('connectionString' in options).toBe(false);
+      expect('client' in options).toBe(false);
+
+      expect(acs.sends).toEqual([{ to: admin.email, template: { kind: 'MfaResetNotice' } }]);
+      expect(fetchSpy, 'nothing leaves the process').not.toHaveBeenCalled();
+    }, 60_000);
+
+    it('recoverAdminMfa refuses a set ACS_CONNECTION_STRING with a fixed message before any database, credential or email work', async () => {
+      const output = silenceOutput();
+      const target = await seedTarget('admin');
+      let uses = 0;
+      const pool = countUses(authPool, () => {
+        uses += 1;
+      });
+
+      const failure = await recoverAdminMfa({
+        env: acsEnv({ ACS_CONNECTION_STRING: CONNECTION_STRING }),
+        args: argsFor(target, newApprover()),
+        authPool: pool,
+      }).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      expect(failure, 'the command refuses to start').toBeInstanceOf(FixedMessageError);
+      const message = failure instanceof Error ? failure.message : '';
+      expect(message).toContain('ACS_CONNECTION_STRING');
+      expect(message).not.toContain(ACCESS_KEY);
+      expect(message).not.toContain('accesskey');
+      expect(uses, 'no database work').toBe(0);
+      expect(credentialsBuilt, 'no credential').toHaveLength(0);
+      expect(acs.adapterOptions, 'no adapter').toHaveLength(0);
+      expect(acs.sends, 'no email').toHaveLength(0);
+      await expectUntouched(target, 1);
+      expect(output.printed()).not.toContain(ACCESS_KEY);
+    }, 60_000);
+
+    it('the entry point refuses a set ACS_CONNECTION_STRING before any database, credential or email work', async () => {
+      const output = silenceOutput();
+      const target = await seedTarget('admin');
+      let uses = 0;
+      const pool = countUses(authPool, () => {
+        uses += 1;
+      });
+      const telemetry = { shutdown: vi.fn<() => Promise<void>>(() => Promise.resolve()) };
+
+      const failure = await main({
+        env: acsEnv({
+          NODE_ENV: 'test',
+          OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:1',
+          ACS_CONNECTION_STRING: CONNECTION_STRING,
+        }),
+        args: argsFor(target, newApprover()),
+        authPool: pool,
+        telemetry,
+      }).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+      expect(failure, 'the command refuses to start').toBeInstanceOf(FixedMessageError);
+      const message = failure instanceof Error ? failure.message : '';
+      expect(message).toContain('ACS_CONNECTION_STRING');
+      expect(message).not.toContain(ACCESS_KEY);
+      expect(uses, 'no database work').toBe(0);
+      expect(credentialsBuilt, 'no credential').toHaveLength(0);
+      expect(acs.adapterOptions, 'no adapter').toHaveLength(0);
+      expect(acs.sends, 'no email').toHaveLength(0);
+      await expectUntouched(target, 1);
+      expect(output.printed()).not.toContain(ACCESS_KEY);
+    }, 60_000);
   });
 });

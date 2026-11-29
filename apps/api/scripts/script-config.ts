@@ -21,7 +21,7 @@ export type ScriptVariable =
   | 'EMAIL_PROVIDER'
   | 'EMAIL_SENDER_ADDRESS'
   | 'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST'
-  | 'ACS_CONNECTION_STRING'
+  | 'ACS_ENDPOINT'
   | 'EMAIL_DISABLED_TENANT_IDS'
   | 'INVITATION_EMAIL_KILL_SWITCH';
 
@@ -38,7 +38,9 @@ export type ScriptVariable =
  * `tayzu_deletion_admin` (`REVERSAL_DATABASE_URL`) and the operator's opaque
  * id; no other script reads either URL. Like every database URL here, neither
  * is ever printed, and `createPool` (`@tayzu/db`) refuses one without
- * `sslmode=verify-full` before connecting.
+ * `sslmode=verify-full` before connecting. `048` D13: the email-sending CLI
+ * declares the non-secret `ACS_ENDPOINT`; no script declares the retired
+ * `ACS_CONNECTION_STRING`, which `loadScriptConfig` reads only to refuse it.
  */
 export const SCRIPT_VARIABLES = {
   'backfill-user-blueprint': ['DATABASE_URL', 'AUTH_DATABASE_URL', 'CERBOS_ADDRESS'],
@@ -56,7 +58,7 @@ export const SCRIPT_VARIABLES = {
     'EMAIL_PROVIDER',
     'EMAIL_SENDER_ADDRESS',
     'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
-    'ACS_CONNECTION_STRING',
+    'ACS_ENDPOINT',
     'EMAIL_DISABLED_TENANT_IDS',
     'INVITATION_EMAIL_KILL_SWITCH',
   ],
@@ -75,19 +77,19 @@ const OPTIONAL_VARIABLES: Partial<Record<ScriptName, ReadonlySet<ScriptVariable>
   'recover-admin-mfa': new Set<ScriptVariable>([
     'EMAIL_SENDER_ADDRESS',
     'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
-    'ACS_CONNECTION_STRING',
+    'ACS_ENDPOINT',
     'EMAIL_DISABLED_TENANT_IDS',
     'INVITATION_EMAIL_KILL_SWITCH',
   ]),
 };
 
 const REAL_PROVIDER_REQUIRED: readonly ScriptVariable[] = ['EMAIL_RECIPIENT_DOMAIN_ALLOWLIST'];
-const ACS_REQUIRED: readonly ScriptVariable[] = ['ACS_CONNECTION_STRING', 'EMAIL_SENDER_ADDRESS'];
+const ACS_REQUIRED: readonly ScriptVariable[] = ['ACS_ENDPOINT', 'EMAIL_SENDER_ADDRESS'];
 
 type OptionalOf<S extends ScriptName> = S extends 'recover-admin-mfa'
   ? | 'EMAIL_SENDER_ADDRESS'
     | 'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST'
-    | 'ACS_CONNECTION_STRING'
+    | 'ACS_ENDPOINT'
     | 'EMAIL_DISABLED_TENANT_IDS'
     | 'INVITATION_EMAIL_KILL_SWITCH'
   : never;
@@ -117,6 +119,19 @@ function required(env: Env, name: ScriptVariable): string {
 }
 
 const RETIRED_BETTER_AUTH_SECRET = 'BETTER_AUTH_SECRET';
+const RETIRED_ACS_CONNECTION_STRING = 'ACS_CONNECTION_STRING';
+
+/**
+ * Refuses the retired ACS connection string (048 D13) for every script, before
+ * any other variable is read: when set (non-blank), no script starts, and the
+ * fixed message names only the variable.
+ */
+function refuseAcsConnectionString(env: Env): void {
+  const retired = env[RETIRED_ACS_CONNECTION_STRING];
+  if (retired !== undefined && retired.trim() !== '') {
+    throw new FixedMessageError('ACS_CONNECTION_STRING is retired and must not be set.');
+  }
+}
 
 /**
  * Reads the versioned list (048 D4). The retired single-secret variable, when
@@ -159,6 +174,7 @@ function optional(env: Env, name: ScriptVariable): string | undefined {
 
 /** Reads exactly the variables `script` declares and no other. */
 export function loadScriptConfig<S extends ScriptName>(script: S, env: Env): ScriptConfig<S> {
+  refuseAcsConnectionString(env);
   const optionals = OPTIONAL_VARIABLES[script] ?? new Set<ScriptVariable>();
   const config: Partial<Record<ScriptVariable, string>> = {};
   for (const name of SCRIPT_VARIABLES[script]) {

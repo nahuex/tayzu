@@ -37,6 +37,17 @@ function recordingEnv(values: Record<string, string>): {
   return { env, reads };
 }
 
+/**
+ * 048 D13: every script reads the retired `ACS_CONNECTION_STRING` only to refuse it, so it is the
+ * one name a script may read without declaring it.
+ */
+const RETIRED_ACS = 'ACS_CONNECTION_STRING';
+
+/** The names read, without the retired one each script reads only to refuse it (048 D13). */
+function declaredReads(reads: ReadonlySet<string>): string[] {
+  return [...reads].filter((name) => name !== RETIRED_ACS).sort();
+}
+
 function without(name: keyof typeof FULL_ENV): Record<string, string> {
   return Object.fromEntries(Object.entries(FULL_ENV).filter(([key]) => key !== name));
 }
@@ -45,7 +56,7 @@ describe('loadScriptConfig', () => {
   it('reads only the variables the script declares', () => {
     const { env, reads } = recordingEnv({ ...FULL_ENV });
     const config = loadScriptConfig('backfill-user-blueprint', env);
-    expect([...reads].sort()).toEqual([...SCRIPT_VARIABLES['backfill-user-blueprint']].sort());
+    expect(declaredReads(reads)).toEqual([...SCRIPT_VARIABLES['backfill-user-blueprint']].sort());
     expect(Object.keys(config).sort()).toEqual(
       [...SCRIPT_VARIABLES['backfill-user-blueprint']].sort(),
     );
@@ -151,7 +162,8 @@ describe('recover-admin-mfa script configuration (044 task 11.1)', () => {
     EMAIL_PROVIDER: 'acs',
     EMAIL_SENDER_ADDRESS: 'sender-recover@mail.example.test',
     EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'allowed-recover.example.test',
-    ACS_CONNECTION_STRING: 'endpoint=https://recover.example.test/;accesskey=recover-key-value',
+    // 048 D13: the endpoint replaces the retired connection string.
+    ACS_ENDPOINT: 'https://recover.example.test/',
   } as const;
 
   function recoverWithout(name: string): Record<string, string> {
@@ -177,11 +189,16 @@ describe('recover-admin-mfa script configuration (044 task 11.1)', () => {
           'EMAIL_PROVIDER',
           'EMAIL_SENDER_ADDRESS',
           'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
-          'ACS_CONNECTION_STRING',
+          'ACS_ENDPOINT',
           'EMAIL_DISABLED_TENANT_IDS',
           'INVITATION_EMAIL_KILL_SWITCH',
         ].sort(),
       );
+      // 048 D13: the provider's endpoint is declared; the retired connection string is not, and
+      // the CLI authenticates as the operator, so it needs no managed-identity client id.
+      expect(declared).toContain('ACS_ENDPOINT');
+      expect(declared).not.toContain('ACS_CONNECTION_STRING');
+      expect(declared).not.toContain('AZURE_CLIENT_ID');
       expect(declared).not.toContain('BETTER_AUTH_SECRETS');
       expect(declared).not.toContain('BETTER_AUTH_SECRET');
       expect(declared).not.toContain('DATABASE_URL');
@@ -192,7 +209,7 @@ describe('recover-admin-mfa script configuration (044 task 11.1)', () => {
       const { env, reads } = recordingEnv({ ...FULL_ENV, ...RECOVER_ENV });
       loadScriptConfig('recover-admin-mfa', env);
       const declared = SCRIPT_VARIABLES['recover-admin-mfa'] as readonly string[];
-      for (const name of reads) expect(declared).toContain(name);
+      for (const name of declaredReads(reads)) expect(declared).toContain(name);
       expect(reads.has('BETTER_AUTH_SECRETS')).toBe(false);
       expect(reads.has('BETTER_AUTH_SECRET')).toBe(false);
       expect(reads.has('DATABASE_URL')).toBe(false);
@@ -231,14 +248,11 @@ describe('recover-admin-mfa script configuration (044 task 11.1)', () => {
       expect(() => loadScriptConfig('recover-admin-mfa', NONE_ENV)).not.toThrow();
     });
 
-    it.each(['ACS_CONNECTION_STRING', 'EMAIL_SENDER_ADDRESS'])(
-      'provider acs requires %s',
-      (name) => {
-        expect(() => loadScriptConfig('recover-admin-mfa', recoverWithout(name))).toThrow(
-          `${name} is required`,
-        );
-      },
-    );
+    it.each(['ACS_ENDPOINT', 'EMAIL_SENDER_ADDRESS'])('provider acs requires %s', (name) => {
+      expect(() => loadScriptConfig('recover-admin-mfa', recoverWithout(name))).toThrow(
+        `${name} is required`,
+      );
+    });
 
     it('provider acs requires the recipient allowlist', () => {
       expect(() =>
@@ -300,14 +314,14 @@ describe('purge and reversal script configuration (045 task 1.3)', () => {
     expect(loadScriptConfig('purge-job', purge.env)).toEqual({
       PURGE_DATABASE_URL: DELETION_ENV.PURGE_DATABASE_URL,
     });
-    expect([...purge.reads]).toEqual(['PURGE_DATABASE_URL']);
+    expect(declaredReads(purge.reads)).toEqual(['PURGE_DATABASE_URL']);
 
     const reversal = recordingEnv({ ...DELETION_ENV });
     expect(loadScriptConfig('cancel-org-deletion', reversal.env)).toEqual({
       REVERSAL_DATABASE_URL: DELETION_ENV.REVERSAL_DATABASE_URL,
       TAYZU_OPERATOR_ID: DELETION_ENV.TAYZU_OPERATOR_ID,
     });
-    expect([...reversal.reads].sort()).toEqual(['REVERSAL_DATABASE_URL', 'TAYZU_OPERATOR_ID']);
+    expect(declaredReads(reversal.reads)).toEqual(['REVERSAL_DATABASE_URL', 'TAYZU_OPERATOR_ID']);
   });
 
   it('a script reads only its own variables', () => {
@@ -515,5 +529,156 @@ describe('the scripts read BETTER_AUTH_SECRETS (048 task 4.4, design D4)', () =>
         expect(value).not.toContain(RETIRED_VALUE);
       }
     });
+  });
+});
+
+/**
+ * `048` task 11.4 (design D13, Resolved decision Q13): `ACS_ENDPOINT` (non-secret) replaces
+ * `ACS_CONNECTION_STRING` in the lists of the scripts that send email, and a set
+ * `ACS_CONNECTION_STRING` fails the start of every script in every environment with a fixed
+ * message that names only the variable. The operator CLI builds an `AzureCliCredential`, so it
+ * declares no `AZURE_CLIENT_ID`.
+ *
+ * Production behaviour assumed: `loadScriptConfig(script, env)` throws a `FixedMessageError` for
+ * any script whose env holds a non-blank `ACS_CONNECTION_STRING`; the message is the same text
+ * for every script and every value, names `ACS_CONNECTION_STRING`, and never holds the value. A
+ * blank value counts as unset. No script declares `ACS_CONNECTION_STRING`.
+ */
+describe('the scripts refuse the retired ACS connection string (048 task 11.4, design D13)', () => {
+  const ACCESS_KEY = 'scripts-acs-access-key-value-0123456789';
+  const CONNECTION_STRING = `endpoint=https://scripts.example.test/;accesskey=${ACCESS_KEY}`;
+  const OTHER_ACCESS_KEY = 'other-acs-access-key-value-9876543210';
+  const OTHER_CONNECTION_STRING = `endpoint=https://other.example.test/;accesskey=${OTHER_ACCESS_KEY}`;
+  /** Every variable any script declares, valid, with the real email provider. */
+  const EVERY_ENV = {
+    ...FULL_ENV,
+    PURGE_DATABASE_URL: 'postgres://purge@localhost:5432/purge-db',
+    REVERSAL_DATABASE_URL: 'postgres://reversal@localhost:5432/reversal-db',
+    EMAIL_PROVIDER: 'acs',
+    EMAIL_SENDER_ADDRESS: 'sender-scripts@mail.example.test',
+    EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'allowed-scripts.example.test',
+    ACS_ENDPOINT: 'https://scripts.example.test/',
+  } as const;
+
+  const SCRIPTS = Object.keys(SCRIPT_VARIABLES) as (keyof typeof SCRIPT_VARIABLES)[];
+
+  function errorOf(run: () => unknown): unknown {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  }
+
+  it('the email-sending scripts declare ACS_ENDPOINT and no script declares the connection string', () => {
+    expect(SCRIPTS).toEqual(
+      expect.arrayContaining([
+        'backfill-user-blueprint',
+        'reconcile-users',
+        'bootstrap-admin',
+        'recover-admin-mfa',
+        'purge-job',
+        'cancel-org-deletion',
+      ]),
+    );
+    expect(SCRIPT_VARIABLES['recover-admin-mfa'] as readonly string[]).toContain('ACS_ENDPOINT');
+    for (const script of SCRIPTS) {
+      const declared = SCRIPT_VARIABLES[script] as readonly string[];
+      expect(declared, script).not.toContain('ACS_CONNECTION_STRING');
+      // A script sends email exactly when it declares the provider; then it declares the endpoint.
+      expect(declared.includes('ACS_ENDPOINT'), script).toBe(declared.includes('EMAIL_PROVIDER'));
+    }
+  });
+
+  it('every script starts with the endpoint configuration and no connection string', () => {
+    for (const script of SCRIPTS) {
+      expect(() => loadScriptConfig(script, { ...EVERY_ENV }), script).not.toThrow();
+    }
+  });
+
+  it('recover-admin-mfa carries ACS_ENDPOINT for provider acs', () => {
+    const config: Record<string, string | undefined> = loadScriptConfig('recover-admin-mfa', {
+      ...EVERY_ENV,
+    });
+    expect(config['ACS_ENDPOINT']).toBe(EVERY_ENV.ACS_ENDPOINT);
+    expect(config['ACS_CONNECTION_STRING']).toBeUndefined();
+  });
+
+  it('recover-admin-mfa with provider none needs no ACS_ENDPOINT', () => {
+    expect(() =>
+      loadScriptConfig('recover-admin-mfa', {
+        AUTH_DATABASE_URL: EVERY_ENV.AUTH_DATABASE_URL,
+        TAYZU_OPERATOR_ID: EVERY_ENV.TAYZU_OPERATOR_ID,
+        EMAIL_PROVIDER: 'none',
+      }),
+    ).not.toThrow();
+  });
+
+  it.each(SCRIPTS)(
+    '%s refuses a set ACS_CONNECTION_STRING with a fixed message that never holds the value',
+    (script) => {
+      const error = errorOf(() =>
+        loadScriptConfig(script, { ...EVERY_ENV, ACS_CONNECTION_STRING: CONNECTION_STRING }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toContain('ACS_CONNECTION_STRING');
+      expect(message).not.toContain(ACCESS_KEY);
+      expect(message).not.toContain(CONNECTION_STRING);
+      expect(message).not.toContain('accesskey');
+      expect(message).not.toContain('scripts.example.test');
+    },
+  );
+
+  it.each(SCRIPTS)(
+    '%s refuses a set ACS_CONNECTION_STRING even when its other variables are missing',
+    (script) => {
+      const error = errorOf(() =>
+        loadScriptConfig(script, { ACS_CONNECTION_STRING: CONNECTION_STRING }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toContain('ACS_CONNECTION_STRING');
+      expect(message).not.toContain(ACCESS_KEY);
+    },
+  );
+
+  it('the refusal is one fixed text for every script and every value', () => {
+    const messages = new Set<string>();
+    for (const script of SCRIPTS) {
+      for (const value of [CONNECTION_STRING, OTHER_CONNECTION_STRING, 'x']) {
+        const error = errorOf(() =>
+          loadScriptConfig(script, { ...EVERY_ENV, ACS_CONNECTION_STRING: value }),
+        );
+        expect(
+          error,
+          `${script} refuses ${value === 'x' ? 'a short value' : 'a value'}`,
+        ).toBeInstanceOf(FixedMessageError);
+        messages.add((error as Error).message);
+      }
+    }
+    expect(messages.size).toBe(1);
+    const [message] = [...messages];
+    expect(message).not.toContain(OTHER_ACCESS_KEY);
+  });
+
+  it.each(['', '   '])('a blank ACS_CONNECTION_STRING (%j) is unset and accepted', (blank) => {
+    for (const script of SCRIPTS) {
+      expect(
+        () => loadScriptConfig(script, { ...EVERY_ENV, ACS_CONNECTION_STRING: blank }),
+        script,
+      ).not.toThrow();
+    }
+  });
+
+  it('the retired name is never returned in a configuration', () => {
+    for (const script of SCRIPTS) {
+      const config: Record<string, string | undefined> = loadScriptConfig(script, {
+        ...EVERY_ENV,
+        ACS_CONNECTION_STRING: '  ',
+      });
+      expect(Object.keys(config), script).not.toContain('ACS_CONNECTION_STRING');
+    }
   });
 });

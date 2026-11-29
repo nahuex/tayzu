@@ -442,7 +442,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       `apps/api/src/email-sender.test.ts` covers "A user-assigned identity is selected by its
       client id" (a `ManagedIdentityCredential` for the configured client id, the
       system-assigned one without it), with `@azure/identity` mocked.
-- [ ] 11.4 The operator CLI authenticates as the operator (design D13). Verify:
+- [x] 11.4 The operator CLI authenticates as the operator (design D13). Verify:
       `apps/api/src/script-config.test.ts` covers the declared lists (`ACS_ENDPOINT` in, the
       connection string refused when set by any script) and
       `apps/api/src/recover-admin-mfa.int.test.ts` covers "The command authenticates to the
