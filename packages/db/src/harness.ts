@@ -83,6 +83,8 @@ const AUTH_ROLE = 'tayzu_auth';
 /** `045` design D2 and D3 (migration `0013`, task 2.2): the purge and reversal roles. */
 const PURGE_ROLE = 'tayzu_purge';
 const DELETION_ADMIN_ROLE = 'tayzu_deletion_admin';
+/** `048` design D14 (migration `0017`, task 12.1): the pre-purge warning job's role. */
+const PURGE_WARNING_ROLE = 'tayzu_purge_warning';
 
 /**
  * Fixed literal (task 6.3): never interpolated, never built from input, so it
@@ -97,6 +99,8 @@ const AUTH_ROLE_SET_STATEMENT = 'SET ROLE tayzu_auth';
 const PURGE_ROLE_SET_STATEMENT = 'SET ROLE tayzu_purge';
 /** Same rule, for the `tayzu_deletion_admin` pool (`045` task 1.3). */
 const DELETION_ADMIN_ROLE_SET_STATEMENT = 'SET ROLE tayzu_deletion_admin';
+/** Same rule, for the `tayzu_purge_warning` pool (`048` task 12.1). */
+const PURGE_WARNING_ROLE_SET_STATEMENT = 'SET ROLE tayzu_purge_warning';
 
 /**
  * Advisory-lock key serializing this harness's own bootstrap (role creation,
@@ -373,11 +377,12 @@ async function grantAuthRoleMembership(bootstrap: Client): Promise<void> {
 /**
  * `045` task 1.3: grants the bootstrap connection's role membership in
  * `tayzu_purge` and `tayzu_deletion_admin`, so that `getPurgeTestDatabase()`
- * and `getDeletionAdminTestDatabase()` can `SET ROLE` to them. Same bare
- * `GRANT` as `grantAuthRoleMembership` (`set_option` and `inherit_option`).
- * Migration `0013` (task 2.2) creates the two roles; until it exists, each
- * grant is a no-op for a role that is absent (fixed literals only).
- * Test-harness-only.
+ * and `getDeletionAdminTestDatabase()` can `SET ROLE` to them, and (`048`
+ * task 12.1) in `tayzu_purge_warning` for `getPurgeWarningTestDatabase()`.
+ * Same bare `GRANT` as `grantAuthRoleMembership` (`set_option` and
+ * `inherit_option`). Migrations `0013` (`045` task 2.2) and `0017` create the
+ * roles; until they exist, each grant is a no-op for a role that is absent
+ * (fixed literals only). Test-harness-only.
  */
 async function grantDeletionRoleMemberships(bootstrap: Client): Promise<void> {
   await bootstrap.query(`
@@ -388,6 +393,9 @@ async function grantDeletionRoleMemberships(bootstrap: Client): Promise<void> {
       END IF;
       IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${DELETION_ADMIN_ROLE}') THEN
         EXECUTE format('GRANT ${DELETION_ADMIN_ROLE} TO %I', current_user);
+      END IF;
+      IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${PURGE_WARNING_ROLE}') THEN
+        EXECUTE format('GRANT ${PURGE_WARNING_ROLE} TO %I', current_user);
       END IF;
     END
     $$;
@@ -580,9 +588,9 @@ export function getAuthTestDatabase(): Promise<TestDatabase> {
 
 /**
  * Builds a pool whose every connection runs as `role` (`045` task 1.3), after
- * checking that the role exists: migration `0013` (task 2.2) creates it, and
- * before that a `SET ROLE` would fail on the first query with a less clear
- * error.
+ * checking that the role exists: a migration creates it (`0013` for the purge
+ * and reversal roles, `0017` for the warning role), and before that a
+ * `SET ROLE` would fail on the first query with a less clear error.
  */
 async function initializeRoleTestDatabase(
   role: string,
@@ -600,7 +608,9 @@ async function initializeRoleTestDatabase(
       [role],
     );
     if (rows[0]?.exists !== true) {
-      throw new Error(`The ${role} role does not exist: migration 0013 (045 task 2.2) creates it.`);
+      throw new Error(
+        `The ${role} role does not exist: the migration that creates it has not run.`,
+      );
     }
   } finally {
     await check.end();
@@ -654,6 +664,29 @@ export function getDeletionAdminTestDatabase(): Promise<TestDatabase> {
   void current.catch(() => {
     if (deletionAdminTestDatabase === current) {
       deletionAdminTestDatabase = undefined;
+    }
+  });
+  return current;
+}
+
+/** Memoized across concurrent callers within the same process (module instance). */
+let purgeWarningTestDatabase: Promise<TestDatabase> | undefined;
+
+/**
+ * `048` task 12.1 (design D14): a pool whose every connection runs *as*
+ * `tayzu_purge_warning`, the pre-purge warning job's role. A distinct,
+ * separately memoized pool. Rejects with a message naming the role while the
+ * role does not exist yet.
+ */
+export function getPurgeWarningTestDatabase(): Promise<TestDatabase> {
+  purgeWarningTestDatabase ??= initializeRoleTestDatabase(
+    PURGE_WARNING_ROLE,
+    PURGE_WARNING_ROLE_SET_STATEMENT,
+  );
+  const current = purgeWarningTestDatabase;
+  void current.catch(() => {
+    if (purgeWarningTestDatabase === current) {
+      purgeWarningTestDatabase = undefined;
     }
   });
   return current;

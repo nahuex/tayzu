@@ -458,7 +458,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 12. The pre-purge warning (G10)
 
-- [ ] 12.1 (Checkpoint 3) Migration `0017_tenant_deletion_warning` (design D14, Q23):
+- [x] 12.1 (Checkpoint 3) Migration `0017_tenant_deletion_warning` (design D14, Q23):
       `warned_at` declared on the Drizzle table in `packages/catalog/src/persistence/schema.ts`
       and generated, with the guarded `tayzu_purge_warning` role, its `USAGE` on `public`, the
       column-level `SELECT` and `UPDATE` grants and the `purge_warning_select` and

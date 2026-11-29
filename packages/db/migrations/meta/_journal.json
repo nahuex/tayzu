@@ -120,6 +120,13 @@
       "when": 1795865137005,
       "tag": "0016_backchannel_logout_replay_uq",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1795966374800,
+      "tag": "0017_tenant_deletion_warning",
+      "breakpoints": true
     }
   ]
 }
