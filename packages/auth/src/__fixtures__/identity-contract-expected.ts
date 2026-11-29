@@ -1,7 +1,7 @@
 /**
  * The identity change's telemetry contract as design.md's "Observability
  * contract" tables state it (043, task 15.1; extended by 044 task 12.1,
- * 045 task 9.1, 003 tasks 3.9 and 3.11 and 048 task 8.1), written out once so that
+ * 045 task 9.1, 003 tasks 3.9 and 3.11 and 048 tasks 8.1 and 10.1), written out once so that
  * `telemetry/identity-contract.test.ts` and `apps/api`'s
  * `otel-smoke-check.int.test.ts` assert the same thing. It is the spec side of
  * the comparison: nothing here is derived from `identity-contract.ts`.
@@ -31,7 +31,8 @@ export interface ExpectedMetric {
 
 export interface ExpectedLogEvent {
   readonly name: string;
-  readonly severity: 'INFO' | 'WARN';
+  // 048 design D11: `identity.internal_error` is the first ERROR event of the identity contract.
+  readonly severity: 'INFO' | 'WARN' | 'ERROR';
   /** Required attributes, for an event that has a single form. */
   readonly attributes?: readonly string[];
   /** Required attributes per form, for an event that has several. */
@@ -432,6 +433,14 @@ export const EXPECTED_LOG_EVENTS: readonly ExpectedLogEvent[] = [
     attributes: [OPERATOR_ID, 'tayzu.identity.org_deletion.cancel_refusal'],
     conditional: [TENANT],
   },
+  // 048 (design D11, Q16 and Q28, "Observability contract", Log events): an authorization-engine
+  // error in an identity operation, which still fails closed. `tayzu.catalog.operation` is the
+  // procedure name; no tenant, actor or engine message. Sampling-exempt (046 alerts on it).
+  {
+    name: 'identity.internal_error',
+    severity: 'ERROR',
+    attributes: ['tayzu.catalog.operation', 'error.type'],
+  },
 ];
 
 /**
@@ -628,4 +637,7 @@ export const EXPECTED_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
     'frame-ancestors',
     'other',
   ],
+  // 048 design D11 and "Observability contract", Log events: the only `error.type` of
+  // `identity.internal_error`.
+  'error.type': ['authz_unavailable'],
 };

@@ -26,7 +26,7 @@
  *
  * `IDENTITY_LOG_EVENTS` is empty (assertion failure).
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 
 import {
   EXPECTED_ATTRIBUTE_VALUES,
@@ -35,7 +35,7 @@ import {
   EXPECTED_SPANS,
 } from '../__fixtures__/identity-contract-expected.js';
 import * as identityContract from './identity-contract.js';
-import { IDENTITY_LOG_EVENTS } from './identity-contract.js';
+import { IDENTITY_LOG_EVENTS, type IdentityLogEventDeclaration } from './identity-contract.js';
 
 function nameOf(entry: unknown): string | undefined {
   if (typeof entry === 'string') return entry;
@@ -750,5 +750,81 @@ describe('the identity contract declares the 048 CSP violation counter (task 8.1
     expect(values, `${CSP_DIRECTIVE} value set is declared`).toBeDefined();
     expect(values).toHaveLength(15);
     expect(sorted(values)).toEqual(sorted(CSP_DIRECTIVE_VALUES_048));
+  });
+});
+
+/*
+ * Task 10.1 of openspec/changes/048-production-hardening (design D11, Resolved decisions Q16
+ * and Q28, "Observability contract" -> Log events): "`identity.internal_error` | ERROR |
+ * `tayzu.catalog.operation`, `error.type` (`authz_unavailable`) | An authorization-engine error
+ * in an identity operation, which still fails closed (D11)", declared in the identity contract
+ * before the wrapper emits it. D11: "`IdentityLogEventDeclaration.severity` gains `'ERROR'`".
+ * "Sampling exemption": "... and so is `identity.internal_error`, because `046` alerts on it".
+ * Verify clause: "`contract.test.ts` and `identity-contract.test.ts` assert every name against
+ * their fixtures".
+ *
+ * ## Production symbols expected (`./identity-contract.js`)
+ *
+ * - `IdentityLogEventDeclaration['severity']` is `'INFO' | 'WARN' | 'ERROR'` (checked by
+ *   `pnpm typecheck`).
+ * - `IDENTITY_LOG_EVENTS` gains `{ name: 'identity.internal_error', severity: 'ERROR',
+ *   attributes: ['tayzu.catalog.operation', 'error.type'] }`, exactly once, with no `forms` and
+ *   no `conditional`.
+ * - `IDENTITY_ATTRIBUTE_VALUES` gains `'error.type': ['authz_unavailable']`.
+ *
+ * The identity contract has no sampling-exemption list of its own: 043's rule is that every
+ * event it declares is exempt from sampling and from drop rules, so declaring the event in
+ * `IDENTITY_LOG_EVENTS` is what records the exemption.
+ *
+ * ## Why this fails right now
+ *
+ * Neither the event nor the value set is declared (assertion failures); the 043 cases above
+ * compare the whole log-event list and every value set with the extended fixture, so they fail
+ * for the same reason.
+ */
+describe('the identity contract declares the 048 internal error of an identity operation (task 10.1)', () => {
+  const INTERNAL_ERROR = 'identity.internal_error';
+  const OPERATION = 'tayzu.catalog.operation';
+  const ERROR_TYPE = 'error.type';
+  const contract = identityContract as unknown as {
+    IDENTITY_LOG_EVENTS: readonly Declared[];
+    IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[]>>;
+  };
+  const events = asDeclared(contract.IDENTITY_LOG_EVENTS);
+
+  it('lets an identity log event declare the ERROR severity', () => {
+    expectTypeOf<IdentityLogEventDeclaration['severity']>().toEqualTypeOf<
+      'INFO' | 'WARN' | 'ERROR'
+    >();
+  });
+
+  it('declares identity.internal_error: ERROR, tayzu.catalog.operation and error.type only, as the fixture states', () => {
+    const expected = EXPECTED_LOG_EVENTS.find((event) => event.name === INTERNAL_ERROR);
+    expect(expected, `fixture has ${INTERNAL_ERROR}`).toBeDefined();
+    expect(expected?.severity).toBe('ERROR');
+    expect(sorted(expected?.attributes)).toEqual(sorted([OPERATION, ERROR_TYPE]));
+
+    expect(events.filter((event) => event.name === INTERNAL_ERROR)).toHaveLength(1);
+    const declared = byName(events, INTERNAL_ERROR);
+    expect(declared, `${INTERNAL_ERROR} is declared`).toBeDefined();
+    expect(declared?.severity).toBe('ERROR');
+    expect(sorted(declared?.attributes)).toEqual(sorted([OPERATION, ERROR_TYPE]));
+    expect(declared?.forms).toBeUndefined();
+    expect(declared?.conditional ?? []).toEqual([]);
+  });
+
+  it('carries no tenant, actor or free-text attribute (an engine error message never reaches a signal)', () => {
+    const declared = byName(events, INTERNAL_ERROR);
+    expect(declared?.attributes).toBeDefined();
+    for (const key of declared?.attributes ?? []) {
+      expect(key).not.toMatch(/tenant|actor|message|stack|exception/);
+    }
+  });
+
+  it('declares authz_unavailable as the only error.type of identity.internal_error', () => {
+    expect(EXPECTED_ATTRIBUTE_VALUES[ERROR_TYPE]).toEqual(['authz_unavailable']);
+    const values = contract.IDENTITY_ATTRIBUTE_VALUES[ERROR_TYPE];
+    expect(values, `${ERROR_TYPE} value set is declared`).toBeDefined();
+    expect(values).toEqual(['authz_unavailable']);
   });
 });

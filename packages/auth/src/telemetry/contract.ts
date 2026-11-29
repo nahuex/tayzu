@@ -214,16 +214,46 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
     severity: 'WARN',
     attributes: ['tayzu.auth.reauthorization.reason'],
   },
+  // 048 design D12 (Q17): a rejected `/organization/set-active`. The organization id the
+  // caller supplied is never an attribute; no tenant, since the switch did not happen.
+  {
+    name: 'auth.security.active_organization_rejected',
+    severity: 'WARN',
+    attributes: [sharedAttributeKeys.actorId, 'tayzu.auth.set_active.outcome'],
+  },
 ];
 
 /**
  * The closed value sets of the bounded attributes the step-up events carry
  * (002 Q77; 003 design D11, Q27 B2 and Q29; 048 design D6, Q7 adds
- * `session_mismatch`). Mirrored in `@tayzu/authz`'s contract.
+ * `session_mismatch`), and the outcome of a rejected tenant switch (048
+ * design D12). Mirrored in `@tayzu/authz`'s contract.
  */
 export const ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[]>> = {
   'tayzu.auth.method': ['local', 'visma_connect'],
   'tayzu.auth.reauthorization.reason': ['invalid_state', 'exchange_failed', 'session_mismatch'],
+  'tayzu.auth.set_active.outcome': ['not_member', 'other'],
+};
+
+/**
+ * The closed value set of an attribute on one instrument, keyed by metric
+ * name then attribute key. `tayzu.auth.event` is shared by several counters
+ * with different sets, so `ATTRIBUTE_VALUES` cannot say which counter a value
+ * belongs to. 002's four session events, plus `set_active_rejected` (048
+ * design D12). Mirrored in `@tayzu/authz`'s contract.
+ */
+export const METRIC_ATTRIBUTE_VALUES: Readonly<
+  Record<string, Readonly<Record<string, readonly string[]>>>
+> = {
+  'tayzu.auth.session.events': {
+    'tayzu.auth.event': [
+      'login_succeeded',
+      'login_failed',
+      'logout',
+      'session_revoked',
+      'set_active_rejected',
+    ],
+  },
 };
 
 /**

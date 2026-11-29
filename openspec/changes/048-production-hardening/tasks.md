@@ -392,7 +392,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 10. Telemetry for silent failures (G12, G13)
 
-- [ ] 10.1 Declare the names before the code: `identity.internal_error` (ERROR, with
+- [x] 10.1 Declare the names before the code: `identity.internal_error` (ERROR, with
       `IdentityLogEventDeclaration.severity` gaining `'ERROR'`) in the identity contract;
       `tayzu.authz.errors` in `packages/authz/src/telemetry/contract.ts`;
       `auth.security.active_organization_rejected`, `tayzu.auth.set_active.outcome` and the

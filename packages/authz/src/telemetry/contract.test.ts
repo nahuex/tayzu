@@ -51,6 +51,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import * as contract from './contract.js';
 import {
   LOG_EVENTS,
   METRICS,
@@ -122,6 +123,15 @@ const DESIGN_METRICS: readonly MetricContract[] = [
     instrumentType: 'histogram',
     unit: 's',
     attributes: [KIND],
+  },
+  // 048 task 10.1 (design D11, "Observability contract" -> Metrics): "`tayzu.authz.errors` |
+  // Counter, `{error}` | `tayzu.authz.resource.kind`, `tayzu.authz.action` | An
+  // authorization-engine error in the identity pipeline, apart from denials (D11)".
+  {
+    name: 'tayzu.authz.errors',
+    instrumentType: 'counter',
+    unit: '{error}',
+    attributes: [KIND, ACTION],
   },
   {
     name: 'tayzu.auth.session.events',
@@ -243,6 +253,14 @@ const DESIGN_LOG_EVENTS: readonly LogEventContract[] = [
     severity: 'WARN',
     attributes: ['tayzu.auth.reauthorization.reason'],
   },
+  // 048 task 10.1 (design D12, Q17, "Observability contract" -> Log events), mirrored from
+  // `@tayzu/auth`: "`auth.security.active_organization_rejected` | WARN | `tayzu.actor.id`,
+  // `tayzu.auth.set_active.outcome` (`not_member`|`other`)".
+  {
+    name: 'auth.security.active_organization_rejected',
+    severity: 'WARN',
+    attributes: [ACTOR_ID, 'tayzu.auth.set_active.outcome'],
+  },
 ];
 
 /**
@@ -296,7 +314,7 @@ describe('authz telemetry/contract.ts mirrors design.md, "Observability contract
   });
 
   describe('Metrics', () => {
-    it('declares exactly the 11 metrics design.md names, no more and no fewer', () => {
+    it('declares exactly the 12 metrics the design names (002, plus 048 D11), no more and no fewer', () => {
       expect(sorted(METRICS.map((metric) => metric.name))).toEqual(
         sorted(DESIGN_METRICS.map((metric) => metric.name)),
       );
@@ -326,7 +344,7 @@ describe('authz telemetry/contract.ts mirrors design.md, "Observability contract
   });
 
   describe('Log events', () => {
-    it('declares exactly the 16 log events the design names (002, plus 003 Q29), no more and no fewer', () => {
+    it('declares exactly the 17 log events the design names (002, plus 003 Q29 and 048 D12), no more and no fewer', () => {
       expect(sorted(LOG_EVENTS.map((event) => event.name))).toEqual(
         sorted(DESIGN_LOG_EVENTS.map((event) => event.name)),
       );
@@ -383,6 +401,89 @@ describe('auth.internal_error is declared (task 27.4, design Q76)', () => {
     expect(actual?.severity).toBe('ERROR');
     expect(sorted(actual?.attributes ?? [])).toEqual(
       sorted(['error.type', 'db.response.status_code']),
+    );
+  });
+});
+
+/**
+ * Task 10.1 of openspec/changes/048-production-hardening (design D11 and D12, Resolved
+ * decisions Q16 and Q17, "Observability contract"), transcribed verbatim:
+ *
+ * - Metrics: "`tayzu.authz.errors` | Counter, `{error}` | `tayzu.authz.resource.kind`,
+ *   `tayzu.authz.action` | An authorization-engine error in the identity pipeline, apart from
+ *   denials (D11)", declared "beside `tayzu.authz.decisions`" on the `@tayzu/catalog` meter.
+ * - Log events: "`auth.security.active_organization_rejected` | WARN | `tayzu.actor.id`,
+ *   `tayzu.auth.set_active.outcome` (`not_member`\|`other`)", mirrored from `@tayzu/auth`.
+ * - "`tayzu.auth.session.events`: `tayzu.auth.event` gains `set_active_rejected` (D12)".
+ *
+ * The rows above (`DESIGN_METRICS`, `DESIGN_LOG_EVENTS`) carry the new names, so the
+ * "declares exactly" cases fail too. `@tayzu/auth`'s `contract.test.ts` asserts that the two
+ * contracts' `auth.*` subsets, `ATTRIBUTE_VALUES` and `METRIC_ATTRIBUTE_VALUES` agree.
+ *
+ * ## Production symbols expected (`./contract.js`)
+ *
+ * - `METRICS` gains `tayzu.authz.errors` (counter, `{error}`, exactly the kind and the
+ *   action: no tenant, no actor, no decision).
+ * - `LOG_EVENTS` gains `auth.security.active_organization_rejected`; `SAMPLING_EXEMPT_SIGNALS`
+ *   follows from it.
+ * - `ATTRIBUTE_VALUES['tayzu.auth.set_active.outcome']` is exactly `not_member`, `other`.
+ * - A new export `METRIC_ATTRIBUTE_VALUES` (metric name -> attribute key -> closed value set)
+ *   whose `tayzu.auth.session.events` entry maps `tayzu.auth.event` to exactly
+ *   `login_succeeded`, `login_failed`, `logout`, `session_revoked`, `set_active_rejected`.
+ *
+ * ## Why this fails right now
+ *
+ * None of these is declared (assertion failures).
+ */
+describe('the 048 group 10 names are declared (task 10.1, design D11 and D12)', () => {
+  type ValueSets = Readonly<Record<string, readonly string[]>>;
+  const contractModule = contract as Record<string, unknown>;
+
+  it('declares tayzu.authz.errors beside tayzu.authz.decisions: counter, {error}, kind and action only', () => {
+    expect(METRICS.filter((metric) => metric.name === 'tayzu.authz.errors')).toHaveLength(1);
+    const errors = byName(METRICS).get('tayzu.authz.errors');
+    expect(errors, 'tayzu.authz.errors is declared').toBeDefined();
+    expect(errors?.instrumentType).toBe('counter');
+    expect(errors?.unit).toBe('{error}');
+    expect(sorted(errors?.attributes ?? [])).toEqual(sorted([KIND, ACTION]));
+    expect(errors?.attributes).not.toContain(TENANT);
+    expect(errors?.attributes).not.toContain('tayzu.authz.decision');
+    expect(
+      byName(METRICS).get('tayzu.authz.decisions'),
+      'the decisions counter stays',
+    ).toBeDefined();
+  });
+
+  it('declares auth.security.active_organization_rejected: WARN, tayzu.actor.id and tayzu.auth.set_active.outcome, sampling-exempt', () => {
+    const event = byName(LOG_EVENTS).get('auth.security.active_organization_rejected');
+    expect(event, 'auth.security.active_organization_rejected is declared').toBeDefined();
+    expect(event?.severity).toBe('WARN');
+    expect(sorted(event?.attributes ?? [])).toEqual(
+      sorted([ACTOR_ID, 'tayzu.auth.set_active.outcome']),
+    );
+    expect(SAMPLING_EXEMPT_SIGNALS).toContain('auth.security.active_organization_rejected');
+  });
+
+  it('declares the tayzu.auth.set_active.outcome value set: not_member and other', () => {
+    const values = contractModule['ATTRIBUTE_VALUES'] as ValueSets | undefined;
+    expect(values, 'ATTRIBUTE_VALUES is exported').toBeDefined();
+    expect(sorted(values?.['tayzu.auth.set_active.outcome'] ?? [])).toEqual(
+      sorted(['not_member', 'other']),
+    );
+  });
+
+  it('declares set_active_rejected in the tayzu.auth.event set of tayzu.auth.session.events', () => {
+    const byMetric = contractModule['METRIC_ATTRIBUTE_VALUES'] as
+      Readonly<Record<string, ValueSets>> | undefined;
+    expect(byMetric, 'METRIC_ATTRIBUTE_VALUES is exported').toBeDefined();
+    expect(sorted(byMetric?.['tayzu.auth.session.events']?.[AUTH_EVENT] ?? [])).toEqual(
+      sorted([
+        'login_succeeded',
+        'login_failed',
+        'logout',
+        'session_revoked',
+        'set_active_rejected',
+      ]),
     );
   });
 });

@@ -4,7 +4,7 @@
  * contract's `auth.*` subset exactly. 13.3 declared the four `002` Q42 names
  * here and 15.1 declares the rest, as design.md's Observability contract
  * states them; 044 (task 12.1), 045 (task 9.1), 003 (task 3.9) and 048
- * (task 8.1) append theirs.
+ * (tasks 8.1 and 10.1) append theirs.
  * `catalog.security.authz_denied` and `tayzu.authz.decisions` are reused from
  * 001 / 002 and are not declared here.
  */
@@ -23,7 +23,8 @@ export interface IdentityMetricDeclaration {
 
 export interface IdentityLogEventDeclaration {
   readonly name: string;
-  readonly severity: 'INFO' | 'WARN';
+  /** 048 design D11 adds `ERROR`, for `identity.internal_error`. */
+  readonly severity: 'INFO' | 'WARN' | 'ERROR';
   /** Required attributes, for an event that has a single form. */
   readonly attributes?: readonly string[];
   /** Required attributes per form, keyed by the form's source or principal. */
@@ -59,6 +60,8 @@ const ORG_DELETION_ENTITIES_REMOVED = 'tayzu.identity.org_deletion.entities_remo
 const ORG_DELETION_CANCEL_REFUSAL = 'tayzu.identity.org_deletion.cancel_refusal';
 const SESSION_GATE = 'tayzu.identity.session.gate';
 const CSP_DIRECTIVE = 'tayzu.web.csp.directive';
+const OPERATION = 'tayzu.catalog.operation';
+const ERROR_TYPE = 'error.type';
 
 const STATUS_TAIL = [
   STATUS_TO,
@@ -365,6 +368,14 @@ export const IDENTITY_LOG_EVENTS: readonly IdentityLogEventDeclaration[] = [
     attributes: [OPERATOR_ID, ORG_DELETION_CANCEL_REFUSAL],
     conditional: [TENANT],
   },
+  // 048 design D11 (Q16, Q28): an authorization-engine error in an identity operation, which
+  // still fails closed. `tayzu.catalog.operation` is the procedure name; no tenant, actor or
+  // engine message. Sampling-exempt like every event here (`046` alerts on it).
+  {
+    name: 'identity.internal_error',
+    severity: 'ERROR',
+    attributes: [OPERATION, ERROR_TYPE],
+  },
 ];
 
 /**
@@ -554,4 +565,6 @@ export const IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
     'frame-ancestors',
     'other',
   ],
+  // 048 design D11: the only `error.type` of `identity.internal_error`.
+  [ERROR_TYPE]: ['authz_unavailable'],
 };

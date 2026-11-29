@@ -333,3 +333,155 @@ describe('session_mismatch is a declared re-authorization reason in both auth co
     }
   });
 });
+
+/**
+ * Task 10.1 of openspec/changes/048-production-hardening (design D12, Resolved decision Q17,
+ * "Observability contract" -> Log events and Metrics), transcribed verbatim:
+ *
+ * - "`auth.security.active_organization_rejected` | WARN | `tayzu.actor.id`,
+ *   `tayzu.auth.set_active.outcome` (`not_member`\|`other`) | A rejected tenant switch, for the
+ *   repeated-attempt alert of `046` (D12)".
+ * - "`tayzu.auth.session.events`: `tayzu.auth.event` gains `set_active_rejected` (D12)", next
+ *   to 002's `login_succeeded`\|`login_failed`\|`logout`\|`session_revoked`.
+ * - "Forbidden on every signal: ... the organization id a caller supplied to `set-active`".
+ * - "Sampling exemption: every `auth.security.*` ... event above is exempt from sampling".
+ *
+ * Declared in `packages/auth/src/telemetry/contract.ts` **and** its mirror
+ * `packages/authz/src/telemetry/contract.ts` ("Both auth contracts declare the event and the
+ * value", D12). The agreement block at the top of this file keeps the `auth.security.*` events
+ * of the two contracts equal, so it goes red until both declare the event.
+ *
+ * ## Production symbols expected (in both `./contract.js` and the authz mirror)
+ *
+ * - `LOG_EVENTS` gains `{ name: 'auth.security.active_organization_rejected', severity: 'WARN',
+ *   attributes: ['tayzu.actor.id', 'tayzu.auth.set_active.outcome'] }`;
+ *   `SAMPLING_EXEMPT_SIGNALS` follows from it.
+ * - `ATTRIBUTE_VALUES['tayzu.auth.set_active.outcome']` is exactly `not_member`, `other`.
+ * - A new export `METRIC_ATTRIBUTE_VALUES: Readonly<Record<string, Readonly<Record<string,
+ *   readonly string[]>>>>`, keyed by metric name then attribute key, the closed value set of an
+ *   attribute on one instrument. `tayzu.auth.event` is shared by four counters with different
+ *   sets, so a per-attribute `ATTRIBUTE_VALUES` entry could not say which counter
+ *   `set_active_rejected` belongs to. Its `tayzu.auth.session.events` entry maps
+ *   `tayzu.auth.event` to exactly `login_succeeded`, `login_failed`, `logout`,
+ *   `session_revoked`, `set_active_rejected`.
+ *
+ * ## Why this fails right now
+ *
+ * None of these is declared (assertion failures).
+ */
+describe('a rejected tenant switch is declared in both auth contracts (048 task 10.1, design D12, Q17)', () => {
+  const REJECTED = 'auth.security.active_organization_rejected';
+  const SET_ACTIVE_OUTCOME = 'tayzu.auth.set_active.outcome';
+  const AUTH_EVENT = 'tayzu.auth.event';
+  const SESSION_EVENTS = 'tayzu.auth.session.events';
+  const EXPECTED_EVENT = {
+    name: REJECTED,
+    severity: 'WARN',
+    attributes: [ACTOR_ID, SET_ACTIVE_OUTCOME],
+  } as const;
+  const EXPECTED_OUTCOMES = ['not_member', 'other'];
+  const EXPECTED_SESSION_EVENTS = [
+    'login_succeeded',
+    'login_failed',
+    'logout',
+    'session_revoked',
+    'set_active_rejected',
+  ];
+
+  type ValueSets = Readonly<Record<string, readonly string[]>>;
+  const attributeValuesOf = (module: Record<string, unknown>): ValueSets | undefined =>
+    module['ATTRIBUTE_VALUES'] as ValueSets | undefined;
+  const metricAttributeValuesOf = (
+    module: Record<string, unknown>,
+  ): Readonly<Record<string, ValueSets>> | undefined =>
+    module['METRIC_ATTRIBUTE_VALUES'] as Readonly<Record<string, ValueSets>> | undefined;
+
+  const contracts = [
+    ['@tayzu/auth', contractModule, LOG_EVENTS, SAMPLING_EXEMPT_SIGNALS],
+    ['@tayzu/authz', authzContractModule, AUTHZ_LOG_EVENTS, AUTHZ_SAMPLING_EXEMPT],
+  ] as const;
+
+  it.each(contracts)(
+    '%s declares auth.security.active_organization_rejected: WARN, tayzu.actor.id and tayzu.auth.set_active.outcome only',
+    (_label, _module, events) => {
+      expect(events.filter((entry) => entry.name === REJECTED)).toHaveLength(1);
+      const event = events.find((entry) => entry.name === REJECTED);
+      expect(event, `${REJECTED} is declared`).toBeDefined();
+      expect(event?.severity).toBe(EXPECTED_EVENT.severity);
+      expect(sorted(event?.attributes)).toEqual(sorted(EXPECTED_EVENT.attributes));
+    },
+  );
+
+  it.each(contracts)(
+    '%s never lets auth.security.active_organization_rejected carry the supplied organization id or a tenant',
+    (_label, _module, events) => {
+      const event = events.find((entry) => entry.name === REJECTED);
+      expect(event?.attributes).toBeDefined();
+      expect(event?.attributes).not.toContain(TENANT);
+      for (const key of event?.attributes ?? []) {
+        expect(key).not.toMatch(/organization/);
+      }
+    },
+  );
+
+  it.each(contracts)(
+    '%s exempts auth.security.active_organization_rejected from sampling',
+    (_label, _module, _events, exempt) => {
+      expect(exempt).toContain(REJECTED);
+    },
+  );
+
+  it.each(contracts)(
+    '%s declares the tayzu.auth.set_active.outcome value set: not_member and other',
+    (label, module) => {
+      const values = attributeValuesOf(module);
+      expect(values, `${label}'s ATTRIBUTE_VALUES is exported`).toBeDefined();
+      expect(sorted(values?.[SET_ACTIVE_OUTCOME])).toEqual(sorted(EXPECTED_OUTCOMES));
+    },
+  );
+
+  it.each(contracts)(
+    '%s declares set_active_rejected in the tayzu.auth.event set of tayzu.auth.session.events, next to the 002 values',
+    (label, module) => {
+      const byMetric = metricAttributeValuesOf(module);
+      expect(byMetric, `${label}'s METRIC_ATTRIBUTE_VALUES is exported`).toBeDefined();
+      expect(byMetric?.[SESSION_EVENTS]?.[AUTH_EVENT]).toContain('set_active_rejected');
+      expect(sorted(byMetric?.[SESSION_EVENTS]?.[AUTH_EVENT])).toEqual(
+        sorted(EXPECTED_SESSION_EVENTS),
+      );
+    },
+  );
+
+  it('tayzu.auth.session.events still carries only tayzu.auth.event in both contracts', () => {
+    for (const metrics of [METRICS, AUTHZ_METRICS]) {
+      const metric = metrics.find((entry) => entry.name === SESSION_EVENTS);
+      expect(metric?.attributes).toEqual([AUTH_EVENT]);
+    }
+  });
+
+  it('both contracts declare the same tayzu.auth.set_active.outcome and tayzu.auth.session.events value sets', () => {
+    expect(sorted(attributeValuesOf(authzContractModule)?.[SET_ACTIVE_OUTCOME])).toEqual(
+      sorted(attributeValuesOf(contractModule)?.[SET_ACTIVE_OUTCOME]),
+    );
+    const auth = metricAttributeValuesOf(contractModule);
+    const authz = metricAttributeValuesOf(authzContractModule);
+    expect(auth).toBeDefined();
+    expect(authz).toBeDefined();
+    const authMetricNames = Object.keys(auth ?? {})
+      .filter(isAuthMetric)
+      .sort();
+    expect(
+      Object.keys(authz ?? {})
+        .filter(isAuthMetric)
+        .sort(),
+    ).toEqual(authMetricNames);
+    for (const name of authMetricNames) {
+      const authSets = auth?.[name] ?? {};
+      const authzSets = authz?.[name] ?? {};
+      expect(Object.keys(authzSets).sort(), name).toEqual(Object.keys(authSets).sort());
+      for (const [key, values] of Object.entries(authSets)) {
+        expect(sorted(authzSets[key]), `${name} ${key}`).toEqual(sorted(values));
+      }
+    }
+  });
+});
