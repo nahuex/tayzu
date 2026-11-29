@@ -15,13 +15,16 @@ export type ScriptVariable =
   | 'AUTH_DATABASE_URL'
   | 'PURGE_DATABASE_URL'
   | 'REVERSAL_DATABASE_URL'
+  | 'PURGE_WARNING_DATABASE_URL'
   | 'BETTER_AUTH_SECRETS'
+  | 'IDENTITY_TOKEN_HMAC_SECRET'
   | 'CERBOS_ADDRESS'
   | 'TAYZU_OPERATOR_ID'
   | 'EMAIL_PROVIDER'
   | 'EMAIL_SENDER_ADDRESS'
   | 'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST'
   | 'ACS_ENDPOINT'
+  | 'AZURE_CLIENT_ID'
   | 'EMAIL_DISABLED_TENANT_IDS'
   | 'INVITATION_EMAIL_KILL_SWITCH';
 
@@ -41,6 +44,11 @@ export type ScriptVariable =
  * `sslmode=verify-full` before connecting. `048` D13: the email-sending CLI
  * declares the non-secret `ACS_ENDPOINT`; no script declares the retired
  * `ACS_CONNECTION_STRING`, which `loadScriptConfig` reads only to refuse it.
+ * `048` D14 (task 12.2): the pre-purge warning job holds `tayzu_purge_warning`
+ * (`PURGE_WARNING_DATABASE_URL`, read by no other script) and `tayzu_auth`,
+ * the notice key `IDENTITY_TOKEN_HMAC_SECRET`, the email variables of D13
+ * (with the optional `AZURE_CLIENT_ID` of its managed identity) and the two
+ * controls. Its telemetry refusal lives in its entry point, not here.
  */
 export const SCRIPT_VARIABLES = {
   'backfill-user-blueprint': ['DATABASE_URL', 'AUTH_DATABASE_URL', 'CERBOS_ADDRESS'],
@@ -64,34 +72,64 @@ export const SCRIPT_VARIABLES = {
   ],
   'purge-job': ['PURGE_DATABASE_URL'],
   'cancel-org-deletion': ['REVERSAL_DATABASE_URL', 'TAYZU_OPERATOR_ID'],
+  'purge-warning-job': [
+    'PURGE_WARNING_DATABASE_URL',
+    'AUTH_DATABASE_URL',
+    'IDENTITY_TOKEN_HMAC_SECRET',
+    'EMAIL_PROVIDER',
+    'EMAIL_SENDER_ADDRESS',
+    'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
+    'ACS_ENDPOINT',
+    'AZURE_CLIENT_ID',
+    'EMAIL_DISABLED_TENANT_IDS',
+    'INVITATION_EMAIL_KILL_SWITCH',
+  ],
 } as const satisfies Record<string, readonly ScriptVariable[]>;
 
 export type ScriptName = keyof typeof SCRIPT_VARIABLES;
 
 /**
- * Variables a script may leave unset. The two kill switches are always
- * optional; the ACS pair is required only for `EMAIL_PROVIDER=acs` and the
- * recipient allowlist for any real provider (design D12, Q14).
+ * Variables a script may leave unset (a blank value counts as unset). The two
+ * kill switches and the managed identity's client id are always optional; the
+ * ACS pair is required only for `EMAIL_PROVIDER=acs` (see
+ * `ACS_PROVIDER_REQUIRED`).
  */
-const OPTIONAL_VARIABLES: Partial<Record<ScriptName, ReadonlySet<ScriptVariable>>> = {
-  'recover-admin-mfa': new Set<ScriptVariable>([
+const OPTIONAL_VARIABLES = {
+  'recover-admin-mfa': [
     'EMAIL_SENDER_ADDRESS',
     'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
     'ACS_ENDPOINT',
     'EMAIL_DISABLED_TENANT_IDS',
     'INVITATION_EMAIL_KILL_SWITCH',
-  ]),
-};
+  ],
+  'purge-warning-job': [
+    'EMAIL_SENDER_ADDRESS',
+    'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
+    'ACS_ENDPOINT',
+    'AZURE_CLIENT_ID',
+    'EMAIL_DISABLED_TENANT_IDS',
+    'INVITATION_EMAIL_KILL_SWITCH',
+  ],
+} as const satisfies Partial<Record<ScriptName, readonly ScriptVariable[]>>;
+
+const OPTIONAL_LISTS: Partial<Record<ScriptName, readonly ScriptVariable[]>> = OPTIONAL_VARIABLES;
 
 const REAL_PROVIDER_REQUIRED: readonly ScriptVariable[] = ['EMAIL_RECIPIENT_DOMAIN_ALLOWLIST'];
 const ACS_REQUIRED: readonly ScriptVariable[] = ['ACS_ENDPOINT', 'EMAIL_SENDER_ADDRESS'];
 
-type OptionalOf<S extends ScriptName> = S extends 'recover-admin-mfa'
-  ? | 'EMAIL_SENDER_ADDRESS'
-    | 'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST'
-    | 'ACS_ENDPOINT'
-    | 'EMAIL_DISABLED_TENANT_IDS'
-    | 'INVITATION_EMAIL_KILL_SWITCH'
+/**
+ * The email-sending scripts, each with the optional variables it requires
+ * for `EMAIL_PROVIDER=acs`. Such a script requires `EMAIL_PROVIDER` itself to
+ * be `acs` or `none`. The break-glass CLI also requires the recipient
+ * allowlist for the real provider (design D12, Q14); the warning job does not.
+ */
+const ACS_PROVIDER_REQUIRED: Partial<Record<ScriptName, readonly ScriptVariable[]>> = {
+  'recover-admin-mfa': [...ACS_REQUIRED, ...REAL_PROVIDER_REQUIRED],
+  'purge-warning-job': ACS_REQUIRED,
+};
+
+type OptionalOf<S extends ScriptName> = S extends keyof typeof OPTIONAL_VARIABLES
+  ? (typeof OPTIONAL_VARIABLES)[S][number]
   : never;
 
 type ScriptConfig<S extends ScriptName> = Readonly<
@@ -175,21 +213,23 @@ function optional(env: Env, name: ScriptVariable): string | undefined {
 /** Reads exactly the variables `script` declares and no other. */
 export function loadScriptConfig<S extends ScriptName>(script: S, env: Env): ScriptConfig<S> {
   refuseAcsConnectionString(env);
-  const optionals = OPTIONAL_VARIABLES[script] ?? new Set<ScriptVariable>();
+  const optionals = new Set<ScriptVariable>(OPTIONAL_LISTS[script] ?? []);
   const config: Partial<Record<ScriptVariable, string>> = {};
   for (const name of SCRIPT_VARIABLES[script]) {
     if (!optionals.has(name)) {
       config[name] = read(env, name);
     }
   }
-  if (script === 'recover-admin-mfa') {
+  const acsRequired = ACS_PROVIDER_REQUIRED[script];
+  if (acsRequired !== undefined) {
     const provider = config.EMAIL_PROVIDER;
     if (provider !== 'acs' && provider !== 'none') {
       throw new FixedMessageError('EMAIL_PROVIDER is malformed (acs or none).');
     }
-    const conditional = provider === 'acs' ? [...ACS_REQUIRED, ...REAL_PROVIDER_REQUIRED] : [];
-    for (const name of conditional) {
-      required(env, name);
+    if (provider === 'acs') {
+      for (const name of acsRequired) {
+        required(env, name);
+      }
     }
   }
   for (const name of optionals) {

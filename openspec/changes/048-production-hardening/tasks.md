@@ -477,7 +477,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       migrations under `packages/db/migrations/` and asserts that every role they create with
       `LOGIN`, other than `tayzu_migrator`, is in `RUNTIME_DATABASE_ROLES`; it fails for
       `tayzu_purge_warning` (created by `0017`) until the constant gains it.
-- [ ] 12.2 _(setup)_ The harness and the configuration of the new role:
+- [x] 12.2 _(setup)_ The harness and the configuration of the new role:
       `packages/db/src/harness.ts` creates the `tayzu_purge_warning` login role and its pool for
       tests; `run-migrations.int.test.ts` (task 2.3) adds it to the refused roles; `script-config.ts` declares `PURGE_WARNING_DATABASE_URL`,
       `AUTH_DATABASE_URL`, `IDENTITY_TOKEN_HMAC_SECRET`, the email variables, the kill switch and

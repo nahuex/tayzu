@@ -385,6 +385,9 @@ describe('the scripts read BETTER_AUTH_SECRETS (048 task 4.4, design D4)', () =>
     BETTER_AUTH_SECRET: RETIRED_VALUE,
     PURGE_DATABASE_URL: 'postgres://purge@localhost:5432/purge-db',
     REVERSAL_DATABASE_URL: 'postgres://reversal@localhost:5432/reversal-db',
+    // 048 task 12.2: the warning job's own variables.
+    PURGE_WARNING_DATABASE_URL: 'postgres://purge-warning@localhost:5432/purge-warning-db',
+    IDENTITY_TOKEN_HMAC_SECRET: 'every-env-identity-hmac-secret-0123456789',
     EMAIL_PROVIDER: 'none',
   } as const;
 
@@ -447,6 +450,7 @@ describe('the scripts read BETTER_AUTH_SECRETS (048 task 4.4, design D4)', () =>
           'recover-admin-mfa',
           'purge-job',
           'cancel-org-deletion',
+          'purge-warning-job',
         ]),
       );
     });
@@ -554,6 +558,9 @@ describe('the scripts refuse the retired ACS connection string (048 task 11.4, d
     ...FULL_ENV,
     PURGE_DATABASE_URL: 'postgres://purge@localhost:5432/purge-db',
     REVERSAL_DATABASE_URL: 'postgres://reversal@localhost:5432/reversal-db',
+    // 048 task 12.2: the warning job's own variables.
+    PURGE_WARNING_DATABASE_URL: 'postgres://purge-warning@localhost:5432/purge-warning-db',
+    IDENTITY_TOKEN_HMAC_SECRET: 'scripts-identity-hmac-secret-0123456789',
     EMAIL_PROVIDER: 'acs',
     EMAIL_SENDER_ADDRESS: 'sender-scripts@mail.example.test',
     EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'allowed-scripts.example.test',
@@ -580,9 +587,11 @@ describe('the scripts refuse the retired ACS connection string (048 task 11.4, d
         'recover-admin-mfa',
         'purge-job',
         'cancel-org-deletion',
+        'purge-warning-job',
       ]),
     );
     expect(SCRIPT_VARIABLES['recover-admin-mfa'] as readonly string[]).toContain('ACS_ENDPOINT');
+    expect(SCRIPT_VARIABLES['purge-warning-job'] as readonly string[]).toContain('ACS_ENDPOINT');
     for (const script of SCRIPTS) {
       const declared = SCRIPT_VARIABLES[script] as readonly string[];
       expect(declared, script).not.toContain('ACS_CONNECTION_STRING');
@@ -680,5 +689,324 @@ describe('the scripts refuse the retired ACS connection string (048 task 11.4, d
       });
       expect(Object.keys(config), script).not.toContain('ACS_CONNECTION_STRING');
     }
+  });
+});
+
+/**
+ * `048` task 12.2 (design D13 and D14, Resolved decisions Q13 and Q23): the pre-purge warning
+ * job `purge-warning-job` holds `tayzu_purge_warning` (`PURGE_WARNING_DATABASE_URL`, read by no
+ * other script) and `tayzu_auth` (`AUTH_DATABASE_URL`, the administrators' addresses and the
+ * notice buckets), the per-recipient notice key `IDENTITY_TOKEN_HMAC_SECRET`, the email
+ * variables of D13 (an API-side job builds `new ManagedIdentityCredential({ clientId })` when
+ * `AZURE_CLIENT_ID` is set, so it declares that optional id), `EMAIL_DISABLED_TENANT_IDS` and
+ * `INVITATION_EMAIL_KILL_SWITCH`. It reads only those variables.
+ *
+ * Production behaviour assumed: the two database URLs, the HMAC secret and `EMAIL_PROVIDER`
+ * (`acs` or `none`) are required; `ACS_ENDPOINT` and `EMAIL_SENDER_ADDRESS` are required for
+ * `acs` only; `AZURE_CLIENT_ID`, the allowlist, the disabled tenants and the kill switch may be
+ * unset (a blank value counts as unset). Every refusal is a `FixedMessageError` that names the
+ * variable and never a value.
+ *
+ * The telemetry refusal of D14 (`TAYZU_TELEMETRY_DISABLED=true` or no OTLP endpoint, under any
+ * `NODE_ENV`) is not here: like `purge-job`, `cancel-org-deletion` and `recover-admin-mfa`, the
+ * job's entry point checks it before `loadScriptConfig` (task 12.8, "The warning job needs
+ * telemetry"), and no script declares the telemetry variables in `SCRIPT_VARIABLES`.
+ */
+describe('purge-warning-job script configuration (048 task 12.2, design D14)', () => {
+  const WARNING_SCRIPT = 'purge-warning-job';
+  const HMAC_SECRET = 'warning-job-identity-hmac-s3cr3t-0123456789';
+  /** The job's required variables and the real provider's pair. */
+  const WARNING_ENV = {
+    PURGE_WARNING_DATABASE_URL: 'postgres://purge-warning@localhost:5432/warning-db',
+    AUTH_DATABASE_URL: 'postgres://auth-warning@localhost:5432/warning-auth-db',
+    IDENTITY_TOKEN_HMAC_SECRET: HMAC_SECRET,
+    EMAIL_PROVIDER: 'acs',
+    EMAIL_SENDER_ADDRESS: 'sender-warning@mail.example.test',
+    EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'allowed-warning.example.test',
+    ACS_ENDPOINT: 'https://warning.example.test/',
+  } as const;
+  /** The optional controls, set. */
+  const WARNING_OPTIONALS = {
+    AZURE_CLIENT_ID: '00000000-0000-4000-8000-00000000c11d',
+    EMAIL_DISABLED_TENANT_IDS: 'warning-tenant-a,warning-tenant-b',
+    INVITATION_EMAIL_KILL_SWITCH: 'true',
+  } as const;
+  /** Every other script's variables, valid, and the telemetry variables. */
+  const OTHER_ENV = {
+    ...FULL_ENV,
+    PURGE_DATABASE_URL: 'postgres://purge@localhost:5432/purge-db',
+    REVERSAL_DATABASE_URL: 'postgres://reversal@localhost:5432/reversal-db',
+    TAYZU_TELEMETRY_DISABLED: 'false',
+    OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector.example.test:4318',
+    NODE_ENV: 'production',
+  } as const;
+
+  /**
+   * In the order the job's needs read: the database URLs, the secret, the email variables of
+   * D13, then the two controls.
+   */
+  const EXPECTED_VARIABLES = [
+    'PURGE_WARNING_DATABASE_URL',
+    'AUTH_DATABASE_URL',
+    'IDENTITY_TOKEN_HMAC_SECRET',
+    'EMAIL_PROVIDER',
+    'EMAIL_SENDER_ADDRESS',
+    'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
+    'ACS_ENDPOINT',
+    'AZURE_CLIENT_ID',
+    'EMAIL_DISABLED_TENANT_IDS',
+    'INVITATION_EMAIL_KILL_SWITCH',
+  ] as const;
+
+  const SCRIPTS = Object.keys(SCRIPT_VARIABLES) as (keyof typeof SCRIPT_VARIABLES)[];
+
+  function warningWithout(name: keyof typeof WARNING_ENV): Record<string, string> {
+    return Object.fromEntries(Object.entries(WARNING_ENV).filter(([key]) => key !== name));
+  }
+
+  function errorOf(run: () => unknown): unknown {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  }
+
+  /** The enumerated words (`acs`, `true`, `false`, `production`) may name an allowed value. */
+  const ENUMERATED = new Set([
+    'EMAIL_PROVIDER',
+    'INVITATION_EMAIL_KILL_SWITCH',
+    'TAYZU_TELEMETRY_DISABLED',
+    'NODE_ENV',
+  ]);
+
+  function expectNoValue(message: string): void {
+    const values = Object.entries({ ...OTHER_ENV, ...WARNING_ENV, ...WARNING_OPTIONALS })
+      .filter(([name]) => !ENUMERATED.has(name))
+      .map(([, value]) => value);
+    for (const [index, value] of values.entries()) {
+      expect(message.includes(value), `the message must not hold value #${String(index)}`).toBe(
+        false,
+      );
+    }
+  }
+
+  describe('the job declares its own variables', () => {
+    it('declares exactly the database URLs, the HMAC secret, the email variables and the controls', () => {
+      const declared = SCRIPT_VARIABLES[WARNING_SCRIPT] as readonly string[];
+      expect([...declared].sort()).toEqual([...EXPECTED_VARIABLES].sort());
+      expect(new Set(declared).size).toBe(declared.length);
+    });
+
+    it('declares none of the other roles, the signing keys, the operator id or the retired names', () => {
+      const declared = SCRIPT_VARIABLES[WARNING_SCRIPT] as readonly string[];
+      for (const name of [
+        'DATABASE_URL',
+        'PURGE_DATABASE_URL',
+        'REVERSAL_DATABASE_URL',
+        'BETTER_AUTH_SECRETS',
+        'BETTER_AUTH_SECRET',
+        'CERBOS_ADDRESS',
+        'TAYZU_OPERATOR_ID',
+        'ACS_CONNECTION_STRING',
+      ]) {
+        expect(declared, name).not.toContain(name);
+      }
+    });
+
+    it('PURGE_WARNING_DATABASE_URL is declared by the warning job alone', () => {
+      for (const script of SCRIPTS) {
+        const declared = SCRIPT_VARIABLES[script] as readonly string[];
+        expect(declared.includes('PURGE_WARNING_DATABASE_URL'), script).toBe(
+          script === WARNING_SCRIPT,
+        );
+      }
+    });
+  });
+
+  describe('the job reads only its own variables', () => {
+    it('reads no variable it does not declare, beside every other script variable and telemetry', () => {
+      const { env, reads } = recordingEnv({ ...OTHER_ENV, ...WARNING_ENV, ...WARNING_OPTIONALS });
+      loadScriptConfig(WARNING_SCRIPT, env);
+      const declared = SCRIPT_VARIABLES[WARNING_SCRIPT] as readonly string[];
+      for (const name of declaredReads(reads)) expect(declared, name).toContain(name);
+      for (const name of [
+        'DATABASE_URL',
+        'PURGE_DATABASE_URL',
+        'REVERSAL_DATABASE_URL',
+        'BETTER_AUTH_SECRETS',
+        'BETTER_AUTH_SECRET',
+        'CERBOS_ADDRESS',
+        'TAYZU_OPERATOR_ID',
+        'TAYZU_TELEMETRY_DISABLED',
+        'OTEL_EXPORTER_OTLP_ENDPOINT',
+        'NODE_ENV',
+      ]) {
+        expect(reads.has(name), name).toBe(false);
+      }
+    });
+
+    it('returns exactly its own variables when all are set', () => {
+      const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
+        ...OTHER_ENV,
+        ...WARNING_ENV,
+        ...WARNING_OPTIONALS,
+      });
+      expect(config).toEqual({ ...WARNING_ENV, ...WARNING_OPTIONALS });
+    });
+
+    it('succeeds with only its own variables set', () => {
+      expect(() => loadScriptConfig(WARNING_SCRIPT, { ...WARNING_ENV })).not.toThrow();
+    });
+
+    it('no other script reads PURGE_WARNING_DATABASE_URL or IDENTITY_TOKEN_HMAC_SECRET', () => {
+      for (const script of SCRIPTS.filter((name) => name !== WARNING_SCRIPT)) {
+        const { env, reads } = recordingEnv({
+          ...OTHER_ENV,
+          ...WARNING_ENV,
+          EMAIL_PROVIDER: 'none',
+        });
+        loadScriptConfig(script, env);
+        expect(reads.has('PURGE_WARNING_DATABASE_URL'), script).toBe(false);
+        expect(reads.has('IDENTITY_TOKEN_HMAC_SECRET'), script).toBe(false);
+      }
+    });
+
+    it('a missing PURGE_WARNING_DATABASE_URL fails only the warning job', () => {
+      const env = { ...OTHER_ENV, ...warningWithout('PURGE_WARNING_DATABASE_URL') };
+      expect(() => loadScriptConfig(WARNING_SCRIPT, env)).toThrow(
+        'PURGE_WARNING_DATABASE_URL is required',
+      );
+      for (const script of SCRIPTS.filter((name) => name !== WARNING_SCRIPT)) {
+        expect(() => loadScriptConfig(script, env), script).not.toThrow();
+      }
+    });
+  });
+
+  describe('a missing required variable throws naming the variable and never a value', () => {
+    it.each([
+      'PURGE_WARNING_DATABASE_URL',
+      'AUTH_DATABASE_URL',
+      'IDENTITY_TOKEN_HMAC_SECRET',
+      'EMAIL_PROVIDER',
+    ] as const)('names %s only', (name) => {
+      const error = errorOf(() =>
+        loadScriptConfig(WARNING_SCRIPT, { ...warningWithout(name), ...WARNING_OPTIONALS }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toContain(`${name} is required`);
+      expectNoValue(message);
+    });
+
+    it.each([
+      'PURGE_WARNING_DATABASE_URL',
+      'AUTH_DATABASE_URL',
+      'IDENTITY_TOKEN_HMAC_SECRET',
+    ] as const)('a blank %s counts as missing', (name) => {
+      expect(() => loadScriptConfig(WARNING_SCRIPT, { ...WARNING_ENV, [name]: '   ' })).toThrow(
+        `${name} is required`,
+      );
+    });
+  });
+
+  describe('the ACS variables are required only for `acs`', () => {
+    it('provider none needs no endpoint, sender address, allowlist or client id', () => {
+      const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
+        PURGE_WARNING_DATABASE_URL: WARNING_ENV.PURGE_WARNING_DATABASE_URL,
+        AUTH_DATABASE_URL: WARNING_ENV.AUTH_DATABASE_URL,
+        IDENTITY_TOKEN_HMAC_SECRET: WARNING_ENV.IDENTITY_TOKEN_HMAC_SECRET,
+        EMAIL_PROVIDER: 'none',
+      });
+      expect(config).toEqual({
+        PURGE_WARNING_DATABASE_URL: WARNING_ENV.PURGE_WARNING_DATABASE_URL,
+        AUTH_DATABASE_URL: WARNING_ENV.AUTH_DATABASE_URL,
+        IDENTITY_TOKEN_HMAC_SECRET: WARNING_ENV.IDENTITY_TOKEN_HMAC_SECRET,
+        EMAIL_PROVIDER: 'none',
+      });
+    });
+
+    it.each(['ACS_ENDPOINT', 'EMAIL_SENDER_ADDRESS'] as const)(
+      'provider acs requires %s and never echoes a value',
+      (name) => {
+        const error = errorOf(() => loadScriptConfig(WARNING_SCRIPT, warningWithout(name)));
+        expect(error).toBeInstanceOf(FixedMessageError);
+        const message = (error as Error).message;
+        expect(message).toContain(`${name} is required`);
+        expectNoValue(message);
+      },
+    );
+
+    it('provider acs succeeds with the endpoint and the sender address', () => {
+      const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
+        ...WARNING_ENV,
+      });
+      expect(config['ACS_ENDPOINT']).toBe(WARNING_ENV.ACS_ENDPOINT);
+      expect(config['EMAIL_SENDER_ADDRESS']).toBe(WARNING_ENV.EMAIL_SENDER_ADDRESS);
+    });
+
+    it.each(['smtp', 'ACS', ''])(
+      'refuses the provider %j with a fixed message that never echoes it',
+      (provider) => {
+        const error = errorOf(() =>
+          loadScriptConfig(WARNING_SCRIPT, { ...WARNING_ENV, EMAIL_PROVIDER: provider }),
+        );
+        expect(error).toBeInstanceOf(FixedMessageError);
+        const message = (error as Error).message;
+        expect(message).toContain('EMAIL_PROVIDER');
+        if (provider !== '') expect(message).not.toContain(provider);
+        expectNoValue(message);
+      },
+    );
+  });
+
+  describe('the client id and the two controls are optional', () => {
+    it('unset, they do not fail and are not returned', () => {
+      const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
+        ...WARNING_ENV,
+      });
+      expect(config['AZURE_CLIENT_ID']).toBeUndefined();
+      expect(config['EMAIL_DISABLED_TENANT_IDS']).toBeUndefined();
+      expect(config['INVITATION_EMAIL_KILL_SWITCH']).toBeUndefined();
+    });
+
+    it('set, they are returned as they are', () => {
+      const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
+        ...WARNING_ENV,
+        ...WARNING_OPTIONALS,
+      });
+      expect(config['AZURE_CLIENT_ID']).toBe(WARNING_OPTIONALS.AZURE_CLIENT_ID);
+      expect(config['EMAIL_DISABLED_TENANT_IDS']).toBe(WARNING_OPTIONALS.EMAIL_DISABLED_TENANT_IDS);
+      expect(config['INVITATION_EMAIL_KILL_SWITCH']).toBe(
+        WARNING_OPTIONALS.INVITATION_EMAIL_KILL_SWITCH,
+      );
+    });
+
+    it.each(['', '   '])('a blank value (%j) counts as unset', (blank) => {
+      const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
+        ...WARNING_ENV,
+        AZURE_CLIENT_ID: blank,
+        EMAIL_DISABLED_TENANT_IDS: blank,
+        INVITATION_EMAIL_KILL_SWITCH: blank,
+      });
+      expect(config['AZURE_CLIENT_ID']).toBeUndefined();
+      expect(config['EMAIL_DISABLED_TENANT_IDS']).toBeUndefined();
+      expect(config['INVITATION_EMAIL_KILL_SWITCH']).toBeUndefined();
+    });
+  });
+
+  it('refuses a set ACS_CONNECTION_STRING with the fixed message (048 D13)', () => {
+    const accessKey = 'warning-acs-access-key-value-0123456789';
+    const error = errorOf(() =>
+      loadScriptConfig(WARNING_SCRIPT, {
+        ...WARNING_ENV,
+        ACS_CONNECTION_STRING: `endpoint=https://warning.example.test/;accesskey=${accessKey}`,
+      }),
+    );
+    expect(error).toBeInstanceOf(FixedMessageError);
+    const message = (error as Error).message;
+    expect(message).toBe('ACS_CONNECTION_STRING is retired and must not be set.');
+    expect(message).not.toContain(accessKey);
   });
 });

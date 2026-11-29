@@ -57,6 +57,7 @@ import {
   getDeletionAdminTestDatabase,
   getOwnerPool,
   getPurgeTestDatabase,
+  getPurgeWarningTestDatabase,
   getTestDatabase,
 } from './harness.js';
 import { RUNTIME_DATABASE_ROLES } from './index.js';
@@ -66,8 +67,17 @@ const FIXED_MESSAGE = 'db:migrate refuses to run as a runtime database role.';
 
 const MIGRATOR_ROLE = 'tayzu_migrator';
 
-/** The four harness login roles the task names (task 12.2 adds the warning role). */
-const REFUSED_ROLES = ['tayzu_app', 'tayzu_auth', 'tayzu_purge', 'tayzu_deletion_admin'] as const;
+/**
+ * The harness login roles: the four task 2.3 names, and the warning role of D14, which task
+ * 12.2 adds.
+ */
+const REFUSED_ROLES = [
+  'tayzu_app',
+  'tayzu_auth',
+  'tayzu_purge',
+  'tayzu_deletion_admin',
+  'tayzu_purge_warning',
+] as const;
 
 type RefusedRole = (typeof REFUSED_ROLES)[number];
 
@@ -77,6 +87,7 @@ const HARNESS_POOLS: Record<RefusedRole, () => Promise<{ readonly pool: Pool }>>
   tayzu_auth: getAuthTestDatabase,
   tayzu_purge: getPurgeTestDatabase,
   tayzu_deletion_admin: getDeletionAdminTestDatabase,
+  tayzu_purge_warning: getPurgeWarningTestDatabase,
 };
 
 function databaseUrl(): string {
@@ -232,11 +243,15 @@ beforeAll(async () => {
 });
 
 describe('RUNTIME_DATABASE_ROLES (048 design D1)', () => {
-  it('is exported by @tayzu/db and contains tayzu_app, tayzu_auth, tayzu_purge and tayzu_deletion_admin', () => {
+  it('is exported by @tayzu/db and contains tayzu_app, tayzu_auth, tayzu_purge, tayzu_deletion_admin and tayzu_purge_warning', () => {
     expect(Array.isArray(RUNTIME_DATABASE_ROLES)).toBe(true);
     for (const role of REFUSED_ROLES) {
       expect(RUNTIME_DATABASE_ROLES).toContain(role);
     }
+  });
+
+  it('refuses every runtime role the constant lists (no runtime role escapes the cases below)', () => {
+    expect([...REFUSED_ROLES].sort()).toEqual([...RUNTIME_DATABASE_ROLES].sort());
   });
 
   it('lists each role once, never the migration role, and only roles the migrations create', async () => {
