@@ -846,8 +846,18 @@ environment:
 - **G3**: Cerbos runs with `config/cerbos.production.yaml`, and its stdout reaches Azure
   Monitor with the security retention of Q4.
 - **G10**: the warning job is a daily Container Apps Job with its own identity and the
-  `tayzu_purge_warning` secret, enabled before the purge job; the orphan-marker alert and the
-  missed-run alert exist.
+  `tayzu_purge_warning` secret, enabled before the purge job; the orphan-marker alert, the
+  missed-run alert and an alert on a failed execution (non-zero exit: the claim commits
+  before the sends, so a run that dies after it loses that run's warnings) exist. The runbook
+  states that the kill switch also drops the pre-purge warnings of its window, so the
+  operator considers pausing the purge job with it (SSA re-run N5).
+- **Better Auth span error text (Q40)**: `046`'s collector or exporter drops span status
+  messages and exception events of the `better-auth` instrumentation scope, verified with a
+  forced adapter error before the first user (G1, G2; SSA re-run N1). `AZURE_LOG_LEVEL` is
+  not set in production, so `@azure/identity` logs nothing.
+- **Prune `auth.rate_limit` (Q41)**: `044`'s prune of expired `auth.rate_limit` rows runs
+  before the first deployment, since `token_exchange_client` creates one row per distinct
+  well-shaped client id on a public route (SSA re-run N4).
 - **C1**: the ACS resource grants the API's and the jobs' managed identities, and the
   operator's PIM group, the narrowest role that allows sending email only (a custom role if
   no built-in role is that narrow; never Owner or Contributor on the resource), recorded
@@ -865,8 +875,9 @@ environment:
 
 | Ticket | Item |
 | ------ | ---- |
-| Better Auth adapter spans record error messages | Found by task 5.4: Better Auth's adapter wraps each call in a span that, on failure, records the exception and puts the error message in the span status, so a database error message can reach a span. The rehash write avoids the adapter for that reason. Every other failing adapter call can still leak it; `046`'s collector or exporter must drop span status messages and exception events (G1, G2), and a Tayzu span processor that strips them is the code fix. |
-| Prune `auth.rate_limit` (`044`) | More urgent: two new scopes write rows on public routes (D7). |
+| Better Auth adapter spans record error messages | Also a gate of `046` (Q40). Found by task 5.4: Better Auth's adapter wraps each call in a span that, on failure, records the exception and puts the error message in the span status, so a database error message can reach a span. The rehash write avoids the adapter for that reason. Every other failing adapter call can still leak it; `046`'s collector or exporter must drop span status messages and exception events (G1, G2), and a Tayzu span processor that strips them is the code fix. |
+| Prune `auth.rate_limit` (`044`) | Now a gate of `046` (Q41): two new scopes write rows on public routes (D7). |
+| The warning job's TLS error names its variable | `purge-warning-job.ts` calls `createPool(url)` without `{ variable }`, so a TLS refusal names `DATABASE_URL` instead of `PURGE_WARNING_DATABASE_URL` or `AUTH_DATABASE_URL` (D1 allows it; no value leaks; SSA re-run N6). |
 | Cache the re-authorization verifier's keys | The step-up guard still fetches discovery and JWKS per check (D8). |
 | Identity internal errors for repository failures | The accept flow's repository errors still end in the uniform rejection with no internal-error event (D11). |
 | A shared store for the `/v1` and SPA budgets | With `004`'s Redis, if `046`'s replica ceiling makes the per-replica budgets too loose (D7). |
@@ -942,6 +953,8 @@ con las opciones recomendadas"). Q2 to Q4 govern `046` and are recorded here for
 | Q37 | ZAP's CSP notice on `report-uri` (DAST, rule 10055) | ZAP's baseline flags alertRef 10055-3 ("report-uri is deprecated in favor of report-to") once D9 adds the report directives, and its rules file takes only plugin ids. Rule 10055 is set to INFO in `.zap/rules.tsv` with that reason; the exact policy stays guarded on every response by `headers.int.test.ts`, `csp-nonce.http.int.test.ts` and `web-page-rules.http.int.test.ts`. Answered by the human in chat on 2026-11-28, recommended option (the alternatives were dropping `report-uri`, which reverses Q10, or an alert filter by alertRef in both the script and the CI action). |
 | Q38 | Checkpoint 3: migration `0017_tenant_deletion_warning` (task 12.1, D14) | Approved as presented in chat on 2026-11-29: the `warned_at` column, the guarded `tayzu_purge_warning` role, its `USAGE` on `public`, the column-level `SELECT (tenant_id, purge_after, state, warned_at)` and `UPDATE (warned_at)` grants and the `purge_warning_select` and `purge_warning_update` policies; the down script leaves the role (it is cluster-wide), unlike `0013`'s down, which drops its roles. Answered by the human in chat, recommended option. |
 | Q39 | The span of a failed pre-purge warning (12.8, D14) | A failed warning (the provider refused an administrator, or the administrator lookup failed) is an expected, handled error under `001`'s rule: its `identity.organization.purge_warning` span gets status ERROR and `error.type` `warning_failed`, a bounded code, with no exception event, because the error is never read (no provider text reaches a signal) and `catalog.security.org_deletion_warning_failed` already reports it. `internal` stays for unexpected throws. Found by the group 12 observability audit (the job set `internal` with no exception event). Answered by the human in chat on 2026-11-29, recommended option. |
+| Q40 | Better Auth spans can carry database error text (SSA re-run N1) | Deferred as a gate of `046`: its collector or exporter drops span status messages and exception events of the `better-auth` scope, verified with a forced adapter error before the first user; the span-processor ticket stays. Answered by the human in chat on 2026-11-30, recommended option. |
+| Q41 | Growth of `auth.rate_limit` from unauthenticated scopes (SSA re-run N4) | `044`'s prune of `auth.rate_limit` becomes a precondition gate of `046`. Answered by the human in chat on 2026-11-30, recommended option. |
 
 ## Open Questions
 
