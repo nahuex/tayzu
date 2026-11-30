@@ -1,5 +1,5 @@
 /**
- * Task 9.2 of openspec/changes/048-production-hardening (design D10, G3, Q15):
+ * Task 9.2 of openspec/changes/archive/2026-11-30-048-production-hardening (design D10, G3, Q15):
  * "The pinned image accepts the production file and writes decisions to
  * stdout".
  *

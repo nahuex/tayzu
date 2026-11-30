@@ -1,5 +1,5 @@
 /**
- * Task 3.3 of openspec/changes/048-production-hardening (design D2, Q6; spec
+ * Task 3.3 of openspec/changes/archive/2026-11-30-048-production-hardening (design D2, Q6; spec
  * `specs/auth-and-rbac/spec.md`).
  *
  * Task 3.3: "`createApp` and `createAppFromEnv` use the configured trust (design D2). Verify:

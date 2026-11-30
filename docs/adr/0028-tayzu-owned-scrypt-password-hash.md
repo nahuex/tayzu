@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-11-28
-- **Change**: [`048-production-hardening`](../../openspec/changes/048-production-hardening/design.md) (design D5; Resolved decisions Q8, Q27 and Q33)
+- **Change**: [`048-production-hardening`](../../openspec/changes/archive/2026-11-30-048-production-hardening/design.md) (design D5; Resolved decisions Q8, Q27 and Q33)
 
 ## Context
 

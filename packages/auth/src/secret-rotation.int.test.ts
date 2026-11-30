@@ -1,5 +1,5 @@
 /**
- * Task 4.3 of `openspec/changes/048-production-hardening` (design D4, Q9;
+ * Task 4.3 of `openspec/changes/archive/2026-11-30-048-production-hardening` (design D4, Q9;
  * `specs/auth-and-rbac/spec.md`, "Authentication secrets are versioned and
  * come only from the host").
  *

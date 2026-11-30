@@ -1,5 +1,5 @@
 /**
- * Task 8.4 of `openspec/changes/048-production-hardening` (design D9, Resolved decisions Q10
+ * Task 8.4 of `openspec/changes/archive/2026-11-30-048-production-hardening` (design D9, Resolved decisions Q10
  * and Q26): "`POST /v1/csp-reports` answers `204` and counts (design D9). Verify:
  * `apps/api/src/csp-reports.http.int.test.ts` covers "A report is counted by its directive
  * only" (the marker in no signal and no log record), "A Reporting API batch is counted per
@@ -488,7 +488,7 @@ describe('POST /v1/csp-reports answers 204 and counts (048 task 8.4, design D9)'
 });
 
 /*
- * Task 8.5 of `openspec/changes/048-production-hardening` (design D9, Resolved decision Q26):
+ * Task 8.5 of `openspec/changes/archive/2026-11-30-048-production-hardening` (design D9, Resolved decision Q26):
  * "The route's media types, size and budget (design D9, Q26). Verify:
  * `apps/api/src/csp-reports.http.int.test.ts` covers "Other media types are refused like any
  * `/v1` body" (`application/json` and `text/plain` each answer the hook's exact `415` body and

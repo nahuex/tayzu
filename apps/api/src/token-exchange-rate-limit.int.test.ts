@@ -1,5 +1,5 @@
 /**
- * Integration test for task 7.1 of `openspec/changes/048-production-hardening` (design D7,
+ * Integration test for task 7.1 of `openspec/changes/archive/2026-11-30-048-production-hardening` (design D7,
  * Resolved decision Q11), extending the `002` task 11.13 suite of the same file.
  *
  * Scenarios (verbatim from `specs/auth-and-rbac/spec.md` of the change, MODIFIED requirement

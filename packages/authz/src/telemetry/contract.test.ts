@@ -406,7 +406,7 @@ describe('auth.internal_error is declared (task 27.4, design Q76)', () => {
 });
 
 /**
- * Task 10.1 of openspec/changes/048-production-hardening (design D11 and D12, Resolved
+ * Task 10.1 of openspec/changes/archive/2026-11-30-048-production-hardening (design D11 and D12, Resolved
  * decisions Q16 and Q17, "Observability contract"), transcribed verbatim:
  *
  * - Metrics: "`tayzu.authz.errors` | Counter, `{error}` | `tayzu.authz.resource.kind`,

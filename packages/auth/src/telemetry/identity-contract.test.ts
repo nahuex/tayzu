@@ -677,7 +677,7 @@ describe('the identity contract declares the 003 span of GET /v1/me (task 3.9)',
 });
 
 /*
- * Task 6.6 of openspec/changes/048-production-hardening (design D6, Resolved decision Q7):
+ * Task 6.6 of openspec/changes/archive/2026-11-30-048-production-hardening (design D6, Resolved decision Q7):
  * "`tayzu.auth.reauthorization.reason` gains `session_mismatch` in both auth contracts". The
  * identity contract re-declares that attribute's value set (003 task 3.11, Q29), and
  * `otel-smoke-check` compares emitted records against it, so it must stay the same set as
@@ -707,7 +707,7 @@ describe('the identity contract mirrors the 048 re-authorization reasons (task 6
 });
 
 /*
- * Task 8.1 of openspec/changes/048-production-hardening (design D9, Resolved decision Q10,
+ * Task 8.1 of openspec/changes/archive/2026-11-30-048-production-hardening (design D9, Resolved decision Q10,
  * "Observability contract" -> Metrics): "`tayzu.web.csp_violations` | Counter, `{report}` |
  * `tayzu.web.csp.directive` (`default-src`|`script-src`|`style-src`|`img-src`|`font-src`|
  * `connect-src`|`media-src`|`object-src`|`frame-src`|`worker-src`|`manifest-src`|`base-uri`|
@@ -776,7 +776,7 @@ describe('the identity contract declares the 048 CSP violation counter (task 8.1
 });
 
 /*
- * Task 10.1 of openspec/changes/048-production-hardening (design D11, Resolved decisions Q16
+ * Task 10.1 of openspec/changes/archive/2026-11-30-048-production-hardening (design D11, Resolved decisions Q16
  * and Q28, "Observability contract" -> Log events): "`identity.internal_error` | ERROR |
  * `tayzu.catalog.operation`, `error.type` (`authz_unavailable`) | An authorization-engine error
  * in an identity operation, which still fails closed (D11)", declared in the identity contract
@@ -852,7 +852,7 @@ describe('the identity contract declares the 048 internal error of an identity o
 });
 
 /*
- * Task 12.3 of openspec/changes/048-production-hardening (design D14 and "Observability
+ * Task 12.3 of openspec/changes/archive/2026-11-30-048-production-hardening (design D14 and "Observability
  * contract"): "Declare the warning names before the job emits them: the span
  * `identity.organization.purge_warning`, the counter `tayzu.identity.org_deletion_warnings` with
  * its outcome attribute, the events `catalog.audit.org_deletion_marker_seen` and
@@ -1030,7 +1030,7 @@ describe('the identity contract declares the 048 pre-purge warning names (task 1
 });
 
 /*
- * Task 12.8 of openspec/changes/048-production-hardening (design D14, Resolved decision Q39, and
+ * Task 12.8 of openspec/changes/archive/2026-11-30-048-production-hardening (design D14, Resolved decision Q39, and
  * "Observability contract" -> Spans: "`identity.organization.purge_warning` | job, one per
  * claimed marker | `tayzu.tenant.id` | `error.type` (`warning_failed`) on a failed warning
  * (Q39)"). Q39: "A failed warning (the provider refused an administrator, or the administrator

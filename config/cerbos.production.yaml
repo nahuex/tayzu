@@ -1,6 +1,6 @@
 # Cerbos PDP configuration for production: the file that `046` mounts in the
 # Azure Container Apps deployment. Design D10 of
-# openspec/changes/048-production-hardening/design.md: identical to
+# openspec/changes/archive/2026-11-30-048-production-hardening/design.md: identical to
 # config/cerbos.yaml (disk storage over the Checkpoint-3-reviewed `policies/`
 # tree, no watch, fail-closed strict evaluation) except for the audit backend,
 # which writes the decision log to standard output through the `file` backend

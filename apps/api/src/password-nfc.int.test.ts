@@ -361,7 +361,7 @@ describe('The password is NFC-normalized in two layers (task 8.1d, design Q22)',
 });
 
 /**
- * Task 5.3 of openspec/changes/048-production-hardening (design D5, Q8): every path that sets a
+ * Task 5.3 of openspec/changes/archive/2026-11-30-048-production-hardening (design D5, Q8): every path that sets a
  * password uses the platform hash. Scenarios of
  * `specs/password-reset-and-account-recovery/spec.md`, quoted:
  *

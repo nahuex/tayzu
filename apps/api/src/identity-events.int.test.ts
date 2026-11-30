@@ -50,7 +50,7 @@
  * an actor id, if any, is the operator (cancellation) or the requesting admin (purge), never
  * another value.
  *
- * ## Extended by task 12.8 of openspec/changes/048-production-hardening
+ * ## Extended by task 12.8 of openspec/changes/archive/2026-11-30-048-production-hardening
  *
  * Design D14 and its "Observability contract" (log-event table): the pre-purge warning job emits
  * `catalog.audit.org_deletion_marker_seen` (INFO, `tayzu.tenant.id`) for every marker it claims,

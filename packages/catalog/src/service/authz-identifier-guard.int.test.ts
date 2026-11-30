@@ -1,5 +1,5 @@
 /**
- * Integration test for task 9.2a of openspec/changes/048-production-hardening (design D10,
+ * Integration test for task 9.2a of openspec/changes/archive/2026-11-30-048-production-hardening (design D10,
  * "Caller identifiers are shape-guarded before the check (Q32)"; spec auth-and-rbac, scenario
  * "A caller-supplied identifier that is not a valid identifier never reaches the decision log").
  *

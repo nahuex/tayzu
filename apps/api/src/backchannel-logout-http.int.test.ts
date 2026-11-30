@@ -24,7 +24,7 @@
  *   session. If the whole scenario already passes, the earlier tasks already
  *   deliver 23.7 and no production change is needed.
  *
- * # Task 7.3 of `openspec/changes/048-production-hardening` (design D7, Resolved decision Q11)
+ * # Task 7.3 of `openspec/changes/archive/2026-11-30-048-production-hardening` (design D7, Resolved decision Q11)
  *
  * Scenario (verbatim from `specs/auth-and-rbac/spec.md` of the change, MODIFIED requirement
  * "Pre-authentication rate limiting protects against credential stuffing"):

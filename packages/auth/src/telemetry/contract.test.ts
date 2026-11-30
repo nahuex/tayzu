@@ -280,7 +280,7 @@ describe('Visma Connect step-up telemetry is declared (003 task 3.11, design D11
 });
 
 /**
- * Task 6.1 of openspec/changes/048-production-hardening (design D6 "Telemetry", Resolved
+ * Task 6.1 of openspec/changes/archive/2026-11-30-048-production-hardening (design D6 "Telemetry", Resolved
  * decision Q7, "Observability contract" -> Log events): "`auth.security.reauthorization_failed`:
  * `tayzu.auth.reauthorization.reason` gains `session_mismatch` (D6)", declared in
  * `packages/auth/src/telemetry/contract.ts` **and** its mirror
@@ -335,7 +335,7 @@ describe('session_mismatch is a declared re-authorization reason in both auth co
 });
 
 /**
- * Task 10.1 of openspec/changes/048-production-hardening (design D12, Resolved decision Q17,
+ * Task 10.1 of openspec/changes/archive/2026-11-30-048-production-hardening (design D12, Resolved decision Q17,
  * "Observability contract" -> Log events and Metrics), transcribed verbatim:
  *
  * - "`auth.security.active_organization_rejected` | WARN | `tayzu.actor.id`,

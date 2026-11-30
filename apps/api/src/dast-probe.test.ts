@@ -41,7 +41,7 @@
  * Routes: `/v1/auth/invitations/accept`, `/v1/auth/password-reset/request`,
  * `/v1/auth/password-reset/confirm`, all `POST`. `responses` lists every answer received.
  *
- * ## The CSP report route (task 8.6 of openspec/changes/048-production-hardening, design D9, Q29)
+ * ## The CSP report route (task 8.6 of openspec/changes/archive/2026-11-30-048-production-hardening, design D9, Q29)
  *
  * D9 "DAST": the scripted probe adds `POST /v1/csp-reports`: malformed, oversized and
  * prototype-polluting reports must answer `204` and never `5xx`. The harness serves the route

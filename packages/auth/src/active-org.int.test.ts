@@ -97,7 +97,7 @@
  * ## Task 10.4 (change `048-production-hardening`, design D12)
  *
  * The second test covers, quoted in full from
- * `openspec/changes/048-production-hardening/specs/auth-and-rbac/spec.md`:
+ * `openspec/changes/archive/2026-11-30-048-production-hardening/specs/auth-and-rbac/spec.md`:
  *
  * #### Scenario: A rejected tenant switch is logged without the supplied organization
  * - GIVEN a signed-in user who is not a member of organization `t2`

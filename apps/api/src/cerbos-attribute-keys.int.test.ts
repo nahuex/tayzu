@@ -1,5 +1,5 @@
 /**
- * Task 9.3 of openspec/changes/048-production-hardening (design D10, "Closed attribute set"
+ * Task 9.3 of openspec/changes/archive/2026-11-30-048-production-hardening (design D10, "Closed attribute set"
  * and the "Cerbos attribute key inventory"; Resolved decisions Q15 and Q32).
  *
  * Task 9.3 Verify: "`apps/api/src/cerbos-attribute-keys.int.test.ts` covers "The decision log

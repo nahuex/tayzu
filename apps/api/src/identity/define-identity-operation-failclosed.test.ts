@@ -1,7 +1,7 @@
 /**
  * Task 5.3b3 of openspec/changes/archive/2026-10-14-043-identity-lifecycle-and-org-admin (spec
  * requirement "Every identity route declares its authorization"; Resolved
- * decision Q57), extended by task 10.2 of openspec/changes/048-production-hardening
+ * decision Q57), extended by task 10.2 of openspec/changes/archive/2026-11-30-048-production-hardening
  * (design D11, Resolved decisions Q16 and Q28).
  *
  * Scenario: "The wrapper fails closed"
