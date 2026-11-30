@@ -26,6 +26,7 @@ export {
 export {
   createAzureCommunicationEmailSender,
   parseAzureEmailConfig,
+  type AcsCredential,
 } from './identity/email/azure-communication-email.js';
 export { validatePassword, type PasswordValidation } from './identity/password-policy.js';
 export { isPasswordCompromised } from 'better-auth/plugins';
@@ -74,7 +75,13 @@ export {
 } from './step-up-telemetry.js';
 export { emitInternalError } from './internal-error-telemetry.js';
 export {
+  verifyReauthorizationIdToken,
+  type IdTokenNonceExpectation,
+} from './sso/reauthorization.js';
+export {
+  createLogoutKeyCache,
   verifyLogoutToken,
+  type LogoutKeyCache,
   type LogoutTokenExpectation,
   type VerifiedLogoutToken,
 } from './sso/backchannel-logout.js';
@@ -82,8 +89,13 @@ export {
   withBackchannelLogoutTelemetry,
   type BackchannelLogoutOutcome,
 } from './backchannel-logout-telemetry.js';
-export { emitRateLimited, type RateLimitScope } from './rate-limit/pre-auth-rate-limit.js';
 export {
+  emitRateLimited,
+  type BucketKeyKind,
+  type RateLimitScope,
+} from './rate-limit/pre-auth-rate-limit.js';
+export {
+  createBucketStoreAdapter,
   createRateLimitBucketStore,
   type RateLimitBucketStore,
   type RateLimitBucketStoreOptions,

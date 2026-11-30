@@ -20,6 +20,7 @@ const LOGOUT_OUTCOME = 'tayzu.auth.backchannel_logout.outcome';
 const FAILURE_REASON = 'tayzu.auth.failure_reason';
 const RATE_SCOPE = 'tayzu.auth.rate_limit.scope';
 const OPERATION = 'tayzu.catalog.operation';
+const SET_ACTIVE_OUTCOME = 'tayzu.auth.set_active.outcome';
 
 export interface SpanContract {
   readonly name: string;
@@ -78,6 +79,14 @@ export const METRICS: readonly MetricContract[] = [
     instrumentType: 'histogram',
     unit: 's',
     attributes: [KIND],
+  },
+  // 048 design D11 (Q16): an authorization-engine error in the identity pipeline, counted
+  // apart from denials on the `@tayzu/catalog` meter of `tayzu.authz.decisions`.
+  {
+    name: 'tayzu.authz.errors',
+    instrumentType: 'counter',
+    unit: '{error}',
+    attributes: [KIND, ACTION],
   },
   {
     name: 'tayzu.auth.session.events',
@@ -200,12 +209,47 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
     severity: 'WARN',
     attributes: ['tayzu.auth.reauthorization.reason'],
   },
+  // 048 design D12 (Q17), mirrored from `@tayzu/auth`: a rejected tenant switch.
+  {
+    name: 'auth.security.active_organization_rejected',
+    severity: 'WARN',
+    attributes: [ACTOR_ID, SET_ACTIVE_OUTCOME],
+  },
   {
     name: 'auth.internal_error',
     severity: 'ERROR',
     attributes: ['error.type', 'db.response.status_code'],
   },
 ];
+
+/**
+ * The closed value sets of the bounded `tayzu.auth.*` attributes, mirrored from
+ * `@tayzu/auth`'s contract (003 design D11, Q29; 048 design D6, Q7, and D12).
+ */
+export const ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[]>> = {
+  [METHOD]: ['local', 'visma_connect'],
+  'tayzu.auth.reauthorization.reason': ['invalid_state', 'exchange_failed', 'session_mismatch'],
+  [SET_ACTIVE_OUTCOME]: ['not_member', 'other'],
+};
+
+/**
+ * The closed value set of an attribute on one instrument (metric name, then
+ * attribute key), mirrored from `@tayzu/auth`'s contract: 002's session events
+ * plus `set_active_rejected` (048 design D12).
+ */
+export const METRIC_ATTRIBUTE_VALUES: Readonly<
+  Record<string, Readonly<Record<string, readonly string[]>>>
+> = {
+  'tayzu.auth.session.events': {
+    [AUTH_EVENT]: [
+      'login_succeeded',
+      'login_failed',
+      'logout',
+      'session_revoked',
+      'set_active_rejected',
+    ],
+  },
+};
 
 /**
  * design.md, "Sampling exemption": every 002 log event is exempt from

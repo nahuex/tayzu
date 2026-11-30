@@ -417,12 +417,13 @@ describe('The recover-admin-mfa evidence and telemetry guard (task 11.3, design 
     it('neither stdout nor stderr holds an email address, a token, a password or a connection string', async () => {
       const output = captureOutput();
       const target = await seedTarget(1);
-      const secrets = ['super-secret-acs-key', 'supersecretpassword'];
+      // 048 D13: the retired ACS connection string is refused at start (task 11.4 covers it), so
+      // the secret-bearing variable of this run is the database URL alone.
+      const secrets = ['supersecretpassword'];
 
       await main({
         env: env({
-          ACS_CONNECTION_STRING: `endpoint=https://acs.example/;accesskey=${secrets[0] ?? ''}`,
-          AUTH_DATABASE_URL: `postgres://tayzu_auth:${secrets[1] ?? ''}@${new URL(process.env.DATABASE_URL ?? 'postgres://x@localhost/db').host}/db`,
+          AUTH_DATABASE_URL: `postgres://tayzu_auth:${secrets[0] ?? ''}@${new URL(process.env.DATABASE_URL ?? 'postgres://x@localhost/db').host}/db`,
         }),
         args: argsFor(target, newApprover()),
         authPool,

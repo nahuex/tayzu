@@ -45,8 +45,18 @@ const DELETION_ADMIN_ROLE = 'tayzu_deletion_admin';
 const APP_ROLE = 'tayzu_app';
 const MIGRATOR_ROLE = 'tayzu_migrator';
 
-/** The four roles that must never reach `tayzu_purge` (design D1). */
-const NON_PURGE_ROLES = ['tayzu_app', 'tayzu_auth', 'tayzu_migrator', 'tayzu_deletion_admin'];
+/**
+ * The five roles that must never reach `tayzu_purge` (design D1), the
+ * pre-purge warning's `tayzu_purge_warning` included (048 design D14,
+ * migration `0017`, task 12.1).
+ */
+const NON_PURGE_ROLES = [
+  'tayzu_app',
+  'tayzu_auth',
+  'tayzu_migrator',
+  'tayzu_deletion_admin',
+  'tayzu_purge_warning',
+];
 
 /** The tenant's tables `tayzu_purge` deletes from, named one by one (task 2.2). */
 const TENANT_TABLES = [
@@ -808,9 +818,10 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     await expectSeededRowsIntact(notDue, 'tenant without a due marker');
   });
 
-  it('no role can SET ROLE tayzu_purge: tayzu_app, tayzu_auth, tayzu_migrator and tayzu_deletion_admin hold neither SET nor INHERIT on it', async () => {
+  it('no role can SET ROLE tayzu_purge: tayzu_app, tayzu_auth, tayzu_migrator, tayzu_deletion_admin and tayzu_purge_warning hold neither SET nor INHERIT on it', async () => {
     await expectRoleExists(PURGE_ROLE);
     await expectRoleExists(DELETION_ADMIN_ROLE);
+    await expectRoleExists('tayzu_purge_warning');
     const owner = await getOwnerPool();
     for (const role of NON_PURGE_ROLES) {
       const { rows } = await owner.query<{ can_set: boolean; can_inherit: boolean }>(
@@ -823,7 +834,7 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     }
   });
 
-  it('every pg_auth_members row granting tayzu_purge to one of those four roles has set_option and inherit_option false', async () => {
+  it('every pg_auth_members row granting tayzu_purge to one of those five roles has set_option and inherit_option false', async () => {
     await expectRoleExists(PURGE_ROLE);
     const owner = await getOwnerPool();
     const { rows } = await owner.query<{

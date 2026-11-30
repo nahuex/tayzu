@@ -6,6 +6,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  FixedMessageError,
   loadScriptConfig,
   OPERATOR_ID_PATTERN,
   SCRIPT_VARIABLES,
@@ -15,7 +16,8 @@ const SECRET = 'script-config-s3cr3t-value-0123456789';
 const FULL_ENV = {
   DATABASE_URL: 'postgres://app@localhost:5432/db',
   AUTH_DATABASE_URL: 'postgres://auth@localhost:5432/db',
-  BETTER_AUTH_SECRET: SECRET,
+  // 048 D4: the versioned list replaces the retired single secret.
+  BETTER_AUTH_SECRETS: `1:${SECRET}`,
   CERBOS_ADDRESS: '127.0.0.1:3593',
   TAYZU_OPERATOR_ID: 'gh:12345',
 } as const;
@@ -35,6 +37,17 @@ function recordingEnv(values: Record<string, string>): {
   return { env, reads };
 }
 
+/**
+ * 048 D13: every script reads the retired `ACS_CONNECTION_STRING` only to refuse it, so it is the
+ * one name a script may read without declaring it.
+ */
+const RETIRED_ACS = 'ACS_CONNECTION_STRING';
+
+/** The names read, without the retired one each script reads only to refuse it (048 D13). */
+function declaredReads(reads: ReadonlySet<string>): string[] {
+  return [...reads].filter((name) => name !== RETIRED_ACS).sort();
+}
+
 function without(name: keyof typeof FULL_ENV): Record<string, string> {
   return Object.fromEntries(Object.entries(FULL_ENV).filter(([key]) => key !== name));
 }
@@ -43,7 +56,7 @@ describe('loadScriptConfig', () => {
   it('reads only the variables the script declares', () => {
     const { env, reads } = recordingEnv({ ...FULL_ENV });
     const config = loadScriptConfig('backfill-user-blueprint', env);
-    expect([...reads].sort()).toEqual([...SCRIPT_VARIABLES['backfill-user-blueprint']].sort());
+    expect(declaredReads(reads)).toEqual([...SCRIPT_VARIABLES['backfill-user-blueprint']].sort());
     expect(Object.keys(config).sort()).toEqual(
       [...SCRIPT_VARIABLES['backfill-user-blueprint']].sort(),
     );
@@ -70,11 +83,13 @@ describe('loadScriptConfig', () => {
     expect(() => loadScriptConfig('bootstrap-admin', env)).toThrow('TAYZU_OPERATOR_ID is required');
   });
 
-  it('neither the backfill nor the reconcile declares or reads BETTER_AUTH_SECRET', () => {
+  it('neither the backfill nor the reconcile declares or reads BETTER_AUTH_SECRETS', () => {
     for (const script of ['backfill-user-blueprint', 'reconcile-users'] as const) {
+      expect(SCRIPT_VARIABLES[script] as readonly string[]).not.toContain('BETTER_AUTH_SECRETS');
       expect(SCRIPT_VARIABLES[script] as readonly string[]).not.toContain('BETTER_AUTH_SECRET');
-      const { env, reads } = recordingEnv(without('BETTER_AUTH_SECRET'));
+      const { env, reads } = recordingEnv(without('BETTER_AUTH_SECRETS'));
       loadScriptConfig(script, env);
+      expect(reads.has('BETTER_AUTH_SECRETS')).toBe(false);
       expect(reads.has('BETTER_AUTH_SECRET')).toBe(false);
     }
   });
@@ -119,11 +134,11 @@ describe('loadScriptConfig', () => {
   it('the bootstrap CLI requires a long enough secret and never echoes it', () => {
     let message = '';
     try {
-      loadScriptConfig('bootstrap-admin', { ...FULL_ENV, BETTER_AUTH_SECRET: 'short-secret' });
+      loadScriptConfig('bootstrap-admin', { ...FULL_ENV, BETTER_AUTH_SECRETS: '1:short-secret' });
     } catch (error) {
       message = (error as Error).message;
     }
-    expect(message).toContain('BETTER_AUTH_SECRET is malformed');
+    expect(message).toContain('BETTER_AUTH_SECRETS is malformed');
     expect(message).not.toContain('short-secret');
   });
 
@@ -147,7 +162,8 @@ describe('recover-admin-mfa script configuration (044 task 11.1)', () => {
     EMAIL_PROVIDER: 'acs',
     EMAIL_SENDER_ADDRESS: 'sender-recover@mail.example.test',
     EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'allowed-recover.example.test',
-    ACS_CONNECTION_STRING: 'endpoint=https://recover.example.test/;accesskey=recover-key-value',
+    // 048 D13: the endpoint replaces the retired connection string.
+    ACS_ENDPOINT: 'https://recover.example.test/',
   } as const;
 
   function recoverWithout(name: string): Record<string, string> {
@@ -173,11 +189,17 @@ describe('recover-admin-mfa script configuration (044 task 11.1)', () => {
           'EMAIL_PROVIDER',
           'EMAIL_SENDER_ADDRESS',
           'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
-          'ACS_CONNECTION_STRING',
+          'ACS_ENDPOINT',
           'EMAIL_DISABLED_TENANT_IDS',
           'INVITATION_EMAIL_KILL_SWITCH',
         ].sort(),
       );
+      // 048 D13: the provider's endpoint is declared; the retired connection string is not, and
+      // the CLI authenticates as the operator, so it needs no managed-identity client id.
+      expect(declared).toContain('ACS_ENDPOINT');
+      expect(declared).not.toContain('ACS_CONNECTION_STRING');
+      expect(declared).not.toContain('AZURE_CLIENT_ID');
+      expect(declared).not.toContain('BETTER_AUTH_SECRETS');
       expect(declared).not.toContain('BETTER_AUTH_SECRET');
       expect(declared).not.toContain('DATABASE_URL');
       expect(declared).not.toContain('CERBOS_ADDRESS');
@@ -187,7 +209,8 @@ describe('recover-admin-mfa script configuration (044 task 11.1)', () => {
       const { env, reads } = recordingEnv({ ...FULL_ENV, ...RECOVER_ENV });
       loadScriptConfig('recover-admin-mfa', env);
       const declared = SCRIPT_VARIABLES['recover-admin-mfa'] as readonly string[];
-      for (const name of reads) expect(declared).toContain(name);
+      for (const name of declaredReads(reads)) expect(declared).toContain(name);
+      expect(reads.has('BETTER_AUTH_SECRETS')).toBe(false);
       expect(reads.has('BETTER_AUTH_SECRET')).toBe(false);
       expect(reads.has('DATABASE_URL')).toBe(false);
       expect(reads.has('CERBOS_ADDRESS')).toBe(false);
@@ -225,14 +248,11 @@ describe('recover-admin-mfa script configuration (044 task 11.1)', () => {
       expect(() => loadScriptConfig('recover-admin-mfa', NONE_ENV)).not.toThrow();
     });
 
-    it.each(['ACS_CONNECTION_STRING', 'EMAIL_SENDER_ADDRESS'])(
-      'provider acs requires %s',
-      (name) => {
-        expect(() => loadScriptConfig('recover-admin-mfa', recoverWithout(name))).toThrow(
-          `${name} is required`,
-        );
-      },
-    );
+    it.each(['ACS_ENDPOINT', 'EMAIL_SENDER_ADDRESS'])('provider acs requires %s', (name) => {
+      expect(() => loadScriptConfig('recover-admin-mfa', recoverWithout(name))).toThrow(
+        `${name} is required`,
+      );
+    });
 
     it('provider acs requires the recipient allowlist', () => {
       expect(() =>
@@ -294,14 +314,14 @@ describe('purge and reversal script configuration (045 task 1.3)', () => {
     expect(loadScriptConfig('purge-job', purge.env)).toEqual({
       PURGE_DATABASE_URL: DELETION_ENV.PURGE_DATABASE_URL,
     });
-    expect([...purge.reads]).toEqual(['PURGE_DATABASE_URL']);
+    expect(declaredReads(purge.reads)).toEqual(['PURGE_DATABASE_URL']);
 
     const reversal = recordingEnv({ ...DELETION_ENV });
     expect(loadScriptConfig('cancel-org-deletion', reversal.env)).toEqual({
       REVERSAL_DATABASE_URL: DELETION_ENV.REVERSAL_DATABASE_URL,
       TAYZU_OPERATOR_ID: DELETION_ENV.TAYZU_OPERATOR_ID,
     });
-    expect([...reversal.reads].sort()).toEqual(['REVERSAL_DATABASE_URL', 'TAYZU_OPERATOR_ID']);
+    expect(declaredReads(reversal.reads)).toEqual(['REVERSAL_DATABASE_URL', 'TAYZU_OPERATOR_ID']);
   });
 
   it('a script reads only its own variables', () => {
@@ -354,4 +374,639 @@ describe('purge and reversal script configuration (045 task 1.3)', () => {
       for (const value of Object.values(DELETION_ENV)) expect(message).not.toContain(value);
     },
   );
+});
+
+describe('the scripts read BETTER_AUTH_SECRETS (048 task 4.4, design D4)', () => {
+  const RETIRED_VALUE = 'retired-single-secret-value-0123456789';
+  const RETIREMENT_MESSAGE = 'BETTER_AUTH_SECRET is retired: set BETTER_AUTH_SECRETS instead.';
+  /** Every variable any script declares, plus both secret names. */
+  const EVERY_ENV = {
+    ...FULL_ENV,
+    BETTER_AUTH_SECRET: RETIRED_VALUE,
+    PURGE_DATABASE_URL: 'postgres://purge@localhost:5432/purge-db',
+    REVERSAL_DATABASE_URL: 'postgres://reversal@localhost:5432/reversal-db',
+    // 048 task 12.2: the warning job's own variables.
+    PURGE_WARNING_DATABASE_URL: 'postgres://purge-warning@localhost:5432/purge-warning-db',
+    IDENTITY_TOKEN_HMAC_SECRET: 'every-env-identity-hmac-secret-0123456789',
+    EMAIL_PROVIDER: 'none',
+  } as const;
+
+  const OTHER_SCRIPTS = (Object.keys(SCRIPT_VARIABLES) as (keyof typeof SCRIPT_VARIABLES)[]).filter(
+    (script) => script !== 'bootstrap-admin',
+  );
+
+  function errorOf(run: () => unknown): unknown {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  }
+
+  describe('bootstrap-admin declares and parses BETTER_AUTH_SECRETS', () => {
+    it('declares BETTER_AUTH_SECRETS and not the retired name', () => {
+      const declared = SCRIPT_VARIABLES['bootstrap-admin'] as readonly string[];
+      expect(declared).toContain('BETTER_AUTH_SECRETS');
+      expect(declared).not.toContain('BETTER_AUTH_SECRET');
+    });
+
+    it('loads a well-formed versioned list with several entries', () => {
+      const list = `2:${SECRET}-two,1:${SECRET}`;
+      const config = loadScriptConfig('bootstrap-admin', {
+        ...FULL_ENV,
+        BETTER_AUTH_SECRETS: list,
+      });
+      expect(config.BETTER_AUTH_SECRETS).toBe(list);
+    });
+
+    it.each([
+      ['a duplicate version', `1:${SECRET},1:${SECRET}-other`],
+      ['an entry with no version', SECRET],
+      ['a signed version', `+1:${SECRET}`],
+    ])('refuses %s without echoing a value', (_label, list) => {
+      const error = errorOf(() =>
+        loadScriptConfig('bootstrap-admin', { ...FULL_ENV, BETTER_AUTH_SECRETS: list }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toContain('BETTER_AUTH_SECRETS is malformed');
+      expect(message).not.toContain(SECRET);
+    });
+
+    it('requires BETTER_AUTH_SECRETS even when the retired name is not set', () => {
+      expect(() => loadScriptConfig('bootstrap-admin', without('BETTER_AUTH_SECRETS'))).toThrow(
+        'BETTER_AUTH_SECRETS is required',
+      );
+    });
+  });
+
+  describe('every other script declares neither name', () => {
+    it('enumerates at least the known non-bootstrap scripts', () => {
+      expect(OTHER_SCRIPTS).toEqual(
+        expect.arrayContaining([
+          'backfill-user-blueprint',
+          'reconcile-users',
+          'recover-admin-mfa',
+          'purge-job',
+          'cancel-org-deletion',
+          'purge-warning-job',
+        ]),
+      );
+    });
+
+    it.each(OTHER_SCRIPTS)('%s declares, reads and returns neither secret name', (script) => {
+      const declared = SCRIPT_VARIABLES[script] as readonly string[];
+      expect(declared).not.toContain('BETTER_AUTH_SECRETS');
+      expect(declared).not.toContain('BETTER_AUTH_SECRET');
+      const { env, reads } = recordingEnv({ ...EVERY_ENV });
+      const config: Record<string, string | undefined> = loadScriptConfig(script, env);
+      expect(reads.has('BETTER_AUTH_SECRETS')).toBe(false);
+      expect(reads.has('BETTER_AUTH_SECRET')).toBe(false);
+      expect(Object.keys(config)).not.toContain('BETTER_AUTH_SECRETS');
+      expect(Object.keys(config)).not.toContain('BETTER_AUTH_SECRET');
+      expect(Object.values(config)).not.toContain(FULL_ENV.BETTER_AUTH_SECRETS);
+      expect(Object.values(config)).not.toContain(RETIRED_VALUE);
+    });
+  });
+
+  describe('a script refuses a set BETTER_AUTH_SECRET', () => {
+    it('bootstrap-admin fails with the fixed retirement message even beside a valid list', () => {
+      const error = errorOf(() =>
+        loadScriptConfig('bootstrap-admin', { ...FULL_ENV, BETTER_AUTH_SECRET: RETIRED_VALUE }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      expect((error as Error).message).toBe(RETIREMENT_MESSAGE);
+    });
+
+    it('bootstrap-admin fails with the retirement message when only the retired name is set', () => {
+      const error = errorOf(() =>
+        loadScriptConfig('bootstrap-admin', {
+          ...without('BETTER_AUTH_SECRETS'),
+          BETTER_AUTH_SECRET: RETIRED_VALUE,
+        }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      expect((error as Error).message).toBe(RETIREMENT_MESSAGE);
+    });
+
+    it('the retirement message never contains either value', () => {
+      const message = (
+        errorOf(() =>
+          loadScriptConfig('bootstrap-admin', { ...FULL_ENV, BETTER_AUTH_SECRET: RETIRED_VALUE }),
+        ) as Error | undefined
+      )?.message;
+      expect(message).toBe(RETIREMENT_MESSAGE);
+      expect(message).not.toContain(RETIRED_VALUE);
+      expect(message).not.toContain(SECRET);
+    });
+
+    it('a blank BETTER_AUTH_SECRET counts as unset', () => {
+      expect(() =>
+        loadScriptConfig('bootstrap-admin', { ...FULL_ENV, BETTER_AUTH_SECRET: '   ' }),
+      ).not.toThrow();
+      expect(() =>
+        loadScriptConfig('bootstrap-admin', { ...FULL_ENV, BETTER_AUTH_SECRET: '' }),
+      ).not.toThrow();
+    });
+  });
+
+  describe('The command holds no signing key', () => {
+    it('recover-admin-mfa declares neither secret name and its config holds no signing key', () => {
+      const declared = SCRIPT_VARIABLES['recover-admin-mfa'] as readonly string[];
+      expect(declared).toContain('AUTH_DATABASE_URL');
+      expect(declared).toContain('TAYZU_OPERATOR_ID');
+      expect(declared).toContain('EMAIL_PROVIDER');
+      expect(declared).not.toContain('BETTER_AUTH_SECRETS');
+      expect(declared).not.toContain('BETTER_AUTH_SECRET');
+      expect(declared).not.toContain('DATABASE_URL');
+      expect(declared).not.toContain('CERBOS_ADDRESS');
+
+      const { env, reads } = recordingEnv({ ...EVERY_ENV });
+      const config: Record<string, string | undefined> = loadScriptConfig('recover-admin-mfa', env);
+      expect(reads.has('BETTER_AUTH_SECRETS')).toBe(false);
+      expect(reads.has('BETTER_AUTH_SECRET')).toBe(false);
+      expect(config['BETTER_AUTH_SECRETS']).toBeUndefined();
+      expect(config['BETTER_AUTH_SECRET']).toBeUndefined();
+      for (const value of Object.values(config)) {
+        expect(value).not.toContain(SECRET);
+        expect(value).not.toContain(RETIRED_VALUE);
+      }
+    });
+  });
+});
+
+/**
+ * `048` task 11.4 (design D13, Resolved decision Q13): `ACS_ENDPOINT` (non-secret) replaces
+ * `ACS_CONNECTION_STRING` in the lists of the scripts that send email, and a set
+ * `ACS_CONNECTION_STRING` fails the start of every script in every environment with a fixed
+ * message that names only the variable. The operator CLI builds an `AzureCliCredential`, so it
+ * declares no `AZURE_CLIENT_ID`.
+ *
+ * Production behaviour assumed: `loadScriptConfig(script, env)` throws a `FixedMessageError` for
+ * any script whose env holds a non-blank `ACS_CONNECTION_STRING`; the message is the same text
+ * for every script and every value, names `ACS_CONNECTION_STRING`, and never holds the value. A
+ * blank value counts as unset. No script declares `ACS_CONNECTION_STRING`.
+ */
+describe('the scripts refuse the retired ACS connection string (048 task 11.4, design D13)', () => {
+  const ACCESS_KEY = 'scripts-acs-access-key-value-0123456789';
+  const CONNECTION_STRING = `endpoint=https://scripts.example.test/;accesskey=${ACCESS_KEY}`;
+  const OTHER_ACCESS_KEY = 'other-acs-access-key-value-9876543210';
+  const OTHER_CONNECTION_STRING = `endpoint=https://other.example.test/;accesskey=${OTHER_ACCESS_KEY}`;
+  /** Every variable any script declares, valid, with the real email provider. */
+  const EVERY_ENV = {
+    ...FULL_ENV,
+    PURGE_DATABASE_URL: 'postgres://purge@localhost:5432/purge-db',
+    REVERSAL_DATABASE_URL: 'postgres://reversal@localhost:5432/reversal-db',
+    // 048 task 12.2: the warning job's own variables.
+    PURGE_WARNING_DATABASE_URL: 'postgres://purge-warning@localhost:5432/purge-warning-db',
+    IDENTITY_TOKEN_HMAC_SECRET: 'scripts-identity-hmac-secret-0123456789',
+    EMAIL_PROVIDER: 'acs',
+    EMAIL_SENDER_ADDRESS: 'sender-scripts@mail.example.test',
+    EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'allowed-scripts.example.test',
+    ACS_ENDPOINT: 'https://scripts.example.test/',
+  } as const;
+
+  const SCRIPTS = Object.keys(SCRIPT_VARIABLES) as (keyof typeof SCRIPT_VARIABLES)[];
+
+  function errorOf(run: () => unknown): unknown {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  }
+
+  it('the email-sending scripts declare ACS_ENDPOINT and no script declares the connection string', () => {
+    expect(SCRIPTS).toEqual(
+      expect.arrayContaining([
+        'backfill-user-blueprint',
+        'reconcile-users',
+        'bootstrap-admin',
+        'recover-admin-mfa',
+        'purge-job',
+        'cancel-org-deletion',
+        'purge-warning-job',
+      ]),
+    );
+    expect(SCRIPT_VARIABLES['recover-admin-mfa'] as readonly string[]).toContain('ACS_ENDPOINT');
+    expect(SCRIPT_VARIABLES['purge-warning-job'] as readonly string[]).toContain('ACS_ENDPOINT');
+    for (const script of SCRIPTS) {
+      const declared = SCRIPT_VARIABLES[script] as readonly string[];
+      expect(declared, script).not.toContain('ACS_CONNECTION_STRING');
+      // A script sends email exactly when it declares the provider; then it declares the endpoint.
+      expect(declared.includes('ACS_ENDPOINT'), script).toBe(declared.includes('EMAIL_PROVIDER'));
+    }
+  });
+
+  it('every script starts with the endpoint configuration and no connection string', () => {
+    for (const script of SCRIPTS) {
+      expect(() => loadScriptConfig(script, { ...EVERY_ENV }), script).not.toThrow();
+    }
+  });
+
+  it('recover-admin-mfa carries ACS_ENDPOINT for provider acs', () => {
+    const config: Record<string, string | undefined> = loadScriptConfig('recover-admin-mfa', {
+      ...EVERY_ENV,
+    });
+    expect(config['ACS_ENDPOINT']).toBe(EVERY_ENV.ACS_ENDPOINT);
+    expect(config['ACS_CONNECTION_STRING']).toBeUndefined();
+  });
+
+  it('recover-admin-mfa with provider none needs no ACS_ENDPOINT', () => {
+    expect(() =>
+      loadScriptConfig('recover-admin-mfa', {
+        AUTH_DATABASE_URL: EVERY_ENV.AUTH_DATABASE_URL,
+        TAYZU_OPERATOR_ID: EVERY_ENV.TAYZU_OPERATOR_ID,
+        EMAIL_PROVIDER: 'none',
+      }),
+    ).not.toThrow();
+  });
+
+  it.each(SCRIPTS)(
+    '%s refuses a set ACS_CONNECTION_STRING with a fixed message that never holds the value',
+    (script) => {
+      const error = errorOf(() =>
+        loadScriptConfig(script, { ...EVERY_ENV, ACS_CONNECTION_STRING: CONNECTION_STRING }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toContain('ACS_CONNECTION_STRING');
+      expect(message).not.toContain(ACCESS_KEY);
+      expect(message).not.toContain(CONNECTION_STRING);
+      expect(message).not.toContain('accesskey');
+      expect(message).not.toContain('scripts.example.test');
+    },
+  );
+
+  it.each(SCRIPTS)(
+    '%s refuses a set ACS_CONNECTION_STRING even when its other variables are missing',
+    (script) => {
+      const error = errorOf(() =>
+        loadScriptConfig(script, { ACS_CONNECTION_STRING: CONNECTION_STRING }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toContain('ACS_CONNECTION_STRING');
+      expect(message).not.toContain(ACCESS_KEY);
+    },
+  );
+
+  it('the refusal is one fixed text for every script and every value', () => {
+    const messages = new Set<string>();
+    for (const script of SCRIPTS) {
+      for (const value of [CONNECTION_STRING, OTHER_CONNECTION_STRING, 'x']) {
+        const error = errorOf(() =>
+          loadScriptConfig(script, { ...EVERY_ENV, ACS_CONNECTION_STRING: value }),
+        );
+        expect(
+          error,
+          `${script} refuses ${value === 'x' ? 'a short value' : 'a value'}`,
+        ).toBeInstanceOf(FixedMessageError);
+        messages.add((error as Error).message);
+      }
+    }
+    expect(messages.size).toBe(1);
+    const [message] = [...messages];
+    expect(message).not.toContain(OTHER_ACCESS_KEY);
+  });
+
+  it.each(['', '   '])('a blank ACS_CONNECTION_STRING (%j) is unset and accepted', (blank) => {
+    for (const script of SCRIPTS) {
+      expect(
+        () => loadScriptConfig(script, { ...EVERY_ENV, ACS_CONNECTION_STRING: blank }),
+        script,
+      ).not.toThrow();
+    }
+  });
+
+  it('the retired name is never returned in a configuration', () => {
+    for (const script of SCRIPTS) {
+      const config: Record<string, string | undefined> = loadScriptConfig(script, {
+        ...EVERY_ENV,
+        ACS_CONNECTION_STRING: '  ',
+      });
+      expect(Object.keys(config), script).not.toContain('ACS_CONNECTION_STRING');
+    }
+  });
+});
+
+/**
+ * `048` task 12.2 (design D13 and D14, Resolved decisions Q13 and Q23): the pre-purge warning
+ * job `purge-warning-job` holds `tayzu_purge_warning` (`PURGE_WARNING_DATABASE_URL`, read by no
+ * other script) and `tayzu_auth` (`AUTH_DATABASE_URL`, the administrators' addresses and the
+ * notice buckets), the per-recipient notice key `IDENTITY_TOKEN_HMAC_SECRET`, the email
+ * variables of D13 (an API-side job builds `new ManagedIdentityCredential({ clientId })` when
+ * `AZURE_CLIENT_ID` is set, so it declares that optional id), `EMAIL_DISABLED_TENANT_IDS` and
+ * `INVITATION_EMAIL_KILL_SWITCH`. It reads only those variables.
+ *
+ * Production behaviour assumed: the two database URLs, the HMAC secret and `EMAIL_PROVIDER`
+ * (`acs` or `none`) are required; `ACS_ENDPOINT` and `EMAIL_SENDER_ADDRESS` are required for
+ * `acs` only; `AZURE_CLIENT_ID`, the allowlist, the disabled tenants and the kill switch may be
+ * unset (a blank value counts as unset). Every refusal is a `FixedMessageError` that names the
+ * variable and never a value.
+ *
+ * The telemetry refusal of D14 (`TAYZU_TELEMETRY_DISABLED=true` or no OTLP endpoint, under any
+ * `NODE_ENV`) is not here: like `purge-job`, `cancel-org-deletion` and `recover-admin-mfa`, the
+ * job's entry point checks it before `loadScriptConfig` (task 12.8, "The warning job needs
+ * telemetry"), and no script declares the telemetry variables in `SCRIPT_VARIABLES`.
+ */
+describe('purge-warning-job script configuration (048 task 12.2, design D14)', () => {
+  const WARNING_SCRIPT = 'purge-warning-job';
+  const HMAC_SECRET = 'warning-job-identity-hmac-s3cr3t-0123456789';
+  /** The job's required variables and the real provider's pair. */
+  const WARNING_ENV = {
+    PURGE_WARNING_DATABASE_URL: 'postgres://purge-warning@localhost:5432/warning-db',
+    AUTH_DATABASE_URL: 'postgres://auth-warning@localhost:5432/warning-auth-db',
+    IDENTITY_TOKEN_HMAC_SECRET: HMAC_SECRET,
+    EMAIL_PROVIDER: 'acs',
+    EMAIL_SENDER_ADDRESS: 'sender-warning@mail.example.test',
+    EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'allowed-warning.example.test',
+    ACS_ENDPOINT: 'https://warning.example.test/',
+  } as const;
+  /** The optional controls, set. */
+  const WARNING_OPTIONALS = {
+    AZURE_CLIENT_ID: '00000000-0000-4000-8000-00000000c11d',
+    EMAIL_DISABLED_TENANT_IDS: 'warning-tenant-a,warning-tenant-b',
+    INVITATION_EMAIL_KILL_SWITCH: 'true',
+  } as const;
+  /** Every other script's variables, valid, and the telemetry variables. */
+  const OTHER_ENV = {
+    ...FULL_ENV,
+    PURGE_DATABASE_URL: 'postgres://purge@localhost:5432/purge-db',
+    REVERSAL_DATABASE_URL: 'postgres://reversal@localhost:5432/reversal-db',
+    TAYZU_TELEMETRY_DISABLED: 'false',
+    OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector.example.test:4318',
+    NODE_ENV: 'production',
+  } as const;
+
+  /**
+   * In the order the job's needs read: the database URLs, the secret, the email variables of
+   * D13, then the two controls.
+   */
+  const EXPECTED_VARIABLES = [
+    'PURGE_WARNING_DATABASE_URL',
+    'AUTH_DATABASE_URL',
+    'IDENTITY_TOKEN_HMAC_SECRET',
+    'EMAIL_PROVIDER',
+    'EMAIL_SENDER_ADDRESS',
+    'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
+    'ACS_ENDPOINT',
+    'AZURE_CLIENT_ID',
+    'EMAIL_DISABLED_TENANT_IDS',
+    'INVITATION_EMAIL_KILL_SWITCH',
+  ] as const;
+
+  const SCRIPTS = Object.keys(SCRIPT_VARIABLES) as (keyof typeof SCRIPT_VARIABLES)[];
+
+  function warningWithout(name: keyof typeof WARNING_ENV): Record<string, string> {
+    return Object.fromEntries(Object.entries(WARNING_ENV).filter(([key]) => key !== name));
+  }
+
+  function errorOf(run: () => unknown): unknown {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  }
+
+  /** The enumerated words (`acs`, `true`, `false`, `production`) may name an allowed value. */
+  const ENUMERATED = new Set([
+    'EMAIL_PROVIDER',
+    'INVITATION_EMAIL_KILL_SWITCH',
+    'TAYZU_TELEMETRY_DISABLED',
+    'NODE_ENV',
+  ]);
+
+  function expectNoValue(message: string): void {
+    const values = Object.entries({ ...OTHER_ENV, ...WARNING_ENV, ...WARNING_OPTIONALS })
+      .filter(([name]) => !ENUMERATED.has(name))
+      .map(([, value]) => value);
+    for (const [index, value] of values.entries()) {
+      expect(message.includes(value), `the message must not hold value #${String(index)}`).toBe(
+        false,
+      );
+    }
+  }
+
+  describe('the job declares its own variables', () => {
+    it('declares exactly the database URLs, the HMAC secret, the email variables and the controls', () => {
+      const declared = SCRIPT_VARIABLES[WARNING_SCRIPT] as readonly string[];
+      expect([...declared].sort()).toEqual([...EXPECTED_VARIABLES].sort());
+      expect(new Set(declared).size).toBe(declared.length);
+    });
+
+    it('declares none of the other roles, the signing keys, the operator id or the retired names', () => {
+      const declared = SCRIPT_VARIABLES[WARNING_SCRIPT] as readonly string[];
+      for (const name of [
+        'DATABASE_URL',
+        'PURGE_DATABASE_URL',
+        'REVERSAL_DATABASE_URL',
+        'BETTER_AUTH_SECRETS',
+        'BETTER_AUTH_SECRET',
+        'CERBOS_ADDRESS',
+        'TAYZU_OPERATOR_ID',
+        'ACS_CONNECTION_STRING',
+      ]) {
+        expect(declared, name).not.toContain(name);
+      }
+    });
+
+    it('PURGE_WARNING_DATABASE_URL is declared by the warning job alone', () => {
+      for (const script of SCRIPTS) {
+        const declared = SCRIPT_VARIABLES[script] as readonly string[];
+        expect(declared.includes('PURGE_WARNING_DATABASE_URL'), script).toBe(
+          script === WARNING_SCRIPT,
+        );
+      }
+    });
+  });
+
+  describe('the job reads only its own variables', () => {
+    it('reads no variable it does not declare, beside every other script variable and telemetry', () => {
+      const { env, reads } = recordingEnv({ ...OTHER_ENV, ...WARNING_ENV, ...WARNING_OPTIONALS });
+      loadScriptConfig(WARNING_SCRIPT, env);
+      const declared = SCRIPT_VARIABLES[WARNING_SCRIPT] as readonly string[];
+      for (const name of declaredReads(reads)) expect(declared, name).toContain(name);
+      for (const name of [
+        'DATABASE_URL',
+        'PURGE_DATABASE_URL',
+        'REVERSAL_DATABASE_URL',
+        'BETTER_AUTH_SECRETS',
+        'BETTER_AUTH_SECRET',
+        'CERBOS_ADDRESS',
+        'TAYZU_OPERATOR_ID',
+        'TAYZU_TELEMETRY_DISABLED',
+        'OTEL_EXPORTER_OTLP_ENDPOINT',
+        'NODE_ENV',
+      ]) {
+        expect(reads.has(name), name).toBe(false);
+      }
+    });
+
+    it('returns exactly its own variables when all are set', () => {
+      const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
+        ...OTHER_ENV,
+        ...WARNING_ENV,
+        ...WARNING_OPTIONALS,
+      });
+      expect(config).toEqual({ ...WARNING_ENV, ...WARNING_OPTIONALS });
+    });
+
+    it('succeeds with only its own variables set', () => {
+      expect(() => loadScriptConfig(WARNING_SCRIPT, { ...WARNING_ENV })).not.toThrow();
+    });
+
+    it('no other script reads PURGE_WARNING_DATABASE_URL or IDENTITY_TOKEN_HMAC_SECRET', () => {
+      for (const script of SCRIPTS.filter((name) => name !== WARNING_SCRIPT)) {
+        const { env, reads } = recordingEnv({
+          ...OTHER_ENV,
+          ...WARNING_ENV,
+          EMAIL_PROVIDER: 'none',
+        });
+        loadScriptConfig(script, env);
+        expect(reads.has('PURGE_WARNING_DATABASE_URL'), script).toBe(false);
+        expect(reads.has('IDENTITY_TOKEN_HMAC_SECRET'), script).toBe(false);
+      }
+    });
+
+    it('a missing PURGE_WARNING_DATABASE_URL fails only the warning job', () => {
+      const env = { ...OTHER_ENV, ...warningWithout('PURGE_WARNING_DATABASE_URL') };
+      expect(() => loadScriptConfig(WARNING_SCRIPT, env)).toThrow(
+        'PURGE_WARNING_DATABASE_URL is required',
+      );
+      for (const script of SCRIPTS.filter((name) => name !== WARNING_SCRIPT)) {
+        expect(() => loadScriptConfig(script, env), script).not.toThrow();
+      }
+    });
+  });
+
+  describe('a missing required variable throws naming the variable and never a value', () => {
+    it.each([
+      'PURGE_WARNING_DATABASE_URL',
+      'AUTH_DATABASE_URL',
+      'IDENTITY_TOKEN_HMAC_SECRET',
+      'EMAIL_PROVIDER',
+    ] as const)('names %s only', (name) => {
+      const error = errorOf(() =>
+        loadScriptConfig(WARNING_SCRIPT, { ...warningWithout(name), ...WARNING_OPTIONALS }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toContain(`${name} is required`);
+      expectNoValue(message);
+    });
+
+    it.each([
+      'PURGE_WARNING_DATABASE_URL',
+      'AUTH_DATABASE_URL',
+      'IDENTITY_TOKEN_HMAC_SECRET',
+    ] as const)('a blank %s counts as missing', (name) => {
+      expect(() => loadScriptConfig(WARNING_SCRIPT, { ...WARNING_ENV, [name]: '   ' })).toThrow(
+        `${name} is required`,
+      );
+    });
+  });
+
+  describe('the ACS variables are required only for `acs`', () => {
+    it('provider none needs no endpoint, sender address, allowlist or client id', () => {
+      const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
+        PURGE_WARNING_DATABASE_URL: WARNING_ENV.PURGE_WARNING_DATABASE_URL,
+        AUTH_DATABASE_URL: WARNING_ENV.AUTH_DATABASE_URL,
+        IDENTITY_TOKEN_HMAC_SECRET: WARNING_ENV.IDENTITY_TOKEN_HMAC_SECRET,
+        EMAIL_PROVIDER: 'none',
+      });
+      expect(config).toEqual({
+        PURGE_WARNING_DATABASE_URL: WARNING_ENV.PURGE_WARNING_DATABASE_URL,
+        AUTH_DATABASE_URL: WARNING_ENV.AUTH_DATABASE_URL,
+        IDENTITY_TOKEN_HMAC_SECRET: WARNING_ENV.IDENTITY_TOKEN_HMAC_SECRET,
+        EMAIL_PROVIDER: 'none',
+      });
+    });
+
+    it.each(['ACS_ENDPOINT', 'EMAIL_SENDER_ADDRESS'] as const)(
+      'provider acs requires %s and never echoes a value',
+      (name) => {
+        const error = errorOf(() => loadScriptConfig(WARNING_SCRIPT, warningWithout(name)));
+        expect(error).toBeInstanceOf(FixedMessageError);
+        const message = (error as Error).message;
+        expect(message).toContain(`${name} is required`);
+        expectNoValue(message);
+      },
+    );
+
+    it('provider acs succeeds with the endpoint and the sender address', () => {
+      const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
+        ...WARNING_ENV,
+      });
+      expect(config['ACS_ENDPOINT']).toBe(WARNING_ENV.ACS_ENDPOINT);
+      expect(config['EMAIL_SENDER_ADDRESS']).toBe(WARNING_ENV.EMAIL_SENDER_ADDRESS);
+    });
+
+    it.each(['smtp', 'ACS', ''])(
+      'refuses the provider %j with a fixed message that never echoes it',
+      (provider) => {
+        const error = errorOf(() =>
+          loadScriptConfig(WARNING_SCRIPT, { ...WARNING_ENV, EMAIL_PROVIDER: provider }),
+        );
+        expect(error).toBeInstanceOf(FixedMessageError);
+        const message = (error as Error).message;
+        expect(message).toContain('EMAIL_PROVIDER');
+        if (provider !== '') expect(message).not.toContain(provider);
+        expectNoValue(message);
+      },
+    );
+  });
+
+  describe('the client id and the two controls are optional', () => {
+    it('unset, they do not fail and are not returned', () => {
+      const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
+        ...WARNING_ENV,
+      });
+      expect(config['AZURE_CLIENT_ID']).toBeUndefined();
+      expect(config['EMAIL_DISABLED_TENANT_IDS']).toBeUndefined();
+      expect(config['INVITATION_EMAIL_KILL_SWITCH']).toBeUndefined();
+    });
+
+    it('set, they are returned as they are', () => {
+      const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
+        ...WARNING_ENV,
+        ...WARNING_OPTIONALS,
+      });
+      expect(config['AZURE_CLIENT_ID']).toBe(WARNING_OPTIONALS.AZURE_CLIENT_ID);
+      expect(config['EMAIL_DISABLED_TENANT_IDS']).toBe(WARNING_OPTIONALS.EMAIL_DISABLED_TENANT_IDS);
+      expect(config['INVITATION_EMAIL_KILL_SWITCH']).toBe(
+        WARNING_OPTIONALS.INVITATION_EMAIL_KILL_SWITCH,
+      );
+    });
+
+    it.each(['', '   '])('a blank value (%j) counts as unset', (blank) => {
+      const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
+        ...WARNING_ENV,
+        AZURE_CLIENT_ID: blank,
+        EMAIL_DISABLED_TENANT_IDS: blank,
+        INVITATION_EMAIL_KILL_SWITCH: blank,
+      });
+      expect(config['AZURE_CLIENT_ID']).toBeUndefined();
+      expect(config['EMAIL_DISABLED_TENANT_IDS']).toBeUndefined();
+      expect(config['INVITATION_EMAIL_KILL_SWITCH']).toBeUndefined();
+    });
+  });
+
+  it('refuses a set ACS_CONNECTION_STRING with the fixed message (048 D13)', () => {
+    const accessKey = 'warning-acs-access-key-value-0123456789';
+    const error = errorOf(() =>
+      loadScriptConfig(WARNING_SCRIPT, {
+        ...WARNING_ENV,
+        ACS_CONNECTION_STRING: `endpoint=https://warning.example.test/;accesskey=${accessKey}`,
+      }),
+    );
+    expect(error).toBeInstanceOf(FixedMessageError);
+    const message = (error as Error).message;
+    expect(message).toBe('ACS_CONNECTION_STRING is retired and must not be set.');
+    expect(message).not.toContain(accessKey);
+  });
 });

@@ -2,7 +2,7 @@
  * Break-glass reset of a member's second factor (`044` design D12, Resolved decisions Q14-Q16).
  * `recoverAdminMfa` resolves the organization and the user, then runs the shared service of
  * `src/identity/mfa-reset.ts` in operator form on the `tayzu_auth` pool. The CLI holds no
- * `BETTER_AUTH_SECRET`, no cap store and no mailer: its one notice goes through the sender.
+ * `BETTER_AUTH_SECRETS`, no cap store and no mailer: its one notice goes through the sender.
  * `recoverAdminMfa` prints nothing; `main` applies the telemetry guard (Q29, Q31) and prints the
  * completion line inside the `runScript` callback, before the final flush.
  */
@@ -10,6 +10,7 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
+import { AzureCliCredential } from '@azure/identity';
 import type { EmailSender } from '@tayzu/auth';
 import { createPool } from '@tayzu/db';
 import type { Pool } from 'pg';
@@ -41,6 +42,8 @@ export interface RecoverAdminMfaResult {
   readonly sessionsRevoked: number;
   readonly notice: NoticeOutcome;
 }
+
+type RecoverAdminMfaConfig = ReturnType<typeof loadScriptConfig<'recover-admin-mfa'>>;
 
 /** Fixed text for every refusal about the target: it says nothing about which check failed. */
 class TargetRefusedError extends FixedMessageError {
@@ -83,6 +86,25 @@ function createSenderNoticePort(deps: {
   };
 }
 
+/**
+ * The sender the environment selects. For `acs` the CLI authenticates as the operator (048 D13):
+ * one `AzureCliCredential` over the operator's own `az login` session, never a managed identity.
+ */
+function createCliEmailSender(config: RecoverAdminMfaConfig): EmailSender {
+  const provider = config.EMAIL_PROVIDER;
+  return createEmailSender(
+    {
+      ...(provider === 'acs' || provider === 'none' ? { emailProvider: provider } : {}),
+      ...(config.ACS_ENDPOINT === undefined ? {} : { acsEndpoint: config.ACS_ENDPOINT }),
+      ...(config.EMAIL_SENDER_ADDRESS === undefined
+        ? {}
+        : { emailSenderAddress: config.EMAIL_SENDER_ADDRESS }),
+      emailRecipientDomainAllowlist: splitList(config.EMAIL_RECIPIENT_DOMAIN_ALLOWLIST),
+    },
+    provider === 'acs' ? { credential: new AzureCliCredential() } : {},
+  );
+}
+
 export async function recoverAdminMfa(
   options: RecoverAdminMfaOptions,
 ): Promise<RecoverAdminMfaResult> {
@@ -110,20 +132,7 @@ export async function recoverAdminMfa(
     throw new FixedMessageError('--organization-slug and --email are required.');
   }
 
-  const sender =
-    options.sender ??
-    createEmailSender({
-      ...(config.EMAIL_PROVIDER === 'acs' || config.EMAIL_PROVIDER === 'none'
-        ? { emailProvider: config.EMAIL_PROVIDER }
-        : {}),
-      ...(config.ACS_CONNECTION_STRING === undefined
-        ? {}
-        : { acsConnectionString: config.ACS_CONNECTION_STRING }),
-      ...(config.EMAIL_SENDER_ADDRESS === undefined
-        ? {}
-        : { emailSenderAddress: config.EMAIL_SENDER_ADDRESS }),
-      emailRecipientDomainAllowlist: splitList(config.EMAIL_RECIPIENT_DOMAIN_ALLOWLIST),
-    });
+  const sender = options.sender ?? createCliEmailSender(config);
 
   const repository = createAuthRepository(options.authPool);
   const organization = await options.authPool.query<{ id: string }>(

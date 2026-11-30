@@ -557,7 +557,9 @@ attributes.
 Values of the closed enums: `tayzu.authz.decision` is `allow` or `deny`.
 `tayzu.auth.method` is `local` or `visma_connect`. `tayzu.auth.rate_limit.scope`
 is `sign_in`, `two_factor_verify` or `token_exchange`, plus the six values
-change 043 adds (see [Amendments by change 043](#amendments-by-change-043)).
+change 043 adds (see [Amendments by change 043](#amendments-by-change-043))
+and the two of change 048 (see
+[Production-hardening signals](#production-hardening-signals-change-048)).
 `tayzu.auth.backchannel_logout.outcome` is `revoked`, `replay`, `invalid` or
 `no_match`. `tayzu.auth.link.actor` is `self` or `admin`.
 `tayzu.auth.credential.kind` is `integration` or `agent`.
@@ -581,7 +583,7 @@ change 043 adds (see [Amendments by change 043](#amendments-by-change-043)).
 | `auth.security.account_linked`              | INFO     | `tayzu.tenant.id`, `tayzu.actor.id`, `tayzu.auth.link.actor`                                               | Account-linking audit trail                                         |
 | `auth.security.account_unlinked`            | INFO     | `tayzu.tenant.id`, `tayzu.actor.id`, `tayzu.auth.link.actor`                                               | Account-linking audit trail                                         |
 | `auth.security.backchannel_logout_received` | INFO     | `tayzu.auth.backchannel_logout.outcome`                                                                    | Back-channel logout audit trail, no `sub`, `sid` or session id      |
-| `auth.security.reauthorization_failed`      | WARN     | `tayzu.auth.reauthorization.reason` (`invalid_state` or `exchange_failed`)                                 | A failed Visma Connect re-authorization callback (`003`), no tenant |
+| `auth.security.reauthorization_failed`      | WARN     | `tayzu.auth.reauthorization.reason` (`invalid_state`, `exchange_failed` or `session_mismatch`)             | A failed Visma Connect re-authorization callback (`003`), no tenant |
 
 `tayzu.auth.failure_reason` is `bad_credentials`, `mfa_failed` or
 `account_disabled` on `login_failed`, and `sso_unlinked`, `sso_state_mismatch`
@@ -591,7 +593,9 @@ cause of an SSO rejection is recorded, because the HTTP response never says.
 `tayzu.auth.reauthorization.reason` is `invalid_state` (an unknown, expired,
 consumed or corrupt `state`, a missing or non-string `code` or `state`, or a
 session gone by callback time, all refused before any exchange) or
-`exchange_failed` (the token exchange failed, or storing its result did). See
+`exchange_failed` (the token exchange failed, or storing its result did), or,
+since `048`, `session_mismatch` (the callback's session cookie is not the
+session that started the re-authorization). See
 [Step-up in the web app](#step-up-in-the-web-app-change-003).
 
 `tayzu.auth.revocation.reason` is `password_change` or `admin_action` as
@@ -888,6 +892,50 @@ Values added to enums declared above:
   (`OrgDeletionNotice`), and `tayzu.identity.notice.template` gains
   `org_deletion` too. A suppressed or truncated notice logs
   `catalog.security.notice_suppressed` with that template.
+
+### Production-hardening signals (change 048)
+
+Change `048` (design "Observability contract") adds these names in groups 6
+to 12. Each is declared in its contract module before the code that emits it,
+and `otel-smoke-check` drives every one of them.
+
+| Name                                           | Kind                | Attributes                                                                  | Purpose                                                                                                                              |
+| ---------------------------------------------- | ------------------- | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `tayzu.web.csp_violations`                     | Counter, `{report}` | `tayzu.web.csp.directive`                                                   | Browser-reported CSP violations from `POST /v1/csp-reports`. Reports can be spoofed: alert on trends only                            |
+| `tayzu.authz.errors`                           | Counter, `{error}`  | `tayzu.authz.resource.kind`, `tayzu.authz.action`                           | An authorization-engine error in the identity pipeline, counted apart from denials                                                   |
+| `identity.internal_error`                      | Log event, ERROR    | `tayzu.catalog.operation`, `error.type` (`authz_unavailable`)               | An engine error in an identity operation or an acceptance re-check, which still fails closed (D11)                                   |
+| `auth.security.active_organization_rejected`   | Log event, WARN     | `tayzu.actor.id`, `tayzu.auth.set_active.outcome` (`not_member` or `other`) | A rejected `/organization/set-active`, without the organization id the caller supplied (D12)                                         |
+| `identity.organization.purge_warning`          | Span, INTERNAL      | `tayzu.tenant.id`                                                           | One per marker the pre-purge warning job claims; a failed tenant ends it with `error.type` only (D14)                                |
+| `tayzu.identity.org_deletion_warnings`         | Counter, `{marker}` | `tayzu.identity.org_deletion_warning.outcome` (`dispatched` or `failed`)    | Pre-purge warnings handed to the notice dispatcher, or failed (D14)                                                                  |
+| `catalog.audit.org_deletion_marker_seen`       | Log event, INFO     | `tayzu.tenant.id`                                                           | The warning job claimed a pending marker; `046` joins it against `catalog.audit.org_deletion_requested` to find orphan markers (D14) |
+| `catalog.security.org_deletion_warning_failed` | Log event, WARN     | `tayzu.tenant.id`                                                           | The pre-purge warning could not be handed to the provider; no provider text (D14)                                                    |
+
+Values that `048` adds to existing names:
+
+- `tayzu.auth.reauthorization.reason` gains `session_mismatch`: the step-up
+  callback arrived with a session cookie other than the one that started the
+  re-authorization (D6).
+- `tayzu.auth.rate_limit.scope` gains `token_exchange_client` (the
+  address-plus-client-id bucket of `POST /v1/auth/token`) and
+  `backchannel_logout`. `token_exchange` and both new scopes are counted in
+  the shared `auth.rate_limit` store (D7).
+- `tayzu.auth.event` on `tayzu.auth.session.events` gains
+  `set_active_rejected` (D12).
+- `tayzu.identity.email.template` gains `org_deletion_warning`, its ninth
+  template, and `tayzu.identity.notice.template` gains it too, so
+  `catalog.security.notice_suppressed` and
+  `catalog.security.email_tenant_blocked` name the warning (D14).
+- `tayzu.web.csp.directive` is one of `default-src`, `script-src`,
+  `style-src`, `img-src`, `font-src`, `connect-src`, `media-src`,
+  `object-src`, `frame-src`, `worker-src`, `manifest-src`, `base-uri`,
+  `form-action` or `frame-ancestors`, or `other`. A `-elem` or `-attr`
+  variant counts as its base directive. No other field of a report is read.
+
+An engine error records neither a `deny` in `tayzu.authz.decisions` nor a
+`catalog.security.authz_denied`. The engine's own message reaches no signal
+and no error response. `identity.internal_error`,
+`auth.security.active_organization_rejected` and the two warning events are
+exempt from sampling and from drop rules, like every security event above.
 
 ### Exporting traces (OpenTelemetry SDK)
 

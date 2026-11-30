@@ -266,8 +266,9 @@ consumed and before any factor is spent. The reset is one more entry point of th
 the breached-password check MUST see the NFC form. A refusal MUST name only the failed
 rule, never the password. When the breached-password service cannot be reached, the route
 MUST fail closed with a sanitized internal error and MUST NOT consume the token. The
-password MUST be hashed with Better Auth's own hash function and written to the
-`credential` account, so the stored hash is the one a sign-in verifies.
+password MUST be hashed with the platform's password hash function, the same one every
+other path that sets a password uses, and written to the `credential` account, so the
+stored hash is the one a sign-in verifies.
 
 #### Scenario: A weak password is refused and the token survives
 
@@ -300,6 +301,11 @@ password MUST be hashed with Better Auth's own hash function and written to the
 
 - **WHEN** a reset completes with a compliant password
 - **THEN** a sign-in with the new password succeeds (with the second factor, if enrolled) and a sign-in with the old password fails
+
+#### Scenario: The reset stores the platform's current hash format
+
+- **WHEN** a reset completes with a compliant password
+- **THEN** the stored hash of the `credential` account is in the platform's current self-describing format with the current cost parameters
 
 ### Requirement: A completed reset revokes access and tells the user
 
@@ -665,9 +671,12 @@ approver, not an admin. The target MAY be of any role (an admin, an owner or a m
 one tenant or several, and MAY be a user whose factor a third party enrolled. The command MUST
 require an approver id, of the operator id's form, that differs from the operator id, and MUST
 refuse to run otherwise. It MUST refuse an unknown organization or a user who is not a member
-of it. It MUST NOT load the Better Auth signing secret: it works through SQL on the
-`tayzu_auth` role and its declared variable list MUST exclude `BETTER_AUTH_SECRET`. It MUST
-send the fixed notice through the sender, the kill switch and the disabled-tenant list.
+of it. It MUST NOT load the Better Auth secrets: it works through SQL on the
+`tayzu_auth` role and its declared variable list MUST exclude `BETTER_AUTH_SECRETS` and the
+retired `BETTER_AUTH_SECRET`. It MUST
+send the fixed notice through the sender, the kill switch and the disabled-tenant list, and
+it MUST reach the email provider with the operator's own signed-in cloud identity, held under
+just-in-time access, never with a stored connection string.
 Its entry point MUST refuse to start, whatever `NODE_ENV` says, before any database or email work, when
 `TAYZU_TELEMETRY_DISABLED` is true or no OTLP endpoint is set, so that its audit event cannot be
 switched off by the person it audits, and it MUST exit non-zero when the final telemetry flush
@@ -701,7 +710,13 @@ password has a window to enrol first; if the confirmation asks for a factor, the
 #### Scenario: The command holds no signing key
 
 - **WHEN** the command's declared variable list is read
-- **THEN** it contains `AUTH_DATABASE_URL`, `TAYZU_OPERATOR_ID` and the email variables, and not `BETTER_AUTH_SECRET`, `DATABASE_URL` or `CERBOS_ADDRESS`
+- **THEN** it contains `AUTH_DATABASE_URL`, `TAYZU_OPERATOR_ID` and the email variables, among them the provider's endpoint, and not `BETTER_AUTH_SECRETS`, `BETTER_AUTH_SECRET`, `ACS_CONNECTION_STRING`, `DATABASE_URL` or `CERBOS_ADDRESS`
+
+#### Scenario: The command authenticates to the email provider as the operator
+
+- **GIVEN** a real email provider configured for the command
+- **WHEN** the command sends its notice
+- **THEN** the provider is reached with a token from the operator's own signed-in cloud identity, and the command refuses to start when a connection string variable is set
 
 #### Scenario: The command refuses to run without telemetry
 
@@ -881,3 +896,54 @@ an unknown and a known address.
 
 - **WHEN** the probe runs
 - **THEN** the non-sending sender discards every message
+
+### Requirement: Passwords are stored with the platform's password hash
+
+Every password the platform stores MUST be hashed by the platform's own password hash
+function: scrypt with `N = 2^15`, `r = 8`, `p = 3`, a random salt of at least 16 bytes and a
+64-byte derived key, in a self-describing format that names the algorithm and its cost
+parameters, and compared in constant time. The function MUST NFC-normalize the password
+before hashing and before verifying, and MUST apply no other normalization. A stored hash in
+the authentication library's earlier `salt:key` format MUST still verify, through that
+library's own verification, and a successful local sign-in that verifies a hash in that
+format, or in the platform's format with a lower cost than the current one, MUST rewrite it
+in the current format. The rewrite MUST NOT overwrite a hash that changed since the sign-in
+read it, and MUST NOT change the answer, the timing or the telemetry of a failed sign-in.
+A failed verification against a hash weaker than the current cost (the earlier format, or
+the platform's format with lower cost parameters) MUST also compute one hash at the current
+cost, so that a failed sign-in takes as long as a sign-in for an unknown email.
+A stored value in neither format MUST fail verification.
+
+#### Scenario: A new password is stored in the current format
+
+- **WHEN** a password is set through acceptance, user creation, the bootstrap, `/change-password` or a reset
+- **THEN** the stored hash names scrypt with `N = 2^15`, `r = 8` and `p = 3` and verifies at sign-in
+
+#### Scenario: A legacy hash still signs in and is upgraded
+
+- **GIVEN** a user whose stored hash is in the earlier `salt:key` format
+- **WHEN** they sign in with the correct password
+- **THEN** the sign-in succeeds and the stored hash is now in the current format, and the next sign-in still succeeds
+
+#### Scenario: A failed sign-in does not touch the hash
+
+- **GIVEN** a user whose stored hash is in the earlier format
+- **WHEN** they sign in with a wrong password
+- **THEN** the answer is the uniform sign-in failure, the stored hash is unchanged, and no rehash event or write happens
+
+#### Scenario: A failed sign-in against a weaker hash costs the same as an unknown user
+
+- **GIVEN** a user whose stored hash is in the earlier format, or in the platform's format with a lower cost than the current one
+- **WHEN** they sign in with a wrong password
+- **THEN** the verification also computes one hash at the current cost, and the failure is in the same timing class as a sign-in for an email that has no account
+
+#### Scenario: A rehash never overwrites a concurrent reset
+
+- **GIVEN** a sign-in with the old password whose hash read happens before a reset commits
+- **WHEN** the sign-in's rehash runs after the reset
+- **THEN** the reset's hash is kept, and the sign-in is refused as it is today
+
+#### Scenario: A malformed stored hash fails closed
+
+- **WHEN** a stored hash names an unknown algorithm, has malformed parameters or has a truncated key
+- **THEN** verification fails and the sign-in is refused like a wrong password

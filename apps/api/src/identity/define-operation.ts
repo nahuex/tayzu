@@ -3,8 +3,10 @@
  * decisions Q45 and Q57). Order: the caller's role in the caller's own tenant
  * (no target), then the target is resolved on the server, then Cerbos is asked
  * again with the target's real tenant, then the handler runs. Any Cerbos error,
- * malformed context or empty role list denies. The unwrapped oRPC builder is
- * never exported from this module; the brand is what the structure test checks.
+ * malformed context or empty role list denies; a Cerbos error is reported as an
+ * internal error, not counted as a deny (048 design D11). The unwrapped oRPC
+ * builder is never exported from this module; the brand is what the structure
+ * test checks.
  */
 import { isProcedure, os, type Route } from '@orpc/server';
 import {
@@ -16,6 +18,7 @@ import {
 import { emitIdentityEvent } from '@tayzu/auth';
 import { recordAuthzDecision } from '@tayzu/catalog';
 
+import { reportAuthzEngineError } from './authz-engine-error.js';
 import { buildIdentityResource, type IdentityOperation } from './identity-attributes.js';
 import type {
   IdentityTargetKind,
@@ -127,12 +130,31 @@ function parseCaller(context: RawContext): CallerContext {
   };
 }
 
-type Run<TOutput> = (args: { context: RawContext; input: unknown }) => Promise<TOutput>;
+type Run<TOutput> = (args: {
+  context: RawContext;
+  input: unknown;
+  path: readonly string[];
+}) => Promise<TOutput>;
 
 /** The only place the unwrapped builder is touched; not exported. */
 function makeProcedure<TOutput>(route: Route | undefined, run: Run<TOutput>) {
   const builder = os.$context<RawContext>();
   return (route === undefined ? builder : builder.route(route)).handler(run);
+}
+
+type AuthzOutcome = 'allow' | 'deny' | 'error';
+
+/**
+ * An engine error fails closed with the usual answer (Q28), but is logged and counted as an
+ * internal error, never as a deny (048 design D11). Operation name and error type only.
+ */
+function engineErrorForbidden(
+  operation: string,
+  kind: ResourceKind,
+  action: string,
+): IdentityForbiddenError {
+  reportAuthzEngineError(operation, kind, action);
+  return new IdentityForbiddenError();
 }
 
 export type DefineIdentityOperation = <TOutput>(
@@ -142,13 +164,13 @@ export type DefineIdentityOperation = <TOutput>(
 export function createDefineIdentityOperation(
   deps: IdentityOperationDeps,
 ): DefineIdentityOperation {
-  /** One Cerbos question; anything but an explicit allow is a deny. */
+  /** One Cerbos question; anything but an explicit allow is a deny, and a throw is an `error`. */
   async function isAllowed(
     caller: CallerContext,
     kind: ResourceKind,
     action: string,
     resource: { readonly id: string; readonly attr: ResourceAttributes },
-  ): Promise<boolean> {
+  ): Promise<AuthzOutcome> {
     try {
       const checked = await deps.authz.checkResources({
         principal: {
@@ -163,9 +185,10 @@ export function createDefineIdentityOperation(
           },
         ],
       });
-      return checked.results[0]?.isAllowed(action) === true;
+      return checked.results[0]?.isAllowed(action) === true ? 'allow' : 'deny';
     } catch {
-      return false;
+      // The engine's message never leaves this function (no free text, design D11).
+      return 'error';
     }
   }
 
@@ -176,13 +199,17 @@ export function createDefineIdentityOperation(
       kind === RESOURCE_KINDS.serviceAccount ? { accountKind: 'service' } : {};
     // The targetless check of a listing names the fixed id `list`; every other one names `new`.
     const callerResourceId = action === 'list' ? 'list' : 'new';
-    const procedure = makeProcedure(options.route, async ({ context, input }) => {
+    const procedure = makeProcedure(options.route, async ({ context, input, path }) => {
       const caller = parseCaller(context);
+      // The procedure name is its dotted router path, as the step-up interceptor's `operation`.
+      const operation = path.join('.');
 
-      const callerAllowed = await isAllowed(caller, kind, action, {
+      const callerOutcome = await isAllowed(caller, kind, action, {
         id: callerResourceId,
         attr: buildAttributes(caller.tenantId, callerExtra),
       });
+      if (callerOutcome === 'error') throw engineErrorForbidden(operation, kind, action);
+      const callerAllowed = callerOutcome === 'allow';
       recordAuthzDecision(
         { tenantId: caller.tenantId, actor: caller.actor },
         kind,
@@ -198,7 +225,7 @@ export function createDefineIdentityOperation(
           : await deps.targetResolver.resolve({ tenantId: caller.tenantId }, declared);
 
       if (target !== undefined) {
-        const targetAllowed = await isAllowed(caller, kind, action, {
+        const targetOutcome = await isAllowed(caller, kind, action, {
           id: target.id,
           attr: buildIdentityResource({
             operation: TARGET_OPERATION[kind],
@@ -223,7 +250,8 @@ export function createDefineIdentityOperation(
               : { moderatedBlueprints: target.attributes.moderatedBlueprints }),
           }).attr as ResourceAttributes,
         });
-        if (!targetAllowed) {
+        if (targetOutcome === 'error') throw engineErrorForbidden(operation, kind, action);
+        if (targetOutcome === 'deny') {
           recordAuthzDecision(
             { tenantId: caller.tenantId, actor: caller.actor },
             kind,

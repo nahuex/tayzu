@@ -23,9 +23,10 @@ topology or trust configuration, so it is still never logged or echoed.
 | ------------------------------------------------------------------------------------------------ | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DATABASE_URL`                                                                                   | Secret    | Runtime pool as `tayzu_app` (password inside). Also what `db:migrate` reads today. Outside test, startup refuses a role that is a superuser, has `BYPASSRLS` or owns a `catalog_*` table.                                                                                                                                                                                                                                                       | Required, non-blank. `sslmode=verify-full` outside the test harness (`createPool`).                                                                                                                                                                                                                 |
 | `AUTH_DATABASE_URL`                                                                              | Secret    | Better Auth pool as `tayzu_auth`. Never falls back to `DATABASE_URL`. Same startup role assertion as `DATABASE_URL`.                                                                                                                                                                                                                                                                                                                            | Required, non-blank. `sslmode=verify-full` outside the test harness.                                                                                                                                                                                                                                |
-| `BETTER_AUTH_SECRET`                                                                             | Secret    | Better Auth's one secret: cookie signing and the encryption key for the data below.                                                                                                                                                                                                                                                                                                                                                             | Required, at least 32 characters.                                                                                                                                                                                                                                                                   |
+| `BETTER_AUTH_SECRETS`                                                                            | Secret    | Better Auth's versioned secrets (`<version>:<value>,...`, the first current; `048` D4): the current one signs cookies, every listed one decrypts the data below.                                                                                                                                                                                                                                                                                | Required, each value at least 32 characters. `BETTER_AUTH_SECRET` is retired and refused.                                                                                                                                                                                                           |
 | `VISMA_CONNECT_CLIENT_SECRET`                                                                    | Secret    | OAuth client secret for Visma Connect.                                                                                                                                                                                                                                                                                                                                                                                                          | All three `VISMA_CONNECT_*` variables or none. When any is set, each is required and non-blank.                                                                                                                                                                                                     |
-| `ACS_CONNECTION_STRING`                                                                          | Secret    | Azure Communication Services connection string of the dedicated send-only resource for invitation and notice email (`043` design D5 and Q28). Read by `apps/api/src/config.ts` from `043` task 6.5.                                                                                                                                                                                                                                             | Required when `EMAIL_PROVIDER` is `acs` (`043` task 6.5).                                                                                                                                                                                                                                           |
+| `ACS_ENDPOINT`                                                                                   | Sensitive | Endpoint of the dedicated send-only Azure Communication Services resource for invitation and notice email (`043` design D5; `048` design D13). The API and the jobs authenticate to it with a managed identity, the operator CLI with the operator's Azure CLI login, so no ACS credential is stored. `046`'s IaC grants that identity its Azure role on the resource.                                                                          | Required when `EMAIL_PROVIDER` is `acs`: an absolute `https` URL. `ACS_CONNECTION_STRING` is retired: a set value fails startup of the API and of every script, naming only the variable.                                                                                                           |
+| `AZURE_CLIENT_ID`                                                                                | Sensitive | Client id of the user-assigned managed identity that the API and the jobs use for Azure Communication Services (`048` design D13). An identifier, not a credential. The operator CLI does not read it.                                                                                                                                                                                                                                          | Optional: without it the system-assigned identity is used.                                                                                                                                                                                                                                          |
 | `IDENTITY_TOKEN_HMAC_SECRET`                                                                     | Secret    | Key of the HMAC-SHA256 that turns a recipient email into the cap key stored in `auth.rate_limit` (`043` Q93, `apps/api/src/identity/recipient-key.ts`). Read by `apps/api/src/config.ts`.                                                                                                                                                                                                                                                       | Required outside `NODE_ENV=test`: a deployed environment without it fails startup. At least 32 bytes. Never printed.                                                                                                                                                                                |
 | `OTEL_EXPORTER_OTLP_HEADERS` and per-signal `OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_HEADERS`   | Secret    | Collector authentication headers, read by the OpenTelemetry exporters from the process environment, not by Tayzu code.                                                                                                                                                                                                                                                                                                                          | Not validated by Tayzu.                                                                                                                                                                                                                                                                             |
 | `EMAIL_PROVIDER`                                                                                 | Sensitive | Email provider: `acs` or `none` (the non-sending sender; DAST exports it). `043` task 6.5.                                                                                                                                                                                                                                                                                                                                                      | Required outside `NODE_ENV=test`; unset fails closed.                                                                                                                                                                                                                                               |
@@ -61,6 +62,7 @@ variables of one row are both read, and a missing one takes the default.
 | `PRE_AUTH_PASSWORD_CHECK_RATE_LIMIT_MAX`, `..._WINDOW_SECONDS`       | 10 per 60 s       | Routes that check the current password, per IP and per user.                                                   |
 | `RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_SECONDS`                        | 600 per 60 s      | Per-principal budget on `/v1/*`.                                                                               |
 | `TOKEN_EXCHANGE_RATE_LIMIT_MAX`, `..._WINDOW_SECONDS`                | 30 per 60 s       | `POST /v1/auth/token`, per IP.                                                                                 |
+| `TOKEN_EXCHANGE_CLIENT_RATE_LIMIT_MAX`, `..._WINDOW_SECONDS`         | 60 per 60 s       | `POST /v1/auth/token`, per submitted client id, after the per-IP bucket.                                       |
 | `BACKCHANNEL_LOGOUT_RATE_LIMIT_PER_MINUTE`                           | 600               | Back-channel logout, per source IP.                                                                            |
 | `PASSWORD_RESET_REQUEST_RATE_LIMIT_MAX`, `..._WINDOW_SECONDS`        | 10 per 60 s       | Reset request route, per IP.                                                                                   |
 | `PASSWORD_RESET_CONFIRM_RATE_LIMIT_MAX`, `..._WINDOW_SECONDS`        | 10 per 60 s       | Reset confirm route, per IP.                                                                                   |
@@ -73,13 +75,43 @@ variables of one row are both read, and a missing one takes the default.
 | `PASSWORD_RESET_MIN_RESPONSE_MS`                                     | 400               | Minimum response time of the reset request route (the confirm route is not padded), an integer from 1 to 5000. |
 | `BODY_LIMIT_BYTES`                                                   | 1,048,576         | Maximum request body.                                                                                          |
 
+### Proxy trust
+
+Settings, not secrets (`048` design D2, Resolved decision Q6). They decide
+which `X-Forwarded-For` values become the client address that keys every
+per-address limiter.
+
+| Variable            | Default (test only)                            | What it sets                                                                                                                                   |
+| ------------------- | ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TRUST_PROXY_HOPS`  | the loopback, link-local and unique-local list | The number of proxy hops in front of the API, an integer from 1 to 5.                                                                          |
+| `TRUST_PROXY_CIDRS` | (as above)                                     | Comma-separated IPv4 or IPv6 blocks (or bare addresses) a trusted hop must come from. A hop outside them, or past the count, is never trusted. |
+
+Both are required outside `NODE_ENV=test`, and one without the other fails
+startup in every environment. `046` sets them for the deployed environment:
+the hop count of the Container Apps ingress (and of a WAF, if one is put in
+front of it) and the peer range of the environment's infrastructure subnet,
+verified in the sandbox. CI and the e2e and DAST stacks use one hop from
+loopback (`127.0.0.1/32,::1/128`).
+
 ### Migrations
 
-`db:migrate` (`packages/db/src/run-migrations.ts`) reads `DATABASE_URL`, the
-runtime `tayzu_app` URL, today. A separate `MIGRATION_DATABASE_URL` for the
-`tayzu_migrator` role is not wired: no code reads that variable. Wiring it,
-is a gate for the first deployment (Q58). Until then, do not assume the
-migrator role is separate in any deployed environment.
+`db:migrate` (`packages/db/src/run-migrations.ts`) reads only
+`MIGRATION_DATABASE_URL`, the connection string of the migration role
+(`048` design D1, Resolved decision Q5). It is always required and never falls
+back to `DATABASE_URL`: unset or blank, the command stops before connecting
+with a fixed message that names only the variable. The value is a
+pipeline-only secret: the deployment pipeline (`046`) holds it for the
+migration step, no runtime process reads it, and it is rotated with the
+migration role's password. In Azure the role is `tayzu_migrator`, provisioned
+with `CREATEROLE` and `CREATE` on the database by `046`'s IaC; CI and the e2e
+and DAST scripts point it at the throwaway database's owner. Turborepo hashes
+only this variable for `db:migrate` (`turbo.json`).
+
+Before applying anything, the command checks `current_user` and refuses, with
+a fixed message that names no role, user or host, to run as any runtime role
+(`RUNTIME_DATABASE_ROLES` of `@tayzu/db`: `tayzu_app`, `tayzu_auth`,
+`tayzu_purge`, `tayzu_deletion_admin`), so pasting a runtime URL into the
+pipeline cannot run DDL as that role.
 
 The startup assertion that the runtime roles are not privileged is wired
 (task 25.3, Q62). Outside test, `createAppFromEnv` checks `current_user` of
@@ -89,10 +121,9 @@ message, naming no role, host or password, when the role is a superuser, has
 pointing either URL at the migrator or the bootstrap role fails startup.
 
 The `jwt` plugin's signing key pair is generated by Better Auth and stored in
-the database, with its private key encrypted with a key derived from
-`BETTER_AUTH_SECRET`. Rotating that secret is therefore also how the signing
-key's protection, and every other value encrypted under it, is rotated (see
-below).
+the database, with its private key encrypted under the current version of
+`BETTER_AUTH_SECRETS`. The signing key pair itself is rotated separately (see
+"Rotating the JWKS signing key" under the change procedure).
 
 ## Owner and rotation of the identity secrets
 
@@ -100,46 +131,43 @@ The owner is the team that holds the Key Vault secret and runs its rotation.
 Each procedure below follows the [Change procedure](#change-procedure): a new
 Key Vault version, a new app revision, then revocation of the old version.
 
-| Secret                                                                            | Owner    | Rotation                                                                              |
-| --------------------------------------------------------------------------------- | -------- | ------------------------------------------------------------------------------------- |
-| `ACS_CONNECTION_STRING`                                                           | Platform | [Communication Services connection string](#communication-services-connection-string) |
-| `IDENTITY_TOKEN_HMAC_SECRET`                                                      | Platform | [Recipient cap key secret](#recipient-cap-key-secret)                                 |
-| `AUTH_DATABASE_URL` of the jobs and the CLIs (the `tayzu_auth` password)          | Platform | [Maintenance jobs](#maintenance-jobs-and-the-bootstrap-cli)                           |
-| `PURGE_DATABASE_URL` of the purge job (the `tayzu_purge` password)                | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)                            |
-| `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password) | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)                            |
+| Secret                                                                               | Owner    | Rotation                                                    |
+| ------------------------------------------------------------------------------------ | -------- | ----------------------------------------------------------- |
+| `IDENTITY_TOKEN_HMAC_SECRET`                                                         | Platform | [Recipient cap key secret](#recipient-cap-key-secret)       |
+| `AUTH_DATABASE_URL` of the jobs and the CLIs (the `tayzu_auth` password)             | Platform | [Maintenance jobs](#maintenance-jobs-and-the-bootstrap-cli) |
+| `PURGE_DATABASE_URL` of the purge job (the `tayzu_purge` password)                   | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
+| `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password)    | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
+| `PURGE_WARNING_DATABASE_URL` of the warning job (the `tayzu_purge_warning` password) | Platform | [Pre-purge warning job](#pre-purge-warning-job)             |
 
 The credential lifecycle of machine credentials (the 90-day cadence and the
 immediate cutover of a rotation) is a policy, not a Key Vault secret: it is in
 [Data retention and identity runbooks](data-retention.md#credential-rotation-cadence)
 and [ADR-0018](../adr/0018-credential-rotation-immediate-cutover.md).
 
-### Communication Services connection string
+### Communication Services access
 
-`ACS_CONNECTION_STRING` is the connection string of a **dedicated send-only**
-Azure Communication Services resource that serves only the invitation and notice
+Since `048` (design D13, Resolved decision Q13) no ACS credential exists, so
+there is nothing to rotate. `ACS_ENDPOINT` names a **dedicated send-only** Azure
+Communication Services resource that serves only the invitation and notice
 email (`043` design D5 and Q28; the password reset email and the notices of `044`
-use it too). The resource is restricted to the verified
-sender domain, so a leaked string cannot send as another domain, but it can
-still send as this one. A managed identity instead of a connection string is a
-first-deployment gate (Q28). Two readers hold it: `apps/api`, and the
-`recover:admin-mfa` CLI (`044` D12), the first script to hold a secret that can
-send as the platform domain. Both read it only when `EMAIL_PROVIDER` is `acs`.
+use it too), restricted to the verified sender domain.
 
-Change procedure:
+- The API and the jobs authenticate with a managed identity
+  (`ManagedIdentityCredential`), user-assigned when `AZURE_CLIENT_ID` is set,
+  else system-assigned. `046`'s IaC grants that identity its Azure role on the
+  ACS resource and nothing else.
+- The `recover:admin-mfa` CLI (`044` D12) authenticates with the operator's own
+  Azure CLI login (`AzureCliCredential`), obtained under just-in-time access
+  through PIM. It reads neither a connection string nor `AZURE_CLIENT_ID`.
+- The manual smoke script `apps/api/scripts/acs-email-smoke.ts` uses the same
+  operator login. It is never run in CI.
+- A set `ACS_CONNECTION_STRING` fails startup of the API and of every script,
+  naming only the variable, so a leftover copy of the retired secret cannot be
+  used by mistake.
 
-1. Create the new key on the ACS resource and a new version of the Key Vault
-   secret with the new connection string.
-2. Start a new app revision so the new value is resolved. If the string is
-   missing the revision fails to start and the previous revision keeps serving.
-3. Update the operator environment's copy: the next `recover:admin-mfa` run must
-   read the new version from Key Vault (see
-   [Operator CLI](#operator-cli-recover-admin-mfa)). A CLI run started before
-   this step still holds the old string.
-4. Once the new revision is healthy and the operator environment reads the new
-   version, regenerate the old key on the ACS resource, which revokes it.
-
-Suspected exposure is handled the same way, immediately. While it is handled,
-flip the [kill switch](#email-controls) if mail must stop at once.
+Suspected misuse of the identity is handled by removing its role assignment on
+the ACS resource. While it is handled, flip the
+[kill switch](#email-controls) if mail must stop at once.
 
 ### Recipient cap key secret
 
@@ -210,17 +238,17 @@ error that names the variable and never a value.
 | `AUTH_DATABASE_URL`                                             | Yes      | Yes       | Yes           | Yes                     | Secret    | Platform                        |
 | `CERBOS_ADDRESS`                                                | Yes      | Yes       | Yes           | **No**                  | Sensitive | Platform                        |
 | `TAYZU_OPERATOR_ID`                                             | No       | Yes       | Yes           | Yes                     | Sensitive | The operator who starts the run |
-| `BETTER_AUTH_SECRET`                                            | **No**   | **No**    | Yes           | **No**                  | Secret    | Platform                        |
+| `BETTER_AUTH_SECRETS`                                           | **No**   | **No**    | Yes           | **No**                  | Secret    | Platform                        |
 | `IDENTITY_TOKEN_HMAC_SECRET`                                    | No       | No        | No            | **No**                  | Secret    | Platform                        |
 | `EMAIL_PROVIDER`, `EMAIL_SENDER_ADDRESS`                        | No       | No        | No            | Yes                     | Sensitive | Platform                        |
-| `ACS_CONNECTION_STRING`                                         | No       | No        | No            | Yes, when `acs`         | Secret    | Platform                        |
+| `ACS_ENDPOINT`                                                  | No       | No        | No            | Yes, when `acs`         | Sensitive | Platform                        |
 | `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST`                              | No       | No        | No            | Yes, for a real sender  | Sensitive | Platform                        |
 | `EMAIL_DISABLED_TENANT_IDS`, `INVITATION_EMAIL_KILL_SWITCH`     | No       | No        | No            | Optional                | Sensitive | Platform                        |
 | `OTEL_EXPORTER_OTLP_*_ENDPOINT`, `OTEL_EXPORTER_OTLP_*_HEADERS` | Yes      | Yes       | Yes           | Yes, required           | Sensitive | Platform                        |
 | `TAYZU_TELEMETRY_DISABLED`                                      | Yes      | Yes       | Yes           | Refused when true       | Setting   | Platform                        |
 
 The `recover:admin-mfa` CLI also takes the argument `--approver <opaque id>`
-(not an environment variable). It has no `BETTER_AUTH_SECRET` (it cannot sign a
+(not an environment variable). It has no `BETTER_AUTH_SECRETS` (it cannot sign a
 cookie or decrypt a factor secret), no `DATABASE_URL`, no `CERBOS_ADDRESS` and
 no recipient key secret: it has no cap store, so its single notice is outside
 the recipient caps. A test asserts its variable list.
@@ -237,7 +265,7 @@ the recipient caps. A test asserts its variable list.
   policy bundle and configuration as the `apps/api` revision's (design D9).
   Whether a job execution completes while its sidecar keeps running is verified
   with `010` before the first deployment.
-- **Neither job holds `BETTER_AUTH_SECRET`.** The reconcile's shed is
+- **Neither job holds `BETTER_AUTH_SECRETS`.** The reconcile's shed is
   parameterized SQL on its `tayzu_auth` pool and builds no Better Auth instance
   (Resolved decision Q114), so it cannot sign a session cookie or decrypt the
   `jwt` key. Only the app and the out-of-band bootstrap CLI hold it.
@@ -276,9 +304,10 @@ password: the person uses the reset flow for that.
 operator environment, under Azure PIM just-in-time access with a personal
 account. Never from a laptop, never with a shared account.
 
-**How the operator obtains the secrets.** `AUTH_DATABASE_URL` and
-`ACS_CONNECTION_STRING` are a Key Vault read under the PIM role. They are held in
-the process environment of the run only. They are never typed into a shell,
+**How the operator obtains the secrets.** `AUTH_DATABASE_URL` is a Key Vault
+read under the PIM role, held in the process environment of the run only. The
+email provider is reached with the operator's own `az login` under the same PIM
+activation (`048` design D13): no ACS secret exists. The secrets are never typed into a shell,
 never written to a file and never left in a shell history. The telemetry
 variables are set the same way. The environment is discarded at the end of the
 run.
@@ -336,15 +365,15 @@ either role. Like every database URL here, neither is ever printed, and
 harness. The two roles are created by migration `0013` with no password: the
 password is set out of band, never in a migration.
 
-| Variable                                                                                         | Purge job | Reversal | Class               | Owner                                                          |
-| ------------------------------------------------------------------------------------------------ | --------- | -------- | ------------------- | -------------------------------------------------------------- |
-| `PURGE_DATABASE_URL`                                                                             | Yes       | **No**   | Secret              | Platform                                                       |
-| `REVERSAL_DATABASE_URL`                                                                          | **No**    | Yes      | Secret              | Platform                                                       |
-| `TAYZU_OPERATOR_ID`                                                                              | **No**    | Yes      | Sensitive           | The maintenance workflow, from its authenticated actor         |
-| `TAYZU_TENANT_ID`                                                                                | **No**    | Yes      | Sensitive           | The maintenance workflow, from its validated `tenant_id` input |
-| `DATABASE_URL`, `AUTH_DATABASE_URL`, `BETTER_AUTH_SECRET`, `CERBOS_ADDRESS`, the email variables | **No**    | **No**   | Secret or Sensitive | Platform                                                       |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` (and per-signal variants), `OTEL_EXPORTER_OTLP_*_HEADERS`          | Yes       | Yes      | Sensitive           | Platform                                                       |
-| `TAYZU_TELEMETRY_DISABLED`                                                                       | Yes       | Yes      | Setting             | Platform                                                       |
+| Variable                                                                                          | Purge job | Reversal | Class               | Owner                                                          |
+| ------------------------------------------------------------------------------------------------- | --------- | -------- | ------------------- | -------------------------------------------------------------- |
+| `PURGE_DATABASE_URL`                                                                              | Yes       | **No**   | Secret              | Platform                                                       |
+| `REVERSAL_DATABASE_URL`                                                                           | **No**    | Yes      | Secret              | Platform                                                       |
+| `TAYZU_OPERATOR_ID`                                                                               | **No**    | Yes      | Sensitive           | The maintenance workflow, from its authenticated actor         |
+| `TAYZU_TENANT_ID`                                                                                 | **No**    | Yes      | Sensitive           | The maintenance workflow, from its validated `tenant_id` input |
+| `DATABASE_URL`, `AUTH_DATABASE_URL`, `BETTER_AUTH_SECRETS`, `CERBOS_ADDRESS`, the email variables | **No**    | **No**   | Secret or Sensitive | Platform                                                       |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` (and per-signal variants), `OTEL_EXPORTER_OTLP_*_HEADERS`           | Yes       | Yes      | Sensitive           | Platform                                                       |
+| `TAYZU_TELEMETRY_DISABLED`                                                                        | Yes       | Yes      | Setting             | Platform                                                       |
 
 `TAYZU_TENANT_ID` is the reversal's input, not its configuration (Resolved
 decision Q172): `cancel-org-deletion.ts` reads it directly and
@@ -372,6 +401,46 @@ tayzu_deletion_admin PASSWORD`, then a new Key Vault version of
   rotate while no reversal execution is running; the next start reads the new
   version.
 - **Suspected exposure** of either is handled the same way, immediately.
+
+### Pre-purge warning job
+
+`048` (design D14, Resolved decisions Q12, Q23 and Q24) adds a third
+Container Apps Job, `identity:purge-warning`, run daily. It emails an
+organization's administrators 24 to 48 hours before its purge. Like the purge
+and the reversal, it has **its own identity** and its own Key Vault
+reference, and `runScript` asserts its roles (`current_user`) at start,
+refusing to run as any other role, the owner included. It refuses to start,
+before any pool or email, with `TAYZU_TELEMETRY_DISABLED=true` or no OTLP
+endpoint. Migration `0017` creates `tayzu_purge_warning` with no password.
+
+| Variable                                                                                     | Warning job       | Class     | Owner    |
+| -------------------------------------------------------------------------------------------- | ----------------- | --------- | -------- |
+| `PURGE_WARNING_DATABASE_URL`                                                                 | Yes               | Secret    | Platform |
+| `AUTH_DATABASE_URL` (`tayzu_auth`: the administrators' addresses and the notice buckets)     | Yes               | Secret    | Platform |
+| `IDENTITY_TOKEN_HMAC_SECRET` (the per-recipient notice key)                                  | Yes               | Secret    | Platform |
+| `EMAIL_PROVIDER`, `EMAIL_SENDER_ADDRESS`, `ACS_ENDPOINT`, `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST` | Yes               | Sensitive | Platform |
+| `AZURE_CLIENT_ID` (the job's user-assigned managed identity)                                 | Optional          | Sensitive | Platform |
+| `EMAIL_DISABLED_TENANT_IDS`, `INVITATION_EMAIL_KILL_SWITCH`                                  | Optional          | Sensitive | Platform |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` (and per-signal variants), `OTEL_EXPORTER_OTLP_*_HEADERS`      | Yes, required     | Sensitive | Platform |
+| `TAYZU_TELEMETRY_DISABLED`                                                                   | Refused when true | Setting   | Platform |
+| `DATABASE_URL`, `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL`, `BETTER_AUTH_SECRETS`         | **No**            | Secret    | Platform |
+
+- **`PURGE_WARNING_DATABASE_URL`** is the `tayzu_purge_warning` secret, held by
+  the warning job alone. The role reads only the tenant id, the purge date, the
+  state and the warned time of a pending marker due in 24 to 48 hours, never
+  the requesting actor, and writes only `warned_at`, once, to the database's
+  own `now()`. Rotation: `ALTER ROLE tayzu_purge_warning PASSWORD` with an
+  administrative role, then a new Key Vault version of
+  `PURGE_WARNING_DATABASE_URL` ([Change procedure](#change-procedure) steps 1
+  and 2). The job resolves the secret when an execution starts, so the
+  rotation affects the next daily run. Revoke the old version once a run on
+  the new one has succeeded. A run that fails on a revoked password claims
+  nothing, and the next run warns the markers still in the window.
+- **No ACS secret.** The job reaches Azure Communication Services through its
+  managed identity ([Communication Services access](#communication-services-access)).
+- **Suspected exposure** is handled the same way, immediately. The worst a
+  leaked URL allows is marking an in-window marker as warned, which suppresses
+  that organization's warning, never its purge or its reversal.
 
 ### OIDC federation of the maintenance workflow
 
@@ -436,13 +505,10 @@ Rotation procedure, the same for every secret:
 2. For a database role password, first `ALTER ROLE ... PASSWORD` on the server
    (using an administrative role), then update the Key Vault secret and the
    URL that embeds it (`DATABASE_URL`, `AUTH_DATABASE_URL`,
-   `PURGE_DATABASE_URL` or `REVERSAL_DATABASE_URL`).
-3. For `BETTER_AUTH_SECRET`, generate at least 32 random characters
-   (`openssl rand -base64 48`). Rotating it invalidates existing sessions and
-   makes the encrypted TOTP secrets, backup codes, OAuth tokens and `jwt`
-   private keys unreadable, so they must be re-encrypted or regenerated first.
-   Schedule it and announce it. Adopting Better Auth's versioned `secrets`
-   array is a recorded residual risk.
+   `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL` or `PURGE_WARNING_DATABASE_URL`).
+3. For `BETTER_AUTH_SECRETS` (`048` design D4), follow
+   [Rotating the authentication secrets](#rotating-the-authentication-secrets)
+   below instead of replacing the value.
 4. For `VISMA_CONNECT_CLIENT_SECRET`, rotate it at Visma Connect first, then
    in Key Vault.
 5. Restart the Container App revision so the new value is resolved. If the
@@ -451,3 +517,45 @@ Rotation procedure, the same for every secret:
 6. Revoke the old secret version once the new revision is healthy.
 
 Never paste a secret into chat, an issue, a log or a commit.
+
+### Rotating the authentication secrets
+
+`BETTER_AUTH_SECRETS` is a list, `<version>:<value>,...`, whose first entry is
+the current one. Better Auth encrypts TOTP secrets, backup codes, OAuth tokens
+and the `jwt` private key in an envelope that names the version it used, and
+decrypts with whichever listed version the envelope names. Cookies are signed
+with the current version only.
+
+1. Generate a new value of at least 32 random characters
+   (`openssl rand -base64 48`) and pick the next version number (greater than
+   every version in the list).
+2. Prepend it: `2:<new>,1:<old>`. Store the new list as a new Key Vault
+   version and restart the revision (steps 1, 5 and 6 above).
+3. **Every session is signed out.** Cookies signed with the old version no
+   longer resolve, so schedule the rotation and announce it. Data encrypted
+   under the old version stays readable, and new writes use the new one.
+4. Keep the old entry for as long as any stored value may still be encrypted
+   under it. Remove it only after every such value has been re-encrypted or
+   has expired: a factor secret or backup code is re-encrypted when it is next
+   rewritten (for example a re-enrolment or a spent backup code), not on its
+   own.
+5. `BETTER_AUTH_SECRET` (the old single value) is retired: the API and the
+   bootstrap CLI refuse to start when it is set.
+
+### Rotating the JWKS signing key
+
+The `jwt` plugin signs the token-exchange JWTs with the newest key in
+`auth.jwks` that has no `expires_at` in the past, and creates a new key pair
+when none is live. It publishes every key whose `expires_at` is unset or less
+than its grace period (30 days by default) in the past. Tayzu sets no
+automatic rotation interval (Resolved decision Q9), so a rotation is manual:
+
+1. Under just-in-time access, as the migration role, set
+   `expires_at = now()` on the current row of `auth.jwks`. Change no other
+   column and delete no row.
+2. The next token the API signs creates a new key pair, encrypted under the
+   current version of `BETTER_AUTH_SECRETS`.
+3. The old public key stays in the published key set for the grace period, so
+   tokens it signed keep verifying until they expire (they live one hour).
+4. After the grace period the old row is no longer published. It can be
+   deleted.

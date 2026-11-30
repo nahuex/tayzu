@@ -109,6 +109,7 @@ import {
 import {
   PLAN_AUTHORIZED,
   defineCatalogOperation,
+  guardCheckResource,
   inputString,
   maskUserIdentifier,
 } from './pipeline.js';
@@ -980,6 +981,12 @@ async function mayUpdateReferrer(
   if (attributes === undefined) return false;
   const roles = ctx.principal?.roles ?? [];
   if (roles.length === 0) return false;
+  // 048 design D10 (Q32): stored values are shape-guarded like caller input.
+  const resource = guardCheckResource(
+    RESOURCE_KINDS.catalogEntity,
+    maskUserIdentifier(blueprint, identifier),
+    { blueprintId: blueprint, ...attributes },
+  );
   const response = await authz.checkResources({
     principal: {
       id: ctx.actor.id,
@@ -993,8 +1000,8 @@ async function mayUpdateReferrer(
       {
         resource: {
           kind: RESOURCE_KINDS.catalogEntity,
-          id: maskUserIdentifier(blueprint, identifier),
-          attr: buildAttributes(ctx.tenantId, { blueprintId: blueprint, ...attributes }),
+          id: resource.id,
+          attr: buildAttributes(ctx.tenantId, resource.attributes),
         },
         actions: ['update'],
       },

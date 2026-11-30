@@ -78,6 +78,7 @@ import {
 import { TEST_PASSWORD, TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
 import { enrollTotp, signInWithTotp } from './__fixtures__/fresh-mfa.js';
 import { harnessPools, type HarnessPools } from './__fixtures__/pools.js';
+import { guardVerificationRow } from './__fixtures__/verification-row-guard.js';
 import { createMfaResetService, type MfaResetService } from './identity/mfa-reset.js';
 import { createResetTokenStore } from './identity/reset-token-store.js';
 import { createWithUserLock } from './identity/user-lock.js';
@@ -909,13 +910,21 @@ describe('Declared telemetry is emitted (task 12.2)', () => {
     it('expired: a token past its expiry', async () => {
       const account = await createAccount();
       const issued = await store().issue(account.userId);
-      await authPool.query(
-        `update auth.verification set expires_at = now() - interval '1 second' where identifier = $1`,
-        [`password-reset:${issued.id}`],
-      );
-      await harness.reset();
+      // Other suites' issue() and Better Auth's cleanup delete every expired row; the
+      // guard keeps this one until the confirm has read it (see the fixture).
+      const guard = await guardVerificationRow(authPool, `password-reset:${issued.id}`);
+      let answer: Awaited<ReturnType<typeof postConfirm>>;
+      try {
+        await authPool.query(
+          `update auth.verification set expires_at = now() - interval '1 second' where identifier = $1`,
+          [`password-reset:${issued.id}`],
+        );
+        await harness.reset();
 
-      const answer = await postConfirm({ id: issued.id, token: issued.token });
+        answer = await postConfirm({ id: issued.id, token: issued.token });
+      } finally {
+        await guard.release();
+      }
 
       expect(answer.status).toBe(404);
       expectDenied(await signals(), {

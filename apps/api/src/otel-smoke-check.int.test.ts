@@ -80,6 +80,7 @@ import {
   createRecordingEmailSender,
   createStepUpGuard,
   type AuthInstance,
+  type EmailSender,
   type EmailTemplate,
 } from '@tayzu/auth';
 import { createCerbosClient } from '@tayzu/authz';
@@ -113,8 +114,11 @@ import {
   EXPECTED_SPANS,
 } from '../../../packages/auth/src/__fixtures__/identity-contract-expected.js';
 import {
+  getAuthTestDatabase,
   getDeletionAdminTestDatabase,
+  getOwnerPool,
   getPurgeTestDatabase,
+  getPurgeWarningTestDatabase,
 } from '../../../packages/db/src/harness.js';
 import { csrfHeaders } from './__fixtures__/csrf.js';
 import {
@@ -141,6 +145,7 @@ import { main as bootstrapAdminMain } from '../scripts/bootstrap-admin.js';
 import { main as reconcileUsersMain } from '../scripts/reconcile-users.js';
 import { main as cancelOrgDeletionMain } from '../scripts/cancel-org-deletion.js';
 import { runPurge } from '../scripts/purge-job.js';
+import { runPurgeWarning } from '../scripts/purge-warning-job.js';
 import type { Telemetry } from './telemetry.js';
 import type * as MachineCredentialsModule from '@tayzu/auth/machine-credentials';
 import { TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
@@ -881,6 +886,129 @@ describe('otel-smoke-check, 002: every auth/authz operation is driven (task 13.2
       spy.mockRestore();
     }
   }, 60_000);
+
+  /*
+   * 048 task 10.5 (design D11, Q16 and Q28): an authorization-engine outage on an identity
+   * operation. The router client below is a second one over the same app, whose Cerbos client is
+   * the real one wrapped so that every `checkResources` rejects; nothing else in this file uses
+   * it. The identity wrapper's caller check is its first engine call, so the operation fails
+   * closed with `AUTH_FORBIDDEN` before its handler runs, and emits `identity.internal_error`
+   * and `tayzu.authz.errors` (checked by the 002 and 043 per-name checks below). It records no
+   * `tayzu.authz.decisions` point, so "authorization decisions cover allow and deny" still holds.
+   */
+  it('engine outage (048 task 10.5): an identity operation whose Cerbos check rejects fails closed with AUTH_FORBIDDEN', async () => {
+    const harness = registeredHarness();
+    const real = createCerbosClient({ address: 'localhost:3593', tls: false });
+    let rejectedChecks = 0;
+    const outageAuthz = new Proxy(real, {
+      get(target, prop) {
+        const value: unknown = Reflect.get(target, prop);
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]): unknown => {
+          if (prop === 'checkResources') {
+            rejectedChecks += 1;
+            return Promise.reject(new Error('smoke: the authorization engine is unavailable'));
+          }
+          return Reflect.apply(value as (...a: unknown[]) => unknown, target, args);
+        };
+      },
+    });
+    const outageIdentity = createRouterClient(
+      createIdentityRouter({
+        authRepository: createAuthRepository(authPool),
+        withUserLock: createWithUserLock(authPool),
+        auth: app.auth,
+        authz: outageAuthz,
+      }),
+      { context: (raw: Record<string, unknown>) => raw },
+    );
+    const context = {
+      tenantId: admin.organizationId,
+      actor: { type: 'user', id: admin.userId },
+      principal: { roles: ['admin'] },
+    };
+
+    const answer = await outageIdentity.identity.users
+      .linkSsoAccount(
+        {
+          params: { user: `smoke-outage-${randomUUID()}@example.test` },
+          body: { subject: `smoke-outage-sub-${randomUUID()}` },
+        },
+        { context },
+      )
+      .catch((error: unknown) => error);
+
+    // The drive behaved as its class says (not a telemetry finding).
+    expect(answer).toMatchObject({ code: 'AUTH_FORBIDDEN' });
+    expect(rejectedChecks, 'exactly one engine call, the caller check, was made').toBe(1);
+    await harness.forceFlush();
+    expect(logValues(harness, 'identity.internal_error', 'tayzu.catalog.operation')).toContain(
+      'identity.users.linkSsoAccount',
+    );
+    expect(logValues(harness, 'identity.internal_error', 'error.type')).toContain(
+      'authz_unavailable',
+    );
+    expect(metricValues(harness, 'tayzu.authz.errors', 'tayzu.authz.resource.kind')).toContain(
+      'user',
+    );
+  }, 60_000);
+
+  /*
+   * 048 task 10.5 (design D12, Q17): a rejected tenant switch. A signed-in owner asks Better
+   * Auth's `/organization/set-active` for an existing organization of another tenant; Better
+   * Auth refuses it with its membership error, and the after hook emits
+   * `auth.security.active_organization_rejected` (`not_member`) and adds `set_active_rejected`
+   * to `tayzu.auth.session.events` (checked by the 002 per-name check below). The supplied
+   * organization id never reaches the event.
+   */
+  it('rejected tenant switch (048 task 10.5): set-active to a foreign organization is refused and the active organization is unchanged', async () => {
+    const harness = registeredHarness();
+    const user = await newTenant('Smoke Set Active');
+    const foreign = await newTenant('Smoke Set Active Foreign');
+    expect(foreign.organizationId, 'control: a different organization').not.toBe(
+      user.organizationId,
+    );
+
+    const response = await postJson(
+      handler,
+      '/organization/set-active',
+      { organizationId: foreign.organizationId },
+      { cookie: user.cookie },
+    );
+
+    // The drive behaved as its class says (not a telemetry finding).
+    expect(response.status, 'the tenant switch is rejected').toBe(403);
+    const body = (await response.json()) as { code?: unknown };
+    expect(body.code, 'the rejection is the membership refusal').toBe(
+      'USER_IS_NOT_A_MEMBER_OF_THE_ORGANIZATION',
+    );
+    const active = await authPool.query<{ active_organization_id: string | null }>(
+      'select active_organization_id from auth.session where user_id = $1',
+      [user.userId],
+    );
+    expect(
+      active.rows.map((row) => row.active_organization_id),
+      'the active organization is unchanged',
+    ).toEqual(active.rows.map(() => user.organizationId));
+    expect(active.rows.length, 'the user has a session').toBeGreaterThan(0);
+
+    await harness.forceFlush();
+    const rejected = logRecords(harness, 'auth.security.active_organization_rejected');
+    expect(rejected.map((record) => record.attributes['tayzu.auth.set_active.outcome'])).toContain(
+      'not_member',
+    );
+    expect(
+      rejected.map((record) => record.attributes['tayzu.actor.id']),
+      'the event names the user who attempted the switch',
+    ).toContain(user.userId);
+    expect(
+      JSON.stringify(rejected.map((record) => [record.attributes, record.body])),
+      'the supplied organization id reaches no rejection record',
+    ).not.toContain(foreign.organizationId);
+    expect(metricValues(harness, 'tayzu.auth.session.events', 'tayzu.auth.event')).toContain(
+      'set_active_rejected',
+    );
+  }, 60_000);
 });
 
 /*
@@ -1021,11 +1149,20 @@ describe('otel-smoke-check, 003: A Visma Connect step-up is logged (task 3.11)',
     return new URL(raw);
   }
 
-  function callback(params: { readonly code: string; readonly state: string }) {
+  /**
+   * The browser lands on the callback; `cookie` is the initiating session's cookie, which the
+   * callback requires and matches against the bound session (048 task 6.3, design D6).
+   */
+  function callback(params: { readonly code: string; readonly state: string }, cookie?: string) {
     return app.app.inject({
       method: 'GET',
       url: `${CALLBACK_PATH}?${new URLSearchParams(params).toString()}`,
-      headers: { 'x-forwarded-for': randomIp(), host: 'localhost:3000', origin: ORIGIN },
+      headers: {
+        'x-forwarded-for': randomIp(),
+        host: 'localhost:3000',
+        origin: ORIGIN,
+        ...(cookie === undefined ? {} : { cookie }),
+      },
     });
   }
 
@@ -1085,7 +1222,7 @@ describe('otel-smoke-check, 003: A Visma Connect step-up is logged (task 3.11)',
     expect(returned.pathname).toBe(CALLBACK_PATH);
     expect(returned.searchParams.get('state')).toBe(state);
     const code = returned.searchParams.get('code') ?? '';
-    const answered = await callback({ code, state });
+    const answered = await callback({ code, state }, user.cookie);
     expect(answered.statusCode, `the callback succeeds: ${answered.body}`).toBeLessThan(400);
     const stored = await authPool.query<{ value: string }>(
       'select value from auth.verification where identifier = $1',
@@ -1128,7 +1265,7 @@ describe('otel-smoke-check, 003: A Visma Connect step-up is logged (task 3.11)',
     const state = url.searchParams.get('state') ?? '';
     expect(state, 'precondition: the authorization URL carries a state').not.toBe('');
     const code = `ReauthRejectedCodeMarker-${randomUUID()}`;
-    const answered = await callback({ code, state });
+    const answered = await callback({ code, state }, user.cookie);
     expect(answered.statusCode, answered.body).toBe(400);
     return {
       tenantId: user.tenant.organizationId,
@@ -1142,9 +1279,38 @@ describe('otel-smoke-check, 003: A Visma Connect step-up is logged (task 3.11)',
     };
   }
 
+  /**
+   * 048 task 6.3 / 6.6 (design D6, Q7), scenario "A callback in another browser stores nothing":
+   * a re-authorization started by a session, whose callback arrives with no session cookie. The
+   * state is consumed before the cookie check, so the code is never exchanged.
+   */
+  async function driveSessionMismatch(): Promise<Drive> {
+    const user = await ssoSession('Mismatch');
+    const url = await startReauthorization(user.cookie);
+    const state = url.searchParams.get('state') ?? '';
+    expect(state, 'precondition: the authorization URL carries a state').not.toBe('');
+    const code = `ReauthMismatchCodeMarker-${randomUUID()}`;
+    const answered = await callback({ code, state });
+    expect(answered.statusCode, answered.body).toBe(400);
+    const stored = await authPool.query('select 1 from auth.verification where identifier = $1', [
+      `${RESULT_PREFIX}${sessionTokenOfCookie(user.cookie)}`,
+    ]);
+    expect(stored.rowCount, 'a mismatched callback stores no result').toBe(0);
+    return {
+      tenantId: user.tenant.organizationId,
+      actorId: user.tenant.userId,
+      markers: {
+        'mismatch state': state,
+        'mismatch code': code,
+        'mismatch sid': user.sid,
+        'mismatch session token': sessionTokenOfCookie(user.cookie),
+      },
+    };
+  }
+
   function expectFailureRecords(
     records: ReturnType<typeof logRecords>,
-    reason: 'invalid_state' | 'exchange_failed',
+    reason: 'invalid_state' | 'exchange_failed' | 'session_mismatch',
   ): void {
     expect(records.length, `no "${REAUTH_FAILED}" record was captured`).toBeGreaterThan(0);
     expect(EXPECTED_ATTRIBUTE_VALUES[REASON], 'the reason is in the fixture set').toContain(reason);
@@ -1198,8 +1364,27 @@ describe('otel-smoke-check, 003: A Visma Connect step-up is logged (task 3.11)',
     expect(visma, 'a failed callback records no Visma Connect step-up').toEqual([]);
   }, 60_000);
 
+  it('a callback with no session cookie emits reauthorization_failed with reason session_mismatch and no tenant, and no step_up_succeeded (048 task 6.6)', async () => {
+    const before = await flushedCount(REAUTH_FAILED);
+
+    const drive = await driveSessionMismatch();
+
+    expectFailureRecords(await recordsSince(REAUTH_FAILED, before), 'session_mismatch');
+    const visma = logRecords(harness, STEP_UP_SUCCEEDED).filter(
+      (record) =>
+        record.attributes[TENANT] === drive.tenantId &&
+        record.attributes[METHOD] === 'visma_connect',
+    );
+    expect(visma, 'a mismatched callback records no Visma Connect step-up').toEqual([]);
+  }, 60_000);
+
   it('no code, state, token or claim value of a Visma Connect step-up reaches any signal', async () => {
-    const drives = [await driveSuccess(), await driveUnknownState(), await driveFailedExchange()];
+    const drives = [
+      await driveSuccess(),
+      await driveUnknownState(),
+      await driveFailedExchange(),
+      await driveSessionMismatch(),
+    ];
 
     await harness.forceFlush();
     expect(
@@ -1212,8 +1397,8 @@ describe('otel-smoke-check, 003: A Visma Connect step-up is logged (task 3.11)',
     ).toBe(true);
     expect(
       new Set(logRecords(harness, REAUTH_FAILED).map((record) => record.attributes[REASON])),
-      'precondition: both failure drives were logged',
-    ).toEqual(new Set(['invalid_state', 'exchange_failed']));
+      'precondition: every failure drive was logged',
+    ).toEqual(new Set(['invalid_state', 'exchange_failed', 'session_mismatch']));
     const corpus = exportedCorpus(harness);
     for (const drive of drives) {
       for (const [label, marker] of Object.entries(drive.markers)) {
@@ -2404,11 +2589,17 @@ const IDENTITY_METRIC_UNITS: Readonly<Record<string, string>> = {
   'tayzu.identity.recovery_emails': '{event}',
   // 045 (design "Observability contract", Metrics: "Counter, `{deletion}`").
   'tayzu.identity.org_deletions': '{deletion}',
+  // 048 (design D9 and "Observability contract", Metrics: "Counter, `{report}`").
+  'tayzu.web.csp_violations': '{report}',
+  // 048 (design D14 and "Observability contract", Metrics: "Counter, `{marker}`").
+  'tayzu.identity.org_deletion_warnings': '{marker}',
 };
 
 /** Span attributes the design lists as conditional (its Spans table). */
 const IDENTITY_SPAN_CONDITIONAL: Readonly<Record<string, readonly string[]>> = {
   'identity.invitation.accept': ['tayzu.identity.invitation.path'],
+  // 048 Q39: "`error.type` (`warning_failed`) on a failed warning".
+  'identity.organization.purge_warning': ['error.type'],
 };
 
 type IdentityClient = ReturnType<
@@ -3248,7 +3439,7 @@ describe('otel-smoke-check, 043: every identity operation is driven (task 15.2)'
           NODE_ENV: 'test',
           DATABASE_URL: ownerDatabaseUrl(),
           AUTH_DATABASE_URL: ownerDatabaseUrl(),
-          BETTER_AUTH_SECRET: TEST_SECRET,
+          BETTER_AUTH_SECRETS: `1:${TEST_SECRET}`,
           CERBOS_ADDRESS: IDENTITY_CERBOS,
           ALLOWED_ORIGINS: AUTH_ORIGIN,
           BOOTSTRAP_ORGANIZATION_NAME: 'Identity Smoke Bootstrap',
@@ -4533,6 +4724,252 @@ describe('otel-smoke-check, 003: GET /v1/me records identity.session.me with its
   }, 120_000);
 });
 
+/**
+ * 048 task 8.4 (design D9, "Observability contract"): `POST /v1/csp-reports` counts a browser
+ * CSP violation report on `tayzu.web.csp_violations` (Counter, `{report}`) with the one
+ * attribute `tayzu.web.csp.directive`, recorded through `recordIdentityMetric`. This drive posts
+ * one `application/csp-report` whose `effective-directive` is `script-src-elem`, so that the 043
+ * check below ("is recorded with exactly its declared attribute keys and the unit of the
+ * design") gets a data point for it. It runs before that check.
+ *
+ * Production symbol expected: the `POST /v1/csp-reports` route of `createApp` (design D9).
+ */
+describe('otel-smoke-check, 048: POST /v1/csp-reports counts one report by its directive (task 8.4)', () => {
+  let app: App;
+  let harness: TelemetryTestHarness;
+
+  beforeAll(async () => {
+    harness = registeredHarness();
+    app = await createApp({
+      ...(await harnessPools()),
+      authSecret: TEST_SECRET,
+      cerbosAddress: IDENTITY_CERBOS,
+      allowedOrigins: [IDENTITY_ORIGIN],
+    });
+  }, 120_000);
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  it('one csp-report answers 204 and records tayzu.web.csp_violations with the directive script-src', async () => {
+    const response = await app.app.inject({
+      method: 'POST',
+      url: '/v1/csp-reports',
+      headers: { 'content-type': 'application/csp-report', 'x-forwarded-for': randomIp() },
+      payload: JSON.stringify({
+        'csp-report': {
+          'document-uri': 'https://app.tayzu.test/catalog',
+          'effective-directive': 'script-src-elem',
+          'violated-directive': 'script-src-elem',
+          'blocked-uri': 'inline',
+        },
+      }),
+    });
+    // The drive behaved as its class says (not a telemetry finding).
+    expect(response.statusCode, response.body).toBe(204);
+    await harness.forceFlush();
+    expect(metricValues(harness, 'tayzu.web.csp_violations', 'tayzu.web.csp.directive')).toContain(
+      'script-src',
+    );
+  });
+});
+
+/**
+ * 048 task 12.9 (design D14 "Run" and "Observability contract"): one pass of the pre-purge
+ * warning job (`runPurgeWarning` of `../scripts/purge-warning-job.js`) over two tenants this
+ * drive seeds, each with a pending marker due in 30 hours and an owner and an admin: one whose
+ * administrators the provider accepts, and one whose administrators it refuses. So the 043
+ * checks below get every 048 warning name with its declared attributes and level:
+ *
+ * - the span `identity.organization.purge_warning` (`tayzu.tenant.id`), once per tenant, and
+ *   (Q39) for the refused tenant status ERROR with `error.type` `warning_failed`, its declared
+ *   conditional attribute, and no exception event: an expected, handled error under `001`'s
+ *   rule, so the 043 span error rules below see `warning_failed`, never `internal`;
+ * - the counter `tayzu.identity.org_deletion_warnings` (`{marker}`,
+ *   `tayzu.identity.org_deletion_warning.outcome`), with both `dispatched` and `failed`;
+ * - `catalog.audit.org_deletion_marker_seen` (INFO, `tayzu.tenant.id`), once per tenant;
+ * - `catalog.security.org_deletion_warning_failed` (WARN, `tayzu.tenant.id`), for the refused
+ *   tenant only.
+ *
+ * As in `purge-warning-job.int.test.ts`, the job runs on the harness's
+ * `getPurgeWarningTestDatabase()` pool (`tayzu_purge_warning`) and `getAuthTestDatabase()` pool
+ * (`tayzu_auth`), so `runScript`'s role check passes for real; the claim is scoped to this
+ * drive's two tenants through the `tenantIds` seam, so no other file's in-window marker is
+ * claimed; and the `telemetry` seam is `harnessTelemetry`, whose `shutdown` only flushes the
+ * shared in-memory harness (it never shuts it down, and nothing here resets it). The notice
+ * caps are a roomy store (the controls are task 12.6's). Seeding goes through the owner pool.
+ * The provider's refusal carries a recognizable marker text that must reach no signal.
+ */
+const PURGE_WARNING_FAILURE_MESSAGE =
+  'injected provider refusal: 550 mailbox unavailable for purge-warning-smoke@example.test';
+
+describe('otel-smoke-check, 048: the pre-purge warning job warns one tenant and fails another (task 12.9)', () => {
+  let harness: TelemetryTestHarness;
+  let owner: Pool;
+  let warningPool: Pool;
+  let warningAuthPool: Pool;
+
+  beforeAll(async () => {
+    harness = registeredHarness();
+    owner = await getOwnerPool();
+    warningPool = (await getPurgeWarningTestDatabase()).pool;
+    warningAuthPool = (await getAuthTestDatabase()).pool;
+  }, 120_000);
+
+  interface DueTenant {
+    readonly tenantId: string;
+    /** The owner and the admin: the recipients of the warning. */
+    readonly administrators: readonly string[];
+  }
+
+  /** An organization, an owner and an admin, and a pending marker due in 30 hours. */
+  async function seedDueInThirtyHours(label: string): Promise<DueTenant> {
+    const tenantId = `org-${randomUUID()}`;
+    await owner.query(
+      'insert into auth.organization (id, name, slug, created_at) values ($1, $2, $3, now())',
+      [tenantId, 'Org', `slug-${tenantId}`],
+    );
+    await owner.query(
+      `insert into tenant_deletion_marker (tenant_id, requested_at, purge_after, requested_by)
+       values ($1, now() + interval '30 hours' - interval '10 days', now() + interval '30 hours', $2)`,
+      [tenantId, `actor-${randomUUID()}`],
+    );
+    const administrators: string[] = [];
+    for (const role of ['owner', 'admin'] as const) {
+      const userId = `user-${randomUUID()}`;
+      const email = `s048-warning-${label}-${role}-${randomUUID()}@example.test`;
+      await owner.query(
+        `insert into auth."user" (id, name, email, email_verified, created_at, updated_at)
+         values ($1, 'User', $2, true, now(), now())`,
+        [userId, email],
+      );
+      await owner.query(
+        `insert into auth.member (id, organization_id, user_id, role, created_at)
+         values ($1, $2, $3, $4, now())`,
+        [`member-${randomUUID()}`, tenantId, userId, role],
+      );
+      administrators.push(email);
+    }
+    return { tenantId, administrators };
+  }
+
+  async function warnedAt(tenantId: string): Promise<unknown> {
+    const { rows } = await owner.query<{ warned_at: unknown }>(
+      'select warned_at from tenant_deletion_marker where tenant_id = $1',
+      [tenantId],
+    );
+    return rows[0]?.warned_at ?? null;
+  }
+
+  it('one run: the accepted tenant counts dispatched, the refused tenant counts failed with org_deletion_warning_failed, and each claimed tenant has one span and one org_deletion_marker_seen', async () => {
+    const accepted = await seedDueInThirtyHours('accepted');
+    const refused = await seedDueInThirtyHours('refused');
+    const refusedAddresses = new Set(refused.administrators);
+    const delivered: string[] = [];
+    const rejected: string[] = [];
+    const sender: EmailSender = {
+      send(to) {
+        if (refusedAddresses.has(to)) {
+          rejected.push(to);
+          return Promise.reject(new Error(PURGE_WARNING_FAILURE_MESSAGE));
+        }
+        delivered.push(to);
+        return Promise.resolve();
+      },
+    };
+
+    await runPurgeWarning({
+      pool: warningPool,
+      authPool: warningAuthPool,
+      sender,
+      recipientKeySecret: IDENTITY_SECRET,
+      capStore: { consume: () => Promise.resolve() },
+      tenantIds: [accepted.tenantId, refused.tenantId],
+      telemetry: harnessTelemetry(harness),
+    });
+
+    // The drive behaved as its class says (not a telemetry finding).
+    expect(delivered.sort(), 'the accepted tenant’s administrators are warned').toEqual(
+      [...accepted.administrators].sort(),
+    );
+    expect(rejected.sort(), 'the provider refused the other tenant’s administrators').toEqual(
+      [...refused.administrators].sort(),
+    );
+    for (const tenant of [accepted, refused]) {
+      expect(await warnedAt(tenant.tenantId), 'the claimed marker has a warned time').not.toBe(
+        null,
+      );
+    }
+
+    await harness.forceFlush();
+    const tenantOf = (record: { attributes: Readonly<Record<string, unknown>> }) =>
+      record.attributes['tayzu.tenant.id'];
+    for (const tenant of [accepted, refused]) {
+      expect(
+        spansNamed(harness, 'identity.organization.purge_warning').filter(
+          (span) => tenantOf(span) === tenant.tenantId,
+        ),
+        'one identity.organization.purge_warning span per claimed tenant',
+      ).toHaveLength(1);
+      expect(
+        logRecords(harness, 'catalog.audit.org_deletion_marker_seen').filter(
+          (record) => tenantOf(record) === tenant.tenantId,
+        ),
+        'one catalog.audit.org_deletion_marker_seen per claimed tenant',
+      ).toHaveLength(1);
+    }
+    const failedFor = (tenantId: string) =>
+      logRecords(harness, 'catalog.security.org_deletion_warning_failed').filter(
+        (record) => tenantOf(record) === tenantId,
+      );
+    // Q39: the refused tenant's span is an expected, handled error; the accepted tenant's is not.
+    const spanOf = (tenantId: string) =>
+      spansNamed(harness, 'identity.organization.purge_warning').find(
+        (span) => tenantOf(span) === tenantId,
+      );
+    const refusedSpan = spanOf(refused.tenantId);
+    expect(refusedSpan?.status.code, 'the refused tenant’s span ends with ERROR').toBe(
+      SPAN_STATUS_ERROR,
+    );
+    expect(refusedSpan?.attributes, 'the tenant and the declared error.type only').toEqual({
+      'tayzu.tenant.id': refused.tenantId,
+      'error.type': 'warning_failed',
+    });
+    expect(
+      EXPECTED_SPANS.find((span) => span.name === 'identity.organization.purge_warning')?.values?.[
+        'error.type'
+      ],
+      'warning_failed is the declared error.type of the span',
+    ).toEqual(['warning_failed']);
+    expect(
+      refusedSpan?.events.filter((event) => event.name === 'exception'),
+      'an expected error records no exception event',
+    ).toEqual([]);
+    const acceptedSpan = spanOf(accepted.tenantId);
+    expect(acceptedSpan?.attributes, 'the accepted tenant’s span carries the tenant only').toEqual({
+      'tayzu.tenant.id': accepted.tenantId,
+    });
+    expect(
+      isErrorStatus(acceptedSpan?.status.code ?? SPAN_STATUS_ERROR),
+      'the accepted tenant’s span is not an error',
+    ).toBe(false);
+    expect(failedFor(refused.tenantId), 'the refused tenant’s failure is logged').toHaveLength(1);
+    expect(failedFor(accepted.tenantId), 'the accepted tenant logs no failure').toHaveLength(0);
+    const outcomes = metricValues(
+      harness,
+      'tayzu.identity.org_deletion_warnings',
+      'tayzu.identity.org_deletion_warning.outcome',
+    );
+    expect(outcomes, 'the counter counts dispatched').toContain('dispatched');
+    expect(outcomes, 'the counter counts failed').toContain('failed');
+    expect(
+      leaks(exportedCorpus(harness), PURGE_WARNING_FAILURE_MESSAGE),
+      'the provider’s refusal text reaches no signal',
+    ).toEqual([]);
+  }, 120_000);
+});
+
 interface SessionUser {
   readonly userId: string;
   readonly cookie: string;
@@ -4587,6 +5024,21 @@ describe('otel-smoke-check, 043: every declared identity signal appears with its
             spans.some((span) => key in span.attributes),
             `no "${name}" span carried the conditional attribute ${key}`,
           ).toBe(true);
+        }
+        // 048 Q39: a span-scoped closed value set (the fixture's and the module's) bounds every
+        // captured value of its key on this span.
+        const scoped = [
+          EXPECTED_SPANS.find((span) => span.name === name)?.values ?? {},
+          (contract as { readonly values?: Readonly<Record<string, readonly string[]>> }).values ??
+            {},
+        ];
+        for (const values of scoped) {
+          for (const [key, allowedValues] of Object.entries(values)) {
+            for (const span of spans) {
+              if (!(key in span.attributes)) continue;
+              expect(allowedValues, `${name} ${key}`).toContain(span.attributes[key]);
+            }
+          }
         }
       },
     );

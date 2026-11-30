@@ -3,7 +3,8 @@
  * kept apart from `./contract.ts`, whose test requires it to equal the authz
  * contract's `auth.*` subset exactly. 13.3 declared the four `002` Q42 names
  * here and 15.1 declares the rest, as design.md's Observability contract
- * states them; 044 (task 12.1), 045 (task 9.1) and 003 (task 3.9) append theirs.
+ * states them; 044 (task 12.1), 045 (task 9.1), 003 (task 3.9) and 048
+ * (tasks 8.1, 10.1 and 12.3) append theirs.
  * `catalog.security.authz_denied` and `tayzu.authz.decisions` are reused from
  * 001 / 002 and are not declared here.
  */
@@ -13,6 +14,11 @@ export interface IdentitySpanDeclaration {
   readonly attributes: readonly string[];
   /** Attributes that a span may omit (set only once a step has run). */
   readonly conditional?: readonly string[];
+  /**
+   * Closed value sets of this span's own attributes (048 Q39), for a key whose contract-wide set
+   * in `IDENTITY_ATTRIBUTE_VALUES` belongs to another signal.
+   */
+  readonly values?: Readonly<Record<string, readonly string[]>>;
 }
 
 export interface IdentityMetricDeclaration {
@@ -22,7 +28,8 @@ export interface IdentityMetricDeclaration {
 
 export interface IdentityLogEventDeclaration {
   readonly name: string;
-  readonly severity: 'INFO' | 'WARN';
+  /** 048 design D11 adds `ERROR`, for `identity.internal_error`. */
+  readonly severity: 'INFO' | 'WARN' | 'ERROR';
   /** Required attributes, for an event that has a single form. */
   readonly attributes?: readonly string[];
   /** Required attributes per form, keyed by the form's source or principal. */
@@ -57,6 +64,10 @@ const ORG_DELETION_STEP = 'tayzu.identity.org_deletion.step';
 const ORG_DELETION_ENTITIES_REMOVED = 'tayzu.identity.org_deletion.entities_removed';
 const ORG_DELETION_CANCEL_REFUSAL = 'tayzu.identity.org_deletion.cancel_refusal';
 const SESSION_GATE = 'tayzu.identity.session.gate';
+const CSP_DIRECTIVE = 'tayzu.web.csp.directive';
+const OPERATION = 'tayzu.catalog.operation';
+const ERROR_TYPE = 'error.type';
+const ORG_DELETION_WARNING_OUTCOME = 'tayzu.identity.org_deletion_warning.outcome';
 
 const STATUS_TAIL = [
   STATUS_TO,
@@ -99,6 +110,15 @@ export const IDENTITY_SPANS: readonly IdentitySpanDeclaration[] = [
   // 003 (design D8 and "Observability contract", Spans): `GET /v1/me`. The tenant is set only
   // when the session has an active organization, so never on the uniform `401`.
   { name: 'identity.session.me', attributes: [SESSION_GATE], conditional: [TENANT] },
+  // 048 (design D14 and "Observability contract", Spans): the pre-purge warning job, `INTERNAL`,
+  // one span per claimed marker. The tenant is always set. Q39: a failed warning is an expected,
+  // handled error, so `error.type` is set only then, and only to `warning_failed`.
+  {
+    name: 'identity.organization.purge_warning',
+    attributes: [TENANT],
+    conditional: ['error.type'],
+    values: { 'error.type': ['warning_failed'] },
+  },
 ];
 
 export const IDENTITY_METRICS: readonly IdentityMetricDeclaration[] = [
@@ -132,6 +152,12 @@ export const IDENTITY_METRICS: readonly IdentityMetricDeclaration[] = [
   },
   // 045 (design "Observability contract"): a counter, unit `{deletion}`.
   { name: 'tayzu.identity.org_deletions', attributes: ['tayzu.identity.org_deletion.outcome'] },
+  // 048 (design D9, "Observability contract"): a counter, unit `{report}`, of browser CSP
+  // violation reports by mapped directive. No tenant: the report route reads no session.
+  { name: 'tayzu.web.csp_violations', attributes: [CSP_DIRECTIVE] },
+  // 048 (design D14, "Observability contract"): a counter, unit `{marker}`, of pre-purge
+  // warnings by outcome only. No tenant, recipient or provider error.
+  { name: 'tayzu.identity.org_deletion_warnings', attributes: [ORG_DELETION_WARNING_OUTCOME] },
 ];
 
 export const IDENTITY_LOG_EVENTS: readonly IdentityLogEventDeclaration[] = [
@@ -360,6 +386,23 @@ export const IDENTITY_LOG_EVENTS: readonly IdentityLogEventDeclaration[] = [
     attributes: [OPERATOR_ID, ORG_DELETION_CANCEL_REFUSAL],
     conditional: [TENANT],
   },
+  // 048 design D11 (Q16, Q28): an authorization-engine error in an identity operation, which
+  // still fails closed. `tayzu.catalog.operation` is the procedure name; no tenant, actor or
+  // engine message. Sampling-exempt like every event here (`046` alerts on it).
+  {
+    name: 'identity.internal_error',
+    severity: 'ERROR',
+    attributes: [OPERATION, ERROR_TYPE],
+  },
+  // 048 design D14: the warning job claimed a pending marker (`046` joins it against
+  // `catalog.audit.org_deletion_requested`), and the warning could not be handed to the
+  // provider. The tenant id only.
+  { name: 'catalog.audit.org_deletion_marker_seen', severity: 'INFO', attributes: [TENANT] },
+  {
+    name: 'catalog.security.org_deletion_warning_failed',
+    severity: 'WARN',
+    attributes: [TENANT],
+  },
 ];
 
 /**
@@ -432,7 +475,8 @@ export const IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
     'admin_disable',
     'admin_enable',
   ],
-  'tayzu.identity.notice.template': ['admin_accepted', 'org_deletion'],
+  // 048 design D14 appends `org_deletion_warning` (the `OrgPurgeWarningNotice`).
+  'tayzu.identity.notice.template': ['admin_accepted', 'org_deletion', 'org_deletion_warning'],
   'tayzu.identity.notice.suppression': ['global', 'tenant', 'recipient', 'truncated'],
   'tayzu.identity.email.template': [
     'invitation',
@@ -444,6 +488,8 @@ export const IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
     'account_created',
     // 045: the eighth template.
     'org_deletion',
+    // 048 design D14: the ninth template, the pre-purge warning.
+    'org_deletion_warning',
   ],
   [RESET_MFA]: ['not_enrolled', 'totp', 'backup_code'],
   'tayzu.identity.reset.request_outcome': ['issued', 'ineligible', 'suppressed'],
@@ -527,5 +573,30 @@ export const IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
   // `auth.security.step_up_succeeded`, recorded like the revocation reasons above.
   'tayzu.auth.method': ['visma_connect'],
   // 003 task 3.11 (Q29): the reason of 002's `auth.security.reauthorization_failed`.
-  'tayzu.auth.reauthorization.reason': ['invalid_state', 'exchange_failed'],
+  // 048 design D6 / Q7: `session_mismatch` (the callback arrives without the session that
+  // started the step-up). Kept equal to `./contract.js`'s `ATTRIBUTE_VALUES`.
+  'tayzu.auth.reauthorization.reason': ['invalid_state', 'exchange_failed', 'session_mismatch'],
+  // 048 design D9: the 14 directives of `CSP_DIRECTIVES` (the `-elem`/`-attr` variants map to
+  // their base directive), plus `other` for anything else.
+  [CSP_DIRECTIVE]: [
+    'default-src',
+    'script-src',
+    'style-src',
+    'img-src',
+    'font-src',
+    'connect-src',
+    'media-src',
+    'object-src',
+    'frame-src',
+    'worker-src',
+    'manifest-src',
+    'base-uri',
+    'form-action',
+    'frame-ancestors',
+    'other',
+  ],
+  // 048 design D11: the only `error.type` of `identity.internal_error`.
+  [ERROR_TYPE]: ['authz_unavailable'],
+  // 048 design D14: the outcome of one pre-purge warning.
+  [ORG_DELETION_WARNING_OUTCOME]: ['dispatched', 'failed'],
 };

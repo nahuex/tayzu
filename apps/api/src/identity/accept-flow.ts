@@ -30,6 +30,7 @@ import {
 
 import type { Reauthorization } from '../reauthorization.js';
 import type { AuthRepository, InvitationRead } from './auth-repository.js';
+import { reportAuthzEngineError } from './authz-engine-error.js';
 import type { NoticeDispatcher } from './notices.js';
 import { runWithAcceptanceContext } from './identity-context.js';
 import { parseIdentityInput, type InputSchema } from './parse-input.js';
@@ -177,6 +178,9 @@ const ACCEPT_BODY_SCHEMA: InputSchema = {
   },
 };
 
+/** The procedure name logged with an engine error of the inviter re-check (048 design D11). */
+const ACCEPT_OPERATION = 'identity.invitations.accept';
+
 /** The constant logged in place of an attacker-controlled invitation id. */
 const INVALID_ID = 'invalid';
 
@@ -265,7 +269,8 @@ export function createAcceptFlow(options: AcceptFlowOptions): {
 
   /**
    * The inviter must still be an unbanned, `Active` member of the organization
-   * whom Cerbos lets `invite` a `user` (Q63, Q108). Any failure to know is a no.
+   * whom Cerbos lets `invite` a `user` (Q63, Q108). Any failure to know is a no;
+   * an engine error is also reported as an internal error (048 design D11).
    */
   async function inviterMayStillInvite(invitation: InvitationRead): Promise<boolean> {
     try {
@@ -278,16 +283,23 @@ export function createAcceptFlow(options: AcceptFlowOptions): {
       if ((await userSync.readStatus({ tenantId, email: inviter.email })) !== 'Active') {
         return false;
       }
-      const result = await options.authz.checkResources({
-        principal: {
-          id: inviterId,
-          roles: [toCerbosRole(member.role)],
-          attr: { tenantId },
-        },
-        resources: [
-          { resource: { kind: 'user', id: 'new', attr: { tenantId } }, actions: ['invite'] },
-        ],
-      });
+      let result: Awaited<ReturnType<CerbosClient['checkResources']>>;
+      try {
+        result = await options.authz.checkResources({
+          principal: {
+            id: inviterId,
+            roles: [toCerbosRole(member.role)],
+            attr: { tenantId },
+          },
+          resources: [
+            { resource: { kind: 'user', id: 'new', attr: { tenantId } }, actions: ['invite'] },
+          ],
+        });
+      } catch {
+        // The engine's message never leaves this function (no free text, design D11).
+        reportAuthzEngineError(ACCEPT_OPERATION, 'user', 'invite');
+        return false;
+      }
       return result.results[0]?.isAllowed('invite') === true;
     } catch {
       return false;

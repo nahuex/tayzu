@@ -50,6 +50,18 @@
  * an actor id, if any, is the operator (cancellation) or the requesting admin (purge), never
  * another value.
  *
+ * ## Extended by task 12.8 of openspec/changes/archive/2026-11-30-048-production-hardening
+ *
+ * Design D14 and its "Observability contract" (log-event table): the pre-purge warning job emits
+ * `catalog.audit.org_deletion_marker_seen` (INFO, `tayzu.tenant.id`) for every marker it claims,
+ * and `catalog.security.org_deletion_warning_failed` (WARN, `tayzu.tenant.id`) when the warning
+ * could not be handed to the provider. The requirement "Administrators are warned before the
+ * purge" adds that the seen event carries "the tenant id alone". The task's Verify clause: "the
+ * two new events with their required attributes and no email, name or secret". The run goes
+ * through `runPurgeWarning` of `scripts/purge-warning-job.ts` with its `tenantIds` test seam (the
+ * shared database), the harness's `tayzu_purge_warning` and `tayzu_auth` pools, and the
+ * harness's flush in place of the SDK.
+ *
  * ## Production symbols expected
  *
  * None new: every module imported here exists (15.2 produced the signals; `045` groups 5 to 7
@@ -73,6 +85,7 @@ import {
   createAuth,
   createRecordingEmailSender,
   type AuthInstance,
+  type EmailSender,
   type EmailTemplate,
 } from '@tayzu/auth';
 import { createCerbosClient } from '@tayzu/authz';
@@ -92,8 +105,10 @@ import {
 import { startOidcStub, type OidcStub } from '../../../packages/auth/src/__fixtures__/oidc-stub.js';
 import { TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
 import {
+  getAuthTestDatabase,
   getDeletionAdminTestDatabase,
   getPurgeTestDatabase,
+  getPurgeWarningTestDatabase,
 } from '../../../packages/db/src/harness.js';
 import { harnessPools, type HarnessPools } from './__fixtures__/pools.js';
 import { oidcRoundTrip, poolFailing } from './__fixtures__/sso-shed.js';
@@ -111,6 +126,7 @@ import type { Telemetry } from './telemetry.js';
 import { main as bootstrapAdminMain } from '../scripts/bootstrap-admin.js';
 import { main as cancelOrgDeletionMain } from '../scripts/cancel-org-deletion.js';
 import { runPurge } from '../scripts/purge-job.js';
+import { runPurgeWarning } from '../scripts/purge-warning-job.js';
 import { main as reconcileUsersMain } from '../scripts/reconcile-users.js';
 
 const TEST_PASSWORD = 'correct horse battery staple';
@@ -981,7 +997,7 @@ describe('Security-relevant events are logged (task 15.6)', () => {
           NODE_ENV: 'test',
           DATABASE_URL: ownerDatabaseUrl(),
           AUTH_DATABASE_URL: ownerDatabaseUrl(),
-          BETTER_AUTH_SECRET: TEST_SECRET,
+          BETTER_AUTH_SECRETS: `1:${TEST_SECRET}`,
           CERBOS_ADDRESS: CERBOS,
           ALLOWED_ORIGINS: AUTH_ORIGIN,
           BOOTSTRAP_ORGANIZATION_NAME: 'Events Bootstrap',
@@ -1541,4 +1557,108 @@ describe('Security-relevant events are logged (task 15.6)', () => {
     },
     120_000,
   );
+
+  /**
+   * Moves the tenant's pending marker into the warning window (due in 30 hours) through the
+   * owner pool, keeping the two dates 14 days apart as `0012`'s window check requires.
+   */
+  async function makeWarnable(tenantId: string): Promise<void> {
+    const updated = await pools.authPool.query(
+      `update tenant_deletion_marker
+          set requested_at = now() + interval '30 hours' - interval '14 days',
+              purge_after = now() + interval '30 hours'
+        where tenant_id = $1 and state = 'pending'`,
+      [tenantId],
+    );
+    expect(updated.rowCount, 'one pending marker is moved into the warning window').toBe(1);
+  }
+
+  async function warnedAt(tenantId: string): Promise<string | null | undefined> {
+    const { rows } = await pools.authPool.query<{ warned_at: string | null }>(
+      'select warned_at::text as warned_at from tenant_deletion_marker where tenant_id = $1',
+      [tenantId],
+    );
+    return rows[0]?.warned_at;
+  }
+
+  /** One warning pass over `tenantId` only (the `tenantIds` seam), flushed into the harness. */
+  async function runWarning(
+    tenantId: string,
+    warningSender: EmailSender,
+    recipientKeySecret: string,
+  ): Promise<void> {
+    await runPurgeWarning({
+      pool: (await getPurgeWarningTestDatabase()).pool,
+      authPool: (await getAuthTestDatabase()).pool,
+      sender: warningSender,
+      recipientKeySecret,
+      capStore: {
+        consume: () => Promise.resolve(),
+      },
+      tenantIds: [tenantId],
+      telemetry: flushingTelemetry(),
+    });
+  }
+
+  it('Each deletion action emits its declared event: a claimed marker logs org_deletion_marker_seen with the tenant id alone, no email, name or secret', async () => {
+    const { tenant, freeText } = await newDeletionTenant('warn-seen');
+    const tenantId = tenant.organizationId;
+    await requestDeletion(routerWith(gateWith()), tenant);
+    await makeWarnable(tenantId);
+    const recipientKeySecret = `events-warning-test-only-secret-${randomUUID()}`;
+    const warningSender = createRecordingEmailSender();
+
+    // WHEN the warning job claims the marker and warns its administrators
+    await runWarning(tenantId, warningSender, recipientKeySecret);
+    expect(await warnedAt(tenantId), 'the marker was claimed').not.toBeNull();
+
+    const seen = await onlyRecord('catalog.audit.org_deletion_marker_seen', {
+      [TENANT]: tenantId,
+    });
+    expect(seen.severityText, 'the declared severity').toBe('INFO');
+    expect(seen.attributes, 'the tenant id alone').toEqual({ [TENANT]: tenantId });
+    expect(seen.body, 'no body: no free text').toBeUndefined();
+    expectRecordNoLeak(seen, [...freeText, recipientKeySecret]);
+    expect(
+      await events('catalog.security.org_deletion_warning_failed', { [TENANT]: tenantId }),
+      'a dispatched warning logs no failure',
+    ).toHaveLength(0);
+  }, 120_000);
+
+  it('Each deletion action emits its declared event: a warning the provider refuses logs org_deletion_warning_failed with the tenant, never the system actor, no email, name, secret or provider text', async () => {
+    const { tenant, freeText } = await newDeletionTenant('warn-failed');
+    const tenantId = tenant.organizationId;
+    await requestDeletion(routerWith(gateWith()), tenant);
+    await makeWarnable(tenantId);
+    const recipientKeySecret = `events-warning-test-only-secret-${randomUUID()}`;
+    const providerText = `provider refused ${randomUUID()}`;
+    let refused = 0;
+    const failingSender: EmailSender = {
+      send() {
+        refused += 1;
+        return Promise.reject(new Error(providerText));
+      },
+    };
+
+    // WHEN the warning cannot be handed to the provider
+    await runWarning(tenantId, failingSender, recipientKeySecret);
+    expect(refused, 'the provider was asked and refused').toBeGreaterThan(0);
+
+    const failed = await onlyRecord('catalog.security.org_deletion_warning_failed', {
+      [TENANT]: tenantId,
+    });
+    expect(failed.severityText, 'the declared severity').toBe('WARN');
+    expect(failed.attributes).toMatchObject({ [TENANT]: tenantId });
+    // The table declares no actor for the failure: none is present, and never the system actor.
+    expectNoSystemActor(failed.attributes, [undefined]);
+    expect(failed.body, 'no body: no free text').toBeUndefined();
+    expectRecordNoLeak(failed, [...freeText, recipientKeySecret, providerText]);
+
+    // The claim still logged its seen event, with the tenant id alone.
+    const seen = await onlyRecord('catalog.audit.org_deletion_marker_seen', {
+      [TENANT]: tenantId,
+    });
+    expect(seen.attributes, 'the tenant id alone').toEqual({ [TENANT]: tenantId });
+    expectRecordNoLeak(seen, [...freeText, recipientKeySecret, providerText]);
+  }, 120_000);
 });

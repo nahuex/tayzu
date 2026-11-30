@@ -44,7 +44,12 @@
 import type { Attributes } from '@opentelemetry/api';
 import { context, SpanStatusCode, trace } from '@opentelemetry/api';
 import { SeverityNumber } from '@opentelemetry/api-logs';
-import { buildAttributes, type CerbosClient, type ResourceKind } from '@tayzu/authz';
+import {
+  buildAttributes,
+  RESOURCE_KINDS,
+  type CerbosClient,
+  type ResourceKind,
+} from '@tayzu/authz';
 import { withTenantTransaction } from '@tayzu/db';
 import type { Pool, PoolClient } from 'pg';
 
@@ -57,11 +62,17 @@ import {
   isCatalogError,
   type CatalogErrorCode,
 } from '../domain/errors.js';
+import {
+  BLUEPRINT_IDENTIFIER_PATTERN,
+  ENTITY_IDENTIFIER_PATTERN,
+  guardIdentifier,
+} from '../domain/identifiers.js';
 import { USER_ENTITY_IDENTIFIER_PLACEHOLDER } from '../telemetry/contract.js';
 import { pgErrorInfo } from '../persistence/db-errors.js';
 import {
   authzCheckDurationHistogram,
   authzDecisionsCounter,
+  authzErrorsCounter,
   contextRejectionsCounter,
   logger,
   operationDurationHistogram,
@@ -380,6 +391,42 @@ export function inputString(input: unknown, key: string): string {
   return typeof value === 'string' && value.length > 0 ? value : '_';
 }
 
+/** 048 design D10 (Q32): the pattern each guarded resource id and attribute must match. */
+const GUARDED_RESOURCE_ID_PATTERNS: Readonly<Partial<Record<ResourceKind, RegExp>>> = {
+  [RESOURCE_KINDS.catalogBlueprint]: BLUEPRINT_IDENTIFIER_PATTERN,
+  [RESOURCE_KINDS.catalogEntity]: ENTITY_IDENTIFIER_PATTERN,
+};
+const GUARDED_ATTRIBUTE_PATTERNS: Readonly<Record<string, RegExp>> = {
+  blueprintId: BLUEPRINT_IDENTIFIER_PATTERN,
+  ownerTeam: ENTITY_IDENTIFIER_PATTERN,
+};
+
+/**
+ * 048 design D10 (Q32): shape-guards the resource id and the `blueprintId`
+ * and `ownerTeam` attributes of a Cerbos check, so a value that is not a
+ * valid identifier reaches the engine (and its decision log) as the fixed
+ * `_`, which matches no grant. Valid values, the fixed ids and the masked
+ * `_user` placeholder pass unchanged. Pure; returns a null-prototype copy.
+ */
+export function guardCheckResource(
+  kind: ResourceKind,
+  id: string,
+  attributes: Readonly<Record<string, string | number | boolean>> | undefined,
+): { id: string; attributes: Record<string, string | number | boolean> } {
+  const idPattern = GUARDED_RESOURCE_ID_PATTERNS[kind];
+  const guarded = Object.create(null) as Record<string, string | number | boolean>;
+  for (const [key, value] of Object.entries(attributes ?? {})) {
+    const pattern = Object.hasOwn(GUARDED_ATTRIBUTE_PATTERNS, key)
+      ? GUARDED_ATTRIBUTE_PATTERNS[key]
+      : undefined;
+    guarded[key] = pattern === undefined ? value : guardIdentifier(value, pattern);
+  }
+  return {
+    id: idPattern === undefined ? id : guardIdentifier(id, idPattern),
+    attributes: guarded,
+  };
+}
+
 /**
  * Design D10: `CheckResources` for one action. Never allows on a missing
  * principal (no Cerbos call is made), and a Cerbos failure propagates as an
@@ -392,6 +439,7 @@ async function authorize(
   declaration: AuthorizationDeclaration,
 ): Promise<void> {
   const { kind, action } = declaration;
+  const resource = guardCheckResource(kind, declaration.resourceId, declaration.attributes);
   const roles = ctx.principal?.roles ?? [];
   const startedAtMillis = Date.now();
 
@@ -414,8 +462,8 @@ async function authorize(
             {
               resource: {
                 kind,
-                id: declaration.resourceId,
-                attr: buildAttributes(ctx.tenantId, declaration.attributes),
+                id: resource.id,
+                attr: buildAttributes(ctx.tenantId, resource.attributes),
               },
               actions: [action],
             },
@@ -474,6 +522,17 @@ export function recordAuthzDecision(
       [AUTHZ_KIND_ATTRIBUTE]: kind,
       [AUTHZ_ACTION_ATTRIBUTE]: action,
     },
+  });
+}
+
+/**
+ * Counts one authorization-engine error, apart from `tayzu.authz.decisions`, so an outage
+ * is never read as a deny (048 design D11). Resource kind and action only.
+ */
+export function recordAuthzError(kind: string, action: string): void {
+  authzErrorsCounter.add(1, {
+    [AUTHZ_KIND_ATTRIBUTE]: kind,
+    [AUTHZ_ACTION_ATTRIBUTE]: action,
   });
 }
 

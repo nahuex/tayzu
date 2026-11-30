@@ -34,6 +34,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { digestResetToken } from '../../../../packages/auth/src/identity/reset-token.js';
 import { parseResetTokenValue } from '../../../../packages/auth/src/identity/reset-token-value.js';
 import { harnessPools } from '../__fixtures__/pools.js';
+import { guardVerificationRow } from '../__fixtures__/verification-row-guard.js';
 import { createResetTokenStore, type ResetTokenStore } from './reset-token-store.js';
 import { createWithUserLock } from './user-lock.js';
 
@@ -193,9 +194,23 @@ describe('reset token store: lookup (task 2.4)', () => {
   it('A token expires after 30 minutes: one issued 30 minutes and one second ago is expired', async () => {
     const id = randomUUID();
     const token = randomUUID();
-    await insertWithDigest(authPool, id, token, randomUUID(), new Date(Date.now() - 1000));
+    // Other suites' issue() and Better Auth's cleanup delete every expired row, so the
+    // row is inserted live, guarded, and only then moved into the past (see the fixture).
+    await insertWithDigest(authPool, id, token, randomUUID(), new Date(Date.now() + 60_000));
+    const guard = await guardVerificationRow(authPool, `${PREFIX}${id}`);
+    let lookup: Awaited<ReturnType<ResetTokenStore['lookup']>>;
+    try {
+      await authPool.query('update auth.verification set expires_at = $2 where identifier = $1', [
+        `${PREFIX}${id}`,
+        new Date(Date.now() - 1000),
+      ]);
 
-    expect(await store.lookup(id, token)).toEqual({ status: 'expired' });
+      lookup = await store.lookup(id, token);
+    } finally {
+      await guard.release();
+    }
+
+    expect(lookup).toEqual({ status: 'expired' });
   });
 
   it('an unknown id is not_found', async () => {

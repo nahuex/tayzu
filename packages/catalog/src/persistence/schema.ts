@@ -366,6 +366,9 @@ export const machineCredentialRevocation = pgTable(
  * migration `0013`, which also carries the row-level security of this table.
  * `catalog_purged_at` and `auth_purged_at` record the two purge steps (D2),
  * and `cancelled_at`/`cancelled_by` (the operator's opaque id) the reversal.
+ * `warned_at` (048 design D14) records the pre-purge warning: only the warning
+ * role may write it, and migration `0017`'s policy pins it to the database's
+ * own `now()`.
  */
 export const tenantDeletionMarker = pgTable(
   'tenant_deletion_marker',
@@ -379,6 +382,7 @@ export const tenantDeletionMarker = pgTable(
     authPurgedAt: timestamp('auth_purged_at', { withTimezone: true }),
     cancelledAt: timestamp('cancelled_at', { withTimezone: true }),
     cancelledBy: text('cancelled_by'),
+    warnedAt: timestamp('warned_at', { withTimezone: true }),
   },
   (t) => [
     check(

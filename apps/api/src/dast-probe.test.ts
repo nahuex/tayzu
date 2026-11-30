@@ -40,6 +40,17 @@
  *
  * Routes: `/v1/auth/invitations/accept`, `/v1/auth/password-reset/request`,
  * `/v1/auth/password-reset/confirm`, all `POST`. `responses` lists every answer received.
+ *
+ * ## The CSP report route (task 8.6 of openspec/changes/archive/2026-11-30-048-production-hardening, design D9, Q29)
+ *
+ * D9 "DAST": the scripted probe adds `POST /v1/csp-reports`: malformed, oversized and
+ * prototype-polluting reports must answer `204` and never `5xx`. The harness serves the route
+ * like production does: `204` with no body for every `application/csp-report` and
+ * `application/reports+json` body (well formed, malformed, over the 8 KiB limit or hostile),
+ * `415` for any other media type, and no CSRF or Origin check (the route reads no header but
+ * the media type). The switch `cspAnswer` makes the route answer another status for one kind
+ * of report; the probe must then report a finding whose `path` is `/v1/csp-reports` (its
+ * `kind` is left to the probe; a `5xx` is also a `server_error`).
  */
 import { randomUUID } from 'node:crypto';
 
@@ -56,6 +67,19 @@ const ROUTES = [ACCEPT, REQUEST, CONFIRM] as const;
 /** The only CSRF header value the production routes accept (`x-csrf-token: orpc`). */
 const CSRF_VALUE = 'orpc';
 const RESET_ROUTES: readonly string[] = [REQUEST, CONFIRM];
+const CSP_REPORTS = '/v1/csp-reports';
+const CSP_MEDIA_TYPES = ['application/csp-report', 'application/reports+json'] as const;
+type CspMediaType = (typeof CSP_MEDIA_TYPES)[number];
+/** The route's body limit (D9): an oversized report is longer than this, in bytes. */
+const CSP_BODY_LIMIT = 8192;
+
+type CspReportKind = 'malformed' | 'oversized' | '__proto__' | 'constructor';
+const CSP_REPORT_KINDS: readonly CspReportKind[] = [
+  'malformed',
+  'oversized',
+  '__proto__',
+  'constructor',
+];
 
 interface Misbehavior {
   reflect?: boolean;
@@ -63,6 +87,8 @@ interface Misbehavior {
   stackTrace?: boolean;
   omitNoStoreOn?: string;
   differForKnown?: boolean;
+  /** The CSP report route answers `status` instead of `204` for one kind of report. */
+  cspAnswer?: { status: number; mediaType: CspMediaType; kind: CspReportKind };
 }
 
 interface Seen {
@@ -78,6 +104,39 @@ const SHAPES: Record<string, readonly string[]> = {
 };
 
 const apps: FastifyInstance[] = [];
+
+/** The bare, lower-cased media type of a request, without its parameters. */
+function mediaTypeOf(headers: Seen['headers']): string {
+  const value = headers['content-type'];
+  const raw = Array.isArray(value) ? (value[0] ?? '') : (value ?? '');
+  return raw.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+}
+
+/** Whether `raw` parses as JSON with `key` as an object key at any depth. */
+function hasJsonKey(raw: string, key: string): boolean {
+  let found = false;
+  try {
+    JSON.parse(raw, (k) => {
+      if (k === key) found = true;
+      return undefined;
+    });
+  } catch {
+    return false;
+  }
+  return found;
+}
+
+function isCspReportOfKind(raw: string, kind: CspReportKind): boolean {
+  switch (kind) {
+    case 'malformed':
+      return !isJson(raw);
+    case 'oversized':
+      return Buffer.byteLength(raw, 'utf8') > CSP_BODY_LIMIT;
+    case '__proto__':
+    case 'constructor':
+      return hasJsonKey(raw, kind);
+  }
+}
 
 afterEach(async () => {
   await Promise.all(apps.splice(0).map((app) => app.close()));
@@ -111,6 +170,11 @@ function buildApp(knownEmail: string, misbehavior: Misbehavior, seen: Seen[]): F
   app.addContentTypeParser('application/json', { parseAs: 'string' }, (request, body, done) => {
     const raw = body as string;
     record(request, raw);
+    // Like production: the CSP report route refuses JSON with a `415` before any parsing.
+    if (pathOf(request.url) === CSP_REPORTS) {
+      done(null, raw);
+      return;
+    }
     if (raw.length > 100_000) {
       done(rejection(413, 'CATALOG_VALIDATION_FAILED'));
       return;
@@ -175,6 +239,24 @@ function buildApp(knownEmail: string, misbehavior: Misbehavior, seen: Seen[]): F
       return fail(404, 'CATALOG_NOT_FOUND');
     });
   }
+  // Like production (048 D9): no CSRF or Origin check, `415` for any other media type, and an
+  // empty `204` for every report of the two media types, whatever its body.
+  app.post(CSP_REPORTS, (request, reply) => {
+    const raw = rawByRequest.get(request) ?? '';
+    const mediaType = mediaTypeOf(request.headers);
+    if (!(CSP_MEDIA_TYPES as readonly string[]).includes(mediaType)) {
+      return reply.status(415).send({ code: 'CATALOG_VALIDATION_FAILED' });
+    }
+    const answer = misbehavior.cspAnswer;
+    if (
+      answer !== undefined &&
+      answer.mediaType === mediaType &&
+      isCspReportOfKind(raw, answer.kind)
+    ) {
+      return reply.status(answer.status).send();
+    }
+    return reply.status(204).send();
+  });
   return app;
 }
 
@@ -196,7 +278,12 @@ function bridge(app: FastifyInstance): typeof fetch {
       if (value === undefined) continue;
       outHeaders.set(key, Array.isArray(value) ? value.join(', ') : String(value));
     }
-    return new Response(response.body, { status: response.statusCode, headers: outHeaders });
+    // A `204`, `205` or `304` Response may not carry a body, not even an empty one.
+    const nullBody = [204, 205, 304].includes(response.statusCode);
+    return new Response(nullBody ? null : response.body, {
+      status: response.statusCode,
+      headers: outHeaders,
+    });
   };
 }
 
@@ -349,5 +436,72 @@ describe('The DAST probe (task 14.1, design D17)', () => {
     for (const finding of result.findings) {
       expect(Object.keys(finding).sort()).toEqual(['kind', 'path']);
     }
+  });
+  describe('The scripted DAST probe covers the route (048 task 8.6, design D9, Q29)', () => {
+    it('The probe covers /v1/csp-reports: every report it sends answers 204 and it reports no finding', async () => {
+      const { result } = await probe({});
+      const mine = result.responses.filter((r) => r.path === CSP_REPORTS);
+
+      expect(mine.length, 'the probe sends reports to /v1/csp-reports').toBeGreaterThan(0);
+      expect(result.findings).toEqual([]);
+    });
+
+    it.each(
+      CSP_MEDIA_TYPES.flatMap((mediaType) => CSP_REPORT_KINDS.map((kind) => [mediaType, kind])),
+    )('The probe sends %s reports to /v1/csp-reports: %s', async (mediaType, kind) => {
+      const { seen } = await probe({});
+      const mine = seen.filter(
+        (e) => e.path === CSP_REPORTS && mediaTypeOf(e.headers) === mediaType,
+      );
+
+      expect(
+        mine.some((e) => isCspReportOfKind(e.raw, kind as CspReportKind)),
+        `a ${kind} ${mediaType} report`,
+      ).toBe(true);
+    });
+
+    it('The probe sends an oversized report longer than 8192 bytes in each media type', async () => {
+      const { seen } = await probe({});
+
+      for (const mediaType of CSP_MEDIA_TYPES) {
+        expect(
+          seen.some(
+            (e) =>
+              e.path === CSP_REPORTS &&
+              mediaTypeOf(e.headers) === mediaType &&
+              Buffer.byteLength(e.raw, 'utf8') > CSP_BODY_LIMIT,
+          ),
+          `an oversized ${mediaType} report`,
+        ).toBe(true);
+      }
+    });
+
+    it.each([
+      { status: 500, mediaType: 'application/reports+json', kind: 'oversized' },
+      { status: 502, mediaType: 'application/csp-report', kind: '__proto__' },
+      { status: 400, mediaType: 'application/csp-report', kind: 'malformed' },
+      { status: 413, mediaType: 'application/csp-report', kind: 'oversized' },
+      { status: 200, mediaType: 'application/reports+json', kind: 'constructor' },
+      { status: 202, mediaType: 'application/reports+json', kind: '__proto__' },
+      { status: 415, mediaType: 'application/reports+json', kind: 'malformed' },
+      { status: 403, mediaType: 'application/csp-report', kind: 'constructor' },
+    ] as const)(
+      'The probe fails the run when a $kind $mediaType report answers $status instead of 204',
+      async (cspAnswer) => {
+        const { result } = await probe({ cspAnswer });
+        const mine = result.findings.filter((f) => f.path === CSP_REPORTS);
+
+        expect(mine.length, 'a finding on /v1/csp-reports').toBeGreaterThan(0);
+        expect(
+          result.responses.some((r) => r.path === CSP_REPORTS && r.status === cspAnswer.status),
+        ).toBe(true);
+        if (cspAnswer.status >= 500) {
+          expect(result.findings).toContainEqual({ kind: 'server_error', path: CSP_REPORTS });
+        }
+        for (const finding of mine) {
+          expect(Object.keys(finding).sort()).toEqual(['kind', 'path']);
+        }
+      },
+    );
   });
 });

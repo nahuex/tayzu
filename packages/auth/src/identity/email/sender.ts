@@ -10,7 +10,10 @@ const MAX_ADDRESS_LENGTH = 254;
 /** One local part, one `@`, one domain: no whitespace, quotes, angle brackets or list separators. */
 const PLAIN_ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+$/;
 
-/** The closed union of fixed templates; `045` adds `OrgDeletionNotice`. */
+/**
+ * The closed union of fixed templates; `045` adds `OrgDeletionNotice` and `048` (design D14)
+ * the pre-purge warning `OrgPurgeWarningNotice`.
+ */
 export type EmailTemplate =
   | { readonly kind: 'InvitationEmail'; readonly link: string; readonly expiryText: string }
   | { readonly kind: 'AdminAcceptedNotice' }
@@ -19,7 +22,8 @@ export type EmailTemplate =
   | { readonly kind: 'MfaChangedNotice' }
   | { readonly kind: 'MfaResetNotice' }
   | { readonly kind: 'AccountCreatedNotice' }
-  | { readonly kind: 'OrgDeletionNotice'; readonly purgeDate: string };
+  | { readonly kind: 'OrgDeletionNotice'; readonly purgeDate: string }
+  | { readonly kind: 'OrgPurgeWarningNotice'; readonly purgeDate: string };
 
 export interface EmailSender {
   send(to: string, template: EmailTemplate): Promise<void>;

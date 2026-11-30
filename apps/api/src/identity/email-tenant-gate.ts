@@ -47,6 +47,7 @@ const TEMPLATE_NAMES: Record<EmailTemplate['kind'], string> = {
   MfaResetNotice: 'mfa_reset',
   AccountCreatedNotice: 'account_created',
   OrgDeletionNotice: 'org_deletion',
+  OrgPurgeWarningNotice: 'org_deletion_warning',
 };
 
 export function createEmailTenantGate(deps: {

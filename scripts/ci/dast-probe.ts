@@ -1,7 +1,8 @@
 /**
  * The DAST probe of change 044 (design D17): hostile and well-formed requests against the
- * accept route and both password-reset routes of a running sandbox. It reports findings as a
- * kind and a path only, never a body or a sent value.
+ * accept route and both password-reset routes of a running sandbox, and, since change 048
+ * (design D9, Q29), hostile reports against the CSP report route, which must always answer
+ * `204`. It reports findings as a kind and a path only, never a body or a sent value.
  */
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -11,7 +12,9 @@ export type ProbeFindingKind =
   | 'stack_trace'
   | 'reflected_input'
   | 'missing_no_store'
-  | 'known_unknown_difference';
+  | 'known_unknown_difference'
+  /** A CSP report answered neither `204` nor a `5xx` (a `5xx` is a `server_error`). */
+  | 'unexpected_status';
 
 export interface ProbeFinding {
   kind: ProbeFindingKind;
@@ -42,6 +45,10 @@ const ACCEPT = '/v1/auth/invitations/accept';
 const REQUEST = '/v1/auth/password-reset/request';
 const CONFIRM = '/v1/auth/password-reset/confirm';
 const RESET_ROUTES: readonly string[] = [REQUEST, CONFIRM];
+/** 048 D9: the public CSP report route, which answers `204` to every report it accepts. */
+const CSP_REPORTS = '/v1/csp-reports';
+/** Longer than the CSP report route's 8 KiB body limit. */
+const CSP_OVERSIZED_LENGTH = 16 * 1024;
 /** The only CSRF header value the production routes accept (`x-csrf-token: orpc`). */
 const CSRF_VALUE = 'orpc';
 
@@ -74,6 +81,28 @@ const WELL_FORMED: Record<string, Record<string, string>> = {
   [REQUEST]: { email: `unknown-${CANARY}@example.com` },
   [CONFIRM]: { id: CANARY, token: `${CANARY}-token`, newPassword: `${CANARY}-Passw0rd!` },
 };
+
+/**
+ * The hostile reports of each CSP report media type (048 D9): malformed, oversized, and
+ * well-formed JSON carrying a `__proto__` or a `constructor` key.
+ */
+function cspReports(mediaType: string): string[] {
+  const wrap =
+    mediaType === 'application/csp-report'
+      ? (fields: string): string => `{"csp-report":{${fields}}}`
+      : (fields: string): string => `[{"type":"csp-violation","body":{${fields}}}]`;
+  const directive =
+    mediaType === 'application/csp-report'
+      ? '"effective-directive":"script-src"'
+      : '"effectiveDirective":"script-src"';
+  const withKey = (key: string): string => wrap(`"${key}":{"${CANARY}":1},${directive}`);
+  return [
+    wrap(`${directive},"${CANARY}`),
+    wrap(`${directive},"script-sample":"${CANARY}${'x'.repeat(CSP_OVERSIZED_LENGTH)}"`),
+    withKey('__proto__'),
+    withKey('constructor'),
+  ];
+}
 
 export async function runDastProbe(options: ProbeOptions): Promise<ProbeResult> {
   const doFetch = options.fetch ?? fetch;
@@ -120,6 +149,13 @@ export async function runDastProbe(options: ProbeOptions): Promise<ProbeResult> 
     if (path !== REQUEST) await send(path, { body: valid });
   }
 
+  // Browsers send reports without the CSRF header; the route reads no header but the media type.
+  for (const mediaType of ['application/csp-report', 'application/reports+json']) {
+    for (const body of cspReports(mediaType)) {
+      await send(CSP_REPORTS, { body, contentType: mediaType, csrf: false });
+    }
+  }
+
   const knownBody = JSON.stringify({ email: options.knownEmail });
   const unknownBody = JSON.stringify({ email: `other-${CANARY}@example.com` });
   const known = await send(REQUEST, { body: knownBody });
@@ -135,6 +171,9 @@ export async function runDastProbe(options: ProbeOptions): Promise<ProbeResult> 
 
   for (const entry of seen) {
     if (entry.status >= 500) add('server_error', entry.path);
+    else if (entry.path === CSP_REPORTS && entry.status !== 204) {
+      add('unexpected_status', entry.path);
+    }
     if (STACK_TRACE.test(entry.body)) add('stack_trace', entry.path);
     if (entry.body.includes(CANARY) || entry.body.includes(options.knownEmail)) {
       add('reflected_input', entry.path);

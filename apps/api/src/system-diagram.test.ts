@@ -1466,3 +1466,533 @@ describe('system diagram, 003 SSA re-run: GET /v1/me, the CI e2e job, the web bu
     expect(dastPred?.(flatten(/\|"([^"]*)"\|/.exec(dastLine ?? '')?.[1] ?? ''))).toBe(true);
   });
 });
+
+/**
+ * `048` task 12.9 (SEC01; design D6, D9, D10, D13, D14 and D16, and the SEC01
+ * row of the security walk-through): the diagram shows the pre-purge warning
+ * job with its `tayzu_purge_warning` and `tayzu_auth` database connections and
+ * its ACS connection; the managed-identity token flow of group 11 (the API and
+ * the warning job request their Entra ID tokens from the managed identity
+ * endpoint, the operator CLI through the operator's `az login`, and every ACS
+ * arrow of those senders authenticates with the Entra ID token, never a
+ * connection string); `POST /v1/csp-reports` from the browser to the API over
+ * HTTPS (group 8); the `reauthApi` node and its inbound arrows narrowed to `GET`
+ * and `query` (group 6, design D6: no `POST`, no `form_post`); and the Cerbos
+ * decision-log path (the sidecar's stdout, the Container Apps log sink, Azure
+ * Monitor; group 9, design D10). Every new or narrowed arrow names its
+ * protocol, in the full diagram and in the zone block of each trust zone it
+ * touches, under the projection rules of the `044` zone suite above.
+ *
+ * ## Contract the diagram must meet
+ *
+ * Nodes (declared once in the full diagram, inside the zone box of their zone
+ * block, and with the full diagram's label in every block that declares them):
+ *
+ * - `purgeWarningJob`, in the `identityJobs` subgraph: its label names "(048)",
+ *   "warning", "daily", "Container Apps Job" and `scripts/purge-warning-job.ts`,
+ *   and matches none of the `045` node checks (so no "schedul", no
+ *   `tayzu-cancel-org-deletion`, no `identity-maintenance`), for example
+ *   `purgeWarningJob["Pre-purge warning job (048)<br/>daily Container Apps Job, scripts/purge-warning-job.ts<br/>own identity, warns the administrators 24 to 48 hours before the purge"]`.
+ * - `entraId`, in the `external` subgraph: its label names "Entra ID" and
+ *   "token", for example
+ *   `entraId(["Microsoft Entra ID<br/>issues the workload tokens of the managed identities<br/>and the operator's az login tokens"])`.
+ * - `cspReportsApi`, in the `apiApp` subgraph: its label names "(048)",
+ *   `POST /v1/csp-reports` and "CSP"; it is the only node naming that route,
+ *   for example
+ *   `cspReportsApi["CSP violation reports (048)<br/>POST /v1/csp-reports<br/>no session, counted by directive only, per-address budget"]`.
+ * - `logSink`, in the `acaEnv` subgraph: its label names "Container Apps" and
+ *   "log sink", for example
+ *   `logSink["Container Apps log sink (048, configured by 046)<br/>console logs of every container, sent to Azure Monitor"]`.
+ * - `reauthApi` (existing, `apiApp`): narrowed to
+ *   `GET /v1/auth/visma-connect/reauthorize/callback`, with neither `POST` nor
+ *   `form_post` in its label, for example
+ *   `reauthApi["SSO step-up callback<br/>GET /v1/auth/visma-connect/reauthorize/callback (response_mode=query)<br/>URL built on BETTER_AUTH_URL"]`.
+ *
+ * Arrows (exactly one per row in the full diagram):
+ *
+ * 1. `purgeWarningJob --> pg`: PostgreSQL over TLS, `sslmode=verify-full`, role
+ *    `tayzu_purge_warning` and no other role, for example
+ *    `"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_purge_warning): claims the markers due in 24 to 48 hours"`;
+ * 2. `purgeWarningJob --> pg`: PostgreSQL over TLS, `sslmode=verify-full`, role
+ *    `tayzu_auth` and no other role, for example
+ *    `"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_auth): reads the administrators, holds the notice buckets"`;
+ *    these are the job's only two database connections;
+ * 3. `purgeWarningJob --> emailProvider`: HTTPS to the ACS email API with the
+ *    Entra ID token, no connection string, for example
+ *    `"HTTPS (ACS egress, Communication Services email API, Entra ID token): the pre-purge warning to the administrators"`;
+ * 4. `purgeWarningJob --> entraId`: the token request through the managed
+ *    identity endpoint, for example
+ *    `"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT), which requests an Entra ID token for ACS over HTTPS"`;
+ * 5. `purgeWarningJob --> monitor`: OTLP, for example
+ *    `"OTLP/HTTP (traces, metrics, logs): the job refuses to start without<br/>OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled; collector chosen in 010"`;
+ * 6. `api --> entraId`: the API's token request through the managed identity
+ *    endpoint, for example
+ *    `"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT, AZURE_CLIENT_ID when user-assigned), which requests an Entra ID token for ACS over HTTPS"`;
+ * 7. `breakGlass --> entraId`: the operator CLI's token through `az login`
+ *    over HTTPS, for example
+ *    `"HTTPS (AzureCliCredential: Entra ID token of the operator's az login session, just-in-time access through PIM)"`;
+ * 8. `browserSpa --> cspReportsApi`: HTTPS POST on the same origin, naming the
+ *    route and the CSP report, for example
+ *    `"HTTPS POST (same origin, browser CSP violation report): /v1/csp-reports"`;
+ * 9. `cerbos --> logSink`: the decision log on the sidecar's stdout, naming a
+ *    protocol word of the suite, for example
+ *    `"container stdout (audit backend file, path stdout): JSON decision-log records, no network protocol"`;
+ * 10. `logSink --> monitor`: HTTPS, naming the logs, for example
+ *    `"HTTPS (Container Apps log streaming of the console logs, the Cerbos decision log included)"`.
+ *
+ * Narrowed arrows: every arrow into `reauthApi`, in every block, names `GET`
+ * and `query` and neither `POST` nor `form_post` (today's three are
+ * `user --> reauthApi`, `visma --> reauthApi` and `browserSpa --> reauthApi`);
+ * `visma --> reauthApi` must exist. Every arrow into `emailProvider` from a node
+ * of the `apiApp` subgraph, from `purgeWarningJob` or from `breakGlass`, in
+ * every block, names "Entra ID" and "token" and no connection string.
+ *
+ * Zones: arrows 1 and 2 are drawn in the Identity jobs block and in the Catalog
+ * core block; 3, 4 and 7 in the Identity jobs block and in the Supporting
+ * systems block; 5 in the Identity jobs block and in the Azure platform
+ * services block; 6 in the API and sidecars block and in the Supporting systems
+ * block; 8 in the Product actors block and in the API and sidecars block; 10 in
+ * the API and sidecars block and in the Azure platform services block, each
+ * with the full diagram's label (18 projections). Arrow 9 stays inside the
+ * API and sidecars zone, so only the full diagram draws it. The narrowed
+ * arrows into `reauthApi` are projected as before (Product actors or
+ * Supporting systems, and API and sidecars).
+ *
+ * Production symbols expected: none (the change is the Markdown document and
+ * its regenerated images; the render is checked with
+ * `npx -y @mermaid-js/mermaid-cli`).
+ *
+ * Why this fails right now: the diagram has none of the four new nodes and
+ * none of the ten arrows, `reauthApi` and its inbound arrows still name `POST`
+ * and `form_post`, and the ACS arrows name no Entra ID token (assertion
+ * failures only).
+ */
+const WARNING_JOB = 'purgeWarningJob';
+const ENTRA_ID = 'entraId';
+const CSP_REPORTS_API = 'cspReportsApi';
+const LOG_SINK = 'logSink';
+const REAUTH_API = 'reauthApi';
+const REAUTH_CALLBACK_GET = 'GET /v1/auth/visma-connect/reauthorize/callback';
+
+const TLS = /\bTLS\b/;
+const MANAGED_IDENTITY_ENDPOINT = /managed identity endpoint/i;
+const ENTRA_TOKEN = (l: string): boolean => /\bEntra ID\b/.test(l) && /\btoken\b/i.test(l);
+
+/** The four `048` nodes: name, required id, required subgraph, label check. */
+const NODES_048: [string, string, string, (label: string) => boolean][] = [
+  [
+    'pre-purge warning job (daily Container Apps Job)',
+    WARNING_JOB,
+    'identityJobs',
+    (l) =>
+      l.includes('(048)') &&
+      /warning/i.test(l) &&
+      /\bdaily\b/i.test(l) &&
+      /Container Apps Job/.test(l) &&
+      l.includes('scripts/purge-warning-job.ts'),
+  ],
+  ['Microsoft Entra ID', ENTRA_ID, 'external', (l) => /\bEntra ID\b/.test(l) && /token/i.test(l)],
+  [
+    'CSP violation report route POST /v1/csp-reports',
+    CSP_REPORTS_API,
+    'apiApp',
+    (l) => l.includes('(048)') && /POST \/v1\/csp-reports(?![\w/{-])/.test(l) && /\bCSP\b/.test(l),
+  ],
+  [
+    'Container Apps log sink',
+    LOG_SINK,
+    'acaEnv',
+    (l) => /Container Apps/.test(l) && /log sink/i.test(l),
+  ],
+];
+
+/** The ten `048` arrows: name, source id, target id, source subgraph, target subgraph, label check. */
+const ARROWS_048: [string, string, string, string, string, (label: string) => boolean][] = [
+  [
+    'the warning job reaches PostgreSQL over verified TLS as tayzu_purge_warning only',
+    WARNING_JOB,
+    'pg',
+    'identityJobs',
+    'core',
+    (l) =>
+      /PostgreSQL/.test(l) &&
+      TLS.test(l) &&
+      l.includes('sslmode=verify-full') &&
+      /\btayzu_purge_warning\b/.test(l) &&
+      !/\btayzu_(?:auth|app|migrator|purge|deletion_admin)\b/.test(l),
+  ],
+  [
+    'the warning job reaches PostgreSQL over verified TLS as tayzu_auth only',
+    WARNING_JOB,
+    'pg',
+    'identityJobs',
+    'core',
+    (l) =>
+      /PostgreSQL/.test(l) &&
+      TLS.test(l) &&
+      l.includes('sslmode=verify-full') &&
+      /\btayzu_auth\b/.test(l) &&
+      !/\btayzu_(?:app|migrator|purge_warning|purge|deletion_admin)\b/.test(l),
+  ],
+  [
+    'the warning job sends its warning to the ACS email API over HTTPS with the Entra ID token',
+    WARNING_JOB,
+    'emailProvider',
+    'identityJobs',
+    'external',
+    (l) =>
+      HTTPS.test(l) &&
+      /ACS|Communication Services/.test(l) &&
+      ENTRA_TOKEN(l) &&
+      !/connection string/i.test(l),
+  ],
+  [
+    'the warning job requests its Entra ID token through the managed identity endpoint',
+    WARNING_JOB,
+    ENTRA_ID,
+    'identityJobs',
+    'external',
+    (l) => /\bHTTPS?\b/.test(l) && MANAGED_IDENTITY_ENDPOINT.test(l) && /\btoken\b/i.test(l),
+  ],
+  [
+    'the warning job exports its telemetry over OTLP to the monitoring backend',
+    WARNING_JOB,
+    'monitor',
+    'identityJobs',
+    'azure',
+    (l) => /\bOTLP\b/.test(l),
+  ],
+  [
+    'the API requests its Entra ID token through the managed identity endpoint',
+    'api',
+    ENTRA_ID,
+    'apiApp',
+    'external',
+    (l) => /\bHTTPS?\b/.test(l) && MANAGED_IDENTITY_ENDPOINT.test(l) && /\btoken\b/i.test(l),
+  ],
+  [
+    "the operator CLI gets its Entra ID token from the operator's az login over HTTPS",
+    'breakGlass',
+    ENTRA_ID,
+    'identityJobs',
+    'external',
+    (l) => HTTPS.test(l) && l.includes('az login') && /\btoken\b/i.test(l),
+  ],
+  [
+    'the browser SPA posts its CSP violation reports to /v1/csp-reports over HTTPS on the same origin',
+    BROWSER_SPA,
+    CSP_REPORTS_API,
+    'productActors',
+    'apiApp',
+    (l) =>
+      HTTPS.test(l) &&
+      /\bPOST\b/.test(l) &&
+      SAME_ORIGIN.test(l) &&
+      l.includes('/v1/csp-reports') &&
+      /\bCSP\b/.test(l),
+  ],
+  [
+    'the Cerbos sidecar writes its decision log to stdout, collected by the Container Apps log sink',
+    'cerbos',
+    LOG_SINK,
+    'acaEnv',
+    'acaEnv',
+    (l) => /\bstdout\b/.test(l) && /decision[- ]log/i.test(l),
+  ],
+  [
+    'the Container Apps log sink sends the logs to Azure Monitor over HTTPS',
+    LOG_SINK,
+    'monitor',
+    'acaEnv',
+    'azure',
+    (l) => HTTPS.test(l) && /\blogs?\b/i.test(l),
+  ],
+];
+
+/** The arrows whose ends lie in two different zone blocks (all but the decision log on stdout). */
+const CROSSING_048 = ARROWS_048.filter(([, , , srcSub, dstSub]) => srcSub !== dstSub);
+
+const ids048 = new Set(NODES_048.map(([, id]) => id));
+const is048Label = (label: string): boolean => NODES_048.some(([, , , pred]) => pred(label));
+/** Arrows touching a `048` node, and the narrowed arrows into `reauthApi`. */
+const fullEdges048 = full.edges.filter(
+  (e) => ids048.has(e.srcId) || ids048.has(e.dstId) || e.dstId === REAUTH_API,
+);
+
+/** Every parsed Mermaid block, the full diagram first, with its zone name. */
+function everyBlock(): { zone: string; block: Block }[] {
+  return [
+    { zone: 'full diagram', block: full },
+    ...zoneBlocks.map((block) => ({ zone: block.nodes.get('zone') ?? '?', block })),
+  ];
+}
+
+/** A zone block's own `048` nodes and the arrows touching them, by id or by label. */
+function drawn048(block: Block): { nodeIds: string[]; edges: Edge[] } {
+  const nodeIds = [...block.nodes]
+    .filter(([id, label]) => !block.subgraphs.has(id) && (ids048.has(id) || is048Label(label)))
+    .map(([id]) => id);
+  const edges = block.edges.filter((e) => nodeIds.includes(e.srcId) || nodeIds.includes(e.dstId));
+  return { nodeIds, edges };
+}
+
+/** The arrows of `block` into the email provider from an ACS sender of group 11. */
+function acsSenderEdges(block: Block): Edge[] {
+  return block.edges.filter(
+    (e) =>
+      e.dstId === 'emailProvider' &&
+      (full.container.get(e.srcId) === 'apiApp' ||
+        e.srcId === WARNING_JOB ||
+        e.srcId === 'breakGlass'),
+  );
+}
+
+describe('system diagram, 048 pre-purge warning job, managed-identity tokens, CSP reports, the GET-only step-up callback and the Cerbos decision log (task 12.9)', () => {
+  it('keeps every Mermaid block structurally sound after the 048 additions', () => {
+    for (const blockSource of readMermaidBlocks()) {
+      const lines = blockSource.split('\n').map((l) => l.trim());
+      expect(lines.filter((l) => l.startsWith('subgraph ')).length).toBe(
+        lines.filter((l) => l === 'end').length,
+      );
+      const parsed = parse(blockSource);
+      expect(parsed.unparsed).toEqual([]);
+      for (const e of parsed.edges) expect(e.label.trim(), e.text).not.toBe('');
+    }
+  });
+
+  it.each(NODES_048)(
+    'draws the %s as node %s of the full diagram, in subgraph %s',
+    (name, id, subgraph, pred) => {
+      expect(full.subgraphs.has(id), `${id} is a node, not a subgraph`).toBe(false);
+      expect(full.nodes.get(id), `${id} is declared in the full diagram`).toBeDefined();
+      expect(pred(full.nodes.get(id) ?? ''), `${id} label: ${full.nodes.get(id) ?? ''}`).toBe(true);
+      expect(full.container.get(id), `${id} sits in subgraph ${subgraph}`).toBe(subgraph);
+      // The label check names one node only.
+      expect(fullNodeIds(pred), name).toEqual([id]);
+    },
+  );
+
+  it('keeps the warning job apart from the 045 jobs: its label matches no 045 node check', () => {
+    const label = full.nodes.get(WARNING_JOB) ?? '';
+    expect(label, `${WARNING_JOB} is declared`).not.toBe('');
+    for (const [name, , pred] of NODES_045) {
+      expect(pred(label), `${WARNING_JOB} label matches the ${name} check`).toBe(false);
+    }
+  });
+
+  it('names POST /v1/csp-reports on the CSP report route node only', () => {
+    expect(fullNodeIds((l) => /POST \/v1\/csp-reports(?![\w/{-])/.test(l))).toEqual([
+      CSP_REPORTS_API,
+    ]);
+  });
+
+  it.each(ARROWS_048)('has the arrow: %s (%s --> %s)', (_name, src, dst, srcSub, dstSub, pred) => {
+    expect(full.nodes.get(src), `${src} is declared in the full diagram`).toBeDefined();
+    expect(full.nodes.get(dst), `${dst} is declared in the full diagram`).toBeDefined();
+    expect(full.container.get(src), `${src} sits in subgraph ${srcSub}`).toBe(srcSub);
+    expect(full.container.get(dst), `${dst} sits in subgraph ${dstSub}`).toBe(dstSub);
+    const matches = fullArrows(src, dst, pred);
+    const present = full.edges.filter((e) => e.srcId === src && e.dstId === dst).map(arrow);
+    expect(matches.length, `arrows ${src} --> ${dst}:\n${present.join('\n')}`).toBe(1);
+    expectProtocol(matches);
+  });
+
+  it('gives the warning job exactly its two database connections, tayzu_purge_warning and tayzu_auth', () => {
+    const out = databaseConnections(WARNING_JOB);
+    expect(out.map(arrow)).toHaveLength(2);
+    for (const e of out) expect(e.dstId, arrow(e)).toBe(postgresId());
+    const roles = out
+      .map((e) => (/\btayzu_purge_warning\b/.test(e.label) ? 'tayzu_purge_warning' : 'other'))
+      .sort();
+    expect(roles).toEqual(['other', 'tayzu_purge_warning']);
+    expect(out.some((e) => /\btayzu_auth\b/.test(e.label))).toBe(true);
+  });
+
+  it('draws no Cerbos sidecar for the warning job (it makes no authorization check)', () => {
+    const toCerbos = full.edges.filter((e) => e.srcId === WARNING_JOB && /Cerbos/i.test(e.dst));
+    expect(toCerbos.map(arrow)).toEqual([]);
+  });
+
+  it('narrows the reauthApi node to GET, with neither POST nor form_post, with the same label in every block', () => {
+    const label = full.nodes.get(REAUTH_API) ?? '';
+    expect(label, `${REAUTH_API} label`).toContain(REAUTH_CALLBACK_GET);
+    expect(label, `${REAUTH_API} label`).not.toMatch(/\bPOST\b/);
+    expect(label, `${REAUTH_API} label`).not.toMatch(/form_post/);
+    const differing = zoneBlocks
+      .filter((b) => b.nodes.has(REAUTH_API) && b.nodes.get(REAUTH_API) !== label)
+      .map(
+        (b) => `[${b.nodes.get('zone') ?? '?'}] ${REAUTH_API}: ${b.nodes.get(REAUTH_API) ?? ''}`,
+      );
+    expect(differing).toEqual([]);
+  });
+
+  it('narrows every arrow into reauthApi, in every block, to GET and query over HTTPS, with neither POST nor form_post', () => {
+    const offenders: string[] = [];
+    let checked = 0;
+    for (const { zone, block } of everyBlock()) {
+      for (const e of block.edges.filter((z) => z.dstId === REAUTH_API)) {
+        checked += 1;
+        const ok =
+          HTTPS.test(e.label) &&
+          /\bGET\b/.test(e.label) &&
+          /\bquery\b/.test(e.label) &&
+          !/\bPOST\b/.test(e.label) &&
+          !/form_post/.test(e.label);
+        if (!ok) offenders.push(`[${zone}] ${arrow(e)}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+    // Not vacuous: the inbound callback arrows exist, in the full diagram and in their zones.
+    expect(checked).toBeGreaterThanOrEqual(2);
+  });
+
+  it('keeps the Visma Connect step-up callback arrow (visma --> reauthApi), narrowed to GET and query', () => {
+    const matches = full.edges.filter((e) => e.srcId === 'visma' && e.dstId === REAUTH_API);
+    expect(matches.map(arrow)).toHaveLength(1);
+    expectProtocol(matches);
+    expect(matches[0]?.label).toMatch(/\bGET\b/);
+    expect(matches[0]?.label).toMatch(/\bquery\b/);
+  });
+
+  it('has every ACS arrow of the API, the warning job and the operator CLI, in every block, authenticate with the Entra ID token and no connection string', () => {
+    const offenders: string[] = [];
+    for (const { zone, block } of everyBlock()) {
+      for (const e of acsSenderEdges(block)) {
+        const ok =
+          HTTPS.test(e.label) && ENTRA_TOKEN(e.label) && !/connection string/i.test(e.label);
+        if (!ok) offenders.push(`[${zone}] ${arrow(e)}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+    // Not vacuous: the four API routes that send mail, the break-glass CLI and the warning job.
+    const senders = new Set(acsSenderEdges(full).map((e) => e.srcId));
+    for (const id of [
+      'inviteApi',
+      'orgDeleteApi',
+      'resetRequestApi',
+      'resetConfirmApi',
+      'breakGlass',
+      WARNING_JOB,
+    ]) {
+      expect(senders, `${id} --> emailProvider`).toContain(id);
+    }
+  });
+
+  it('keeps the Cerbos decision log on stdout inside the API and sidecars zone (drawn in the full diagram only)', () => {
+    expect(blockOfNode('cerbos'), 'cerbos lies in a zone with a zone block').toBeDefined();
+    expect(blockOfNode(LOG_SINK), `${LOG_SINK} lies in the zone of the Cerbos sidecar`).toBe(
+      blockOfNode('cerbos'),
+    );
+  });
+
+  it.each(CROSSING_048)(
+    'the arrow (%s, %s --> %s) appears with the same label in the zone blocks of subgraphs %s and %s',
+    (_name, src, dst, srcSub, dstSub, pred) => {
+      const [e] = fullArrows(src, dst, pred);
+      expect(e, `the full diagram has the arrow ${src} --> ${dst}`).toBeDefined();
+      if (e === undefined) return;
+      const srcBlock = blockOfNode(src);
+      const dstBlock = blockOfNode(dst);
+      expect(srcBlock, `${src} lies in a zone with a zone block`).toBeDefined();
+      expect(srcBlock).toBe(blockOfSubgraph(srcSub));
+      expect(dstBlock, `${dst} lies in a zone with a zone block`).toBeDefined();
+      expect(dstBlock).toBe(blockOfSubgraph(dstSub));
+      // The arrow crosses a zone boundary, so both blocks draw it.
+      expect(srcBlock === dstBlock, `${src} and ${dst} share a zone`).toBe(false);
+      const missing: string[] = [];
+      for (const block of [srcBlock, dstBlock]) {
+        if (block === undefined) continue;
+        const drawn = block.edges.some(
+          (z) =>
+            z.srcId === e.srcId &&
+            z.dstId === e.dstId &&
+            z.label === e.label &&
+            // Both ends are declared in the block, with the full diagram's labels.
+            block.nodes.get(e.srcId) === e.src &&
+            block.nodes.get(e.dstId) === e.dst,
+        );
+        if (!drawn) missing.push(`[${block.nodes.get('zone') ?? '?'}] ${arrow(e)}`);
+      }
+      expect(missing).toEqual([]);
+    },
+  );
+
+  it.each(NODES_048)('the %s (%s) appears in the zone box of its zone block', (_name, id) => {
+    const subgraph = full.container.get(id);
+    expect(subgraph, `${id} is declared in a subgraph of the full diagram`).toBeDefined();
+    const block = blockOfSubgraph(subgraph ?? '');
+    expect(block, `a zone block for subgraph ${String(subgraph)}`).toBeDefined();
+    expect(
+      zoneMembers(block ?? full),
+      `${id} inside the zone box of ${String(subgraph)}`,
+    ).toContain(id);
+    expect(block?.nodes.get(id)).toBe(full.nodes.get(id));
+  });
+
+  it('every arrow of the full diagram that touches a 048 node, or narrows into reauthApi, appears with the same label in the zone block of each of its ends that lies in a zone', () => {
+    expect(fullEdges048.length).toBeGreaterThanOrEqual(ARROWS_048.length);
+    const missing: string[] = [];
+    let required = 0;
+    for (const e of fullEdges048) {
+      const srcBlock = blockOfNode(e.srcId);
+      const dstBlock = blockOfNode(e.dstId);
+      // An arrow inside one zone appears only in the full diagram.
+      if (srcBlock !== undefined && srcBlock === dstBlock) continue;
+      for (const block of [srcBlock, dstBlock]) {
+        if (block === undefined) continue;
+        required += 1;
+        const drawn = block.edges.some(
+          (z) =>
+            z.srcId === e.srcId &&
+            z.dstId === e.dstId &&
+            z.label === e.label &&
+            block.nodes.get(e.srcId) === e.src &&
+            block.nodes.get(e.dstId) === e.dst,
+        );
+        if (!drawn) missing.push(`[${block.nodes.get('zone') ?? '?'}] ${arrow(e)}`);
+      }
+    }
+    expect(missing).toEqual([]);
+    // Not vacuous: the nine crossing arrows of the contract, each drawn twice.
+    expect(required).toBeGreaterThanOrEqual(2 * CROSSING_048.length);
+  });
+
+  it('no zone block draws a 048 node or an arrow touching one that the full diagram does not have', () => {
+    const extra: string[] = [];
+    let drawn = 0;
+    for (const block of zoneBlocks) {
+      const zone = block.nodes.get('zone') ?? '?';
+      const { nodeIds, edges: zoneEdges } = drawn048(block);
+      drawn += nodeIds.length + zoneEdges.length;
+      for (const id of nodeIds) {
+        if (!ids048.has(id) || block.nodes.get(id) !== full.nodes.get(id)) {
+          extra.push(`[${zone}] node ${id}: ${block.nodes.get(id) ?? ''}`);
+        }
+      }
+      for (const z of zoneEdges) {
+        const inFull = fullEdges048.some(
+          (e) => e.srcId === z.srcId && e.dstId === z.dstId && e.label === z.label,
+        );
+        if (!inFull) extra.push(`[${zone}] ${arrow(z)}`);
+      }
+    }
+    expect(extra).toEqual([]);
+    // Not vacuous: the zone blocks do draw the 048 nodes and their arrows.
+    expect(drawn).toBeGreaterThan(0);
+  });
+
+  it('gives every arrow touching a 048 node, or narrowed into reauthApi, a protocol in every block', () => {
+    let checked = 0;
+    for (const { zone, block } of everyBlock()) {
+      const touching = block.edges.filter(
+        (e) => ids048.has(e.srcId) || ids048.has(e.dstId) || e.dstId === REAUTH_API,
+      );
+      for (const e of touching) {
+        checked += 1;
+        expect(e.label, `[${zone}] ${e.text}`).toMatch(PROTOCOL);
+      }
+    }
+    // Not vacuous: the ten arrows of the full diagram and their 18 projections.
+    expect(checked).toBeGreaterThanOrEqual(ARROWS_048.length + 2 * CROSSING_048.length);
+  });
+});

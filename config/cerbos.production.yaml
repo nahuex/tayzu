@@ -1,0 +1,32 @@
+# Cerbos PDP configuration for production: the file that `046` mounts in the
+# Azure Container Apps deployment. Design D10 of
+# openspec/changes/archive/2026-11-30-048-production-hardening/design.md: identical to
+# config/cerbos.yaml (disk storage over the Checkpoint-3-reviewed `policies/`
+# tree, no watch, fail-closed strict evaluation) except for the audit backend,
+# which writes the decision log to standard output through the `file` backend
+# so that the container's log stream carries it. packages/authz/src/config.test.ts
+# asserts that the two files differ only in the audit backend keys.
+server:
+  httpListenAddr: ':3592'
+  grpcListenAddr: ':3593'
+
+storage:
+  driver: disk
+  disk:
+    directory: /policies
+    watchForChanges: false
+
+engine:
+  strictEvaluation: true
+
+audit:
+  enabled: true
+  decisionLogsEnabled: true
+  accessLogsEnabled: false
+  # 048 design D10: with both lists empty, no request metadata key is
+  # written to the decision log.
+  includeMetadataKeys: []
+  excludeMetadataKeys: []
+  backend: file
+  file:
+    path: stdout
