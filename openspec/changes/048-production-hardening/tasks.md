@@ -542,7 +542,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       to the PR with zero open blocking gaps.
 - [x] 13.3 Run `/security-review` on the branch and fix or justify every finding. Verify: the
       review output is attached to the PR.
-- [ ] 13.4 `npx -y @fission-ai/openspec@1.13.2 validate 048-production-hardening --strict`
+- [x] 13.4 `npx -y @fission-ai/openspec@1.13.2 validate 048-production-hardening --strict`
       passes, and design, specs and code agree (the design is updated only where an
       implementation finding forced a change, noted in the PR); then the PR moves from draft
       to ready for review for Checkpoint 2, with the change summary, the evidence of 13.1 to
