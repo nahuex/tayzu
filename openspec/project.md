@@ -411,16 +411,18 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `043-identity-lifecycle-and-org-admin` | Identity lifecycle and org admin: 4-state user status lifecycle + invitations, service accounts, org API-credentials viewer & rotation (decision D9; data retention & org deletion moved to `045`, decision D12) | 002 |
 | `044-password-reset-and-account-recovery` | Password reset and account recovery: forgot-password email link, single-use short-lived reset tokens, enumeration-resistant responses, session revocation on reset, MFA recovery (decision D10) | 002, 043 |
 | `045-org-deletion-and-data-retention` | Org deletion and data retention: two-phase org deletion (access revoked at once, purge after a 7-to-14-day window), the deletion marker with the `tayzu_purge` and `tayzu_deletion_admin` roles, the audited operator reversal and its reviewed maintenance workflow, and the retention policy (decision D12) | 002, 043 |
-| `046-azure-deployment-and-first-release` | Azure deployment and first release: the IaC for Container Apps, PostgreSQL Flexible Server, Key Vault and Azure Monitor, the sandbox rehearsal, and every first-deployment gate that `002` to `045` attribute to `010`, plus the gates `003` names (decision D13); the code gates moved to `048` (decision D14) | 002, 043, 044, 045, 003, 048 |
+| `046-azure-deployment-and-first-release` | Azure deployment as code: the OpenTofu IaC for Front Door, Container Apps, PostgreSQL Flexible Server, Key Vault, Azure Communication Services and Azure Monitor, the image, the OTel Collector, the deployment pipeline, the alerts and the log retention, and every first-deployment gate that `002` to `045` and `003` attribute to `010`, verifiable without an Azure subscription (decisions D13, D14); the code gates moved to `048` (decision D14), the apply, the sandbox rehearsal and the first release to `049` (decision D15) | 002, 043, 044, 045, 003, 048 |
 | `047-catalog-ui-customization` | Catalog UI customization: blueprint page layouts, saved views, organization branding and announcement banner, the icon library and enum colors, with their storage (decision D13); also the authored column order, since the `jsonb` schema does not keep property order (`003` Q82) | 003 |
 | `048-production-hardening` | Production hardening: the code gates that `002` to `045` and `003` require before the first deployment (migration role wiring, configurable proxy trust, SSO step-up binding, password-hash cost, versioned auth secrets, CSP violation reports, the Cerbos audit backend, rate limits shared across replicas, the atomic back-channel replay guard, the pre-purge warning and related telemetry), split from `046` (decision D14) | 002, 043, 044, 045, 003 |
+| `049-sandbox-rehearsal-and-first-release` | Sandbox rehearsal and first release: the first `apply` of `046`'s IaC to the sandbox and production subscriptions, the rehearsal of every Azure-only gate with recorded evidence, the identity mount switch, and the release checklist (decision D15) | 046 |
 
-**Execution order note (2026-09-28, amended 2026-11-18 and 2026-11-27):** `002-auth-and-rbac` runs before
+**Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27 and 2026-11-30):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
 `003-catalog-ui-core`, which runs before `048-production-hardening` and then
-`046-azure-deployment-and-first-release` (`002 -> 043 -> 044 -> 045 -> 003 -> 048 -> 046`; `044` was added on the
+`046-azure-deployment-and-first-release` and then `049-sandbox-rehearsal-and-first-release`
+(`002 -> 043 -> 044 -> 045 -> 003 -> 048 -> 046 -> 049`; `044` was added on the
 same day, see D10, `045` on 2026-10-07, see D12, and `046` and `047` on 2026-11-18,
-see D13, and `048` on 2026-11-27, see D14). `047-catalog-ui-customization` runs later, after `003`. The numeric IDs in this table are
+see D13, `048` on 2026-11-27, see D14, and `049` on 2026-11-30, see D15). `047-catalog-ui-customization` runs later, after `003`. The numeric IDs in this table are
 labels, not a sequencing rule — `043` was deliberately given a new id instead
 of renumbering the rest of the roadmap, and its real execution order is this
 dependency chain, not its position in the table.
@@ -515,3 +517,14 @@ dependency chain, not its position in the table.
   sandbox subscription for the rehearsal and the deployments, each `apply` approved by a
   human in a GitHub environment, and a security and audit log retention of **12 months
   interactive plus archive to 24 months** (`001` R8), which `046` sets as IaC.
+- **D15. `046`/`049` split: approved (2026-11-30).** No Azure subscription exists yet
+  for the rehearsal or the deployments. `046` keeps everything that can be built and
+  verified without one: the OpenTofu IaC for a sandbox and a production environment,
+  the image, the OTel Collector, the deployment pipeline, the alerts as code, the log
+  retention, the runbooks and the release checklist, merged with CI green. A new
+  change, `049-sandbox-rehearsal-and-first-release` (a new id, not a renumbering),
+  depends on `046` and runs once the subscription exists: the first `apply` of each
+  environment, approved by a human in its GitHub environment, the rehearsal of every
+  Azure-only gate with recorded evidence, the identity mount switch and the first
+  release. `046` keeps its id and name, since the archived designs cite it; its first
+  release is `049`'s.
