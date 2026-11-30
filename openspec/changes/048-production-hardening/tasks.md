@@ -534,13 +534,13 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 13. Integration checks (Checkpoint 2 readiness)
 
-- [ ] 13.1 `pnpm ci:local` is fully green (lint, typecheck, unit and integration tests,
+- [x] 13.1 `pnpm ci:local` is fully green (lint, typecheck, unit and integration tests,
       contract-check, otel-smoke-check, cerbos compile, audit, gitleaks, the web build and the
       bundle check, e2e). Verify: attach the command output to the PR description.
-- [ ] 13.2 Re-run the `vcdm-ssa-validator` pre-assessment in Mode A against the implemented
+- [x] 13.2 Re-run the `vcdm-ssa-validator` pre-assessment in Mode A against the implemented
       code, and resolve or explicitly defer every blocking gap. Verify: the report is attached
       to the PR with zero open blocking gaps.
-- [ ] 13.3 Run `/security-review` on the branch and fix or justify every finding. Verify: the
+- [x] 13.3 Run `/security-review` on the branch and fix or justify every finding. Verify: the
       review output is attached to the PR.
 - [ ] 13.4 `npx -y @fission-ai/openspec@1.13.2 validate 048-production-hardening --strict`
       passes, and design, specs and code agree (the design is updated only where an

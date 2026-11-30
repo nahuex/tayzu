@@ -39,8 +39,12 @@ first deployment.
    failed rewrite logs the sanitized `auth.internal_error` and does not fail
    the sign-in.
 7. **Equal failure cost.** A failed check against a weaker hash runs one
-   current-cost hash before it answers, so it costs the same as a sign-in for
-   an unknown email, which Better Auth hashes at the configured cost (Q33).
+   current-cost hash before it answers, so it is never cheaper than a sign-in
+   for an unknown email, which Better Auth hashes at the configured cost (Q33).
+   It is not exactly equal: the failure pays the weaker derivation plus the
+   current one, about 1.33 times an unknown email for a legacy hash today, and
+   (w + c) / c in general, for example 1.5 times after a future doubling of the
+   cost. `enumeration-resistance.int.test.ts` accepts that band.
 8. **One function.** Sign-in, sign-up, user creation, the bootstrap,
    `/change-password`, invitation acceptance and the reset all hash through
    this function.
