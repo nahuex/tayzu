@@ -1,9 +1,10 @@
 # Proposal: 046-azure-deployment-and-first-release
 
-**Status:** draft for Checkpoint 1. The scope questions were answered by the human in chat on
-2026-11-30 (Resolved decisions Q1 to Q20 of `design.md`), and Q22, Q26 and Q39 on 2026-12-04; the
-remaining orchestrator choices from Q21 on are open to Checkpoint 1. Task 1.1's pre-assessment and drift-check run first; any conflict they
-find is asked in chat and recorded after the last Resolved decision.
+**Status:** approved by the human at Checkpoint 1 on 2026-12-04 ("apruedo dale", in chat), with
+the scope questions answered as Resolved decisions Q1 to Q20 (2026-11-30) and Q22, Q26 and Q39
+(2026-12-04), and the orchestrator's choices Q21, Q23 to Q25, Q27 to Q38 and Q40 accepted with the
+proposal. Task 1.1's pre-assessment and drift-check run first; any conflict they find is asked in
+chat and recorded from Q41 on.
 
 ## Why
 
