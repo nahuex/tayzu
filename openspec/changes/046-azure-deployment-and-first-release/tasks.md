@@ -87,7 +87,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       `/infra` and the `docker` directories `/config/cerbos` and the collector's are added by tasks
       1.4, 2.2 and 3.1, which create those directories, because Dependabot reports an error for a
       directory that does not exist (amended on 2026-12-04).
-- [ ] 1.3 _(setup)_ Move `tsx` to an exact runtime dependency of `@tayzu/api` (design D7, Q10),
+- [x] 1.3 _(setup)_ Move `tsx` to an exact runtime dependency of `@tayzu/api` (design D7, Q10),
       re-checking the 14-day rule, and keep the root devDependency only if a root script still needs
       it. Verify: `pnpm install` succeeds with `esbuild` still blocked in `pnpm-workspace.yaml`,
       `pnpm why tsx` shows one copy, `pnpm audit --prod --audit-level=high` reports nothing, and
