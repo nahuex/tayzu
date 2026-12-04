@@ -415,6 +415,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `047-catalog-ui-customization` | Catalog UI customization: blueprint page layouts, saved views, organization branding and announcement banner, the icon library and enum colors, with their storage (decision D13); also the authored column order, since the `jsonb` schema does not keep property order (`003` Q82) | 003 |
 | `048-production-hardening` | Production hardening: the code gates that `002` to `045` and `003` require before the first deployment (migration role wiring, configurable proxy trust, SSO step-up binding, password-hash cost, versioned auth secrets, CSP violation reports, the Cerbos audit backend, rate limits shared across replicas, the atomic back-channel replay guard, the pre-purge warning and related telemetry), split from `046` (decision D14) | 002, 043, 044, 045, 003 |
 | `049-sandbox-rehearsal-and-first-release` | Sandbox rehearsal and first release: the first `apply` of `046`'s IaC to the sandbox and production subscriptions, the rehearsal of every Azure-only gate with recorded evidence, the identity mount switch, and the release checklist (decision D15) | 046 |
+| `050-email-provider-migration` | Email provider migration: move the email adapter of `@tayzu/auth` (the invitation, notice, reset and deletion messages of `043` to `048`) off Azure Communication Services Email, which Microsoft lists as retired, before its migration date of 2028-09-30 (decision D16) | 046 |
 
 **Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27 and 2026-11-30):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
@@ -528,3 +529,11 @@ dependency chain, not its position in the table.
   Azure-only gate with recorded evidence, the identity mount switch and the first
   release. `046` keeps its id and name, since the archived designs cite it; its first
   release is `049`'s.
+- **D16. Email provider migration: approved (2026-12-04).** Task 1.2 of `046` found that
+  Microsoft lists Azure Communication Services Email as retired: a migration is required
+  before 2028-09-30, onboarding of retiring services is limited since 2026-10-23, and the
+  service gets security and critical fixes only. `046` keeps ACS, which `043` to `048`
+  implement and test, records the retirement as a dated risk, and hands `049` the check
+  that the subscription can still onboard ACS Email. A new change,
+  `050-email-provider-migration` (a new id, not a renumbering), moves the email adapter to
+  another provider before that date; its provider is chosen when it is proposed.
