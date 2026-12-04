@@ -18,26 +18,29 @@ and Checkov policy tests that run the pinned Checkov over `infra/` with the plat
 kept as fixtures under `infra/__fixtures__/checkov/` (ids `TAYZU_<AREA>_<NNN>`) and asserting zero
 failed checks for the ids the task names. The `test-writer` writes the policies and the test, the
 `implementer` writes the HCL, and `.claude/hooks/tdd-path-guard.sh` is unchanged. Values computed
-only at plan time are not visible to these checks and are verified in `049` (design Risks). No task
-runs `tofu apply`, logs in to Azure or needs a subscription: every Azure-only check is a step handed to
-`049` (design "Gates handed to `049`").
+only at plan time are not visible to these checks and are verified in `049` (design Risks). Shell
+scripts under `scripts/ci/` are driven by their Vitest text tests (the red step) and reviewed in the
+PR (b6). No task runs `tofu apply`, logs in to Azure or needs a subscription: every Azure-only check
+is a step handed to `049` (design "Gates handed to `049`").
 
 A task marked **(Checkpoint 3)** adds a database migration: stop before applying it and present the
 SQL in chat for the human's separate, explicit approval (root `CLAUDE.md`). This change has one
-migration (task 10.2) and no Cerbos policy change; a policy change found necessary during
-implementation is asked in chat first and stops at Checkpoint 3 before any file under `policies/`
-is written.
+migration (task 10.2) and no Cerbos policy change; the production engine configuration's loopback
+binding (task 2.3, Q50) is engine configuration, not a policy. A policy change found necessary
+during implementation is asked in chat first and stops at Checkpoint 3 before any file under
+`policies/` is written.
 
-Tasks follow the Resolved decisions Q1 to Q40 of `design.md`. A later answer of the human becomes
-a row from Q41 on, and a task it changes is amended before it is started. After every group that
-adds telemetry, the `observability-auditor` subagent checks that the declared names really exist.
-Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
+Tasks follow the Resolved decisions Q1 to Q52 of `design.md` (Q41 to Q52 answer task 1.1's
+pre-assessment). A later answer of the human becomes a row from Q53 on, and a task it changes is
+amended before it is started. After every group that adds telemetry, the `observability-auditor`
+subagent checks that the declared names really exist. Scenario names in quotes refer to
+`specs/<capability>/spec.md` of this change.
 
 ## 1. Pre-assessment and setup
 
-- [ ] 1.1 _(setup)_ First, at the start of implementation, run the `vcdm-ssa-validator`
+- [x] 1.1 _(setup)_ First, at the start of implementation, run the `vcdm-ssa-validator`
       pre-assessment (Mode A) of this change's proposal, specs, design and tasks against SEC01-SEC16,
-      and a drift-check of the files the design names against `master`:
+      and a drift-check of the files the design names against `origin/master`:
       `.github/workflows/ci.yml`, `.github/workflows/identity-maintenance.yml` and its test,
       `.github/CODEOWNERS`, `.github/dependabot.yml`, `scripts/ci/` (`local.sh`, `dast.sh`,
       `dast-openapi.ts`, `dast-coverage.ts`, `dast-exclusions.json`, `zap-seed.ts`, `syft.sh`,
@@ -50,50 +53,71 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       `better-auth` adapter uses for its spans (design D8). Fix mechanical drift in place in the
       Context of `design.md`; ask every scope or design conflict and every new question in chat with 2
       to 4 options and a recommendation, and record each answer as a Resolved decision from Q41 on.
-      At implementation time it is repeated as a last drift-check against `master`, adjusting
+      At implementation time it is repeated as a last drift-check against `origin/master`, adjusting
       import paths, line references and names only, with no scope change. Verify: the report is
       attached to the PR with zero open blocking gaps or an explicit deferral recorded, every
       question has a Resolved decision row, and a short note in the PR description states what was
       adjusted.
-- [ ] 1.2 _(setup)_ Pin the tools and record the facts the design leaves to this task (design D1,
-      D2, D4, D5, D7, D8, D10): the OpenTofu release, the `azurerm` provider (and `azapi` only if a
-      later task needs it), TFLint and its `azurerm` ruleset, Checkov, the OTel Collector contrib
-      image, the Node 22 build and distroless runtime images, each the latest release at least 14
-      days old on the day of the pin and checked against its published security advisories, run from
-      a digest-pinned image or a SHA-256-verified binary (the `gitleaks.sh` pattern) and listed in
-      `scripts/ci/Dockerfile.images` where it is an image; and record the region with PostgreSQL 18
-      GA (asked in chat if both candidates qualify, Q37), the database SKU, the WAF rule-set versions,
-      the state-encryption key providers of the pinned OpenTofu (Q30), whether the provider offers a
-      write-only administrator password, the documented actions for sending ACS email with an Entra
-      token and whether a built-in role is that narrow, the job start action names, the Log
-      Analytics table names of design D10, the `pnpm deploy` flags for workspace packages, and the
-      `azuremonitor` exporter's status in the pinned contrib release, and that the pinned Checkov
-      accepts YAML custom policies through `--external-checks-dir` and variables through
-      `--var-file` for Terraform. Verify: each tool has a row in
+- [ ] 1.2 _(setup)_ Pin the tools and record the facts the design leaves to this task (design D1 to
+      D10, D17): the OpenTofu release, the `azurerm` provider and `azapi` (needed for the key-free ACS
+      and Application Insights resources unless `azurerm` stores no key, Q41), TFLint and its `azurerm`
+      ruleset (pinned with its checksum verified, N15), Checkov, the image vulnerability scanner
+      (Grype or Trivy, Q48), the OTel Collector contrib image, the Node 22 build and distroless runtime
+      images, each the latest release at least 14 days old on the day of the pin and checked against
+      its published security advisories, run from a digest-pinned image or a SHA-256-verified binary
+      (the `gitleaks.sh` pattern) and listed in `scripts/ci/Dockerfile.images` where it is an image;
+      `package.json:7` gains pnpm's `+sha512` hash (N15). Record: the region with PostgreSQL 18 GA
+      (asked in chat if both candidates qualify, Q37), the database SKU, the WAF rule-set versions, the
+      state-encryption key providers of the pinned OpenTofu (Q30), whether the provider offers a
+      write-only administrator password (Q41), which `azurerm` resources store key material in the
+      state (Q41), whether a plan runs with `-lock=false` under Storage Blob Data Reader (N6), the
+      documented actions for sending ACS email with an Entra token and whether a built-in role is that
+      narrow, the job start action names, the Log Analytics table names of design D10, the reading of
+      `external_enabled` in an internal environment against Microsoft's guidance (N8), the Cloud Shell
+      VNET-isolation resource shapes (Q47), the collector's self-telemetry export mechanism (Q44), the
+      `pnpm deploy` flags for workspace packages, the `azuremonitor` exporter's status in the pinned
+      contrib release, and that the pinned Checkov accepts YAML custom policies through
+      `--external-checks-dir` and variables through `--var-file`. Verify: each tool has a row in
       `docs/security/dependencies.md` (version or digest, publisher, licence, date, advisory check),
       each fact has a line in the Context of `design.md`, `.github/dependabot.yml` gains the
-      `terraform` ecosystem for `/infra` and the new Dockerfile directories, and `pnpm lint` passes.
+      `terraform` ecosystem for `/infra` and only `/config/cerbos` and the collector's directory for
+      `docker` (`/` is already covered, `:36-38`), with the comment at `:34` updated, and `pnpm lint`
+      passes.
 - [ ] 1.3 _(setup)_ Move `tsx` to an exact runtime dependency of `@tayzu/api` (design D7, Q10),
       re-checking the 14-day rule, and keep the root devDependency only if a root script still needs
       it. Verify: `pnpm install` succeeds with `esbuild` still blocked in `pnpm-workspace.yaml`,
       `pnpm why tsx` shows one copy, `pnpm audit --prod --audit-level=high` reports nothing, and
       `pnpm --filter @tayzu/api test` stays green.
 - [ ] 1.4 _(setup)_ Scaffold the IaC: `infra/` with `versions.tf` (the pins of 1.2), `backend.tf`
-      (partial `azurerm` configuration with Entra authentication), `encryption.tf`, an empty
-      `main.tf`, `infra/environments/sandbox.tfvars.json` and `production.tfvars.json`, the empty
-      modules of design D1, the committed `.terraform.lock.hcl` with the hashes of every CI platform,
-      an empty `infra/__fixtures__/checkov/` for the custom policies, and `scripts/ci/infra-check.sh`
-      (`tofu fmt -check`, init without backend, `tofu validate`, TFLint, and Checkov's built-in
-      checks plus the custom directory once per environment variables file), called from a new
-      `infra` job in `.github/workflows/ci.yml` and a step of `scripts/ci/local.sh`. Verify:
-      `bash scripts/ci/infra-check.sh` passes on the scaffold and fails on an unformatted scratch file, and `apps/api/src/ci-infra-workflow.test.ts` covers the
-      `infra` job (pinned tools, `permissions: contents: read`, no Azure login, runs on every change
-      to `infra/`).
-- [ ] 1.5 _(setup)_ The second human (Q12): once the human names that person in chat,
-      `.github/CODEOWNERS` adds them to every entry and gains `/infra/**`, `/config/**`,
-      `/Dockerfile` and `/.dockerignore`. Verify: `identity-maintenance-workflow.test.ts`'s
-      `CODEOWNERS` rule (extended) asserts two owners on each workflow, script and IaC path; the task
-      stays open, and the PR says so, until the name is given.
+      (partial `azurerm` configuration with Entra authentication, one state container and key per
+      environment), `encryption.tf`, an empty `main.tf`, `infra/environments/sandbox.tfvars.json` and
+      `production.tfvars.json`, the empty modules of design D1, the committed `.terraform.lock.hcl`
+      with the hashes of every CI platform, an empty `infra/__fixtures__/checkov/` for the custom
+      policies, and `scripts/ci/infra-check.sh` (`tofu fmt -check`, init without backend,
+      `tofu validate`, TFLint, and Checkov's built-in checks plus the custom directory once per
+      environment variables file), called from a new `infra` job in `.github/workflows/ci.yml` and a
+      step of `scripts/ci/local.sh`; the workflow readers of `identity-maintenance-workflow.test.ts`
+      and `ci-e2e-workflow.test.ts:137` are extracted into one helper under `apps/api/src/__fixtures__/`
+      (design D15); `.github/CODEOWNERS` gains `/infra/**`, `/config/**`, `/Dockerfile` and
+      `/.dockerignore` with the current owner. Verify: `bash scripts/ci/infra-check.sh` passes on the
+      scaffold and fails on an
+      unformatted scratch file, and `apps/api/src/ci-infra-workflow.test.ts` covers the `infra` job
+      (pinned tools, `permissions: contents: read`, no Azure login, runs on every change to `infra/`),
+      with both existing workflow tests green on the shared helper.
+- [ ] 1.5 _(setup)_ The second human (Q12, Q42, Q49). **Intentionally open in `046`**: no second human
+      exists yet, so `046` merges with this task open, and naming that person is the first gate of
+      `049`. Nothing else in `046` depends on it. When the person exists: `.github/CODEOWNERS` adds
+      `@<second-reviewer>` (the GitHub username, a placeholder until then) to every entry, and the
+      human adds them as reviewer of the `plan-*`, `deploy-*`, `release-*` and `identity-maintenance`
+      environments. Verify: `identity-maintenance-workflow.test.ts`'s `CODEOWNERS` rule (extended)
+      asserts two owners on each workflow, script and IaC path, and the environment settings are
+      recorded in the release checklist.
+- [ ] 1.6 _(setup)_ Harness deny rules (design D18, Q52): `.claude/settings.json` gains
+      `permissions.deny` entries so that the Claude harness refuses `tofu apply`, `tofu destroy`,
+      `az login`, and `gh api` calls on `pending_deployments` or environment approvals; the existing
+      `allow` list and hooks are unchanged. Verify: the file parses, each of the four command shapes is
+      refused when tried in the agent sandbox, `pnpm lint` passes, and the human's explicit approval of
+      2026-12-04 is quoted in the PR description.
 
 ## 2. Container images
 
@@ -103,99 +127,135 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       web `dist` copied with `WEB_DIST_DIR` set, an exec-form default command
       `node --import tsx src/main.ts`, no `ENV` or `ARG` named after a Secret-class variable of
       `docs/security/secrets.md`, and `.dockerignore` excluding `.env*`, `.git` and `node_modules`.
-- [ ] 2.2 The Cerbos sidecar image (design D7, J2). Verify: `apps/api/src/dockerfile.test.ts`
+- [ ] 2.2 The Cerbos sidecar image (design D7, J2, N14). Verify: `apps/api/src/dockerfile.test.ts`
       covers `config/cerbos/Dockerfile`: `FROM` the Cerbos digest of `ci.yml`, `policies/` and
-      `config/cerbos.production.yaml` copied in, and the production file named by the entry point;
-      and `scripts/ci/image-smoke.sh` (task 2.3) shows the built sidecar compiles the policies and
-      answers a check.
-- [ ] 2.3 The image serves the API and the web app (design D7). Verify: `scripts/ci/image-smoke.sh`
-      builds both images and runs them against the local PostgreSQL with `NODE_ENV=production` and
-      the e2e script's local values, covering "The image serves the API and the web app"
-      (`/healthz` 200, an app page with the CSP and HSTS headers, an API route answering as from
-      source), and `apps/api/src/image-smoke-script.test.ts` asserts the script's steps and that it
-      prints no connection string.
-- [ ] 2.4 Every job command starts from the image (design D6, D7). Verify:
-      `scripts/ci/image-smoke.sh` covers "Every job command starts from the image": each command of
-      `infra/workloads.json` run in the image without configuration exits with that script's fixed
-      configuration error, and `apps/api/src/image-smoke-script.test.ts` asserts the list equals the
-      manifest's job commands.
-- [ ] 2.5 _(setup)_ CI: a new `image` job in `ci.yml` runs `image-smoke.sh` and `scripts/ci/syft.sh`
-      over both images, uploading each SBOM; `scripts/ci/local.sh` gains the step. Verify:
-      `apps/api/src/ci-infra-workflow.test.ts` (extended) covers the job, and `pnpm ci:local` runs it
-      green.
+      `config/cerbos.production.yaml` copied in, the production file named by the entry point, and a
+      non-root `USER`; and `apps/api/src/image-smoke-script.test.ts` asserts that
+      `scripts/ci/image-smoke.sh` checks the built sidecar compiles the policies, answers a check,
+      runs as non-root and listens on loopback only.
+- [ ] 2.3 The production engine binds loopback only (design D7, Q50). Verify:
+      `packages/authz/src/config.test.ts` (extended at `:59-66`) covers "The production engine
+      configuration exports the decision log" with the listen addresses `127.0.0.1:3592` and
+      `127.0.0.1:3593` in the production file as the only difference besides the audit backend, and
+      `packages/authz/src/cerbos-production-config.int.test.ts` stays green.
+- [ ] 2.4 The image serves the API and the web app (design D7). Verify:
+      `apps/api/src/image-smoke-script.test.ts` covers "The image serves the API and the web app" in
+      the steps of `scripts/ci/image-smoke.sh` (both images built and run against the local
+      PostgreSQL with `NODE_ENV=production` and the e2e script's local values; `/healthz` 200, an app
+      page with the CSP and HSTS headers, an API route answering as from source) and that the script
+      prints no connection string; the script runs green in CI.
+- [ ] 2.5 Every job command starts from the image (design D6, D7). Verify:
+      `apps/api/src/image-smoke-script.test.ts` covers "Every job command starts from the image": the
+      script runs each command of `infra/workloads.json` in the image without configuration and expects
+      that script's fixed configuration error, and its command list equals the manifest's.
+- [ ] 2.6 A fixable vulnerability fails the image job (design D7, Q48). Verify:
+      `apps/api/src/image-scan-script.test.ts` covers "A fixable high vulnerability fails the image job"
+      for `scripts/ci/image-scan.sh`: the scanner of task 1.2 from its checksum-verified binary over
+      each image's SBOM, failing on a high or critical finding with a fixed version, reading waivers only
+      from the audited waiver table of `docs/security/dependencies.md:209`, and a scratch SBOM fixture
+      with a fixable high finding failing with the package and advisory named.
+- [ ] 2.7 _(setup)_ CI: a new `image` job in `ci.yml` runs `image-smoke.sh`, `scripts/ci/syft.sh`
+      (which gains a source argument, since it scans `dir:.` only, `:6, :61`) over both images,
+      uploading each SBOM, and `image-scan.sh`; the job fails, with no SKIP, when Syft cannot run
+      (N14); `scripts/ci/local.sh` gains the step. Verify: `apps/api/src/ci-infra-workflow.test.ts`
+      (extended) covers the job, and `pnpm ci:local` runs it green.
 
 ## 3. The telemetry collector
 
-- [ ] 3.1 Better Auth error text is removed (design D8, `048` Q40). Verify:
+- [ ] 3.1 Third-party error text is removed (design D8, Q43, amends `048` Q40). Verify:
       `apps/api/src/otel-collector.int.test.ts` starts the pinned collector image with
       `config/otel-collector/config.yaml` and the file-exporter overlay
-      `apps/api/src/__fixtures__/otel-collector-overlay.yaml`, and covers "Authentication library error
-      text never leaves the platform" (a span of the scope named by task 1.1 with an error status
-      message and an `exception` event carrying a marker exports with neither, and the marker is in
-      no exported record), while a span of another scope keeps its status message.
+      `apps/api/src/__fixtures__/otel-collector-overlay.yaml`, and covers "Third-party error text never
+      leaves the platform": spans of the `better-auth` and `@opentelemetry/instrumentation-pg` scopes,
+      each with an error status message and an `exception` event carrying a marker, export with
+      `error.type` kept and neither the message nor the event, the marker in no exported record, and a
+      span of a `@tayzu/*` scope keeping its status message.
 - [ ] 3.2 Addresses and queries are removed (design D8, G1). Verify:
       `apps/api/src/otel-collector.int.test.ts` covers "Client addresses and queries are removed" for
       `client.address`, `url.query`, `http.client_ip` and `net.sock.peer.addr` on server and client
       spans.
 - [ ] 3.3 Security and audit signals pass unchanged (design D8, G2). Verify:
       `apps/api/src/otel-collector.int.test.ts` covers "Security and audit signals pass unchanged": one
-      log record for every `auth.security.*`, `catalog.audit.*` and `catalog.security.*` event and
-      `identity.internal_error` declared in the contract modules (read from them, not listed by hand),
-      and the T5b counters, each exported exactly once with its attributes unchanged.
-- [ ] 3.4 Real API telemetry through the collector (design D8, D15). Verify:
+      log record for every `auth.security.*`, `catalog.audit.*` and `catalog.security.*` event,
+      `identity.internal_error` and the prune events declared in the contract modules (read from them,
+      not listed by hand), and the T5b and prune counters, each exported exactly once with its
+      attributes unchanged.
+- [ ] 3.4 Real API telemetry through the collector (design D8, D15, Q43). Verify:
       `apps/api/src/otel-collector.int.test.ts` covers an API started from source with its OTLP
-      endpoint at the collector, where a forced Better Auth adapter error (a broken auth pool) leaves
-      no database error text in any exported record, and resource attributes carry `service.name` and
-      `deployment.environment.name`.
-- [ ] 3.5 _(setup)_ Run the `observability-auditor` over group 3; `docs/adr/0030-telemetry-path-through-a-collector.md`
-      (Context, Decision with the processing rules, Alternatives: the ACA managed agent, the Azure
-      Monitor distro in-process; Consequences: the ingestion string as a Key Vault secret read by the
-      collector's identity, no sampler), and the
-      collector rows of `docs/security/dependencies.md`. Verify: the auditor reports no undeclared or
-      missing name, and `pnpm lint` passes.
+      endpoint at the collector, where a forced Better Auth adapter error (a broken auth pool) and "A
+      value-bearing database error leaves no text" (an invalid-uuid-syntax error whose message
+      carries a marker from the request) leave no error text and no marker in any exported record, and
+      resource attributes carry `service.name` and `deployment.environment.name`.
+- [ ] 3.5 Delivery settings and self-metrics (design D8, Q44). Verify:
+      `apps/api/src/otel-collector.int.test.ts` covers the exporter's explicit `retry_on_failure` and
+      `sending_queue` (read from the production file), one replica's queue holding data across a
+      short exporter outage, and the collector's `otelcol_exporter_send_failed_*` and
+      `otelcol_processor_refused_*` self-metrics and queue size reaching the self-telemetry output when
+      the overlay's exporter fails.
+- [ ] 3.6 _(setup)_ Run the `observability-auditor` over group 3;
+      `docs/adr/0030-telemetry-path-through-a-collector.md` (Context, Decision with the processing
+      rules, the deny-by-default error-text rule of Q43 and the delivery settings of Q44; Alternatives:
+      the ACA managed agent, the Azure Monitor distro in-process, Better Auth's
+      `experimental.instrumentation.enabled: false`; Consequences: the ingestion string as a Key Vault
+      secret read by the collector's identity, no sampler, one replica alerted), and the collector rows
+      of `docs/security/dependencies.md`. Verify: the auditor reports no undeclared or missing name,
+      and `pnpm lint` passes.
 
 ## 4. IaC root, environments and the edge
 
-- [ ] 4.1 The environment files hold only the declared differences (design D1). Verify:
+- [ ] 4.1 The environment files hold only the declared differences (design D1, N10). Verify:
       `apps/api/src/infra-environments.test.ts` covers "Both environments validate from the same
       root" at the data level: both files have the same keys, differ only in the keys design D1
-      lists, name one region from the allowed list, and hold no required-but-uncommitted input
-      (public host name, addresses, budget amounts, client id).
-- [ ] 4.2 The backend and state encryption (design D2). Verify:
+      lists, name one region from the allowed list, set `workload_secrets_ready` to `false` and
+      `activity_log_export_enabled` to `true`, and hold no required-but-uncommitted input (public host
+      name, addresses, budget amounts, client id).
+- [ ] 4.2 The backend and state encryption (design D2, Q41). Verify:
       `apps/api/src/infra-state.test.ts` (text rules over `infra/backend.tf` and
       `infra/encryption.tf`, which Checkov does not inspect) covers "The state is encrypted and
       reached through Entra ID": the backend uses Entra authentication and no access key or SAS
-      token, and the `encryption` block enforces state and plan encryption with no unencrypted
-      fallback.
+      token, the state container and the encryption key are per environment, and the `encryption`
+      block enforces state and plan encryption with no unencrypted fallback.
 - [ ] 4.3 One region per environment (design D1). Verify: `apps/api/src/infra-network.test.ts`
       covers "Both environments validate from the same root" with policy `TAYZU_NET_006` (every
       resource that has a `location` takes it from the root's region variable) and zero failed
       checks with each environment's variables file; the `test-writer` also writes the shared Checkov
       runner under `apps/api/src/__fixtures__/`.
-- [ ] 4.4 The network and the internal application environment (design D3, D4). Verify:
-      `apps/api/src/infra-network.test.ts` covers "The application environment has no public
-      endpoint" with policies `TAYZU_NET_002` (a VNET with the infrastructure, delegated database and
-      private-endpoint subnets), `TAYZU_NET_003` (the Container Apps environment internal, with a
-      workload profile) and `TAYZU_NET_004` (no container app with external ingress).
-- [ ] 4.5 Front Door, WAF and the custom domain (design D3, Q34). Verify:
+- [ ] 4.4 The network and the internal application environment (design D3, D4, D6; N8, N11, N12).
+      Verify: `apps/api/src/infra-network.test.ts` covers "The application environment has no public
+      endpoint" with policies `TAYZU_NET_002` (a VNET with the infrastructure, delegated database,
+      private-endpoint and operator subnets), `TAYZU_NET_003` (the Container Apps environment
+      internal, with a workload profile), `TAYZU_NET_004` (only the API's ingress has
+      `external_enabled = true`; the collector's is `false`), `TAYZU_NET_007` (the database subnet's
+      NSG admits 5432 and the private-endpoint subnet's NSG admits 443 only from the Container Apps
+      subnet and the operator path) and `TAYZU_NET_008` (peer-to-peer encryption on).
+- [ ] 4.5 Front Door, WAF and the custom domain (design D3, Q34, N7). Verify:
       `apps/api/src/infra-edge.test.ts` covers "The edge filters and limits traffic" with policies
       `TAYZU_EDGE_001` (Front Door Premium), `TAYZU_EDGE_002` (a Private Link origin to the
-      environment), `TAYZU_EDGE_003` (a WAF policy in prevention mode with the managed and bot rule
-      sets of task 1.2), `TAYZU_EDGE_004` (the global and the assets rate-limit rules, thresholds from
-      variables) and `TAYZU_EDGE_005` (a managed certificate and minimum TLS 1.2 on the custom domain,
-      its DNS records in the zone); `infra-environments.test.ts` covers the thresholds' values.
+      environment), `TAYZU_EDGE_003` (a WAF policy in prevention mode with `request_body_check` on and
+      the managed and bot rule sets of task 1.2), `TAYZU_EDGE_004` (the global and the assets
+      rate-limit rules, thresholds from variables), `TAYZU_EDGE_005` (a managed certificate and minimum
+      TLS 1.2 on the custom domain, its DNS records in the zone) and `TAYZU_EDGE_006` (an HTTPS-only
+      route with redirect, `forwarding_protocol = HttpsOnly` with the origin certificate name check,
+      `link_to_default_domain = false`, and `origin_host_header` equal to the API app's host name);
+      `infra-environments.test.ts` covers the thresholds' values.
 - [ ] 4.6 _(setup)_ Docs: `docs/adr/0029-front-door-waf-over-private-link.md` (Context, Decision,
       Alternatives: ACA ingress alone, Application Gateway, a public environment with the service tag;
-      Consequences: two hops, thresholds tuned in `049`, `002:619-622` unchanged) and the ingress rows
-      of `docs/security/attack-surfaces.md`. Verify: `pnpm lint` passes.
+      Consequences: two hops, thresholds tuned in `049`, `002:619-622` unchanged, and the amendment of
+      `openspec/project.md:113`); edit `openspec/project.md:113` ("ingress externo") to say Front Door
+      Premium is the external ingress and the app is internal behind it over Private Link (Q51); the
+      ingress rows of `docs/security/attack-surfaces.md`. Verify: `pnpm lint` passes, and the PR
+      description quotes the old and new `project.md:113` lines.
 
-## 5. Data stores, vault and registry
+## 5. Data stores, vault, registry and the operator path
 
-- [ ] 5.1 The database server's data rules (design D4). Verify: `apps/api/src/infra-database.test.ts`
-      covers "Backups and TLS are set in both environments" with policies `TAYZU_DB_001` (major 18,
-      private access in the delegated subnet), `TAYZU_DB_002` (`require_secure_transport` on and
-      `azure.extensions` allowing `pg_trgm`), `TAYZU_DB_003` (7-day backups, geo-redundant backup off)
-      and `TAYZU_DB_004` (Entra and password authentication, a PIM group as Entra administrator).
+- [ ] 5.1 The database server's data rules (design D4, Q41, Q45). Verify:
+      `apps/api/src/infra-database.test.ts` covers "Backups and TLS are set in both environments" with
+      policies `TAYZU_DB_001` (major 18, private access in the delegated subnet), `TAYZU_DB_002`
+      (`require_secure_transport` on and `azure.extensions` allowing `pg_trgm`), `TAYZU_DB_003` (7-day
+      backups, geo-redundant backup off), `TAYZU_DB_004` (Entra and password authentication, a PIM
+      group as Entra administrator), `TAYZU_DB_006` (`log_connections` and `log_disconnections` on)
+      and `TAYZU_DB_007` (the administrator password a write-only argument, or a placeholder under
+      `ignore_changes`, per task 1.2).
 - [ ] 5.2 High availability by environment (design D4, Q7). Verify:
       `apps/api/src/infra-database.test.ts` covers "High availability differs by environment" with
       policy `TAYZU_DB_005` (zone-redundant HA when the HA variable is on, none when off), zero failed
@@ -207,25 +267,35 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       and `TAYZU_NET_005` (a private endpoint for the vault, private DNS zones for both linked to the
       VNET), and `apps/api/src/infra-vault.test.ts` covers policy `TAYZU_KV_001` (RBAC authorization,
       purge protection, 90-day soft delete).
-- [ ] 5.4 No secret value in the IaC (design D4). Verify: `apps/api/src/infra-secrets.test.ts` covers
-      "A literal secret in the IaC is refused" (a scratch manifest with a literal for a Secret-class
-      name of `docs/security/secrets.md` is rejected, naming the variable only) and, on the real files,
-      no `azurerm_key_vault_secret` or `random_password` resource, no Secret-class name with a value in
-      any `infra/**/*.json`, and gitleaks over `infra/` clean.
-- [ ] 5.5 The registry (design D5, Q39). Verify: `apps/api/src/infra-registry.test.ts` covers
-      policies `TAYZU_ACR_001` (admin user and anonymous pull off on a registry with a public endpoint),
-      `TAYZU_ACR_002` (exactly one `AcrPush` assignment, to the pipeline's federated apply identity) and
-      `TAYZU_ACR_003` (`AcrPull` only to the workloads' managed identities, and no other role on the
-      registry).
+- [ ] 5.4 No secret value in the IaC, and as little key material in the state (design D2, D4, Q41).
+      Verify: `apps/api/src/infra-secrets.test.ts` covers "A literal secret in the IaC is refused" (a
+      scratch manifest with a literal for a Secret-class name of `docs/security/secrets.md` is
+      rejected, naming the variable only) and, on the real files, no `azurerm_key_vault_secret` or
+      `random_password` resource, no Secret-class name with a value in any `infra/**/*.json`, no
+      `output` exposing a key-bearing attribute, the ACS and Application Insights resources declared
+      as task 1.2 decided with no key-bearing `response_export_values`, and gitleaks over `infra/`
+      clean.
+- [ ] 5.5 The registry (design D5, Q39, Q46). Verify: `apps/api/src/infra-registry.test.ts` covers
+      policies `TAYZU_ACR_001` (admin user and anonymous pull off on a registry with a public
+      endpoint), `TAYZU_ACR_002` (exactly one `AcrPush` assignment, to the pipeline's federated
+      release identity) and `TAYZU_ACR_003` (`AcrPull` only to the workloads' managed identities, and
+      no other role on the registry).
+- [ ] 5.6 The operator path (design D17, Q47). Verify: `apps/api/src/infra-operator.test.ts` covers
+      "The operator path is isolated and restricted" with policies `TAYZU_OPS_001` (a Cloud Shell
+      container subnet delegated to container instances), `TAYZU_OPS_002` (its relay reached through a
+      private endpoint and its storage account with public access off) and `TAYZU_OPS_003` (only the
+      operator group variable is granted its use).
 
 ## 6. Workloads and their configuration
 
 - [ ] 6.1 Each job's variables match its script (design D6). Verify:
       `apps/api/src/infra-workloads.test.ts` covers "A job's variables match its script's
       declaration": every job of `infra/workloads.json` names a package script of `apps/api` or
-      `@tayzu/db`, and receives exactly the variables `SCRIPT_VARIABLES`
-      (`apps/api/scripts/script-config.ts`) declares for it plus the telemetry and identity variables,
-      and a scratch script with an extra variable fails the check.
+      `@tayzu/db`, mapped to its `SCRIPT_VARIABLES` key (the script file stem,
+      `apps/api/scripts/script-config.ts:53-87`) through `apps/api/package.json:17-23`, and receives
+      exactly the variables declared for it plus the telemetry and identity variables; the migration
+      job, which has no entry, receives only `MIGRATION_DATABASE_URL` (`run-migrations.ts:24`) plus
+      those; and a scratch script with an extra variable fails the check.
 - [ ] 6.2 Secret-class variables are references (design D4, D6). Verify:
       `apps/api/src/infra-workloads.test.ts` covers "Secret-class variables reach workloads only as
       references": every variable that `docs/security/secrets.md` classifies as Secret is a Key Vault
@@ -244,24 +314,27 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       the sidecar's address on loopback) and a text rule of the same file asserting every container
       image in `lifecycle.ignore_changes`, with `infra-environments.test.ts` asserting the ceilings 3
       and 2.
-- [ ] 6.5 The jobs' sidecars, triggers and schedules (design D6). Verify:
-      `apps/api/src/infra-workloads.test.ts` covers "Sidecars and schedules follow each job's design"
-      in `infra/workloads.json`, and `infra-containers.test.ts` covers policy `TAYZU_APP_004` (every
-      job's trigger type from the manifest field the design names), for the
-      seven jobs of the design's table (the purge job disabled through its variable, the warning and
-      prune jobs daily, the four manual jobs, the sidecar only on backfill and reconcile, and the
-      migration role's secret referenced by the migration job only).
-- [ ] 6.6 The collector app (design D6, D8, Q26). Verify: `apps/api/src/infra-containers.test.ts`
-      covers policy `TAYZU_APP_005` (one internal replica with HTTPS internal ingress and its own
-      identity), and `infra-workloads.test.ts` covers the configuration of group 3 carried in the
-      image, the ingestion connection string as a Key Vault reference read by the collector's identity,
-      and every other workload's OTLP endpoint pointing at the collector.
+- [ ] 6.5 The jobs' sidecars, triggers and schedules, and the secrets gate (design D5, D6, N10).
+      Verify: `apps/api/src/infra-workloads.test.ts` covers "Sidecars and schedules follow each job's
+      design" in `infra/workloads.json`, and `infra-containers.test.ts` covers policies
+      `TAYZU_APP_004` (every job's trigger type from the manifest field the design names) and
+      `TAYZU_APP_006` (every container app, job and secret-scoped role assignment counted on
+      `workload_secrets_ready`), for the seven jobs of the design's table (the purge job disabled
+      through its variable, the warning and prune jobs daily, the four manual jobs, the sidecar only on
+      backfill and reconcile, and the migration role's secret referenced by the migration job only).
+- [ ] 6.6 The collector app (design D6, D8, Q26, Q44). Verify: `apps/api/src/infra-containers.test.ts`
+      covers policy `TAYZU_APP_005` (one replica, environment-only HTTPS ingress with
+      `external_enabled = false`, its own identity), and `infra-workloads.test.ts` covers the
+      configuration of group 3 carried in the image, the ingestion connection string as a Key Vault
+      reference read by the collector's identity, and every other workload's OTLP endpoint pointing at
+      the collector.
 - [ ] 6.7 _(setup)_ Docs: `docs/security/secrets.md` gains the per-workload secret table (each job
       and app, its identity, its Key Vault secret names), with the collector's ingestion connection
       string as a Secret-class Key Vault secret read only by the collector's identity and set out of
-      band in `049`; `docs/security/attack-surfaces.md` records the replica ceiling and the per-replica
-      budgets (D10 of the inventory). Verify: `pnpm lint` passes and `config.test.ts`'s secrets-table
-      assertion holds.
+      band in `049`, and the job tables' class of `OTEL_EXPORTER_OTLP_*_HEADERS` (`:375, :424`)
+      corrected to the Inventory's Secret (`:31`); `docs/security/attack-surfaces.md` records the
+      replica ceiling and the per-replica budgets (D10 of the inventory). Verify: `pnpm lint` passes
+      and `config.test.ts`'s secrets-table assertion holds.
 
 ## 7. Identities and roles
 
@@ -274,95 +347,135 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 7.2 No broad role for a workload (design D5). Verify: `apps/api/src/infra-identities.test.ts`
       covers "No workload holds a broad role" with policy `TAYZU_ID_003` (no assignment to a workload
       identity names Owner, Contributor, User Access Administrator or a role-assignment role).
-- [ ] 7.3 The email resource and its narrow role (design D5, Q3). Verify:
+- [ ] 7.3 The email resource and its narrow role (design D5, Q3, N25). Verify:
       `apps/api/src/infra-email.test.ts` covers "The email role is narrow" with policies
       `TAYZU_ACS_001` (the custom role holds only the actions recorded by task 1.2 and is assignable
       only at the ACS resource), `TAYZU_ACS_002` (Europe as the data location, a dedicated domain,
-      engagement and click tracking off) and `TAYZU_ACS_003` (SPF, DKIM and DMARC records in the DNS
-      zone), and `infra-workloads.test.ts` covers the assignees (the API, the warning job and the
-      operator group).
+      engagement and click tracking off, a single sender username) and `TAYZU_ACS_003` (SPF, DKIM and
+      DMARC records in the DNS zone, the DMARC policy `p=quarantine` or `p=reject`), and
+      `infra-workloads.test.ts` covers the assignees (the API, the warning job and the operator
+      group).
 - [ ] 7.4 The maintenance identity (design D5, C4). Verify: `apps/api/src/infra-identities.test.ts`
       with policy `TAYZU_ID_004` (the custom role's actions are only job read and start) and
       `apps/api/src/identity-maintenance-workflow.test.ts` (extended) cover "The maintenance
       identity starts only its three jobs": the custom role's actions and its three job scopes, and the
       job names equal to the ones the workflow starts.
-- [ ] 7.5 _(setup)_ Docs: `docs/security/secrets.md` records the bootstrap (state storage controls,
-      the plan, apply and maintenance identities and their federated credential subjects) required by
-      ADR-0027:44-46, and the role-assignment table; `docs/adr/0005-azure-container-apps-hosting.md`
-      (issue #44). Verify: `pnpm lint` passes.
+- [ ] 7.5 The release identity (design D5, Q46). Verify: `apps/api/src/infra-identities.test.ts`
+      covers policy `TAYZU_ID_005` (the release identity's principal variable holds only `AcrPush` on
+      the registry and a custom release role, assignable only at the container apps and jobs, whose
+      actions are reading and writing apps and jobs) and that no assignment in the root targets the
+      plan, apply or maintenance identities' principal variables.
+- [ ] 7.6 _(setup)_ Docs: `docs/security/secrets.md` records the bootstrap required by
+      ADR-0027:44-46 (the state storage controls of N6, one state container and key per environment,
+      the bootstrap vault's purge protection, lock and key backup, the delete locks of N24, the plan,
+      apply, release and maintenance identities, their federated credential subjects, and the apply
+      identity's RBAC Administrator condition with its principal-type restriction and excluded object
+      ids), the residuals of Q41 and Q46, the rows of N22 (the state key or passphrase, the PostgreSQL
+      administrator password, the ACS and Log Analytics keys even if unused, the ingestion string) and
+      the role-assignment table; `docs/adr/0005-azure-container-apps-hosting.md` (issue #44). Verify:
+      `pnpm lint` passes and `config.test.ts`'s secrets-table assertion holds.
 
 ## 8. Monitoring, retention, alerts and budget
 
-- [ ] 8.1 Retention of the security tables (design D10, Q38). Verify:
+- [ ] 8.1 Retention of the security tables (design D10, Q38, Q41, Q45). Verify:
       `apps/api/src/infra-monitoring.test.ts` covers "Retention is set on every security table" with
-      policies `TAYZU_MON_001` (each table of task 1.2 at 365 days interactive and 730 total) and
-      `TAYZU_MON_002` (workspace default 365, a workspace-based Application Insights resource).
-- [ ] 8.2 Diagnostic settings (design D10). Verify: `apps/api/src/infra-monitoring.test.ts` covers
-      "Platform resources send their logs" with policy `TAYZU_MON_003` (a connection-graph check that
-      each resource has a diagnostic setting to the workspace) for Front Door, the Container Apps environment's log
-      destination, the database server and the key vault.
-- [ ] 8.3 Alerts reference declared names only (design D11). Verify:
+      policies `TAYZU_MON_001` (each table of task 1.2, `AzureActivity` and the PostgreSQL log table
+      included, at 365 days interactive and 730 total) and `TAYZU_MON_002` (workspace default 365,
+      local authentication off, a workspace-based Application Insights resource); and
+      `apps/api/src/infra-alerts.test.ts` covers that every table named in `infra/alerts/*.kql` or in
+      `docs/security/incident-log-export.md` is in the retention list the HCL reads.
+- [ ] 8.2 Diagnostic categories (design D10, Q45). Verify: `apps/api/src/infra-monitoring.test.ts`
+      covers "Platform resources send their logs" with policy `TAYZU_MON_003` (a connection-graph
+      check that Front Door, the Container Apps environment's log destination, the database server and
+      the key vault each send their required categories, named by task 1.2, to the workspace in
+      resource-specific tables).
+- [ ] 8.3 The Activity Log export (design D10, D16, Q45). Verify:
+      `apps/api/src/infra-subscription.test.ts` covers "The control plane is logged" with policy
+      `TAYZU_SUB_002` (a subscription diagnostic setting with the Administrative, Security, Policy and
+      Alert categories to the workspace, counted on `activity_log_export_enabled`).
+- [ ] 8.4 Alerts reference declared names only (design D11). Verify:
       `apps/api/src/infra-alerts.test.ts` covers "An alert on an undeclared name is refused": every
       telemetry name in `infra/alerts/alerts.json` and the `.kql` files is declared by a contract
-      module (imported, not copied), and a scratch query with an undeclared name fails, naming the
-      alert and the name.
-- [ ] 8.4 Every alerting gate has an alert (design D11, Q32). Verify:
+      module (imported, not copied) or is in the listed allowlist of `otelcol_*` and Azure platform
+      metrics, and a scratch query with an undeclared name fails, naming the alert and the name.
+- [ ] 8.5 Every alerting gate has an alert (design D11, Q32). Verify:
       `apps/api/src/infra-alerts.test.ts` covers "Every alerting gate has an alert" against the gate
-      list of the design's alert table (G7 to G13, H2, the prune, the purge failures, D8 and platform
-      health), each with a severity, a frequency, a window and the action group, the CSP rule a
-      baseline trend, and the orphan-marker rule joining the two audit events over 15 days.
-- [ ] 8.5 Job-run alerts (design D11, G10). Verify: `apps/api/src/infra-alerts.test.ts` covers the
-      warning job's missed-run (26 hours) and failed-execution rules, the purge job's failed-execution
-      rule and the prune job's two rules, each reading the job by its manifest name.
-- [ ] 8.6 The action group and the budget (design D11, Q11, Q13). Verify:
+      list of the design's alert table (G7 to G13, H2, the prune, N16, the purge failures, D8, Q44 and
+      platform health), each with a severity, a frequency, a window and the action group, the CSP rule
+      a baseline trend, and the orphan-marker rule joining the two audit events over 15 days.
+- [ ] 8.6 Job-run alerts (design D11, G10, N16). Verify: `apps/api/src/infra-alerts.test.ts` covers
+      the warning job's missed-run (26 hours) and failed-execution rules, the purge job's
+      failed-execution rule, and the prune job's missed-run, failed-run and `capped` rules, each reading
+      the job by its manifest name.
+- [ ] 8.7 Collector loss alerts (design D11, Q44). Verify: `apps/api/src/infra-alerts.test.ts` covers
+      "A collector outage is detected": severity 1 rules on the collector app not running or
+      restarting and on its send failures and refused data, a severity 2 rule on the queue size, and a
+      severity 1 absence rule on the API's `service.name` over 15 minutes while its revision runs, which
+      reads the Application Insights tables, not the collector's self-metrics.
+- [ ] 8.8 The action group and the budget (design D11, Q11, Q13, N5). Verify:
       `apps/api/src/infra-monitoring.test.ts` covers policies `TAYZU_MON_004` (every scheduled query
       and metric alert rule names the one action group), `TAYZU_MON_005` (the owner and GSOC email
       receivers from variables, no literal address) and `TAYZU_MON_006` (the monthly budget with 50, 80
       and 100 % actual and 100 % forecast notifications to the action group); and
-      `apps/api/src/infra-environments.test.ts` covers "Addresses are not committed".
-- [ ] 8.7 Defender for Cloud (design D16, Q35). Verify: `apps/api/src/infra-subscription.test.ts`
+      `apps/api/src/infra-environments.test.ts` covers "Addresses are not committed", with a text rule
+      that the address and budget variables are `sensitive = true`.
+- [ ] 8.9 Defender for Cloud (design D16, Q35). Verify: `apps/api/src/infra-subscription.test.ts`
       covers policy `TAYZU_SUB_001` (the four plans, each counted on `defender_plans_enabled`) and
       `infra-environments.test.ts` asserting the variable's value per environment.
 
 ## 9. The deployment workflow
 
-- [ ] 9.1 Triggers, permissions and pins (design D9). Verify: `apps/api/src/deploy-workflow.test.ts`
-      (on the workflow reader of `identity-maintenance-workflow.test.ts`, moved to a shared fixture if
-      needed) covers `pull_request` on `infra/**` and `workflow_dispatch` with an environment choice,
-      top-level `permissions: contents: read`, `id-token: write` only on jobs that log in, every
-      `uses:` pinned by a 40-character SHA, a concurrency group per environment, and no
-      `${{ inputs.* }}`, `github.event.*` or `github.head_ref` inside `run:`.
+- [ ] 9.1 Triggers, permissions and pins (design D9; N5, b7, b8). Verify:
+      `apps/api/src/deploy-workflow.test.ts` (on the shared workflow reader of task 1.4) covers
+      `pull_request` on `infra/**` and `workflow_dispatch` with an environment choice, top-level
+      `permissions: contents: read`, `id-token: write` only on jobs that log in, every `uses:` pinned by
+      a 40-character SHA, `persist-credentials: false` on every checkout, no `./.github/actions/setup`
+      and no repository script on a job that holds an OIDC token, image builds only inside
+      `docker build`, the identity client ids read from environment-scoped `vars.*` and never from
+      secrets, a concurrency group per environment, and no `${{ inputs.* }}`, `github.event.*` or
+      `github.head_ref` inside `run:`.
 - [ ] 9.2 The workflow is inert until enabled (design D9, Q29). Verify:
       `apps/api/src/deploy-workflow.test.ts` covers "The workflow is inert until enabled": every job
       that logs in to Azure has `if:` requiring `vars.TAYZU_DEPLOY_ENABLED == 'true'`.
-- [ ] 9.3 Plans in a reviewed environment (design D9, Q29). Verify:
+- [ ] 9.3 Plans in a reviewed environment (design D9, Q29, Q42, Q46, N5). Verify:
       `apps/api/src/deploy-workflow.test.ts` covers the plan job: environment `plan-<env>`, the plan
-      identity's client id from that environment, `tofu plan` with the environment's file, no plan
-      file uploaded, no `apply`.
-- [ ] 9.4 An apply waits for a human (design D9, Q12). Verify:
-      `apps/api/src/deploy-workflow.test.ts` covers "An apply waits for a human": the apply and release
-      jobs run only on the default branch, in environment `deploy-<env>`, apply the plan they produced,
-      and hold no stored cloud secret.
-- [ ] 9.5 Migrations first, then the release (design D9, J1, J2). Verify:
+      identity's client id from that environment, `tofu plan -out` with the environment's file, the job
+      summary taken only from the masked `tofu plan` output (never `tofu show -json`), the encrypted
+      plan file uploaded as a short-lived artifact on a dispatch and not on a pull request, and no
+      `apply`.
+- [ ] 9.4 An apply waits for a human and applies the approved file (design D9, Q12, Q46). Verify:
+      `apps/api/src/deploy-workflow.test.ts` covers "An apply waits for a human" and "The approved plan
+      is what is applied": the apply job runs only on the default branch, in environment
+      `deploy-<env>`, needs the plan job, downloads its artifact and runs `tofu apply` on that file
+      with no `tofu plan` of its own, and holds no stored cloud secret.
+- [ ] 9.5 Migrations first, then the release, by digest (design D9, J1, J2, Q46, N3). Verify:
       `apps/api/src/deploy-workflow.test.ts` covers "Migrations run before the release and stop it on
-      failure": both images built and pushed with the commit SHA, the migration job updated, started and
-      awaited to a terminal state with a non-success failing the job, then the jobs' images, then the API
-      revision, then a smoke request; the same sidecar image digest given to the API and to both
-      sidecar jobs.
+      failure": the release job in environment `release-<env>` with the release identity, both images
+      built and pushed with the commit SHA, the migration job updated, started and awaited to a
+      terminal state with a non-success failing the job, then the jobs' images, then the API revision,
+      every `az containerapp` update naming an image by `@sha256:` digest, then a smoke request; the
+      same sidecar image digest given to the API and to both sidecar jobs.
 - [ ] 9.6 _(setup)_ Docs: `docs/adr/0031-one-image-and-release-mechanics.md` (one image, `tsx` at
-      runtime, images outside OpenTofu, migrations as a job; Alternatives: esbuild bundles, per-job
-      images, OpenTofu-owned images) and the deployment section of `docs/security/secrets.md` (the
-      environments, their reviewers, the enabling variable). Verify: `pnpm lint` passes.
+      runtime, images outside OpenTofu, migrations as a job, the plan file applied exactly and the
+      three pipeline identities; Alternatives: esbuild bundles, per-job images, OpenTofu-owned images)
+      and the deployment section of `docs/security/secrets.md` with the GitHub settings checklist of
+      N4 (the `plan-*`, `deploy-*` and `release-*` environments with the second human as reviewer and
+      "prevent self-review", deployment branches of `deploy-*` and `release-*` limited to `master`,
+      administrator bypass off, each identity's federated subject bound to its own environment, the
+      enabling variable). Verify: `pnpm lint` passes.
 
 ## 10. Prune of `auth.rate_limit` (`048` Q41)
 
 - [ ] 10.1 Declare the prune names before the code: the span `auth.rate_limit.prune`, the counters
       `tayzu.auth.rate_limit.pruned` and `tayzu.auth.rate_limit.prune_runs` with
-      `tayzu.auth.rate_limit.prune.outcome`, and the events `auth.rate_limit.prune_completed` and
-      `auth.rate_limit.prune_failed` in `packages/auth/src/telemetry/contract.ts` and its mirror
-      `packages/authz/src/telemetry/contract.ts` (design D12, Observability contract). Verify:
-      `packages/auth/src/telemetry/contract.test.ts` asserts every name in both modules, the `auth.*`
-      subsets stay equal, and `pnpm otel-smoke-check` stays green.
+      `tayzu.auth.rate_limit.prune.outcome` (`completed`, `capped`, `failed`, N16), and the events
+      `auth.rate_limit.prune_completed` and `auth.rate_limit.prune_failed` (ERROR, already allowed by
+      `contract.ts:119` and the mirror's `:149`) in `packages/auth/src/telemetry/contract.ts` and its
+      mirror `packages/authz/src/telemetry/contract.ts` (design D12, Observability contract). Verify:
+      `packages/auth/src/telemetry/contract.test.ts` asserts every name in both modules, with the
+      mirror predicate at `:48-50` widened to `auth.rate_limit.*` or the prune names asserted
+      explicitly, the subsets stay equal, both events appear in `SAMPLING_EXEMPT_SIGNALS`, and
+      `pnpm otel-smoke-check` stays green.
 - [ ] 10.2 (Checkpoint 3) Migration `0018_rate_limit_prune_role` (design D12, Q31): the guarded
       `tayzu_rate_limit_prune` role, `USAGE` on `auth`, `SELECT (id, last_request)` and `DELETE` on
       `auth.rate_limit`, with `packages/db/migrations/down/0018_rate_limit_prune_role.down.sql`,
@@ -372,33 +485,36 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       role able to `SET ROLE tayzu_rate_limit_prune`) and the down script; `schema.int.test.ts` stays
       green with its lists updated. ⛔ **Checkpoint 3: present the SQL in chat and wait for the
       human's explicit approval before applying.**
-- [ ] 10.3 `RUNTIME_DATABASE_ROLES` gains the prune role (design D12, `048` D1). Verify:
-      `packages/db/src/runtime-database-roles.test.ts` fails for `tayzu_rate_limit_prune` until the
-      constant gains it, and `packages/db/src/run-migrations.int.test.ts` adds it to "The migration
-      command refuses a runtime role".
-- [ ] 10.4 _(setup)_ The harness and the configuration of the new role: `packages/db/src/harness.ts`
-      creates the login role and its pool; `script-config.ts` declares `RATE_LIMIT_PRUNE_DATABASE_URL`
-      and the telemetry variables for `prune-rate-limit-job`; the package script
-      `auth:prune-rate-limit` and an empty `main` in `apps/api/scripts/prune-rate-limit-job.ts`;
-      `scripts-smoke.test.ts` loads it. Verify: `pnpm --filter @tayzu/db test` and
-      `pnpm --filter @tayzu/api test` stay green, and `script-config.test.ts` covers the script reading
-      only its own variables.
+- [ ] 10.3 `RUNTIME_DATABASE_ROLES` (`packages/db/src/index.ts:31`) gains the prune role (design D12,
+      `048` D1). Verify: `packages/db/src/runtime-database-roles.test.ts` (the drift test at `:149`)
+      fails for `tayzu_rate_limit_prune` until the constant gains it, and
+      `packages/db/src/run-migrations.int.test.ts` adds it to "The migration command refuses a runtime
+      role" (`:271`, `:305`).
+- [ ] 10.4 _(setup)_ The harness and the configuration of the new role (b5):
+      `packages/db/src/harness.ts` creates the login role and its pool; `script-config.ts` declares
+      only `RATE_LIMIT_PRUNE_DATABASE_URL` for `prune-rate-limit-job`; the package script
+      `auth:prune-rate-limit` and a `main` in `apps/api/scripts/prune-rate-limit-job.ts` whose entry
+      point refuses to start without telemetry, as the warning job's does; `scripts-smoke.test.ts`
+      loads it. Verify: `pnpm --filter @tayzu/db test` and `pnpm --filter @tayzu/api test` stay green,
+      and `script-config.test.ts` covers the script reading only its own variable.
 - [ ] 10.5 The job deletes only records older than seven days (design D12). Verify:
       `apps/api/src/prune-rate-limit-job.int.test.ts` covers "Only records older than the prune age are
       deleted" (six days, seven days and one second, thirty days) with the counter recording two and
       `auth.rate_limit.prune_completed` emitted.
-- [ ] 10.6 Batches (design D12). Verify: `apps/api/src/prune-rate-limit-job.int.test.ts` covers "A
-      large backlog is pruned in batches" (more than one batch of expired records deleted over several
-      statements, fresh records kept, the per-run statement cap respected with a test-sized batch).
+- [ ] 10.6 Batches and the statement cap (design D12, N16). Verify:
+      `apps/api/src/prune-rate-limit-job.int.test.ts` covers "A large backlog is pruned in batches"
+      (more than one batch of expired records deleted over several statements, fresh records kept, and
+      a run that reaches the per-run statement cap with a test-sized batch recording the `capped`
+      outcome).
 - [ ] 10.7 The job needs telemetry and its own role (design D12). Verify:
       `apps/api/src/prune-rate-limit-job.int.test.ts` covers "The prune job needs telemetry" and "The
       prune job refuses another role" (the fixed message, nothing deleted), a failure emitting
       `auth.rate_limit.prune_failed` and the `failed` outcome with no SQL text in any signal, and
       telemetry flushed before exit.
-- [ ] 10.8 No window outlives the prune age (design D12). Verify: `apps/api/src/config.test.ts` and
-      `apps/api/src/script-config.test.ts` cover "A window longer than the prune age is refused at
-      startup" for every rate-limit and cap window variable (seven days accepted, seven days plus one
-      second refused, the message naming only the variable), with every default accepted.
+- [ ] 10.8 No window outlives the prune age (design D12, b4). Verify: `apps/api/src/config.test.ts`
+      covers "A window longer than the prune age is refused at startup" for every rate-limit and cap
+      window variable that `loadConfig` reads (seven days accepted, seven days plus one second refused,
+      the message naming only the variable), with every default accepted.
 - [ ] 10.9 _(setup)_ Run the `observability-auditor` over group 10; `otel-smoke-check` drives one
       prune run; `docs/security/data-retention.md` states the prune as the retention of
       `auth.rate_limit` (seven days, daily); `docs/security/secrets.md` adds
@@ -408,19 +524,25 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 11. DAST of the identity document (I2)
 
-- [ ] 11.1 The exclusions cover only destructive identity operations (design D13). Verify:
-      `apps/api/src/dast-exclusions.test.ts` (new) covers "Destructive operations are excluded with a reason":
-      every identity exclusion matches an operation of `openapi/identity.openapi.json`, has a reason and
-      names an existing covering test file, and no non-destructive operation is excluded.
+- [ ] 11.1 Targeted operations hit the seeded user, and exclusions are only for the untargetable
+      (design D13, N17). Verify: `apps/api/src/dast-openapi.test.ts` (new) covers "Targeted
+      operations hit the seeded user" (every `{user}` path parameter of the converted identity
+      document carries the seeded target user as its example) and an exclusion that matches no
+      operation failing the conversion instead of being skipped (`dast-openapi.ts:109-111`); and
+      `apps/api/src/dast-exclusions.test.ts` (new) covers "Destructive operations are excluded with a
+      reason": every identity exclusion matches an operation of `openapi/identity.openapi.json`, has a
+      reason and names an existing covering test file, and no operation that can be sent to the target
+      user is excluded.
 - [ ] 11.2 The script scans both documents (design D13). Verify: `apps/api/src/dast-script.test.ts`
       (extended) covers "Both documents are scanned" (the identity document converted with the
-      exclusions and a second API scan over it, the non-sending sender and the mount switch on) and
-      "The identity scan sends no mail".
+      exclusions and a second API scan over it, against a throwaway tenant of the local CI stack, the
+      non-sending sender and the mount switch on) and "The identity scan sends no mail".
 - [ ] 11.3 The coverage check covers identity operations (design D13). Verify:
-      `apps/api/src/dast-coverage.test.ts` (extended) covers "An unlisted new operation fails the scan" (a scratch
-      document with an extra operation fails, naming it) and a non-excluded identity operation with no
-      2xx failing; `scripts/ci/zap-seed.ts` seeds a target user, covered by `zap-seed.test.ts`; and
-      `bash scripts/ci/dast.sh` passes locally.
+      `apps/api/src/dast-coverage.test.ts` (extended) covers "An unlisted new operation fails the scan"
+      (a scratch document with an extra operation fails, naming it) and a non-excluded identity
+      operation with no 2xx failing; `scripts/ci/zap-seed.ts` seeds the target user, covered by
+      `zap-seed.test.ts`; and `bash scripts/ci/dast.sh` passes locally with the scanning admin still
+      active and enrolled at the end.
 - [ ] 11.4 _(setup)_ Docs: the I2 rows of `docs/security/attack-surfaces.md` and the DAST section of
       `docs/security/dependencies.md`. Verify: `pnpm lint` passes.
 
@@ -429,39 +551,56 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 12.1 The release checklist and the rehearsal runbook (design D14, "Gates handed to `049`").
       Verify: `apps/api/src/release-checklist.test.ts` covers "Every Azure-only gate is in the
       checklist": `docs/release/first-release-checklist.md` and `docs/release/rehearsal-runbook.md`
-      name each gate id of the design's list once, each with an evidence field, an owner and an order,
-      the `CREATEROLE` rehearsal first among the database steps, and the production mount switch last.
+      name each gate of the design's list once, each with an evidence field, an owner and an order;
+      the `CREATEROLE` rehearsal first among the database steps; the role passwords generated in the
+      operator path at 128 bits or more and never pasted (N22); the decrypted-state inspection (Q41),
+      the collector absence alert fired once (Q44), the Activity Log export check (Q45), the Private
+      Link approval, the state-storage control evidence (N6), the negative tests of N26 and the parent
+      DNS zone's DDoS posture; and the production mount switch last.
 - [ ] 12.2 _(setup)_ `docs/security/incident-log-export.md` (G6): the KQL export of a tenant's and of
       an actor's security events from the tables of task 1.2, the 48-hour estimate and a field for the
-      measured time (Q14). Verify: `pnpm lint` passes.
+      measured time (Q14). Verify: `pnpm lint` passes and task 8.1's retention check covers its tables.
 - [ ] 12.3 _(setup)_ `docs/operations/postgresql-major-upgrade.md` (B7, ADR-0024:70-72): backup first,
       a rehearsal on a restored copy, the rollback path. Verify: `pnpm lint` passes.
 - [ ] 12.4 _(setup)_ `docs/security/data-retention.md`: retention `:379-397` as 12 months interactive
       plus archive to 24 months; the 48-hour estimate with Q14's note; the kill-switch note that it also
-      drops the pre-purge warnings of its window (`048:851-853`, E5); `docs/security/secrets.md:24`
-      drift fixed and the role-rotation runbook (`:505-508`) naming `tayzu_migrator`. Verify:
-      `pnpm lint` passes and `config.test.ts`'s secrets-table assertion holds.
+      drops the pre-purge warnings of its window (`048:851-853`, E5). `docs/security/secrets.md`: the
+      drift of the design's Context fixed (`:24`; `:96-108` and `:105-106`, where `tayzu_migrator` is
+      pre-created through the operator path, not by the IaC; `:111-113`, the five runtime roles of
+      `packages/db/src/index.ts:31-37`; step 2 of the change procedure at `:503-505`, N19) and the
+      role-rotation runbook (`:505-508`) naming `tayzu_migrator`. Verify: `pnpm lint` passes and
+      `config.test.ts`'s secrets-table assertion holds.
 - [ ] 12.5 _(setup)_ Repoint every live first-deployment `010` reference to `046` or `049` outside the
       archived changes (K1, issue #40), including `packages/observability/CLAUDE.md`, ADR-0019 and
       ADR-0024. Verify: a grep over `docs/`, `packages/` and `apps/` finds no first-deployment `010`
-      reference left, the list of changed lines is in the PR description, and `pnpm lint` passes.
-- [ ] 12.6 The system diagram (design D14, SEC01). Verify: `apps/api/src/system-diagram.test.ts`
+      reference left, every hit and its changed line is listed in the PR description, and `pnpm lint`
+      passes.
+- [ ] 12.6 The system diagram (design D14, SEC01, N20). Verify: `apps/api/src/system-diagram.test.ts`
       (extended) asserts the Front Door endpoint and WAF, the Private Link to the internal environment,
       the API with its sidecar, the collector, each job with its database role, the migration job, the
-      private database and vault, ACS, Log Analytics and Application Insights, and the deployment
-      workflow's OIDC path, each arrow with its protocol, the state line naming `046` with the
-      deployment in `049`; every Mermaid block renders with `npx -y @mermaid-js/mermaid-cli`; and
-      `pnpm lint` passes.
-- [ ] 12.7 _(setup)_ `docs/security/attack-surfaces.md` Pending table (K4) and
-      `docs/security/dependencies.md` TLS and DDoS tables (K2): each row points at the `049` step that
-      fills it. Verify: `pnpm lint` passes.
+      private database and vault, ACS, Log Analytics and Application Insights, the deployment
+      workflow's OIDC path, the state storage account and the bootstrap vault, Azure DNS and the
+      private DNS zones, the action group to the owner and the GSOC, Defender for Cloud, the second
+      human, the operator path and the workloads' Entra token arrows, each arrow with its protocol, the
+      state line naming `046` with the deployment in `049`; every Mermaid block renders with
+      `npx -y @mermaid-js/mermaid-cli`, which also writes the PNG export; and `pnpm lint` passes.
+- [ ] 12.7 _(setup)_ `docs/security/attack-surfaces.md`: the Pending table (K4), each row pointing at
+      the `049` step that fills it, and the rows of N21 (the registry's public endpoint, the state
+      account's and bootstrap vault's public endpoints, the deploy workflow's `pull_request` and
+      `workflow_dispatch` entry points, the Application Insights ingestion endpoint, the Front Door
+      default domain off); `docs/security/dependencies.md` TLS and DDoS tables (K2), each row pointing
+      at its `049` step. Verify: `pnpm lint` passes.
+- [ ] 12.8 _(setup)_ `docs/security/crypto-inventory.md` (N13): Front Door TLS and its managed
+      certificate, the origin leg, the OTLP legs, state and plan encryption (with the `pbkdf2`
+      parameters if task 1.2 chose it), peer-to-peer encryption, and the platform-managed encryption at
+      rest. Verify: `pnpm lint` passes.
 
 ## 13. Integration checks (Checkpoint 2 readiness)
 
 - [ ] 13.1 `pnpm ci:local` is fully green (lint, typecheck, unit and integration tests, contract-check,
-      otel-smoke-check, cerbos compile, audit, gitleaks, semgrep, the IaC checks, the image build and
-      smoke test, the collector test, DAST with both documents, e2e, SBOM). Verify: attach the command
-      output to the PR description.
+      otel-smoke-check, cerbos compile, audit, gitleaks, semgrep, the IaC checks, the image build,
+      smoke test and vulnerability scan, the collector test, DAST with both documents, e2e, SBOM).
+      Verify: attach the command output to the PR description.
 - [ ] 13.2 Re-run the `vcdm-ssa-validator` pre-assessment in Mode A against the implemented change,
       and resolve or explicitly defer every blocking gap. Verify: the report is attached to the PR with
       zero open blocking gaps.
@@ -476,6 +615,8 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       passes, and design, specs and code agree (the design is updated only where an implementation
       finding forced a change, noted in the PR); then the PR moves from draft to ready for review for
       Checkpoint 2, with the change summary, the evidence of 13.1 to 13.4, the Checkpoint 3 approval of
-      `0018`, the `tasks.md` checklist and the gates handed to `049`.
-      Verify: the validate output is attached, and the PR is ready for review with each item in its
-      description.
+      `0018`, the human approvals of Q51 (`project.md:113`) and Q52 (`.claude/settings.json`), the
+      `tasks.md` checklist with task 1.5 listed as intentionally open (no second human exists yet,
+      Q49; naming that person is `049`'s first gate, and `046`'s checks do not need one), and the gates
+      handed to `049`. Verify: the validate output is attached, and the PR is ready for review with
+      each item in its description.

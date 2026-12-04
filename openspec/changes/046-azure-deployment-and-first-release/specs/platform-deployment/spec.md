@@ -57,26 +57,30 @@ Vault secret values MUST NOT be created by the IaC.
 
 The only public endpoint of an environment MUST be its Front Door endpoint, with a web application
 firewall policy in prevention mode that applies managed rules and rate-limit rules, including a
-rule for the hashed assets and the root build files, and a minimum TLS version of 1.2 on the
-custom domain. The Container Apps environment MUST be internal and reachable from Front Door only
-through Private Link. The database server and the key vault MUST have public network access
-disabled: the database through private access in a delegated subnet and the key vault through a
-private endpoint, each resolved through a private DNS zone linked to the environment's network.
+rule for the hashed assets and the root build files, inspection of request bodies, a minimum TLS
+version of 1.2 on the custom domain, HTTPS only towards the client and the origin, a fixed origin
+host and no default Front Door domain. The Container Apps environment MUST be internal and
+reachable from Front Door only through Private Link; inside it, only the API MUST accept traffic
+from the environment's network, and the collector MUST accept only traffic from within the
+environment. The database server and the key vault MUST have public network access disabled: the
+database through private access in a delegated subnet and the key vault through a private
+endpoint, each resolved through a private DNS zone linked to the environment's network, and each
+subnet MUST admit only the application subnet and the operator path.
 
 #### Scenario: The application environment has no public endpoint
 
 - **WHEN** an environment's IaC is statically checked
-- **THEN** the Container Apps environment is internal, its only inbound path is Front Door's Private Link origin, and no container app has external ingress of its own
+- **THEN** the Container Apps environment is internal, its only inbound path is Front Door's Private Link origin, only the API accepts traffic from the environment's network, and the collector accepts only environment traffic
 
 #### Scenario: The database and the key vault are private
 
 - **WHEN** an environment's IaC is statically checked
-- **THEN** the database server and the key vault have public network access disabled and are reachable only from the environment's network
+- **THEN** the database server and the key vault have public network access disabled, and their subnets admit only the application subnet and the operator path
 
 #### Scenario: The edge filters and limits traffic
 
 - **WHEN** an environment's IaC is statically checked
-- **THEN** the Front Door security policy is in prevention mode with managed rules and rate-limit rules, and the custom domain refuses TLS below 1.2
+- **THEN** the Front Door security policy is in prevention mode with managed rules, rate-limit rules and body inspection, the route is HTTPS only with a fixed origin host and no default domain, and the custom domain refuses TLS below 1.2
 
 ### Requirement: The database server meets the platform's data rules
 
@@ -173,8 +177,10 @@ dependencies only, that starts the API by default and each job by its own comman
 application's build and serves it, runs as a non-root user and is built from base images pinned by
 digest. The authorization-engine sidecar MUST run from an image built in the same pipeline run
 from the pinned engine image, the reviewed production engine configuration and the policy bundle of
-the same commit. CI MUST build both images, start them against the local stack and record a
-software bill of materials for each.
+the same commit, bound to the loopback interface and running as a non-root user. CI MUST build
+both images, start them against the local stack, record a software bill of materials for each,
+fail when the bill of materials cannot be produced, and fail on a high or critical vulnerability
+that has a fixed version unless an audited waiver names it.
 
 #### Scenario: The image serves the API and the web app
 
@@ -192,21 +198,36 @@ software bill of materials for each.
 - **WHEN** the image's configuration is inspected
 - **THEN** its user is not root, its base images are pinned by digest, and it holds no secret value or development dependency
 
+#### Scenario: A fixable high vulnerability fails the image job
+
+- **WHEN** an image's bill of materials lists a package with a high or critical vulnerability that has a fixed version and no audited waiver
+- **THEN** the image job fails and names the package and the advisory
+
 ### Requirement: Deployments go through the reviewed pipeline only
 
 Infrastructure changes and releases MUST run only through the repository's deployment workflow,
 authenticated to Azure through OIDC federated credentials with no stored cloud secret, with every
 third-party action pinned to a full commit SHA and no workflow input interpolated into a shell
-command. A pull request that changes the IaC MUST get a plan from the read-only identity; an apply
-MUST run only from the default branch and only after a human's approval in the target
-environment's GitHub environment. A release MUST build and push the images, run the migrations as
-the migration role from inside the environment's network and stop if they fail, and only then
-update the jobs and the API revision. The workflow MUST do nothing until it is explicitly enabled.
+command. A pull request that changes the IaC MUST get a plan from the read-only identity, and a
+plan MUST run only after a human other than the requester approves it, since its identity can read
+the state. An apply MUST run only from the default branch, only after a human other than the
+requester approves it in the target environment's GitHub environment, and MUST apply exactly the
+plan file that was produced for that approval. Images MUST be pushed and rolled out by a separate
+release identity that can only push images and update the apps and jobs, always by digest; the
+identity that applies MUST NOT be able to grant roles to people or to the pipeline's own
+identities. A release MUST build and push the images, run the migrations as the migration role
+from inside the environment's network and stop if they fail, and only then update the jobs and the
+API revision. The workflow MUST do nothing until it is explicitly enabled.
 
 #### Scenario: An apply waits for a human
 
 - **WHEN** the deployment workflow's text is checked
 - **THEN** every apply and release job runs only on the default branch, inside a GitHub environment named for its target, with `id-token: write` and no stored cloud secret
+
+#### Scenario: The approved plan is what is applied
+
+- **WHEN** the deployment workflow's text is checked
+- **THEN** the plan job uploads its encrypted plan file, the apply job applies that file and runs no plan of its own, and the release job updates every app and job by image digest with the release identity
 
 #### Scenario: Migrations run before the release and stop it on failure
 
@@ -221,17 +242,24 @@ update the jobs and the API revision. The workflow MUST do nothing until it is e
 ### Requirement: Telemetry is shaped before it leaves the platform
 
 All telemetry MUST pass through the platform's collector before it reaches Azure Monitor. The
-collector MUST remove the status message and the exception events of spans from the
-authentication library's instrumentation scope, MUST remove the client address and the URL query
-from every span, and MUST NOT sample or drop any security event, audit event, the identity
-internal-error event or the T5b counters. Its configuration MUST be versioned and run from a
-collector image pinned by digest.
+collector MUST remove the status message and the exception events of every span whose
+instrumentation scope is not one of the platform's own tracers, keeping its error type, so that no
+third-party library's or database's error text leaves the platform; it MUST remove the client
+address and the URL query from every span, and MUST NOT sample or drop any security event, audit
+event, the identity internal-error event or the T5b counters. Its configuration MUST be versioned,
+MUST retry and queue exports explicitly, and MUST run from a collector image pinned by digest.
 
-#### Scenario: Authentication library error text never leaves the platform
+#### Scenario: Third-party error text never leaves the platform
 
 - **GIVEN** the pinned collector running the platform's configuration
-- **WHEN** it receives a span of the authentication library's scope with an error status message and an exception event carrying a marker
-- **THEN** the exported span has no status message and no exception event, and the marker appears in no exported record
+- **WHEN** it receives spans of the authentication library's scope and of the database instrumentation's scope, each with an error status message and an exception event carrying a marker
+- **THEN** the exported spans keep their error type but have no status message and no exception event, the marker appears in no exported record, and a span of a platform tracer keeps its status message
+
+#### Scenario: A value-bearing database error leaves no text
+
+- **GIVEN** the API running from source with its telemetry sent to the pinned collector
+- **WHEN** a database statement fails with an error whose message carries a marker from the request
+- **THEN** the marker appears in no exported span, event or log record
 
 #### Scenario: Client addresses and queries are removed
 
@@ -246,19 +274,29 @@ collector image pinned by digest.
 ### Requirement: Security and audit logs are retained for 24 months
 
 The workspace that receives the platform's security and audit logs, the authorization engine's
-decision log, the ingress logs and the container logs MUST keep them interactively for 12 months
-and in archive up to 24 months in total. Front Door, Container Apps, the database server and the
-key vault MUST send their logs to that workspace.
+decision log, the ingress logs, the container logs, the database connection logs and the
+subscription's Activity Log MUST keep them interactively for 12 months and in archive up to 24
+months in total, and so MUST every table that an alert or the incident log-export runbook queries.
+Front Door, Container Apps, the database server and the key vault MUST send their required log
+categories to that workspace in resource-specific tables; the database MUST log connections and
+disconnections; and the subscription's Administrative, Security, Policy and Alert Activity Log
+categories MUST reach the workspace, unless the environment declares that an organization-level
+export replaces it. The workspace MUST refuse shared-key access.
 
 #### Scenario: Retention is set on every security table
 
 - **WHEN** an environment's IaC is statically checked
-- **THEN** every table that holds security, audit, decision, ingress or container logs has 365 days of interactive retention and 730 days of total retention
+- **THEN** every table that holds security, audit, decision, ingress, container, database connection or Activity Log records, and every table an alert or the log-export runbook queries, has 365 days of interactive retention and 730 days of total retention
 
 #### Scenario: Platform resources send their logs
 
 - **WHEN** an environment's IaC is statically checked
-- **THEN** Front Door, the Container Apps environment, the database server and the key vault each have a diagnostic setting to the workspace
+- **THEN** Front Door, the Container Apps environment, the database server and the key vault each send their required categories to the workspace in resource-specific tables, and the database logs connections and disconnections
+
+#### Scenario: The control plane is logged
+
+- **WHEN** an environment's IaC is statically checked with the Activity Log export enabled
+- **THEN** a subscription diagnostic setting sends the Administrative, Security, Policy and Alert categories to the workspace
 
 ### Requirement: Alerts watch the declared signals
 
@@ -268,7 +306,9 @@ platform owner and the Visma GSOC channel. The alerts MUST cover every first-dep
 gate: the T5b signals, the identity and recovery security events, the orphan deletion marker, the
 missed or failed runs of the warning, purge and prune jobs, the purge failures, the identity
 internal error and authorization-engine errors, repeated rejected tenant switches, the security
-denials, and a trend of content-security-policy violations. Each subscription MUST have a monthly
+denials, a trend of content-security-policy violations, and the loss of the collector: the
+collector not running or restarting, its export failures, and no telemetry from the API for 15
+minutes while the API runs. Each subscription MUST have a monthly
 budget whose alerts reach the same action group. Notification addresses and budget amounts MUST
 come from the environment's deployment configuration, never from the repository.
 
@@ -282,10 +322,28 @@ come from the environment's deployment configuration, never from the repository.
 - **WHEN** the alert definitions are compared with the list of alerting gates
 - **THEN** each gate has at least one alert with a severity and the action group, and the policy-violation alert is a trend alert
 
+#### Scenario: A collector outage is detected
+
+- **WHEN** the alert definitions are checked
+- **THEN** there is a severity 1 alert on the collector not running or restarting, one on the collector's export failures, and an absence alert on the API's telemetry over 15 minutes that does not depend on the collector's own telemetry
+
 #### Scenario: Addresses are not committed
 
 - **WHEN** the repository's IaC files are read
 - **THEN** no notification address or budget amount is committed, and both are declared as required inputs
+
+### Requirement: Operators reach private resources only through the operator path
+
+Operator work inside an environment's network (setting secret values, creating database roles and
+their passwords, the bootstrap and recovery commands) MUST go through one declared operator path,
+an isolated cloud shell inside the environment's network, usable only by the privileged operator
+group with personal accounts. No other operator access to the database or the key vault MUST be
+declared.
+
+#### Scenario: The operator path is isolated and restricted
+
+- **WHEN** an environment's IaC is statically checked
+- **THEN** the operator path has its own delegated subnet, a relay reached through a private endpoint and a storage account with public access off, and only the operator group is granted its use
 
 ### Requirement: The first release follows a checklist
 

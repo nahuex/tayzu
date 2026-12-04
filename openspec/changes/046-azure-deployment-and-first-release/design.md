@@ -6,61 +6,101 @@
   commit `153aed1`) gives this change everything that can be built and verified without an Azure
   subscription; the first `apply`, the rehearsal, the mount switch and the first release belong to
   `049-sandbox-rehearsal-and-first-release` (`openspec/project.md:417`). Execution order
-  `002 -> 043 -> 044 -> 045 -> 003 -> 048 -> 046 -> 049` (`openspec/project.md:422-425`). Row:
-  `openspec/project.md:414`. D14 (`openspec/project.md:505-519`) fixed OpenTofu, GitHub Actions
-  with OIDC and a human approval per `apply`, and the 12 + 24 month retention.
+  `002 -> 043 -> 044 -> 045 -> 003 -> 048 -> 046 -> 049` (the paragraph at
+  `openspec/project.md:418-425`). Row: `openspec/project.md:414`. D14 (`openspec/project.md:507-519`)
+  fixed OpenTofu, GitHub Actions with OIDC and a human approval per `apply`, and the 12 + 24 month
+  retention.
 - **Fixed rules that shape the approach.** §7 (`openspec/project.md:110-118`): one Container Apps
   environment with VNET integration, the web+API app with `minReplicas: 1`, ACA Jobs for periodic
   work, Key Vault through native ACA references, OTel to Azure Monitor, "GitHub Actions → build →
-  push a ACR → deploy a ACA" (also `:56`). §9.5 (`:144`): infrastructure versioned, nothing
-  configured by hand; the repository and GitHub environment settings stay human steps, because the
-  agent "no puede cambiar settings del repo" (`:345`). ADR-0027
-  (`docs/adr/0027-opentofu-for-azure-infrastructure.md:26-41`): `azurerm` (`azapi` only for gaps),
-  exact pins under the 14-day rule, a committed lock file, an Entra-only `azurerm` backend with
-  state encryption whose key provider this design decides, OIDC only, "nothing is applied from a
-  laptop or from an agent session", and format/validate/lint/policy scan in CI; `:44-46` asks this
-  change to record the state controls in `docs/security/secrets.md`. ADR-0024
-  (`docs/adr/0024-postgresql-tracks-latest-azure-ga-major.md:28-41, 70-72`): major 18 and a
+  push a ACR → deploy a ACA" (also `:56`). §7's "ingress externo" for the app (`:113`) is amended by
+  Q51 (D3). §9.5 (`:144`): infrastructure versioned, nothing configured by hand; the repository and
+  GitHub environment settings stay human steps, because the agent "no puede cambiar settings del
+  repo" (`:345`). ADR-0027 (`docs/adr/0027-opentofu-for-azure-infrastructure.md:26-41`): `azurerm`
+  (`azapi` only for gaps), exact pins under the 14-day rule, a committed lock file, an Entra-only
+  `azurerm` backend with state encryption whose key provider this design decides, OIDC only,
+  "nothing is applied from a laptop or from an agent session", and format/validate/lint/policy scan
+  in CI; `:44-46` asks this change to record the state controls in `docs/security/secrets.md`.
+  ADR-0024 (`docs/adr/0024-postgresql-tracks-latest-azure-ga-major.md:28-41, 70-72`): major 18 and a
   major-upgrade runbook.
-- **Repository state** (`master` at `153aed1`):
+- **Repository state** (`origin/master` at `26e0308`, code identical at `153aed1`; the local
+  `master` ref of the agent sandbox is stale, so drift-checks use `origin/master`):
   - No `infra/`, no `*.tf`, no application `Dockerfile` or `.dockerignore` (`git ls-files`);
-    `scripts/ci/Dockerfile.images:1-5` is never built and only carries digests for Dependabot and
-    `dast.sh`. `tofu`, `az`, `tflint` and `checkov` are not installed in the agent sandbox; Docker is.
+    `scripts/ci/Dockerfile.images:1-5` is never built and only carries digests that Dependabot,
+    `dast.sh` and `e2e.sh` read (`scripts/ci/e2e.sh:34-37`). `tofu`, `az`, `tflint` and `checkov`
+    are not installed in the agent sandbox; the Docker CLI is installed, and its daemon may need
+    starting.
   - The runtime is TypeScript run by `tsx`: `apps/api/package.json:12` (`start`) and `:17-23` (the
     jobs), while `tsx` is only a root devDependency (`package.json:39`). `pnpm-workspace.yaml`
-    keeps `esbuild`'s install script blocked (`allowBuilds: esbuild: false`).
+    keeps `esbuild`'s install script blocked (`allowBuilds: esbuild: false`). `package.json:7`
+    pins `pnpm@10.33.0` without an integrity hash.
   - CI (`.github/workflows/ci.yml`) has jobs `lint-typecheck` (`:15`), `policy-compile` (`:37`),
     `test` (`:47`), `contract-check` (`:96`), `otel-smoke-check` (`:106`), `dependency-audit`
-    (`:154`), `gitleaks` (`:170`), `semgrep` (`:182`), `sbom` (`:192`) and `dast-zap` (`:210`), and no
-    image build, Azure login or deployment; `pnpm ci:local` mirrors it (`scripts/ci/local.sh:63-80`).
+    (`:154`), `gitleaks` (`:170`), `semgrep` (`:182`), `sbom` (`:192`), `dast-zap` (`:210`) and `e2e`
+    (`:270`), and no image build, Azure login or deployment; `pnpm ci:local` mirrors it
+    (`scripts/ci/local.sh:63-80`). `scripts/ci/syft.sh` scans `dir:.` only (`:6, :61`).
+    `.github/dependabot.yml:36-38` already reads the `docker` ecosystem at `/`.
   - The only Azure-facing workflow is `.github/workflows/identity-maintenance.yml` (OIDC,
     environment `identity-maintenance`, `az containerapp job start` of
     `tayzu-cancel-org-deletion`, `tayzu-backfill-user-blueprint`, `tayzu-reconcile-users`), guarded by
     the text test `apps/api/src/identity-maintenance-workflow.test.ts`, which parses the workflow
-    with a minimal reader because no YAML parser is a dependency (`:14-21`). `.github/CODEOWNERS:1-5`
-    covers workflows, actions, itself and `apps/api/scripts/**` with one owner.
+    with a minimal reader because no YAML parser is a dependency (`:15-19`);
+    `apps/api/src/ci-e2e-workflow.test.ts:137` has a second reader, `parseYaml`.
+    `.github/CODEOWNERS:1-5` covers workflows, actions, itself and `apps/api/scripts/**` with one
+    owner.
   - Telemetry leaves the API over OTLP/HTTP (`apps/api/package.json:33-35`); the exporter wrapper
-    strips `url.query` (`apps/api/src/telemetry.ts:105-117`) but nothing strips `client.address`;
-    an OTLP endpoint is required outside test (`telemetry.ts:24-29, 157-162`).
+    strips `url.query` (`apps/api/src/telemetry.ts:111-149`: `stripQuery` `:111-134`,
+    `queryFreeExporter` `:136-149`) but nothing strips `client.address`; an OTLP endpoint is required
+    outside test (`telemetry.ts:26-36, 152-161`). Two third-party instrumentations put error text in
+    spans: Better Auth's tracer (scope `better-auth`, version argument `1.7.7`,
+    `@better-auth/core/dist/instrumentation/tracer.mjs:5-6, :35`) and
+    `@opentelemetry/instrumentation-pg@0.74.0`, which sets `status.message = err.message`
+    (`build/src/utils.js:197-207`) and is registered at `telemetry.ts:182`. Better Auth can also
+    switch its spans off at the source (`experimental.instrumentation.enabled: false`,
+    `tracer.mjs:56-58`), an alternative D8 does not take.
+  - Telemetry contracts: the auth contract and its mirror already allow `ERROR` log events
+    (`packages/auth/src/telemetry/contract.ts:119`, `packages/authz/src/telemetry/contract.ts:149`);
+    both derive `SAMPLING_EXEMPT_SIGNALS` from their `LOG_EVENTS` (auth `:264`, authz `:258`), while
+    `packages/catalog/src/telemetry/contract.ts:332-341` keeps a hand list; the mirror test
+    `packages/auth/src/telemetry/contract.test.ts:48-50` compares only `auth.*` spans, `tayzu.auth.*`
+    metrics and `auth.security.*` log events.
   - `auth.rate_limit` (`packages/db/migrations/0004_rate_limit_table.sql`: `id`, `key`, `count`,
     `last_request`, unique `key`) is written by `tayzu_auth`
     (`0005_rate_limit_table_grants.sql:10`, which also grants `DELETE`), and nothing prunes it
     (`044` design `:1126-1129`, ticket `:1476`; `048` Q41, `048:858-860, 957`). Rate-limit windows
     are positive integers with no upper bound (`apps/api/src/config.ts:187-197`); the longest
-    default is 86 400 s (`config.ts:142, 150-152`).
+    default is 86 400 s (`config.ts:142, 150-152`); no script declares a window variable.
+    `RUNTIME_DATABASE_ROLES` (`packages/db/src/index.ts:31-37`) holds five roles; its tests are
+    `run-migrations.int.test.ts:271, :305` and the drift test `runtime-database-roles.test.ts:149`.
+    `SCRIPT_VARIABLES` is keyed by script file stem (`apps/api/scripts/script-config.ts:53-87`), the
+    package scripts map to the stems (`apps/api/package.json:17-23`), and `db:migrate` has no entry:
+    it reads only `MIGRATION_DATABASE_URL` (`packages/db/src/run-migrations.ts:24`).
+  - The Cerbos production configuration is tested equal to the local one except the audit backend
+    (`packages/authz/src/config.test.ts:59-66`).
   - The DAST scan imports only `openapi/catalog.openapi.json` (`scripts/ci/dast.sh:48, 253, 322`)
-    with one exclusion, `DELETE /v1/organization` (`scripts/ci/dast-exclusions.json`), and runs with
-    the mount switch on (`dast.sh:192`); the identity document has 13 paths
-    (`openapi/identity.openapi.json:8-141`).
-  - The TDD path guard counts only `*.test.ts`, `*.int.test.ts`, `__fixtures__/` and the e2e specs
-    as tests (`.claude/hooks/tdd-path-guard.sh:12-15`), so every IaC test of this change is a Vitest
-    file or a fixture, and the guard is unchanged (Q22).
+    with one exclusion, `DELETE /v1/organization` (`scripts/ci/dast-exclusions.json`), which matches
+    nothing today: the path exists only in `openapi/identity.openapi.json:43`, and
+    `scripts/ci/dast-openapi.ts:109-111` skips absent paths silently. The scan runs with the mount
+    switch on (`dast.sh:192`); the identity document has 13 paths and 15 operations
+    (`openapi/identity.openapi.json:7-154`).
+  - The TDD path guard counts `*.test.ts`, `*.test.tsx`, `*.int.test.ts`, `*/__fixtures__/*`,
+    `*/test/fixtures/*`, the e2e specs and `apps/web/e2e/fixtures/*` as tests
+    (`.claude/hooks/tdd-path-guard.sh:12-15`), so every IaC test of this change is a Vitest file or a
+    fixture, and the guard is unchanged (Q22).
+  - `docs/security/secrets.md` drifts from this design and from `048`: `:24` (`DATABASE_URL` as what
+    `db:migrate` reads), `:96-108` and `:105-106` (`tayzu_migrator` "provisioned by `046`'s IaC",
+    against D4), `:111-113` (four runtime roles, against five), step 2 of the change procedure
+    (`:503-505`), and the class of `OTEL_EXPORTER_OTLP_*_HEADERS` (Secret in the Inventory `:31`,
+    Sensitive in the job tables `:375, :424`; the Inventory is authoritative).
 - **Gate inventory.** The 81 gates of the 2026-11-27 inventory, re-read on 2026-11-30 after `048`
   closed the code of 14 of them (`048:871-872`). Ids below (A1 to K4) are the inventory's. Two
   corrections: the Cerbos sidecar belongs only to the backfill and reconcile jobs (`043:3679-3683`,
   `docs/security/secrets.md:263-267`), not to purge, reversal or warning (`secrets.md:374, 426`);
   G4 is no longer a conflict (D14). Code still missing at the start of this change: I2 (DAST of the
   identity document) and the prune of `auth.rate_limit`.
+- **Task 1.1** (2026-12-04): the VCDM Mode A pre-assessment and the drift-check. Its blocking and
+  human questions were answered as Q41 to Q52; its non-blocking gaps (N3 to N26) and the drift items
+  are folded into the decisions below as orchestrator fixes.
 - **Terminology.** "Sandbox" here always means the **Azure sandbox environment**. The Claude Code
   cloud sandbox where agents run is called the "agent sandbox".
 - **References** (`openspec/project.md` §22). No row of the relevance matrix names `046` or `049`
@@ -74,11 +114,12 @@
 **Goals:**
 
 - Every resource, setting, identity, role, job, alert and retention value of both environments is
-  code that CI checks on every change, so that `049` runs `apply` and rehearses, and writes no IaC.
+  code that CI checks on every change, so that `049` runs `apply` and rehearses, and changes the IaC
+  only to fix a finding of the rehearsal.
 - Every invariant that can be checked without Azure is a red-green test: workflow text tests,
   Vitest tests over the JSON manifests (against the telemetry contracts, the scripts' declared
   variables and the secrets inventory), Vitest tests that run Checkov with the platform's own
-  policies over `infra/`, the image smoke test and the collector test.
+  policies over `infra/`, the image smoke test, the image vulnerability scan and the collector test.
 - Every Azure-only verification is a step of the rehearsal runbook with the evidence to record
   ("Gates handed to `049`").
 
@@ -89,8 +130,7 @@
 - Redis and BullMQ workers (`004`); SLOs, error budgets and dashboards, including the deny-rate
   view of `tayzu.authz.decisions` (`016`, Q16); the FQDN egress allowlist and #47 (tickets);
   wrapping the break-glass CLIs in jobs (closed by `045` Q155).
-- Image signing and an OS-level image CVE scan (tickets; Q10 asked for an SBOM and the existing
-  audit).
+- Image signing and provenance (ticket); the image vulnerability scan is in scope (Q48).
 - Any Cerbos policy change.
 
 ## Decisions
@@ -99,47 +139,65 @@
 
 - Layout: `infra/` holds the root (`versions.tf`, `backend.tf`, `encryption.tf`, `main.tf`,
   `variables.tf`, `outputs.tf`), modules under `infra/modules/` (`network`, `edge`, `containers`,
-  `database`, `vault`, `identities`, `email`, `monitoring`, `alerts`, `budget`), the platform's own
-  Checkov policies under `infra/__fixtures__/checkov/` (D2), and three kinds of data the HCL reads with
-  `jsondecode(file(...))`: `infra/environments/<env>.tfvars.json` (one per environment),
+  `database`, `vault`, `identities`, `email`, `monitoring`, `alerts`, `budget`, `operator`), the
+  platform's own Checkov policies under `infra/__fixtures__/checkov/` (D2), and the data the HCL
+  reads with `jsondecode(file(...))`: `infra/environments/<env>.tfvars.json` (one per environment),
   `infra/workloads.json` (every app and job: command, plain variables, Key Vault secret names,
-  schedule, sidecar, replica bounds) and `infra/alerts/alerts.json` with one `.kql` file per alert.
+  schedule, sidecar, replica bounds), `infra/alerts/alerts.json` with one `.kql` file per alert, and
+  `infra/retention.json` (the tables of D10 and their retention).
 - Why JSON for the data (Q23): Vitest tests read it natively, with no HCL parser and no new
   dependency, and compare it with TypeScript sources of truth (the scripts' declared variables,
   the telemetry contracts, the secrets inventory). The HCL holds only resources.
 - Environment differences are variables only: region, HA, replica ceilings, WAF thresholds, the
-  Defender toggle (D16). Values that must not be committed (the public host name, the notification
-  addresses, the budget amounts, the Visma Connect client id) are required variables with no
-  default, supplied in `049` as GitHub environment variables (`TF_VAR_*`).
+  Defender toggle (D16), the Activity Log export toggle (D10, Q45) and `workload_secrets_ready`
+  (D5, N10). Values that must not be committed (the public host name, the notification addresses,
+  the budget amounts, the Visma Connect client id) are required variables with no default, supplied
+  in `049` as GitHub environment variables (`TF_VAR_*`); the address and budget variables are
+  `sensitive = true` (N5).
 - Region (Q3): one EU region for every resource; task 1.2 records which of West Europe and Sweden
   Central offers PostgreSQL 18 GA and the other services, and asks in chat if both do.
 - _Alternatives_: one root per environment (duplication drift, rejected by Q2); HCL `.tfvars`
   (needs a parser in tests); OpenTofu workspaces (state per workspace, but hides the environment
   from file-level review).
 
-### D2. State, encryption and static checks (ADR-0027 points 1, 2, 4; Q22, Q24, Q30)
+### D2. State, encryption and static checks (ADR-0027 points 1, 2, 4; Q22, Q24, Q30, Q41)
 
 - **Backend.** `azurerm` with `use_azuread_auth = true`, partial configuration supplied by the
-  workflow (storage account, container, key per environment). The storage account is part of the
-  bootstrap the human creates once (Q1), so it is not in this root; `docs/security/secrets.md`
-  records its required controls: shared-key access disabled, Entra-only, blob versioning and soft
-  delete, TLS 1.2, the plan identity with read and lease (lock) rights and the apply identity with
-  write rights on the state container only.
-- **State encryption** (Q30, orchestrator choice): an `encryption` block enforcing encryption for
-  state and plan files with no fallback to plaintext. Key provider preference: a native Azure Key
-  Vault key provider if the pinned OpenTofu release has one; otherwise the `external` key provider
-  running a checked-in script that reads a key from the bootstrap key vault through the OIDC login;
-  otherwise `pbkdf2` with a passphrase kept in the bootstrap key vault and read the same way. Never
-  a GitHub secret. Task 1.2 records which providers the pinned release offers.
+  workflow, with **one state container and one state-encryption key per environment** (Q41). The
+  storage account is part of the bootstrap the human creates once (Q1), so it is not in this root;
+  `docs/security/secrets.md` records its required controls (N6): shared-key access disabled,
+  Entra-only, blob versioning and soft delete, TLS 1.2, a `CanNotDelete` lock, no human data role on
+  the state containers (break-glass only through PIM), the apply identity with write rights on its
+  environment's container only, and the plan identity either under Storage Blob Data Reader with
+  `tofu plan -lock=false` or, if the pinned release cannot plan without a lease, recorded as able to
+  write the state (task 1.2 records which). The bootstrap key vault has purge protection, a
+  `CanNotDelete` lock and a key backup.
+- **State encryption** (Q30): an `encryption` block enforcing encryption for state and plan files
+  with no fallback to plaintext. Key provider preference: a native Azure Key Vault key provider if
+  the pinned OpenTofu release has one; otherwise the `external` key provider running a checked-in
+  script that reads a key from the bootstrap key vault through the OIDC login; otherwise `pbkdf2`
+  with a passphrase kept in the bootstrap key vault and read the same way, its parameters recorded
+  in `docs/security/crypto-inventory.md`. Never a GitHub secret. Task 1.2 records which providers
+  the pinned release offers.
+- **What the state holds** (Q41): as little key material as the providers allow. The Log Analytics
+  workspace has local (shared-key) authentication off; the ACS resource and the Application Insights
+  component are declared through `azapi` with no key-bearing response exported (through `azurerm`
+  only if task 1.2 shows the pinned provider stores no key); the PostgreSQL administrator password
+  is a write-only argument, or, if the pinned provider and OpenTofu have none, a placeholder that the
+  operator resets out of band after the first apply, under `ignore_changes`. Every key that still
+  lands in the state is listed as a residual in `secrets.md`, and a `049` step inspects one
+  decrypted state for key material.
 - **CI checks** (`scripts/ci/infra-check.sh`, a new `infra` job in `ci.yml` and a step in
   `scripts/ci/local.sh`): `tofu fmt -check -recursive`, `tofu init -backend=false` and
-  `tofu validate`, TFLint with the `azurerm` ruleset (Q24), and Checkov over `infra/` with its
-  built-in checks and the platform's own policies, run once per environment variables file, with
-  committed skips, each with a reason. Tools are run from images pinned by digest or binaries
-  verified by SHA-256, the way `scripts/ci/gitleaks.sh` does, never through third-party wrapper
-  actions; their pins live in `scripts/ci/Dockerfile.images` where Dependabot can read them.
-- **Static invariant tests** (Q22): two Vitest layers,
-  both inside what the TDD guard already counts as tests (`.claude/hooks/tdd-path-guard.sh:12-15`):
+  `tofu validate`, TFLint with the `azurerm` ruleset (Q24; the ruleset pinned and its checksum
+  verified, N15), and Checkov over `infra/` with its built-in checks and the platform's own
+  policies, run once per environment variables file, with committed skips, each with a reason.
+  Tools are run from images pinned by digest or binaries verified by SHA-256, the way
+  `scripts/ci/gitleaks.sh` does, never through third-party wrapper actions; their pins live in
+  `scripts/ci/Dockerfile.images` where Dependabot can read them. `package.json`'s `packageManager`
+  gains pnpm's `+sha512` hash (N15).
+- **Static invariant tests** (Q22): two Vitest layers, both inside what the TDD guard already
+  counts as tests (`.claude/hooks/tdd-path-guard.sh:12-15`):
   - **Manifest tests** over the JSON files of D1 (`apps/api/src/infra-environments.test.ts`,
     `infra-workloads.test.ts`, `infra-alerts.test.ts`, `infra-secrets.test.ts`), which compare them
     with the TypeScript sources of truth.
@@ -147,33 +205,42 @@
     `apps/api/src/infra-network.test.ts`) runs the pinned Checkov over `infra/` with
     `--external-checks-dir infra/__fixtures__/checkov` and each environment's `--var-file`, through
     a shared helper under `apps/api/src/__fixtures__/`, and asserts zero failed checks for its policy
-    ids. The custom policies are YAML attribute or connection-graph checks with ids `TAYZU_<AREA>_<NNN>`
-    (`NET`, `EDGE`, `DB`, `KV`, `ACR`, `APP`, `ID`, `ACS`, `MON`, `SUB`). The `test-writer` writes the
-    policy and the test; the `implementer` writes the HCL. A test fails with an explicit message, never
-    a skip, when the pinned Checkov cannot run.
+    ids. The custom policies are YAML attribute or connection-graph checks with ids
+    `TAYZU_<AREA>_<NNN>` (`NET`, `EDGE`, `DB`, `KV`, `ACR`, `APP`, `ID`, `ACS`, `MON`, `SUB`, `OPS`).
+    The `test-writer` writes the policy and the test; the `implementer` writes the HCL. A test fails
+    with an explicit message, never a skip, when the pinned Checkov cannot run.
   - So that Checkov can see them, invariant-bearing arguments are literals or plain variables in the
     HCL; values the HCL derives from the JSON manifests (job containers, schedules, sidecars) are
     asserted by the manifest tests instead. What only a plan computes is the residual of Risks.
 - **Reference**: "all changes validated by policy-as-code" (`idp-reference-architecture-azure.md`
   L182, report statement).
 
-### D3. Ingress: Front Door Premium with WAF over Private Link (Q5, Q6; Q25, Q34)
+### D3. Ingress: Front Door Premium with WAF over Private Link (Q5, Q6; Q25, Q34, Q51)
 
 - Front Door Premium, one endpoint, a custom domain on the Visma-owned subdomain with a Front
   Door managed certificate and `minimum_tls_version = TLS12`; the DNS zone in Azure DNS, delegated
   by the human (`049`).
-- WAF policy in **prevention** mode: the Microsoft default rule set and the bot manager rule set at
-  the versions task 1.2 records, and custom rate-limit rules keyed on the socket address: a global
-  rule (orchestrator default 1 000 requests per minute per address) and a stricter rule for the
-  hashed assets and root build files (default 300 per minute), closing D4 and ADR-0025's
-  open item; values are per-environment variables, tuned in `049` under load (Q34, orchestrator
-  choice).
-- Origin (Q25, orchestrator choice): the Container Apps environment is **internal** (workload
-  profiles environment, Consumption profile) and Front Door reaches it through **Private Link**, so
-  the environment has no public endpoint at all. The alternative, a public environment restricted
-  to the `AzureFrontDoor.Backend` service tag plus an `X-Azure-FDID` check, leaves a public
-  endpoint and puts the check in configuration; rejected. If `azurerm` lacks a property, `azapi`
-  fills it (ADR-0027).
+- Route and origin (N7): an HTTPS-only route with an HTTP-to-HTTPS redirect,
+  `forwarding_protocol = HttpsOnly` with the origin certificate name check on,
+  `link_to_default_domain = false` (the `*.azurefd.net` default domain serves nothing), and a fixed
+  `origin_host_header` equal to the API app's host name, so a spoofed `Host` cannot reach another app.
+- WAF policy in **prevention** mode with `request_body_check` on: the Microsoft default rule set and
+  the bot manager rule set at the versions task 1.2 records, and custom rate-limit rules keyed on
+  the socket address: a global rule (1 000 requests per minute per address) and a stricter rule for
+  the hashed assets and root build files (300 per minute), closing D4 and ADR-0025's open item;
+  values are per-environment variables, tuned in `049` under load (Q34).
+- Origin (Q25): the Container Apps environment is **internal** (workload profiles environment,
+  Consumption profile) and Front Door reaches it through **Private Link**, so the environment has
+  no public endpoint at all. Inside it (N8), the API app's ingress has `external_enabled = true`,
+  which in an internal environment accepts traffic from the environment's VNET (the Private Link
+  path) and nothing public; the collector's has `external_enabled = false` (environment-only); task
+  1.2 confirms this reading against Microsoft's guidance. The alternative, a public environment
+  restricted to the `AzureFrontDoor.Backend` service tag plus an `X-Azure-FDID` check, leaves a
+  public endpoint and puts the check in configuration; rejected. If `azurerm` lacks a property,
+  `azapi` fills it (ADR-0027). The Private Link connection is approved in `049`.
+- **`openspec/project.md` §7** (Q51): `:113` says the app has "ingress externo"; with this design
+  Front Door Premium is the external ingress and the app is internal behind it over Private Link.
+  Task 4.6 edits that line and records the amendment in ADR-0029.
 - Proxy trust (`048` D2): `TRUST_PROXY_HOPS=2` (Front Door, then the environment's ingress) and
   `TRUST_PROXY_CIDRS` = the environment's infrastructure subnet, derived in HCL from the subnet
   resource. Whether the Private Link source addresses fall inside that subnet is verified in `049`
@@ -182,39 +249,49 @@
   the application limiters, which remain the primary per-principal and per-email limits. The WAF is
   an outer, coarse layer (D6 of the inventory, issue #48).
 
-### D4. Network, database and Key Vault (Q7, Q8)
+### D4. Network, database and Key Vault (Q7, Q8, Q41, Q45)
 
 - One VNET per environment with subnets for the Container Apps infrastructure, the database
-  (delegated to `Microsoft.DBforPostgreSQL/flexibleServers`) and private endpoints; private DNS
-  zones for the database and the vault linked to the VNET.
+  (delegated to `Microsoft.DBforPostgreSQL/flexibleServers`), private endpoints and the operator
+  path (D17); private DNS zones for the database and the vault linked to the VNET.
+- **Network security groups** (N11): the database subnet accepts 5432 only from the Container Apps
+  subnet and the operator path; the private-endpoint subnet accepts 443 only from the same two.
 - **PostgreSQL Flexible Server**: major 18 (ADR-0024), General Purpose (Q7; the SKU, for example
   D2ds, is a variable task 1.2 confirms), private access, `public_network_access_enabled = false`,
-  `require_secure_transport = on`, `azure.extensions = PG_TRGM` (B4), `backup_retention_days = 7`
-  (B5), `geo_redundant_backup_enabled = false` (Q7, keeps `docs/security/data-retention.md:263-271`
+  `require_secure_transport = on`, `azure.extensions = PG_TRGM` (B4), `log_connections` and
+  `log_disconnections` on (Q45), `backup_retention_days = 7` (B5),
+  `geo_redundant_backup_enabled = false` (Q7, keeps `docs/security/data-retention.md:263-271`
   true), zone-redundant HA in production only. Entra authentication on with a PIM group as Entra
   administrator; password authentication on, because the runtime roles connect with passwords. The
-  server's own administrator password is passed through a write-only or ephemeral argument if the
-  pinned provider and OpenTofu support one (task 1.2 records it); otherwise it lands in the
-  encrypted state, the residual ADR-0027 accepted.
-- **Roles** (B1, B3): no database role is created by the IaC (data-plane work). The rehearsal
-  runbook has the server administrator pre-create `tayzu_migrator` with `CREATEROLE` and `CREATE`
-  on the database before the first migration, because `0006` creates it guarded and the migrations
-  `0013`, `0017` and `0018` create roles (Risks: `CREATEROLE` on Flexible Server).
+  administrator password follows D2 "What the state holds" (Q41).
+- **Roles** (B1, B3): no database role is created by the IaC (data-plane work). `0003`, `0006`,
+  `0013`, `0017` and `0018` create roles, and `0006` creates `tayzu_migrator` itself, so the
+  rehearsal runbook has the server administrator pre-create `tayzu_migrator` with `CREATEROLE` and
+  `CREATE` on the database through the operator path (D17) before the first migration (Risks:
+  `CREATEROLE` on Flexible Server). Role passwords are at least 128-bit random values created in the
+  operator path and never pasted into a chat, ticket or terminal history (N22).
 - **Key Vault**: RBAC authorization, purge protection, 90-day soft delete, public network access
   disabled, a private endpoint. Secrets are named by the IaC (in `workloads.json`) but their values
-  are set out of band under PIM in `049`; no `azurerm_key_vault_secret` resource exists, so no
-  application secret is in the state. Container apps use versionless secret references, so a
-  rotation is picked up by a new revision.
+  are set out of band under PIM through the operator path in `049`; no `azurerm_key_vault_secret`
+  resource exists, so no application secret value is created by the IaC (the state's residuals are
+  D2's list). Container apps use versionless secret references, so a rotation is picked up by a new
+  revision.
+- **Locks** (N24): the workspace, the vault and the database server get `CanNotDelete` locks, set
+  in the bootstrap by the human (the apply identity cannot remove them).
 - _Alternatives_ (Q8): public endpoints with firewall rules; a public vault with RBAC. Both rejected.
 
-### D5. Workload identities and roles (A13, C1, C4; `048` C1)
+### D5. Workload and pipeline identities and roles (A13, C1, C4; `048` C1; Q39, Q42, Q46)
 
 - One user-assigned managed identity per workload: `api`, `otel-collector`, `migrate`, `backfill`,
   `reconcile`, `reversal`, `purge`, `purge-warning`, `rate-limit-prune`. Each gets `AcrPull` on the
   registry and `Key Vault Secrets User` **scoped to each secret it declares**, never to the vault.
+  The secret-scoped assignments and the apps and jobs that need them are created only when the
+  per-environment variable `workload_secrets_ready` is true (default `false`, N10), so the first
+  apply builds the network, the data stores and the vault, and `049` flips it after setting the
+  secret values.
 - **Registry** (Q39): Azure Container Registry Standard with a public endpoint, because
   GitHub-hosted runners push to it; admin user and anonymous pull off, so it accepts only Entra
-  tokens. Push only through the pipeline's federated apply identity (`AcrPush`, its one push
+  tokens. Push only through the pipeline's federated release identity (`AcrPush`, its one push
   assignment); pull only through the workloads' managed identities (`AcrPull`). The residual is in
   Risks.
 - **Email** (C1): a custom role definition, `Tayzu ACS Email Sender`, holding only the actions that
@@ -222,36 +299,48 @@
   checks whether a built-in role is that narrow, in which case it is used instead), assignable only
   at the one ACS resource, assigned to the identities of the API and the warning job (the only
   workloads that declare `ACS_ENDPOINT`, `apps/api/scripts/script-config.ts`; the purge job declares
-  only `PURGE_DATABASE_URL`) and to the operator PIM group (a group object id variable) for
-  `recover:admin-mfa`.
+  only `PURGE_DATABASE_URL`) and to the operator PIM group (a group object id variable; the
+  `recover:admin-mfa` CLI uses the operator group).
 - **Maintenance** (C4 item 4): a custom role allowing only to read and start jobs
   (`Microsoft.App/jobs/read`, `Microsoft.App/jobs/start/action`; task 1.2 confirms the names),
   assigned at the scope of the three jobs to the maintenance workflow's federated identity.
   Whether a start can override command, args or image (A8) is a `049` rehearsal step.
-- **Pipeline**: a plan identity (Reader on the environment's resource group and state read and
-  lock) federated to `repo:<owner>/<repo>:environment:plan-<env>`, and an apply identity
-  (Contributor on the resource group, `AcrPush` on the registry, and Role Based Access Control Administrator with a
-  condition that limits it to the roles this root assigns) federated to
-  `environment:deploy-<env>`. The identities, their federated credentials and the subscription
-  role assignments that let the apply identity work are part of the bootstrap the human does by hand
-  (Q1) and are recorded in `secrets.md`; the IaC declares everything below them.
+- **Pipeline** (Q46), three identities, each federated only to its own GitHub environment:
+  - the **plan** identity (Reader on the environment's resource group and the state access of D2)
+    to `repo:<owner>/<repo>:environment:plan-<env>`;
+  - the **apply** identity (Contributor on the resource group and Role Based Access Control
+    Administrator with a condition that limits it to the roles this root assigns, to principals of
+    type `ServicePrincipal`, and excludes the plan, apply, release and maintenance identities'
+    object ids) to `environment:deploy-<env>`;
+  - the **release** identity (`AcrPush` and write on the environment's container apps and jobs
+    only) to `environment:release-<env>`.
+  The identities, their federated credentials and the subscription role assignments that let the
+  apply identity work are part of the bootstrap the human does by hand (Q1) and are recorded in
+  `secrets.md`; the IaC declares everything below them. The residual (Contributor plus identity
+  assignment can run an image under a workload identity) is in Risks and `secrets.md`.
+- **Plan approval** (Q42): the plan identity can decrypt the state, and the agent acts with the
+  owner's account, so `plan-sandbox` and `plan-production` require the Q12 second human (named
+  before `049`, Q49) as
+  reviewer with "prevent self-review" on, like the `deploy-*` and `release-*` environments.
 - No workload identity holds Owner, Contributor, User Access Administrator or a role-assignment
   role; a Checkov policy test asserts it (D2).
 
-### D6. Container Apps: the API, the collector and the jobs (A1, A6, H1, H2, G10; Q11; Q26, Q33)
+### D6. Container Apps: the API, the collector and the jobs (A1, A6, H1, H2, G10; Q11; Q26, Q33, Q44)
 
-- **API app**: no ingress of its own beyond the environment's internal ingress used by the Private
-  Link origin; `minReplicas 1` (`openspec/project.md:113`), `maxReplicas` 3 in production and 2 in
-  the sandbox (Q33, orchestrator choice: two replicas let `049` exercise the shared limiters); the
-  replica ceiling is recorded in `docs/security/attack-surfaces.md` with the per-replica budgets of
-  the `/v1` limiter and the SPA fallback (D10 of the inventory). Liveness and startup probes on
-  `GET /healthz`. Containers: the application image (command default) and the Cerbos sidecar image
-  (D7) listening on loopback only; `CERBOS_ADDRESS` points at loopback.
-- **Collector app** (Q26): one internal app, `minReplicas 1`, `maxReplicas 1`,
-  receiving OTLP/HTTP on the environment's internal HTTPS ingress; every app and job sets
-  `OTEL_EXPORTER_OTLP_ENDPOINT` to it. A central collector rather than a sidecar per workload,
-  because jobs scale to zero and a sidecar would face the same completion question as the Cerbos
-  sidecar (A7).
+- **Environment**: internal, workload profiles, peer-to-peer (mTLS) encryption between apps on
+  (N12), logs to the workspace (D10).
+- **API app**: its ingress serves only the environment's VNET (D3, N8), used by the Private Link
+  origin; `minReplicas 1` (`openspec/project.md:113`), `maxReplicas` 3 in production and 2 in the
+  sandbox (Q33: two replicas let `049` exercise the shared limiters); the replica ceiling is
+  recorded in `docs/security/attack-surfaces.md` with the per-replica budgets of the `/v1` limiter
+  and the SPA fallback (D10 of the inventory). Liveness and startup probes on `GET /healthz`.
+  Containers: the application image (command default) and the Cerbos sidecar image (D7) bound to
+  loopback only (Q50); `CERBOS_ADDRESS` points at loopback.
+- **Collector app** (Q26, Q44): one internal app, `minReplicas 1`, `maxReplicas 1` (kept at one, the
+  loss of which D11 alerts on), with its own identity, receiving OTLP/HTTP on the environment-only
+  HTTPS ingress (`external_enabled = false`); every app and job sets `OTEL_EXPORTER_OTLP_ENDPOINT`
+  to it. A central collector rather than a sidecar per workload, because jobs scale to zero and a
+  sidecar would face the same completion question as the Cerbos sidecar (A7).
 - **Jobs**, from `workloads.json`, each with its identity and only its declared variables:
 
   | Job | Command | Trigger | Cerbos sidecar |
@@ -277,137 +366,189 @@
   `deployment.environment.name`, for cross-signal correlation (`observability-for-platform-engineers.md`
   L100-L106, report statement); `AZURE_LOG_LEVEL` never set (`048:857`).
 - **Images are not owned by OpenTofu**: every container's `image` is in `lifecycle.ignore_changes`,
-  so `apply` changes infrastructure and the pipeline changes images (D9, Q28).
+  so `apply` changes infrastructure and the pipeline changes images, always by digest (D9, Q28).
 
-### D7. Images (A9, J2; Q10; Q27)
+### D7. Images (A9, J2; Q10; Q27, Q48, Q50)
 
 - **Application image** (`Dockerfile`, multi-stage): a build stage on the pinned Node 22 image runs
   `pnpm install --frozen-lockfile`, builds `@tayzu/web`, and runs
   `pnpm deploy --filter @tayzu/api --prod /out` (task 1.2 records the flags pnpm 10 needs for
-  workspace packages); a runtime stage on a distroless Node 22 image (Q27, orchestrator choice; the
-  alternative is `node:22-bookworm-slim`) copies `/out` and the web `dist`, sets
-  `WEB_DIST_DIR`, runs as the non-root user, and starts `node --import tsx src/main.ts`; each job's
-  command is `node --import tsx scripts/<job>.ts`, and `db:migrate` runs from the `@tayzu/db`
-  package inside `/out`. `tsx` becomes an exact runtime dependency of `@tayzu/api` (Q10); its
-  `esbuild` install script stays blocked (`pnpm-workspace.yaml`), which the smoke test proves
-  harmless. `.dockerignore` excludes `.env*`, `.git`, tests' artifacts and `node_modules`.
-- **Cerbos sidecar image** (`config/cerbos/Dockerfile`, Q27, orchestrator choice): `FROM` the
-  Cerbos digest already pinned in CI, with `policies/` and `config/cerbos.production.yaml` copied
-  in, built in the same pipeline run as the application image, so the API revision and every job
-  sidecar run the policy bundle of the same commit (J2) with no volume.
+  workspace packages); a runtime stage on a distroless Node 22 image (Q27; the alternative is
+  `node:22-bookworm-slim`) copies `/out` and the web `dist`, sets `WEB_DIST_DIR`, runs as the
+  non-root user, and starts `node --import tsx src/main.ts`; each job's command is
+  `node --import tsx scripts/<job>.ts`, and `db:migrate` runs from the `@tayzu/db` package inside
+  `/out`. `tsx` becomes an exact runtime dependency of `@tayzu/api` (Q10); its `esbuild` install
+  script stays blocked (`pnpm-workspace.yaml`), which the smoke test proves harmless.
+  `.dockerignore` excludes `.env*`, `.git`, tests' artifacts and `node_modules`.
+- **Cerbos sidecar image** (`config/cerbos/Dockerfile`, Q27): `FROM` the Cerbos digest already
+  pinned in CI, with `policies/` and `config/cerbos.production.yaml` copied in, running as a
+  non-root user (N14), built in the same pipeline run as the application image, so the API revision
+  and every job sidecar run the policy bundle of the same commit (J2) with no volume.
+  `config/cerbos.production.yaml` binds `127.0.0.1:3592` (HTTP) and `127.0.0.1:3593` (gRPC) (Q50),
+  and the equality rule of `packages/authz/src/config.test.ts:59-66` gains the listen addresses as
+  the only other allowed difference. This is engine configuration, not a policy: no Checkpoint 3
+  (`048` Q15).
 - **CI**: an `image` job builds both, runs `scripts/ci/image-smoke.sh` against the local stack (the
-  PostgreSQL service and the sidecar image), and runs Syft over each image (`scripts/ci/syft.sh`
-  exists). Dependabot's `docker` ecosystem gains the `Dockerfile`s.
+  PostgreSQL service and the sidecar image), runs Syft over each image (`scripts/ci/syft.sh` gains a
+  source argument, since it scans `dir:.` only), and fails, with no SKIP, when Syft cannot run
+  (N14). The red step of tasks 2.2, 2.4 and 2.5 is the Vitest text test
+  `apps/api/src/image-smoke-script.test.ts`; `image-smoke.sh` itself is reviewed in the PR (b6).
+- **Vulnerability scan** (Q48): Grype or Trivy, chosen in task 1.2 under the 14-day rule and run
+  from a checksum-verified binary, scans each image's SBOM in the `image` job and fails on a high or
+  critical finding that has a fixed version, with waivers through the audited waiver path of
+  `docs/security/dependencies.md:209`.
+- **Dependabot**: `.github/dependabot.yml:36-38` already covers `/`; only `/config/cerbos` and the
+  collector's directory are new, and the comment at `:34` is updated.
 - **TLS**: the image trusts Node's bundled roots; whether they verify the Azure server certificate
   under `sslmode=verify-full` is a `049` step (A3).
 
-### D8. Telemetry path: our own collector (G1, G2, G3, G5; Q9; `048` Q40)
+### D8. Telemetry path: our own collector (G1, G2, G3, G5; Q9; `048` Q40; Q43, Q44)
 
 - `config/otel-collector/config.yaml` for the contrib collector pinned by digest. Pipelines:
-  - **traces**: `memory_limiter` → `transform` (for spans whose instrumentation scope is the one
-    Better Auth's adapter uses, named by task 1.1 from the installed package: set the status
-    message to empty) → `filter` (drop span events named `exception` of that scope) → `attributes`
+  - **traces**: `memory_limiter` → `transform` (Q43, deny by default: for every span whose
+    instrumentation scope name does not start with `@tayzu/`, set the status message to empty and
+    keep `error.type`) → `filter` (drop span events named `exception` of those spans) → `attributes`
     (delete `client.address`, `url.query`, and the older `http.client_ip` and `net.sock.peer.addr`
-    if present) → `batch`;
+    if present) → `batch`. This covers `better-auth` (`1.7.7`) and
+    `@opentelemetry/instrumentation-pg` (Context) and any instrumentation added later, and amends
+    `048` Q40, which named only Better Auth.
   - **logs** and **metrics**: `memory_limiter` → `batch`, with no filter and no sampler.
   - No sampler at all in `046`: G2 holds by construction, and the test of D15 fails if a future
     processor drops an exempt name.
 - **Exporter**: the contrib `azuremonitor` exporter to a workspace-based Application Insights
-  resource; task 1.2 confirms it is maintained in the pinned contrib release (fallback: Azure
-  Monitor's OTLP ingestion if it is generally available by then). Its connection string, an
-  ingestion key of the Application Insights resource, is a Key Vault secret like every other
-  (Q26): the operator copies it into the vault out of band in `049` with the other secret values,
-  and the collector app reads it as a Key Vault reference through its own identity, whose
-  `Key Vault Secrets User` assignment is scoped to that one secret. There is no container-secret
-  exception, and the value is never in the IaC or its state.
+  resource, with `retry_on_failure` and `sending_queue` set explicitly (Q44); task 1.2 confirms it
+  is maintained in the pinned contrib release (fallback: Azure Monitor's OTLP ingestion if it is
+  generally available by then). Its connection string, an ingestion key of the Application Insights
+  resource, is a Key Vault secret like every other (Q26): the operator copies it into the vault out
+  of band in `049`, and the collector app reads it as a Key Vault reference through its own
+  identity, whose `Key Vault Secrets User` assignment is scoped to that one secret. There is no
+  container-secret exception; the value is never in the IaC, and with the component declared as D2
+  "What the state holds" says, not in the state either.
+- **Self-telemetry** (Q44): the collector's own metrics (`otelcol_exporter_send_failed_*`,
+  `otelcol_processor_refused_*`, the exporter queue size) are exported to the workspace through its
+  telemetry configuration (task 1.2 records the mechanism of the pinned release) and alerted (D11).
 - **Tests** use the same file plus an overlay fixture that replaces the exporter with the file
   exporter (the collector merges several `--config` files).
 - Cerbos's decision log (G3) and every container's stdout reach the workspace through the Container
   Apps environment's log destination (Log Analytics); Front Door access and WAF logs (G5) through a
   diagnostic setting.
+- _Alternative_: Better Auth's own switch (`experimental.instrumentation.enabled: false`) would
+  remove its spans entirely and leaves `instrumentation-pg` unsolved; not taken.
 - **Reference**: the collector as "the telemetry router and policy engine" that redacts sensitive
   fields and drops logs (`observability-for-platform-engineers.md` L164-L166, L214-L224, report
   statement); alerts as code (same, L214-L224). `building-the-sovereign-idp.md` L676-L692 prefers
   self-hosted Prometheus and Grafana; the project's choice of Azure Monitor (`openspec/project.md:52`)
   wins (§22).
 
-### D9. The deployment workflow (A2, J1, J3; Q12; Q28, Q29)
+### D9. The deployment workflow (A2, J1, J3; Q12; Q28, Q29, Q42, Q46, Q49)
 
 - `.github/workflows/deploy.yml`, `permissions: contents: read` at the top, `id-token: write` only
   on jobs that log in, every action pinned by SHA (the `azure/login` pin of
-  `identity-maintenance.yml:76-81` reused), no `${{ inputs.* }}` or `github.event.*` inside `run:`,
-  a concurrency group per environment.
+  `identity-maintenance.yml:76-81` reused), `actions/checkout` with `persist-credentials: false`
+  (N5), no `${{ inputs.* }}` or `github.event.*` inside `run:`, a concurrency group per environment.
+  Jobs that hold an OIDC token run no checkout-and-setup step (`./.github/actions/setup`) and no
+  repository script beyond the reviewed workflow text; the images are built only inside
+  `docker build` (b7). The identity client ids come from environment-scoped `vars.*`, since they are
+  identifiers, not secrets (b8).
 - **Inert until enabled** (Q29): every job that reaches Azure has
   `if: vars.TAYZU_DEPLOY_ENABLED == 'true'`; `049` sets the variable.
-- **Plan** on `pull_request` touching `infra/**`: environment `plan-<env>` (a required reviewer,
-  so a pull request cannot use the plan identity's token before a human has read it; Q29,
-  orchestrator choice), the plan identity, `tofu plan` with the environment's variables, the plan
-  summary posted as a job summary (no plan file is published).
-- **Apply and release** on `workflow_dispatch` with an environment choice, from the default branch
-  only, environment `deploy-<env>` with the second human as required reviewer and "prevent
-  self-review" on (Q12): `tofu plan -out` and `tofu apply` of that plan; build and push both images
-  tagged by commit SHA; `az containerapp job update` of `tayzu-migrate` to the new image digest,
-  `az containerapp job start`, and wait for the execution's terminal state, failing the release on
-  anything but success (J1, B1); then update the jobs' images, then the API (`az containerapp
-  update`, `openspec/project.md:56`), then a smoke request through Front Door. Migrations run as an
-  ACA job because the GitHub runner cannot reach the private database (Q28, orchestrator choice).
-- `CODEOWNERS` gains `/infra/**`, `/config/**`, `/Dockerfile`, `/.dockerignore` and the second
-  human on every entry (Q12); the human names that person, and the GitHub environment settings,
-  branch rules and variables are human steps recorded in the release checklist.
+- **Plan** (Q46): on `pull_request` touching `infra/**`, and as the first job of a dispatch, in
+  environment `plan-<env>` (Q42: the second human as reviewer, "prevent self-review" on) with the
+  plan identity: `tofu plan -out` with the environment's variables; the job summary is the masked
+  `tofu plan` output only, never `tofu show -json` (N5). On a dispatch the encrypted plan file is
+  uploaded as a short-lived artifact.
+- **Apply** on `workflow_dispatch` with an environment choice, from the default branch only, in
+  environment `deploy-<env>` (the second human as required reviewer, "prevent self-review" on, Q12):
+  the apply identity downloads the artifact and applies **exactly that plan file**, so what the
+  reviewer approved is what runs.
+- **Release** in environment `release-<env>` with the release identity: build and push both images
+  tagged by commit SHA; `az containerapp job update` of `tayzu-migrate` to the new image's
+  `@sha256:` digest, `az containerapp job start`, and wait for the execution's terminal state,
+  failing the release on anything but success (J1, B1); then update the jobs' images, then the API
+  (`az containerapp update`, `openspec/project.md:56`), every update by `@sha256:` digest (N3), then
+  a smoke request through Front Door. Migrations run as an ACA job because the GitHub runner cannot
+  reach the private database (Q28).
+- **GitHub settings** (N4), human steps recorded in the release checklist: the `plan-*`, `deploy-*`
+  and `release-*` environments with the second human as reviewer and "prevent self-review"; the
+  deployment branches of `deploy-*` and `release-*` limited to `master`; administrator bypass off;
+  each identity's federated subject bound to its own environment; the repository variables.
+- `CODEOWNERS` gains `/infra/**`, `/config/**`, `/Dockerfile` and `/.dockerignore` with the current
+  owner (task 1.4). No second human exists yet (Q49): adding that person to every `CODEOWNERS` entry
+  and as reviewer of the `plan-*`, `deploy-*`, `release-*` and `identity-maintenance` environments is
+  task 1.5, which stays open in `046`; `046` merges with it open, and naming that person is the first
+  gate of `049`. Nothing in `046` needs that person: its CI and offline checks run without one, and
+  the deployment workflow stays inert. Until that person exists, "prevent self-review" (Q12, Q42)
+  means no plan or apply can be approved, so `vars.TAYZU_DEPLOY_ENABLED` stays unset.
 - **Reference**: plan reviewed before the approved apply ("simulation before apply",
   `idp-reference-architecture-azure.md` L572-L594, report statement; the use of `tofu plan` for it
   is an inference).
 
-### D10. Log Analytics, retention and diagnostics (G4, G5; `048` Q4; Q38)
+### D10. Log Analytics, retention and diagnostics (G4, G5; `048` Q4; Q38, Q41, Q45)
 
-- One workspace per environment, default retention 365 days. The tables that hold security and
-  audit logs, the decision log, ingress and WAF logs and container logs (task 1.2 records their exact
-  names: the Application Insights traces table, the Container Apps console and system log tables,
-  the Front Door access and WAF tables, the Key Vault audit table) are declared with
-  `azurerm_log_analytics_workspace_table`, 365 days interactive and 730 days total (Q38,
-  orchestrator choice: "archive to 24 months" read as 24 months in total).
-- Diagnostic settings for Front Door, the Container Apps environment, the database server and the
-  key vault, all to the workspace.
+- One workspace per environment, default retention 365 days, local (shared-key) authentication off
+  (Q41). The tables that hold security and audit logs, the decision log, ingress and WAF logs,
+  container logs and the Activity Log (task 1.2 records their exact names: the Application Insights
+  traces table, the Container Apps console and system log tables, the Front Door access and WAF
+  tables, the Key Vault audit table, the PostgreSQL log table, `AzureActivity`) are declared with
+  `azurerm_log_analytics_workspace_table` from `infra/retention.json`, 365 days interactive and 730
+  days total (Q38: "archive to 24 months" read as 24 months in total). Every table named by a query
+  in `infra/alerts/*.kql` or in `docs/security/incident-log-export.md` is in that list, which a
+  manifest test checks.
+- **Diagnostic settings** (Q45) for Front Door, the Container Apps environment, the database server
+  and the key vault, all to the workspace, each with its required categories in resource-specific
+  tables (not only the setting's existence): Front Door access and WAF logs, Key Vault audit events,
+  PostgreSQL server logs (with the connection logging of D4), the environment's console and system
+  logs.
+- **Activity Log** (Q45): a subscription diagnostic setting sends the categories Administrative,
+  Security, Policy and Alert to the workspace, behind `activity_log_export_enabled` (default `true`,
+  the Q35 pattern, so a Visma landing-zone export can replace it).
 - **Reference**: retention enforced by policy (`building-the-sovereign-idp.md` L909-L930, report
   statement; setting it as IaC is the project's D14).
 
-### D11. Alerts, action group and budget (G7 to G13; Q11, Q13, Q16; Q32)
+### D11. Alerts, action group and budget (G7 to G13; Q11, Q13, Q16; Q32, Q44)
 
 - One action group per environment emailing the owner and the Visma GSOC channel, both addresses
-  supplied as variables (never committed). Scheduled query rules (v2) read `infra/alerts/alerts.json`
-  and the `.kql` files; metric alerts cover platform health. The mapping is the table under
-  "Observability contract".
+  supplied as sensitive variables (never committed). Scheduled query rules (v2) read
+  `infra/alerts/alerts.json` and the `.kql` files; metric alerts cover platform health and the
+  collector. The mapping is the table under "Observability contract".
+- **Collector loss** (Q44, amends Q32 and Q33): Sev 1 alerts on the collector app not running or
+  restarting, and on no telemetry from the API's `service.name` for 15 minutes while its revision
+  runs (an absence alert that does not depend on the collector's own telemetry); Sev 1 on the
+  collector's send failures and refused data, Sev 2 on a growing queue.
 - A Vitest test reads the manifest and the queries and fails on any telemetry name that the
   contract modules do not declare (`packages/catalog/src/telemetry/`,
   `packages/auth/src/telemetry/contract.ts`, `identity-contract.ts`,
-  `packages/authz/src/telemetry/contract.ts`), and on any alerting gate without an alert. Whether each
-  query runs against the real tables is a `049` step: no Kusto parser runs offline.
+  `packages/authz/src/telemetry/contract.ts`; the collector's own `otelcol_*` metrics and Azure
+  platform metrics are a separate, listed allowlist), and on any alerting gate without an alert.
+  Whether each query runs against the real tables is a `049` step: no Kusto parser runs offline.
 - A monthly consumption budget per subscription with 50, 80 and 100 % actual and 100 % forecast
-  notifications to the action group; the amount is a variable supplied in `049` (Q11).
+  notifications to the action group; the amount is a sensitive variable supplied in `049` (Q11).
 - **Reference**: platform teams observe their own infrastructure (`observability-for-platform-engineers.md`
   L116-L120, report statement), hence the platform-health alerts.
 
 ### D12. Prune of `auth.rate_limit` (`048` Q41; Q15; Q31) — migration `0018` (⛔ Checkpoint 3)
 
-- **Role** (Q31, orchestrator choice, the pattern of `0013` and `0017`): migration
-  `0018_rate_limit_prune_role` creates `tayzu_rate_limit_prune` guarded with `createrole_self_grant`
-  cleared, `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, no password;
+- **Role** (Q31, the pattern of `0013` and `0017`): migration `0018_rate_limit_prune_role` creates
+  `tayzu_rate_limit_prune` guarded with `createrole_self_grant` cleared,
+  `LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`, no password;
   `GRANT USAGE ON SCHEMA auth`; `GRANT SELECT (id, last_request) ON auth.rate_limit`;
   `GRANT DELETE ON auth.rate_limit`; nothing else. No table, column or index changes. The down
   script revokes the grants and leaves the role, which is cluster-wide (the `0017` precedent, `048`
-  Q38). `RUNTIME_DATABASE_ROLES` gains the role, so `db:migrate` refuses it (`048` D1).
-  _Alternative_: run the job as `tayzu_auth`, which already holds `DELETE` (`0005:10`), with no
-  migration: rejected, because the job would then hold every auth table.
+  Q38). `RUNTIME_DATABASE_ROLES` (`packages/db/src/index.ts:31`) gains the role, so `db:migrate`
+  refuses it (`048` D1). _Alternative_: run the job as `tayzu_auth`, which already holds `DELETE`
+  (`0005:10`), with no migration: rejected, because the job would then hold every auth table.
 - **Job**: `apps/api/scripts/prune-rate-limit-job.ts`, package script `auth:prune-rate-limit`,
-  daily ACA job. It declares only `RATE_LIMIT_PRUNE_DATABASE_URL` and the telemetry variables,
-  refuses to start without telemetry (`045` Q178), and refuses a `current_user` other than its role
-  before any statement. It repeats
+  daily ACA job. In `script-config.ts` it declares only `RATE_LIMIT_PRUNE_DATABASE_URL`; its entry
+  point refuses to start without telemetry (`045` Q178), as the warning job's does (b5), and it
+  refuses a `current_user` other than its role before any statement. It repeats
   `delete from auth.rate_limit where id in (select id from auth.rate_limit where last_request < now() - interval '7 days' limit 5000)`
   until a statement deletes fewer than 5 000 rows or 200 statements have run (one million rows per
-  run), then flushes telemetry.
+  run), then flushes telemetry. A run that stops at the statement cap records the outcome `capped`
+  (N16).
 - **Prune age and the window bound**: seven days, fixed in code and exported by `@tayzu/auth`.
-  `loadConfig` and `script-config.ts` refuse any rate-limit or cap window above it, naming only the
-  variable; every default is at most 86 400 s, so no current configuration changes.
+  `loadConfig` refuses any rate-limit or cap window above it, naming only the variable (b4: no
+  script declares a window variable, so the rule lives in `config.ts` and `config.test.ts` only);
+  every default is at most 86 400 s, so no current configuration changes.
 - No index on `last_request`: every consume updates it, and an index would make each update
   non-HOT on the hottest table; a daily prune keeps the table bounded, so a sequential scan per
   batch is accepted (Risks).
@@ -416,14 +557,18 @@
 
 - `scripts/ci/dast-openapi.ts` already converts a document with the exclusions; `dast.sh` runs it
   for `openapi/identity.openapi.json` too and runs a second `zap-api-scan.py` pass over the result,
-  and `scripts/ci/dast-coverage.ts` reads both message files. The exclusions list gains each identity
-  operation that would end the scan's own principal or tenant (`POST /v1/users/{user}/status` to
-  `disabled` for the scanning admin, `POST /v1/users/{user}/mfa/reset` of the scanning admin,
-  credential revocation of the seeding credential; task 11.1 lists them from the document), each
-  with its reason and the covering test; the seed (`scripts/ci/zap-seed.ts`) creates a target user so
-  that the rest have a target. The non-sending sender stays (`dast.sh:192` area).
+  and `scripts/ci/dast-coverage.ts` reads both message files. The seed (`scripts/ci/zap-seed.ts`)
+  creates a target user, and the converted document sets every `{user}` path parameter's example to
+  that user, so the scan targets it and never the scanning admin (N17). The exclusions list then
+  holds only operations that cannot be targeted safely (task 11.1 lists them from the document, for
+  example credential revocation of the seeding credential), each with its reason and the covering
+  test; `PUT /v1/users/{user}/status` and `POST /v1/users/{user}/mfa/reset` are scanned against the
+  target user. The existing `DELETE /v1/organization` exclusion becomes effective once the identity
+  document is scanned (Context), and the converter fails, instead of skipping silently, on an
+  exclusion that matches no operation. The scan runs against a throwaway tenant of the local CI stack
+  with the non-sending sender (`dast.sh:192` area).
 
-### D14. Docs and runbooks (B7, G6, E5, K1 to K4; Q14; Q36)
+### D14. Docs and runbooks (B7, G6, E5, K1 to K4; Q14; Q36, Q51; N13, N19 to N22)
 
 - New `docs/release/first-release-checklist.md` and `docs/release/rehearsal-runbook.md` (the
   gates of "Gates handed to `049`", each with the evidence to record, the person and the order,
@@ -433,58 +578,94 @@
   security events, with the 48-hour estimate (Q14) and a field for the time `049` measures.
 - `docs/operations/postgresql-major-upgrade.md` (B7, ADR-0024:70-72): backup first, rehearsal on a
   copy, rollback path.
-- `docs/security/secrets.md`: the state-file controls (ADR-0027:44-46), the bootstrap identities,
-  the per-workload secret table, `RATE_LIMIT_PRUNE_DATABASE_URL`, the collector's ingestion
-  connection string as a Key Vault secret read by the collector's identity, and the drift at `:24` (`DATABASE_URL` no longer what `db:migrate` reads).
-  The role-rotation runbook (`:505-508`) names `tayzu_migrator` as the role that sets the runtime
-  roles' passwords (Risks).
+- `docs/security/secrets.md`: the state-file controls (ADR-0027:44-46, N6), the bootstrap identities
+  and the Q46 residual, the per-workload secret table, `RATE_LIMIT_PRUNE_DATABASE_URL`, the
+  collector's ingestion connection string as a Key Vault secret read by the collector's identity,
+  rows for the state key or passphrase, the PostgreSQL administrator password, and the ACS and Log
+  Analytics keys even if unused (N22), the state residuals of Q41, and the drift of Context
+  (`:24`, `:96-108`, `:105-106`, `:111-113`, step 2 at `:503-505`, the headers' class). The
+  role-rotation runbook (`:505-508`) names `tayzu_migrator` as the role that sets the runtime roles'
+  passwords (Risks).
+- `docs/security/crypto-inventory.md` (N13): Front Door TLS and its managed certificate, the origin
+  leg, the OTLP legs, state and plan encryption (with the `pbkdf2` parameters if used), and the
+  platform-managed encryption at rest.
+- `docs/security/attack-surfaces.md` (N21): rows for the registry's public endpoint, the state
+  account's and bootstrap vault's public endpoints, the deploy workflow's `pull_request` and
+  `workflow_dispatch` entry points, the Application Insights ingestion endpoint and the Front Door
+  default domain (off).
 - `docs/security/data-retention.md`: retention `:379-397` becomes 12 months interactive plus archive
   to 24 months; the 48-hour export estimate is kept with Q14's measurement note; the kill switch
   also drops the pre-purge warnings of its window, so the operator considers pausing the purge job
   (`048:851-853`, E5); the rate-limit prune as the retention of `auth.rate_limit`.
-- Repoint every live first-deployment `010` reference to `046` or `049` (K1, issue #40; about 79 hits,
-  most in `docs/architecture/system-diagram.md`), leaving archived designs untouched.
+- Repoint every live first-deployment `010` reference to `046` or `049` (K1, issue #40; every hit
+  of the grep in task 12.5, most in `docs/architecture/system-diagram.md`), leaving archived designs
+  untouched.
 - `docs/architecture/system-diagram.md`: the current state line (`:8`) and every Azure component of
-  this change as declared-not-deployed (K3 completes in `049`), guarded by
-  `apps/api/src/system-diagram.test.ts`.
-- ADRs (Q36, orchestrator choice): **0005** Azure Container Apps hosting (the missing ADR of
-  `openspec/project.md:55`, issue #44); **0029** Front Door Premium with WAF over Private Link; **0030**
-  the telemetry path through a pinned collector; **0031** one image, `tsx` at runtime, images
-  outside OpenTofu and migrations as a job.
+  this change as declared-not-deployed (K3 completes in `049`), including the state storage account
+  and the bootstrap vault, Azure DNS and the private DNS zones, the action group to the owner and the
+  GSOC, Defender for Cloud, the second human, the operator path, the workloads' Entra token arrows,
+  and its PNG export (N20); guarded by `apps/api/src/system-diagram.test.ts`.
+- ADRs (Q36): **0005** Azure Container Apps hosting (the missing ADR of `openspec/project.md:55`,
+  issue #44); **0029** Front Door Premium with WAF over Private Link, with the amendment of
+  `openspec/project.md:113` (Q51); **0030** the telemetry path through a pinned collector; **0031**
+  one image, `tsx` at runtime, images outside OpenTofu, migrations as a job and the three pipeline
+  identities.
 
 ### D15. Testing strategy
 
-- **Workflow text tests** on the reader of `identity-maintenance-workflow.test.ts` (moved to a
-  shared test helper under `apps/api/src/__fixtures__/` if a second file needs it):
-  `deploy-workflow.test.ts`, `ci-infra-workflow.test.ts`, and the maintenance test extended.
+- **Workflow text tests**: the reader of `identity-maintenance-workflow.test.ts` and the
+  `parseYaml` of `ci-e2e-workflow.test.ts:137` are extracted now into one shared helper under
+  `apps/api/src/__fixtures__/`, which `deploy-workflow.test.ts` and `ci-infra-workflow.test.ts`
+  reuse; the maintenance test is extended.
 - **Manifest tests** (Vitest, `apps/api/src/infra-*.test.ts`): environments, workloads versus
-  `script-config.ts` and `docs/security/secrets.md`, alerts versus the contracts, no secret values.
+  `script-config.ts` and `docs/security/secrets.md`, alerts versus the contracts, table retention,
+  no secret values.
 - **Checkov policy tests** (Vitest, D2): `apps/api/src/infra-network.test.ts`, `infra-edge.test.ts`,
   `infra-database.test.ts`, `infra-vault.test.ts`, `infra-registry.test.ts`,
   `infra-containers.test.ts`, `infra-identities.test.ts`, `infra-email.test.ts`,
-  `infra-monitoring.test.ts` and `infra-subscription.test.ts`, each with its `TAYZU_*` policies, and
-  `infra-state.test.ts`, text rules over `backend.tf` and `encryption.tf`, which Checkov does not
-  inspect (`infra-containers.test.ts` likewise holds a text rule for `lifecycle.ignore_changes`).
-- **Image tests**: `dockerfile.test.ts` (text rules) and `image-smoke.sh` in CI with its text test.
+  `infra-monitoring.test.ts`, `infra-subscription.test.ts` and `infra-operator.test.ts`, each with
+  its `TAYZU_*` policies, and `infra-state.test.ts`, text rules over `backend.tf` and
+  `encryption.tf`, which Checkov does not inspect (`infra-containers.test.ts` likewise holds a text
+  rule for `lifecycle.ignore_changes`).
+- **Image tests**: `dockerfile.test.ts` (text rules), `image-smoke-script.test.ts` (the red step of
+  `image-smoke.sh`, b6) and the image scan of Q48 in CI.
 - **Collector test**: `apps/api/src/otel-collector.int.test.ts` starts the pinned collector image
   with the production configuration and the file-exporter overlay, sends spans, logs and metrics
   with the SDK exporters the API already depends on, and also drives the real API once (a forced
-  adapter error through a broken auth pool) to check Q40 end to end.
+  adapter error through a broken auth pool, and a value-bearing PostgreSQL error carrying a marker,
+  Q43) to check the rule end to end.
 - **Prune group**: unit and integration tests as `048` group 12 did; `otel-smoke-check` drives the
   new names once.
 - The `observability-auditor` runs after groups 3 and 10.
 
-### D16. Defender for Cloud and subscription-level settings (A12; Q35)
+### D16. Defender for Cloud and subscription-level settings (A12; Q35, Q45)
 
 Defender for Cloud plans for Key Vault, open-source relational databases, Resource Manager and
 storage are declared at subscription scope behind `var.defender_plans_enabled` (default `true`).
-Subscription-level resources (the plans and the budget) are the only resources outside the
-environment's resource group; the apply identity's bootstrap rights include them.
+Subscription-level resources (the plans, the Activity Log diagnostic setting and the budget) are
+the only resources outside the environment's resource group; the apply identity's bootstrap rights
+include them.
+
+### D17. The operator path: Cloud Shell with VNET isolation (A11; Q47)
+
+Azure Cloud Shell with VNET isolation is declared in the root: its container subnet (delegated to
+container instances), its relay namespace reached through a private endpoint, and its storage
+account with public access off. Only the PIM operator group may use it, with personal Entra
+accounts. `049` uses it to set the Key Vault values, pre-create `tayzu_migrator`, set the role
+passwords (N22), and run the bootstrap CLI and `recover:admin-mfa`. The database and
+private-endpoint NSGs admit it (D4). Exact resource shapes are recorded by task 1.2.
+
+### D18. Agent harness deny rules (Q52)
+
+Defense in depth for ADR-0027's "nothing is applied from a laptop or from an agent session": a
+_(setup)_ task adds deny rules to `.claude/settings.json` so that the Claude harness refuses
+`tofu apply`, `tofu destroy`, `az login`, and `gh api` calls on `pending_deployments` or
+environment approvals. The human approved this explicitly in chat on 2026-12-04.
 
 ## Observability contract
 
-Names follow `001`'s rules. New names exist only for the prune job (D12); everything else uses
-names already declared.
+Names follow `001`'s rules. New Tayzu names exist only for the prune job (D12); everything else uses
+names already declared, the collector's own `otelcol_*` metrics, or Azure platform metrics.
 
 ### Spans
 
@@ -497,7 +678,7 @@ names already declared.
 | Instrument | Type, unit | Attributes | Purpose |
 | --- | --- | --- | --- |
 | `tayzu.auth.rate_limit.pruned` | Counter, `{record}` | none | Records deleted by the prune job |
-| `tayzu.auth.rate_limit.prune_runs` | Counter, `{run}` | `tayzu.auth.rate_limit.prune.outcome` (`completed`\|`failed`) | Prune runs, for the missed-run and failed-run alerts |
+| `tayzu.auth.rate_limit.prune_runs` | Counter, `{run}` | `tayzu.auth.rate_limit.prune.outcome` (`completed`\|`capped`\|`failed`) | Prune runs, for the missed-run, capped-run and failed-run alerts |
 
 ### Log events
 
@@ -507,20 +688,25 @@ names already declared.
 | `auth.rate_limit.prune_failed` | ERROR | `error.type` (`internal`) | A run failed; the alert |
 
 Declared in `packages/auth/src/telemetry/contract.ts` and its mirror
-`packages/authz/src/telemetry/contract.ts` (the `auth.*` subsets stay equal); the auth contract's
-severity type gains `ERROR` if it lacks it. **Forbidden**: any key, count per key, address, client
-id or SQL text. **Sampling exemption**: both events and both counters, with every `auth.security.*`,
-`catalog.audit.*`, `catalog.security.*` event, `identity.internal_error` and the T5b counters
+`packages/authz/src/telemetry/contract.ts` (the mirror test's predicate,
+`contract.test.ts:48-50`, is widened to `auth.rate_limit.*`, or the prune names are asserted
+explicitly). **Forbidden**: any key, count per key, address, client id or SQL text. **Sampling
+exemption**: both events are exempt through `SAMPLING_EXEMPT_SIGNALS`, which both modules derive
+from their `LOG_EVENTS` (auth `:264`, authz `:258`); the two counters, like the T5b counters of the
+catalog's hand list (`packages/catalog/src/telemetry/contract.ts:332-341`), are exempt because the
+collector samples and drops no metric (D8), which the collector test asserts; with every
+`auth.security.*`, `catalog.audit.*`, `catalog.security.*` event and `identity.internal_error`
 (`001`, `048:739-743`).
 
 ### Collector processing rules (D8)
 
 | Rule | Applies to | Effect |
 | --- | --- | --- |
-| Strip error text | spans of Better Auth's instrumentation scope | status message emptied; `exception` span events dropped (`048` Q40) |
+| Strip error text (Q43) | every span whose scope name does not start with `@tayzu/` | status message emptied, `error.type` kept; `exception` span events dropped (amends `048` Q40) |
 | Delete addresses and queries | every span | `client.address`, `url.query`, `http.client_ip`, `net.sock.peer.addr` deleted (G1) |
 | No sampling, no drop | logs, metrics, every span not matched above | exported unchanged (G2) |
 | Resource attributes | every signal | `service.name` and `deployment.environment.name` from the workload (D6) |
+| Delivery (Q44) | the exporter | `retry_on_failure` and `sending_queue` set explicitly; self-metrics exported |
 
 ### Alert rules (D11)
 
@@ -545,11 +731,16 @@ action group. "Volume" thresholds are per-environment variables with orchestrato
 | G10 | warning job: no succeeded execution in 26 h; any failed execution | platform job execution status | 1 |
 | G10 (`045`, recommended) | `catalog.security.org_deletion_failed`, `org_deletion_notice_failed`, `org_deletion_cancel_refused`, `tayzu.identity.org_deletions{outcome=failed}` | any | 1 |
 | H2 | purge job: any failed execution | platform job execution status | 1 |
-| Q41 | prune job: no `auth.rate_limit.prune_completed` in 26 h; any `auth.rate_limit.prune_failed` | as stated | 2 |
+| Q41 of `048` | prune job: no `auth.rate_limit.prune_completed` in 26 h; any `auth.rate_limit.prune_failed` | as stated | 2 |
+| N16 | prune job: `tayzu.auth.rate_limit.prune_runs{outcome=capped}` | any run that reaches the statement cap | 2 |
 | G11 (`044`) | `auth.security.login_failed`, `auth.security.rate_limited`, `catalog.security.authz_denied` and the other `auth.security.*` / `catalog.security.*` denials | volume per name | 2 |
 | G12 | `identity.internal_error`, `tayzu.authz.errors` | any in 5 min | 1 |
 | G13 | `auth.security.active_organization_rejected` | repeated for one actor in 15 min | 2 |
 | D8 | `tayzu.web.csp_violations` by `tayzu.web.csp.directive` | trend only, spike over the 7-day baseline (spoofable, ADR-0026) | 3 |
+| Q44 | collector app not running or restarting | platform replica and restart metrics | 1 |
+| Q44 | no telemetry from the API's `service.name` for 15 min while its revision runs | absence over the traces and metrics tables | 1 |
+| Q44 | `otelcol_exporter_send_failed_*`, `otelcol_processor_refused_*` | any in 15 min | 1 |
+| Q44 | the exporter queue size | above threshold for 15 min | 2 |
 | Platform | API revision restarts or failed provisioning; database CPU, storage and connections; Key Vault availability and denied requests; Front Door origin health | metric thresholds | 2 |
 
 Not alerted: the deny-rate of `tayzu.authz.decisions` (dashboard, `016`, Q16); credential hygiene
@@ -559,22 +750,22 @@ Not alerted: the deny-rate of `tayzu.authz.decisions` (dashboard, `016`, Q16); c
 
 | Section | Applies | Posture in `046` | Left to `049` |
 | --- | --- | --- | --- |
-| SEC01 Diagram | Yes | Every Azure component, trust zone and arrow of D3 to D9 in `system-diagram.md`, marked declared-not-deployed (D14) | Marked current after apply |
-| SEC02 Attack surfaces | Yes | One public endpoint (Front Door); environment internal; database and vault private; the WAF; per-replica budgets recorded | Header check (D5), TLS scan (D1) |
-| SEC03 Access control | Yes | No policy change; secret-scoped vault roles; maintenance role scoped to three jobs; plan and apply identities split | PIM groups and access review (C6) |
+| SEC01 Diagram | Yes | Every Azure component, trust zone and arrow of D3 to D9 and D17 in `system-diagram.md`, with the state storage, the bootstrap vault, DNS, the action group, Defender, the second human and the operator path, marked declared-not-deployed, with a PNG export (D14) | Marked current after apply |
+| SEC02 Attack surfaces | Yes | One public application endpoint (Front Door, default domain off, HTTPS only, fixed origin host); environment internal; database and vault private behind NSGs; the WAF with body inspection; the public registry, state, bootstrap vault, ingestion and workflow entry points recorded (N21); per-replica budgets recorded | Header check (D5), TLS scan (D1), the negative tests from outside (N26) |
+| SEC03 Access control | Yes | No policy change; secret-scoped vault roles gated by `workload_secrets_ready`; maintenance role scoped to three jobs; plan, apply and release identities split, the RBAC Administrator condition restricted (Q46); reviewed plan environments (Q42); the operator path only for the PIM group (Q47) | PIM groups and access review (C6) |
 | SEC04 Password storage | N/A | Unchanged (`048` D5) | — |
-| SEC05 Cryptography | Yes | TLS 1.2 minimum at the edge, TLS required by the database, state and plan encryption (D2) | `verify-full` against the real server (A3) |
-| SEC06 Misuse | Yes | WAF managed and rate-limit rules (D3); the prune bounds `auth.rate_limit` (D12) | Thresholds tuned under load; I5 |
-| SEC07 Dependencies | Yes | `tsx` at runtime; OpenTofu, providers, TFLint, Checkov, the collector and base images pinned under the 14-day rule, recorded in `dependencies.md`; Dependabot extended; SBOM per image | — |
+| SEC05 Cryptography | Yes | TLS 1.2 minimum at the edge, HTTPS-only origin with a name check, peer-to-peer encryption inside the environment, TLS required by the database, state and plan encryption with one key per environment (D2), recorded in `crypto-inventory.md` (N13) | `verify-full` against the real server (A3) |
+| SEC06 Misuse | Yes | WAF managed, body and rate-limit rules (D3); the prune bounds `auth.rate_limit` (D12) | Thresholds tuned under load; I5 |
+| SEC07 Dependencies | Yes | `tsx` at runtime; OpenTofu, providers, TFLint and its ruleset, Checkov, the collector, the image scanner and base images pinned under the 14-day rule, recorded in `dependencies.md`; pnpm pinned with its hash; Dependabot extended; SBOM and a failing vulnerability scan per image (Q48) | — |
 | SEC08 File upload | N/A | No upload | — |
-| SEC09 Secrets in code | Yes | No secret value in IaC, variables or manifests (spec test); `.dockerignore` excludes `.env*`; gitleaks covers `infra/` | — |
-| SEC10 Secret management | Yes | Key Vault references for every workload, the collector's ingestion string included (Q26); state controls in `secrets.md` | Values set out of band; C2 rotation rehearsed |
-| SEC11 Phishing | Partial | ACS with a dedicated domain, tracking off, DNS records as code | SPF, DKIM, DMARC verified (E1) |
-| SEC12 Testing | Yes | Manifest, Checkov policy, workflow, image and collector tests; DAST of the identity document (D13) | DAST against the deployed sandbox (I1, I3) |
-| SEC13 Secure deployment | Yes | One reviewed pipeline, OIDC, SHA pins, human approval per apply, migrations before the release, inert until enabled | First apply; second human in place (C5) |
-| SEC14 Infra permissions | Yes | Least-privilege identities, no broad workload roles, the email custom role; migration `0018` (Checkpoint 3) | Role assignments recorded from the real tenant |
-| SEC15 Network and host | Yes | Private networking, non-root distroless image, no new listener | Egress allowlist stays a ticket (D9 of the inventory) |
-| SEC16 Logging | Yes | Collector rules; 12 + 24 month retention; alerts on every declared gate; prune names | KQL queries run; SOC hand-off measured (Q14) |
+| SEC09 Secrets in code | Yes | No secret value in IaC, variables or manifests (spec test); `.dockerignore` excludes `.env*`; gitleaks covers `infra/`; `persist-credentials: false`; masked plan summaries only | — |
+| SEC10 Secret management | Yes | Key Vault references for every workload, the collector's ingestion string included (Q26); the state holds as little key material as possible and its residuals are listed (Q41); state controls and the Q46 residual in `secrets.md` | Values set out of band through the operator path; a decrypted state inspected; C2 rotation rehearsed |
+| SEC11 Phishing | Partial | ACS with a dedicated domain, a single sender, tracking off, SPF, DKIM and a DMARC policy of `quarantine` or `reject` as code (N25) | Records verified (E1) |
+| SEC12 Testing | Yes | Manifest, Checkov policy, workflow, image, scan and collector tests; DAST of the identity document against the seeded target user (D13) | DAST against the deployed sandbox (I1, I3) |
+| SEC13 Secure deployment | Yes | One reviewed pipeline, OIDC, SHA pins, the approved plan file applied exactly, releases by digest, migrations before the release, inert until enabled, harness deny rules for agents (Q52); the second human still to be named (Q49, task 1.5 open) | The second human named first; first apply; environment settings (N4) |
+| SEC14 Infra permissions | Yes | Least-privilege identities, no broad workload roles, the email custom role, delete locks, the Activity Log exported; migration `0018` (Checkpoint 3) | Role assignments recorded from the real tenant |
+| SEC15 Network and host | Yes | Private networking, NSGs on the data and endpoint subnets (N11), non-root distroless images, the Cerbos sidecar bound to loopback (Q50), no new listener | Egress allowlist stays a ticket (D9 of the inventory) |
+| SEC16 Logging | Yes | Collector rules (Q43); collector loss alerted (Q44); Activity Log, required diagnostic categories and connection logging (Q45); 12 + 24 month retention on every queried table; alerts on every declared gate; prune names | KQL queries run; SOC hand-off measured (Q14); the absence alert fired once |
 
 Training attestation (Q20) and the review of the previous year's open improvement items (`048` Q35)
 are confirmed with the human in this change's full SSA in Mode B (task 13.3); the first SSA of the
@@ -585,15 +776,28 @@ deployed state is `049`'s.
 Each is a step of `docs/release/rehearsal-runbook.md` or `first-release-checklist.md` with its
 evidence:
 
-- **Bootstrap (Q1)**: subscription, state storage, the bootstrap key vault and the state key, the
-  plan, apply and maintenance identities with their federated credentials; the human does it once
-  and records it.
-- **First apply** of the sandbox, then of production, each approved in its GitHub environment;
-  `TAYZU_DEPLOY_ENABLED`, the environments, required reviewers, branch rules and the second human
-  (C4, C5, C6, Q12); DNS delegation and the managed certificate (Q6).
-- **Database (B1 to B3, B6)**: `tayzu_migrator` pre-created; the role passwords set, put in Key
-  Vault and rotated once with the runbook; a release proves `db:migrate` refuses the runtime URL;
-  runtime roles are not superuser, owner or `BYPASSRLS`; the `_user` backfill and reconcile run.
+- **The second human (Q49), first, before the workflow is enabled or any `plan-*` or `deploy-*`
+  run**: a second named human exists and is added as code owner on every `CODEOWNERS` entry and as
+  reviewer of the `plan-*`, `deploy-*`, `release-*` and `identity-maintenance` environments (task
+  1.5 closes). Until then, "prevent self-review" (Q12, Q42) means no plan or apply can be approved,
+  so `vars.TAYZU_DEPLOY_ENABLED` stays unset.
+
+- **Bootstrap (Q1)**: subscription, one state container and state key per environment, the
+  bootstrap key vault, the plan, apply, release and maintenance identities with their federated
+  credentials, and the delete locks of D2 and D4; the human does it once and records it, with the
+  evidence of the state-storage controls (N6).
+- **First apply** of the sandbox, then of production, each from an approved plan file in its GitHub
+  environment, with `workload_secrets_ready` false, then true after the secrets are set (N10);
+  `TAYZU_DEPLOY_ENABLED` (only after the second-human gate), the environments and their settings
+  (N4), required reviewers and branch rules (C4, C5, C6, Q12, Q42); DNS delegation and the managed certificate (Q6); the
+  Front Door Private Link connection approved; the API's and the collector's ingress reading of N8
+  confirmed.
+- **State (Q41)**: one decrypted state inspected for key material, and the PostgreSQL administrator
+  password reset out of band if the provider had no write-only argument.
+- **Database (B1 to B3, B6)**: `tayzu_migrator` pre-created through the operator path (Q47); the role
+  passwords generated there at 128 bits or more, put in Key Vault and rotated once with the runbook
+  (N22); a release proves `db:migrate` refuses the runtime URL; runtime roles are not superuser,
+  owner or `BYPASSRLS`; the `_user` backfill and reconcile run.
 - **Jobs (A7, A8)**: a backfill run completes while its Cerbos sidecar runs, else the fallback; a
   maintenance start cannot override command, args or image, else the accepted-risk record and the
   custom-role ticket; whether `--env-vars` needs `--container-name` (edit of
@@ -602,23 +806,29 @@ evidence:
   DKIM, DMARC; tracking off; the data location and Azure's retention of content and delivery logs
   recorded in `data-retention.md:437-445`.
 - **Edge (D1 to D5, D8, D10)**: SSL Labs or `testssl.sh` and HSTS recorded in `dependencies.md:258-263`;
-  DNS DDoS state recorded (`:264-272`); the spoofed `X-Forwarded-For` test; the header check
-  including `Reporting-Endpoints`; the replica ceiling and the per-replica budgets confirmed.
+  the DNS DDoS state, including the parent DNS zone's posture, recorded (`:264-272`); the spoofed
+  `X-Forwarded-For` test; the header check including `Reporting-Endpoints`; the replica ceiling and
+  the per-replica budgets confirmed.
+- **Negative tests from outside (N26)**: the vault, PostgreSQL and an anonymous registry pull are
+  refused; a spoofed `Host` through Front Door does not reach the collector; the default domain
+  serves nothing; the WAF blocks a test payload.
 - **Identity (F1 to F5, F9, I3)**: the Visma Connect production client; the test-environment run
   (`sid` on `prompt=login`, `response_mode=query`, `nonce` echo, the session cookie at the
   callback, `exp - iat <= 300 s`, JWKS against real tokens); `typ: logout+jwt`; the `sid`/`sub`
   decision; the SSO and back-channel scans; the mount switch on in the sandbox after the evidence
   and on in production as the last release step (Q18), with `044` gates 1 and 3 explicit.
-- **Telemetry (G1 to G6, Q40)**: a forced adapter error shows no Better Auth error text in Azure
-  Monitor; no `client.address` or `url.query`; the decision log and ingress logs arrive with the
-  retention; every alert query runs and one test alert reaches the owner and the GSOC channel; the
-  KQL export runbook is run and the time to the SOC measured and recorded (Q14).
+- **Telemetry (G1 to G6, Q40 of `048`, Q43 to Q45)**: a forced adapter error and a value-bearing
+  PostgreSQL error show no third-party error text in Azure Monitor; no `client.address` or
+  `url.query`; the decision log, ingress, PostgreSQL connection and Activity Log records arrive with
+  the retention; the collector absence alert fired once by stopping the collector; every alert query
+  runs and one test alert reaches the owner and the GSOC channel; the KQL export runbook is run and
+  the time to the SOC measured and recorded (Q14).
 - **Load and DAST (I1, I5)**: the I5 load test in the sandbox sets `PASSWORD_RESET_MIN_RESPONSE_MS`
   above the measured p99 and gives the evidence for the scrypt concurrency and shared-store tickets
   (`048:883-884`); ZAP against the deployed sandbox through Front Door.
-- **Platform (A11, A12, C7, C8)**: the operator environment under PIM; Defender for Cloud plans
-  (D16); the bootstrap CLI once per environment under JIT with a second approver; break-glass and
-  staff off-boarding adopted.
+- **Platform (A11, A12, C7, C8)**: the operator path used only by the PIM group (Q47); Defender for
+  Cloud plans (D16); the bootstrap CLI once per environment under JIT with a second approver;
+  break-glass and staff off-boarding adopted.
 - **Release (J1, H1 to H3)**: migrations `0016` to `0018` before the release; the warning job runs
   before the purge job is enabled; the purge window confirmed; the full SSA of the deployed state.
 
@@ -633,8 +843,24 @@ evidence:
   variables files, not a plan: values that only a plan computes (resource ids in role scopes, the
   subnet range behind `TRUST_PROXY_CIDRS`, attributes the HCL builds from the JSON manifests, and
   whatever Azure accepts or rejects) are not seen. The manifest tests cover the JSON side; every
-  other such value is verified in `049`'s rehearsal from the first plan and apply, and a finding there
-  amends the IaC through `049`.
+  other such value is verified in `049`'s rehearsal from the first plan and apply, and only such a
+  finding lets `049` amend the IaC.
+- [Key material left in the state (Q41)] → Some providers return keys as computed attributes. The
+  state is encrypted with a key per environment, its readers are the plan and apply identities, the
+  residual list is in `secrets.md`, and a decrypted state is inspected in `049`.
+- [The plan identity can decrypt the state (Q42)] → Its environment needs the second human's
+  approval with "prevent self-review", so neither the owner's account nor the agent acting with it
+  can obtain the token alone. With no second human yet (Q49), no plan runs at all until `049`'s
+  first gate.
+- [Contributor plus identity assignment can run an image under a workload identity (Q46)] → The
+  apply identity can still do it; it runs only on an approved plan file, and its RBAC Administrator
+  condition cannot grant roles to people or to the pipeline's own identities. Recorded in
+  `secrets.md`.
+- [Deny-by-default error text (Q43)] → Third-party spans lose their status messages, so diagnosis
+  relies on `error.type`, Tayzu's own spans and logs. Accepted: database and library error text can
+  carry tenant data.
+- [One collector replica (Q44)] → It is a single point of telemetry loss; the exporter queue and
+  retries absorb short outages, and the absence and restart alerts page within 15 minutes.
 - [Untested KQL] → The manifest test checks names only; every query is run in `049` before the
   release.
 - [`pnpm deploy` and JIT packages] → Workspace packages export `./src/*.ts`; a missing file fails the
@@ -644,20 +870,23 @@ evidence:
 - [Private Link origin and proxy trust] → If Front Door's Private Link source addresses are outside
   the infrastructure subnet, every request keys on one address; `049` verifies before the first
   user, and `TRUST_PROXY_CIDRS` is a variable.
-- [WAF false positives on `/v1` JSON] → Prevention mode can block legitimate requests; `049` runs the
-  e2e suite and DAST through Front Door, and exclusions are committed with reasons.
+- [WAF false positives on `/v1` JSON] → Prevention mode with body inspection can block legitimate
+  requests; `049` runs the e2e suite and DAST through Front Door, and exclusions are committed with
+  reasons.
 - [Plan identity token on a pull request] → A pull request can change the workflow it runs; the
-  `plan-<env>` environment needs a reviewer before the token is issued, and the identity is
-  read-only.
+  `plan-<env>` environment needs the second human's approval before the token is issued, and the
+  identity is read-only on Azure resources.
 - [The collector's ingestion string must be copied into the vault by hand] → It is one of the
-  out-of-band secret values of `049`, set before the collector's first revision; a missing value
+  out-of-band secret values of `049`, set before `workload_secrets_ready` turns true; a missing value
   fails that revision's provisioning, not silently.
 - [The registry has a public endpoint (Q39)] → Anyone can reach it, but with admin user and
-  anonymous pull off only Entra tokens are accepted: the apply identity can push, the workload
+  anonymous pull off only Entra tokens are accepted: the release identity can push, the workload
   identities can pull, nothing else can. A private endpoint would need self-hosted runners inside
   the VNET; that is a ticket if the residual is not accepted in `049`'s SSA.
+- [The operator path is a shell inside the VNET (Q47)] → Only the PIM operator group can use it, with
+  personal accounts, and its use is in the Activity Log.
 - [A sequential scan per prune batch] → Accepted for a daily job; the table is bounded once pruned.
-  An index is a follow-up if `049`'s measurements show a slow prune.
+  A capped run alerts (N16); an index is a follow-up if `049`'s measurements show a slow prune.
 - [Images outside OpenTofu] → `apply` cannot roll an image back; the pipeline's previous digest and
   ACA revisions are the rollback (Migration Plan).
 - [Cost of HA, Front Door Premium and 24-month retention] → The budget alerts (Q11); jobs scale to
@@ -667,11 +896,13 @@ evidence:
 
 1. **One SQL migration, Checkpoint 3**: `0018_rate_limit_prune_role` (D12, task 10.2) with its
    down script, snapshot and journal entry; the journal ends at `0017`.
-2. No Cerbos policy change. The sidecar image copies `policies/` unchanged.
+2. No Cerbos policy change. The sidecar image copies `policies/` unchanged; the production engine
+   configuration gains the loopback binding (Q50), which is not a policy.
 3. `046` merges with CI green and nothing applied. `049`, once the subscription exists:
-   bootstrap (Q1) → `apply` the sandbox network, data and vault → pre-create `tayzu_migrator`, set
-   the secrets → `apply` the rest → release (migrate job, jobs, API) → rehearsal with evidence →
-   production in the same order → mount switch last.
+   bootstrap (Q1) → `apply` the sandbox with `workload_secrets_ready` false (network, data, vault,
+   operator path) → through the operator path pre-create `tayzu_migrator` and set the secrets →
+   `apply` with `workload_secrets_ready` true → release (migrate job, jobs, API) → rehearsal with
+   evidence → production in the same order → mount switch last.
 4. Rollback: a release rolls back by re-running the update steps with the previous image digests
    (ACA keeps revisions); a migration rolls back with its down script through the migration job; an
    infrastructure change rolls back by reverting the commit and applying the reviewed plan. No
@@ -681,7 +912,10 @@ evidence:
 
 | Ticket | Item |
 | --- | --- |
-| Image signing and an OS-level image CVE scan | `vulnerability-management-for-platform-engineers-2026-01-30.md` L224-L228, L316 (report statement; garbled extraction, `README.md:49`); Q10 kept the SBOM and the existing audit |
+| Image signing and provenance | `vulnerability-management-for-platform-engineers-2026-01-30.md` L224-L228, L316 (report statement; garbled extraction, `README.md:49`); the SBOM and the scan are built (Q48) |
+| Node 22 end of life (2027-04-30) | Move the images and CI to the next LTS before that date |
+| A custom `ocb` collector build | Only the components D8 uses, to shrink the collector image |
+| Entra-authenticated telemetry ingestion | Replace the ingestion connection string with a managed-identity token when the exporter supports it (N24) |
 | FQDN egress allowlist | ACS, `api.pwnedpasswords.com`, the managed-identity endpoint, Entra ID (`048:886`); workload profiles make it possible |
 | Suspicious-location sign-in detection | #47 (Q16) |
 | Credential hygiene alert | Stale `lastRequest`, overdue rotation (`043:3727`); needs a declared signal |
@@ -693,9 +927,11 @@ evidence:
 ## Resolved decisions (asked and approved in chat, 2026-11-30 and 2026-12-04)
 
 Per `openspec/project.md` §20. Q1 to Q20 were answered by the human in chat on 2026-11-30; each row
-says whether the recommended option was taken. Q21 to Q40 are the orchestrator's choices, open to
-Checkpoint 1, except Q22, Q26 and Q39, which the human answered in chat on 2026-12-04. A later
-answer becomes a row from Q41 on.
+says whether the recommended option was taken. Q21 to Q40 are the orchestrator's choices, accepted
+with the proposal at Checkpoint 1 on 2026-12-04, except Q22, Q26 and Q39, which the human answered
+in chat on 2026-12-04. Q41 to Q52 are the blocking and human questions of task 1.1's pre-assessment,
+answered by the human in chat on 2026-12-04, all with the recommended option except Q49. A later
+answer becomes a row from Q53 on.
 
 | # | Question | Decision |
 | - | -------- | -------- |
@@ -710,7 +946,7 @@ answer becomes a row from Q41 on.
 | Q9 | Telemetry path | Our own OTel Collector (contrib, pinned digest) exporting to Azure Monitor, with `048` Q40, G2 and the redaction rules as versioned code (D8). Answered by the human in chat on 2026-11-30, recommended option. |
 | Q10 | Image | One image for the API and all jobs, `pnpm deploy --prod`, `tsx` a runtime dependency of `@tayzu/api`; SBOM and scan in CI with the existing Syft and audit (D7). Answered by the human in chat on 2026-11-30, recommended option. |
 | Q11 | Cost | A monthly budget per subscription with alerts; jobs scale to zero; API `minReplicas 1` (D6, D11). Answered by the human in chat on 2026-11-30, recommended option. |
-| Q12 | Approvals | A second named human added now as reviewer of the deploy and maintenance GitHub environments and as code owner; "prevent self-review" stays on (D9). Answered by the human in chat on 2026-11-30, recommended option. |
+| Q12 | Approvals | A second named human added now as reviewer of the deploy and maintenance GitHub environments and as code owner; "prevent self-review" stays on (D9). Answered by the human in chat on 2026-11-30, recommended option. Note: no second human exists yet; the reviewer is named before `049` (Q49). |
 | Q13 | Alert target | One action group emailing the owner and the Visma GSOC channel (D11). Answered by the human in chat on 2026-11-30, recommended option. |
 | Q14 | Log-to-SOC target | Keep the 48-hour estimate and record the measured value in the rehearsal (`003` Q35) (D14). Answered by the human in chat on 2026-11-30, recommended option. |
 | Q15 | Prune of `auth.rate_limit` (`048` Q41) | A scoped TDD group inside `046`, with its own Checkpoint 3 if it needs a role or a migration, on the pattern of the `045` and `048` jobs (D12). Answered by the human in chat on 2026-11-30, recommended option. |
@@ -730,18 +966,32 @@ answer becomes a row from Q41 on.
 | Q29 | Pipeline gating | The workflow is inert until `vars.TAYZU_DEPLOY_ENABLED`; plans run in a `plan-<env>` environment with a reviewer; applies in `deploy-<env>` (D9). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
 | Q30 | State encryption key provider | Native Azure Key Vault provider if the pinned release has one, else `external`, else `pbkdf2`, the key always in the bootstrap key vault (D2). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
 | Q31 | Prune shape | Own role `tayzu_rate_limit_prune` (migration `0018`, Checkpoint 3), seven-day age fixed in code, startup refusal of longer windows, daily job, batches of 5 000 up to 200 per run, the names of the Observability contract (D12). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
-| Q32 | Alert set and severities | The table of the Observability contract; the deny-rate view and credential hygiene not alerted (D11). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
-| Q33 | Replica ceilings | API 3 in production and 2 in the sandbox; collector 1 (D6). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
+| Q32 | Alert set and severities | The table of the Observability contract; the deny-rate view and credential hygiene not alerted (D11); amended by Q44. **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
+| Q33 | Replica ceilings | API 3 in production and 2 in the sandbox; collector 1 (D6); amended by Q44. **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
 | Q34 | WAF thresholds | 1 000 requests per minute per address globally and 300 for the hashed assets and root build files, per-environment variables tuned in `049` (D3). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
 | Q35 | Defender for Cloud (A12) | Declared at subscription scope behind a per-environment variable, on by default; `049` turns it off if Visma's landing zone already manages it (D16). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
 | Q36 | ADRs | 0005 (hosting, issue #44), 0029 (edge), 0030 (telemetry path), 0031 (image and release mechanics) (D14). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
 | Q37 | Region choice | Recorded by task 1.2 from PostgreSQL 18 GA availability; asked in chat if both candidates qualify (D1). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
 | Q38 | Reading of "12 months plus archive to 24" | 365 days interactive and 730 days total on the listed tables (D10). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
-| Q39 | Registry | Azure Container Registry Standard with a public endpoint (GitHub-hosted runners push to it), admin user and anonymous pull off; push only through the pipeline's federated identity (`AcrPush`), pull only through the managed identities (`AcrPull`); the residual recorded in Risks (D5). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q39 | Registry | Azure Container Registry Standard with a public endpoint (GitHub-hosted runners push to it), admin user and anonymous pull off; push only through the pipeline's federated identity (`AcrPush`, the release identity since Q46), pull only through the managed identities (`AcrPull`); the residual recorded in Risks (D5). Answered by the human in chat on 2026-12-04, recommended option. |
 | Q40 | The previous year's open items (`048` Q35) | Reviewed with the human in `046`'s Mode B SSA, since it reads tickets and needs no deployed state; the first SSA of the deployed state is `049`'s (task 13.3). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-04.** |
+| Q41 | Secrets in the state (task 1.1 B1) | Minimize what the state holds: Log Analytics local authentication off; ACS and the Application Insights component through `azapi` with no key-bearing exports (`azurerm` only if task 1.2 shows the pinned provider stores no key); the PostgreSQL administrator password write-only, else reset out of band after the first apply under `ignore_changes`; D4 and D8 corrected; every residual recorded in `secrets.md`; a `049` step inspects one decrypted state for key material; one state container and state-encryption key per environment (D2, D4, D8, D10). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q42 | Plan approval (task 1.1 B1, H2) | "Prevent self-review" on `plan-sandbox` and `plan-production`, with the Q12 second human as reviewer, because the plan identity can decrypt the state and the agent acts with the owner's account (D5, D9). Answered by the human in chat on 2026-12-04, recommended option. Note: the reviewer is named before `049` (Q49). |
+| Q43 | Error text in third-party spans (task 1.1 B4) | Deny by default: every span whose instrumentation scope is not a `@tayzu/*` tracer gets its status message emptied and its `exception` events dropped, `error.type` kept; this covers `better-auth` and `@opentelemetry/instrumentation-pg@0.74.0` (`build/src/utils.js:197-207`, registered at `apps/api/src/telemetry.ts:182`); tasks 3.1 and 3.4 add a value-bearing PostgreSQL error carrying a marker; the spec requirement is widened; amends `048` Q40 (D8). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q44 | Loss of the collector (task 1.1 B2) | Sev 1 alerts on the collector app not running or restarting and on no telemetry from the API's `service.name` for 15 minutes while its revision runs; the collector's self-metrics exported and alerted; `retry_on_failure` and `sending_queue` set explicitly; one replica kept; the spec scenario "A collector outage is detected"; a `049` step fires the absence alert once; amends Q32 and Q33 (D6, D8, D11). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q45 | Control-plane and resource logs (task 1.1 B3) | A subscription diagnostic setting sends the Activity Log categories Administrative, Security, Policy and Alert to the workspace, behind a per-environment variable defaulting to on; `AzureActivity` at 365/730 days; the required diagnostic categories asserted per resource with resource-specific tables; PostgreSQL `log_connections` and `log_disconnections` on; a test that every table named in `infra/alerts/*.kql` or `docs/security/incident-log-export.md` has 365/730; a `049` step checks the export (D4, D10, D16). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q46 | What the approval covers (task 1.1 H6) | The plan job writes the encrypted plan file as a short-lived artifact with its masked summary; the approval-gated `deploy-<env>` job applies exactly that file; a separate release identity (`AcrPush` and write on the apps and jobs only) runs the image and `az containerapp update` steps; the apply identity's RBAC Administrator condition also restricts the principal type to `ServicePrincipal` and excludes the plan, apply, release and maintenance identities' object ids; the residual recorded in Risks and `secrets.md` (D5, D9). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q47 | Operator path (task 1.1 H7) | Azure Cloud Shell with VNET isolation (its container subnet, relay and storage account) declared in `046`, usable only by the PIM operator group with personal Entra accounts; `049` uses it for the Key Vault values, pre-creating `tayzu_migrator`, the bootstrap CLI and `recover:admin-mfa` (D17). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q48 | Image vulnerability scan (task 1.1 H8) | Grype or Trivy, chosen in task 1.2 under the 14-day rule, over each image's SBOM in the `image` job, from a checksum-verified binary, failing on high or critical findings that have a fixed version, with the existing waiver path (D7). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q49 | The second human (task 1.1 H9) | No second human exists yet ("no hay segundo usuario por ahora"). Task 1.5 (the `CODEOWNERS` entries and the environment reviewers) stays open in `046`, which merges with it open and says so in its PR description; naming that person and adding them as code owner and as reviewer of the `plan-*`, `deploy-*`, `release-*` and `identity-maintenance` environments is the first gate of `049`, before the workflow is enabled or any plan or apply runs; until then `vars.TAYZU_DEPLOY_ENABLED` stays unset (D9, "Gates handed to `049`"). Answered by the human in chat on 2026-12-04, **not the recommended option** (naming the person now, with task 1.5 closing in `046`, was recommended). |
+| Q50 | Cerbos listen addresses | `config/cerbos.production.yaml` binds `127.0.0.1:3592` and `127.0.0.1:3593`; the equality rule of `packages/authz/src/config.test.ts:59-66` gains this as the only other allowed difference; the sidecar image test asserts the binding; a production configuration change, not a policy change, so no Checkpoint 3 (D7). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q51 | `openspec/project.md` §7 | Edit `openspec/project.md:113` ("ingress externo") to say Front Door Premium is the external ingress and the app is internal behind it over Private Link, and record the amendment in ADR-0029 (D3, task 4.6). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q52 | Harness deny rules (task 1.1 N23) | A _(setup)_ task adds deny rules to `.claude/settings.json` so the Claude harness refuses `tofu apply`, `tofu destroy`, `az login` and `gh api` calls on `pending_deployments` or environment approvals; defense in depth for ADR-0027's no-apply-from-agents rule; the change to `.claude/settings.json` itself approved explicitly by the human in chat on 2026-12-04 (D18, task 1.6). Answered by the human in chat on 2026-12-04, recommended option. |
 
 ## Open Questions
 
 None. Every scope question was asked in chat and answered on 2026-11-30 (Q1 to Q20); the human
-answered Q22, Q26 and Q39 on 2026-12-04; the other orchestrator's choices of Q21 to Q40 were
-accepted with the proposal at Checkpoint 1 on 2026-12-04 ("apruedo dale").
+answered Q22, Q26 and Q39 on 2026-12-04, the other orchestrator's choices of Q21 to Q40 were
+accepted with the proposal at Checkpoint 1 on 2026-12-04 ("apruedo dale"), and task 1.1's questions
+were answered on 2026-12-04 (Q41 to Q52). No second human exists yet (Q49): task 1.5 stays open,
+and naming that person is the first gate handed to `049`.

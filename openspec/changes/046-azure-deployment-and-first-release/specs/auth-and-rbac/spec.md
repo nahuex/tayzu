@@ -4,16 +4,16 @@
 
 ### Requirement: Expired rate-limit records are pruned
 
-A scheduled job MUST delete the shared rate-limit records whose last request is older than the
-prune age, seven days, so that the store no longer grows with every distinct key a public route
-has seen. The job MUST run as its own database role, which can read only the record identifier and
-the last-request time and delete records, and nothing else; it MUST refuse to run as any other
-role, MUST refuse to start without telemetry, and MUST delete in bounded batches. It MUST never
-delete a record whose last request is within the prune age. The platform, and every job that
-consumes the shared store, MUST refuse to start when any configured rate-limit or cap window is
-longer than the prune age, with a message that names only the variable, so that no record of an
-open window can be pruned. Each run MUST record the number of records deleted and its outcome, with no key value in
-any signal.
+A scheduled job MUST delete the shared rate-limit records whose last request is older than the prune
+age, seven days, so that the store no longer grows with every distinct key a public route has seen.
+The job MUST run as its own database role, which can read only the record identifier and the
+last-request time and delete records, and nothing else; it MUST refuse to run as any other role,
+MUST refuse to start without telemetry, and MUST delete in bounded batches. It MUST never delete a
+record whose last request is within the prune age. The platform MUST refuse to start when any
+configured rate-limit or cap window is longer than the prune age, with a message that names only the
+variable, so that no record of an open window can be pruned. Each run MUST record the number of
+records deleted and its outcome, including a run that stops at its statement cap, with no key value
+in any signal.
 
 #### Scenario: Only records older than the prune age are deleted
 
@@ -33,14 +33,14 @@ any signal.
 
 #### Scenario: A window longer than the prune age is refused at startup
 
-- **WHEN** the platform or a job that consumes the shared store starts with a rate-limit or cap window longer than seven days
+- **WHEN** the platform starts with a rate-limit or cap window longer than seven days
 - **THEN** startup fails with a message that names only that window's variable
 
 #### Scenario: A large backlog is pruned in batches
 
 - **GIVEN** more expired records than one batch holds
 - **WHEN** the prune job runs
-- **THEN** every expired record is deleted over several bounded statements, and records within the prune age remain
+- **THEN** every expired record is deleted over several bounded statements, records within the prune age remain, and a run that reaches its statement cap records the capped outcome
 
 #### Scenario: The prune job needs telemetry
 
