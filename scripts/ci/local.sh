@@ -4,7 +4,8 @@
 # their pinned version into CI_TOOLS_CACHE (outside the repo) the first
 # time; if a tool truly cannot run here (no network, unsupported platform),
 # its step prints an explicit SKIP and is not counted as a failure. The DAST
-# step (scripts/ci/dast.sh) needs Docker and skips the same way without it.
+# step (scripts/ci/dast.sh) needs Docker and skips the same way without it,
+# as does the Checkov part of the infra step (scripts/ci/infra-check.sh).
 # Every other step failure is fatal, Syft included, as in CI, except the
 # steps run with advisory_step, which CI marks continue-on-error: their
 # failure prints a WARNING and does not fail the run.
@@ -74,6 +75,7 @@ step "pnpm audit --prod --audit-level=high" pnpm audit --prod --audit-level=high
 advisory_step "pnpm audit --audit-level=critical" pnpm audit --audit-level=critical
 step "gitleaks" bash "$SCRIPT_DIR/gitleaks.sh"
 step "semgrep" bash "$SCRIPT_DIR/semgrep.sh"
+step "infra (OpenTofu, TFLint, Checkov)" bash "$SCRIPT_DIR/infra-check.sh"
 step "dast (OWASP ZAP baseline)" bash "$SCRIPT_DIR/dast.sh" all
 step "e2e (Playwright, Chromium)" e2e_suite
 

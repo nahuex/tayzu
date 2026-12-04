@@ -92,7 +92,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       it. Verify: `pnpm install` succeeds with `esbuild` still blocked in `pnpm-workspace.yaml`,
       `pnpm why tsx` shows one copy, `pnpm audit --prod --audit-level=high` reports nothing, and
       `pnpm --filter @tayzu/api test` stays green.
-- [ ] 1.4 _(setup)_ Scaffold the IaC: `infra/` with `versions.tf` (the pins of 1.2), `backend.tf`
+- [x] 1.4 _(setup)_ Scaffold the IaC: `infra/` with `versions.tf` (the pins of 1.2), `backend.tf`
       (partial `azurerm` configuration with Entra authentication, one state container and key per
       environment), `encryption.tf`, an empty `main.tf`, `infra/environments/sandbox.tfvars.json` and
       `production.tfvars.json`, the empty modules of design D1, the committed `.terraform.lock.hcl`

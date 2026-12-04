@@ -14,7 +14,8 @@
  *
  * This file lives in `apps/api/src` only because `.github` is outside every
  * package (like `zap-seed.test.ts`). No YAML parser is a dependency, so the
- * rules below run on a minimal indentation-based reader of the workflow subset
+ * rules below run on the shared minimal indentation-based reader
+ * (`__fixtures__/workflow-yaml.ts`, `046` design D15) of the workflow subset
  * GitHub Actions files use (block mappings, block sequences, flow lists and
  * literal or folded block scalars). Each rule is a helper that returns its
  * violations; the real file must have none, and an inline scratch workflow with
@@ -109,6 +110,22 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import {
+  PINNED_ACTION,
+  type YamlNode,
+  child,
+  isSkippable,
+  jobsOf,
+  listOf,
+  normalizeExpression,
+  parseYaml,
+  runOf,
+  stepsOf,
+  stripComment,
+  triggerNode,
+  unquote,
+} from './__fixtures__/workflow-yaml.js';
+
 const WORKFLOW_PATH = fileURLToPath(
   new URL('../../../.github/workflows/identity-maintenance.yml', import.meta.url),
 );
@@ -129,160 +146,8 @@ function readWorkflow(): string {
   return readFileSync(WORKFLOW_PATH, 'utf8');
 }
 
-// ---------------------------------------------------------------------------
-// A minimal reader for the YAML subset of a GitHub Actions workflow.
-// ---------------------------------------------------------------------------
-
-interface YamlNode {
-  /** The mapping key, unquoted; `undefined` for a sequence item. */
-  key: string | undefined;
-  /** The inline scalar after `key:` or `- `, comment stripped and unquoted. */
-  value: string;
-  /** The content of a `|` or `>` block scalar, dedented. */
-  block: string | undefined;
-  children: YamlNode[];
-  /** 0-based line index where the node starts. */
-  line: number;
-}
-
-function newNode(key: string | undefined, line: number): YamlNode {
-  return { key, value: '', block: undefined, children: [], line };
-}
-
-/** Removes a trailing ` # comment` that is outside quotes. */
-function stripComment(content: string): string {
-  let quote: string | undefined;
-  for (let i = 0; i < content.length; i += 1) {
-    const ch = content.charAt(i);
-    if (quote !== undefined) {
-      if (ch === quote) quote = undefined;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '#' && (i === 0 || /\s/.test(content.charAt(i - 1)))) {
-      return content.slice(0, i).trimEnd();
-    }
-  }
-  return content;
-}
-
-function unquote(value: string): string {
-  const trimmed = value.trim();
-  if (
-    trimmed.length >= 2 &&
-    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'")))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
-
-const KEY_LINE = /^("[^"]*"|'[^']*'|[^\s"'#\-[{][^:]*?|-[^\s:][^:]*?)\s*:(?=\s|$)\s*(.*)$/;
-
-function indentOf(raw: string): number {
-  return raw.length - raw.trimStart().length;
-}
-
-function isSkippable(raw: string): boolean {
-  return /^\s*(#.*)?$/.test(raw);
-}
-
-function parseYaml(text: string): YamlNode {
-  const lines = text.split(/\r?\n/);
-  const root = newNode(undefined, -1);
-  const stack: { indent: number; node: YamlNode }[] = [{ indent: -1, node: root }];
-
-  const top = (): YamlNode => stack[stack.length - 1]?.node ?? root;
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const raw = lines[i] ?? '';
-    if (isSkippable(raw)) continue;
-    let indent = indentOf(raw);
-    let content = stripComment(raw.trim());
-
-    while (stack.length > 1 && (stack[stack.length - 1]?.indent ?? -1) >= indent) stack.pop();
-
-    if (content === '-' || content.startsWith('- ')) {
-      const item = newNode(undefined, i);
-      top().children.push(item);
-      stack.push({ indent, node: item });
-      const rest = content.slice(1).trimStart();
-      indent += content.length - rest.length;
-      content = rest;
-      if (content === '') continue;
-      if (!KEY_LINE.test(content)) {
-        item.value = unquote(content);
-        continue;
-      }
-    }
-
-    const match = KEY_LINE.exec(content);
-    if (match === null) {
-      // A continuation of a multi-line plain scalar: append to the parent.
-      const parent = top();
-      parent.value = `${parent.value} ${unquote(content)}`.trim();
-      continue;
-    }
-    const node = newNode(unquote(match[1] ?? ''), i);
-    const value = match[2] ?? '';
-    top().children.push(node);
-    stack.push({ indent, node });
-
-    if (/^[|>][-+0-9]*$/.test(value)) {
-      const blockLines: string[] = [];
-      let j = i + 1;
-      while (j < lines.length) {
-        const next = lines[j] ?? '';
-        if (next.trim() !== '' && indentOf(next) <= indent) break;
-        blockLines.push(next);
-        j += 1;
-      }
-      const nonBlank = blockLines.filter((l) => l.trim() !== '');
-      const base = nonBlank.length === 0 ? 0 : Math.min(...nonBlank.map(indentOf));
-      node.block = blockLines.map((l) => l.slice(base)).join('\n');
-      i = j - 1;
-    } else {
-      node.value = unquote(value);
-    }
-  }
-  return root;
-}
-
-function child(node: YamlNode | undefined, key: string): YamlNode | undefined {
-  return node?.children.find((c) => c.key === key);
-}
-
-/** A flow list `[a, b]`, or the scalar items of a block sequence. */
-function listOf(node: YamlNode | undefined): string[] {
-  if (node === undefined) return [];
-  const inline = node.value.trim();
-  if (inline.startsWith('[') && inline.endsWith(']')) {
-    return inline
-      .slice(1, -1)
-      .split(',')
-      .map((s) => unquote(s))
-      .filter((s) => s !== '');
-  }
-  if (inline !== '') return [inline];
-  return node.children.filter((c) => c.key === undefined).map((c) => c.value);
-}
-
-function triggerNode(root: YamlNode): YamlNode | undefined {
-  return root.children.find((c) => c.key === 'on' || c.key === 'true');
-}
-
-function jobsOf(root: YamlNode): YamlNode[] {
-  return child(root, 'jobs')?.children ?? [];
-}
-
-function stepsOf(job: YamlNode): YamlNode[] {
-  return child(job, 'steps')?.children ?? [];
-}
-
-function runOf(step: YamlNode): string {
-  const run = child(step, 'run');
-  return run === undefined ? '' : (run.block ?? run.value);
-}
+// The workflow is read with the shared reader of `__fixtures__/workflow-yaml.ts`
+// (046 design D15); the helpers below are specific to this workflow.
 
 function inputsOf(root: YamlNode): YamlNode[] {
   return child(child(triggerNode(root), 'workflow_dispatch'), 'inputs')?.children ?? [];
@@ -318,14 +183,6 @@ function codeLines(text: string): { index: number; content: string }[] {
     .split(/\r?\n/)
     .map((content, index) => ({ index, content }))
     .filter(({ content }) => !isSkippable(content));
-}
-
-function normalizeExpression(value: string): string {
-  return value
-    .trim()
-    .replace(/^\$\{\{([\s\S]*)\}\}$/, '$1')
-    .replace(/\s+/g, ' ')
-    .trim();
 }
 
 // ---------------------------------------------------------------------------
@@ -675,7 +532,6 @@ function interpolationViolations(text: string): string[] {
 }
 
 const USES_LINE = /^\s*(?:-\s+)?uses\s*:\s*(.*)$/;
-const PINNED_ACTION = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[^@\s]+)?@[0-9a-f]{40}$/;
 
 function pinViolations(text: string): string[] {
   const violations: string[] = [];

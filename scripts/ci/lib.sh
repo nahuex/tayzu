@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Shared helpers for the pinned-tool scripts in this directory
-# (gitleaks.sh, semgrep.sh, syft.sh). Each of those scripts downloads or
-# installs its pinned version into CI_TOOLS_CACHE (outside the repo) the
-# first time it runs, verifies it, and then runs it. A tool that truly
+# (gitleaks.sh, semgrep.sh, syft.sh, infra-check.sh). Each of those scripts
+# downloads or installs its pinned version into CI_TOOLS_CACHE (outside the
+# repo) the first time it runs, verifies it, and then runs it. A tool that truly
 # cannot be fetched (no network, unsupported platform) exits with
 # SKIP_EXIT_CODE and an explicit message on stderr; it never fails silently
 # and never passes silently either (local.sh reports every skip).
