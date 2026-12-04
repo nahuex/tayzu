@@ -118,7 +118,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       environments. Verify: `identity-maintenance-workflow.test.ts`'s `CODEOWNERS` rule (extended)
       asserts two owners on each workflow, script and IaC path, and the environment settings are
       recorded in the release checklist.
-- [ ] 1.6 _(setup)_ Harness deny rules (design D18, Q52): `.claude/settings.json` gains
+- [x] 1.6 _(setup)_ Harness deny rules (design D18, Q52): `.claude/settings.json` gains
       `permissions.deny` entries so that the Claude harness refuses `tofu apply`, `tofu destroy`,
       `az login`, and `gh api` calls on `pending_deployments` or environment approvals; the existing
       `allow` list and hooks are unchanged. Verify: the file parses, each of the four command shapes is
