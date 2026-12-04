@@ -53,7 +53,8 @@
     the mount switch on (`dast.sh:192`); the identity document has 13 paths
     (`openapi/identity.openapi.json:8-141`).
   - The TDD path guard counts only `*.test.ts`, `*.int.test.ts`, `__fixtures__/` and the e2e specs
-    as tests (`.claude/hooks/tdd-path-guard.sh:12-15`).
+    as tests (`.claude/hooks/tdd-path-guard.sh:12-15`), so every IaC test of this change is a Vitest
+    file or a fixture, and the guard is unchanged (Q22).
 - **Gate inventory.** The 81 gates of the 2026-11-27 inventory, re-read on 2026-11-30 after `048`
   closed the code of 14 of them (`048:871-872`). Ids below (A1 to K4) are the inventory's. Two
   corrections: the Cerbos sidecar belongs only to the backfill and reconcile jobs (`043:3679-3683`,
@@ -75,8 +76,9 @@
 - Every resource, setting, identity, role, job, alert and retention value of both environments is
   code that CI checks on every change, so that `049` runs `apply` and rehearses, and writes no IaC.
 - Every invariant that can be checked without Azure is a red-green test: workflow text tests,
-  plan-level tests with mock providers, manifest tests against the telemetry contracts and the
-  scripts' declared variables, the image smoke test and the collector test.
+  Vitest tests over the JSON manifests (against the telemetry contracts, the scripts' declared
+  variables and the secrets inventory), Vitest tests that run Checkov with the platform's own
+  policies over `infra/`, the image smoke test and the collector test.
 - Every Azure-only verification is a step of the rehearsal runbook with the evidence to record
   ("Gates handed to `049`").
 
@@ -97,8 +99,8 @@
 
 - Layout: `infra/` holds the root (`versions.tf`, `backend.tf`, `encryption.tf`, `main.tf`,
   `variables.tf`, `outputs.tf`), modules under `infra/modules/` (`network`, `edge`, `containers`,
-  `database`, `vault`, `identities`, `email`, `monitoring`, `alerts`, `budget`), the plan-level tests
-  under `infra/tests/*.tftest.hcl`, and three kinds of data the HCL reads with
+  `database`, `vault`, `identities`, `email`, `monitoring`, `alerts`, `budget`), the platform's own
+  Checkov policies under `infra/__fixtures__/checkov/` (D2), and three kinds of data the HCL reads with
   `jsondecode(file(...))`: `infra/environments/<env>.tfvars.json` (one per environment),
   `infra/workloads.json` (every app and job: command, plain variables, Key Vault secret names,
   schedule, sidecar, replica bounds) and `infra/alerts/alerts.json` with one `.kql` file per alert.
@@ -131,18 +133,27 @@
   a GitHub secret. Task 1.2 records which providers the pinned release offers.
 - **CI checks** (`scripts/ci/infra-check.sh`, a new `infra` job in `ci.yml` and a step in
   `scripts/ci/local.sh`): `tofu fmt -check -recursive`, `tofu init -backend=false` and
-  `tofu validate`, TFLint with the `azurerm` ruleset (Q24), Checkov over `infra/` with committed
-  skips, each with a reason, and `tofu test`. Tools are run from images pinned by digest or binaries
+  `tofu validate`, TFLint with the `azurerm` ruleset (Q24), and Checkov over `infra/` with its
+  built-in checks and the platform's own policies, run once per environment variables file, with
+  committed skips, each with a reason. Tools are run from images pinned by digest or binaries
   verified by SHA-256, the way `scripts/ci/gitleaks.sh` does, never through third-party wrapper
   actions; their pins live in `scripts/ci/Dockerfile.images` where Dependabot can read them.
-- **Plan-level tests** (Q22, orchestrator choice): `tofu test` with `mock_provider` for `azurerm`
-  (and `azapi` if used) and `command = plan`, one file per invariant family, asserting on planned
-  resource arguments. This goes beyond the list of Q4, where the human did not pick a separate
-  mock-provider layer; it is the only offline way to assert resource-level invariants (public
-  access, HA, retention, role scopes), so it is open to Checkpoint 1. Since the TDD guard does not
-  count `*.tftest.hcl` as tests (`.claude/hooks/tdd-path-guard.sh:12-15`), task 1.4 extends it,
-  with the human's explicit approval in chat. Fallback if refused: Checkov custom policies plus the
-  JSON tests, with the remaining invariants moved to `049`'s rehearsal.
+- **Static invariant tests** (Q22): two Vitest layers,
+  both inside what the TDD guard already counts as tests (`.claude/hooks/tdd-path-guard.sh:12-15`):
+  - **Manifest tests** over the JSON files of D1 (`apps/api/src/infra-environments.test.ts`,
+    `infra-workloads.test.ts`, `infra-alerts.test.ts`, `infra-secrets.test.ts`), which compare them
+    with the TypeScript sources of truth.
+  - **Checkov policy tests**: one Vitest file per invariant family (for example
+    `apps/api/src/infra-network.test.ts`) runs the pinned Checkov over `infra/` with
+    `--external-checks-dir infra/__fixtures__/checkov` and each environment's `--var-file`, through
+    a shared helper under `apps/api/src/__fixtures__/`, and asserts zero failed checks for its policy
+    ids. The custom policies are YAML attribute or connection-graph checks with ids `TAYZU_<AREA>_<NNN>`
+    (`NET`, `EDGE`, `DB`, `KV`, `ACR`, `APP`, `ID`, `ACS`, `MON`, `SUB`). The `test-writer` writes the
+    policy and the test; the `implementer` writes the HCL. A test fails with an explicit message, never
+    a skip, when the pinned Checkov cannot run.
+  - So that Checkov can see them, invariant-bearing arguments are literals or plain variables in the
+    HCL; values the HCL derives from the JSON manifests (job containers, schedules, sidecars) are
+    asserted by the manifest tests instead. What only a plan computes is the residual of Risks.
 - **Reference**: "all changes validated by policy-as-code" (`idp-reference-architecture-azure.md`
   L182, report statement).
 
@@ -201,6 +212,11 @@
 - One user-assigned managed identity per workload: `api`, `otel-collector`, `migrate`, `backfill`,
   `reconcile`, `reversal`, `purge`, `purge-warning`, `rate-limit-prune`. Each gets `AcrPull` on the
   registry and `Key Vault Secrets User` **scoped to each secret it declares**, never to the vault.
+- **Registry** (Q39): Azure Container Registry Standard with a public endpoint, because
+  GitHub-hosted runners push to it; admin user and anonymous pull off, so it accepts only Entra
+  tokens. Push only through the pipeline's federated apply identity (`AcrPush`, its one push
+  assignment); pull only through the workloads' managed identities (`AcrPull`). The residual is in
+  Risks.
 - **Email** (C1): a custom role definition, `Tayzu ACS Email Sender`, holding only the actions that
   Microsoft documents as required to send email with an Entra token (task 1.2 records them and
   checks whether a built-in role is that narrow, in which case it is used instead), assignable only
@@ -214,13 +230,13 @@
   Whether a start can override command, args or image (A8) is a `049` rehearsal step.
 - **Pipeline**: a plan identity (Reader on the environment's resource group and state read and
   lock) federated to `repo:<owner>/<repo>:environment:plan-<env>`, and an apply identity
-  (Contributor on the resource group, `AcrPush`, and Role Based Access Control Administrator with a
+  (Contributor on the resource group, `AcrPush` on the registry, and Role Based Access Control Administrator with a
   condition that limits it to the roles this root assigns) federated to
   `environment:deploy-<env>`. The identities, their federated credentials and the subscription
   role assignments that let the apply identity work are part of the bootstrap the human does by hand
   (Q1) and are recorded in `secrets.md`; the IaC declares everything below them.
 - No workload identity holds Owner, Contributor, User Access Administrator or a role-assignment
-  role; a plan test asserts it.
+  role; a Checkov policy test asserts it (D2).
 
 ### D6. Container Apps: the API, the collector and the jobs (A1, A6, H1, H2, G10; Q11; Q26, Q33)
 
@@ -231,7 +247,7 @@
   the `/v1` limiter and the SPA fallback (D10 of the inventory). Liveness and startup probes on
   `GET /healthz`. Containers: the application image (command default) and the Cerbos sidecar image
   (D7) listening on loopback only; `CERBOS_ADDRESS` points at loopback.
-- **Collector app** (Q26, orchestrator choice): one internal app, `minReplicas 1`, `maxReplicas 1`,
+- **Collector app** (Q26): one internal app, `minReplicas 1`, `maxReplicas 1`,
   receiving OTLP/HTTP on the environment's internal HTTPS ingress; every app and job sets
   `OTEL_EXPORTER_OTLP_ENDPOINT` to it. A central collector rather than a sidecar per workload,
   because jobs scale to zero and a sidecar would face the same completion question as the Cerbos
@@ -298,10 +314,12 @@
     processor drops an exempt name.
 - **Exporter**: the contrib `azuremonitor` exporter to a workspace-based Application Insights
   resource; task 1.2 confirms it is maintained in the pinned contrib release (fallback: Azure
-  Monitor's OTLP ingestion if it is generally available by then). Its connection string is an
-  ingestion key generated by the Application Insights resource and passed by the IaC as a container
-  secret of the collector only: the one exception to "secrets come from Key Vault" (spec "No secret
-  value is part of the IaC").
+  Monitor's OTLP ingestion if it is generally available by then). Its connection string, an
+  ingestion key of the Application Insights resource, is a Key Vault secret like every other
+  (Q26): the operator copies it into the vault out of band in `049` with the other secret values,
+  and the collector app reads it as a Key Vault reference through its own identity, whose
+  `Key Vault Secrets User` assignment is scoped to that one secret. There is no container-secret
+  exception, and the value is never in the IaC or its state.
 - **Tests** use the same file plus an overlay fixture that replaces the exporter with the file
   exporter (the collector merges several `--config` files).
 - Cerbos's decision log (G3) and every container's stdout reach the workspace through the Container
@@ -417,7 +435,7 @@
   copy, rollback path.
 - `docs/security/secrets.md`: the state-file controls (ADR-0027:44-46), the bootstrap identities,
   the per-workload secret table, `RATE_LIMIT_PRUNE_DATABASE_URL`, the collector's ingestion
-  connection string, and the drift at `:24` (`DATABASE_URL` no longer what `db:migrate` reads).
+  connection string as a Key Vault secret read by the collector's identity, and the drift at `:24` (`DATABASE_URL` no longer what `db:migrate` reads).
   The role-rotation runbook (`:505-508`) names `tayzu_migrator` as the role that sets the runtime
   roles' passwords (Risks).
 - `docs/security/data-retention.md`: retention `:379-397` becomes 12 months interactive plus archive
@@ -439,9 +457,14 @@
 - **Workflow text tests** on the reader of `identity-maintenance-workflow.test.ts` (moved to a
   shared test helper under `apps/api/src/__fixtures__/` if a second file needs it):
   `deploy-workflow.test.ts`, `ci-infra-workflow.test.ts`, and the maintenance test extended.
-- **Plan-level tests** (`infra/tests/*.tftest.hcl`, D2) run by `infra-check.sh`.
 - **Manifest tests** (Vitest, `apps/api/src/infra-*.test.ts`): environments, workloads versus
   `script-config.ts` and `docs/security/secrets.md`, alerts versus the contracts, no secret values.
+- **Checkov policy tests** (Vitest, D2): `apps/api/src/infra-network.test.ts`, `infra-edge.test.ts`,
+  `infra-database.test.ts`, `infra-vault.test.ts`, `infra-registry.test.ts`,
+  `infra-containers.test.ts`, `infra-identities.test.ts`, `infra-email.test.ts`,
+  `infra-monitoring.test.ts` and `infra-subscription.test.ts`, each with its `TAYZU_*` policies, and
+  `infra-state.test.ts`, text rules over `backend.tf` and `encryption.tf`, which Checkov does not
+  inspect (`infra-containers.test.ts` likewise holds a text rule for `lifecycle.ignore_changes`).
 - **Image tests**: `dockerfile.test.ts` (text rules) and `image-smoke.sh` in CI with its text test.
 - **Collector test**: `apps/api/src/otel-collector.int.test.ts` starts the pinned collector image
   with the production configuration and the file-exporter overlay, sends spans, logs and metrics
@@ -545,9 +568,9 @@ Not alerted: the deny-rate of `tayzu.authz.decisions` (dashboard, `016`, Q16); c
 | SEC07 Dependencies | Yes | `tsx` at runtime; OpenTofu, providers, TFLint, Checkov, the collector and base images pinned under the 14-day rule, recorded in `dependencies.md`; Dependabot extended; SBOM per image | — |
 | SEC08 File upload | N/A | No upload | — |
 | SEC09 Secrets in code | Yes | No secret value in IaC, variables or manifests (spec test); `.dockerignore` excludes `.env*`; gitleaks covers `infra/` | — |
-| SEC10 Secret management | Yes | Key Vault references per workload; state controls in `secrets.md`; the collector's ingestion string is the documented exception | Values set out of band; C2 rotation rehearsed |
+| SEC10 Secret management | Yes | Key Vault references for every workload, the collector's ingestion string included (Q26); state controls in `secrets.md` | Values set out of band; C2 rotation rehearsed |
 | SEC11 Phishing | Partial | ACS with a dedicated domain, tracking off, DNS records as code | SPF, DKIM, DMARC verified (E1) |
-| SEC12 Testing | Yes | Plan-level, manifest, workflow, image and collector tests; DAST of the identity document (D13) | DAST against the deployed sandbox (I1, I3) |
+| SEC12 Testing | Yes | Manifest, Checkov policy, workflow, image and collector tests; DAST of the identity document (D13) | DAST against the deployed sandbox (I1, I3) |
 | SEC13 Secure deployment | Yes | One reviewed pipeline, OIDC, SHA pins, human approval per apply, migrations before the release, inert until enabled | First apply; second human in place (C5) |
 | SEC14 Infra permissions | Yes | Least-privilege identities, no broad workload roles, the email custom role; migration `0018` (Checkpoint 3) | Role assignments recorded from the real tenant |
 | SEC15 Network and host | Yes | Private networking, non-root distroless image, no new listener | Egress allowlist stays a ticket (D9 of the inventory) |
@@ -606,9 +629,12 @@ evidence:
   creates the runtime roles, only it can set their passwords, so the rotation runbook names it;
   `0006` creating `tayzu_migrator` itself means it must be pre-created. Both are rehearsed first in
   `049`, before any other database step.
-- [Mock-provider tests pass while Azure rejects the plan] → They check arguments, not Azure's
-  acceptance; `049`'s first plan and apply are the real check, and a finding there amends `046`'s
-  IaC through `049`.
+- [Static checks cannot see values computed only at plan time (Q22)] → Checkov reads the HCL and the
+  variables files, not a plan: values that only a plan computes (resource ids in role scopes, the
+  subnet range behind `TRUST_PROXY_CIDRS`, attributes the HCL builds from the JSON manifests, and
+  whatever Azure accepts or rejects) are not seen. The manifest tests cover the JSON side; every
+  other such value is verified in `049`'s rehearsal from the first plan and apply, and a finding there
+  amends the IaC through `049`.
 - [Untested KQL] → The manifest test checks names only; every query is run in `049` before the
   release.
 - [`pnpm deploy` and JIT packages] → Workspace packages export `./src/*.ts`; a missing file fails the
@@ -623,8 +649,13 @@ evidence:
 - [Plan identity token on a pull request] → A pull request can change the workflow it runs; the
   `plan-<env>` environment needs a reviewer before the token is issued, and the identity is
   read-only.
-- [The collector's ingestion string is not a Key Vault reference] → It can only write telemetry; it
-  is a container secret of one app, in the encrypted state, recorded in `secrets.md`.
+- [The collector's ingestion string must be copied into the vault by hand] → It is one of the
+  out-of-band secret values of `049`, set before the collector's first revision; a missing value
+  fails that revision's provisioning, not silently.
+- [The registry has a public endpoint (Q39)] → Anyone can reach it, but with admin user and
+  anonymous pull off only Entra tokens are accepted: the apply identity can push, the workload
+  identities can pull, nothing else can. A private endpoint would need self-hosted runners inside
+  the VNET; that is a ticket if the residual is not accepted in `049`'s SSA.
 - [A sequential scan per prune batch] → Accepted for a daily job; the table is bounded once pruned.
   An index is a follow-up if `049`'s measurements show a slow prune.
 - [Images outside OpenTofu] → `apply` cannot roll an image back; the pipeline's previous digest and
@@ -659,11 +690,12 @@ evidence:
 | A custom role that cannot override job commands | If `049`'s A8 check shows a start can override them |
 | Close issue #46 | CSP reporting was built by `048` D9 |
 
-## Resolved decisions (asked and approved in chat, 2026-11-30)
+## Resolved decisions (asked and approved in chat, 2026-11-30 and 2026-12-04)
 
 Per `openspec/project.md` §20. Q1 to Q20 were answered by the human in chat on 2026-11-30; each row
 says whether the recommended option was taken. Q21 to Q40 are the orchestrator's choices, open to
-Checkpoint 1. A later answer becomes a row from Q41 on.
+Checkpoint 1, except Q22, Q26 and Q39, which the human answered in chat on 2026-12-04. A later
+answer becomes a row from Q41 on.
 
 | # | Question | Decision |
 | - | -------- | -------- |
@@ -688,11 +720,11 @@ Checkpoint 1. A later answer becomes a row from Q41 on.
 | Q19 | DAST of the identity document | Extend the ZAP scan to `openapi/identity.openapi.json` in `046` (D13). Answered by the human in chat on 2026-11-30, recommended option. |
 | Q20 | Training attestation conflict (`003` Q32 vs `044:1285`) | The human confirms it in `046`'s full SSA in Mode B, recorded with its date (task 13.3). Answered by the human in chat on 2026-11-30, recommended option. |
 | Q21 | Where the spec deltas go | A new capability `platform-deployment`; ADDED requirements in `auth-and-rbac` (the prune) and `identity-lifecycle-and-org-admin` (the identity DAST). **Orchestrator choice, open to Checkpoint 1.** |
-| Q22 | Plan-level IaC tests | `tofu test` with mock providers, and the TDD guard extended to `*.tftest.hcl` with the human's approval (D2). Goes beyond Q4's list. **Orchestrator choice, open to Checkpoint 1.** |
+| Q22 | Offline IaC invariant tests | Checkov plus JSON tests: Vitest tests over the JSON manifests, and Vitest tests that run the pinned Checkov over `infra/` with the platform's own policies (`infra/__fixtures__/checkov/`, ids `TAYZU_*`) and assert zero failed checks for them; `tofu validate`, `tofu fmt -check`, TFLint and Checkov's built-in checks stay in `infra-check.sh`; the TDD guard stays unchanged; values computed only at plan time are verified in `049` (D2, Risks). Answered by the human in chat on 2026-12-04, recommended option. |
 | Q23 | Data files | Environments, workloads and alerts as JSON read by the HCL and tested by Vitest (D1). **Orchestrator choice, open to Checkpoint 1.** |
 | Q24 | Lint and policy scan | TFLint with the `azurerm` ruleset and Checkov, from pinned images or checksummed binaries, never wrapper actions (D2). **Orchestrator choice, open to Checkpoint 1.** |
 | Q25 | Front Door origin | An internal workload-profiles environment reached through Private Link; `TRUST_PROXY_CIDRS` = its infrastructure subnet (D3). **Orchestrator choice, open to Checkpoint 1.** |
-| Q26 | Collector placement and exporter | One internal collector app over HTTPS internal ingress; the contrib `azuremonitor` exporter with the ingestion connection string as a container secret (D6, D8). **Orchestrator choice, open to Checkpoint 1.** |
+| Q26 | Collector placement and exporter | One internal collector app over HTTPS internal ingress; the contrib `azuremonitor` exporter, whose ingestion connection string is a Key Vault secret read as a Key Vault reference through the collector's own identity, like every other app, with no container-secret exception (D6, D8). Answered by the human in chat on 2026-12-04, recommended option. |
 | Q27 | Image bases and the sidecar | A distroless Node 22 runtime base; a second image of the pinned Cerbos with the policies and the production file copied in (D7). **Orchestrator choice, open to Checkpoint 1.** |
 | Q28 | Release mechanics | OpenTofu ignores container images; the pipeline runs the migration job inside the network, then updates the jobs and the API with `az containerapp` (D6, D9). **Orchestrator choice, open to Checkpoint 1.** |
 | Q29 | Pipeline gating | The workflow is inert until `vars.TAYZU_DEPLOY_ENABLED`; plans run in a `plan-<env>` environment with a reviewer; applies in `deploy-<env>` (D9). **Orchestrator choice, open to Checkpoint 1.** |
@@ -705,10 +737,11 @@ Checkpoint 1. A later answer becomes a row from Q41 on.
 | Q36 | ADRs | 0005 (hosting, issue #44), 0029 (edge), 0030 (telemetry path), 0031 (image and release mechanics) (D14). **Orchestrator choice, open to Checkpoint 1.** |
 | Q37 | Region choice | Recorded by task 1.2 from PostgreSQL 18 GA availability; asked in chat if both candidates qualify (D1). **Orchestrator choice, open to Checkpoint 1.** |
 | Q38 | Reading of "12 months plus archive to 24" | 365 days interactive and 730 days total on the listed tables (D10). **Orchestrator choice, open to Checkpoint 1.** |
-| Q39 | Registry | Azure Container Registry Standard with admin user and anonymous pull off, Entra-only, push by the apply identity and pull by the workload identities; a public endpoint because GitHub-hosted runners push to it (D5). **Orchestrator choice, open to Checkpoint 1.** |
+| Q39 | Registry | Azure Container Registry Standard with a public endpoint (GitHub-hosted runners push to it), admin user and anonymous pull off; push only through the pipeline's federated identity (`AcrPush`), pull only through the managed identities (`AcrPull`); the residual recorded in Risks (D5). Answered by the human in chat on 2026-12-04, recommended option. |
 | Q40 | The previous year's open items (`048` Q35) | Reviewed with the human in `046`'s Mode B SSA, since it reads tickets and needs no deployed state; the first SSA of the deployed state is `049`'s (task 13.3). **Orchestrator choice, open to Checkpoint 1.** |
 
 ## Open Questions
 
-None. Every scope question was asked in chat and answered on 2026-11-30 (Q1 to Q20); the
-orchestrator's choices Q21 to Q40 are confirmed or changed at Checkpoint 1.
+None. Every scope question was asked in chat and answered on 2026-11-30 (Q1 to Q20); the human
+answered Q22, Q26 and Q39 on 2026-12-04; the other orchestrator's choices of Q21 to Q40 are
+confirmed or changed at Checkpoint 1.

@@ -1,8 +1,8 @@
 # Proposal: 046-azure-deployment-and-first-release
 
 **Status:** draft for Checkpoint 1. The scope questions were answered by the human in chat on
-2026-11-30 (Resolved decisions Q1 to Q20 of `design.md`); the orchestrator's choices from Q21 on
-are open to Checkpoint 1. Task 1.1's pre-assessment and drift-check run first; any conflict they
+2026-11-30 (Resolved decisions Q1 to Q20 of `design.md`), and Q22, Q26 and Q39 on 2026-12-04; the
+remaining orchestrator choices from Q21 on are open to Checkpoint 1. Task 1.1's pre-assessment and drift-check run first; any conflict they
 find is asked in chat and recorded after the last Resolved decision.
 
 ## Why
@@ -22,8 +22,8 @@ and name because the archived designs cite it; its first release is `049`'s.
 - **OpenTofu root under `infra/`** (ADR-0027) with one set of modules and a variables file per
   environment, `sandbox` and `production` (Q2), every resource in one EU region (Q3), pinned
   OpenTofu and providers with a committed lock file, an Entra-only remote state with state
-  encryption, and static checks in CI (format, validate, lint, policy scan, plan-level tests with
-  mock providers).
+  encryption, and static checks in CI (format, validate, TFLint, Checkov's built-in checks, and
+  Vitest tests over the JSON manifests and over the platform's own Checkov policies; Q22).
 - **Ingress**: Azure Front Door Premium with a WAF policy in prevention mode (managed rules and
   rate-limit rules, including the hashed assets and root build files), reaching an internal
   Container Apps environment only through Private Link; a managed certificate on a Visma-owned
@@ -103,7 +103,8 @@ suspicious-location detection (#47), which stay tickets.
 ## Impact
 
 - **Infrastructure as code (new)**: `infra/` (root, modules, environment variable files, JSON
-  manifests for the workloads and the alerts, KQL files, `tofu test` files), and the collector
+  manifests for the workloads and the alerts, KQL files, the custom Checkov policies under
+  `infra/__fixtures__/checkov/`), and the collector
   configuration under `config/otel-collector/`.
 - **Images and CI**: a `Dockerfile`, a Cerbos sidecar Dockerfile and `.dockerignore`;
   `scripts/ci/` gains the IaC checks, the image build and smoke test and the collector test;

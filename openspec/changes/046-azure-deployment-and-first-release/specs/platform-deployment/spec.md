@@ -16,13 +16,14 @@ difference between environments than those variables. Every resource of an envir
 the one region its variables name. The OpenTofu release and every provider MUST be pinned to an
 exact version, with the provider lock file committed. The remote state MUST be reached through
 Entra ID only and MUST be encrypted by OpenTofu's state encryption. On every change to the IaC,
-CI MUST check its format, validate it, lint it, scan it against a policy set and run its plan-level
-tests, and MUST fail on any finding that is not an explained, committed exception.
+CI MUST check its format, validate it, lint it, and scan it against the built-in policy checks and
+the platform's own invariant policies with each environment's variables file, and MUST fail on any
+finding that is not an explained, committed exception.
 
 #### Scenario: Both environments validate from the same root
 
-- **WHEN** CI validates and plans the root with each environment's variables file, using mock providers and no Azure credentials
-- **THEN** both succeed, and every planned resource of an environment is in that environment's region
+- **WHEN** CI validates the root and runs the static checks with each environment's variables file, with no Azure credentials
+- **THEN** both pass, and every resource that has a location takes it from the environment's region variable
 
 #### Scenario: An unformatted or failing IaC change fails CI
 
@@ -38,9 +39,9 @@ tests, and MUST fail on any finding that is not an explained, committed exceptio
 
 No secret value MUST appear in the IaC, its variables files or its committed manifests. Every
 variable the platform classifies as a secret MUST reach a workload only as a reference to a Key
-Vault secret, read through the workload's own identity, except values that a managed resource
-itself generates and that the IaC passes on as a container secret. Key Vault secret values MUST NOT
-be created by the IaC.
+Vault secret, read through the workload's own identity, with no exception, including the values
+that a managed resource itself generates, such as the telemetry ingestion connection string. Key
+Vault secret values MUST NOT be created by the IaC.
 
 #### Scenario: A literal secret in the IaC is refused
 
@@ -64,17 +65,17 @@ private endpoint, each resolved through a private DNS zone linked to the environ
 
 #### Scenario: The application environment has no public endpoint
 
-- **WHEN** an environment's plan is evaluated
+- **WHEN** an environment's IaC is statically checked
 - **THEN** the Container Apps environment is internal, its only inbound path is Front Door's Private Link origin, and no container app has external ingress of its own
 
 #### Scenario: The database and the key vault are private
 
-- **WHEN** an environment's plan is evaluated
+- **WHEN** an environment's IaC is statically checked
 - **THEN** the database server and the key vault have public network access disabled and are reachable only from the environment's network
 
 #### Scenario: The edge filters and limits traffic
 
-- **WHEN** an environment's plan is evaluated
+- **WHEN** an environment's IaC is statically checked
 - **THEN** the Front Door security policy is in prevention mode with managed rules and rate-limit rules, and the custom domain refuses TLS below 1.2
 
 ### Requirement: The database server meets the platform's data rules
@@ -86,12 +87,12 @@ the sandbox server MUST NOT be.
 
 #### Scenario: Backups and TLS are set in both environments
 
-- **WHEN** each environment's plan is evaluated
+- **WHEN** each environment's IaC is statically checked
 - **THEN** the server runs major 18, requires secure transport, allows `pg_trgm`, keeps backups 7 days and has geo-redundant backup disabled
 
 #### Scenario: High availability differs by environment
 
-- **WHEN** the two environments' plans are compared
+- **WHEN** the two environments' variables and IaC are statically checked
 - **THEN** production has zone-redundant high availability and the sandbox has none
 
 ### Requirement: Every workload has its own identity and the narrowest role
@@ -108,7 +109,7 @@ GitHub environment.
 
 #### Scenario: A workload cannot read another workload's secret
 
-- **WHEN** the role assignments of an environment's plan are evaluated
+- **WHEN** the role assignments of an environment's IaC are statically checked
 - **THEN** each secret-reader assignment is scoped to one secret declared by the assigned workload, and no assignment grants a vault-wide secret role to a workload
 
 #### Scenario: The email role is narrow
@@ -118,7 +119,7 @@ GitHub environment.
 
 #### Scenario: No workload holds a broad role
 
-- **WHEN** every role assignment of an environment's plan is evaluated
+- **WHEN** every role assignment of an environment's IaC is statically checked
 - **THEN** no managed identity of a workload holds Owner, Contributor, User Access Administrator or a role-assignment role
 
 #### Scenario: The maintenance identity starts only its three jobs
@@ -162,7 +163,7 @@ migration job MUST receive the migration role's connection string.
 
 #### Scenario: Sidecars and schedules follow each job's design
 
-- **WHEN** the jobs of an environment's plan are evaluated
+- **WHEN** the job definitions of an environment are checked
 - **THEN** only the backfill and reconcile jobs carry the authorization-engine sidecar, the purge job is disabled, the warning and prune jobs are scheduled daily, and the migration role's connection string is referenced by the migration job only
 
 ### Requirement: One image runs the API and every job
@@ -251,12 +252,12 @@ key vault MUST send their logs to that workspace.
 
 #### Scenario: Retention is set on every security table
 
-- **WHEN** an environment's plan is evaluated
+- **WHEN** an environment's IaC is statically checked
 - **THEN** every table that holds security, audit, decision, ingress or container logs has 365 days of interactive retention and 730 days of total retention
 
 #### Scenario: Platform resources send their logs
 
-- **WHEN** an environment's plan is evaluated
+- **WHEN** an environment's IaC is statically checked
 - **THEN** Front Door, the Container Apps environment, the database server and the key vault each have a diagnostic setting to the workspace
 
 ### Requirement: Alerts watch the declared signals

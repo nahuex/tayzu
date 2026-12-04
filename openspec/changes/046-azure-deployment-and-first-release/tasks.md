@@ -13,9 +13,13 @@ _(setup)_, is **one self-contained red-green-refactor cycle**:
 4. The orchestrator ticks the box and commits with the task number (for example
    `feat(infra): 5.1 database server invariants`).
 
-Plan-level IaC tests are `infra/tests/*.tftest.hcl` files run by `tofu test` with mock providers
-(design D2, Q22); the manifest, workflow, image and collector tests are Vitest files. No task runs
-`tofu apply`, logs in to Azure or needs a subscription: every Azure-only check is a step handed to
+Every test is a Vitest file (design D2, D15, Q22): manifest tests over the JSON files the HCL reads,
+and Checkov policy tests that run the pinned Checkov over `infra/` with the platform's own policies,
+kept as fixtures under `infra/__fixtures__/checkov/` (ids `TAYZU_<AREA>_<NNN>`) and asserting zero
+failed checks for the ids the task names. The `test-writer` writes the policies and the test, the
+`implementer` writes the HCL, and `.claude/hooks/tdd-path-guard.sh` is unchanged. Values computed
+only at plan time are not visible to these checks and are verified in `049` (design Risks). No task
+runs `tofu apply`, logs in to Azure or needs a subscription: every Azure-only check is a step handed to
 `049` (design "Gates handed to `049`").
 
 A task marked **(Checkpoint 3)** adds a database migration: stop before applying it and present the
@@ -63,7 +67,9 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       write-only administrator password, the documented actions for sending ACS email with an Entra
       token and whether a built-in role is that narrow, the job start action names, the Log
       Analytics table names of design D10, the `pnpm deploy` flags for workspace packages, and the
-      `azuremonitor` exporter's status in the pinned contrib release. Verify: each tool has a row in
+      `azuremonitor` exporter's status in the pinned contrib release, and that the pinned Checkov
+      accepts YAML custom policies through `--external-checks-dir` and variables through
+      `--var-file` for Terraform. Verify: each tool has a row in
       `docs/security/dependencies.md` (version or digest, publisher, licence, date, advisory check),
       each fact has a line in the Context of `design.md`, `.github/dependabot.yml` gains the
       `terraform` ecosystem for `/infra` and the new Dockerfile directories, and `pnpm lint` passes.
@@ -72,22 +78,18 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       it. Verify: `pnpm install` succeeds with `esbuild` still blocked in `pnpm-workspace.yaml`,
       `pnpm why tsx` shows one copy, `pnpm audit --prod --audit-level=high` reports nothing, and
       `pnpm --filter @tayzu/api test` stays green.
-- [ ] 1.4 _(setup)_ With the human's explicit approval in chat (design D2, Q22), extend
-      `.claude/hooks/tdd-path-guard.sh` so that `infra/tests/*.tftest.hcl` counts as a test file.
-      Verify: the hook blocks the `implementer` from writing `infra/tests/x.tftest.hcl` and the
-      `test-writer` from writing `infra/main.tf`, shown by running it with sample tool-call JSON, and
-      the approval is quoted in the PR description.
-- [ ] 1.5 _(setup)_ Scaffold the IaC: `infra/` with `versions.tf` (the pins of 1.2), `backend.tf`
+- [ ] 1.4 _(setup)_ Scaffold the IaC: `infra/` with `versions.tf` (the pins of 1.2), `backend.tf`
       (partial `azurerm` configuration with Entra authentication), `encryption.tf`, an empty
       `main.tf`, `infra/environments/sandbox.tfvars.json` and `production.tfvars.json`, the empty
       modules of design D1, the committed `.terraform.lock.hcl` with the hashes of every CI platform,
-      and `scripts/ci/infra-check.sh` (format, init without backend, validate, TFLint, Checkov,
-      `tofu test`), called from a new `infra` job in `.github/workflows/ci.yml` and a step of
-      `scripts/ci/local.sh`. Verify: `bash scripts/ci/infra-check.sh` passes on the scaffold and
-      fails on an unformatted scratch file, and `apps/api/src/ci-infra-workflow.test.ts` covers the
+      an empty `infra/__fixtures__/checkov/` for the custom policies, and `scripts/ci/infra-check.sh`
+      (`tofu fmt -check`, init without backend, `tofu validate`, TFLint, and Checkov's built-in
+      checks plus the custom directory once per environment variables file), called from a new
+      `infra` job in `.github/workflows/ci.yml` and a step of `scripts/ci/local.sh`. Verify:
+      `bash scripts/ci/infra-check.sh` passes on the scaffold and fails on an unformatted scratch file, and `apps/api/src/ci-infra-workflow.test.ts` covers the
       `infra` job (pinned tools, `permissions: contents: read`, no Azure login, runs on every change
       to `infra/`).
-- [ ] 1.6 _(setup)_ The second human (Q12): once the human names that person in chat,
+- [ ] 1.5 _(setup)_ The second human (Q12): once the human names that person in chat,
       `.github/CODEOWNERS` adds them to every entry and gains `/infra/**`, `/config/**`,
       `/Dockerfile` and `/.dockerignore`. Verify: `identity-maintenance-workflow.test.ts`'s
       `CODEOWNERS` rule (extended) asserts two owners on each workflow, script and IaC path; the task
@@ -147,7 +149,8 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       `deployment.environment.name`.
 - [ ] 3.5 _(setup)_ Run the `observability-auditor` over group 3; `docs/adr/0030-telemetry-path-through-a-collector.md`
       (Context, Decision with the processing rules, Alternatives: the ACA managed agent, the Azure
-      Monitor distro in-process; Consequences: the ingestion-string exception, no sampler), and the
+      Monitor distro in-process; Consequences: the ingestion string as a Key Vault secret read by the
+      collector's identity, no sampler), and the
       collector rows of `docs/security/dependencies.md`. Verify: the auditor reports no undeclared or
       missing name, and `pnpm lint` passes.
 
@@ -159,22 +162,28 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       lists, name one region from the allowed list, and hold no required-but-uncommitted input
       (public host name, addresses, budget amounts, client id).
 - [ ] 4.2 The backend and state encryption (design D2). Verify:
-      `infra/tests/state.tftest.hcl` and `apps/api/src/infra-environments.test.ts` cover "The state is
-      encrypted and reached through Entra ID": the backend uses Entra authentication and no access
-      key, and the `encryption` block enforces state and plan encryption with no unencrypted fallback.
-- [ ] 4.3 One region per environment (design D1). Verify: `infra/tests/region.tftest.hcl` covers
-      "Both environments validate from the same root": with each environment's file and mock
-      providers, the plan succeeds and every planned resource that has a location uses the file's
-      region.
+      `apps/api/src/infra-state.test.ts` (text rules over `infra/backend.tf` and
+      `infra/encryption.tf`, which Checkov does not inspect) covers "The state is encrypted and
+      reached through Entra ID": the backend uses Entra authentication and no access key or SAS
+      token, and the `encryption` block enforces state and plan encryption with no unencrypted
+      fallback.
+- [ ] 4.3 One region per environment (design D1). Verify: `apps/api/src/infra-network.test.ts`
+      covers "Both environments validate from the same root" with policy `TAYZU_NET_006` (every
+      resource that has a `location` takes it from the root's region variable) and zero failed
+      checks with each environment's variables file; the `test-writer` also writes the shared Checkov
+      runner under `apps/api/src/__fixtures__/`.
 - [ ] 4.4 The network and the internal application environment (design D3, D4). Verify:
-      `infra/tests/network.tftest.hcl` covers "The application environment has no public endpoint": a
-      VNET with the infrastructure, database (delegated) and private-endpoint subnets, an internal
-      workload-profiles environment, and no container app with external ingress.
+      `apps/api/src/infra-network.test.ts` covers "The application environment has no public
+      endpoint" with policies `TAYZU_NET_002` (a VNET with the infrastructure, delegated database and
+      private-endpoint subnets), `TAYZU_NET_003` (the Container Apps environment internal, with a
+      workload profile) and `TAYZU_NET_004` (no container app with external ingress).
 - [ ] 4.5 Front Door, WAF and the custom domain (design D3, Q34). Verify:
-      `infra/tests/edge.tftest.hcl` covers "The edge filters and limits traffic": Front Door Premium,
-      a Private Link origin to the environment, a security policy in prevention mode with the managed
-      and bot rule sets of task 1.2, the global and the assets rate-limit rules with the environment's
-      thresholds, a managed certificate, minimum TLS 1.2, and the DNS records in the zone.
+      `apps/api/src/infra-edge.test.ts` covers "The edge filters and limits traffic" with policies
+      `TAYZU_EDGE_001` (Front Door Premium), `TAYZU_EDGE_002` (a Private Link origin to the
+      environment), `TAYZU_EDGE_003` (a WAF policy in prevention mode with the managed and bot rule
+      sets of task 1.2), `TAYZU_EDGE_004` (the global and the assets rate-limit rules, thresholds from
+      variables) and `TAYZU_EDGE_005` (a managed certificate and minimum TLS 1.2 on the custom domain,
+      its DNS records in the zone); `infra-environments.test.ts` covers the thresholds' values.
 - [ ] 4.6 _(setup)_ Docs: `docs/adr/0029-front-door-waf-over-private-link.md` (Context, Decision,
       Alternatives: ACA ingress alone, Application Gateway, a public environment with the service tag;
       Consequences: two hops, thresholds tuned in `049`, `002:619-622` unchanged) and the ingress rows
@@ -182,24 +191,32 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 5. Data stores, vault and registry
 
-- [ ] 5.1 The database server's data rules (design D4). Verify: `infra/tests/database.tftest.hcl`
-      covers "Backups and TLS are set in both environments" (major 18, private access, public access
-      off, `require_secure_transport`, `azure.extensions` allowing `pg_trgm`, 7-day backups,
-      geo-redundant backup off, Entra and password authentication, a PIM group as Entra admin).
+- [ ] 5.1 The database server's data rules (design D4). Verify: `apps/api/src/infra-database.test.ts`
+      covers "Backups and TLS are set in both environments" with policies `TAYZU_DB_001` (major 18,
+      private access in the delegated subnet), `TAYZU_DB_002` (`require_secure_transport` on and
+      `azure.extensions` allowing `pg_trgm`), `TAYZU_DB_003` (7-day backups, geo-redundant backup off)
+      and `TAYZU_DB_004` (Entra and password authentication, a PIM group as Entra administrator).
 - [ ] 5.2 High availability by environment (design D4, Q7). Verify:
-      `infra/tests/database.tftest.hcl` covers "High availability differs by environment".
-- [ ] 5.3 The key vault (design D4). Verify: `infra/tests/vault.tftest.hcl` covers "The database and
-      the key vault are private" for the vault (RBAC authorization, purge protection, 90-day soft
-      delete, public access off, a private endpoint and its DNS zone link) and for the database's
-      private DNS zone.
+      `apps/api/src/infra-database.test.ts` covers "High availability differs by environment" with
+      policy `TAYZU_DB_005` (zone-redundant HA when the HA variable is on, none when off), zero failed
+      checks with each variables file, and `infra-environments.test.ts` asserting the variable is on
+      in production only.
+- [ ] 5.3 The database and the key vault are private (design D4). Verify:
+      `apps/api/src/infra-network.test.ts` covers "The database and the key vault are private" with
+      policies `TAYZU_NET_001` (public network access off on the PostgreSQL server and the key vault)
+      and `TAYZU_NET_005` (a private endpoint for the vault, private DNS zones for both linked to the
+      VNET), and `apps/api/src/infra-vault.test.ts` covers policy `TAYZU_KV_001` (RBAC authorization,
+      purge protection, 90-day soft delete).
 - [ ] 5.4 No secret value in the IaC (design D4). Verify: `apps/api/src/infra-secrets.test.ts` covers
       "A literal secret in the IaC is refused" (a scratch manifest with a literal for a Secret-class
       name of `docs/security/secrets.md` is rejected, naming the variable only) and, on the real files,
       no `azurerm_key_vault_secret` or `random_password` resource, no Secret-class name with a value in
       any `infra/**/*.json`, and gitleaks over `infra/` clean.
-- [ ] 5.5 The registry (design D5, Q39). Verify: `infra/tests/registry.tftest.hcl` covers the
-      registry's admin user and anonymous pull off, `AcrPush` only for the apply identity and `AcrPull`
-      for each workload identity.
+- [ ] 5.5 The registry (design D5, Q39). Verify: `apps/api/src/infra-registry.test.ts` covers
+      policies `TAYZU_ACR_001` (admin user and anonymous pull off on a registry with a public endpoint),
+      `TAYZU_ACR_002` (exactly one `AcrPush` assignment, to the pipeline's federated apply identity) and
+      `TAYZU_ACR_003` (`AcrPull` only to the workloads' managed identities, and no other role on the
+      registry).
 
 ## 6. Workloads and their configuration
 
@@ -212,48 +229,61 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 6.2 Secret-class variables are references (design D4, D6). Verify:
       `apps/api/src/infra-workloads.test.ts` covers "Secret-class variables reach workloads only as
       references": every variable that `docs/security/secrets.md` classifies as Secret is a Key Vault
-      secret name in the manifest, never a plain value, with the collector's ingestion string the only
-      container secret.
-- [ ] 6.3 The API's configuration (design D6). Verify: `apps/api/src/infra-workloads.test.ts` and
-      `infra/tests/api.tftest.hcl` cover "One public origin in every variable", "The proxy trust matches
+      secret name in the manifest, never a plain value, with no exception: the collector's ingestion
+      connection string is a Key Vault secret of the collector too.
+- [ ] 6.3 The API's configuration (design D6). Verify: `apps/api/src/infra-workloads.test.ts`
+      covers "One public origin in every variable", "The proxy trust matches
       the ingress" and "Retired variables and the test environment are never configured" (the four
       origin variables from one host name, hops 2 and the infrastructure subnet's range,
       `NODE_ENV=production`, `EMAIL_PROVIDER=acs`, `MOUNT_IDENTITY_ROUTES` from a variable defaulting to
       `false`, no `BETTER_AUTH_SECRET` or `ACS_CONNECTION_STRING`, every variable `loadConfig`
       requires outside test present).
-- [ ] 6.4 The API app's shape (design D6, Q33). Verify: `infra/tests/api.tftest.hcl` covers
-      `minReplicas 1`, the environment's ceiling (3 and 2), liveness and startup probes on `/healthz`,
-      the Cerbos sidecar on loopback with `CERBOS_ADDRESS` pointing at it, and images in
-      `ignore_changes`.
+- [ ] 6.4 The API app's shape (design D6, Q33). Verify: `apps/api/src/infra-containers.test.ts`
+      covers policies `TAYZU_APP_001` (`minReplicas 1` and `maxReplicas` from the ceiling variable),
+      `TAYZU_APP_002` (liveness and startup probes on `/healthz`) and `TAYZU_APP_003` (two containers,
+      the sidecar's address on loopback) and a text rule of the same file asserting every container
+      image in `lifecycle.ignore_changes`, with `infra-environments.test.ts` asserting the ceilings 3
+      and 2.
 - [ ] 6.5 The jobs' sidecars, triggers and schedules (design D6). Verify:
-      `infra/tests/jobs.tftest.hcl` covers "Sidecars and schedules follow each job's design" for the
+      `apps/api/src/infra-workloads.test.ts` covers "Sidecars and schedules follow each job's design"
+      in `infra/workloads.json`, and `infra-containers.test.ts` covers policy `TAYZU_APP_004` (every
+      job's trigger type from the manifest field the design names), for the
       seven jobs of the design's table (the purge job disabled through its variable, the warning and
       prune jobs daily, the four manual jobs, the sidecar only on backfill and reconcile, and the
       migration role's secret referenced by the migration job only).
-- [ ] 6.6 The collector app (design D6, D8). Verify: `infra/tests/collector.tftest.hcl` covers one
-      internal replica with HTTPS internal ingress, the configuration of group 3 mounted from the
-      image or a container secret, and every other workload's OTLP endpoint pointing at it.
+- [ ] 6.6 The collector app (design D6, D8, Q26). Verify: `apps/api/src/infra-containers.test.ts`
+      covers policy `TAYZU_APP_005` (one internal replica with HTTPS internal ingress and its own
+      identity), and `infra-workloads.test.ts` covers the configuration of group 3 carried in the
+      image, the ingestion connection string as a Key Vault reference read by the collector's identity,
+      and every other workload's OTLP endpoint pointing at the collector.
 - [ ] 6.7 _(setup)_ Docs: `docs/security/secrets.md` gains the per-workload secret table (each job
-      and app, its identity, its Key Vault secret names) and the collector's ingestion string with
-      its class; `docs/security/attack-surfaces.md` records the replica ceiling and the per-replica
+      and app, its identity, its Key Vault secret names), with the collector's ingestion connection
+      string as a Secret-class Key Vault secret read only by the collector's identity and set out of
+      band in `049`; `docs/security/attack-surfaces.md` records the replica ceiling and the per-replica
       budgets (D10 of the inventory). Verify: `pnpm lint` passes and `config.test.ts`'s secrets-table
       assertion holds.
 
 ## 7. Identities and roles
 
 - [ ] 7.1 One identity per workload and secret-scoped reads (design D5). Verify:
-      `infra/tests/identities.tftest.hcl` covers "A workload cannot read another workload's secret"
+      `apps/api/src/infra-identities.test.ts` covers, with policies `TAYZU_ID_001` (every container
+      app and job has a user-assigned identity) and `TAYZU_ID_002` (every `Key Vault Secrets User`
+      assignment is scoped to a secret, never to the vault), "A workload cannot read another workload's secret"
       (one user-assigned identity per workload, each `Key Vault Secrets User` assignment scoped to one
       secret declared by its workload in the manifest).
-- [ ] 7.2 No broad role for a workload (design D5). Verify: `infra/tests/identities.tftest.hcl`
-      covers "No workload holds a broad role".
+- [ ] 7.2 No broad role for a workload (design D5). Verify: `apps/api/src/infra-identities.test.ts`
+      covers "No workload holds a broad role" with policy `TAYZU_ID_003` (no assignment to a workload
+      identity names Owner, Contributor, User Access Administrator or a role-assignment role).
 - [ ] 7.3 The email resource and its narrow role (design D5, Q3). Verify:
-      `infra/tests/email.tftest.hcl` covers "The email role is narrow" (the actions recorded by task
-      1.2, assignable only at the ACS resource, assigned to the API, the warning job and the operator
-      group) and the ACS resource with Europe as its data location, a dedicated domain, engagement and
-      click tracking off, and its SPF, DKIM and DMARC records in the DNS zone.
-- [ ] 7.4 The maintenance identity (design D5, C4). Verify: `infra/tests/identities.tftest.hcl`
-      and `apps/api/src/identity-maintenance-workflow.test.ts` (extended) cover "The maintenance
+      `apps/api/src/infra-email.test.ts` covers "The email role is narrow" with policies
+      `TAYZU_ACS_001` (the custom role holds only the actions recorded by task 1.2 and is assignable
+      only at the ACS resource), `TAYZU_ACS_002` (Europe as the data location, a dedicated domain,
+      engagement and click tracking off) and `TAYZU_ACS_003` (SPF, DKIM and DMARC records in the DNS
+      zone), and `infra-workloads.test.ts` covers the assignees (the API, the warning job and the
+      operator group).
+- [ ] 7.4 The maintenance identity (design D5, C4). Verify: `apps/api/src/infra-identities.test.ts`
+      with policy `TAYZU_ID_004` (the custom role's actions are only job read and start) and
+      `apps/api/src/identity-maintenance-workflow.test.ts` (extended) cover "The maintenance
       identity starts only its three jobs": the custom role's actions and its three job scopes, and the
       job names equal to the ones the workflow starts.
 - [ ] 7.5 _(setup)_ Docs: `docs/security/secrets.md` records the bootstrap (state storage controls,
@@ -264,11 +294,12 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 ## 8. Monitoring, retention, alerts and budget
 
 - [ ] 8.1 Retention of the security tables (design D10, Q38). Verify:
-      `infra/tests/monitoring.tftest.hcl` covers "Retention is set on every security table" (the
-      tables of task 1.2 at 365 days interactive and 730 total, the workspace default 365, a
-      workspace-based Application Insights resource).
-- [ ] 8.2 Diagnostic settings (design D10). Verify: `infra/tests/monitoring.tftest.hcl` covers
-      "Platform resources send their logs" for Front Door, the Container Apps environment's log
+      `apps/api/src/infra-monitoring.test.ts` covers "Retention is set on every security table" with
+      policies `TAYZU_MON_001` (each table of task 1.2 at 365 days interactive and 730 total) and
+      `TAYZU_MON_002` (workspace default 365, a workspace-based Application Insights resource).
+- [ ] 8.2 Diagnostic settings (design D10). Verify: `apps/api/src/infra-monitoring.test.ts` covers
+      "Platform resources send their logs" with policy `TAYZU_MON_003` (a connection-graph check that
+      each resource has a diagnostic setting to the workspace) for Front Door, the Container Apps environment's log
       destination, the database server and the key vault.
 - [ ] 8.3 Alerts reference declared names only (design D11). Verify:
       `apps/api/src/infra-alerts.test.ts` covers "An alert on an undeclared name is refused": every
@@ -284,12 +315,14 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       warning job's missed-run (26 hours) and failed-execution rules, the purge job's failed-execution
       rule and the prune job's two rules, each reading the job by its manifest name.
 - [ ] 8.6 The action group and the budget (design D11, Q11, Q13). Verify:
-      `infra/tests/alerts.tftest.hcl` covers every alert rule wired to the one action group with the
-      owner and GSOC receivers from variables, the alert rules created from the manifest, and the
-      monthly budget with 50, 80 and 100 % actual and 100 % forecast notifications; and
+      `apps/api/src/infra-monitoring.test.ts` covers policies `TAYZU_MON_004` (every scheduled query
+      and metric alert rule names the one action group), `TAYZU_MON_005` (the owner and GSOC email
+      receivers from variables, no literal address) and `TAYZU_MON_006` (the monthly budget with 50, 80
+      and 100 % actual and 100 % forecast notifications to the action group); and
       `apps/api/src/infra-environments.test.ts` covers "Addresses are not committed".
-- [ ] 8.7 Defender for Cloud (design D16, Q35). Verify: `infra/tests/subscription.tftest.hcl` covers
-      the four plans declared when `defender_plans_enabled` is true and none when false.
+- [ ] 8.7 Defender for Cloud (design D16, Q35). Verify: `apps/api/src/infra-subscription.test.ts`
+      covers policy `TAYZU_SUB_001` (the four plans, each counted on `defender_plans_enabled`) and
+      `infra-environments.test.ts` asserting the variable's value per environment.
 
 ## 9. The deployment workflow
 
@@ -443,6 +476,6 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       passes, and design, specs and code agree (the design is updated only where an implementation
       finding forced a change, noted in the PR); then the PR moves from draft to ready for review for
       Checkpoint 2, with the change summary, the evidence of 13.1 to 13.4, the Checkpoint 3 approval of
-      `0018`, the human approval of task 1.4, the `tasks.md` checklist and the gates handed to `049`.
+      `0018`, the `tasks.md` checklist and the gates handed to `049`.
       Verify: the validate output is attached, and the PR is ready for review with each item in its
       description.
