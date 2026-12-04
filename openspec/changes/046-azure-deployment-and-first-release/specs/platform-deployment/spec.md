@@ -86,8 +86,9 @@ subnet MUST admit only the application subnet and the operator path.
 
 Each environment's database server MUST run the PostgreSQL major the platform tracks (ADR-0024),
 require TLS on every connection, allow the `pg_trgm` extension, keep backups for 7 days and never
-store geo-redundant backups. The production server MUST be zone-redundant and highly available;
-the sandbox server MUST NOT be.
+store geo-redundant backups. The production server MUST be highly available, with its
+high-availability mode declared explicitly in the IaC (same-zone while the region blocks new
+zone-redundant deployments); the sandbox server MUST NOT be highly available.
 
 #### Scenario: Backups and TLS are set in both environments
 
@@ -97,19 +98,19 @@ the sandbox server MUST NOT be.
 #### Scenario: High availability differs by environment
 
 - **WHEN** the two environments' variables and IaC are statically checked
-- **THEN** production has zone-redundant high availability and the sandbox has none
+- **THEN** production has high availability with its mode declared explicitly as same-zone, and the sandbox has none
 
 ### Requirement: Every workload has its own identity and the narrowest role
 
 Each container app and each job MUST run under its own user-assigned managed identity. A
 workload's identity MUST be able to read only the Key Vault secrets that workload declares, and to
 pull images from the platform's registry. No workload identity MUST hold Owner, Contributor or any
-role that assigns roles. Sending email MUST use a role that allows sending email only, scoped to the
-one email resource, assigned only to the workloads that send email and to the operator group. The
-identity that starts maintenance jobs MUST be able to start only the reversal, backfill and
-reconcile jobs. The pipeline MUST use a read-only identity for plans and a separate identity for
-applies, each trusted only through federated credentials bound to this repository and to its
-GitHub environment.
+role that assigns roles. Sending email MUST use a role that holds only the actions the provider
+documents for sending email, scoped to the one email resource, assigned only to the workloads that
+send email and to the operator group. The identity that starts maintenance jobs MUST be able to
+start only the reversal, backfill and reconcile jobs. The pipeline MUST use a read-only identity
+for plans and a separate identity for applies, each trusted only through federated credentials
+bound to this repository and to its GitHub environment.
 
 #### Scenario: A workload cannot read another workload's secret
 
@@ -119,7 +120,7 @@ GitHub environment.
 #### Scenario: The email role is narrow
 
 - **WHEN** the email role and its assignments are evaluated
-- **THEN** the role allows sending only, its scope is the one email resource, and its assignees are exactly the email-sending workloads and the operator group
+- **THEN** the role holds only the documented send actions, its scope is the one email resource, and its assignees are exactly the email-sending workloads and the operator group
 
 #### Scenario: No workload holds a broad role
 
@@ -247,7 +248,8 @@ instrumentation scope is not one of the platform's own tracers, keeping its erro
 third-party library's or database's error text leaves the platform; it MUST remove the client
 address and the URL query from every span, and MUST NOT sample or drop any security event, audit
 event, the identity internal-error event or the T5b counters. Its configuration MUST be versioned,
-MUST retry and queue exports explicitly, and MUST run from a collector image pinned by digest.
+MUST queue exports explicitly in persistent storage, and MUST run from a collector image pinned by
+digest.
 
 #### Scenario: Third-party error text never leaves the platform
 
@@ -278,10 +280,11 @@ decision log, the ingress logs, the container logs, the database connection logs
 subscription's Activity Log MUST keep them interactively for 12 months and in archive up to 24
 months in total, and so MUST every table that an alert or the incident log-export runbook queries.
 Front Door, Container Apps, the database server and the key vault MUST send their required log
-categories to that workspace in resource-specific tables; the database MUST log connections and
-disconnections; and the subscription's Administrative, Security, Policy and Alert Activity Log
-categories MUST reach the workspace, unless the environment declares that an organization-level
-export replaces it. The workspace MUST refuse shared-key access.
+categories to that workspace, in resource-specific tables wherever the resource offers them and
+otherwise in the shared diagnostics table, which then has the same retention; the database MUST log
+connections and disconnections; and the subscription's Administrative, Security, Policy and Alert
+Activity Log categories MUST reach the workspace, unless the environment declares that an
+organization-level export replaces it. The workspace MUST refuse shared-key access.
 
 #### Scenario: Retention is set on every security table
 
@@ -291,7 +294,7 @@ export replaces it. The workspace MUST refuse shared-key access.
 #### Scenario: Platform resources send their logs
 
 - **WHEN** an environment's IaC is statically checked
-- **THEN** Front Door, the Container Apps environment, the database server and the key vault each send their required categories to the workspace in resource-specific tables, and the database logs connections and disconnections
+- **THEN** Front Door, the Container Apps environment, the database server and the key vault each send their required categories to the workspace, in resource-specific tables wherever the resource offers them and otherwise in the shared diagnostics table, and the database logs connections and disconnections
 
 #### Scenario: The control plane is logged
 

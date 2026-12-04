@@ -29,11 +29,13 @@ ecosystems, not only npm, because the 14-day rule is not npm-specific.
 
 ### Pinned image digests
 
-| Image                     | Pinned in                                                                            | Tracking mechanism                                                | Owner    |
-| ------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------- | -------- |
-| `postgres:18`             | `scripts/ci/Dockerfile.images` (read by `dast.sh`), `ci.yml` services                | Dependabot `docker`, `/scripts/ci`; `ci.yml` copy updated by hand | Platform |
-| `ghcr.io/cerbos/cerbos`   | `compose.yaml`, `ci.yml`, `scripts/dev/start-cerbos.sh`, `scripts/policy-compile.sh` | Dependabot `docker`, `/`; the other copies updated by hand        | Platform |
-| `ghcr.io/zaproxy/zaproxy` | `scripts/ci/Dockerfile.images` (read by `dast.sh`), `ci.yml` `docker_name`           | Dependabot `docker`, `/scripts/ci`; `ci.yml` copy updated by hand | Platform |
+| Image                                  | Pinned in                                                                            | Tracking mechanism                                                | Owner    |
+| -------------------------------------- | ------------------------------------------------------------------------------------ | ----------------------------------------------------------------- | -------- |
+| `postgres:18`                          | `scripts/ci/Dockerfile.images` (read by `dast.sh`), `ci.yml` services                | Dependabot `docker`, `/scripts/ci`; `ci.yml` copy updated by hand | Platform |
+| `ghcr.io/cerbos/cerbos`                | `compose.yaml`, `ci.yml`, `scripts/dev/start-cerbos.sh`, `scripts/policy-compile.sh` | Dependabot `docker`, `/`; the other copies updated by hand        | Platform |
+| `ghcr.io/zaproxy/zaproxy`              | `scripts/ci/Dockerfile.images` (read by `dast.sh`), `ci.yml` `docker_name`           | Dependabot `docker`, `/scripts/ci`; `ci.yml` copy updated by hand | Platform |
+| `bridgecrew/checkov`                   | `scripts/ci/Dockerfile.images` (`046`; read by `infra-check.sh` from task 1.4)       | Dependabot `docker`, `/scripts/ci`                                | Platform |
+| `otel/opentelemetry-collector-contrib` | `scripts/ci/Dockerfile.images` (`046`; read by the collector test of group 3)        | Dependabot `docker`, `/scripts/ci`                                | Platform |
 
 `apps/api/src/dependabot-config.test.ts` fails when a digest is pinned only
 where no `docker` entry reads it.
@@ -190,12 +192,13 @@ Updates made because `pnpm audit --prod --audit-level=high` reported an
 advisory. Each one moves to the first patched release, the smallest change that
 removes the vulnerable code, and the full test suite runs against it.
 
-| Date       | Package                                                                        | From → to       | Advisory                                                                                                                          |
-| ---------- | ------------------------------------------------------------------------------ | --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-11-15 | `better-auth`, `@better-auth/api-key`, `@better-auth/drizzle-adapter` (pinned) | 1.7.6 → 1.7.7   | GHSA-965c-763c-88jm (critical, OAuth state used as a magic link), GHSA-r4xp-prcw-77qf (high, OAuth Proxy sign-in as another user) |
-| 2026-11-15 | `zod`                                                                          | ^4.6.5 → ^4.6.6 | GHSA-mrhx-c7xc-m3w5 (high, memory exhaustion on oversized constrained collections)                                                |
-| 2026-11-15 | `re2js`                                                                        | ^2.8.6 → ^2.8.7 | GHSA-gg6h-894w-4m9c (high, quadratic lookbehind matching)                                                                         |
-| 2026-11-15 | `vite` (root devDependency; also `better-auth > vitest > vite`)                | ^8.3.1 → ^8.3.3 | GHSA-587h-7wmj-h5pm (high, `launch-editor` on Windows) and the two moderate `launch-editor` advisories                            |
+| Date       | Package                                                                        | From → to         | Advisory                                                                                                                                                                                              |
+| ---------- | ------------------------------------------------------------------------------ | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-15 | `better-auth`, `@better-auth/api-key`, `@better-auth/drizzle-adapter` (pinned) | 1.7.6 → 1.7.7     | GHSA-965c-763c-88jm (critical, OAuth state used as a magic link), GHSA-r4xp-prcw-77qf (high, OAuth Proxy sign-in as another user)                                                                     |
+| 2026-11-15 | `zod`                                                                          | ^4.6.5 → ^4.6.6   | GHSA-mrhx-c7xc-m3w5 (high, memory exhaustion on oversized constrained collections)                                                                                                                    |
+| 2026-11-15 | `re2js`                                                                        | ^2.8.6 → ^2.8.7   | GHSA-gg6h-894w-4m9c (high, quadratic lookbehind matching)                                                                                                                                             |
+| 2026-11-15 | `vite` (root devDependency; also `better-auth > vitest > vite`)                | ^8.3.1 → ^8.3.3   | GHSA-587h-7wmj-h5pm (high, `launch-editor` on Windows) and the two moderate `launch-editor` advisories                                                                                                |
+| 2026-12-04 | `pnpm` (`packageManager`, now with its `+sha512` hash; `046` Q54)              | 10.33.0 → 10.34.9 | GHSA-vq4v-j7r6-jq4m, GHSA-c59q-g84q-2gj5, GHSA-vx52-2968-3vc6 and GHSA-5wx6-mg75-v57r (high), GHSA-w8f5-6m3h-r453 (moderate); found by task 1.2's advisory check, not by `pnpm audit` ([pnpm](#pnpm)) |
 
 The `@better-auth/api-key` storage notes below were re-checked against 1.7.7:
 the cited lines are unchanged. The three things `044` relies on were re-checked
@@ -668,3 +671,163 @@ provenance is recorded here.
 - **Matching**: exact, against the candidate after NFC normalization and
   lower-casing. The breached-password check (Q23) remains the main control;
   this list is the offline layer.
+
+## Infrastructure and CI tools (`046`)
+
+Pinned by `046-azure-deployment-and-first-release` (task 1.2, design D1 to D10
+and D17) for the IaC checks, the image build, the image scan and the
+telemetry collector. Reviewed on 2026-12-04. Each pin is the latest release
+published at least 14 days earlier, that is on or before 2026-11-20 (`003`
+Q43), checked against the project's published security advisories. None of
+these tools is in the npm graph, so `pnpm audit` does not see them: each runs
+from an image pinned by digest or from a release binary verified by SHA-256
+before it runs, the way `scripts/ci/gitleaks.sh` does. No third-party wrapper
+action is used (`046` Q24).
+
+| Tool                                           | Version or digest                                                       | Published                                                      | Publisher                                      | License                                | Advisory check                                                                                                                                                                                                                                                                                                     | How CI runs it                                                                                                                              |
+| ---------------------------------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| OpenTofu                                       | 1.13.9                                                                  | 2026-11-05                                                     | OpenTofu (Linux Foundation)                    | MPL-2.0                                | 1.13.10 (2026-11-23, Go GO-2026-6859) and 1.13.11 (2026-11-30, GHSA-fcgm-g35j-h6rw, high, SSH `bastion_host_key` ignored) are under 14 days old. GHSA-fcgm-g35j-h6rw affects only provisioner `connection` blocks with a bastion host, which Tayzu does not use                                                    | Release binary, SHA-256 from `tofu_1.13.9_SHA256SUMS`, in `scripts/ci/infra-check.sh` (`infra` job, task 1.4)                               |
+| `hashicorp/azurerm` provider                   | 5.14.0                                                                  | 2026-11-13                                                     | HashiCorp (mirrored by the OpenTofu registry)  | MPL-2.0                                | No published advisory in the provider's repository                                                                                                                                                                                                                                                                 | Committed `infra/.terraform.lock.hcl` with the hashes of every CI platform (task 1.4)                                                       |
+| `azure/azapi` provider                         | 2.14.0                                                                  | 2026-11-17                                                     | Microsoft (Azure)                              | MPL-2.0                                | No published advisory in the provider's repository                                                                                                                                                                                                                                                                 | Committed `infra/.terraform.lock.hcl` (task 1.4)                                                                                            |
+| TFLint                                         | 0.66.0                                                                  | 2026-11-08                                                     | terraform-linters                              | MPL-2.0                                | No published advisory; the Go security fix of 0.65.0 (Go 1.26.10) is included                                                                                                                                                                                                                                      | Release binary, SHA-256 from `checksums.txt`, in `infra-check.sh`                                                                           |
+| `tflint-ruleset-azurerm`                       | 0.33.0                                                                  | 2026-10-25                                                     | terraform-linters                              | MPL-2.0                                | No published advisory; 0.33.0 builds with Go 1.27.3 and handles the resources removed in `azurerm` 5                                                                                                                                                                                                               | Plugin binary, SHA-256 from `checksums.txt`, placed in `TFLINT_PLUGIN_DIR` (no `tflint --init` download, N15)                               |
+| Checkov                                        | 3.4.6, `bridgecrew/checkov@sha256:b4b7e9d4…4571bff`                     | 2026-11-19 (PyPI and Docker Hub; image created 2026-11-19)     | Bridgecrew / Prisma Cloud (Palo Alto Networks) | Apache-2.0                             | The repository shows no published security advisory                                                                                                                                                                                                                                                                | Image by digest (`scripts/ci/Dockerfile.images`, stage `checkov`) in `infra-check.sh` and the Checkov policy tests                          |
+| Grype (image vulnerability scanner, `046` Q48) | 0.122.1                                                                 | 2026-11-18                                                     | Anchore                                        | Apache-2.0                             | The only advisory, GHSA-6gxw-85q2-q646 (high), affects versions below 0.104.1; 0.122.0 and 0.121.x remediated dependency CVEs                                                                                                                                                                                      | Release binary, SHA-256 from `grype_0.122.1_checksums.txt`, in `scripts/ci/image-scan.sh` over each image's SBOM (`image` job, 2.6 and 2.7) |
+| OTel Collector contrib                         | 0.165.0, `otel/opentelemetry-collector-contrib@sha256:e40d61f1…e618cea` | 2026-11-07 (image created 2026-11-07)                          | OpenTelemetry (CNCF)                           | Apache-2.0                             | The 2026 contrib advisories concern components Tayzu does not use (OpAMP Supervisor GHSA-c35f-chp7-9chr, the YANG gRPC receiver GHSA-6qvg-78vr-vgm7, the Sentry exporter, the GitHub and Prometheus receivers, the OIDC extension); GHSA-pjv4-3c63-699f (`azure_auth` server side) affects 0.124.0 to 0.150.0 only | Image by digest (`scripts/ci/Dockerfile.images`, stage `otel-collector`) in the collector test (group 3) and as the collector app's image   |
+| Node 22 build image                            | `node:22.23.5-trixie-slim@sha256:68c76cfa…db042b64`                     | Node 22.23.5: 2026-11-11 (security release); digest 2026-11-11 | Docker Official Images / Node.js               | MIT (Node.js); Debian package licenses | 22.23.5 is the latest 22.x on `nodejs.org`; the image is scanned by Grype in the `image` job                                                                                                                                                                                                                       | Build stage of the root `Dockerfile`, `FROM` by digest (task 2.1)                                                                           |
+| Distroless Node 22 runtime image               | `gcr.io/distroless/nodejs22-debian13:nonroot@sha256:39c66687…abb45b501` | digest uploaded 2026-11-12 (Node v22.23.5)                     | Google (GoogleContainerTools/distroless)       | Apache-2.0; Debian package licenses    | Scanned by Grype in the `image` job. `nodejs22-debian12` is deprecated (tags `deprecated-public-image-*`, last push 2026-02-14), so the Debian 13 image is used                                                                                                                                                    | Runtime stage of the root `Dockerfile`, `FROM` by digest (task 2.1)                                                                         |
+
+The full digests are:
+
+```dockerfile
+FROM bridgecrew/checkov:3.4.6@sha256:b4b7e9d419ddb9ae7a257678ee39cb5d9e5569f604723297dd9cec7fd4571bff AS checkov
+FROM otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea AS otel-collector
+FROM node:22.23.5-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64 AS node-build
+FROM gcr.io/distroless/nodejs22-debian13:nonroot@sha256:39c66687298417dbf3ff2fb8b6012c20554494e16414ef7afd07b9abbb45b501 AS node-runtime
+```
+
+Each is a multi-arch index digest, recomputed as the SHA-256 of the manifest
+bytes and equal to the registry's `Docker-Content-Digest`. The Node build
+digest is the one `docker-library/repo-info` recorded for
+`22.23.5-trixie-slim` on 2026-11-11; the tag now points at a 2026-11-24
+rebuild, under 14 days old. Trixie (Debian 13) matches the Debian 13 runtime.
+The runtime image has no shell, no npm and no pnpm, and runs as user 65532.
+The Node images belong to the root `Dockerfile` (task 2.1), which the existing
+`docker` entry for `/` reads, so they are not in
+`scripts/ci/Dockerfile.images`.
+
+### Release archive checksums
+
+SHA-256 of the release archives, from each release's checksum file. The
+OpenTofu, TFLint and Grype releases also sign that file; the signature is not
+verified, as for gitleaks.
+
+| Archive                                   | SHA-256                                                            |
+| ----------------------------------------- | ------------------------------------------------------------------ |
+| `tofu_1.13.9_linux_amd64.tar.gz`          | `b34b327cc1ef07178207b6f2cd1f5276537d3e5b7be316500f6dac50d4c0a857` |
+| `tofu_1.13.9_linux_arm64.tar.gz`          | `5dc196dde75b667e4806d358310ec96742774cd0993c54c1237efee5644b69b8` |
+| `tofu_1.13.9_darwin_amd64.tar.gz`         | `347e2e5a2cfe2f368829572d308b2e7c1e0486b20a1779090ff06360f7551e4f` |
+| `tofu_1.13.9_darwin_arm64.tar.gz`         | `496f4c3064b5c3bff79174b3dae4faaf65a66774eb8e2bf074f895412c5f124f` |
+| `tflint_linux_amd64.zip` (0.66.0)         | `22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e` |
+| `tflint_linux_arm64.zip` (0.66.0)         | `1105a0a5ddee7cdac7957a3475571a946b839192ea1bc0c722c6c4686001067e` |
+| `tflint_darwin_amd64.zip` (0.66.0)        | `e2d98b60adb2602a252ee9efb036e237edf13c8fda91f4d513d3357e1a01a889` |
+| `tflint_darwin_arm64.zip` (0.66.0)        | `859b26af07ead7e65cee7eec9d050b2e2571dc28395b7a39191cae088cd67803` |
+| `tflint-ruleset-azurerm_linux_amd64.zip`  | `cd372389bd9ef17096ed7a9fbd856c0122521df141301685e974b269322819a8` |
+| `tflint-ruleset-azurerm_linux_arm64.zip`  | `defe24ecc0b7d86629e1e9cb949e95b8cafc775bacd8d916f6d67a1b8c5b0928` |
+| `tflint-ruleset-azurerm_darwin_amd64.zip` | `86f32c79befda94cb0ff2e50b98f189c3f98ba75aad1ded5146f0e2eb9e9904c` |
+| `tflint-ruleset-azurerm_darwin_arm64.zip` | `af434684e202bdac741bff19425417b2848f807624be130877a0e3fe7a1ed531` |
+| `grype_0.122.1_linux_amd64.tar.gz`        | `f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538` |
+| `grype_0.122.1_linux_arm64.tar.gz`        | `819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da` |
+| `grype_0.122.1_darwin_amd64.tar.gz`       | `8063aef11b52e6da342068aa6980e92f40b28849eff990c8375a0a8e6b6dfbc5` |
+| `grype_0.122.1_darwin_arm64.tar.gz`       | `8bbb3c01695d1e954875cf9f7403c5d3cdb652caf763867955fad520e3cd6c00` |
+
+The provider archives' SHA-256 (OpenTofu registry `download` API):
+
+| Provider                   | linux_amd64                                                        | linux_arm64                                                        | darwin_arm64                                                       |
+| -------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `hashicorp/azurerm` 5.14.0 | `1aeb9f1821738984ed8891180be54a6f22acdccfd34b8f94028f97a30a114bc0` | `105375e4459b24a68f56392bbd9378000f9798ee9b593b45646e74edd638a7d3` | `b0f88dab7b4ded249afe66b7bb1b47d344f6d887c494dcb3f6aa6f07b7ef18f7` |
+| `azure/azapi` 2.14.0       | `5b29d4767193fd159f537aa210d4d0440eea5b56509ea419ae23d2016e45529d` | `8394cdf5e9a0c2e3a52677329b0d2da3956fadafc0a197b1ad7f67c0c08b72ca` | `037eecc3d75bd594c16b911ce5e7590fa8c81aa3e5a0c35c74da6d2533e401f6` |
+
+The lock file's `h1:` and `zh:` hashes are produced by `tofu providers lock`
+in task 1.4.
+
+### Licenses of the tools
+
+Apache-2.0 and MIT are on the allowlist. OpenTofu, both providers, TFLint and
+its ruleset are MPL-2.0: they run only in CI and in the deployment workflow,
+never ship in the API image, and Tayzu does not modify them, so they fall
+under the accepted build-only use of MPL-2.0 above (`003` Q26, Q40 and Q50).
+The Debian packages inside the two Node images carry their own licenses; the
+Syft SBOM of each image (task 2.7) records them.
+
+### Scanner choice: Grype over Trivy (`046` Q48)
+
+Grype was chosen. Trivy was compromised in March 2026 (the TeamPCP attack): a
+malicious v0.69.4 binary, hijacked `trivy-action` and `setup-trivy` tags, and
+malicious Docker Hub images v0.69.5 and v0.69.6 (GHSA-69fq-xp46-6x23,
+CVE-2026-33634). Grype comes from Anchore, the vendor of the Syft already
+pinned in `scripts/ci/syft.sh` (1.52.0), reads Syft SBOMs natively
+(`grype sbom:<file>`), and signs its release checksums with a sigstore bundle.
+Trivy's latest eligible release would have been 0.76.2 (2026-11-05).
+
+Grype downloads its vulnerability database at run time from
+`https://grype.anchore.io/databases` (`LatestURL` in
+`grype/db/v6/distribution/client.go` at v0.122.1), so **the `image` job needs
+the `grype.anchore.io` host**. Whether to pin the database (an offline import)
+instead of updating it on every run is left to task 2.6.
+
+### pnpm
+
+`package.json`'s `packageManager` pins `pnpm@10.34.9` with its `+sha512`
+integrity hash (N15, `046` Q54, commit `8d87f50`). pnpm 10.34.9 was published
+on 2026-10-25 and is the latest 10.x. The previous pin, 10.33.0, was affected
+by four high advisories: GHSA-vq4v-j7r6-jq4m, GHSA-c59q-g84q-2gj5 and
+GHSA-vx52-2968-3vc6 (fixed in 10.34.5), and GHSA-5wx6-mg75-v57r ("manifest
+identity spoof satisfies allowBuilds", fixed in 10.34.2); and by the moderate
+GHSA-w8f5-6m3h-r453 (fixed in 10.34.8). The moderate GHSA-8phr-vrxr-cgqc is
+fixed only in 11.28.1, with no 10.x fix; like every moderate advisory it is
+tracked without an SLA (Fix SLA above) until a move to pnpm 11.
+
+### Dependabot for the tools
+
+`scripts/ci/Dockerfile.images` holds the Checkov and collector digests, so the
+existing `docker` entry for `/scripts/ci` proposes their updates. The
+`terraform` ecosystem for `/infra` and the `docker` directories
+`/config/cerbos` and the collector's are added by the tasks that create those
+directories (1.4, 2.2 and group 3), because Dependabot reports an error for a
+directory that does not exist. The binaries verified by SHA-256 (OpenTofu,
+TFLint and its ruleset, Grype) are read by no ecosystem and are bumped by hand
+under the 14-day rule, as gitleaks and Syft are.
+
+### Sources
+
+- OpenTofu: <https://github.com/opentofu/opentofu/releases>,
+  <https://github.com/opentofu/opentofu/security/advisories>,
+  <https://github.com/opentofu/opentofu/security/advisories/GHSA-fcgm-g35j-h6rw>.
+- Providers:
+  <https://registry.terraform.io/v2/providers/hashicorp/azurerm?include=provider-versions>,
+  <https://registry.terraform.io/v2/providers/azure/azapi?include=provider-versions>,
+  <https://registry.opentofu.org/v1/providers/hashicorp/azurerm/5.14.0/download/linux/amd64>,
+  <https://registry.opentofu.org/v1/providers/azure/azapi/2.14.0/download/linux/amd64>,
+  <https://github.com/hashicorp/terraform-provider-azurerm/security/advisories>,
+  <https://github.com/Azure/terraform-provider-azapi/security/advisories>.
+- TFLint: <https://github.com/terraform-linters/tflint/releases>,
+  <https://github.com/terraform-linters/tflint/security/advisories>,
+  <https://github.com/terraform-linters/tflint-ruleset-azurerm/releases>.
+- Checkov: <https://pypi.org/pypi/checkov/json>,
+  <https://hub.docker.com/r/bridgecrew/checkov/tags>,
+  <https://github.com/bridgecrewio/checkov/security/advisories>.
+- Grype and Trivy: <https://github.com/anchore/grype/releases>,
+  <https://github.com/anchore/grype/security/advisories>,
+  <https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23>,
+  <https://www.aquasec.com/blog/trivy-supply-chain-attack-what-you-need-to-know/>.
+- Collector:
+  <https://github.com/open-telemetry/opentelemetry-collector-contrib/releases>,
+  <https://github.com/open-telemetry/opentelemetry-collector-contrib/security/advisories>,
+  <https://hub.docker.com/r/otel/opentelemetry-collector-contrib/tags>.
+- Node images: <https://nodejs.org/dist/index.json>,
+  <https://github.com/docker-library/repo-info/commits/master/repos/node/remote/22.23.5-trixie-slim.md>,
+  <https://gcr.io/v2/distroless/nodejs22-debian13/tags/list>,
+  <https://gcr.io/v2/distroless/nodejs22-debian12/tags/list>.
+- pnpm: <https://registry.npmjs.org/pnpm>,
+  <https://github.com/pnpm/pnpm/security/advisories>.

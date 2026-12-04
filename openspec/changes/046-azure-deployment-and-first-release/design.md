@@ -26,14 +26,16 @@
 - **Repository state** (`origin/master` at `26e0308`, code identical at `153aed1`; the local
   `master` ref of the agent sandbox is stale, so drift-checks use `origin/master`):
   - No `infra/`, no `*.tf`, no application `Dockerfile` or `.dockerignore` (`git ls-files`);
-    `scripts/ci/Dockerfile.images:1-5` is never built and only carries digests that Dependabot,
-    `dast.sh` and `e2e.sh` read (`scripts/ci/e2e.sh:34-37`). `tofu`, `az`, `tflint` and `checkov`
+    `scripts/ci/Dockerfile.images` is never built and only carries digests that Dependabot,
+    `dast.sh` and `e2e.sh` read (`scripts/ci/e2e.sh:34-37`); task 1.2 added the Checkov and
+    collector digests to it (`:8-9`). `tofu`, `az`, `tflint` and `checkov`
     are not installed in the agent sandbox; the Docker CLI is installed, and its daemon may need
     starting.
   - The runtime is TypeScript run by `tsx`: `apps/api/package.json:12` (`start`) and `:17-23` (the
     jobs), while `tsx` is only a root devDependency (`package.json:39`). `pnpm-workspace.yaml`
     keeps `esbuild`'s install script blocked (`allowBuilds: esbuild: false`). `package.json:7`
-    pins `pnpm@10.33.0` without an integrity hash.
+    pinned `pnpm@10.33.0` without an integrity hash; task 1.2 moved it to `pnpm@10.34.9+sha512.…`
+    (commit `8d87f50`, Q54).
   - CI (`.github/workflows/ci.yml`) has jobs `lint-typecheck` (`:15`), `policy-compile` (`:37`),
     `test` (`:47`), `contract-check` (`:96`), `otel-smoke-check` (`:106`), `dependency-audit`
     (`:154`), `gitleaks` (`:170`), `semgrep` (`:182`), `sbom` (`:192`), `dast-zap` (`:210`) and `e2e`
@@ -101,6 +103,155 @@
 - **Task 1.1** (2026-12-04): the VCDM Mode A pre-assessment and the drift-check. Its blocking and
   human questions were answered as Q41 to Q52; its non-blocking gaps (N3 to N26) and the drift items
   are folded into the decisions below as orchestrator fixes.
+- **Task 1.2** (2026-12-04): the tool pins and the facts the design left to it. The pins (version or
+  digest, publisher, license, date, advisory check, how CI runs each, and the release checksums) are
+  in `docs/security/dependencies.md` "Infrastructure and CI tools (`046`)"; the Checkov and collector
+  digests are in `scripts/ci/Dockerfile.images`. Its human questions were answered as Q53 to Q57.
+  One fact per line, with its source:
+  - **Node images for task 2.1** (root `Dockerfile`, not `scripts/ci/Dockerfile.images`): build
+    `node:22.23.5-trixie-slim@sha256:68c76cfad89921b927eae28ba21407475e29d0ce450afcdbe70c1532db042b64`
+    (2026-11-11; the tag now points at a 2026-11-24 rebuild, under 14 days old;
+    <https://github.com/docker-library/repo-info/commits/master/repos/node/remote/22.23.5-trixie-slim.md>,
+    <https://nodejs.org/dist/index.json>); runtime
+    `gcr.io/distroless/nodejs22-debian13:nonroot@sha256:39c66687298417dbf3ff2fb8b6012c20554494e16414ef7afd07b9abbb45b501`
+    (2026-11-12, Node v22.23.5, user 65532, entry point `/nodejs/bin/node`, no shell, npm or pnpm;
+    `nodejs22-debian12` is deprecated; <https://gcr.io/v2/distroless/nodejs22-debian13/tags/list>).
+  - **Scanner (Q48)**: Grype 0.122.1, not Trivy, because Trivy was compromised in March 2026
+    (GHSA-69fq-xp46-6x23, CVE-2026-33634;
+    <https://github.com/aquasecurity/trivy/security/advisories/GHSA-69fq-xp46-6x23>); Grype reads
+    Syft SBOMs natively and fetches its database from `grype.anchore.io`, a host the `image` job
+    needs (`grype/db/v6/distribution/client.go` at v0.122.1; <https://github.com/anchore/grype/releases>).
+  - **State encryption (Q30)**: OpenTofu 1.13.9 has a native `azure_vault` key provider (with
+    `pbkdf2`, `aws_kms`, `gcp_kms`, `openbao`, `external`), so D2 uses it; with an RSA key it calls
+    Key Vault Encrypt and Decrypt, so the plan and apply identities need `keys/encrypt/action` and
+    `keys/decrypt/action` on their environment's key (Key Vault Crypto User or a custom role)
+    (<https://raw.githubusercontent.com/opentofu/opentofu/v1.13.9/website/docs/language/state/encryption.mdx>).
+  - **Plan files (Q46)**: a `tofu plan -out` file is encrypted only if the `encryption` block has a
+    `plan { ... enforced = true }` block next to `state { ... enforced = true }`
+    (<https://opentofu.org/docs/language/state/encryption/>).
+  - **Administrator password (Q41)**: `azurerm` 5.14.0 has `administrator_password_wo` and
+    `administrator_password_wo_version`, and OpenTofu 1.11 and later stores write-only attributes as
+    null, so D2's first branch applies; the value comes from an ephemeral source (`random_password`
+    would need `hashicorp/random`, which the design does not name)
+    (<https://raw.githubusercontent.com/hashicorp/terraform-provider-azurerm/v5.14.0/website/docs/r/postgresql_flexible_server.html.markdown>,
+    <https://opentofu.org/docs/language/ephemerality/write-only-attributes/>).
+  - **Key material in the state (Q41)**: `azurerm` 5.14.0 exports the ACS keys and connection
+    strings, the Application Insights instrumentation key and connection string, and the Log
+    Analytics shared keys (even with local authentication off), so ACS
+    (`Microsoft.Communication/communicationServices@2026-03-18`, `location = "global"`,
+    `dataLocation = "Europe"`, `disableLocalAuth = true`) and Application Insights
+    (`Microsoft.Insights/components`, `DisableLocalAuth = true`) are declared through `azapi` with no
+    key-bearing `response_export_values`, and the workspace shared keys stay a residual (Risks)
+    (<https://learn.microsoft.com/en-us/azure/templates/microsoft.communication/communicationservices>,
+    <https://learn.microsoft.com/en-us/azure/azure-monitor/app/azure-ad-authentication>,
+    <https://raw.githubusercontent.com/Azure/terraform-provider-azapi/v2.14.0/docs/resources/resource.md>).
+  - **Database SKU**: `GP_Standard_D2ds_v5`, which the `azurerm` 5.14.0 validator accepts with
+    `version = "18"`
+    (<https://raw.githubusercontent.com/hashicorp/terraform-provider-azurerm/v5.14.0/internal/services/postgres/validate/flexible_server_sku_name.go>).
+  - **WAF rule sets**: `Microsoft_DefaultRuleSet` 2.2 (OWASP CRS 3.3.4, action `Block`) and
+    `Microsoft_BotManagerRuleSet` 1.1; `azurerm` 5.14.0 documents DRS up to 2.1 but only rejects
+    versions below 1.1, so 2.2 falls back to 2.1 if the API rejects it
+    (<https://learn.microsoft.com/en-us/azure/web-application-firewall/afds/waf-front-door-drs>).
+  - **Container Apps logs**: `logs_destination = "azure-monitor"` with a diagnostic setting sends
+    the resource-specific `ContainerAppConsoleLogs` and `ContainerAppSystemLogs`; `log-analytics`
+    would wire the workspace through its shared key, against Q41
+    (<https://learn.microsoft.com/en-us/azure/container-apps/log-options>).
+  - **Front Door logs**: Front Door Premium has no resource-specific table; its
+    `FrontDoorAccessLog`, `FrontDoorHealthProbeLog` and `FrontDoorWebApplicationFirewallLog` go to
+    `AzureDiagnostics` (Q56) (<https://learn.microsoft.com/en-us/azure/frontdoor/monitor-front-door-reference>).
+  - **Key Vault logs**: `AZKVAuditLogs` (category `AuditEvent`) and
+    `AZKVPolicyEvaluationDetailsLogs`, resource-specific with
+    `log_analytics_destination_type = "Dedicated"`
+    (<https://learn.microsoft.com/en-us/azure/key-vault/general/monitor-key-vault-reference>).
+  - **Application Insights and Activity Log tables**: `AppTraces`, `AppExceptions`, `AppRequests`,
+    `AppDependencies`, `AppMetrics` and `AzureActivity`; an Analytics-plan table allows 4 to 730
+    days interactive and up to 4 383 days total, so 365/730 is valid on every table above
+    (<https://learn.microsoft.com/en-us/azure/azure-monitor/logs/data-retention-configure>).
+  - **Job actions**: `microsoft.app/jobs/read` and `microsoft.app/jobs/start/action`, plus
+    `microsoft.app/jobs/executions/read` to wait for an execution's terminal state (D9)
+    (<https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/compute>).
+  - **ACS send with an Entra token**: `Microsoft.Communication` has no data actions; the only set
+    Microsoft documents is `CommunicationServices/Read`, `CommunicationServices/Write` and
+    `EmailServices/write`, and the built-in Communication and Email Service Owner grants every
+    Communication and Email operation, so no built-in role is that narrow (Q55)
+    (<https://learn.microsoft.com/en-us/azure/communication-services/quickstarts/email/send-email-smtp/smtp-authentication>,
+    <https://learn.microsoft.com/en-us/azure/role-based-access-control/permissions/integration>).
+  - **`pnpm deploy` (D7)**: pnpm 10 needs `--legacy` without `injectWorkspacePackages`, so the
+    command is `pnpm deploy --legacy --filter @tayzu/api --prod /out`; with no `files` field, tests
+    and fixtures are trimmed through `.dockerignore` (<https://pnpm.io/10.x/cli/deploy>).
+  - **Checkov 3.4.6**: `--external-checks-dir` loads YAML custom policies (it also runs any `.py` in
+    that directory, so `infra/__fixtures__/checkov/` holds YAML only), and `--var-file` works with
+    `-d infra`, `*.tfvars.json` included
+    (<https://raw.githubusercontent.com/bridgecrewio/checkov/3.4.6/checkov/common/util/ext_argument_parser.py>).
+  - **State lease (N6)**: no lease-only data action exists (Lease Blob needs `blobs/write`), so the
+    plan identity under Storage Blob Data Reader runs `tofu plan -lock=false`
+    (<https://learn.microsoft.com/en-us/rest/api/storageservices/lease-blob>).
+  - **Private Link origin (N8)**: confirmed: the API app `external_enabled = true`, the collector
+    `false`, and `public_network_access = "Disabled"` on the environment, which private endpoints
+    require; the private endpoint connection is approved by hand
+    (<https://learn.microsoft.com/en-us/azure/container-apps/how-to-integrate-with-azure-front-door>,
+    <https://learn.microsoft.com/en-us/azure/container-apps/networking>).
+  - **Cloud Shell VNET isolation (Q47)**: a container subnet delegated to
+    `Microsoft.ContainerInstance/containerGroups`, a relay namespace with a private endpoint and
+    `privatelink.servicebus.windows.net`, a storage account with default-deny network rules, all in
+    one resource group and the VNET's region; the tenant's Azure Container Instance Service principal
+    needs Network Contributor on the VNET and Contributor on the relay, which the apply identity's
+    RBAC condition must allow (<https://learn.microsoft.com/en-us/azure/cloud-shell/vnet/deployment>,
+    <https://raw.githubusercontent.com/Azure/azure-quickstart-templates/master/demos/cloud-shell-vnet/azuredeploy.json>).
+  - **Collector exporter (D8)**: in contrib 0.165.0 the exporter is `azure_monitor` (renamed from
+    `azuremonitor`, beta), authenticates with a managed identity through the `azure_auth`
+    extension, has no `retry_on_failure`, and has a `sending_queue` that is off by default (Q56)
+    (<https://raw.githubusercontent.com/open-telemetry/opentelemetry-collector-contrib/v0.165.0/exporter/azuremonitorexporter/metadata.yaml>).
+  - **Collector self-telemetry (Q44)**: `service::telemetry::metrics::readers` with a periodic OTLP
+    exporter; documented names `otelcol_exporter_send_failed_{spans,log_records,metric_points}`,
+    `otelcol_exporter_queue_size`, `otelcol_exporter_queue_capacity`, `otelcol_receiver_refused_*`,
+    with no `_total` suffix since 0.152.0, and no `otelcol_processor_refused_*` (Q56)
+    (<https://opentelemetry.io/docs/collector/internal-telemetry/>).
+  - **Region (Q53)**: North Europe offers PostgreSQL 18 GA
+    (<https://learn.microsoft.com/en-us/azure/postgresql/configure-maintain/concepts-supported-versions>),
+    Intel with SSD v3 to v6 (so `D2ds_v5` and `_v6`), same-zone HA and geo-redundant backup, no
+    Burstable tier, and zone-redundant HA marked `$`, "new zone-redundant HA deployments are
+    temporarily blocked", like West Europe
+    (<https://learn.microsoft.com/en-us/azure/postgresql/overview#azure-regions>).
+  - **Same-zone fallback**: the portal and CLI (`--allow-same-zone`) can fall back to a same-zone
+    standby and migrate to zone-redundant later, but the ARM schema offers only
+    `highAvailability.mode` `Disabled`, `SameZone` or `ZoneRedundant`, so the IaC declares
+    `SameZone`
+    (<https://learn.microsoft.com/en-us/azure/postgresql/high-availability/concepts-high-availability>,
+    <https://learn.microsoft.com/en-us/azure/templates/microsoft.dbforpostgresql/flexibleservers?pivots=deployment-language-bicep>).
+  - **HA SLA and exceptions**: zone-redundant HA 99.99 %, same-zone HA 99.95 %, no HA 99.9 %
+    (<https://learn.microsoft.com/en-us/azure/reliability/reliability-postgresql-flexible-server>);
+    an exception is a "Service and subscription limits" support request
+    (<https://learn.microsoft.com/en-us/azure/postgresql/troubleshoot/how-to-resolve-capacity-errors>).
+  - **The rest of North Europe**: three availability zones, paired with West Europe
+    (<https://learn.microsoft.com/en-us/azure/reliability/regions-list>); Cloud Shell VNET isolation
+    (<https://learn.microsoft.com/en-us/azure/cloud-shell/vnet/overview>); Front Door Private Link
+    origins (<https://learn.microsoft.com/en-us/azure/frontdoor/private-link#region-availability>);
+    workload-profiles environments
+    (<https://learn.microsoft.com/en-us/azure/container-apps/workload-profiles-overview>) and jobs
+    (<https://learn.microsoft.com/en-us/azure/container-apps/jobs>); 365/730 retention with no
+    regional exception (data-retention page above).
+  - **ACS Email lifecycle (Q57)**: ACS is created in a geography (Europe), so the region does not
+    matter to it, but Microsoft lists ACS Email as retired: migration before 2028-09-30, onboarding
+    of retiring services limited since 2026-10-23, security and critical fixes only
+    (<https://learn.microsoft.com/en-us/azure/communication-services/acs-retirement-and-breaking-changes-guide>,
+    <https://learn.microsoft.com/en-us/azure/communication-services/concepts/privacy>).
+  - **Not verified by task 1.2**, each to fill at pin time by the task named or a `049` gate:
+    (1) the action list of Communication and Email Service Owner, to fill at pin time (task 7.3),
+    and whether the Q55 role is enough for the REST/SDK send path, a `049` gate; (2) a
+    resource-specific PostgreSQL log table, to fill at pin time (task 8.2), else `AzureDiagnostics`
+    (<https://learn.microsoft.com/en-us/azure/postgresql/monitor/concepts-logging>); (3) whether
+    `azapi` 2.14.0's schema accepts `communicationServices@2026-03-18`, and the
+    `Microsoft.Insights/components` API version, to fill at pin time (tasks 1.4 and 5.4, by
+    `tofu validate`); (4) whether the Front Door API accepts DRS 2.2, a `049` gate (first plan and
+    apply; fallback 2.1); (5) Front Door Private Link in the chosen region: verified for North
+    Europe (above); (6) whether a Storage Blob Data Reader identity can `tofu init` and
+    `tofu plan -lock=false`, a `049` gate; (7) whether to pin Grype's database (offline import),
+    to fill at pin time (task 2.6); (8) whether the Cloud Shell storage account needs shared-key
+    access, to fill at pin time (task 5.6), else a `049` gate; (9) the signatures of the OpenTofu
+    sums file, TFLint's keyless signature and Grype's sigstore bundle, not verified, as for
+    gitleaks, to fill at pin time if tasks 1.4 or 2.6 verify them; (10) the lock file's `h1:`
+    hashes, to fill at pin time (task 1.4, `tofu providers lock`).
 - **Terminology.** "Sandbox" here always means the **Azure sandbox environment**. The Claude Code
   cloud sandbox where agents run is called the "agent sandbox".
 - **References** (`openspec/project.md` §22). No row of the relevance matrix names `046` or `049`
@@ -154,8 +305,8 @@
   the budget amounts, the Visma Connect client id) are required variables with no default, supplied
   in `049` as GitHub environment variables (`TF_VAR_*`); the address and budget variables are
   `sensitive = true` (N5).
-- Region (Q3): one EU region for every resource; task 1.2 records which of West Europe and Sweden
-  Central offers PostgreSQL 18 GA and the other services, and asks in chat if both do.
+- Region (Q3, Q53): one EU region for every resource, **North Europe** (`northeurope`), chosen by
+  the human after task 1.2 found PostgreSQL 18 GA and every other service there (Context).
 - _Alternatives_: one root per environment (duplication drift, rejected by Q2); HCL `.tfvars`
   (needs a parser in tests); OpenTofu workspaces (state per workspace, but hides the environment
   from file-level review).
@@ -256,14 +407,18 @@
   path (D17); private DNS zones for the database and the vault linked to the VNET.
 - **Network security groups** (N11): the database subnet accepts 5432 only from the Container Apps
   subnet and the operator path; the private-endpoint subnet accepts 443 only from the same two.
-- **PostgreSQL Flexible Server**: major 18 (ADR-0024), General Purpose (Q7; the SKU, for example
-  D2ds, is a variable task 1.2 confirms), private access, `public_network_access_enabled = false`,
+- **PostgreSQL Flexible Server** in North Europe (Q53): major 18 (ADR-0024), General Purpose (Q7;
+  the SKU is a variable, `GP_Standard_D2ds_v5` from task 1.2), private access,
+  `public_network_access_enabled = false`,
   `require_secure_transport = on`, `azure.extensions = PG_TRGM` (B4), `log_connections` and
   `log_disconnections` on (Q45), `backup_retention_days = 7` (B5),
   `geo_redundant_backup_enabled = false` (Q7, keeps `docs/security/data-retention.md:263-271`
-  true), zone-redundant HA in production only. Entra authentication on with a PIM group as Entra
-  administrator; password authentication on, because the runtime roles connect with passwords. The
-  administrator password follows D2 "What the state holds" (Q41).
+  true), and high availability in production only, declared explicitly as **same-zone**
+  (`high_availability.mode = "SameZone"`, Q53), because North Europe blocks new zone-redundant
+  deployments; zone-redundant HA is left to `049`, which retries it or files a support exception and
+  switches through a reviewed IaC change when it is available (Risks). Entra authentication on
+  with a PIM group as Entra administrator; password authentication on, because the runtime roles
+  connect with passwords. The administrator password follows D2 "What the state holds" (Q41).
 - **Roles** (B1, B3): no database role is created by the IaC (data-plane work). `0003`, `0006`,
   `0013`, `0017` and `0018` create roles, and `0006` creates `tayzu_migrator` itself, so the
   rehearsal runbook has the server administrator pre-create `tayzu_migrator` with `CREATEROLE` and
@@ -294,10 +449,15 @@
   tokens. Push only through the pipeline's federated release identity (`AcrPush`, its one push
   assignment); pull only through the workloads' managed identities (`AcrPull`). The residual is in
   Risks.
-- **Email** (C1): a custom role definition, `Tayzu ACS Email Sender`, holding only the actions that
-  Microsoft documents as required to send email with an Entra token (task 1.2 records them and
-  checks whether a built-in role is that narrow, in which case it is used instead), assignable only
-  at the one ACS resource, assigned to the identities of the API and the warning job (the only
+- **Email** (C1, Q55): a custom role definition, `Tayzu ACS Email Sender`, holding only
+  `Microsoft.Communication/CommunicationServices/Read`,
+  `Microsoft.Communication/CommunicationServices/Write` and
+  `Microsoft.Communication/EmailServices/write`, the only set Microsoft documents for sending with an
+  Entra identity (no built-in role is that narrow: Communication and Email Service Owner grants every
+  Communication and Email operation; Context), assignable only at the one sending ACS resource. The
+  residual, that `CommunicationServices/Write` can change the ACS resource itself, is in Risks and
+  `secrets.md`; `049` verifies that the role is enough for the REST/SDK send path. It is assigned to
+  the identities of the API and the warning job (the only
   workloads that declare `ACS_ENDPOINT`, `apps/api/scripts/script-config.ts`; the purge job declares
   only `PURGE_DATABASE_URL`) and to the operator PIM group (a group object id variable; the
   `recover:admin-mfa` CLI uses the operator group).
@@ -372,10 +532,10 @@
 
 - **Application image** (`Dockerfile`, multi-stage): a build stage on the pinned Node 22 image runs
   `pnpm install --frozen-lockfile`, builds `@tayzu/web`, and runs
-  `pnpm deploy --filter @tayzu/api --prod /out` (task 1.2 records the flags pnpm 10 needs for
-  workspace packages); a runtime stage on a distroless Node 22 image (Q27; the alternative is
-  `node:22-bookworm-slim`) copies `/out` and the web `dist`, sets `WEB_DIST_DIR`, runs as the
-  non-root user, and starts `node --import tsx src/main.ts`; each job's command is
+  `pnpm deploy --legacy --filter @tayzu/api --prod /out` (task 1.2: pnpm 10 needs `--legacy`
+  without `injectWorkspacePackages`); a runtime stage on a distroless Node 22 image (Q27; the
+  alternative is `node:22-bookworm-slim`) copies `/out` and the web `dist`, sets `WEB_DIST_DIR`,
+  runs as the non-root user, and starts `node --import tsx src/main.ts`; each job's command is
   `node --import tsx scripts/<job>.ts`, and `db:migrate` runs from the `@tayzu/db` package inside
   `/out`. `tsx` becomes an exact runtime dependency of `@tayzu/api` (Q10); its `esbuild` install
   script stays blocked (`pnpm-workspace.yaml`), which the smoke test proves harmless.
@@ -393,12 +553,16 @@
   source argument, since it scans `dir:.` only), and fails, with no SKIP, when Syft cannot run
   (N14). The red step of tasks 2.2, 2.4 and 2.5 is the Vitest text test
   `apps/api/src/image-smoke-script.test.ts`; `image-smoke.sh` itself is reviewed in the PR (b6).
-- **Vulnerability scan** (Q48): Grype or Trivy, chosen in task 1.2 under the 14-day rule and run
+- **Vulnerability scan** (Q48): Grype 0.122.1, chosen in task 1.2 over Trivy (Context) and run
   from a checksum-verified binary, scans each image's SBOM in the `image` job and fails on a high or
   critical finding that has a fixed version, with waivers through the audited waiver path of
-  `docs/security/dependencies.md:209`.
-- **Dependabot**: `.github/dependabot.yml:36-38` already covers `/`; only `/config/cerbos` and the
-  collector's directory are new, and the comment at `:34` is updated.
+  `docs/security/dependencies.md:212`. The job reaches `grype.anchore.io` for the vulnerability
+  database.
+- **Dependabot**: `.github/dependabot.yml:36-39` already covers `/` and `/scripts/ci`, whose
+  `Dockerfile.images` now carries the Checkov and collector digests (the comment at `:34-35` says
+  so, task 1.2). The `terraform` ecosystem for `/infra` and the `docker` directories
+  `/config/cerbos` and the collector's are added by the tasks that create those directories (1.4,
+  2.2 and 3.1), because Dependabot reports an error for a directory that does not exist.
 - **TLS**: the image trusts Node's bundled roots; whether they verify the Azure server certificate
   under `sslmode=verify-full` is a `049` step (A3).
 
@@ -415,23 +579,26 @@
   - **logs** and **metrics**: `memory_limiter` → `batch`, with no filter and no sampler.
   - No sampler at all in `046`: G2 holds by construction, and the test of D15 fails if a future
     processor drops an exempt name.
-- **Exporter**: the contrib `azuremonitor` exporter to a workspace-based Application Insights
-  resource, with `retry_on_failure` and `sending_queue` set explicitly (Q44); task 1.2 confirms it
-  is maintained in the pinned contrib release (fallback: Azure Monitor's OTLP ingestion if it is
-  generally available by then). Its connection string, an ingestion key of the Application Insights
-  resource, is a Key Vault secret like every other (Q26): the operator copies it into the vault out
-  of band in `049`, and the collector app reads it as a Key Vault reference through its own
-  identity, whose `Key Vault Secrets User` assignment is scoped to that one secret. There is no
-  container-secret exception; the value is never in the IaC, and with the component declared as D2
-  "What the state holds" says, not in the state either.
-- **Self-telemetry** (Q44): the collector's own metrics (`otelcol_exporter_send_failed_*`,
-  `otelcol_processor_refused_*`, the exporter queue size) are exported to the workspace through its
-  telemetry configuration (task 1.2 records the mechanism of the pinned release) and alerted (D11).
+- **Exporter**: the contrib `azure_monitor` exporter (renamed from `azuremonitor`, beta and
+  maintained in contrib 0.165.0, task 1.2) to a workspace-based Application Insights resource. It
+  has no `retry_on_failure`, only `sending_queue`, which is off by default, so the configuration
+  enables `sending_queue` explicitly with persistent storage: the `file_storage` extension on a
+  volume of the collector app (Q44 as amended by Q56). Its connection string, an ingestion key of
+  the Application Insights resource, is a Key Vault secret like every other (Q26): the operator
+  copies it into the vault out of band in `049`, and the collector app reads it as a Key Vault
+  reference through its own identity, whose `Key Vault Secrets User` assignment is scoped to that
+  one secret. There is no container-secret exception; the value is never in the IaC, and with the
+  component declared as D2 "What the state holds" says, not in the state either.
+- **Self-telemetry** (Q44, Q56): the collector's documented own metrics
+  (`otelcol_exporter_send_failed_{spans,log_records,metric_points}` and the exporter queue size,
+  `otelcol_exporter_queue_size` against `otelcol_exporter_queue_capacity`) are exported to the
+  workspace through `service::telemetry::metrics::readers` with a periodic OTLP exporter (task 1.2)
+  and alerted (D11). No `otelcol_processor_refused_*` metric is documented, so none is used.
 - **Tests** use the same file plus an overlay fixture that replaces the exporter with the file
   exporter (the collector merges several `--config` files).
 - Cerbos's decision log (G3) and every container's stdout reach the workspace through the Container
-  Apps environment's log destination (Log Analytics); Front Door access and WAF logs (G5) through a
-  diagnostic setting.
+  Apps environment's log destination (`azure-monitor` with a diagnostic setting, D10); Front Door
+  access and WAF logs (G5) through a diagnostic setting.
 - _Alternative_: Better Auth's own switch (`experimental.instrumentation.enabled: false`) would
   remove its spans entirely and leaves `instrumentation-pg` unsolved; not taken.
 - **Reference**: the collector as "the telemetry router and policy engine" that redacts sensitive
@@ -487,18 +654,28 @@
 
 - One workspace per environment, default retention 365 days, local (shared-key) authentication off
   (Q41). The tables that hold security and audit logs, the decision log, ingress and WAF logs,
-  container logs and the Activity Log (task 1.2 records their exact names: the Application Insights
-  traces table, the Container Apps console and system log tables, the Front Door access and WAF
-  tables, the Key Vault audit table, the PostgreSQL log table, `AzureActivity`) are declared with
-  `azurerm_log_analytics_workspace_table` from `infra/retention.json`, 365 days interactive and 730
-  days total (Q38: "archive to 24 months" read as 24 months in total). Every table named by a query
-  in `infra/alerts/*.kql` or in `docs/security/incident-log-export.md` is in that list, which a
-  manifest test checks.
+  container logs and the Activity Log are declared with `azurerm_log_analytics_workspace_table`
+  from `infra/retention.json`, 365 days interactive and 730 days total (Q38: "archive to 24 months"
+  read as 24 months in total). Their names, recorded by task 1.2 (Context): `AppTraces`,
+  `AppExceptions`, `AppRequests`, `AppDependencies` and `AppMetrics` (Application Insights);
+  `ContainerAppConsoleLogs` and `ContainerAppSystemLogs` (the environment, resource-specific);
+  `AZKVAuditLogs` (Key Vault); `AzureActivity`; `AzureDiagnostics` (Front Door, below); and the
+  PostgreSQL log table (resource-specific if one exists, otherwise `AzureDiagnostics`; to fill at
+  pin time). Every table named by a query in `infra/alerts/*.kql` or in
+  `docs/security/incident-log-export.md` is in that list, which a manifest test checks.
+- **`AzureDiagnostics`, the Front Door exception** (Q56, amends Q45): Front Door Premium has no
+  resource-specific table, so its access, health-probe and WAF logs go to `AzureDiagnostics`, which
+  gets 365/730 too. That table is shared by every resource that writes in Azure Diagnostics mode, so
+  only Front Door (and the database server, if it has no resource-specific table) send there.
 - **Diagnostic settings** (Q45) for Front Door, the Container Apps environment, the database server
-  and the key vault, all to the workspace, each with its required categories in resource-specific
-  tables (not only the setting's existence): Front Door access and WAF logs, Key Vault audit events,
-  PostgreSQL server logs (with the connection logging of D4), the environment's console and system
-  logs.
+  and the key vault, all to the workspace, each with its required categories (not only the
+  setting's existence), in resource-specific tables wherever the resource offers them
+  (`log_analytics_destination_type = "Dedicated"`): Front Door `FrontDoorAccessLog`,
+  `FrontDoorHealthProbeLog` and `FrontDoorWebApplicationFirewallLog` (to `AzureDiagnostics`, above),
+  Key Vault `AuditEvent`, PostgreSQL server logs (with the connection logging of D4), and the
+  environment's `ContainerAppConsoleLogs` and `ContainerAppSystemLogs`. The environment uses
+  `logs_destination = "azure-monitor"`, which sends its logs through that diagnostic setting;
+  `log-analytics` would wire the workspace through its shared key, against Q41.
 - **Activity Log** (Q45): a subscription diagnostic setting sends the categories Administrative,
   Security, Policy and Alert to the workspace, behind `activity_log_export_enabled` (default `true`,
   the Q35 pattern, so a Visma landing-zone export can replace it).
@@ -514,7 +691,9 @@
 - **Collector loss** (Q44, amends Q32 and Q33): Sev 1 alerts on the collector app not running or
   restarting, and on no telemetry from the API's `service.name` for 15 minutes while its revision
   runs (an absence alert that does not depend on the collector's own telemetry); Sev 1 on the
-  collector's send failures and refused data, Sev 2 on a growing queue.
+  collector's send failures (`otelcol_exporter_send_failed_*`), Sev 2 on a growing queue
+  (`otelcol_exporter_queue_size`); no `otelcol_processor_refused_*` metric is documented, so none is
+  alerted (Q56).
 - A Vitest test reads the manifest and the queries and fails on any telemetry name that the
   contract modules do not declare (`packages/catalog/src/telemetry/`,
   `packages/auth/src/telemetry/contract.ts`, `identity-contract.ts`,
@@ -706,7 +885,7 @@ collector samples and drops no metric (D8), which the collector test asserts; wi
 | Delete addresses and queries | every span | `client.address`, `url.query`, `http.client_ip`, `net.sock.peer.addr` deleted (G1) |
 | No sampling, no drop | logs, metrics, every span not matched above | exported unchanged (G2) |
 | Resource attributes | every signal | `service.name` and `deployment.environment.name` from the workload (D6) |
-| Delivery (Q44) | the exporter | `retry_on_failure` and `sending_queue` set explicitly; self-metrics exported |
+| Delivery (Q44, Q56) | the exporter | `sending_queue` enabled explicitly with persistent `file_storage` (the `azure_monitor` exporter has no `retry_on_failure`); self-metrics exported |
 
 ### Alert rules (D11)
 
@@ -739,8 +918,8 @@ action group. "Volume" thresholds are per-environment variables with orchestrato
 | D8 | `tayzu.web.csp_violations` by `tayzu.web.csp.directive` | trend only, spike over the 7-day baseline (spoofable, ADR-0026) | 3 |
 | Q44 | collector app not running or restarting | platform replica and restart metrics | 1 |
 | Q44 | no telemetry from the API's `service.name` for 15 min while its revision runs | absence over the traces and metrics tables | 1 |
-| Q44 | `otelcol_exporter_send_failed_*`, `otelcol_processor_refused_*` | any in 15 min | 1 |
-| Q44 | the exporter queue size | above threshold for 15 min | 2 |
+| Q44, Q56 | `otelcol_exporter_send_failed_*` | any in 15 min | 1 |
+| Q44, Q56 | `otelcol_exporter_queue_size` (against `otelcol_exporter_queue_capacity`) | above threshold for 15 min | 2 |
 | Platform | API revision restarts or failed provisioning; database CPU, storage and connections; Key Vault availability and denied requests; Front Door origin health | metric thresholds | 2 |
 
 Not alerted: the deny-rate of `tayzu.authz.decisions` (dashboard, `016`, Q16); credential hygiene
@@ -798,15 +977,23 @@ evidence:
   passwords generated there at 128 bits or more, put in Key Vault and rotated once with the runbook
   (N22); a release proves `db:migrate` refuses the runtime URL; runtime roles are not superuser,
   owner or `BYPASSRLS`; the `_user` backfill and reconcile run.
+- **Zone-redundant HA (Q53)**: production is applied with same-zone HA; `049` re-checks the North
+  Europe row of the PostgreSQL region table on the day, retries zone-redundant HA, or files a
+  "Service and subscription limits" support request for an exception, and switches through a
+  reviewed IaC change when it is available; until then the 99.95 % same-zone SLA is recorded in the
+  release checklist.
 - **Jobs (A7, A8)**: a backfill run completes while its Cerbos sidecar runs, else the fallback; a
   maintenance start cannot override command, args or image, else the accepted-risk record and the
   custom-role ticket; whether `--env-vars` needs `--container-name` (edit of
   `identity-maintenance.yml` and its test if so).
-- **Email (C1, E1 to E4)**: a real ACS token once (`apps/api/scripts/acs-email-smoke.ts`); SPF,
+- **Email (C1, E1 to E4, Q55, Q57)**: first among the email steps, confirm that the subscription can
+  still onboard ACS Email (Microsoft limits onboarding of retiring services since 2026-10-23);
+  verify that the `Tayzu ACS Email Sender` custom role is enough to send over the REST/SDK path with
+  an Entra token; a real ACS token once (`apps/api/scripts/acs-email-smoke.ts`); SPF,
   DKIM, DMARC; tracking off; the data location and Azure's retention of content and delivery logs
   recorded in `data-retention.md:437-445`.
-- **Edge (D1 to D5, D8, D10)**: SSL Labs or `testssl.sh` and HSTS recorded in `dependencies.md:258-263`;
-  the DNS DDoS state, including the parent DNS zone's posture, recorded (`:264-272`); the spoofed
+- **Edge (D1 to D5, D8, D10)**: SSL Labs or `testssl.sh` and HSTS recorded in `dependencies.md:261-266`;
+  the DNS DDoS state, including the parent DNS zone's posture, recorded (`:267-275`); the spoofed
   `X-Forwarded-For` test; the header check including `Reporting-Endpoints`; the replica ceiling and
   the per-replica budgets confirmed.
 - **Negative tests from outside (N26)**: the vault, PostgreSQL and an anonymous registry pull are
@@ -831,6 +1018,11 @@ evidence:
   break-glass and staff off-boarding adopted.
 - **Release (J1, H1 to H3)**: migrations `0016` to `0018` before the release; the warning job runs
   before the purge job is enabled; the purge window confirmed; the full SSA of the deployed state.
+- **Not verified by task 1.2** (Context, its numbered list): the Front Door API accepts DRS 2.2 at
+  the first plan and apply, else 2.1 is committed (4); the plan identity under Storage Blob Data
+  Reader runs `tofu init` and `tofu plan -lock=false` (6); and every item the tasks named there did
+  not fill at pin time (the Cloud Shell storage account's shared-key need (8) among them), each with
+  its evidence.
 
 ## Risks / Trade-offs
 
@@ -859,8 +1051,9 @@ evidence:
 - [Deny-by-default error text (Q43)] → Third-party spans lose their status messages, so diagnosis
   relies on `error.type`, Tayzu's own spans and logs. Accepted: database and library error text can
   carry tenant data.
-- [One collector replica (Q44)] → It is a single point of telemetry loss; the exporter queue and
-  retries absorb short outages, and the absence and restart alerts page within 15 minutes.
+- [One collector replica (Q44, Q56)] → It is a single point of telemetry loss; the exporter's
+  persistent sending queue absorbs short outages (the exporter has no retry setting of its own), and
+  the absence and restart alerts page within 15 minutes.
 - [Untested KQL] → The manifest test checks names only; every query is run in `049` before the
   release.
 - [`pnpm deploy` and JIT packages] → Workspace packages export `./src/*.ts`; a missing file fails the
@@ -891,6 +1084,30 @@ evidence:
   ACA revisions are the rollback (Migration Plan).
 - [Cost of HA, Front Door Premium and 24-month retention] → The budget alerts (Q11); jobs scale to
   zero.
+- [Same-zone HA in production (Q53)] → North Europe blocks new zone-redundant HA deployments for
+  PostgreSQL Flexible Server, with no published reason or end date, so production starts with a
+  same-zone standby: an SLA of 99.95 % instead of 99.99 %, and a zone outage takes both the primary
+  and the standby, leaving a point-in-time restore into another zone. The ARM schema has no
+  same-zone fallback with a later automatic migration (that is portal and CLI only), so the IaC
+  declares `SameZone` explicitly; `049` retries zone-redundant HA or files a support exception, and
+  the switch is a reviewed IaC change.
+- [ACS Email retirement (Q57)] → Microsoft lists ACS Email as retired (announced in September 2026):
+  migration is required before 2028-09-30, onboarding of retiring services has been limited since
+  2026-10-23, the service gets security and critical fixes only, and Microsoft advises against
+  onboarding new solutions. `046` keeps ACS, which `043` to `048` implemented and tested; the first
+  email gate of `049` confirms onboarding still works; `050-email-provider-migration` (roadmap
+  decision D16) moves the email adapter to another provider before 2028-09.
+- [The ACS send role can change the ACS resource (Q55)] → `CommunicationServices/Write` is in the
+  only action set Microsoft documents for sending with an Entra identity, and it also lets a holder
+  change the resource itself (for example `disableLocalAuth` or `linkedDomains`). The role is
+  scoped to the one sending resource and held only by the API, the warning job and the PIM operator
+  group; changes appear in the Activity Log (D10); recorded in `secrets.md`. `049` verifies the role
+  is enough for the REST/SDK send path.
+- [Log Analytics shared keys in the state (Q41)] → `azurerm` 5.14.0 exports
+  `primary_shared_key` and `secondary_shared_key` even with local authentication off. With local
+  authentication off the keys do not authenticate, the state is encrypted with a key per
+  environment, the keys are listed as a residual in `secrets.md`, and the decrypted-state inspection
+  of `049` covers them.
 
 ## Migration Plan
 
@@ -922,6 +1139,7 @@ evidence:
 | Index on `auth.rate_limit.last_request` | If the prune is slow under `049`'s measurements (D12) |
 | The warning job's TLS error names `DATABASE_URL` | `048:880`, still open |
 | A custom role that cannot override job commands | If `049`'s A8 check shows a start can override them |
+| Email provider migration | `050-email-provider-migration` (roadmap decision D16, Q57): move the email adapter off ACS Email, which Microsoft lists as retired, before 2028-09-30 |
 | Close issue #46 | CSP reporting was built by `048` D9 |
 
 ## Resolved decisions (asked and approved in chat, 2026-11-30 and 2026-12-04)
@@ -930,8 +1148,9 @@ Per `openspec/project.md` §20. Q1 to Q20 were answered by the human in chat on 
 says whether the recommended option was taken. Q21 to Q40 are the orchestrator's choices, accepted
 with the proposal at Checkpoint 1 on 2026-12-04, except Q22, Q26 and Q39, which the human answered
 in chat on 2026-12-04. Q41 to Q52 are the blocking and human questions of task 1.1's pre-assessment,
-answered by the human in chat on 2026-12-04, all with the recommended option except Q49. A later
-answer becomes a row from Q53 on.
+answered by the human in chat on 2026-12-04, all with the recommended option except Q49. Q53 to
+Q57 answer task 1.2's findings, answered by the human in chat on 2026-12-04, all with the
+recommended option except Q53's region. A later answer becomes a row from Q58 on.
 
 | # | Question | Decision |
 | - | -------- | -------- |
@@ -987,11 +1206,16 @@ answer becomes a row from Q53 on.
 | Q50 | Cerbos listen addresses | `config/cerbos.production.yaml` binds `127.0.0.1:3592` and `127.0.0.1:3593`; the equality rule of `packages/authz/src/config.test.ts:59-66` gains this as the only other allowed difference; the sidecar image test asserts the binding; a production configuration change, not a policy change, so no Checkpoint 3 (D7). Answered by the human in chat on 2026-12-04, recommended option. |
 | Q51 | `openspec/project.md` §7 | Edit `openspec/project.md:113` ("ingress externo") to say Front Door Premium is the external ingress and the app is internal behind it over Private Link, and record the amendment in ADR-0029 (D3, task 4.6). Answered by the human in chat on 2026-12-04, recommended option. |
 | Q52 | Harness deny rules (task 1.1 N23) | A _(setup)_ task adds deny rules to `.claude/settings.json` so the Claude harness refuses `tofu apply`, `tofu destroy`, `az login` and `gh api` calls on `pending_deployments` or environment approvals; defense in depth for ADR-0027's no-apply-from-agents rule; the change to `.claude/settings.json` itself approved explicitly by the human in chat on 2026-12-04 (D18, task 1.6). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q53 | Region (Q37 follow-up) and production HA (task 1.2) | **North Europe** (`northeurope`) for every resource. North Europe currently blocks new zone-redundant HA for PostgreSQL Flexible Server (the `$` flag, as West Europe; <https://learn.microsoft.com/en-us/azure/postgresql/overview#azure-regions>), so production starts with **same-zone HA** (`high_availability.mode = "SameZone"`, SLA 99.95 % against 99.99 %), declared explicitly in the IaC; `049` retries zone-redundant HA (or files a support exception) and switches when it is available; the residual is recorded in Risks. Everything else is supported in North Europe (PostgreSQL 18 GA, `GP_Standard_D2ds_v5`/`_v6`, three availability zones, Front Door Private Link to Container Apps, Cloud Shell VNET isolation, workload-profiles environments, jobs, Log Analytics 365/730); Burstable is not offered there and is not used. Amends Q7's zone-redundant HA (D1, D4). Answered by the human in chat on 2026-12-04: the region is **not the recommended option** (Sweden Central, the candidate with unrestricted zone-redundant HA, was recommended; North Europe was neither candidate); same-zone HA in production is the recommended option. |
+| Q54 | pnpm (task 1.2, N15) | `packageManager` moved to `pnpm@10.34.9+sha512.<integrity>`, because 10.33.0 has four high advisories (GHSA-vq4v-j7r6-jq4m, GHSA-c59q-g84q-2gj5, GHSA-vx52-2968-3vc6, GHSA-5wx6-mg75-v57r); 10.34.9 was published on 2026-10-25. Done in commit `8d87f50` (closes N15's pnpm half); recorded in `docs/security/dependencies.md` (D2). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q55 | ACS send role (task 1.2) | A custom role with `Microsoft.Communication/CommunicationServices/Read`, `Microsoft.Communication/CommunicationServices/Write` and `Microsoft.Communication/EmailServices/write`, scoped to the sending ACS resource (no built-in role is that narrow; Communication and Email Service Owner is broader); the residual "Write can change the ACS resource itself" recorded in Risks and `secrets.md`; `049` verifies the role is enough for the REST/SDK send path (D5). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q56 | Two adjustments from task 1.2 | (a) Front Door Premium has no resource-specific table: its logs go to `AzureDiagnostics`, which gets 365/730 as a documented exception to Q45's "resource-specific" wording. (b) The contrib `azure_monitor` exporter (renamed from `azuremonitor`, beta in 0.165.0) has no `retry_on_failure`, only `sending_queue` (off by default): `sending_queue` is enabled with persistent storage (the `file_storage` extension on a volume), and the alerts use the documented self-metrics (`otelcol_exporter_send_failed_*`, the queue size); no `otelcol_processor_refused_*` is documented, so it is dropped from D8 and D11. Amends Q44 and Q45 (D8, D10, D11). Answered by the human in chat on 2026-12-04, recommended option. |
+| Q57 | ACS Email retirement (task 1.2) | Microsoft lists ACS Email as retired (migration required before 2028-09-30; onboarding of retiring services limited since 2026-10-23; security and critical fixes only; <https://learn.microsoft.com/en-us/azure/communication-services/acs-retirement-and-breaking-changes-guide>). `046` keeps ACS (implemented and tested in `043` to `048`); the retirement is a dated Risk; a `049` gate, first among the email steps, confirms that the subscription can still onboard ACS Email; and the orchestrator adds a roadmap row for a change that migrates the email adapter to another provider before 2028-09 (roadmap decision D16 in `openspec/project.md` §23, `050-email-provider-migration`; Tickets). Answered by the human in chat on 2026-12-04, recommended option. |
 
 ## Open Questions
 
 None. Every scope question was asked in chat and answered on 2026-11-30 (Q1 to Q20); the human
 answered Q22, Q26 and Q39 on 2026-12-04, the other orchestrator's choices of Q21 to Q40 were
 accepted with the proposal at Checkpoint 1 on 2026-12-04 ("apruedo dale"), and task 1.1's questions
-were answered on 2026-12-04 (Q41 to Q52). No second human exists yet (Q49): task 1.5 stays open,
-and naming that person is the first gate handed to `049`.
+were answered on 2026-12-04 (Q41 to Q52), and so were task 1.2's (Q53 to Q57). No second human
+exists yet (Q49): task 1.5 stays open, and naming that person is the first gate handed to `049`.

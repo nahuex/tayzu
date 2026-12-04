@@ -30,11 +30,11 @@ binding (task 2.3, Q50) is engine configuration, not a policy. A policy change f
 during implementation is asked in chat first and stops at Checkpoint 3 before any file under
 `policies/` is written.
 
-Tasks follow the Resolved decisions Q1 to Q52 of `design.md` (Q41 to Q52 answer task 1.1's
-pre-assessment). A later answer of the human becomes a row from Q53 on, and a task it changes is
-amended before it is started. After every group that adds telemetry, the `observability-auditor`
-subagent checks that the declared names really exist. Scenario names in quotes refer to
-`specs/<capability>/spec.md` of this change.
+Tasks follow the Resolved decisions Q1 to Q57 of `design.md` (Q41 to Q52 answer task 1.1's
+pre-assessment, Q53 to Q57 task 1.2's findings). A later answer of the human becomes a row from Q58
+on, and a task it changes is amended before it is started. After every group that adds telemetry,
+the `observability-auditor` subagent checks that the declared names really exist. Scenario names in
+quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 1. Pre-assessment and setup
 
@@ -58,14 +58,16 @@ subagent checks that the declared names really exist. Scenario names in quotes r
       attached to the PR with zero open blocking gaps or an explicit deferral recorded, every
       question has a Resolved decision row, and a short note in the PR description states what was
       adjusted.
-- [ ] 1.2 _(setup)_ Pin the tools and record the facts the design leaves to this task (design D1 to
+- [x] 1.2 _(setup)_ Pin the tools and record the facts the design leaves to this task (design D1 to
       D10, D17): the OpenTofu release, the `azurerm` provider and `azapi` (needed for the key-free ACS
       and Application Insights resources unless `azurerm` stores no key, Q41), TFLint and its `azurerm`
       ruleset (pinned with its checksum verified, N15), Checkov, the image vulnerability scanner
       (Grype or Trivy, Q48), the OTel Collector contrib image, the Node 22 build and distroless runtime
       images, each the latest release at least 14 days old on the day of the pin and checked against
       its published security advisories, run from a digest-pinned image or a SHA-256-verified binary
-      (the `gitleaks.sh` pattern) and listed in `scripts/ci/Dockerfile.images` where it is an image;
+      (the `gitleaks.sh` pattern) and listed in `scripts/ci/Dockerfile.images` where it is an image
+      that CI runs (the Node build and runtime digests are recorded in the Context of `design.md`
+      for the root `Dockerfile` of task 2.1);
       `package.json:7` gains pnpm's `+sha512` hash (N15). Record: the region with PostgreSQL 18 GA
       (asked in chat if both candidates qualify, Q37), the database SKU, the WAF rule-set versions, the
       state-encryption key providers of the pinned OpenTofu (Q30), whether the provider offers a
@@ -79,10 +81,12 @@ subagent checks that the declared names really exist. Scenario names in quotes r
       contrib release, and that the pinned Checkov accepts YAML custom policies through
       `--external-checks-dir` and variables through `--var-file`. Verify: each tool has a row in
       `docs/security/dependencies.md` (version or digest, publisher, licence, date, advisory check),
-      each fact has a line in the Context of `design.md`, `.github/dependabot.yml` gains the
-      `terraform` ecosystem for `/infra` and only `/config/cerbos` and the collector's directory for
-      `docker` (`/` is already covered, `:36-38`), with the comment at `:34` updated, and `pnpm lint`
-      passes.
+      each fact has a line in the Context of `design.md`, the comment of `.github/dependabot.yml`'s
+      `docker` entry (`:34-35`) names the Checkov and collector pins its `/scripts/ci` directory now
+      reads (`/` is already covered, `:36-39`), and `pnpm lint` passes. The `terraform` ecosystem for
+      `/infra` and the `docker` directories `/config/cerbos` and the collector's are added by tasks
+      1.4, 2.2 and 3.1, which create those directories, because Dependabot reports an error for a
+      directory that does not exist (amended on 2026-12-04).
 - [ ] 1.3 _(setup)_ Move `tsx` to an exact runtime dependency of `@tayzu/api` (design D7, Q10),
       re-checking the 14-day rule, and keep the root devDependency only if a root script still needs
       it. Verify: `pnpm install` succeeds with `esbuild` still blocked in `pnpm-workspace.yaml`,
@@ -99,11 +103,13 @@ subagent checks that the declared names really exist. Scenario names in quotes r
       step of `scripts/ci/local.sh`; the workflow readers of `identity-maintenance-workflow.test.ts`
       and `ci-e2e-workflow.test.ts:137` are extracted into one helper under `apps/api/src/__fixtures__/`
       (design D15); `.github/CODEOWNERS` gains `/infra/**`, `/config/**`, `/Dockerfile` and
-      `/.dockerignore` with the current owner. Verify: `bash scripts/ci/infra-check.sh` passes on the
-      scaffold and fails on an
+      `/.dockerignore` with the current owner; `.github/dependabot.yml` gains the `terraform`
+      ecosystem for `/infra`, weekly with the 14-day cooldown (moved from task 1.2). Verify:
+      `bash scripts/ci/infra-check.sh` passes on the scaffold and fails on an
       unformatted scratch file, and `apps/api/src/ci-infra-workflow.test.ts` covers the `infra` job
       (pinned tools, `permissions: contents: read`, no Azure login, runs on every change to `infra/`),
-      with both existing workflow tests green on the shared helper.
+      with both existing workflow tests green on the shared helper, and
+      `apps/api/src/dependabot-config.test.ts` stays green with the new entry.
 - [ ] 1.5 _(setup)_ The second human (Q12, Q42, Q49). **Intentionally open in `046`**: no second human
       exists yet, so `046` merges with this task open, and naming that person is the first gate of
       `049`. Nothing else in `046` depends on it. When the person exists: `.github/CODEOWNERS` adds
@@ -121,18 +127,21 @@ subagent checks that the declared names really exist. Scenario names in quotes r
 
 ## 2. Container images
 
-- [ ] 2.1 The application image's build rules (design D7). Verify:
+- [ ] 2.1 The application image's build rules (design D7), on the Node build and distroless runtime
+      digests that task 1.2 recorded in the Context of `design.md`. Verify:
       `apps/api/src/dockerfile.test.ts` covers "The image does not run as root": every `FROM` pinned
-      by digest, a non-root `USER` in the final stage, `pnpm deploy --filter @tayzu/api --prod`, the
-      web `dist` copied with `WEB_DIST_DIR` set, an exec-form default command
-      `node --import tsx src/main.ts`, no `ENV` or `ARG` named after a Secret-class variable of
-      `docs/security/secrets.md`, and `.dockerignore` excluding `.env*`, `.git` and `node_modules`.
-- [ ] 2.2 The Cerbos sidecar image (design D7, J2, N14). Verify: `apps/api/src/dockerfile.test.ts`
+      by digest, a non-root `USER` in the final stage,
+      `pnpm deploy --legacy --filter @tayzu/api --prod` (task 1.2), the web `dist` copied with
+      `WEB_DIST_DIR` set, an exec-form default command `node --import tsx src/main.ts`, no `ENV` or
+      `ARG` named after a Secret-class variable of `docs/security/secrets.md`, and `.dockerignore`
+      excluding `.env*`, `.git` and `node_modules`.
+- [ ] 2.2 The Cerbos sidecar image (design D7, J2, N14); `.github/dependabot.yml`'s `docker` entry
+      gains `/config/cerbos` (moved from task 1.2). Verify: `apps/api/src/dockerfile.test.ts`
       covers `config/cerbos/Dockerfile`: `FROM` the Cerbos digest of `ci.yml`, `policies/` and
       `config/cerbos.production.yaml` copied in, the production file named by the entry point, and a
       non-root `USER`; and `apps/api/src/image-smoke-script.test.ts` asserts that
       `scripts/ci/image-smoke.sh` checks the built sidecar compiles the policies, answers a check,
-      runs as non-root and listens on loopback only.
+      runs as non-root and listens on loopback only; `dependabot-config.test.ts` stays green.
 - [ ] 2.3 The production engine binds loopback only (design D7, Q50). Verify:
       `packages/authz/src/config.test.ts` (extended at `:59-66`) covers "The production engine
       configuration exports the decision log" with the listen addresses `127.0.0.1:3592` and
@@ -150,9 +159,10 @@ subagent checks that the declared names really exist. Scenario names in quotes r
       that script's fixed configuration error, and its command list equals the manifest's.
 - [ ] 2.6 A fixable vulnerability fails the image job (design D7, Q48). Verify:
       `apps/api/src/image-scan-script.test.ts` covers "A fixable high vulnerability fails the image job"
-      for `scripts/ci/image-scan.sh`: the scanner of task 1.2 from its checksum-verified binary over
-      each image's SBOM, failing on a high or critical finding with a fixed version, reading waivers only
-      from the audited waiver table of `docs/security/dependencies.md:209`, and a scratch SBOM fixture
+      for `scripts/ci/image-scan.sh`: Grype 0.122.1 (task 1.2) from its checksum-verified binary over
+      each image's SBOM, its database from `grype.anchore.io` (the host the `image` job needs) or a
+      pinned import, failing on a high or critical finding with a fixed version, reading waivers only
+      from the audited waiver table of `docs/security/dependencies.md:212`, and a scratch SBOM fixture
       with a fixable high finding failing with the package and advisory named.
 - [ ] 2.7 _(setup)_ CI: a new `image` job in `ci.yml` runs `image-smoke.sh`, `scripts/ci/syft.sh`
       (which gains a source argument, since it scans `dir:.` only, `:6, :61`) over both images,
@@ -162,7 +172,11 @@ subagent checks that the declared names really exist. Scenario names in quotes r
 
 ## 3. The telemetry collector
 
-- [ ] 3.1 Third-party error text is removed (design D8, Q43, amends `048` Q40). Verify:
+- [ ] 3.1 Third-party error text is removed (design D8, Q43, amends `048` Q40); if the collector's
+      image is built from a Dockerfile under `config/otel-collector/`, `.github/dependabot.yml`'s
+      `docker` entry gains that directory in the same task (moved from task 1.2;
+      `dependabot-config.test.ts` requires it once a pinned `FROM` is there), and until then
+      `scripts/ci/Dockerfile.images` carries the collector digest. Verify:
       `apps/api/src/otel-collector.int.test.ts` starts the pinned collector image with
       `config/otel-collector/config.yaml` and the file-exporter overlay
       `apps/api/src/__fixtures__/otel-collector-overlay.yaml`, and covers "Third-party error text never
@@ -186,12 +200,13 @@ subagent checks that the declared names really exist. Scenario names in quotes r
       value-bearing database error leaves no text" (an invalid-uuid-syntax error whose message
       carries a marker from the request) leave no error text and no marker in any exported record, and
       resource attributes carry `service.name` and `deployment.environment.name`.
-- [ ] 3.5 Delivery settings and self-metrics (design D8, Q44). Verify:
-      `apps/api/src/otel-collector.int.test.ts` covers the exporter's explicit `retry_on_failure` and
-      `sending_queue` (read from the production file), one replica's queue holding data across a
-      short exporter outage, and the collector's `otelcol_exporter_send_failed_*` and
-      `otelcol_processor_refused_*` self-metrics and queue size reaching the self-telemetry output when
-      the overlay's exporter fails.
+- [ ] 3.5 Delivery settings and self-metrics (design D8, Q44, Q56). Verify:
+      `apps/api/src/otel-collector.int.test.ts` covers the `azure_monitor` exporter's explicitly
+      enabled `sending_queue` with persistent `file_storage` (read from the production file; the
+      exporter has no `retry_on_failure`), one replica's queue holding data across a short exporter
+      outage, and the collector's `otelcol_exporter_send_failed_*` self-metrics and
+      `otelcol_exporter_queue_size` reaching the self-telemetry output when the overlay's exporter
+      fails.
 - [ ] 3.6 _(setup)_ Run the `observability-auditor` over group 3;
       `docs/adr/0030-telemetry-path-through-a-collector.md` (Context, Decision with the processing
       rules, the deny-by-default error-text rule of Q43 and the delivery settings of Q44; Alternatives:
@@ -258,7 +273,8 @@ subagent checks that the declared names really exist. Scenario names in quotes r
       `ignore_changes`, per task 1.2).
 - [ ] 5.2 High availability by environment (design D4, Q7). Verify:
       `apps/api/src/infra-database.test.ts` covers "High availability differs by environment" with
-      policy `TAYZU_DB_005` (zone-redundant HA when the HA variable is on, none when off), zero failed
+      policy `TAYZU_DB_005` (`high_availability.mode = "SameZone"` declared explicitly when the HA
+      variable is on, Q53; none when off), zero failed
       checks with each variables file, and `infra-environments.test.ts` asserting the variable is on
       in production only.
 - [ ] 5.3 The database and the key vault are private (design D4). Verify:
@@ -349,9 +365,11 @@ subagent checks that the declared names really exist. Scenario names in quotes r
       identity names Owner, Contributor, User Access Administrator or a role-assignment role).
 - [ ] 7.3 The email resource and its narrow role (design D5, Q3, N25). Verify:
       `apps/api/src/infra-email.test.ts` covers "The email role is narrow" with policies
-      `TAYZU_ACS_001` (the custom role holds only the actions recorded by task 1.2 and is assignable
-      only at the ACS resource), `TAYZU_ACS_002` (Europe as the data location, a dedicated domain,
-      engagement and click tracking off, a single sender username) and `TAYZU_ACS_003` (SPF, DKIM and
+      `TAYZU_ACS_001` (the custom role holds only `Microsoft.Communication/CommunicationServices/Read`,
+      `Microsoft.Communication/CommunicationServices/Write` and
+      `Microsoft.Communication/EmailServices/write`, Q55, and is assignable only at the ACS
+      resource), `TAYZU_ACS_002` (Europe as the data location, a dedicated domain, engagement and
+      click tracking off, a single sender username) and `TAYZU_ACS_003` (SPF, DKIM and
       DMARC records in the DNS zone, the DMARC policy `p=quarantine` or `p=reject`), and
       `infra-workloads.test.ts` covers the assignees (the API, the warning job and the operator
       group).
@@ -379,16 +397,18 @@ subagent checks that the declared names really exist. Scenario names in quotes r
 
 - [ ] 8.1 Retention of the security tables (design D10, Q38, Q41, Q45). Verify:
       `apps/api/src/infra-monitoring.test.ts` covers "Retention is set on every security table" with
-      policies `TAYZU_MON_001` (each table of task 1.2, `AzureActivity` and the PostgreSQL log table
-      included, at 365 days interactive and 730 total) and `TAYZU_MON_002` (workspace default 365,
-      local authentication off, a workspace-based Application Insights resource); and
+      policies `TAYZU_MON_001` (each table of task 1.2, `AzureActivity`, `AzureDiagnostics` for Front
+      Door's logs (Q56) and the PostgreSQL log table included, at 365 days interactive and 730
+      total) and `TAYZU_MON_002` (workspace default 365, local authentication off, a workspace-based
+      Application Insights resource); and
       `apps/api/src/infra-alerts.test.ts` covers that every table named in `infra/alerts/*.kql` or in
       `docs/security/incident-log-export.md` is in the retention list the HCL reads.
 - [ ] 8.2 Diagnostic categories (design D10, Q45). Verify: `apps/api/src/infra-monitoring.test.ts`
       covers "Platform resources send their logs" with policy `TAYZU_MON_003` (a connection-graph
       check that Front Door, the Container Apps environment's log destination, the database server and
       the key vault each send their required categories, named by task 1.2, to the workspace in
-      resource-specific tables).
+      resource-specific tables wherever the resource offers them, Front Door to `AzureDiagnostics`
+      (Q56), and the environment with `logs_destination = "azure-monitor"`).
 - [ ] 8.3 The Activity Log export (design D10, D16, Q45). Verify:
       `apps/api/src/infra-subscription.test.ts` covers "The control plane is logged" with policy
       `TAYZU_SUB_002` (a subscription diagnostic setting with the Administrative, Security, Policy and
@@ -409,7 +429,8 @@ subagent checks that the declared names really exist. Scenario names in quotes r
       the job by its manifest name.
 - [ ] 8.7 Collector loss alerts (design D11, Q44). Verify: `apps/api/src/infra-alerts.test.ts` covers
       "A collector outage is detected": severity 1 rules on the collector app not running or
-      restarting and on its send failures and refused data, a severity 2 rule on the queue size, and a
+      restarting and on its send failures (`otelcol_exporter_send_failed_*`), a severity 2 rule on
+      `otelcol_exporter_queue_size`, no rule on an `otelcol_processor_refused_*` name (Q56), and a
       severity 1 absence rule on the API's `service.name` over 15 minutes while its revision runs, which
       reads the Application Insights tables, not the collector's self-metrics.
 - [ ] 8.8 The action group and the budget (design D11, Q11, Q13, N5). Verify:
@@ -552,11 +573,12 @@ subagent checks that the declared names really exist. Scenario names in quotes r
       Verify: `apps/api/src/release-checklist.test.ts` covers "Every Azure-only gate is in the
       checklist": `docs/release/first-release-checklist.md` and `docs/release/rehearsal-runbook.md`
       name each gate of the design's list once, each with an evidence field, an owner and an order;
-      the `CREATEROLE` rehearsal first among the database steps; the role passwords generated in the
-      operator path at 128 bits or more and never pasted (N22); the decrypted-state inspection (Q41),
-      the collector absence alert fired once (Q44), the Activity Log export check (Q45), the Private
-      Link approval, the state-storage control evidence (N6), the negative tests of N26 and the parent
-      DNS zone's DDoS posture; and the production mount switch last.
+      the `CREATEROLE` rehearsal first among the database steps; the ACS Email onboarding check
+      first among the email steps (Q57); the zone-redundant HA retry (Q53); the role passwords
+      generated in the operator path at 128 bits or more and never pasted (N22); the decrypted-state
+      inspection (Q41), the collector absence alert fired once (Q44), the Activity Log export check
+      (Q45), the Private Link approval, the state-storage control evidence (N6), the negative tests of
+      N26 and the parent DNS zone's DDoS posture; and the production mount switch last.
 - [ ] 12.2 _(setup)_ `docs/security/incident-log-export.md` (G6): the KQL export of a tenant's and of
       an actor's security events from the tables of task 1.2, the 48-hour estimate and a field for the
       measured time (Q14). Verify: `pnpm lint` passes and task 8.1's retention check covers its tables.

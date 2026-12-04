@@ -31,7 +31,8 @@ updates:
     cooldown:
       default-days: 14
 
-  # Reads compose.yaml (Cerbos) and scripts/ci/Dockerfile.images (postgres, ZAP).
+  # Reads compose.yaml (Cerbos) and scripts/ci/Dockerfile.images (postgres, ZAP,
+  # and since 046 task 1.2 Checkov and the OTel Collector contrib image).
   - package-ecosystem: docker
     directories:
       - /

@@ -37,9 +37,10 @@ and name because the archived designs cite it; its first release is `049`'s.
   job per script, each with its own identity and Key Vault references: backfill and reconcile
   (manual, with the Cerbos sidecar), reversal (manual, no Cerbos), purge (scheduled, provisioned
   disabled), pre-purge warning (daily), the new rate-limit prune (daily) and a migration job.
-- **PostgreSQL Flexible Server 18**, General Purpose, private access in a delegated subnet, public
-  access off, TLS required, `pg_trgm` allowed, 7-day backups without geo-redundancy, no HA in
-  the sandbox and zone-redundant HA in production (Q7, Q8).
+- **PostgreSQL Flexible Server 18** in North Europe, General Purpose, private access in a delegated
+  subnet, public access off, TLS required, `pg_trgm` allowed, 7-day backups without geo-redundancy,
+  no HA in the sandbox and same-zone HA in production, declared explicitly because the region blocks
+  new zone-redundant deployments, with zone-redundant HA retried in `049` (Q7, Q8, Q53).
 - **Key Vault** behind a private endpoint with public access off, RBAC authorization and secret-
   scoped role assignments; ACA reads it through native secret references. Secret values are never
   in the IaC or its variables; they are set out of band in `049`.
@@ -58,7 +59,7 @@ and name because the archived designs cite it; its first release is `049`'s.
   months** for the security and audit tables (`048` Q4).
 - **The OTel Collector** (contrib, pinned digest) as versioned configuration: it drops span
   status messages and exception events of every third-party instrumentation scope (Q43, amending
-  `048` Q40), queues and retries exports, and is alerted on when it is lost (Q44); it
+  `048` Q40), queues exports in persistent storage, and is alerted on when it is lost (Q44, Q56); it
   removes `client.address` and `url.query`, never samples or drops the security and audit events
   or the T5b counters (G2), and exports to Azure Monitor (Q9). Tested in CI with the pinned
   collector and real API telemetry.
