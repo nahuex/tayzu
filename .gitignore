@@ -11,6 +11,10 @@ coverage/
 # environment only. No exceptions, not even examples.
 .env*
 
+# OpenTofu working directories (provider binaries); infra-check.sh uses a
+# throwaway TF_DATA_DIR, but a local `tofu init` writes here.
+.terraform/
+
 # Logs and OS noise
 *.log
 .DS_Store

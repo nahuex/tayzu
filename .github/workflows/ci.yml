@@ -189,6 +189,19 @@ jobs:
       - uses: ./.github/actions/setup
       - run: bash scripts/ci/semgrep.sh
 
+  infra:
+    name: IaC checks (OpenTofu, TFLint, Checkov)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 046 design D2: tofu fmt, init without a backend and validate, TFLint
+      # with the azurerm ruleset, and Checkov once per environment variables
+      # file. The script verifies every binary by SHA-256 and runs Checkov
+      # from the image pinned by digest; no Azure login, no secret.
+      - run: bash scripts/ci/infra-check.sh
+
   sbom:
     name: SBOM (Syft)
     runs-on: ubuntu-latest

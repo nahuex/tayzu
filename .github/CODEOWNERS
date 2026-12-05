@@ -3,3 +3,9 @@
 /.github/actions/** @nahuex
 /.github/CODEOWNERS @nahuex
 /apps/api/scripts/** @nahuex
+
+# The IaC, the runtime configuration and the application image (046 task 1.4).
+/infra/** @nahuex
+/config/** @nahuex
+/Dockerfile @nahuex
+/.dockerignore @nahuex
