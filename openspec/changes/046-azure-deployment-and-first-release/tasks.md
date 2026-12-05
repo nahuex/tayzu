@@ -127,7 +127,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 2. Container images
 
-- [ ] 2.1 The application image's build rules (design D7), on the Node build and distroless runtime
+- [x] 2.1 The application image's build rules (design D7), on the Node build and distroless runtime
       digests that task 1.2 recorded in the Context of `design.md`. Verify:
       `apps/api/src/dockerfile.test.ts` covers "The image does not run as root": every `FROM` pinned
       by digest, a non-root `USER` in the final stage,
@@ -135,6 +135,14 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       `WEB_DIST_DIR` set, an exec-form default command `node --import tsx src/main.ts`, no `ENV` or
       `ARG` named after a Secret-class variable of `docs/security/secrets.md`, and `.dockerignore`
       excluding `.env*`, `.git` and `node_modules`.
+- [ ] 2.1a No test tooling in the deployed tree (design D7, Q58). Verify:
+      `apps/api/src/dockerfile.test.ts` (extended) or a new `apps/api/src/deploy-tree.test.ts` covers
+      "No development dependency in the image": the production dependency graph of `@tayzu/api`
+      (`pnpm --filter @tayzu/api list --prod --depth Infinity --json`, or the lockfile's importer
+      graph) contains no `vitest`, `@vitest/*`, `vite`, `esbuild` or `@types/*` package, after the
+      `pnpm-workspace.yaml` setting of Q58; `pnpm install --frozen-lockfile` succeeds with the
+      updated lockfile, every unit and integration suite stays green, and the built image's
+      `/app/node_modules/.pnpm` holds none of them.
 - [ ] 2.2 The Cerbos sidecar image (design D7, J2, N14); `.github/dependabot.yml`'s `docker` entry
       gains `/config/cerbos` (moved from task 1.2). Verify: `apps/api/src/dockerfile.test.ts`
       covers `config/cerbos/Dockerfile`: `FROM` the Cerbos digest of `ci.yml`, `policies/` and
