@@ -98,6 +98,12 @@ describe('Cerbos production configuration (048 task 9.2, design D10)', () => {
       CERBOS_IMAGE,
       'server',
       '--config=/config/.cerbos.yaml',
+      // 046 design D7, Q50: the production file binds the engine to loopback,
+      // which a published port cannot reach, so this harness overrides only the
+      // listen addresses. The loopback binding itself is covered by
+      // `config.test.ts` and `scripts/ci/image-smoke.sh`.
+      '--set=server.httpListenAddr=:3592',
+      '--set=server.grpcListenAddr=:3593',
     ]);
     const httpPort = hostPort(containerName, 3592);
     const grpcPort = hostPort(containerName, 3593);

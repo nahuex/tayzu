@@ -150,7 +150,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       non-root `USER`; and `apps/api/src/image-smoke-script.test.ts` asserts that
       `scripts/ci/image-smoke.sh` checks the built sidecar compiles the policies, answers a check,
       runs as non-root and listens on loopback only; `dependabot-config.test.ts` stays green.
-- [ ] 2.3 The production engine binds loopback only (design D7, Q50). Verify:
+- [x] 2.3 The production engine binds loopback only (design D7, Q50). Verify:
       `packages/authz/src/config.test.ts` (extended at `:59-66`) covers "The production engine
       configuration exports the decision log" with the listen addresses `127.0.0.1:3592` and
       `127.0.0.1:3593` in the production file as the only difference besides the audit backend, and
