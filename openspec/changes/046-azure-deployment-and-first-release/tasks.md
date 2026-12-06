@@ -166,6 +166,8 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       `apps/api/src/image-smoke-script.test.ts` covers "Every job command starts from the image": the
       script runs each command of `infra/workloads.json` in the image without configuration and expects
       that script's fixed configuration error, and its command list equals the manifest's.
+      This task creates `infra/workloads.json` with the six jobs whose scripts exist; task 10.4 adds
+      `tayzu-rate-limit-prune` (Q63).
 - [ ] 2.6 A fixable vulnerability fails the image job (design D7, Q48). Verify:
       `apps/api/src/image-scan-script.test.ts` covers "A fixable high vulnerability fails the image job"
       for `scripts/ci/image-scan.sh`: Grype 0.122.1 (task 1.2) from its checksum-verified binary over
@@ -312,6 +314,8 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       operator group variable is granted its use).
 
 ## 6. Workloads and their configuration
+
+Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven jobs here.
 
 - [ ] 6.1 Each job's variables match its script (design D6). Verify:
       `apps/api/src/infra-workloads.test.ts` covers "A job's variables match its script's
@@ -526,7 +530,9 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       `auth:prune-rate-limit` and a `main` in `apps/api/scripts/prune-rate-limit-job.ts` whose entry
       point refuses to start without telemetry, as the warning job's does; `scripts-smoke.test.ts`
       loads it. Verify: `pnpm --filter @tayzu/db test` and `pnpm --filter @tayzu/api test` stay green,
-      and `script-config.test.ts` covers the script reading only its own variable.
+      and `script-config.test.ts` covers the script reading only its own variable; the job
+      `tayzu-rate-limit-prune` joins `infra/workloads.json`, and `image-smoke-script.test.ts` (task 2.5)
+      stays green with it (Q63).
 - [ ] 10.5 The job deletes only records older than seven days (design D12). Verify:
       `apps/api/src/prune-rate-limit-job.int.test.ts` covers "Only records older than the prune age are
       deleted" (six days, seven days and one second, thirty days) with the counter recording two and
