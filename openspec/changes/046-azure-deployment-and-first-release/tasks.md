@@ -143,7 +143,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       `pnpm-workspace.yaml` setting of Q58; `pnpm install --frozen-lockfile` succeeds with the
       updated lockfile, every unit and integration suite stays green, and the built image's
       `/app/node_modules/.pnpm` holds none of them.
-- [ ] 2.2 The Cerbos sidecar image (design D7, J2, N14); `.github/dependabot.yml`'s `docker` entry
+- [x] 2.2 The Cerbos sidecar image (design D7, J2, N14); `.github/dependabot.yml`'s `docker` entry
       gains `/config/cerbos` (moved from task 1.2). Verify: `apps/api/src/dockerfile.test.ts`
       covers `config/cerbos/Dockerfile`: `FROM` the Cerbos digest of `ci.yml`, `policies/` and
       `config/cerbos.production.yaml` copied in, the production file named by the entry point, and a

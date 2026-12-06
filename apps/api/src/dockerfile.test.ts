@@ -66,6 +66,33 @@
  *
  * Each check returns the list of its problems, so the self-tests at the end prove on
  * inline Dockerfiles that every check accepts the D7 shape and rejects its violation.
+ *
+ * ## The Cerbos sidecar image (`046` task 2.2; design D7, J2, N14, Q50)
+ *
+ * The requirement "One image runs the API and every job"
+ * (`specs/platform-deployment/spec.md`): "The authorization-engine sidecar MUST run from
+ * an image built in the same pipeline run from the pinned engine image, the reviewed
+ * production engine configuration and the policy bundle of the same commit, bound to the
+ * loopback interface and running as a non-root user." This file covers the build rules
+ * of `config/cerbos/Dockerfile`; the built image's behavior (it compiles the policies,
+ * answers a check, runs as non-root, listens on loopback only) is
+ * `image-smoke-script.test.ts`'s.
+ *
+ * - Pins: every `FROM` is a literal image pinned by `@sha256:<64 hex>` (or an earlier
+ *   stage), a `# syntax=` directive is pinned too, and the final stage is built on
+ *   `ghcr.io/cerbos/cerbos` at the one digest `.github/workflows/ci.yml` pins. The digest
+ *   is read from `ci.yml`, never written a second time here.
+ * - Files: the final stage copies, from the build context, `policies/` into the directory
+ *   that `config/cerbos.production.yaml`'s `storage.disk.directory` names (so the engine
+ *   loads the bundle of the same commit with no volume, J2), and
+ *   `config/cerbos.production.yaml` itself.
+ * - Command: every `ENTRYPOINT` and `CMD` of the final stage is exec form, and the
+ *   effective argv (the last `ENTRYPOINT`, or the base image's `/cerbos` when none is
+ *   declared, then the last `CMD`) is `/cerbos server` with one `--config` naming the
+ *   path where the production file was copied, and no `--set` override of it.
+ * - User: the last `USER` of the final stage is `nonroot` or a non-zero id, and so is its
+ *   group when one is written (N14). The pinned Cerbos image declares no user (it runs as
+ *   root), so the sidecar's Dockerfile must set one.
  */
 import { existsSync, readFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
@@ -1288,5 +1315,351 @@ describe('the checks accept D7 and reject each violation', () => {
     expect(checkDockerignore(`${D7_DOCKERIGNORE}!**/.env.local\n`)).not.toEqual([]);
     expect(checkDockerignore(`${D7_DOCKERIGNORE}*\n`)).not.toEqual([]);
     expect(checkDockerignore(D7_DOCKERIGNORE.replace('**/__fixtures__\n', ''))).not.toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The Cerbos sidecar image (046 task 2.2; design D7, J2, N14, Q50)
+// ---------------------------------------------------------------------------
+
+const CERBOS_DOCKERFILE_PATH = join(repoRoot, 'config', 'cerbos', 'Dockerfile');
+const CI_WORKFLOW_PATH = join(repoRoot, '.github', 'workflows', 'ci.yml');
+const CERBOS_PRODUCTION_CONFIG_PATH = join(repoRoot, 'config', 'cerbos.production.yaml');
+
+const CERBOS_REPOSITORY = 'ghcr.io/cerbos/cerbos';
+/** The pinned Cerbos image's own entry point (`docker image inspect`: `["/cerbos"]`). */
+const CERBOS_BASE_ENTRYPOINT: readonly string[] = ['/cerbos'];
+/** The pinned Cerbos image's own default command (`docker image inspect`: `["server"]`). */
+const CERBOS_BASE_CMD: readonly string[] = ['server'];
+const CERBOS_BINARY = '/cerbos';
+const POLICIES_SOURCE = 'policies';
+const PRODUCTION_CONFIG_SOURCE = 'config/cerbos.production.yaml';
+
+/** The one Cerbos digest `ci.yml` pins (every `docker run` of the engine uses it). */
+function ciCerbosDigest(workflow: string): string {
+  const digests = new Set(
+    [...workflow.matchAll(/ghcr\.io\/cerbos\/cerbos(?::[\w.-]+)?@(sha256:[0-9a-f]{64})/g)].map(
+      (match) => match[1] ?? '',
+    ),
+  );
+  const [digest, ...others] = [...digests];
+  if (digest === undefined || others.length > 0) {
+    throw new Error(
+      `ci.yml pins ${String(digests.size)} Cerbos digests, expected exactly one (design D7)`,
+    );
+  }
+  return digest;
+}
+
+/** `storage.disk.directory` of a Cerbos configuration: where the engine reads the policies. */
+function policiesDirectory(config: string): string {
+  const storage = /^storage:[^\n]*\n((?:[ \t]+[^\n]*\n|[ \t]*\n)*)/m.exec(config)?.[1] ?? '';
+  const directory = /^[ \t]+directory:[ \t]*['"]?([^'"\s#]+)/m.exec(storage)?.[1];
+  if (directory === undefined) {
+    throw new Error('the Cerbos configuration names no storage.disk.directory');
+  }
+  return normalizeDir(directory);
+}
+
+/** A build-context source path as Docker reads it: no leading `./`, no trailing `/`. */
+function normalizeSource(source: string): string {
+  return posix.normalize(source).replace(/^\.\//, '').replace(/\/+$/, '');
+}
+
+/** Where `source` lands in the image for this `COPY`. */
+function copiedTo(copy: CopyInstruction, source: string, isDirectory: boolean): string {
+  const destination = posix.resolve(copy.instruction.workdir, copy.destination);
+  if (isDirectory) return normalizeDir(destination);
+  const intoDirectory = copy.destination.endsWith('/') || copy.sources.length > 1;
+  return normalizeDir(
+    intoDirectory ? posix.join(destination, posix.basename(source)) : destination,
+  );
+}
+
+/** The final stage's `COPY` instructions from the build context (no `--from`). */
+function contextCopies(dockerfile: Dockerfile): CopyInstruction[] {
+  return (finalStage(dockerfile)?.instructions ?? [])
+    .filter((instruction) => instruction.keyword === 'COPY')
+    .map(parseCopy)
+    .filter((copy) => copy.from === undefined);
+}
+
+/** Where the final stage copies `config/cerbos.production.yaml`; `undefined` when it does not. */
+function productionConfigInImage(dockerfile: Dockerfile): string | undefined {
+  for (const copy of contextCopies(dockerfile)) {
+    const source = copy.sources.find((s) => normalizeSource(s) === PRODUCTION_CONFIG_SOURCE);
+    if (source !== undefined) return copiedTo(copy, PRODUCTION_CONFIG_SOURCE, false);
+  }
+  return undefined;
+}
+
+function checkCerbosPins(dockerfile: Dockerfile, digest: string): string[] {
+  const problems: string[] = [];
+  if (dockerfile.stages.length === 0) return ['no FROM instruction'];
+  const syntax = dockerfile.directives.get('syntax');
+  if (syntax !== undefined && !DIGEST.test(parseImage(syntax).digest ?? '')) {
+    problems.push(`the # syntax= frontend ${syntax} is not pinned by digest`);
+  }
+  for (const stage of dockerfile.stages) {
+    const fromEarlierStage = dockerfile.stages.some(
+      (other) => other.index < stage.index && other.name === stage.base,
+    );
+    if (fromEarlierStage) continue;
+    if (stage.base.includes('$')) {
+      problems.push(`stage ${String(stage.index)}: FROM ${stage.base} is not a literal image`);
+    } else if (!DIGEST.test(parseImage(stage.base).digest ?? '')) {
+      problems.push(`stage ${String(stage.index)}: FROM ${stage.base} is not pinned by digest`);
+    }
+  }
+  const final = finalStage(dockerfile);
+  if (final !== undefined) {
+    const image = parseImage(rootImage(dockerfile, final));
+    if (image.repository !== CERBOS_REPOSITORY) {
+      problems.push(`the sidecar is built on ${image.repository}, not ${CERBOS_REPOSITORY}`);
+    } else if (image.digest !== digest) {
+      problems.push(`the sidecar's Cerbos image is not ci.yml's digest ${digest}`);
+    }
+  }
+  return problems;
+}
+
+function checkCerbosFiles(dockerfile: Dockerfile, enginePoliciesDir: string): string[] {
+  const problems: string[] = [];
+  const copies = contextCopies(dockerfile);
+  const policies = copies.filter((copy) =>
+    copy.sources.some((source) => normalizeSource(source) === POLICIES_SOURCE),
+  );
+  if (policies.length === 0) {
+    problems.push('the final stage does not copy policies/ from the build context');
+  }
+  for (const copy of policies) {
+    const landed = copiedTo(copy, POLICIES_SOURCE, true);
+    if (copy.sources.length !== 1) {
+      problems.push(
+        `line ${String(copy.instruction.line)}: policies/ is copied with other sources, so its files do not land in one directory`,
+      );
+    } else if (landed !== enginePoliciesDir) {
+      problems.push(
+        `line ${String(copy.instruction.line)}: policies/ lands in ${landed}, but the production configuration reads ${enginePoliciesDir}`,
+      );
+    }
+  }
+  if (productionConfigInImage(dockerfile) === undefined) {
+    problems.push(
+      `the final stage does not copy ${PRODUCTION_CONFIG_SOURCE} from the build context`,
+    );
+  }
+  return problems;
+}
+
+/** The value of each `--config=<path>` or `--config <path>` of an argv. */
+function configFlags(argv: readonly string[]): string[] {
+  const values: string[] = [];
+  for (let i = 0; i < argv.length; i += 1) {
+    const word = argv[i] ?? '';
+    if (word === '--config') values.push(argv[i + 1] ?? '');
+    else if (word.startsWith('--config=')) values.push(word.slice('--config='.length));
+  }
+  return values;
+}
+
+function checkCerbosCommand(dockerfile: Dockerfile): string[] {
+  const final = finalStage(dockerfile);
+  if (final === undefined) return ['no final stage'];
+  const problems: string[] = [];
+  let entrypoint: readonly string[] | undefined;
+  let cmd: readonly string[] | undefined;
+  for (const instruction of final.instructions) {
+    if (instruction.keyword !== 'ENTRYPOINT' && instruction.keyword !== 'CMD') continue;
+    const exec = execForm(instruction.args);
+    if (exec === undefined) {
+      problems.push(`line ${String(instruction.line)}: ${instruction.keyword} is not exec form`);
+      continue;
+    }
+    if (instruction.keyword === 'ENTRYPOINT') entrypoint = exec;
+    else cmd = exec;
+  }
+  // A declared ENTRYPOINT resets the CMD inherited from the base image.
+  const argv = [
+    ...(entrypoint ?? CERBOS_BASE_ENTRYPOINT),
+    ...(cmd ?? (entrypoint === undefined ? CERBOS_BASE_CMD : [])),
+  ];
+  if (argv[0] !== CERBOS_BINARY || argv[1] !== 'server') {
+    problems.push(`the default command is ${JSON.stringify(argv)}, not ${CERBOS_BINARY} server`);
+  }
+  const configInImage = productionConfigInImage(dockerfile);
+  const configs = configFlags(argv).map((path) => normalizeDir(path));
+  if (configInImage === undefined) {
+    problems.push(`${PRODUCTION_CONFIG_SOURCE} is not copied, so no command can name it`);
+  } else if (configs.length !== 1 || configs[0] !== configInImage) {
+    problems.push(
+      `the default command names --config ${JSON.stringify(configs)}, not the production file at ${configInImage}`,
+    );
+  }
+  if (argv.some((word) => word === '--set' || word.startsWith('--set='))) {
+    problems.push('the default command overrides the production configuration with --set');
+  }
+  return problems;
+}
+
+function realCerbosDockerfile(): Dockerfile {
+  expect(
+    existsSync(CERBOS_DOCKERFILE_PATH),
+    'config/cerbos/Dockerfile must exist (046 task 2.2)',
+  ).toBe(true);
+  return parseDockerfile(readFileSync(CERBOS_DOCKERFILE_PATH, 'utf8'));
+}
+
+describe('The Cerbos sidecar image is built from the pinned engine, the production configuration and the policies (046 task 2.2, design D7, J2, N14)', () => {
+  it('builds FROM the Cerbos digest that ci.yml pins, with every FROM pinned by digest', () => {
+    const digest = ciCerbosDigest(readFileSync(CI_WORKFLOW_PATH, 'utf8'));
+    expect(checkCerbosPins(realCerbosDockerfile(), digest)).toEqual([]);
+  });
+
+  it('copies policies/ into the directory the production configuration reads, and config/cerbos.production.yaml', () => {
+    const directory = policiesDirectory(readFileSync(CERBOS_PRODUCTION_CONFIG_PATH, 'utf8'));
+    expect(checkCerbosFiles(realCerbosDockerfile(), directory)).toEqual([]);
+  });
+
+  it('starts cerbos server with the production configuration file, in exec form', () => {
+    expect(checkCerbosCommand(realCerbosDockerfile())).toEqual([]);
+  });
+
+  it('runs the final stage as a non-root USER', () => {
+    expect(checkUser(realCerbosDockerfile())).toEqual([]);
+  });
+});
+
+const TEST_CERBOS_DIGEST = `sha256:${'c'.repeat(64)}`;
+
+const D7_CERBOS_DOCKERFILE = `# The D7 sidecar shape, for the self-tests.
+FROM ${CERBOS_REPOSITORY}:0.55.0@${TEST_CERBOS_DIGEST}
+COPY policies/ /policies/
+COPY config/cerbos.production.yaml /config/cerbos.production.yaml
+USER 65532:65532
+CMD ["server", "--config=/config/cerbos.production.yaml"]
+`;
+
+function cerbosMutated(from: string, to: string): Dockerfile {
+  expect(D7_CERBOS_DOCKERFILE).toContain(from);
+  return parseDockerfile(D7_CERBOS_DOCKERFILE.replace(from, to));
+}
+
+describe('the sidecar checks accept D7 and reject each violation', () => {
+  const good = parseDockerfile(D7_CERBOS_DOCKERFILE);
+
+  it("reads the one Cerbos digest of ci.yml, and the production configuration's policies directory", () => {
+    expect(ciCerbosDigest(readFileSync(CI_WORKFLOW_PATH, 'utf8'))).toMatch(DIGEST);
+    expect(() =>
+      ciCerbosDigest(
+        `${CERBOS_REPOSITORY}@sha256:${'a'.repeat(64)}\n${CERBOS_REPOSITORY}@sha256:${'b'.repeat(64)}\n`,
+      ),
+    ).toThrow();
+    expect(() => ciCerbosDigest('image: ghcr.io/cerbos/cerbos:0.55.0\n')).toThrow();
+    expect(policiesDirectory(readFileSync(CERBOS_PRODUCTION_CONFIG_PATH, 'utf8'))).toMatch(
+      /^\/\S+$/,
+    );
+    expect(
+      policiesDirectory(
+        'server:\n  httpListenAddr: x\nstorage:\n  driver: disk\n  disk:\n    watchForChanges: false\n    directory: /srv/p/\nengine: {}\n',
+      ),
+    ).toBe('/srv/p');
+  });
+
+  it('accepts the D7 shape, and an ENTRYPOINT that names the file or a COPY into a directory', () => {
+    expect(checkCerbosPins(good, TEST_CERBOS_DIGEST)).toEqual([]);
+    expect(checkCerbosFiles(good, '/policies')).toEqual([]);
+    expect(checkCerbosCommand(good)).toEqual([]);
+    expect(checkUser(good)).toEqual([]);
+
+    const entrypoint = cerbosMutated(
+      'CMD ["server", "--config=/config/cerbos.production.yaml"]',
+      'ENTRYPOINT ["/cerbos", "server", "--config", "/config/cerbos.production.yaml"]',
+    );
+    expect(checkCerbosCommand(entrypoint)).toEqual([]);
+    const intoDirectory = parseDockerfile(
+      D7_CERBOS_DOCKERFILE.replace(
+        'COPY config/cerbos.production.yaml /config/cerbos.production.yaml',
+        'WORKDIR /etc\nCOPY ./config/cerbos.production.yaml cerbos/',
+      ).replace(
+        '--config=/config/cerbos.production.yaml',
+        '--config=/etc/cerbos/cerbos.production.yaml',
+      ),
+    );
+    expect(checkCerbosFiles(intoDirectory, '/policies')).toEqual([]);
+    expect(checkCerbosCommand(intoDirectory)).toEqual([]);
+  });
+
+  it('pins: another digest, another repository, a tag without digest or an ARG image', () => {
+    const other = cerbosMutated(`@${TEST_CERBOS_DIGEST}`, `@sha256:${'0'.repeat(64)}`);
+    expect(checkCerbosPins(other, TEST_CERBOS_DIGEST)).not.toEqual([]);
+    const repository = cerbosMutated(`FROM ${CERBOS_REPOSITORY}:`, 'FROM docker.io/cerbos/cerbos:');
+    expect(checkCerbosPins(repository, TEST_CERBOS_DIGEST)).not.toEqual([]);
+    expect(
+      checkCerbosPins(cerbosMutated(`@${TEST_CERBOS_DIGEST}`, ''), TEST_CERBOS_DIGEST),
+    ).not.toEqual([]);
+    const arg = cerbosMutated(
+      `FROM ${CERBOS_REPOSITORY}:0.55.0@${TEST_CERBOS_DIGEST}`,
+      'FROM ${CERBOS}',
+    );
+    expect(checkCerbosPins(arg, TEST_CERBOS_DIGEST)).not.toEqual([]);
+  });
+
+  it('files: no policies/, policies/ elsewhere or from another stage, no production configuration', () => {
+    expect(
+      checkCerbosFiles(cerbosMutated('COPY policies/ /policies/', ''), '/policies'),
+    ).not.toEqual([]);
+    expect(
+      checkCerbosFiles(
+        cerbosMutated('COPY policies/ /policies/', 'COPY policies /srv/policies'),
+        '/policies',
+      ),
+    ).not.toEqual([]);
+    expect(
+      checkCerbosFiles(
+        cerbosMutated('COPY policies/ /policies/', 'COPY --from=other /policies /policies'),
+        '/policies',
+      ),
+    ).not.toEqual([]);
+    const noConfig = cerbosMutated(
+      'COPY config/cerbos.production.yaml /config/cerbos.production.yaml',
+      'COPY config/cerbos.yaml /config/cerbos.production.yaml',
+    );
+    expect(checkCerbosFiles(noConfig, '/policies')).not.toEqual([]);
+  });
+
+  it('command: shell form, the development file, no --config, a --set override or another program', () => {
+    const shell = cerbosMutated(
+      'CMD ["server", "--config=/config/cerbos.production.yaml"]',
+      'CMD server --config=/config/cerbos.production.yaml',
+    );
+    expect(checkCerbosCommand(shell)).not.toEqual([]);
+    const development = cerbosMutated(
+      '--config=/config/cerbos.production.yaml',
+      '--config=/config/cerbos.yaml',
+    );
+    expect(checkCerbosCommand(development)).not.toEqual([]);
+    const inherited = cerbosMutated(
+      'CMD ["server", "--config=/config/cerbos.production.yaml"]',
+      '',
+    );
+    expect(checkCerbosCommand(inherited)).not.toEqual([]);
+    const override = cerbosMutated(
+      '"--config=/config/cerbos.production.yaml"]',
+      '"--config=/config/cerbos.production.yaml", "--set=server.httpListenAddr=:3592"]',
+    );
+    expect(checkCerbosCommand(override)).not.toEqual([]);
+    const program = cerbosMutated(
+      'CMD ["server", "--config=/config/cerbos.production.yaml"]',
+      'ENTRYPOINT ["/bin/sh"]\nCMD ["server", "--config=/config/cerbos.production.yaml"]',
+    );
+    expect(checkCerbosCommand(program)).not.toEqual([]);
+  });
+
+  it('user: root, 0, a root group or none', () => {
+    expect(checkUser(cerbosMutated('USER 65532:65532', 'USER root'))).not.toEqual([]);
+    expect(checkUser(cerbosMutated('USER 65532:65532', 'USER 0'))).not.toEqual([]);
+    expect(checkUser(cerbosMutated('USER 65532:65532', 'USER 65532:0'))).not.toEqual([]);
+    expect(checkUser(cerbosMutated('USER 65532:65532', ''))).not.toEqual([]);
   });
 });
