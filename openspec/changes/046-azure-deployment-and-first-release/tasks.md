@@ -168,7 +168,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       that script's fixed configuration error, and its command list equals the manifest's.
       This task creates `infra/workloads.json` with the six jobs whose scripts exist; task 10.4 adds
       `tayzu-rate-limit-prune` (Q63).
-- [ ] 2.6 A fixable vulnerability fails the image job (design D7, Q48). Verify:
+- [x] 2.6 A fixable vulnerability fails the image job (design D7, Q48). Verify:
       `apps/api/src/image-scan-script.test.ts` covers "A fixable high vulnerability fails the image job"
       for `scripts/ci/image-scan.sh`: Grype 0.122.1 (task 1.2) from its checksum-verified binary over
       each image's SBOM, its database from `grype.anchore.io` (the host the `image` job needs) or a

@@ -1,0 +1,39 @@
+{
+  "spdxVersion": "SPDX-2.3",
+  "dataLicense": "CC0-1.0",
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "name": "tayzu-cerbos-sidecar",
+  "documentNamespace": "https://anchore.com/syft/image/tayzu-sidecar-fixture-clean",
+  "creationInfo": {
+    "licenseListVersion": "3.27",
+    "creators": ["Organization: Anchore, Inc", "Tool: syft-1.52.0"],
+    "created": "2026-12-06T00:00:00Z"
+  },
+  "packages": [
+    {
+      "name": "lodash",
+      "SPDXID": "SPDXRef-Package-npm-lodash-fixture-clean",
+      "versionInfo": "4.17.23",
+      "supplier": "NOASSERTION",
+      "downloadLocation": "NOASSERTION",
+      "filesAnalyzed": false,
+      "licenseConcluded": "NOASSERTION",
+      "licenseDeclared": "MIT",
+      "copyrightText": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceType": "purl",
+          "referenceLocator": "pkg:npm/lodash@4.17.23"
+        }
+      ]
+    }
+  ],
+  "relationships": [
+    {
+      "spdxElementId": "SPDXRef-DOCUMENT",
+      "relatedSpdxElement": "SPDXRef-Package-npm-lodash-fixture-clean",
+      "relationshipType": "DESCRIBES"
+    }
+  ]
+}
