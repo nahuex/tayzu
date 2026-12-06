@@ -1,0 +1,28 @@
+{
+  "jobs": {
+    "tayzu-migrate": {
+      "script": "db:migrate",
+      "command": ["--import", "tsx", "node_modules/@tayzu/db/src/run-migrations.ts"]
+    },
+    "tayzu-backfill-user-blueprint": {
+      "script": "identity:backfill-user-blueprint",
+      "command": ["--import", "tsx", "scripts/backfill-user-blueprint.ts"]
+    },
+    "tayzu-reconcile-users": {
+      "script": "identity:reconcile-users",
+      "command": ["--import", "tsx", "scripts/reconcile-users.ts"]
+    },
+    "tayzu-cancel-org-deletion": {
+      "script": "identity:cancel-org-deletion",
+      "command": ["--import", "tsx", "scripts/cancel-org-deletion.ts"]
+    },
+    "tayzu-purge": {
+      "script": "identity:purge",
+      "command": ["--import", "tsx", "scripts/purge-job.ts"]
+    },
+    "tayzu-purge-warning": {
+      "script": "identity:purge-warning",
+      "command": ["--import", "tsx", "scripts/purge-warning-job.ts"]
+    }
+  }
+}

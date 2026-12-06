@@ -85,9 +85,45 @@
  *   `command -v docker`) before it builds anything, and that check fails the run, with no
  *   SKIP, under `GITHUB_ACTIONS=true` (the `cannot_run` pattern).
  *
+ * ## Task 2.5: every job command starts from the image (design D1, D6, D7, Q63)
+ *
+ * The scenario "Every job command starts from the image" (`specs/platform-deployment/spec.md`):
+ * "WHEN each job's command is run in the image without its configuration THEN the job starts
+ * and stops with its own fixed configuration error, proving its entry point resolves." Task
+ * 2.5 adds: the script runs each command of `infra/workloads.json`, and its command list
+ * equals the manifest's; the manifest holds the six jobs whose scripts exist (Q63), and task
+ * 10.4 adds `tayzu-rate-limit-prune`. The checks:
+ *
+ * - **The manifest**: `infra/workloads.json` has a `jobs` object keyed by the D6 job name;
+ *   each job has `script` (its package script, of `@tayzu/api` or `@tayzu/db`) and `command`
+ *   (a string array). Its jobs are exactly the D6 jobs whose package script exists, and only
+ *   the jobs of Q63 may wait for theirs; each `script` is the one of D6's table.
+ * - **The command rule**: the image is distroless, has no pnpm, has `node` as its entry point
+ *   and `/app` (the `pnpm deploy --legacy --filter @tayzu/api --prod` tree) as its working
+ *   directory. A package script must be exactly `tsx <file>.ts`, and its command in the image
+ *   is `["--import", "tsx", <file>]` for `@tayzu/api` and
+ *   `["--import", "tsx", "node_modules/<package>/<file>"]` for a workspace package that
+ *   `@tayzu/api` depends on in production (`db:migrate` of `@tayzu/db`). The same rule maps
+ *   the `start` script to the Dockerfile's `CMD`.
+ * - **The command list**: the script reads `infra/workloads.json` (a `jq` or `node` read of
+ *   its jobs' commands); any command it writes out (`--import tsx <file>`) is one of the
+ *   manifest's. A script that does not read the manifest writes out exactly its commands.
+ *   The script names no D6 job the manifest lacks.
+ * - **Without configuration**: a `docker run` of the built application image with arguments
+ *   (not the default command) runs the job, with no `-e`, `--env`, `--env-file`, volume,
+ *   `--entrypoint` or `--workdir`; its output is captured with `2>&1` into a variable, in an
+ *   `if`, `!` or `||`, so neither `set -e` nor a zero exit lets it pass, and a `fail` follows.
+ * - **Its own fixed error**: the captured output is compared (`grep`, `==`, `!=`, `=~`) in
+ *   the lines after the run, and for each job of the manifest a code line naming the job (or
+ *   the next line) carries a quoted text that is part of the job's fixed configuration error,
+ *   contains its whole message and belongs to no other job's error. The fixed error is the
+ *   one the job prints from source with an empty environment: the first output line that is
+ *   `<name> failed: <message>`, `<name> refused: <message>` or Node's `Error: <message>`.
+ *
  * The self-tests at the end prove on an inline script that each check accepts a script
  * of the D7 shape and rejects its violation.
  */
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -915,6 +951,422 @@ function checkDockerMissingFailsInCi(text: string): string[] {
 }
 
 // ---------------------------------------------------------------------------
+// Task 2.5: the jobs of infra/workloads.json and their commands in the image.
+// ---------------------------------------------------------------------------
+
+const WORKLOADS_PATH = join(repoRoot, 'infra', 'workloads.json');
+const DOCKERFILE_PATH = join(repoRoot, 'Dockerfile');
+
+/** The jobs of design D6's table, each with the package script it runs. */
+const D6_JOBS: readonly { name: string; script: string }[] = [
+  { name: 'tayzu-migrate', script: 'db:migrate' },
+  { name: 'tayzu-backfill-user-blueprint', script: 'identity:backfill-user-blueprint' },
+  { name: 'tayzu-reconcile-users', script: 'identity:reconcile-users' },
+  { name: 'tayzu-cancel-org-deletion', script: 'identity:cancel-org-deletion' },
+  { name: 'tayzu-purge', script: 'identity:purge' },
+  { name: 'tayzu-purge-warning', script: 'identity:purge-warning' },
+  { name: 'tayzu-rate-limit-prune', script: 'auth:prune-rate-limit' },
+];
+
+/** Q63: the D6 jobs whose package script may not exist yet (task 10.4 adds it). */
+const LATER_JOBS = new Set(['tayzu-rate-limit-prune']);
+
+/** The packages whose scripts a job runs: the deployed `@tayzu/api` and `@tayzu/db`. */
+const JOB_SCRIPT_PACKAGE_DIRS = ['apps/api', 'packages/db'] as const;
+const DEPLOYED_PACKAGE = '@tayzu/api';
+
+interface PackageManifest {
+  dir: string;
+  name: string;
+  scripts: Record<string, string>;
+  dependencies: Record<string, string>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function stringRecord(value: unknown): Record<string, string> {
+  const result: Record<string, string> = {};
+  if (!isRecord(value)) return result;
+  for (const [key, entry] of Object.entries(value)) {
+    if (typeof entry === 'string') result[key] = entry;
+  }
+  return result;
+}
+
+function readPackage(dir: string): PackageManifest {
+  const parsed: unknown = JSON.parse(readFileSync(join(repoRoot, dir, 'package.json'), 'utf8'));
+  const record = isRecord(parsed) ? parsed : {};
+  return {
+    dir,
+    name: typeof record['name'] === 'string' ? record['name'] : '',
+    scripts: stringRecord(record['scripts']),
+    dependencies: stringRecord(record['dependencies']),
+  };
+}
+
+interface JobInvocation {
+  /** The package directory, from the repository root, the script runs in from source. */
+  packageDir: string;
+  /** The file of the package script's `tsx <file>`, relative to its package. */
+  file: string;
+  /** The node argv in the image, whose entry point is `node` and working directory `/app`. */
+  imageArgv: string[];
+}
+
+/**
+ * The rule from a package script to the image (design D7). The image has no pnpm and runs
+ * `node` from `/app`, the `pnpm deploy` tree of `@tayzu/api`: a script that is exactly
+ * `tsx <file>.ts` becomes `--import tsx <file>`, and a file of a workspace package that
+ * `@tayzu/api` depends on in production is reached under `node_modules/<package>/`. A
+ * string is the reason the script has no command in the image.
+ */
+function invocationOf(
+  pkg: PackageManifest,
+  scriptValue: string,
+  deployed: PackageManifest,
+): JobInvocation | string {
+  const match = /^tsx\s+(\S+\.ts)$/.exec(scriptValue.trim());
+  const file = match?.[1]?.replace(/^\.\//, '');
+  if (file === undefined) {
+    return `the package script "${scriptValue}" of ${pkg.name} is not exactly tsx <file>.ts`;
+  }
+  if (pkg.name === deployed.name) {
+    return { packageDir: pkg.dir, file, imageArgv: ['--import', 'tsx', file] };
+  }
+  if (deployed.dependencies[pkg.name] === undefined) {
+    return `${pkg.name} is not a production dependency of ${deployed.name}, so pnpm deploy --prod leaves it out of the image`;
+  }
+  return {
+    packageDir: pkg.dir,
+    file,
+    imageArgv: ['--import', 'tsx', `node_modules/${pkg.name}/${file}`],
+  };
+}
+
+function jobPackages(): { packages: PackageManifest[]; deployed: PackageManifest } {
+  const packages = JOB_SCRIPT_PACKAGE_DIRS.map(readPackage);
+  const deployed = packages.find((pkg) => pkg.name === DEPLOYED_PACKAGE);
+  expect(
+    deployed,
+    `${DEPLOYED_PACKAGE} is one of ${JOB_SCRIPT_PACKAGE_DIRS.join(', ')}`,
+  ).toBeDefined();
+  return { packages, deployed: deployed ?? packages[0] ?? readPackage('apps/api') };
+}
+
+function scriptExists(script: string): boolean {
+  return jobPackages().packages.some((pkg) => pkg.scripts[script] !== undefined);
+}
+
+/** The invocation of a package script of `@tayzu/api` or `@tayzu/db`, defined in exactly one. */
+function jobInvocation(script: string): JobInvocation | string {
+  const { packages, deployed } = jobPackages();
+  const owners = packages.filter((pkg) => pkg.scripts[script] !== undefined);
+  const owner = owners[0];
+  const value = owner?.scripts[script];
+  if (owners.length !== 1 || owner === undefined || value === undefined) {
+    return `the package script ${script} is defined in ${String(owners.length)} of @tayzu/api and @tayzu/db, not exactly one`;
+  }
+  return invocationOf(owner, value, deployed);
+}
+
+interface ManifestJob {
+  name: string;
+  script: string;
+  command: string[];
+}
+
+/** The jobs of a `workloads.json` text: `jobs` keyed by name, each with `script` and `command`. */
+function parseManifestJobs(json: string): ManifestJob[] {
+  const parsed: unknown = JSON.parse(json);
+  expect(isRecord(parsed), 'infra/workloads.json is a JSON object').toBe(true);
+  const jobs = isRecord(parsed) ? parsed['jobs'] : undefined;
+  expect(isRecord(jobs), 'infra/workloads.json has a jobs object keyed by job name').toBe(true);
+  if (!isRecord(jobs)) return [];
+  return Object.entries(jobs).map(([name, job]) => {
+    const record = isRecord(job) ? job : {};
+    const script = record['script'];
+    const command = record['command'];
+    expect(typeof script, `${name}: script is its package script's name`).toBe('string');
+    expect(
+      Array.isArray(command) && command.every((word) => typeof word === 'string'),
+      `${name}: command is an array of strings`,
+    ).toBe(true);
+    return {
+      name,
+      script: typeof script === 'string' ? script : '',
+      command: Array.isArray(command) ? command.map(String) : [],
+    };
+  });
+}
+
+/** Reads the manifest, so a missing one fails each case with its own path. */
+function manifestJobs(): ManifestJob[] {
+  expect(
+    existsSync(WORKLOADS_PATH),
+    'infra/workloads.json must exist (046 design D1, task 2.5, Q63)',
+  ).toBe(true);
+  return parseManifestJobs(readFileSync(WORKLOADS_PATH, 'utf8'));
+}
+
+/** The D6 jobs the manifest must hold: those whose package script exists (Q63). */
+function expectedManifestJobs(): { name: string; script: string }[] {
+  return D6_JOBS.filter((job) => scriptExists(job.script));
+}
+
+/** The D6 jobs the manifest must not hold yet: those whose package script is still missing. */
+function absentJobNames(jobs: readonly ManifestJob[]): string[] {
+  const present = new Set(jobs.map((job) => job.name));
+  return D6_JOBS.map((job) => job.name).filter((name) => !present.has(name));
+}
+
+/**
+ * The `docker run` calls of the built application image with a job command: arguments
+ * after the image other than the default `src/main.ts` (redirections dropped).
+ */
+function apiJobRuns(text: string): ImageRun[] {
+  const images = apiImages(text);
+  return dockerCalls(text)
+    .filter((call) => call.subcommand === 'run')
+    .flatMap((call) => {
+      const at = call.words.findIndex((word) => images.has(word));
+      if (at === -1) return [];
+      const args = call.words.slice(at + 1).filter((word) => !/^(?:\d*[<>]|&>)/.test(word));
+      return args.length > 0 && !args.includes('src/main.ts')
+        ? [{ call, options: call.words.slice(0, at), args }]
+        : [];
+    });
+}
+
+/** Whether the script reads the jobs' commands from `infra/workloads.json` with `jq` or `node`. */
+function readsManifest(text: string): boolean {
+  const values = assignments(text);
+  return codeLines(text).some((raw) => {
+    const line = expand(raw, values);
+    if (!/\binfra\/workloads\.json\b/.test(line)) return false;
+    const read = `${line}\n${withDefinitions(text, raw)}`;
+    return /\b(?:jq|node)\b/.test(read) && /\bjobs\b/.test(read) && /\bcommand\b/.test(read);
+  });
+}
+
+/** The job commands the script writes out: `--import tsx <file>.ts`, other than `src/main.ts`. */
+function literalJobCommands(text: string): string[][] {
+  const values = assignments(text);
+  const found = new Map<string, string[]>();
+  for (const raw of codeLines(text)) {
+    const words = expand(raw, values)
+      .replace(/["',[\]()]/g, ' ')
+      .split(/\s+/)
+      .filter((word) => word !== '');
+    for (let i = 0; i < words.length; i += 1) {
+      let file: string | undefined;
+      if (words[i] === '--import' && words[i + 1] === 'tsx') file = words[i + 2];
+      else if (words[i] === '--import=tsx') file = words[i + 1];
+      if (file === undefined || !file.endsWith('.ts') || file === 'src/main.ts') continue;
+      const command = ['--import', 'tsx', file];
+      found.set(JSON.stringify(command), command);
+    }
+  }
+  return [...found.values()];
+}
+
+function nameBounded(name: string): RegExp {
+  return new RegExp(`(?<![\\w-])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w-])`);
+}
+
+function checkJobCommandList(
+  text: string,
+  jobs: readonly ManifestJob[],
+  absent: readonly string[],
+): string[] {
+  const problems: string[] = [];
+  const expected = new Set(jobs.map((job) => JSON.stringify(job.command)));
+  const literals = new Set(literalJobCommands(text).map((command) => JSON.stringify(command)));
+  const reads = readsManifest(text);
+  if (!reads && literals.size === 0) {
+    problems.push(
+      'the script neither reads the job commands of infra/workloads.json nor runs them',
+    );
+  }
+  // A script that reads the manifest runs its list; one that does not must write it out whole.
+  if (!reads) {
+    for (const command of expected) {
+      if (literals.size > 0 && !literals.has(command)) {
+        problems.push(`the script does not run the manifest's command ${command}`);
+      }
+    }
+  }
+  // Either way, a command written out is one of the manifest's.
+  for (const command of literals) {
+    if (!expected.has(command)) {
+      problems.push(`the script runs ${command}, which is not a command of infra/workloads.json`);
+    }
+  }
+  const code = codeLines(text).join('\n');
+  for (const name of absent) {
+    if (nameBounded(name).test(code)) {
+      problems.push(`the script names the job ${name}, which infra/workloads.json does not hold`);
+    }
+  }
+  return problems;
+}
+
+const NO_CONFIGURATION_OPTIONS = [
+  '-e',
+  '--env',
+  '--env-file',
+  '-v',
+  '--volume',
+  '--mount',
+  '--entrypoint',
+  '-w',
+  '--workdir',
+];
+
+/** The variable a `VAR=$(docker run …)` on the line captures, if any. */
+function capturedRunOutput(line: string): string | undefined {
+  return /([A-Za-z_][A-Za-z0-9_]*)="?\$\(\s*docker\s+(?:container\s+)?run\b/.exec(line)?.[1];
+}
+
+/** The code lines from a job run up to eight after it, variables expanded. */
+function jobRunSnippet(text: string, run: ImageRun): string[] {
+  const values = assignments(text);
+  const lines = codeLines(text).map((line) => expand(line, values));
+  const at = lines.indexOf(run.call.line);
+  return at === -1 ? [run.call.line] : lines.slice(at, at + 9);
+}
+
+function checkJobRuns(text: string): string[] {
+  const runs = apiJobRuns(text);
+  if (runs.length === 0) {
+    return [
+      'the built application image never runs a job command (arguments other than src/main.ts)',
+    ];
+  }
+  const problems: string[] = [];
+  for (const run of runs) {
+    const line = run.call.line.trim();
+    for (const option of run.options) {
+      const name = option.includes('=') ? option.slice(0, option.indexOf('=')) : option;
+      if (NO_CONFIGURATION_OPTIONS.includes(name)) {
+        problems.push(
+          `the job run passes ${name}, so it does not run without configuration: ${line}`,
+        );
+      }
+    }
+    if (capturedRunOutput(run.call.line) === undefined) {
+      problems.push(`the job run's output is not captured into a variable: ${line}`);
+    }
+    if (!run.call.words.includes('2>&1')) {
+      problems.push(`the job run does not capture its error output (2>&1): ${line}`);
+    }
+    if (!/^\s*(?:if|elif|while|until)\b|(?:^|[\s;])!\s|\|\|/.test(run.call.line)) {
+      problems.push(
+        `the job run is not in an if, ! or ||, so set -e stops the script or a zero exit passes: ${line}`,
+      );
+    }
+    if (!FAILS.test(withDefinitions(text, jobRunSnippet(text, run).join('\n')))) {
+      problems.push(`no fail follows the job run: ${line}`);
+    }
+  }
+  return problems;
+}
+
+/** The quoted texts of a line: `"…"` (with `\"`, `\$`, `\\` and `` \` `` unescaped) and `'…'`. */
+function quotedTexts(line: string): string[] {
+  return [...line.matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)].map((match) =>
+    match[1] === undefined ? (match[2] ?? '') : match[1].replace(/\\(["$\\`])/g, '$1'),
+  );
+}
+
+const FIXED_ERROR_LINE = /^(?:Error: |[\w-]+ (?:failed|refused): )(.+)$/;
+
+/** The first output line that is `<name> failed: …`, `<name> refused: …` or Node's `Error: …`. */
+function fixedErrorLine(output: string): string | undefined {
+  return output.split('\n').find((line) => FIXED_ERROR_LINE.test(line));
+}
+
+interface JobFixedError {
+  name: string;
+  /** The job's fixed error line, from source with an empty environment. */
+  fixedError: string;
+}
+
+function checkJobErrors(text: string, jobs: readonly JobFixedError[]): string[] {
+  const problems: string[] = [];
+  const runs = apiJobRuns(text);
+  const compared = runs.some((run) => {
+    const output = capturedRunOutput(run.call.line);
+    if (output === undefined) return false;
+    const reference = new RegExp(`\\$\\{?${output}\\b`);
+    return jobRunSnippet(text, run)
+      .slice(1)
+      .some((line) => {
+        if (!reference.test(line) || !/\bgrep\b|==|!=|=~/.test(line)) return false;
+        const others = [...line.matchAll(/\$\{?([A-Za-z_][A-Za-z0-9_]*)/g)].filter(
+          (match) => match[1] !== output,
+        );
+        return others.length > 0 || quotedTexts(line).some((quoted) => quoted.length >= 10);
+      });
+  });
+  if (!compared) {
+    problems.push(
+      "the job run's captured output is never compared against an expected error: a non-zero exit alone is not the job's own error",
+    );
+  }
+  const lines = codeLines(text);
+  for (const job of jobs) {
+    const message = FIXED_ERROR_LINE.exec(job.fixedError)?.[1] ?? job.fixedError;
+    const others = jobs.filter((other) => other.name !== job.name).map((other) => other.fixedError);
+    const pattern = nameBounded(job.name);
+    const expects = lines.some((line, i) => {
+      if (!pattern.test(line)) return false;
+      return [...quotedTexts(line), ...quotedTexts(lines[i + 1] ?? '')].some(
+        (quoted) =>
+          job.fixedError.includes(quoted) &&
+          quoted.includes(message) &&
+          !others.some((other) => other.includes(quoted)),
+      );
+    });
+    if (!expects) {
+      problems.push(
+        `no line naming ${job.name} expects its own fixed configuration error "${job.fixedError}"`,
+      );
+    }
+  }
+  return problems;
+}
+
+/** Runs a job's package script from source, as `node --import tsx <file>`, with an empty environment. */
+function runFromSource(
+  invocation: JobInvocation,
+): Promise<{ code: number | null; output: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', invocation.file], {
+      cwd: join(repoRoot, invocation.packageDir),
+      env: {},
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 30_000,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on('data', (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      resolve({ code, output: `${stderr}\n${stdout}` });
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------
 // The tests.
 // ---------------------------------------------------------------------------
 
@@ -1004,6 +1456,62 @@ describe('image-smoke.sh: The image serves the API and the web app (046 task 2.4
   it('fails, with no SKIP, in CI when Docker is missing, before it builds anything', () => {
     expect(checkDockerMissingFailsInCi(script())).toEqual([]);
   });
+});
+
+describe('image-smoke.sh: Every job command starts from the image (046 task 2.5, design D1, D6, D7, Q63)', () => {
+  it('infra/workloads.json holds exactly the D6 jobs whose package script exists (the six of Q63), each naming its D6 package script', () => {
+    const jobs = manifestJobs();
+    const waiting = D6_JOBS.filter((job) => !scriptExists(job.script)).map((job) => job.name);
+    // Q63: only tayzu-rate-limit-prune may wait for its script (task 10.4).
+    expect(waiting.filter((name) => !LATER_JOBS.has(name))).toEqual([]);
+    const expected = expectedManifestJobs();
+    expect(expected.length).toBeGreaterThanOrEqual(6);
+    expect(jobs.map((job) => job.name).sort()).toEqual(expected.map((job) => job.name).sort());
+    for (const job of jobs) {
+      expect(job.script, job.name).toBe(D6_JOBS.find((d6) => d6.name === job.name)?.script);
+    }
+  });
+
+  it("each job's command is the node argv its package script's tsx <file> becomes in the image", () => {
+    const jobs = manifestJobs();
+    expect(jobs.length).toBeGreaterThan(0);
+    for (const job of jobs) {
+      const invocation = jobInvocation(job.script);
+      expect(typeof invocation === 'string' ? invocation : '', job.name).toBe('');
+      if (typeof invocation === 'string') continue;
+      expect(
+        existsSync(join(repoRoot, invocation.packageDir, invocation.file)),
+        `${job.name}: ${invocation.packageDir}/${invocation.file} exists`,
+      ).toBe(true);
+      expect(job.command, job.name).toEqual(invocation.imageArgv);
+    }
+  });
+
+  it("the script's job command list equals the manifest's: it reads infra/workloads.json, or writes out exactly its commands", () => {
+    const jobs = manifestJobs();
+    expect(checkJobCommandList(script(), jobs, absentJobNames(jobs))).toEqual([]);
+  });
+
+  it('WHEN each job command is run in the image without its configuration: the built image runs it with no variable, volume, entry point or working directory, its output and exit captured', () => {
+    expect(checkJobRuns(script())).toEqual([]);
+  });
+
+  it('THEN the job starts and stops with its own fixed configuration error: the script expects, for each job, the fixed error it prints from source without configuration', async () => {
+    const jobs = manifestJobs();
+    expect(jobs.length).toBeGreaterThan(0);
+    const fixed = await Promise.all(
+      jobs.map(async (job): Promise<JobFixedError> => {
+        const invocation = jobInvocation(job.script);
+        if (typeof invocation === 'string') throw new Error(`${job.name}: ${invocation}`);
+        const { code, output } = await runFromSource(invocation);
+        expect(code, `${job.name} stops (a non-zero exit) without configuration`).not.toBe(0);
+        const fixedError = fixedErrorLine(output);
+        expect(fixedError, `${job.name} prints a fixed configuration error`).toBeDefined();
+        return { name: job.name, fixedError: fixedError ?? '' };
+      }),
+    );
+    expect(checkJobErrors(script(), fixed)).toEqual([]);
+  }, 60_000);
 });
 
 // ---------------------------------------------------------------------------
@@ -1469,5 +1977,333 @@ describe('the task 2.4 checks accept D7 and reject each violation', () => {
     expect(checkDockerMissingFailsInCi(late)).not.toEqual([]);
     const direct = apiScriptWith('  cannot_run "docker is not available"', '  fail "no docker"');
     expect(checkDockerMissingFailsInCi(direct)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Self-tests of task 2.5: the D7 script with a job section, over an inline manifest.
+// ---------------------------------------------------------------------------
+
+const MIGRATE_ERROR =
+  "Error: MIGRATION_DATABASE_URL is not set: db:migrate needs the migration role's connection string.";
+const OTLP_REQUIRED = 'requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT).';
+
+/** The jobs of the inline manifest, with the fixed errors their scripts print from source. */
+const FIXTURE_JOBS: readonly (ManifestJob & JobFixedError)[] = [
+  {
+    name: 'tayzu-migrate',
+    script: 'db:migrate',
+    command: ['--import', 'tsx', 'node_modules/@tayzu/db/src/run-migrations.ts'],
+    fixedError: MIGRATE_ERROR,
+  },
+  {
+    name: 'tayzu-backfill-user-blueprint',
+    script: 'identity:backfill-user-blueprint',
+    command: ['--import', 'tsx', 'scripts/backfill-user-blueprint.ts'],
+    fixedError: 'backfill failed: DATABASE_URL is required.',
+  },
+  {
+    name: 'tayzu-reconcile-users',
+    script: 'identity:reconcile-users',
+    command: ['--import', 'tsx', 'scripts/reconcile-users.ts'],
+    fixedError: 'reconcile failed: DATABASE_URL is required.',
+  },
+  {
+    name: 'tayzu-cancel-org-deletion',
+    script: 'identity:cancel-org-deletion',
+    command: ['--import', 'tsx', 'scripts/cancel-org-deletion.ts'],
+    fixedError: `cancel-org-deletion failed: cancel-org-deletion ${OTLP_REQUIRED}`,
+  },
+  {
+    name: 'tayzu-purge',
+    script: 'identity:purge',
+    command: ['--import', 'tsx', 'scripts/purge-job.ts'],
+    fixedError: `purge-job failed: purge-job ${OTLP_REQUIRED}`,
+  },
+  {
+    name: 'tayzu-purge-warning',
+    script: 'identity:purge-warning',
+    command: ['--import', 'tsx', 'scripts/purge-warning-job.ts'],
+    fixedError: `purge-warning-job failed: purge-warning-job ${OTLP_REQUIRED}`,
+  },
+];
+
+const FIXTURE_MANIFEST = JSON.stringify({
+  jobs: Object.fromEntries(
+    FIXTURE_JOBS.map((job) => [job.name, { script: job.script, command: job.command }]),
+  ),
+});
+
+const FIXTURE_ABSENT = ['tayzu-rate-limit-prune'];
+
+const JOB_SECTION = `
+WORKLOADS="$REPO_ROOT/infra/workloads.json"
+
+expected_error() {
+  case "$1" in
+    tayzu-migrate) echo "MIGRATION_DATABASE_URL is not set: db:migrate needs the migration role's connection string." ;;
+    tayzu-backfill-user-blueprint) echo "backfill failed: DATABASE_URL is required." ;;
+    tayzu-reconcile-users) echo "reconcile failed: DATABASE_URL is required." ;;
+    tayzu-cancel-org-deletion) echo "cancel-org-deletion failed: cancel-org-deletion requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
+    tayzu-purge) echo "purge-job failed: purge-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
+    tayzu-purge-warning) echo "purge-warning-job failed: purge-warning-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
+    *) fail "no expected configuration error for job $1" ;;
+  esac
+}
+
+while IFS=$'\\t' read -r name command_json; do
+  mapfile -t command < <(jq -r '.[]' <<<"$command_json")
+  expected="$(expected_error "$name")"
+  if output="$(docker run --rm --network none "$API_IMAGE" "\${command[@]}" 2>&1)"; then
+    fail "job $name started without its configuration"
+  fi
+  grep -qF -- "$expected" <<<"$output" || fail "job $name did not stop with its configuration error"
+done < <(jq -r '.jobs | to_entries[] | [.key, (.value.command | tojson)] | @tsv' "$WORKLOADS")
+`;
+
+const D7_JOB_SCRIPT = D7_API_SCRIPT + JOB_SECTION;
+
+/** The same section with the list written out: one run_job line per job, no manifest read. */
+const HARD_CODED_JOB_SECTION = `
+run_job() {
+  local name="$1" expected="$2" output
+  shift 2
+  if output="$(docker run --rm --network none "$API_IMAGE" "$@" 2>&1)"; then
+    fail "job $name started without its configuration"
+  fi
+  grep -qF -- "$expected" <<<"$output" || fail "job $name did not stop with its configuration error"
+}
+
+${FIXTURE_JOBS.map(
+  (job) =>
+    `run_job ${job.name} "${job.fixedError.replace(/^Error: /, '')}" ${job.command.join(' ')}`,
+).join('\n')}
+`;
+
+const D7_HARD_CODED_JOB_SCRIPT = D7_API_SCRIPT + HARD_CODED_JOB_SECTION;
+
+function jobScriptWith(from: string, to: string): string {
+  expect(D7_JOB_SCRIPT).toContain(from);
+  return D7_JOB_SCRIPT.replace(from, to);
+}
+
+function hardCodedWith(from: string, to: string): string {
+  expect(D7_HARD_CODED_JOB_SCRIPT).toContain(from);
+  return D7_HARD_CODED_JOB_SCRIPT.replace(from, to);
+}
+
+describe('the job command rule and the manifest reader', () => {
+  const api = (): PackageManifest => readPackage('apps/api');
+  const db = (): PackageManifest => readPackage('packages/db');
+
+  it("maps @tayzu/api's start script to the Dockerfile's CMD, from /app, the pnpm deploy tree of @tayzu/api", () => {
+    const dockerfile = readFileSync(DOCKERFILE_PATH, 'utf8');
+    expect(dockerfile).toMatch(/pnpm deploy --legacy --filter @tayzu\/api --prod \/out\b/);
+    const runtime = dockerfile.slice(dockerfile.search(/^FROM\s.*\bAS runtime\b/m));
+    expect(runtime).toMatch(/^WORKDIR \/app$/m);
+    expect(runtime).toMatch(/^COPY --from=build \/out \/app$/m);
+    expect(runtime).not.toMatch(/^ENTRYPOINT\b/m);
+    const cmd = /^CMD\s+(\[.*\])\s*$/m.exec(runtime)?.[1];
+    expect(cmd).toBeDefined();
+    const start = api().scripts['start'] ?? '';
+    const invocation = invocationOf(api(), start, api());
+    expect(typeof invocation === 'string' ? [] : invocation.imageArgv).toEqual(
+      JSON.parse(cmd ?? '[]'),
+    );
+  });
+
+  it('maps an @tayzu/api job script to scripts/<file> and db:migrate to node_modules/@tayzu/db/src/run-migrations.ts', () => {
+    const purge = jobInvocation('identity:purge');
+    expect(typeof purge === 'string' ? purge : purge.imageArgv).toEqual([
+      '--import',
+      'tsx',
+      'scripts/purge-job.ts',
+    ]);
+    const migrate = jobInvocation('db:migrate');
+    expect(typeof migrate === 'string' ? migrate : migrate.imageArgv).toEqual([
+      '--import',
+      'tsx',
+      'node_modules/@tayzu/db/src/run-migrations.ts',
+    ]);
+    expect(typeof migrate === 'string' ? migrate : migrate.packageDir).toBe('packages/db');
+    expect(typeof jobInvocation('no:such-script')).toBe('string');
+  });
+
+  it('rejects a script that is not exactly tsx <file>.ts, and a package the image does not carry', () => {
+    expect(typeof invocationOf(api(), 'tsx scripts/purge-job.ts --dry-run', api())).toBe('string');
+    expect(typeof invocationOf(api(), 'node scripts/purge-job.js', api())).toBe('string');
+    expect(typeof invocationOf(api(), 'pnpm tsx scripts/purge-job.ts', api())).toBe('string');
+    const notCarried = { ...api(), dependencies: {} };
+    expect(typeof invocationOf(db(), 'tsx src/run-migrations.ts', notCarried)).toBe('string');
+  });
+
+  it('reads the jobs of a manifest, and rejects one without a jobs object or with a malformed job', () => {
+    expect(parseManifestJobs(FIXTURE_MANIFEST)).toEqual(
+      FIXTURE_JOBS.map(({ name, script, command }) => ({ name, script, command })),
+    );
+    expect(() => parseManifestJobs('{"apps": {}}')).toThrow();
+    expect(() => parseManifestJobs('{"jobs": [{"name": "tayzu-purge"}]}')).toThrow();
+    expect(() =>
+      parseManifestJobs('{"jobs": {"tayzu-purge": {"script": "identity:purge", "command": "x"}}}'),
+    ).toThrow();
+  });
+
+  it('the inline manifest follows the rule, and its fixed errors are the ones its scripts print from source without configuration', async () => {
+    const fromSource = await Promise.all(
+      FIXTURE_JOBS.map(async (job) => {
+        const invocation = jobInvocation(job.script);
+        if (typeof invocation === 'string') throw new Error(`${job.name}: ${invocation}`);
+        expect(job.command, job.name).toEqual(invocation.imageArgv);
+        const { code, output } = await runFromSource(invocation);
+        expect(code, job.name).not.toBe(0);
+        return { name: job.name, fixedError: fixedErrorLine(output) };
+      }),
+    );
+    expect(fromSource).toEqual(FIXTURE_JOBS.map(({ name, fixedError }) => ({ name, fixedError })));
+  }, 60_000);
+
+  it("reads a job's fixed error line: a script's <name> failed: line, or Node's Error: line of an uncaught error", () => {
+    expect(fixedErrorLine('backfill failed: DATABASE_URL is required.\n')).toBe(
+      'backfill failed: DATABASE_URL is required.',
+    );
+    const uncaught = [
+      '/app/node_modules/.pnpm/x/node_modules/@tayzu/db/src/run-migrations.ts:26',
+      '    throw new Error(MIGRATION_URL_MISSING_MESSAGE);',
+      '          ^',
+      '',
+      MIGRATE_ERROR,
+      '    at resolveMigrationUrl (/app/node_modules/@tayzu/db/src/run-migrations.ts:26:11)',
+    ].join('\n');
+    expect(fixedErrorLine(uncaught)).toBe(MIGRATE_ERROR);
+    expect(fixedErrorLine("Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/app/x.ts'")).toBe(
+      undefined,
+    );
+  });
+
+  it('finds the job runs of the built image, never the API server run', () => {
+    expect(apiJobRuns(D7_API_SCRIPT)).toEqual([]);
+    expect(apiJobRuns(D7_JOB_SCRIPT)).toHaveLength(1);
+    expect(apiServerRuns(D7_JOB_SCRIPT)).toHaveLength(1);
+    expect(readsManifest(D7_JOB_SCRIPT)).toBe(true);
+    expect(readsManifest(D7_HARD_CODED_JOB_SCRIPT)).toBe(false);
+    expect(literalJobCommands(D7_HARD_CODED_JOB_SCRIPT)).toHaveLength(FIXTURE_JOBS.length);
+  });
+});
+
+describe('the task 2.5 checks accept D7 and reject each violation', () => {
+  const jobs = (): ManifestJob[] => parseManifestJobs(FIXTURE_MANIFEST);
+
+  it('accepts the D7 job section that reads the manifest, and keeps every earlier check green', () => {
+    expect(checkJobCommandList(D7_JOB_SCRIPT, jobs(), FIXTURE_ABSENT)).toEqual([]);
+    expect(checkJobRuns(D7_JOB_SCRIPT)).toEqual([]);
+    expect(checkJobErrors(D7_JOB_SCRIPT, FIXTURE_JOBS)).toEqual([]);
+    expect(checkShape(D7_JOB_SCRIPT)).toEqual([]);
+    expect(checkNothingSecretPrinted(D7_JOB_SCRIPT)).toEqual([]);
+    expect(checkRunsApiNextToSidecar(D7_JOB_SCRIPT)).toEqual([]);
+    expect(checksServeBakedWebBuild(D7_JOB_SCRIPT)).toEqual([]);
+    expect(checkNoApiEnvironmentDump(D7_JOB_SCRIPT)).toEqual([]);
+  });
+
+  it('accepts a section that writes out exactly the manifest commands, each with its error', () => {
+    expect(checkJobCommandList(D7_HARD_CODED_JOB_SCRIPT, jobs(), FIXTURE_ABSENT)).toEqual([]);
+    expect(checkJobRuns(D7_HARD_CODED_JOB_SCRIPT)).toEqual([]);
+    expect(checkJobErrors(D7_HARD_CODED_JOB_SCRIPT, FIXTURE_JOBS)).toEqual([]);
+  });
+
+  it('rejects the D7 script with no job section on every job check', () => {
+    expect(checkJobCommandList(D7_API_SCRIPT, jobs(), FIXTURE_ABSENT)).not.toEqual([]);
+    expect(checkJobRuns(D7_API_SCRIPT)).not.toEqual([]);
+    expect(checkJobErrors(D7_API_SCRIPT, FIXTURE_JOBS)).not.toEqual([]);
+  });
+
+  it('list: the manifest not read, a job missing or extra in a written-out list, or a job the manifest lacks', () => {
+    const unread = jobScriptWith('"$WORKLOADS")', '"$REPO_ROOT/jobs.tsv")');
+    expect(checkJobCommandList(unread, jobs(), FIXTURE_ABSENT)).not.toEqual([]);
+    const missing = hardCodedWith(
+      'run_job tayzu-purge "purge-job failed: purge-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." --import tsx scripts/purge-job.ts\n',
+      '',
+    );
+    expect(checkJobCommandList(missing, jobs(), FIXTURE_ABSENT)).not.toEqual([]);
+    const extra = `${D7_HARD_CODED_JOB_SCRIPT}run_job tayzu-bootstrap "x failed: y" --import tsx scripts/bootstrap-admin.ts\n`;
+    expect(checkJobCommandList(extra, jobs(), FIXTURE_ABSENT)).not.toEqual([]);
+    const stale = jobScriptWith(
+      '    tayzu-purge) echo',
+      '    tayzu-purge) cmd="--import tsx scripts/purge.ts"; echo',
+    );
+    expect(checkJobCommandList(stale, jobs(), FIXTURE_ABSENT)).not.toEqual([]);
+    const prune = jobScriptWith(
+      '    *) fail',
+      '    tayzu-rate-limit-prune) echo "prune-rate-limit-job failed: x" ;;\n    *) fail',
+    );
+    expect(checkJobCommandList(prune, jobs(), FIXTURE_ABSENT)).not.toEqual([]);
+  });
+
+  it('run: configuration passed, a volume, another entry point or working directory, or another image', () => {
+    for (const option of [
+      '-e TAYZU_TELEMETRY_DISABLED=true',
+      '--env-file "$SCRIPT_DIR/job.env"',
+      '-v "$REPO_ROOT/apps/api:/app"',
+      '--entrypoint /nodejs/bin/node',
+      '-w /app/scripts',
+    ]) {
+      const configured = jobScriptWith(
+        '--network none "$API_IMAGE"',
+        `--network none ${option} "$API_IMAGE"`,
+      );
+      expect(checkJobRuns(configured), option).not.toEqual([]);
+    }
+    const pinned = jobScriptWith(
+      '--network none "$API_IMAGE" "${command[@]}"',
+      '--network none node:22 "${command[@]}"',
+    );
+    expect(checkJobRuns(pinned)).not.toEqual([]);
+  });
+
+  it('run: the output not captured, the error output dropped, or the exit unguarded', () => {
+    const uncaptured = jobScriptWith(
+      'if output="$(docker run --rm --network none "$API_IMAGE" "${command[@]}" 2>&1)"; then',
+      'if docker run --rm --network none "$API_IMAGE" "${command[@]}" >/dev/null 2>&1; then',
+    );
+    expect(checkJobRuns(uncaptured)).not.toEqual([]);
+    const stdoutOnly = jobScriptWith('"${command[@]}" 2>&1)"', '"${command[@]}")"');
+    expect(checkJobRuns(stdoutOnly)).not.toEqual([]);
+    const unguarded = jobScriptWith(
+      '  if output="$(docker run --rm --network none "$API_IMAGE" "${command[@]}" 2>&1)"; then\n    fail "job $name started without its configuration"\n  fi\n',
+      '  output="$(docker run --rm --network none "$API_IMAGE" "${command[@]}" 2>&1)"\n',
+    );
+    expect(checkJobRuns(unguarded)).not.toEqual([]);
+  });
+
+  it('errors: only the exit checked, a job with no expected error, a wrong error, or one shared with another job', () => {
+    const exitOnly = jobScriptWith(
+      '  grep -qF -- "$expected" <<<"$output" || fail "job $name did not stop with its configuration error"\n',
+      '',
+    );
+    expect(checkJobErrors(exitOnly, FIXTURE_JOBS)).not.toEqual([]);
+    const unexpected = jobScriptWith(
+      '    tayzu-reconcile-users) echo "reconcile failed: DATABASE_URL is required." ;;\n',
+      '',
+    );
+    expect(checkJobErrors(unexpected, FIXTURE_JOBS)).not.toEqual([]);
+    const wrong = jobScriptWith(
+      'tayzu-purge) echo "purge-job failed: purge-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)."',
+      'tayzu-purge) echo "purge-job failed: purge-job refuses to run with TAYZU_TELEMETRY_DISABLED=true."',
+    );
+    expect(checkJobErrors(wrong, FIXTURE_JOBS)).not.toEqual([]);
+    const shared = jobScriptWith(
+      '"backfill failed: DATABASE_URL is required."',
+      '"DATABASE_URL is required."',
+    );
+    expect(checkJobErrors(shared, FIXTURE_JOBS)).not.toEqual([]);
+    const prefixOnly = jobScriptWith(
+      '"backfill failed: DATABASE_URL is required."',
+      '"backfill failed:"',
+    );
+    expect(checkJobErrors(prefixOnly, FIXTURE_JOBS)).not.toEqual([]);
+    const notFound = jobScriptWith(
+      '"MIGRATION_DATABASE_URL is not set: db:migrate needs the migration role\'s connection string."',
+      '"Cannot find module"',
+    );
+    expect(checkJobErrors(notFound, FIXTURE_JOBS)).not.toEqual([]);
   });
 });

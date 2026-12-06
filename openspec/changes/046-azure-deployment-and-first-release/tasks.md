@@ -162,7 +162,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       PostgreSQL with `NODE_ENV=production` and the e2e script's local values; `/healthz` 200, an app
       page with the CSP and HSTS headers, an API route answering as from source) and that the script
       prints no connection string; the script runs green in CI.
-- [ ] 2.5 Every job command starts from the image (design D6, D7). Verify:
+- [x] 2.5 Every job command starts from the image (design D6, D7). Verify:
       `apps/api/src/image-smoke-script.test.ts` covers "Every job command starts from the image": the
       script runs each command of `infra/workloads.json` in the image without configuration and expects
       that script's fixed configuration error, and its command list equals the manifest's.

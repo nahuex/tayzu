@@ -15,6 +15,12 @@
 #            app page from the web build baked into it with the strict
 #            self-only CSP and HSTS, and answers anonymous GET /v1/blueprints
 #            with the uniform 401 CATALOG_CONTEXT_REQUIRED, as from source.
+#   jobs     the same application image (task 2.5; D1, D6, Q63): each job
+#            command of infra/workloads.json, read with jq, runs in the image
+#            with no variable, volume, entry point or working directory, and
+#            must stop with the fixed configuration error its script prints
+#            from source with an empty environment, which proves its entry
+#            point resolves in the deployed tree.
 #
 # The sidecar runs in a network namespace of its own on the smoke's own bridge
 # network, with no published port. The API joins that namespace
@@ -54,6 +60,8 @@ SIDECAR_GRPC_PORT=3593
 
 API_IMAGE="${SMOKE_API_IMAGE:-tayzu-api:smoke}"
 API="tayzu-smoke-api"
+# The jobs and their commands in the image (design D1, D6).
+WORKLOADS="$REPO_ROOT/infra/workloads.json"
 PG="tayzu-smoke-postgres"
 DISCOVERY="tayzu-smoke-oidc"
 NETWORK="tayzu-smoke"
@@ -488,6 +496,53 @@ smoke_api() {
   log "api: passed (healthz, the app page with the strict headers, the API route as from source)"
 }
 
+# The fixed configuration error each job of infra/workloads.json prints from
+# source when it runs with an empty environment: the migration runner's
+# uncaught Error message, and each job script's `<name> failed: ` line, whose
+# prefix tells apart the two jobs that both need DATABASE_URL first. A job the
+# manifest gains must add its own line here.
+expected_job_error() {
+  case "$1" in
+    tayzu-migrate) echo "MIGRATION_DATABASE_URL is not set: db:migrate needs the migration role's connection string." ;;
+    tayzu-backfill-user-blueprint) echo "backfill failed: DATABASE_URL is required." ;;
+    tayzu-reconcile-users) echo "reconcile failed: DATABASE_URL is required." ;;
+    tayzu-cancel-org-deletion) echo "cancel-org-deletion failed: cancel-org-deletion requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
+    tayzu-purge) echo "purge-job failed: purge-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
+    tayzu-purge-warning) echo "purge-warning-job failed: purge-warning-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
+    *) fail "infra/workloads.json has the job $1, which has no expected configuration error here" ;;
+  esac
+}
+
+# Runs every job command of infra/workloads.json in the image smoke_api built,
+# with no configuration and no network: each must exit non-zero with its own
+# fixed configuration error.
+smoke_jobs() {
+  command -v jq >/dev/null || fail "jq is required to read infra/workloads.json"
+
+  local job_list name command_json expected output count=0
+  local -a command
+  # One `<job name>\t<command as a JSON array>` line per job.
+  job_list="$(jq -r '.jobs | to_entries[] | [.key, (.value.command | tojson)] | @tsv' "$WORKLOADS")"
+  [ -n "$job_list" ] || fail "infra/workloads.json has no job"
+
+  while IFS=$'\t' read -r name command_json; do
+    mapfile -t command < <(jq -r '.[]' <<<"$command_json")
+    [ "${#command[@]}" -gt 0 ] || fail "the job $name has no command in infra/workloads.json"
+    expected="$(expected_job_error "$name")"
+    log "jobs: $name, with no configuration"
+    if output="$(docker run --rm --network none "$API_IMAGE" "${command[@]}" 2>&1)"; then
+      fail "the job $name started without its configuration"
+    fi
+    if ! grep -qF -- "$expected" <<<"$output"; then
+      tail -n 20 <<<"$output" >&2
+      fail "the job $name did not stop with its own configuration error"
+    fi
+    count=$((count + 1))
+  done <<<"$job_list"
+
+  log "jobs: passed ($count job commands start from the image and stop with their own configuration error)"
+}
+
 # A run killed before its trap leaves its fixed-name containers behind.
 cleanup
 STATE_DIR="$(mktemp -d "${RUNNER_TEMP:-/tmp}/tayzu-image-smoke.XXXXXX")"
@@ -495,4 +550,5 @@ docker network create "$NETWORK" >/dev/null
 
 smoke_sidecar
 smoke_api
+smoke_jobs
 log "passed"
