@@ -221,6 +221,13 @@ export default defineConfig(
     extends: [tseslint.configs.disableTypeChecked],
   },
   {
+    // CommonJS, part of no tsconfig: the pnpm install hook `.pnpmfile.cjs` (046 Q61).
+    files: ['**/*.cjs'],
+    extends: [js.configs.recommended],
+    languageOptions: { sourceType: 'commonjs' },
+    linterOptions: { reportUnusedDisableDirectives: 'error' },
+  },
+  {
     // 003 Q46: the source of `/theme-init.js`, a classic browser script (no
     // `import` or `export`) that runs before the app, with only these globals.
     files: ['apps/web/src/state/theme-init.js'],

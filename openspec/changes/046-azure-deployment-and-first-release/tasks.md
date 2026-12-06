@@ -135,7 +135,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       `WEB_DIST_DIR` set, an exec-form default command `node --import tsx src/main.ts`, no `ENV` or
       `ARG` named after a Secret-class variable of `docs/security/secrets.md`, and `.dockerignore`
       excluding `.env*`, `.git` and `node_modules`.
-- [ ] 2.1a No test tooling in the deployed tree (design D7, Q58). Verify:
+- [x] 2.1a No test tooling in the deployed tree (design D7, Q58; the mechanism is the `.pnpmfile.cjs` hook of Q61). Verify:
       `apps/api/src/dockerfile.test.ts` (extended) or a new `apps/api/src/deploy-tree.test.ts` covers
       "No development dependency in the image": the production dependency graph of `@tayzu/api`
       (`pnpm --filter @tayzu/api list --prod --depth Infinity --json`, or the lockfile's importer
