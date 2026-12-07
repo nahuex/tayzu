@@ -5,8 +5,8 @@
 # repository root (`docker build -f config/cerbos/Dockerfile .`); the root
 # .dockerignore keeps policies/ and config/ in the context.
 
-# ghcr.io/cerbos/cerbos:0.55.0, the digest of ci.yml and compose.yaml.
-FROM ghcr.io/cerbos/cerbos:0.55.0@sha256:4b9d3b58c4f11c1b8953bc798d8d086e64f276882253ab169625fddc7f432515
+# ghcr.io/cerbos/cerbos:0.58.0, the digest of ci.yml and compose.yaml.
+FROM ghcr.io/cerbos/cerbos:0.58.0@sha256:ef8fcc8b7a1b67fab17023113947b8f549a6225abca6cd693725242ad09322b4
 
 # /policies is storage.disk.directory of config/cerbos.production.yaml. The
 # files stay owned by root and world-readable, so the engine reads them and

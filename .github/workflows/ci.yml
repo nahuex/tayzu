@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Start Cerbos
-        # ghcr.io/cerbos/cerbos:0.55.0, pinned by digest (design D7). Run
+        # ghcr.io/cerbos/cerbos:0.58.0, pinned by digest (design D7). Run
         # after checkout so it serves the repo's policies/ and config/ (a
         # service container cannot mount them). No shell in this image, so
         # the "wait" loop polls the health endpoint from the runner.
@@ -81,7 +81,7 @@ jobs:
             -e CERBOS_NO_TELEMETRY=1 \
             -v "$GITHUB_WORKSPACE/policies:/policies:ro" \
             -v "$GITHUB_WORKSPACE/config/cerbos.yaml:/config/.cerbos.yaml:ro" \
-            ghcr.io/cerbos/cerbos@sha256:4b9d3b58c4f11c1b8953bc798d8d086e64f276882253ab169625fddc7f432515 \
+            ghcr.io/cerbos/cerbos@sha256:ef8fcc8b7a1b67fab17023113947b8f549a6225abca6cd693725242ad09322b4 \
             server --config=/config/.cerbos.yaml
       - name: Wait for Cerbos
         run: |
@@ -129,7 +129,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
       - name: Start Cerbos
-        # ghcr.io/cerbos/cerbos:0.55.0, pinned by digest (design D7). Run
+        # ghcr.io/cerbos/cerbos:0.58.0, pinned by digest (design D7). Run
         # after checkout so it serves the repo's policies/ and config/ (a
         # service container cannot mount them). No shell in this image, so
         # the "wait" loop polls the health endpoint from the runner.
@@ -139,7 +139,7 @@ jobs:
             -e CERBOS_NO_TELEMETRY=1 \
             -v "$GITHUB_WORKSPACE/policies:/policies:ro" \
             -v "$GITHUB_WORKSPACE/config/cerbos.yaml:/config/.cerbos.yaml:ro" \
-            ghcr.io/cerbos/cerbos@sha256:4b9d3b58c4f11c1b8953bc798d8d086e64f276882253ab169625fddc7f432515 \
+            ghcr.io/cerbos/cerbos@sha256:ef8fcc8b7a1b67fab17023113947b8f549a6225abca6cd693725242ad09322b4 \
             server --config=/config/.cerbos.yaml
       - name: Wait for Cerbos
         run: |
@@ -220,6 +220,47 @@ jobs:
           path: ${{ runner.temp }}/sbom.spdx.json
           if-no-files-found: warn
 
+  image:
+    name: Images (smoke, SBOM, vulnerability scan)
+    runs-on: ubuntu-latest
+    # 046 design D7, N14, Q48. Docker, jq and openssl, which image-smoke.sh
+    # needs, come with the Ubuntu runner image; the script starts its own
+    # PostgreSQL. In GitHub Actions every script below fails, never skips,
+    # when its tool cannot run, so no step here has an if: or
+    # continue-on-error. No Azure login, no secret.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Node and pnpm install: the smoke runs pnpm db:migrate from source, and
+      # image-scan.sh decides on its findings with tsx.
+      - uses: ./.github/actions/setup
+      - name: Build and smoke-test the images
+        # Builds tayzu-api:smoke and tayzu-cerbos-sidecar:smoke and runs them
+        # against the local stack.
+        run: bash scripts/ci/image-smoke.sh
+      - name: SBOM of the API image (Syft)
+        # docker: reads the image built above from the local daemon only.
+        run: bash scripts/ci/syft.sh "${{ runner.temp }}/sbom-api.spdx.json" docker:tayzu-api:smoke
+      - name: Upload the API image SBOM
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sbom-image-api-spdx
+          path: ${{ runner.temp }}/sbom-api.spdx.json
+          if-no-files-found: error
+      - name: SBOM of the Cerbos sidecar image (Syft)
+        run: bash scripts/ci/syft.sh "${{ runner.temp }}/sbom-sidecar.spdx.json" docker:tayzu-cerbos-sidecar:smoke
+      - name: Upload the Cerbos sidecar image SBOM
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sbom-image-cerbos-sidecar-spdx
+          path: ${{ runner.temp }}/sbom-sidecar.spdx.json
+          if-no-files-found: error
+      - name: Vulnerability scan of both images (Grype)
+        # Fails on a high or critical finding with a fixed version, unless the
+        # audited waivers table of docs/security/dependencies.md names it.
+        run: bash scripts/ci/image-scan.sh "${{ runner.temp }}/sbom-api.spdx.json" "${{ runner.temp }}/sbom-sidecar.spdx.json"
+
   dast-zap:
     name: DAST (OWASP ZAP baseline)
     runs-on: ubuntu-latest
@@ -238,7 +279,7 @@ jobs:
             -e CERBOS_NO_TELEMETRY=1 \
             -v "$GITHUB_WORKSPACE/policies:/policies:ro" \
             -v "$GITHUB_WORKSPACE/config/cerbos.yaml:/config/.cerbos.yaml:ro" \
-            ghcr.io/cerbos/cerbos@sha256:4b9d3b58c4f11c1b8953bc798d8d086e64f276882253ab169625fddc7f432515 \
+            ghcr.io/cerbos/cerbos@sha256:ef8fcc8b7a1b67fab17023113947b8f549a6225abca6cd693725242ad09322b4 \
             server --config=/config/.cerbos.yaml
       - name: Wait for Cerbos
         run: |
@@ -298,7 +339,7 @@ jobs:
             -e CERBOS_NO_TELEMETRY=1 \
             -v "$GITHUB_WORKSPACE/policies:/policies:ro" \
             -v "$GITHUB_WORKSPACE/config/cerbos.yaml:/config/.cerbos.yaml:ro" \
-            ghcr.io/cerbos/cerbos@sha256:4b9d3b58c4f11c1b8953bc798d8d086e64f276882253ab169625fddc7f432515 \
+            ghcr.io/cerbos/cerbos@sha256:ef8fcc8b7a1b67fab17023113947b8f549a6225abca6cd693725242ad09322b4 \
             server --config=/config/.cerbos.yaml
       - name: Wait for Cerbos
         run: |

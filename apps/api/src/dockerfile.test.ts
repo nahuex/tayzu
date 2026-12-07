@@ -125,7 +125,7 @@ const BUILD_IMAGE: ImagePin = {
 const RUNTIME_IMAGE: ImagePin = {
   repository: 'gcr.io/distroless/nodejs22-debian13',
   tag: 'nonroot',
-  digest: 'sha256:39c66687298417dbf3ff2fb8b6012c20554494e16414ef7afd07b9abbb45b501',
+  digest: 'sha256:f991e86a080567b6ab7c3392e36f7a0a4f9300639e526b48ee81b92d523af62e',
 };
 /** The runtime base's entry point (same Context line: "entry point `/nodejs/bin/node`"). */
 const RUNTIME_BASE_ENTRYPOINT: readonly string[] = ['/nodejs/bin/node'];

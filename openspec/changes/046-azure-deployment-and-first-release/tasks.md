@@ -175,7 +175,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       pinned import, failing on a high or critical finding with a fixed version, reading waivers only
       from the audited waiver table of `docs/security/dependencies.md:212`, and a scratch SBOM fixture
       with a fixable high finding failing with the package and advisory named.
-- [ ] 2.7 _(setup)_ CI: a new `image` job in `ci.yml` runs `image-smoke.sh`, `scripts/ci/syft.sh`
+- [x] 2.7 _(setup)_ CI: a new `image` job in `ci.yml` runs `image-smoke.sh`, `scripts/ci/syft.sh`
       (which gains a source argument, since it scans `dir:.` only, `:6, :61`) over both images,
       uploading each SBOM, and `image-scan.sh`; the job fails, with no SKIP, when Syft cannot run
       (N14); `scripts/ci/local.sh` gains the step. Verify: `apps/api/src/ci-infra-workflow.test.ts`

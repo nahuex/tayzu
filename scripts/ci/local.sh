@@ -5,7 +5,8 @@
 # time; if a tool truly cannot run here (no network, unsupported platform),
 # its step prints an explicit SKIP and is not counted as a failure. The DAST
 # step (scripts/ci/dast.sh) needs Docker and skips the same way without it,
-# as does the Checkov part of the infra step (scripts/ci/infra-check.sh).
+# as does the Checkov part of the infra step (scripts/ci/infra-check.sh) and
+# the image step (scripts/ci/image-smoke.sh).
 # Every other step failure is fatal, Syft included, as in CI, except the
 # steps run with advisory_step, which CI marks continue-on-error: their
 # failure prints a WARNING and does not fail the run.
@@ -61,6 +62,18 @@ e2e_suite() {
   bash "$SCRIPT_DIR/e2e.sh" all
 }
 
+# The image job of ci.yml (change 046, design D7): build and smoke-test both
+# images, an SBOM of each, then the vulnerability scan of those SBOMs. The
+# SBOMs go outside the repo. A SKIP (77) or failure of any script ends the
+# step with that status.
+IMAGE_SBOM_DIR="${CI_TOOLS_CACHE:-$HOME/.cache/tayzu-ci-tools}/image-sbom"
+image_job() {
+  bash "$SCRIPT_DIR/image-smoke.sh" || return
+  bash "$SCRIPT_DIR/syft.sh" "$IMAGE_SBOM_DIR/sbom-api.spdx.json" docker:tayzu-api:smoke || return
+  bash "$SCRIPT_DIR/syft.sh" "$IMAGE_SBOM_DIR/sbom-sidecar.spdx.json" docker:tayzu-cerbos-sidecar:smoke || return
+  bash "$SCRIPT_DIR/image-scan.sh" "$IMAGE_SBOM_DIR/sbom-api.spdx.json" "$IMAGE_SBOM_DIR/sbom-sidecar.spdx.json"
+}
+
 step "lint" pnpm lint
 step "format:check" pnpm format:check
 step "typecheck" pnpm typecheck
@@ -78,6 +91,7 @@ step "semgrep" bash "$SCRIPT_DIR/semgrep.sh"
 step "infra (OpenTofu, TFLint, Checkov)" bash "$SCRIPT_DIR/infra-check.sh"
 step "dast (OWASP ZAP baseline)" bash "$SCRIPT_DIR/dast.sh" all
 step "e2e (Playwright, Chromium)" e2e_suite
+step "image (smoke, SBOM, vulnerability scan)" image_job
 
 step "syft (SBOM)" bash "$SCRIPT_DIR/syft.sh"
 
