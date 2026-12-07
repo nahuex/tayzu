@@ -1,0 +1,103 @@
+# The platform's OpenTelemetry Collector configuration (change 046, design D8):
+# the file the collector app of D6 runs, on the contrib image pinned by digest in
+# scripts/ci/Dockerfile.images (stage `otel-collector`, 0.165.0). See
+# openspec/changes/046-azure-deployment-and-first-release/design.md, D8 and the
+# Observability contract's "Collector processing rules".
+#
+# - Every app and job sends OTLP/HTTP here; the collector app is reached only on
+#   the environment-internal ingress (D6, D8), never from outside the VNET.
+# - Pipelines (D8): traces run memory_limiter, transform, filter and batch; logs
+#   and metrics run memory_limiter and batch. There is no sampler and nothing
+#   drops a signal ("No sampling, no drop", G2).
+# - Error text (Q43, amends 048 Q40), deny by default: every span whose
+#   instrumentation scope name does not start with `@tayzu/` (better-auth,
+#   @opentelemetry/instrumentation-pg, and any instrumentation added later) loses
+#   its status message and its `exception` events and keeps `error.type` and its
+#   status code. Spans of the platform's own `@tayzu/*` tracers pass unchanged.
+# - Exporter (D8, Q26, Q56): the contrib `azure_monitor` exporter (renamed from
+#   `azuremonitor`, beta in 0.165.0). Its connection string is a Key Vault secret
+#   that the collector app reads as a Key Vault reference through its own
+#   identity and receives as an environment variable. It has no
+#   `retry_on_failure`; its `sending_queue` is off by default, so it is enabled
+#   here with persistent storage on the `file_storage` extension (Q44 as amended
+#   by Q56).
+#
+# apps/api/src/otel-collector.int.test.ts runs this file with the overlay
+# apps/api/src/__fixtures__/otel-collector-overlay.yaml, which replaces only the
+# pipelines' exporters. Block style only: that test reads this file with the
+# YAML subset reader of apps/api/src/__fixtures__/workflow-yaml.ts.
+
+extensions:
+  # The exporter queue's persistent storage (Q44, Q56), on a volume of the
+  # collector app.
+  file_storage:
+    directory: /var/lib/otelcol/file_storage
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 25
+
+  # Q43: empty the status message of every span that is not a `@tayzu/*`
+  # tracer's. `error.type` and the status code are left as they are.
+  # `propagate` (the default, stated here) drops the payload when a statement
+  # fails, so error text never passes through on an error (fail closed).
+  transform/strip_error_text:
+    error_mode: propagate
+    trace_statements:
+      - 'set(span.status.message, "") where not IsMatch(instrumentation_scope.name, "^@tayzu/")'
+
+  # Q43: drop the `exception` span events of those same spans. Only span events
+  # match; no span, log record or metric is ever dropped here.
+  filter/drop_exception_events:
+    error_mode: propagate
+    traces:
+      spanevent:
+        - 'spanevent.name == "exception" and not IsMatch(instrumentation_scope.name, "^@tayzu/")'
+
+  batch:
+
+exporters:
+  azure_monitor:
+    connection_string: ${env:APPLICATIONINSIGHTS_CONNECTION_STRING}
+    sending_queue:
+      enabled: true
+      storage: file_storage
+
+service:
+  extensions:
+    - file_storage
+  pipelines:
+    traces:
+      receivers:
+        - otlp
+      processors:
+        - memory_limiter
+        - transform/strip_error_text
+        - filter/drop_exception_events
+        - batch
+      exporters:
+        - azure_monitor
+    metrics:
+      receivers:
+        - otlp
+      processors:
+        - memory_limiter
+        - batch
+      exporters:
+        - azure_monitor
+    logs:
+      receivers:
+        - otlp
+      processors:
+        - memory_limiter
+        - batch
+      exporters:
+        - azure_monitor

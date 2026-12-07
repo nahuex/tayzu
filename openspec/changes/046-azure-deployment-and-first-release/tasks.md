@@ -183,7 +183,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 3. The telemetry collector
 
-- [ ] 3.1 Third-party error text is removed (design D8, Q43, amends `048` Q40); if the collector's
+- [x] 3.1 Third-party error text is removed (design D8, Q43, amends `048` Q40); if the collector's
       image is built from a Dockerfile under `config/otel-collector/`, `.github/dependabot.yml`'s
       `docker` entry gains that directory in the same task (moved from task 1.2;
       `dependabot-config.test.ts` requires it once a pinned `FROM` is there), and until then

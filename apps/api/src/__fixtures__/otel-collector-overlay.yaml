@@ -1,0 +1,43 @@
+# Test overlay for the platform's collector configuration (change 046, design D8, task 3.1).
+#
+# apps/api/src/otel-collector.int.test.ts starts the pinned collector image with
+#   --config=<config/otel-collector/config.yaml> --config=<this file>
+# The collector merges the files in order: a later file's maps merge into the earlier
+# file's maps key by key, and a later file's lists replace the earlier lists. This file
+# therefore changes only what the test needs, and never the processors:
+#
+# - every pipeline's `exporters` list is replaced by the `file` exporter, which writes
+#   every exported record as OTLP JSON lines to a directory the test mounts at
+#   /var/lib/tayzu-otelcol-test/export, so the test can read all of it. The production
+#   `azure_monitor` exporter stays defined but is in no pipeline, so it is never started
+#   and never reaches the network;
+# - the `file_storage` extension (the exporter queue's persistent storage, Q44 and Q56)
+#   is pointed at a directory the test mounts at /var/lib/tayzu-otelcol-test/storage, and
+#   it is the only extension started, so no extension needs Azure;
+# - no `receivers`, `processors` or pipeline `receivers` or `processors` key appears here:
+#   the test asserts that each pipeline's processors are exactly the production file's.
+#
+# Block style only: the test reads this file with the YAML subset reader of
+# __fixtures__/workflow-yaml.ts.
+extensions:
+  file_storage:
+    directory: /var/lib/tayzu-otelcol-test/storage
+
+exporters:
+  file:
+    path: /var/lib/tayzu-otelcol-test/export/export.jsonl
+    flush_interval: 100ms
+
+service:
+  extensions:
+    - file_storage
+  pipelines:
+    traces:
+      exporters:
+        - file
+    metrics:
+      exporters:
+        - file
+    logs:
+      exporters:
+        - file
