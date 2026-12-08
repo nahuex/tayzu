@@ -62,10 +62,13 @@
  */
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { gunzipSync } from 'node:zlib';
 
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
@@ -80,7 +83,14 @@ import * as identityContract from '../../../packages/auth/src/telemetry/identity
 import * as authzContract from '../../../packages/authz/src/telemetry/contract.js';
 import * as catalogContract from '../../../packages/catalog/src/telemetry/contract.js';
 import { harnessPools } from './__fixtures__/pools.js';
-import { child, listOf, parseYaml, type YamlNode } from './__fixtures__/workflow-yaml.js';
+import {
+  child,
+  indentOf,
+  isSkippable,
+  listOf,
+  parseYaml,
+  type YamlNode,
+} from './__fixtures__/workflow-yaml.js';
 
 /**
  * Task 3.4 starts the real API in this process (`start` of `main.ts`, as
@@ -1782,4 +1792,419 @@ describe('Real API telemetry through the collector (046 task 3.4, design D8, D15
     // Every third-party span of the whole run, not only of the sign-ins, has no error text.
     expectNoThirdPartyErrorText(exportedSpans(collector.exportedRecords()));
   }, 60_000);
+});
+
+// ---------------------------------------------------------------------------
+// Task 3.5: delivery settings and self-metrics (Q44, Q56).
+// ---------------------------------------------------------------------------
+
+/**
+ * Task 3.5: "`apps/api/src/otel-collector.int.test.ts` covers the `azure_monitor` exporter's
+ * explicitly enabled `sending_queue` with persistent `file_storage` (read from the production
+ * file; the exporter has no `retry_on_failure`), one replica's queue holding data across a short
+ * exporter outage, and the collector's `otelcol_exporter_send_failed_*` self-metrics and
+ * `otelcol_exporter_queue_size` reaching the self-telemetry output when the overlay's exporter
+ * fails; and, read from the production file, `spaneventsenabled: true` (Q66) and the exporter's
+ * `auth.authenticator` naming an `azure_auth` extension that uses the managed identity with scope
+ * `https://monitor.azure.com/.default` (Q65)."
+ *
+ * The parts "read from the production file" are a plain read, in the unit test
+ * `otel-collector-config.test.ts` (no Docker needed). This block runs the pinned collector.
+ *
+ * Requirement (`specs/platform-deployment/spec.md`, "Telemetry is shaped before it leaves the
+ * platform"): the configuration "MUST queue exports explicitly in persistent storage". D8 (Q44,
+ * Q56): `otelcol_exporter_send_failed_{spans,log_records,metric_points}` and
+ * `otelcol_exporter_queue_size` are the documented self-metrics that D11 alerts on.
+ *
+ * ## The stand-in exporter
+ *
+ * The production `azure_monitor` exporter reaches only Azure, so each test adds a generated
+ * `--config` overlay with an `otlp_http` stand-in exporter whose `sending_queue` is the production
+ * exporter's block, copied line for line from `config/otel-collector/config.yaml` (so a change
+ * there changes what runs here), and routes the pipelines to it. Its `storage` names the
+ * production `file_storage` extension, which the base overlay points at the mounted storage
+ * directory.
+ *
+ * - Outage and restart: the stand-in sends to a backend in this process, bound on the Docker
+ *   bridge gateway, that answers `503` while it is "down" and `200` once "up". The stand-in has a
+ *   short `retry_on_failure` (a test setting, not a production one: `azure_monitor` has none), so
+ *   the batch stays in the queue while the backend is down. The collector container is stopped
+ *   and started again during the outage, so the batch must survive in the persistent queue, not
+ *   only in memory: after the restart, the restarted process must try it again (seen at the
+ *   backend), and the batch must arrive once the backend is up.
+ * - Self-metrics: the stand-in sends to a closed port with `retry_on_failure` disabled (like
+ *   `azure_monitor`, which has none), so each send fails at once. The overlay replaces
+ *   `service.telemetry.metrics.readers` with a periodic OTLP reader to the collector's own OTLP
+ *   receiver, so the collector's own metrics go through the production `metrics` pipeline to the
+ *   file exporter, the self-telemetry output this test reads. `service.telemetry.metrics.level`
+ *   is left to the production file.
+ */
+describe('Delivery settings and self-metrics (046 task 3.5, design D8, Q44, Q56)', () => {
+  /** The production exporter whose `sending_queue` the stand-in exporters copy. */
+  const PRODUCTION_EXPORTER = 'azure_monitor';
+  const PLATFORM_SCOPE = '@tayzu/api';
+
+  let overlayDir: string | undefined;
+
+  beforeAll(() => {
+    overlayDir = mkdtempSync(join(tmpdir(), 'tayzu-otelcol-overlay-'));
+  });
+
+  afterAll(() => {
+    if (overlayDir !== undefined) rmSync(overlayDir, { recursive: true, force: true });
+  });
+
+  /**
+   * The production exporter's `sending_queue` block, its source lines copied verbatim and
+   * re-indented by `indent`.
+   */
+  function productionSendingQueue(indent: string): string[] {
+    requireProductionConfig();
+    const text = readFileSync(PRODUCTION_CONFIG, 'utf8');
+    const queue = child(
+      child(child(parseYaml(text), 'exporters'), PRODUCTION_EXPORTER),
+      'sending_queue',
+    );
+    if (queue === undefined) {
+      throw new Error(
+        `exporters.${PRODUCTION_EXPORTER}.sending_queue is missing from config/otel-collector/config.yaml`,
+      );
+    }
+    const lines = text.split(/\r?\n/);
+    const first = lines[queue.line] ?? '';
+    const base = indentOf(first);
+    const block = [first];
+    for (let i = queue.line + 1; i < lines.length; i += 1) {
+      const line = lines[i] ?? '';
+      if (isSkippable(line)) continue;
+      if (indentOf(line) <= base) break;
+      block.push(line);
+    }
+    return block.map((line) => `${indent}${line.slice(base)}`);
+  }
+
+  function writeOverlay(name: string, lines: readonly string[]): string {
+    if (overlayDir === undefined) throw new Error('overlay directory not created');
+    const path = join(overlayDir, `${name}.yaml`);
+    writeFileSync(path, `${lines.join('\n')}\n`, { mode: 0o644 });
+    return path;
+  }
+
+  /** Polls `ready` until it holds or the deadline passes; returns whether it held. */
+  async function eventually(ready: () => boolean, timeoutMs: number): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (ready()) return true;
+      if (Date.now() > deadline) return false;
+      await sleep(200);
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // A controllable OTLP/HTTP backend for the stand-in exporter.
+  // -------------------------------------------------------------------------
+
+  interface StandInBackend {
+    /** The URL the collector container reaches the backend at. */
+    readonly url: string;
+    /** Request bodies answered `503` (while down) and `200` (while up), in arrival order. */
+    readonly refused: string[];
+    readonly accepted: string[];
+    /** Down answers every request `503`, a retryable outage; up accepts it. */
+    setUp(up: boolean): void;
+    close(): Promise<void>;
+  }
+
+  /** The default bridge network's gateway: the host address a container reaches. */
+  function dockerBridgeGateway(): string {
+    const gateway = docker([
+      'network',
+      'inspect',
+      'bridge',
+      '-f',
+      '{{range .IPAM.Config}}{{.Gateway}}{{end}}',
+    ]).trim();
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(gateway)) {
+      throw new Error(`the Docker bridge network has no IPv4 gateway: "${gateway}"`);
+    }
+    return gateway;
+  }
+
+  async function startBackend(): Promise<StandInBackend> {
+    const host = dockerBridgeGateway();
+    const refused: string[] = [];
+    const accepted: string[] = [];
+    const state = { up: false };
+
+    const handle = (request: IncomingMessage, response: ServerResponse): void => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+      });
+      request.on('end', () => {
+        const raw = Buffer.concat(chunks);
+        const body = (
+          request.headers['content-encoding'] === 'gzip' ? gunzipSync(raw) : raw
+        ).toString('utf8');
+        (state.up ? accepted : refused).push(body);
+        response.writeHead(state.up ? 200 : 503, { 'content-type': 'application/json' });
+        response.end('{}');
+      });
+    };
+    const server = createServer(handle);
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(0, host, () => {
+        resolve();
+      });
+    });
+    const { port } = server.address() as AddressInfo;
+    return {
+      url: `http://${host}:${String(port)}`,
+      refused,
+      accepted,
+      setUp: (up) => {
+        state.up = up;
+      },
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => {
+            resolve();
+          });
+        }),
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Readers of the collector's own metrics in the file export.
+  // -------------------------------------------------------------------------
+
+  interface SelfMetricPoint {
+    readonly name: string;
+    readonly attributes: JsonKeyValue[];
+    readonly value: number;
+  }
+
+  interface JsonNumberPoint {
+    attributes?: JsonKeyValue[];
+    asInt?: string | number;
+    asDouble?: number;
+  }
+
+  function metricPoints(records: readonly Record<string, unknown>[]): SelfMetricPoint[] {
+    const out: SelfMetricPoint[] = [];
+    for (const record of records) {
+      const resourceMetrics = record['resourceMetrics'] as
+        | {
+            scopeMetrics?: {
+              metrics?: {
+                name?: string;
+                sum?: { dataPoints?: JsonNumberPoint[] };
+                gauge?: { dataPoints?: JsonNumberPoint[] };
+              }[];
+            }[];
+          }[]
+        | undefined;
+      for (const rm of resourceMetrics ?? []) {
+        for (const sm of rm.scopeMetrics ?? []) {
+          for (const metric of sm.metrics ?? []) {
+            const points = [...(metric.sum?.dataPoints ?? []), ...(metric.gauge?.dataPoints ?? [])];
+            for (const point of points) {
+              out.push({
+                name: metric.name ?? '',
+                attributes: point.attributes ?? [],
+                value: Number(point.asInt ?? point.asDouble ?? Number.NaN),
+              });
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  it("one replica's queue holds data across a short exporter outage, through a collector restart (Q44, Q56)", async () => {
+    const backend = await startBackend();
+    let collector: Collector | undefined;
+    try {
+      const exporter = 'otlp_http/delivery';
+      const overlay = writeOverlay('delivery', [
+        'exporters:',
+        `  ${exporter}:`,
+        `    endpoint: ${backend.url}`,
+        '    encoding: json',
+        '    compression: none',
+        '    retry_on_failure:',
+        '      enabled: true',
+        '      initial_interval: 200ms',
+        '      max_interval: 1s',
+        '      max_elapsed_time: 0s',
+        ...productionSendingQueue('    '),
+        'service:',
+        '  pipelines:',
+        '    traces:',
+        '      exporters:',
+        `        - ${exporter}`,
+      ]);
+      collector = await startCollector({ extraConfigs: [overlay] });
+      const running = collector;
+      const name = `collector-test delivery ${randomUUID()}`;
+
+      // GIVEN the exporter's backend is down, WHEN a span is sent ...
+      await sendSpans(running, (provider) => {
+        provider.getTracer(PLATFORM_SCOPE).startSpan(name).end();
+      });
+
+      // ... the exporter tries to deliver it and is refused: the outage is real.
+      expect(
+        await eventually(() => backend.refused.some((body) => body.includes(name)), 30_000),
+        `a refused delivery of the span before the restart\n${containerLogs(running.containerName)}`,
+      ).toBe(true);
+      expect(backend.accepted.some((body) => body.includes(name))).toBe(false);
+
+      // AND the collector is stopped and started again during the outage.
+      docker(['stop', '-t', '10', running.containerName]);
+      expect(isRunning(running.containerName)).toBe(false);
+      const refusedBeforeStart = backend.refused.length;
+      docker(['start', running.containerName]);
+
+      // THEN the restarted collector still holds the span in its persistent queue and tries it
+      // again ...
+      expect(
+        await eventually(
+          () => backend.refused.slice(refusedBeforeStart).some((body) => body.includes(name)),
+          30_000,
+        ),
+        `a refused delivery of the span after the restart\n${containerLogs(running.containerName)}`,
+      ).toBe(true);
+
+      // ... AND once the backend is up, the span arrives.
+      backend.setUp(true);
+      expect(
+        await eventually(() => backend.accepted.some((body) => body.includes(name)), 30_000),
+        `the span delivered after the outage\n${containerLogs(running.containerName)}`,
+      ).toBe(true);
+      const delivered = exportedSpans(
+        backend.accepted.map((body) => JSON.parse(body) as Record<string, unknown>),
+      ).filter((s) => s.span.name === name);
+      expect(delivered.length).toBeGreaterThan(0);
+      expect(delivered.every((s) => s.scope === PLATFORM_SCOPE)).toBe(true);
+    } finally {
+      collector?.stop();
+      await backend.close();
+    }
+  }, 180_000);
+
+  it("the collector's otelcol_exporter_send_failed_* self-metrics and otelcol_exporter_queue_size reach the self-telemetry output when the overlay's exporter fails (Q44, Q56)", async () => {
+    const exporter = 'otlp_http/failing';
+    const overlay = writeOverlay('self-metrics', [
+      'exporters:',
+      `  ${exporter}:`,
+      // Nothing listens on this port inside the container: every send fails at once.
+      '    endpoint: http://127.0.0.1:1',
+      '    retry_on_failure:',
+      '      enabled: false',
+      ...productionSendingQueue('    '),
+      'service:',
+      '  telemetry:',
+      '    metrics:',
+      '      readers:',
+      '        - periodic:',
+      '            interval: 1000',
+      '            exporter:',
+      '              otlp:',
+      '                protocol: http/protobuf',
+      `                endpoint: http://localhost:${String(OTLP_HTTP_PORT)}`,
+      '  pipelines:',
+      '    traces:',
+      '      exporters:',
+      `        - ${exporter}`,
+      '    logs:',
+      '      exporters:',
+      `        - ${exporter}`,
+      '    metrics:',
+      '      exporters:',
+      '        - file',
+      `        - ${exporter}`,
+    ]);
+    const collector = await startCollector({ extraConfigs: [overlay] });
+    try {
+      const runId = randomUUID();
+      // WHEN spans and log records are sent while the overlay's exporter fails (metric points
+      // reach it through the collector's own metrics) ...
+      await sendSpans(collector, (provider) => {
+        provider.getTracer(PLATFORM_SCOPE).startSpan(`collector-test self-metrics ${runId}`).end();
+      });
+      const logs = await fetch(`${collector.endpoint}/v1/logs`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          resourceLogs: [
+            {
+              resource: {
+                attributes: [
+                  { key: 'service.name', value: { stringValue: 'tayzu-otel-collector-test' } },
+                ],
+              },
+              scopeLogs: [
+                {
+                  scope: { name: PLATFORM_SCOPE },
+                  logRecords: [
+                    {
+                      timeUnixNano: `${String(Date.now())}000000`,
+                      body: { stringValue: `collector-test self-metrics ${runId}` },
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      await logs.arrayBuffer();
+      expect(logs.ok, 'the collector accepted the log record').toBe(true);
+
+      const ofExporter = (points: readonly SelfMetricPoint[], metric: string): SelfMetricPoint[] =>
+        points.filter(
+          (p) => p.name === metric && stringAttribute(p.attributes, 'exporter') === exporter,
+        );
+      const failed = (points: readonly SelfMetricPoint[], metric: string): number =>
+        Math.max(0, ...ofExporter(points, metric).map((p) => p.value));
+      const queueTypes = (points: readonly SelfMetricPoint[]): string[] =>
+        ofExporter(points, 'otelcol_exporter_queue_size').map(
+          (p) => stringAttribute(p.attributes, 'data_type') ?? '',
+        );
+      const SEND_FAILED = [
+        'otelcol_exporter_send_failed_spans',
+        'otelcol_exporter_send_failed_log_records',
+        'otelcol_exporter_send_failed_metric_points',
+      ] as const;
+      const DATA_TYPES = ['traces', 'logs', 'metrics'] as const;
+
+      const points = await waitForExport(
+        collector,
+        metricPoints,
+        (selected) =>
+          SEND_FAILED.every((metric) => failed(selected, metric) > 0) &&
+          DATA_TYPES.every((type) => queueTypes(selected).includes(type)),
+        45_000,
+      );
+
+      // THEN the self-telemetry output holds each send_failed self-metric of the failing
+      // exporter, with failures counted ...
+      for (const metric of SEND_FAILED) {
+        expect(failed(points, metric), `${metric} of ${exporter}`).toBeGreaterThan(0);
+      }
+      // ... AND the exporter's queue size, for each signal it exports.
+      for (const type of DATA_TYPES) {
+        expect(queueTypes(points), `otelcol_exporter_queue_size of ${exporter}`).toContain(type);
+      }
+      for (const point of ofExporter(points, 'otelcol_exporter_queue_size')) {
+        expect(Number.isFinite(point.value), 'otelcol_exporter_queue_size value').toBe(true);
+      }
+    } finally {
+      collector.stop();
+    }
+  }, 180_000);
 });

@@ -1,0 +1,176 @@
+/**
+ * The delivery settings of the platform's collector, read from the production file (change 046,
+ * task 3.5; design D8; Resolved decisions Q44, Q56, Q65 and Q66).
+ *
+ * Task 3.5: "`apps/api/src/otel-collector.int.test.ts` covers the `azure_monitor` exporter's
+ * explicitly enabled `sending_queue` with persistent `file_storage` (read from the production
+ * file; the exporter has no `retry_on_failure`), one replica's queue holding data across a short
+ * exporter outage, and the collector's `otelcol_exporter_send_failed_*` self-metrics and
+ * `otelcol_exporter_queue_size` reaching the self-telemetry output when the overlay's exporter
+ * fails; and, read from the production file, `spaneventsenabled: true` (Q66) and the exporter's
+ * `auth.authenticator` naming an `azure_auth` extension that uses the managed identity with scope
+ * `https://monitor.azure.com/.default` (Q65)."
+ *
+ * The parts "read from the production file" are a plain file read, so they live in this unit
+ * test (no Docker needed); the outage and self-metrics parts run the pinned collector in
+ * `otel-collector.int.test.ts`.
+ *
+ * Requirement (`specs/platform-deployment/spec.md`, "Telemetry is shaped before it leaves the
+ * platform"): the collector's configuration "MUST be versioned, MUST queue exports explicitly in
+ * persistent storage".
+ *
+ * ## Key names relied on (contrib v0.165.0, read from the tag's sources)
+ *
+ * - `exporter/azuremonitorexporter/config.go`: `sending_queue` (exporterhelper's queue config,
+ *   README: `enabled`, default false, and `storage`, "the component specified as a storage
+ *   extension for the persistent queue"), `spaneventsenabled` (README: default false), and the
+ *   squashed `confighttp.ClientConfig`, whose `auth.authenticator` names an authenticator
+ *   extension (`AUTHENTICATION.md`, "Authenticator Extension"). There is no `retry_on_failure`
+ *   key in the exporter's config.
+ * - `extension/azureauthextension/config.go` and its README: the extension type is `azure_auth`;
+ *   `managed_identity` with `client_id` ("if left empty, then it is system managed"; the README's
+ *   user-assigned example sets it), the mutually alternative `workload_identity`,
+ *   `service_principal` and `use_default`, `scopes` (a list; the README's Azure Monitor example
+ *   is `https://monitor.azure.com/.default`), and `server` (inbound JWT validation only; "Do not
+ *   set `server` in any other case, including exporter-only usage").
+ * - Q65: the identity is the collector's user-assigned managed identity, `AZURE_CLIENT_ID`, with
+ *   no key or certificate.
+ * - D8 (Q44, Q56): the self-metrics are "exported to the workspace through
+ *   `service::telemetry::metrics::readers` with a periodic OTLP exporter".
+ *
+ * The production file is block-style YAML read with the subset reader of
+ * `__fixtures__/workflow-yaml.ts` (the file's own header states this).
+ */
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+import { child, listOf, parseYaml, textOf, type YamlNode } from './__fixtures__/workflow-yaml.js';
+
+const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
+const PRODUCTION_CONFIG = join(REPO_ROOT, 'config', 'otel-collector', 'config.yaml');
+
+const EXPORTER = 'azure_monitor';
+const AZURE_MONITOR_SCOPE = 'https://monitor.azure.com/.default';
+/** A component id of type `azure_auth`: `azure_auth` or `azure_auth/<name>`. */
+const AZURE_AUTH_ID = /^azure_auth(\/[^/\s]+)?$/;
+/** Q65: the collector's user-assigned managed identity, from the environment. */
+const CLIENT_ID_FROM_ENV = /^\$\{(env:)?AZURE_CLIENT_ID\}$/;
+
+function production(): YamlNode {
+  return parseYaml(readFileSync(PRODUCTION_CONFIG, 'utf8'));
+}
+
+function exporterNode(root: YamlNode): YamlNode | undefined {
+  return child(child(root, 'exporters'), EXPORTER);
+}
+
+function serviceExtensions(root: YamlNode): string[] {
+  return listOf(child(child(root, 'service'), 'extensions'));
+}
+
+function keysOf(node: YamlNode | undefined): (string | undefined)[] {
+  return node?.children.map((c) => c.key) ?? [];
+}
+
+describe('Collector delivery settings in the production file (046 task 3.5, design D8, Q44, Q56)', () => {
+  it('the azure_monitor exporter enables sending_queue explicitly, with persistent storage on the file_storage extension', () => {
+    const root = production();
+    const exporter = exporterNode(root);
+    expect(exporter, `exporters.${EXPORTER}`).toBeDefined();
+
+    const queue = child(exporter, 'sending_queue');
+    expect(queue, `exporters.${EXPORTER}.sending_queue`).toBeDefined();
+    // Explicitly enabled (the README's default is false; Q56).
+    expect(textOf(child(queue, 'enabled')), 'sending_queue.enabled').toBe('true');
+    // Persistent: the queue's storage is the file_storage extension (Q44 as amended by Q56).
+    expect(textOf(child(queue, 'storage')), 'sending_queue.storage').toBe('file_storage');
+
+    // The storage extension is defined, with a directory, and started.
+    const fileStorage = child(child(root, 'extensions'), 'file_storage');
+    expect(fileStorage, 'extensions.file_storage').toBeDefined();
+    expect(textOf(child(fileStorage, 'directory')), 'extensions.file_storage.directory').not.toBe(
+      '',
+    );
+    expect(serviceExtensions(root), 'service.extensions').toContain('file_storage');
+  });
+
+  it('the azure_monitor exporter has no retry_on_failure (the exporter has none, Q56)', () => {
+    const exporter = exporterNode(production());
+    expect(exporter, `exporters.${EXPORTER}`).toBeDefined();
+    expect(keysOf(exporter), `exporters.${EXPORTER} keys`).not.toContain('retry_on_failure');
+  });
+
+  it('the azure_monitor exporter exports span events: spaneventsenabled is true (Q66)', () => {
+    const exporter = exporterNode(production());
+    expect(exporter, `exporters.${EXPORTER}`).toBeDefined();
+    expect(textOf(child(exporter, 'spaneventsenabled')), 'spaneventsenabled').toBe('true');
+  });
+
+  it('the azure_monitor exporter authenticates through an azure_auth extension with the managed identity and the Azure Monitor scope (Q65)', () => {
+    const root = production();
+    const exporter = exporterNode(root);
+    expect(exporter, `exporters.${EXPORTER}`).toBeDefined();
+
+    // The exporter's auth.authenticator names an azure_auth extension ...
+    const authenticator = textOf(child(child(exporter, 'auth'), 'authenticator'));
+    expect(authenticator, `exporters.${EXPORTER}.auth.authenticator`).toMatch(AZURE_AUTH_ID);
+
+    // ... that is defined ...
+    const extension = child(child(root, 'extensions'), authenticator);
+    expect(extension, `extensions.${authenticator}`).toBeDefined();
+
+    // ... and started.
+    expect(serviceExtensions(root), 'service.extensions').toContain(authenticator);
+
+    // It uses the collector's user-assigned managed identity (Q65: AZURE_CLIENT_ID).
+    const managed = child(extension, 'managed_identity');
+    expect(managed, `extensions.${authenticator}.managed_identity`).toBeDefined();
+    expect(
+      textOf(child(managed, 'client_id')),
+      `extensions.${authenticator}.managed_identity.client_id`,
+    ).toMatch(CLIENT_ID_FROM_ENV);
+
+    // With the Azure Monitor scope.
+    expect(listOf(child(extension, 'scopes')), `extensions.${authenticator}.scopes`).toEqual([
+      AZURE_MONITOR_SCOPE,
+    ]);
+
+    // Managed identity only: no other credential, no key or certificate (Q65), no default
+    // credential chain, and no inbound `server` block (exporter-only usage).
+    const keys = keysOf(extension);
+    for (const other of ['workload_identity', 'service_principal', 'server']) {
+      expect(keys, `extensions.${authenticator}.${other}`).not.toContain(other);
+    }
+    expect(
+      textOf(child(extension, 'use_default')),
+      `extensions.${authenticator}.use_default`,
+    ).not.toBe('true');
+    const text = readFileSync(PRODUCTION_CONFIG, 'utf8');
+    for (const credential of ['client_secret', 'client_certificate_path']) {
+      expect(text, `a ${credential} in the collector configuration`).not.toContain(credential);
+    }
+  });
+
+  it('the self-metrics are exported through a periodic OTLP reader of service.telemetry.metrics (D8, Q44, Q56)', () => {
+    const root = production();
+    const metrics = child(child(child(root, 'service'), 'telemetry'), 'metrics');
+    expect(metrics, 'service.telemetry.metrics').toBeDefined();
+    // The self-metrics are not switched off.
+    expect(textOf(child(metrics, 'level')), 'service.telemetry.metrics.level').not.toBe('none');
+
+    const readers = child(metrics, 'readers')?.children ?? [];
+    const periodicOtlp = readers.filter((reader) => {
+      const exporter = child(child(reader, 'periodic'), 'exporter');
+      return keysOf(exporter).some(
+        (key) => key === 'otlp' || key === 'otlp_http' || key === 'otlp_grpc',
+      );
+    });
+    expect(
+      periodicOtlp.length,
+      'periodic readers with an OTLP exporter in service.telemetry.metrics.readers',
+    ).toBeGreaterThan(0);
+  });
+});

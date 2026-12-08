@@ -211,7 +211,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       value-bearing database error leaves no text" (an invalid-uuid-syntax error whose message
       carries a marker from the request) leave no error text and no marker in any exported record, and
       resource attributes carry `service.name` and `deployment.environment.name`.
-- [ ] 3.5 Delivery settings and self-metrics (design D8, Q44, Q56). Verify:
+- [x] 3.5 Delivery settings and self-metrics (design D8, Q44, Q56). Verify:
       `apps/api/src/otel-collector.int.test.ts` covers the `azure_monitor` exporter's explicitly
       enabled `sending_queue` with persistent `file_storage` (read from the production file; the
       exporter has no `retry_on_failure`), one replica's queue holding data across a short exporter

@@ -14,6 +14,11 @@
 # - the `file_storage` extension (the exporter queue's persistent storage, Q44 and Q56)
 #   is pointed at a directory the test mounts at /var/lib/tayzu-otelcol-test/storage, and
 #   it is the only extension started, so no extension needs Azure;
+# - the collector's own metrics (`service.telemetry.metrics.readers`, D8, Q44, Q56) are
+#   read by a pull reader on the container's loopback only (the collector's default), so a
+#   production reader that exports them (a periodic OTLP reader) is replaced and the
+#   collector's own metrics never reach the file exporter next to the records a test sends.
+#   Task 3.5 replaces this list again with its own periodic reader to read them;
 # - no `receivers`, `processors` or pipeline `receivers` or `processors` key appears here:
 #   the test asserts that each pipeline's processors are exactly the production file's.
 #
@@ -31,6 +36,14 @@ exporters:
 service:
   extensions:
     - file_storage
+  telemetry:
+    metrics:
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: localhost
+                port: 8888
   pipelines:
     traces:
       exporters:

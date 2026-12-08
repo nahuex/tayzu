@@ -17,23 +17,49 @@
 # - Addresses and queries (G1): every span, of any scope, loses `client.address`,
 #   `url.query` and the older `http.client_ip` and `net.sock.peer.addr`.
 # - Exporter (D8, Q26, Q56): the contrib `azure_monitor` exporter (renamed from
-#   `azuremonitor`, beta in 0.165.0). Its connection string is a Key Vault secret
+#   `azuremonitor`, beta in 0.165.0). Its connection string carries only the
+#   instrumentation key and the ingestion endpoint (Q65); it is a Key Vault secret
 #   that the collector app reads as a Key Vault reference through its own
 #   identity and receives as an environment variable. It has no
 #   `retry_on_failure`; its `sending_queue` is off by default, so it is enabled
 #   here with persistent storage on the `file_storage` extension (Q44 as amended
-#   by Q56).
+#   by Q56). It exports span events (`spaneventsenabled`, Q66); third-party
+#   `exception` events are already dropped by the Q43 filter above.
+# - Authentication (Q65): Application Insights has local authentication
+#   disabled, so the exporter authenticates through the contrib `azure_auth`
+#   extension with the collector's user-assigned managed identity
+#   (`AZURE_CLIENT_ID`) and the Azure Monitor scope. Managed identity only: no
+#   other credential kind, no default credential chain and no inbound `server`
+#   block (exporter-only usage).
+# - Self-telemetry (D8, Q44, Q56): the collector's own metrics
+#   (`otelcol_exporter_send_failed_*`, `otelcol_exporter_queue_size`, ...) are
+#   exported by a periodic OTLP reader to the collector's own OTLP receiver, so
+#   they go through the `metrics` pipeline to Azure Monitor, where D11 alerts on
+#   them.
 #
 # apps/api/src/otel-collector.int.test.ts runs this file with the overlay
-# apps/api/src/__fixtures__/otel-collector-overlay.yaml, which replaces only the
-# pipelines' exporters. Block style only: that test reads this file with the
-# YAML subset reader of apps/api/src/__fixtures__/workflow-yaml.ts.
+# apps/api/src/__fixtures__/otel-collector-overlay.yaml, which replaces the
+# pipelines' exporters, the started extensions (only `file_storage`, so no
+# extension needs Azure) and the self-telemetry readers
+# (`service.telemetry.metrics.readers`). Block style only: that test and
+# apps/api/src/otel-collector-config.test.ts read this file with the YAML subset
+# reader of apps/api/src/__fixtures__/workflow-yaml.ts.
 
 extensions:
   # The exporter queue's persistent storage (Q44, Q56), on a volume of the
   # collector app.
   file_storage:
     directory: /var/lib/otelcol/file_storage
+
+  # The exporter's authenticator (Q65): the collector's user-assigned managed
+  # identity, with the scope Azure Monitor ingestion requires. The credential is
+  # built at startup without a network call; a token is requested only when the
+  # exporter first sends.
+  azure_auth:
+    managed_identity:
+      client_id: ${env:AZURE_CLIENT_ID}
+    scopes:
+      - https://monitor.azure.com/.default
 
 receivers:
   otlp:
@@ -82,7 +108,16 @@ processors:
 
 exporters:
   azure_monitor:
+    # Instrumentation key and ingestion endpoint only (Q65); a Key Vault
+    # reference (Q26).
     connection_string: ${env:APPLICATIONINSIGHTS_CONNECTION_STRING}
+    # Entra authentication through the managed identity (Q65).
+    auth:
+      authenticator: azure_auth
+    # Span events reach Application Insights (Q66); the default is false.
+    spaneventsenabled: true
+    # Explicitly enabled (off by default), persistent across restarts (Q44, Q56).
+    # No `retry_on_failure`: the exporter has none (Q56).
     sending_queue:
       enabled: true
       storage: file_storage
@@ -90,6 +125,20 @@ exporters:
 service:
   extensions:
     - file_storage
+    - azure_auth
+  # The collector's own metrics (D8, Q44, Q56), at the documented default level,
+  # read by a periodic reader at the SDK's default interval (60 s) and sent over
+  # OTLP/HTTP to this collector's own receiver, so they reach Azure Monitor
+  # through the `metrics` pipeline below.
+  telemetry:
+    metrics:
+      level: normal
+      readers:
+        - periodic:
+            exporter:
+              otlp:
+                protocol: http/protobuf
+                endpoint: http://localhost:4318
   pipelines:
     traces:
       receivers:
