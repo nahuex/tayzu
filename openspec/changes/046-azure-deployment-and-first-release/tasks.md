@@ -205,7 +205,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       `identity.internal_error` and the prune events declared in the contract modules (read from them,
       not listed by hand), and the T5b and prune counters, each exported exactly once with its
       attributes unchanged.
-- [ ] 3.4 Real API telemetry through the collector (design D8, D15, Q43). Verify:
+- [x] 3.4 Real API telemetry through the collector (design D8, D15, Q43). Verify:
       `apps/api/src/otel-collector.int.test.ts` covers an API started from source with its OTLP
       endpoint at the collector, where a forced Better Auth adapter error (a broken auth pool) and "A
       value-bearing database error leaves no text" (an invalid-uuid-syntax error whose message

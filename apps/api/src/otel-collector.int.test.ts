@@ -71,13 +71,54 @@ import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
 import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { api, logs, metrics, resources, tracing } from '@opentelemetry/sdk-node';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { Pool } from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import * as authContract from '../../../packages/auth/src/telemetry/contract.js';
+import { TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
 import * as identityContract from '../../../packages/auth/src/telemetry/identity-contract.js';
 import * as authzContract from '../../../packages/authz/src/telemetry/contract.js';
 import * as catalogContract from '../../../packages/catalog/src/telemetry/contract.js';
+import { harnessPools } from './__fixtures__/pools.js';
 import { child, listOf, parseYaml, type YamlNode } from './__fixtures__/workflow-yaml.js';
+
+/**
+ * Task 3.4 starts the real API in this process (`start` of `main.ts`, as
+ * `otel-export.int.test.ts` does), so `@tayzu/db`'s `createPool` hands out the harness pools.
+ * The auth pool is switchable (see `authPoolTarget` in the task 3.4 block): the real harness
+ * pool, a broken pool, or a pool that sends a marked value to PostgreSQL as a uuid. The other
+ * blocks of this file never build a pool, so the mock does not touch them.
+ */
+const poolState = vi.hoisted(() => ({
+  pools: new Map<string, unknown>(),
+  /** Which auth pool the API's auth pool forwards to: a key of `pools`. */
+  authTarget: 'auth',
+}));
+
+vi.mock('@tayzu/db', async (importActual) => {
+  const actual = await importActual<typeof import('@tayzu/db')>();
+  return {
+    ...actual,
+    createPool: vi.fn((url: string) => {
+      const role = url.includes('tayzu_auth') ? 'auth' : 'app';
+      const fixed = poolState.pools.get(role) as object;
+      // Each property is read from the pool selected at the time of the call.
+      return new Proxy(fixed, {
+        get(_fixed, prop) {
+          if (prop === 'end') return () => Promise.resolve();
+          const selected = role === 'auth' ? poolState.pools.get(poolState.authTarget) : undefined;
+          const target = typeof selected === 'object' && selected !== null ? selected : fixed;
+          const value: unknown = Reflect.get(target, prop, target);
+          return typeof value === 'function'
+            ? (value as (...args: unknown[]) => unknown).bind(target)
+            : value;
+        },
+      });
+    }),
+  };
+});
+
+import { start, type RunningServer } from './main.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const IMAGES_PATH = join(REPO_ROOT, 'scripts', 'ci', 'Dockerfile.images');
@@ -294,9 +335,11 @@ async function startCollector(options: CollectorOptions = {}): Promise<Collector
       exportDir,
       storageDir,
       exportedText,
+      // Only complete lines: the file exporter may be in the middle of writing the last one.
       exportedRecords: () =>
-        exportedText()
-          .split('\n')
+        (existsSync(exportDir) ? readdirSync(exportDir).sort() : [])
+          .map((file) => readFileSync(join(exportDir, file), 'utf8'))
+          .flatMap((content) => content.slice(0, content.lastIndexOf('\n') + 1).split('\n'))
           .filter((line) => line.trim().startsWith('{'))
           .map((line) => JSON.parse(line) as Record<string, unknown>),
       stop,
@@ -1290,5 +1333,453 @@ describe('Security and audit signals pass unchanged (046 task 3.3, design D8, G2
       );
     }
     expect(exported.points).toHaveLength(sentPoints.length);
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------------------
+// Task 3.4: the real API through the collector (D15, Q43).
+// ---------------------------------------------------------------------------
+
+/**
+ * Task 3.4: "`apps/api/src/otel-collector.int.test.ts` covers an API started from source with
+ * its OTLP endpoint at the collector, where a forced Better Auth adapter error (a broken auth
+ * pool) and 'A value-bearing database error leaves no text' (an invalid-uuid-syntax error whose
+ * message carries a marker from the request) leave no error text and no marker in any exported
+ * record, and resource attributes carry `service.name` and `deployment.environment.name`."
+ *
+ * Scenario (`specs/platform-deployment/spec.md`), "A value-bearing database error leaves no
+ * text":
+ *
+ * - GIVEN the API running from source with its telemetry sent to the pinned collector
+ * - WHEN a database statement fails with an error whose message carries a marker from the
+ *   request
+ * - THEN the marker appears in no exported span, event or log record
+ *
+ * The requirement ("Telemetry is shaped before it leaves the platform") adds that the collector
+ * removes the status message and the exception events of every span whose scope is not a
+ * platform tracer, "keeping its error type", so that "no third-party library's or database's
+ * error text leaves the platform". The Observability contract's "Collector processing rules"
+ * add "Resource attributes | every signal | `service.name` and `deployment.environment.name`
+ * from the workload (D6)", and D6 sets `OTEL_SERVICE_NAME` per workload and
+ * `OTEL_RESOURCE_ATTRIBUTES` with `deployment.environment.name`.
+ *
+ * ## The harness
+ *
+ * - The API starts in this process through `start` of `main.ts` (the production bootstrap,
+ *   `startTelemetry` then `createAppFromEnv`), as `otel-export.int.test.ts` does, with
+ *   `OTEL_EXPORTER_OTLP_ENDPOINT` at the collector of this block. The OTel SDK patches
+ *   process-wide state and starts once per process, so one API serves every test of this block,
+ *   and the last test shuts it down and checks the whole export after the final flush.
+ * - `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` are set in the process environment, as
+ *   the Container Apps deployment of D6 sets them (`main.ts` starts with `process.env`), and in
+ *   the environment handed to `start`. The SDK's batch delays are shortened the same way.
+ * - The auth pool is the harness's, switched per test through `poolState.authTarget`:
+ *   - **broken** (item 1, a forced Better Auth adapter error): a pool to a database that does
+ *     not exist, so every connection fails with PostgreSQL's `database "<name>" does not exist`.
+ *     The database name is also the pg spans' `db.namespace` attribute, which no rule removes,
+ *     so the searched text is the error's known text, the whole sentence, and not the bare name.
+ *     Better Auth's first adapter call (its `rateLimit` lookup) fails, and Drizzle's error,
+ *     `Failed query: <sql>\nparams: <rate-limit key>`, is what Better Auth records as its span's
+ *     status message and `exception` event; its known prefix is searched too. The request's
+ *     email marker is checked as well, although this error does not carry it.
+ *   - **uuid** (item 2, the scenario): no route lets a request value reach a uuid column before
+ *     validation (catalog row ids are validated by `UUID_PATTERN`, identifiers and auth ids are
+ *     text), so the pool sends the statement that carries the request's marker to PostgreSQL as
+ *     `select $1::uuid` with that value. PostgreSQL raises the real
+ *     `invalid input syntax for type uuid: "<marker>..."` (22P02) through the real pg client, so
+ *     `@opentelemetry/instrumentation-pg@0.74.0` records it as its span's status message
+ *     (`build/src/instrumentation.js`, the promise path) and Better Auth's adapter span records
+ *     Drizzle's error, as they would for a route that let the value through.
+ * - The request is `POST /api/auth/sign-in/email`, which needs no session, Cerbos or tenant.
+ *
+ * ## Error type
+ *
+ * In the promise path `@opentelemetry/instrumentation-pg@0.74.0` sets no `error.type` on its
+ * span (only the callback path puts it on the duration metric's attributes), and Better Auth
+ * 1.7.7 sets none either, so there is no `error.type` to compare on these spans. What the
+ * collector must keep on them, and what is asserted, is the span itself and its error status
+ * code; `error.type` survival is task 3.1's synthetic test.
+ *
+ * ## Why this may pass on arrival
+ *
+ * Tasks 3.1 and 3.2 built the collector rules, and the SDK reads `OTEL_SERVICE_NAME` and
+ * `OTEL_RESOURCE_ATTRIBUTES` from the process environment. If every assertion holds on the
+ * first run, this block is a guard test: it is proven to catch a regression by removing the
+ * transform or the filter in a scratch overlay (see the task report).
+ */
+describe('Real API telemetry through the collector (046 task 3.4, design D8, D15, Q43)', () => {
+  const RUN_ID = randomUUID();
+  /** D6: the workload's `OTEL_SERVICE_NAME` and its `deployment.environment.name`. */
+  const SERVICE_NAME = 'tayzu-api';
+  const ENVIRONMENT_NAME = 'sandbox';
+  const ORIGIN = 'https://app.tayzu.test';
+  /** Never real: `createPool` is mocked, and the URLs only select the pool's role. */
+  const APP_URL = 'postgres://tayzu_app:pw-app-marker@127.0.0.1:1/tayzu?sslmode=verify-full';
+  const AUTH_URL = 'postgres://tayzu_auth:pw-auth-marker@127.0.0.1:1/tayzu?sslmode=verify-full';
+  const PG_SCOPE = '@opentelemetry/instrumentation-pg';
+  const BETTER_AUTH_SCOPE = 'better-auth';
+  /** OTLP JSON `Status.code`: `STATUS_CODE_ERROR` is 2. */
+  const STATUS_ERROR = 2;
+
+  /** A database name that does not exist (item 1); the error's known text is searched. */
+  const ABSENT_DATABASE = `tayzu_absent_${RUN_ID.replace(/-/g, '')}`;
+  const ABSENT_DATABASE_ERROR = `database "${ABSENT_DATABASE}" does not exist`;
+  /**
+   * The known text of Drizzle's adapter error (`DrizzleQueryError`), which Better Auth records as
+   * its span's status message and `exception` event: `Failed query: <sql>\nparams: <values>`.
+   */
+  const ADAPTER_ERROR_TEXT = 'Failed query:';
+
+  /** Every marker sent by a test, checked once more against the whole export at the end. */
+  const sentMarkers: string[] = [];
+
+  let collector: Collector | undefined;
+  let running: RunningServer | undefined;
+  let brokenPool: Pool | undefined;
+
+  /** A pool on the harness's server whose database does not exist. Never logs the URL. */
+  function absentDatabasePool(): Pool {
+    const base = process.env['DATABASE_URL'];
+    if (base === undefined || base === '') throw new Error('DATABASE_URL is not set');
+    const url = new URL(base);
+    url.pathname = `/${ABSENT_DATABASE}`;
+    const pool = new Pool({ connectionString: url.toString(), max: 2 });
+    pool.on('error', () => {
+      // A failed idle client: the requests see the error, nothing else must.
+    });
+    return pool;
+  }
+
+  function queryParts(args: readonly unknown[]): { text: string; values: readonly unknown[] } {
+    const [first, second] = args;
+    const config = (typeof first === 'object' && first !== null ? first : null) as {
+      text?: unknown;
+      values?: unknown;
+    } | null;
+    const text = typeof first === 'string' ? first : config?.text;
+    const values = Array.isArray(second) ? (second as unknown[]) : config?.values;
+    return {
+      text: typeof text === 'string' ? text : '',
+      values: Array.isArray(values) ? (values as unknown[]) : [],
+    };
+  }
+
+  /**
+   * The harness auth pool, except that a statement with a bind value containing `marker` is
+   * sent to PostgreSQL as `select $1::uuid` with that value, on the pool and on its clients.
+   */
+  function uuidCastingPool(pool: Pool, marker: string): Pool {
+    const guarded =
+      (target: { query: (...args: unknown[]) => unknown }) =>
+      (...args: unknown[]): unknown => {
+        const marked = queryParts(args).values.find(
+          (value): value is string => typeof value === 'string' && value.includes(marker),
+        );
+        return marked === undefined
+          ? target.query(...args)
+          : target.query('select $1::uuid as id', [marked]);
+      };
+    const wrap = <T extends object>(target: T, overrides: Record<string, unknown>): T =>
+      new Proxy(target, {
+        get(object, property) {
+          if (typeof property === 'string' && property in overrides) return overrides[property];
+          const value: unknown = Reflect.get(object, property, object);
+          return typeof value === 'function'
+            ? (value as (...a: unknown[]) => unknown).bind(object)
+            : value;
+        },
+      });
+    return wrap(pool, {
+      query: guarded(pool as unknown as { query: (...args: unknown[]) => unknown }),
+      connect: async (...args: unknown[]): Promise<unknown> => {
+        const client = await (pool.connect as (...a: unknown[]) => Promise<object>).apply(
+          pool,
+          args,
+        );
+        return wrap(client, {
+          query: guarded(client as unknown as { query: (...a: unknown[]) => unknown }),
+        });
+      },
+    });
+  }
+
+  /** Flushes the API's traces and metrics now (logs export on their shortened delay). */
+  async function flushApiTelemetry(): Promise<void> {
+    const proxy = api.trace.getTracerProvider() as { getDelegate?: () => unknown };
+    const tracerProvider = (proxy.getDelegate?.() ?? proxy) as { forceFlush?: () => Promise<void> };
+    await tracerProvider.forceFlush?.();
+    const meterProvider = api.metrics.getMeterProvider() as { forceFlush?: () => Promise<void> };
+    await meterProvider.forceFlush?.();
+  }
+
+  /** Flushes, then polls the export until `ready` holds or the deadline. */
+  async function waitForApiExport<T>(
+    select: (records: Record<string, unknown>[]) => T,
+    ready: (selected: T) => boolean,
+  ): Promise<T> {
+    if (collector === undefined) throw new Error('collector not started');
+    const deadline = Date.now() + 20_000;
+    for (;;) {
+      await flushApiTelemetry();
+      const selected = await waitForExport(collector, select, ready, 1_000);
+      if (ready(selected) || Date.now() > deadline) return selected;
+    }
+  }
+
+  async function signIn(email: string): Promise<number> {
+    if (running === undefined) throw new Error('API not started');
+    const response = await fetch(
+      `http://127.0.0.1:${String(running.port)}/api/auth/sign-in/email`,
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          origin: ORIGIN,
+          'x-forwarded-for': `10.46.3.${String(1 + sentMarkers.length)}`,
+        },
+        body: JSON.stringify({ email, password: `pw-${randomUUID()}` }),
+      },
+    );
+    await response.arrayBuffer();
+    return response.status;
+  }
+
+  const isError = (span: JsonSpan): boolean =>
+    Number(span.status?.code) === STATUS_ERROR || span.status?.code === 'STATUS_CODE_ERROR';
+  const isPlatformScope = (scope: string): boolean => scope.startsWith(PLATFORM_SCOPE_PREFIX);
+
+  /** The spans of one trace: every span whose trace id is one of the server spans' of `path`. */
+  function spansOfSignIn(
+    records: readonly Record<string, unknown>[],
+    since: number,
+  ): ExportedSpan[] {
+    const spans = exportedSpans(records).slice(since);
+    const traceIds = new Set(
+      spans
+        .filter(
+          (s) =>
+            Number(s.span.kind) === 2 &&
+            (s.span.attributes ?? []).some(
+              (a) => a.value?.stringValue?.includes('/api/auth/sign-in/email') === true,
+            ),
+        )
+        .map((s) => s.span.traceId),
+    );
+    return spans.filter((s) => traceIds.has(s.span.traceId));
+  }
+
+  /** The third-party error text rule (Q43) on every exported span of non-platform scope. */
+  function expectNoThirdPartyErrorText(spans: readonly ExportedSpan[]): void {
+    for (const { scope, span } of spans) {
+      if (isPlatformScope(scope)) continue;
+      expect(span.status?.message ?? '', `status message of ${scope} "${String(span.name)}"`).toBe(
+        '',
+      );
+      expect(
+        (span.events ?? []).filter((e) => e.name === 'exception'),
+        `exception events of ${scope} "${String(span.name)}"`,
+      ).toEqual([]);
+    }
+  }
+
+  beforeAll(async () => {
+    const { appPool, authPool } = await harnessPools();
+    poolState.pools.set('app', appPool);
+    poolState.pools.set('auth', authPool);
+    brokenPool = absentDatabasePool();
+    poolState.pools.set('broken', brokenPool);
+    poolState.authTarget = 'auth';
+
+    collector = await startCollector();
+
+    // D6: the deployment sets these in the process environment of the API app.
+    const deployment = {
+      OTEL_SERVICE_NAME: SERVICE_NAME,
+      OTEL_RESOURCE_ATTRIBUTES: `deployment.environment.name=${ENVIRONMENT_NAME}`,
+      OTEL_EXPORTER_OTLP_ENDPOINT: collector.endpoint,
+    };
+    const fastExport = {
+      OTEL_BSP_SCHEDULE_DELAY: '100',
+      OTEL_BLRP_SCHEDULE_DELAY: '100',
+      OTEL_METRIC_EXPORT_INTERVAL: '1000',
+    };
+    for (const [key, value] of Object.entries({ ...deployment, ...fastExport })) {
+      vi.stubEnv(key, value);
+    }
+    running = await start({
+      DATABASE_URL: APP_URL,
+      AUTH_DATABASE_URL: AUTH_URL,
+      BETTER_AUTH_SECRETS: `1:${TEST_SECRET}`,
+      CERBOS_ADDRESS: 'localhost:3593',
+      ALLOWED_ORIGINS: ORIGIN,
+      HOST: '127.0.0.1',
+      PORT: '0',
+      ...deployment,
+      ...fastExport,
+    });
+  }, 180_000);
+
+  afterAll(async () => {
+    poolState.authTarget = 'auth';
+    await running?.close();
+    await brokenPool?.end().catch(() => undefined);
+    collector?.stop();
+    vi.unstubAllEnvs();
+    poolState.pools.clear();
+  });
+
+  it('a forced Better Auth adapter error (a broken auth pool) leaves no error text and no marker in any exported record', async () => {
+    if (collector === undefined) throw new Error('collector not started');
+    const marker = `adapter-marker-${randomUUID()}`;
+    const email = `${marker}@leak.test`;
+    sentMarkers.push(marker);
+    const since = exportedSpans(collector.exportedRecords()).length;
+
+    // GIVEN the API's auth pool cannot connect to its database.
+    poolState.authTarget = 'broken';
+    let status: number;
+    try {
+      // WHEN a sign-in reaches Better Auth's adapter.
+      status = await signIn(email);
+    } finally {
+      poolState.authTarget = 'auth';
+    }
+    expect(status, 'the sign-in fails on the adapter error').toBeGreaterThanOrEqual(500);
+
+    const spans = await waitForApiExport(
+      (records) => spansOfSignIn(records, since),
+      (selected) =>
+        selected.some((s) => s.scope === BETTER_AUTH_SCOPE && isError(s.span)) &&
+        selected.some((s) => s.scope === PG_SCOPE && isError(s.span)),
+    );
+
+    // THEN the adapter error was traced: a Better Auth span and a pg span with error status
+    // reach the export (the checks below are not vacuous) ...
+    expect(
+      spans.filter((s) => s.scope === BETTER_AUTH_SCOPE && isError(s.span)).length,
+      'Better Auth adapter spans with error status',
+    ).toBeGreaterThan(0);
+    expect(
+      spans.filter((s) => s.scope === PG_SCOPE && isError(s.span)).length,
+      'pg spans with error status',
+    ).toBeGreaterThan(0);
+
+    // ... AND no third-party span keeps a status message or an exception event ...
+    expectNoThirdPartyErrorText(spans);
+
+    // ... AND neither the request's marker nor the database's error text is in any record.
+    const text = collector.exportedText();
+    expect(text, 'the request marker in the export').not.toContain(marker);
+    expect(text, "the database's error text in the export").not.toContain(ABSENT_DATABASE_ERROR);
+    expect(text, "the adapter's error text in the export").not.toContain(ADAPTER_ERROR_TEXT);
+  }, 60_000);
+
+  it('A value-bearing database error leaves no text', async () => {
+    if (collector === undefined) throw new Error('collector not started');
+    const marker = `uuid-marker-${randomUUID()}`;
+    const email = `${marker}@leak.test`;
+    sentMarkers.push(marker);
+    const since = exportedSpans(collector.exportedRecords()).length;
+    const authPool = poolState.pools.get('auth') as Pool;
+    poolState.pools.set('uuid', uuidCastingPool(authPool, marker));
+
+    // GIVEN the API running from source with its telemetry sent to the pinned collector (the
+    // beforeAll), WHEN a database statement fails with an error whose message carries a marker
+    // from the request (PostgreSQL's 22P02 on the request's email as a uuid).
+    poolState.authTarget = 'uuid';
+    let status: number;
+    try {
+      status = await signIn(email);
+    } finally {
+      poolState.authTarget = 'auth';
+      poolState.pools.delete('uuid');
+    }
+    expect(status, 'the sign-in fails on the database error').toBeGreaterThanOrEqual(500);
+
+    const spans = await waitForApiExport(
+      (records) => spansOfSignIn(records, since),
+      (selected) => selected.some((s) => s.scope === PG_SCOPE && isError(s.span)),
+    );
+
+    // The failing statement was traced by the pg instrumentation and is exported with its
+    // error status code kept (the span is not dropped) ...
+    const pgErrors = spans.filter((s) => s.scope === PG_SCOPE && isError(s.span));
+    expect(pgErrors.length, 'pg spans with error status').toBeGreaterThan(0);
+
+    // ... with no status message and no exception event on any third-party span ...
+    expectNoThirdPartyErrorText(spans);
+
+    // THEN the marker appears in no exported span, event or log record (nor metric).
+    const text = collector.exportedText();
+    expect(text, 'the request marker in the export').not.toContain(marker);
+    expect(text, "PostgreSQL's error text in the export").not.toContain(
+      'invalid input syntax for type uuid',
+    );
+  }, 60_000);
+
+  it('resource attributes carry service.name and deployment.environment.name on every signal', async () => {
+    if (collector === undefined) throw new Error('collector not started');
+    // Every signal of this collector comes from the API under test.
+    const resourcesBySignal = await waitForApiExport(
+      (records) => {
+        const out = {
+          traces: [] as JsonKeyValue[][],
+          metrics: [] as JsonKeyValue[][],
+          logs: [] as JsonKeyValue[][],
+        };
+        for (const record of records) {
+          for (const [key, signal] of [
+            ['resourceSpans', 'traces'],
+            ['resourceMetrics', 'metrics'],
+            ['resourceLogs', 'logs'],
+          ] as const) {
+            const list = record[key] as
+              { resource?: { attributes?: JsonKeyValue[] } }[] | undefined;
+            for (const item of list ?? []) out[signal].push(item.resource?.attributes ?? []);
+          }
+        }
+        return out;
+      },
+      (selected) => selected.traces.length > 0 && selected.metrics.length > 0,
+    );
+
+    // The API exported traces and metrics through the collector.
+    expect(resourcesBySignal.traces.length, 'exported trace resources').toBeGreaterThan(0);
+    expect(resourcesBySignal.metrics.length, 'exported metric resources').toBeGreaterThan(0);
+
+    // Every exported resource, of every signal, carries the workload's service.name and its
+    // deployment.environment.name (contract "Resource attributes | every signal").
+    for (const [signal, list] of Object.entries(resourcesBySignal)) {
+      for (const attributes of list) {
+        expect(stringAttribute(attributes, 'service.name'), `service.name on ${signal}`).toBe(
+          SERVICE_NAME,
+        );
+        expect(
+          stringAttribute(attributes, 'deployment.environment.name'),
+          `deployment.environment.name on ${signal}`,
+        ).toBe(ENVIRONMENT_NAME);
+      }
+    }
+  }, 60_000);
+
+  it('after the API flushes on shutdown, no marker and no database error text is in any exported span, event, log record or metric', async () => {
+    if (collector === undefined || running === undefined) throw new Error('not started');
+    expect(sentMarkers.length, 'the tests above sent their markers').toBe(2);
+    const before = collector.exportedText().length;
+    await running.close();
+    running = undefined;
+    // The final flush reaches the file exporter (its flush interval is 100 ms).
+    await sleep(2_000);
+    const text = collector.exportedText();
+    expect(text.length).toBeGreaterThanOrEqual(before);
+    for (const marker of sentMarkers) {
+      expect(text, `marker ${marker} in the export`).not.toContain(marker);
+    }
+    expect(text).not.toContain(ABSENT_DATABASE_ERROR);
+    expect(text).not.toContain(ADAPTER_ERROR_TEXT);
+    expect(text).not.toContain('invalid input syntax for type uuid');
+
+    // Every third-party span of the whole run, not only of the sign-ins, has no error text.
+    expectNoThirdPartyErrorText(exportedSpans(collector.exportedRecords()));
   }, 60_000);
 });
