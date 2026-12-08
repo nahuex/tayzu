@@ -1,0 +1,112 @@
+# TAYZU_NET_007 (046 task 4.4, design D4 and D17; N11; Resolved decision Q70):
+# "the database subnet accepts 5432 only from the Container Apps subnet and
+# the operator path; the private-endpoint subnet accepts 443 only from the
+# same two" (D4), and "the database and private-endpoint NSGs admit it [Cloud
+# Shell]" (D17). Q70 adds that the database NSG also admits its own subnet,
+# 10.20.2.0/24, for the primary-standby traffic of same-zone HA, and that
+# every NSG ends with an inbound deny-all.
+#
+# The address plan is Q70's (TAYZU_NET_002): Container Apps infrastructure
+# 10.20.0.0/23, database 10.20.2.0/24, Cloud Shell container 10.20.4.0/24.
+#
+# Three branches, each for one kind of resource (azurerm 5.14.0):
+#   - azurerm_virtual_network: the database subnet (delegated to
+#     Microsoft.DBforPostgreSQL/flexibleServers) and the private-endpoint
+#     subnet (private_endpoint_network_policies Enabled or
+#     NetworkSecurityGroupEnabled) each have a security_group.
+#   - the database NSG, an azurerm_network_security_group whose `name`
+#     contains "database": every inbound Allow rule has as its source
+#     10.20.0.0/23, 10.20.4.0/24 or 10.20.2.0/24.
+#   - every other azurerm_network_security_group (the private-endpoint NSG,
+#     and any NSG not named for the database): every inbound Allow rule has as
+#     its source 10.20.0.0/23 or 10.20.4.0/24.
+# In both NSG branches the source is a source_address_prefix or
+# source_address_prefixes, never an application security group, and an
+# inbound Deny rule for every source, port and protocol overrides Azure's
+# default AllowVnetInBound and AllowAzureLoadBalancerInBound rules, which
+# would otherwise admit the whole VNET. The rules are inline security_rule
+# blocks (Q70).
+#
+# The database NSG is recognized by its name, not by its attachment: a check
+# on an NSG cannot see which subnet references it (the subnet's
+# security_group is an id the NSG's own resource does not carry). An NSG not
+# named for the database gets the stricter rule set.
+metadata:
+  id: 'TAYZU_NET_007'
+  name: 'The database and private-endpoint NSGs admit only the application subnet and the operator path'
+  category: 'NETWORKING'
+definition:
+  or:
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_virtual_network'
+          attribute: "subnet[?(@..service_delegation..name == 'Microsoft.DBforPostgreSQL/flexibleServers' & @.security_group)]"
+          operator: 'jsonpath_exists'
+        - or:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_virtual_network'
+              attribute: "subnet[?(@.private_endpoint_network_policies == 'Enabled' & @.security_group)]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_virtual_network'
+              attribute: "subnet[?(@.private_endpoint_network_policies == 'NetworkSecurityGroupEnabled' & @.security_group)]"
+              operator: 'jsonpath_exists'
+    # The database NSG: the two subnets and its own subnet (Q70, same-zone HA).
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_network_security_group'
+          attribute: 'name'
+          operator: 'contains'
+          value: 'database'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_network_security_group'
+          attribute: "security_rule[?(@.direction == 'Inbound' & @.access == 'Allow' & @.source_address_prefix != '10.20.0.0/23' & @.source_address_prefix != '10.20.4.0/24' & @.source_address_prefix != '10.20.2.0/24')]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_network_security_group'
+          attribute: "security_rule[?(@.direction == 'Inbound' & @.access == 'Allow')].source_address_prefixes[?(@ != '10.20.0.0/23' & @ != '10.20.4.0/24' & @ != '10.20.2.0/24')]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_network_security_group'
+          attribute: "security_rule[?(@.direction == 'Inbound' & @.access == 'Allow')].source_application_security_group_ids[*]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_network_security_group'
+          attribute: "security_rule[?(@.direction == 'Inbound' & @.access == 'Deny' & @.source_address_prefix == '*' & @.destination_port_range == '*' & @.protocol == '*')]"
+          operator: 'jsonpath_exists'
+    # Every other NSG (the private-endpoint one): the two subnets only.
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_network_security_group'
+          attribute: 'name'
+          operator: 'not_contains'
+          value: 'database'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_network_security_group'
+          attribute: "security_rule[?(@.direction == 'Inbound' & @.access == 'Allow' & @.source_address_prefix != '10.20.0.0/23' & @.source_address_prefix != '10.20.4.0/24')]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_network_security_group'
+          attribute: "security_rule[?(@.direction == 'Inbound' & @.access == 'Allow')].source_address_prefixes[?(@ != '10.20.0.0/23' & @ != '10.20.4.0/24')]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_network_security_group'
+          attribute: "security_rule[?(@.direction == 'Inbound' & @.access == 'Allow')].source_application_security_group_ids[*]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_network_security_group'
+          attribute: "security_rule[?(@.direction == 'Inbound' & @.access == 'Deny' & @.source_address_prefix == '*' & @.destination_port_range == '*' & @.protocol == '*')]"
+          operator: 'jsonpath_exists'

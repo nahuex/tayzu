@@ -384,7 +384,8 @@
   Consumption profile) and Front Door reaches it through **Private Link**, so the environment has
   no public endpoint at all. Inside it (N8), the API app's ingress has `external_enabled = true`,
   which in an internal environment accepts traffic from the environment's VNET (the Private Link
-  path) and nothing public; the collector's has `external_enabled = false` (environment-only); task
+  path) and nothing public; the collector's also has `external_enabled = true`, restricted by IP to the Container Apps and
+  Cloud Shell subnets (Q67); task
   1.2 confirms this reading against Microsoft's guidance. The alternative, a public environment
   restricted to the `AzureFrontDoor.Backend` service tag plus an `X-Azure-FDID` check, leaves a
   public endpoint and puts the check in configuration; rejected. If `azurerm` lacks a property,

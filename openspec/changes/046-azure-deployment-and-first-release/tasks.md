@@ -248,14 +248,14 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       reached through Entra ID": the backend uses Entra authentication and no access key or SAS
       token, the state container and the encryption key are per environment, and the `encryption`
       block enforces state and plan encryption with no unencrypted fallback.
-- [ ] 4.3 One region per environment (design D1). Verify: `apps/api/src/infra-network.test.ts`
+- [x] 4.3 One region per environment (design D1). Verify: `apps/api/src/infra-network.test.ts`
       covers "Both environments validate from the same root" with policy `TAYZU_NET_006` (every
       resource that has a `location` takes it from the root's region variable) and zero failed
       checks with each environment's variables file; the `test-writer` also writes the shared Checkov
       runner under `apps/api/src/__fixtures__/`. Q69: the bootstrap creates the resource group and
       the root reads it as a data source, so 4.3 goes green with the first resources of 4.4 and both
       are committed together.
-- [ ] 4.4 The network and the internal application environment (design D3, D4, D6; N8, N11, N12).
+- [x] 4.4 The network and the internal application environment (design D3, D4, D6; N8, N11, N12).
       Verify: `apps/api/src/infra-network.test.ts` covers "The application environment has no public
       endpoint" with policies `TAYZU_NET_002` (a VNET with the infrastructure, delegated database,
       private-endpoint and operator subnets), `TAYZU_NET_003` (the Container Apps environment
@@ -362,8 +362,9 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       through its variable, the warning and prune jobs daily, the four manual jobs, the sidecar only on
       backfill and reconcile, and the migration role's secret referenced by the migration job only).
 - [ ] 6.6 The collector app (design D6, D8, Q26, Q44). Verify: `apps/api/src/infra-containers.test.ts`
-      covers policy `TAYZU_APP_005` (one replica, environment-only HTTPS ingress with
-      `external_enabled = false`, its own identity), and `infra-workloads.test.ts` covers the
+      covers policy `TAYZU_APP_005` (one replica, a VNET-only HTTPS ingress with
+      `external_enabled = true` and IP restrictions for the Container Apps and Cloud Shell subnets,
+      Q67, its own identity), and `infra-workloads.test.ts` covers the
       configuration of group 3 carried in the image, the ingestion connection string as a Key Vault
       reference read by the collector's identity, and every other workload's OTLP endpoint pointing at
       the collector.

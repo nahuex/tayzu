@@ -1,2 +1,39 @@
 # The root of design D1 (046): one root for every environment, its inputs in
-# environments/<env>.tfvars.json. Empty until the module calls of groups 4 to 8.
+# environments/<env>.tfvars.json. The module calls of groups 4 to 8 follow.
+
+# No credentials here: the deployment workflow signs in through OIDC with the
+# ARM_* environment variables (design D9, Q46).
+provider "azurerm" {
+  features {}
+}
+
+provider "azapi" {}
+
+# The environment's resource group, the scope of the plan and apply identities
+# (design D5) and of every resource of the environment except the
+# subscription-level ones (design D16). The bootstrap creates it, named
+# `tayzu-<environment>` in the environment's region, with its role assignments
+# and a CanNotDelete lock (Q69); this root only reads it, and never creates or
+# deletes it. Every resource takes its location from var.region, never from
+# this data source (design D1; policy TAYZU_NET_006).
+data "azurerm_resource_group" "environment" {
+  name = "tayzu-${var.environment}"
+}
+
+# The VNET, its subnets and the NSGs (design D4, D17; Q70).
+module "network" {
+  source = "./modules/network"
+
+  location            = var.region
+  resource_group_name = data.azurerm_resource_group.environment.name
+}
+
+# The internal Container Apps environment and its apps (design D3, D6; Q25).
+module "containers" {
+  source = "./modules/containers"
+
+  location                 = var.region
+  resource_group_name      = data.azurerm_resource_group.environment.name
+  infrastructure_subnet_id = module.network.container_apps_subnet_id
+  workload_secrets_ready   = var.workload_secrets_ready
+}
