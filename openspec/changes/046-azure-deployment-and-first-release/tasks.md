@@ -217,7 +217,9 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       exporter has no `retry_on_failure`), one replica's queue holding data across a short exporter
       outage, and the collector's `otelcol_exporter_send_failed_*` self-metrics and
       `otelcol_exporter_queue_size` reaching the self-telemetry output when the overlay's exporter
-      fails.
+      fails; and, read from the production file, `spaneventsenabled: true` (Q66) and the exporter's
+      `auth.authenticator` naming an `azure_auth` extension that uses the managed identity with scope
+      `https://monitor.azure.com/.default` (Q65).
 - [ ] 3.6 _(setup)_ Run the `observability-auditor` over group 3;
       `docs/adr/0030-telemetry-path-through-a-collector.md` (Context, Decision with the processing
       rules, the deny-by-default error-text rule of Q43 and the delivery settings of Q44; Alternatives:
@@ -375,7 +377,8 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       secret declared by its workload in the manifest).
 - [ ] 7.2 No broad role for a workload (design D5). Verify: `apps/api/src/infra-identities.test.ts`
       covers "No workload holds a broad role" with policy `TAYZU_ID_003` (no assignment to a workload
-      identity names Owner, Contributor, User Access Administrator or a role-assignment role).
+      identity names Owner, Contributor, User Access Administrator or a role-assignment role)), and the collector's
+      identity holds `Monitoring Metrics Publisher` scoped to the Application Insights resource only (Q65).
 - [ ] 7.3 The email resource and its narrow role (design D5, Q3, N25). Verify:
       `apps/api/src/infra-email.test.ts` covers "The email role is narrow" with policies
       `TAYZU_ACS_001` (the custom role holds only `Microsoft.Communication/CommunicationServices/Read`,
