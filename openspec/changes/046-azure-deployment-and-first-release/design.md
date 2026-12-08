@@ -963,7 +963,8 @@ evidence:
   1.5 closes). Until then, "prevent self-review" (Q12, Q42) means no plan or apply can be approved,
   so `vars.TAYZU_DEPLOY_ENABLED` stays unset.
 
-- **Bootstrap (Q1)**: subscription, one state container and state key per environment, the
+- **Bootstrap (Q1, Q69)**: subscription, one resource group per environment (`tayzu-<environment>`,
+  read by the root as a data source), one state container and state key per environment, the
   bootstrap key vault, the plan, apply, release and maintenance identities with their federated
   credentials, and the delete locks of D2 and D4; the human does it once and records it, with the
   evidence of the state-storage controls (N6).
@@ -1230,6 +1231,7 @@ recommended option except Q53's region. A later answer becomes a row from Q58 on
 | Q66 | Span events reach Application Insights (found in task 3.1) | The exporter's `spaneventsenabled` defaults to `false`, so no span event, not even an `exception` event of a `@tayzu/*` span, would reach Application Insights, against D8's "exported unchanged". Decision: `spaneventsenabled: true`; third-party `exception` events are still dropped by the Q43 filter before the exporter. Task 3.5 asserts the key in the production file. Answered by the human in chat on 2026-12-07, recommended option. |
 | Q67 | The operator path reaches the collector (found in task 3.6) | `recover:admin-mfa` refuses to start without an OTLP endpoint and fails if its final flush fails, and D17 runs it from Cloud Shell in the VNET, but an environment-only ingress (`external_enabled = false`) is not reachable from the VNET. Decision: the collector app's ingress is `external_enabled = true` inside the internal environment, so it is reachable from the VNET and never public, with IP security restrictions that admit only the Container Apps infrastructure subnet and the Cloud Shell container subnet (amends D6 and `TAYZU_NET_004`); `049` verifies that no other source reaches it. Answered by the human in chat on 2026-12-08, recommended option. |
 | Q68 | `service.name` of the collector's own metrics (found by the task 3.6 audit) | The collector ignores `OTEL_SERVICE_NAME` for its own telemetry, so its `otelcol_*` metrics would carry `service.name = otelcol-contrib`, against the contract row "every signal carries the workload's `service.name` (D6)". Decision: `config/otel-collector/config.yaml` sets `service.telemetry.resource.service.name` to `${env:OTEL_SERVICE_NAME}`, proved by a test against the pinned image (task 3.5a); the contract row stays as written. Answered by the human in chat on 2026-12-08, recommended option. |
+| Q69 | Who creates the environment's resource group (found in task 4.3) | D5 gives the plan identity Reader and the apply identity Contributor on the environment's resource group, which can be assigned only if the group exists before the first apply, but the Q1 bootstrap did not list it. Decision: the bootstrap creates one resource group per environment, named `tayzu-<environment>` in the environment's region, with its role assignments and a `CanNotDelete` lock; the root reads it with `data "azurerm_resource_group"` and never creates or deletes it, and every resource takes `location = var.region` (`TAYZU_NET_006`). The apply identity has no right to create resource groups. Tasks 4.3 and 4.4 are committed together, since 4.3's policy needs the first resources of 4.4. Answered by the human in chat on 2026-12-08, recommended option. |
 
 ## Open Questions
 

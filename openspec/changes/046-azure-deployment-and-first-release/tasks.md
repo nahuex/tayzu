@@ -252,7 +252,9 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       covers "Both environments validate from the same root" with policy `TAYZU_NET_006` (every
       resource that has a `location` takes it from the root's region variable) and zero failed
       checks with each environment's variables file; the `test-writer` also writes the shared Checkov
-      runner under `apps/api/src/__fixtures__/`.
+      runner under `apps/api/src/__fixtures__/`. Q69: the bootstrap creates the resource group and
+      the root reads it as a data source, so 4.3 goes green with the first resources of 4.4 and both
+      are committed together.
 - [ ] 4.4 The network and the internal application environment (design D3, D4, D6; N8, N11, N12).
       Verify: `apps/api/src/infra-network.test.ts` covers "The application environment has no public
       endpoint" with policies `TAYZU_NET_002` (a VNET with the infrastructure, delegated database,
