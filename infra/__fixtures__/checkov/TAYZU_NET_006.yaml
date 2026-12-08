@@ -6,19 +6,38 @@
 # northeurope. A resource with no location is outside the policy's scope.
 # That the value comes from the variable, not a literal, is checked by
 # apps/api/src/infra-network.test.ts with a sentinel region.
+#
+# A location is either the top-level `location` argument or the `location` of
+# a nested `private_link` block (046 task 4.5: azurerm_cdn_frontdoor_origin has
+# no top-level location, and its Private Link origin names the region of the
+# Container Apps environment). Each is checked on its own: absent, or within
+# the allowed list. Checkov 3.4.6 resolves the `private_link.*.location`
+# wildcard over every private_link block of the resource.
 metadata:
   id: 'TAYZU_NET_006'
   name: "Every resource that has a location takes it from the root's region variable"
   category: 'NETWORKING'
 definition:
-  or:
-    - cond_type: 'attribute'
-      resource_types: 'all'
-      attribute: 'location'
-      operator: 'not_exists'
-    - cond_type: 'attribute'
-      resource_types: 'all'
-      attribute: 'location'
-      operator: 'within'
-      value:
-        - 'northeurope'
+  and:
+    - or:
+        - cond_type: 'attribute'
+          resource_types: 'all'
+          attribute: 'location'
+          operator: 'not_exists'
+        - cond_type: 'attribute'
+          resource_types: 'all'
+          attribute: 'location'
+          operator: 'within'
+          value:
+            - 'northeurope'
+    - or:
+        - cond_type: 'attribute'
+          resource_types: 'all'
+          attribute: 'private_link.*.location'
+          operator: 'not_exists'
+        - cond_type: 'attribute'
+          resource_types: 'all'
+          attribute: 'private_link.*.location'
+          operator: 'within'
+          value:
+            - 'northeurope'

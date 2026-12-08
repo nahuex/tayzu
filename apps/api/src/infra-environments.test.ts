@@ -90,6 +90,9 @@ const DECLARED_DIFFERENCES: ReadonlySet<string> = new Set([
   'defender_plans_enabled',
   'activity_log_export_enabled',
   'workload_secrets_ready',
+  // Task 4.5: the WAF thresholds (D1 "WAF thresholds"; D3, Q34 "per-environment variables").
+  'waf_global_rate_limit_threshold',
+  'waf_assets_rate_limit_threshold',
 ]);
 
 /**
@@ -340,5 +343,75 @@ describe('infra/environments: the checks are not vacuous', () => {
         defender_plans_enabled: true,
       }),
     ).toEqual([]);
+  });
+});
+
+/**
+ * `046` task 4.5 (design D1, D3; Resolved decision Q34): the WAF thresholds' values.
+ *
+ * - D3: "custom rate-limit rules keyed on the socket address: a global rule (1 000
+ *   requests per minute per address) and a stricter rule for the hashed assets and root
+ *   build files (300 per minute) [...]; values are per-environment variables, tuned in
+ *   `049` under load (Q34)". Q34: "1 000 requests per minute per address globally and 300
+ *   for the hashed assets and root build files, per-environment variables tuned in `049`".
+ * - D1 lists "WAF thresholds" among the environment differences, so both keys are in
+ *   `DECLARED_DIFFERENCES`; today both environments hold Q34's values, and `049` changes
+ *   them per environment through a reviewed change of the files and of this test.
+ * - The thresholds are committed: D1's list of values that must not be committed (the
+ *   public host name, the notification addresses, the budget amounts, the Visma Connect
+ *   client id) does not name them.
+ * - That the HCL reads them, each on its own rule, is `infra-edge.test.ts` (the sentinel
+ *   run of `TAYZU_EDGE_004`).
+ */
+const WAF_THRESHOLDS = {
+  waf_global_rate_limit_threshold: 1000,
+  waf_assets_rate_limit_threshold: 300,
+} as const;
+
+type WafThresholdKey = keyof typeof WAF_THRESHOLDS;
+
+const WAF_THRESHOLD_KEYS = Object.keys(WAF_THRESHOLDS) as WafThresholdKey[];
+
+const environmentThresholdPairs = ENVIRONMENTS.flatMap((environment) =>
+  WAF_THRESHOLD_KEYS.map((key) => ({ environment, key, expected: WAF_THRESHOLDS[key] })),
+);
+
+describe('infra/environments: the WAF thresholds (046 D1, D3, Q34)', () => {
+  it.each(environmentThresholdPairs)(
+    '$environment: $key is a positive integer of requests per minute',
+    ({ environment, key }) => {
+      const record = readEnvironment(environment);
+      expect(Object.keys(record), `${key} is not in ${environment}${ENV_FILE_SUFFIX}`).toContain(
+        key,
+      );
+      const value = record[key];
+      expect(typeof value, `${key} is a number`).toBe('number');
+      expect(Number.isSafeInteger(value), `${key} is an integer`).toBe(true);
+      expect(value as number).toBeGreaterThan(0);
+    },
+  );
+
+  it.each(environmentThresholdPairs)(
+    "$environment: $key is Q34's value, $expected",
+    ({ environment, key, expected }) => {
+      expect(readEnvironment(environment)[key]).toBe(expected);
+    },
+  );
+
+  it.each(ENVIRONMENTS)('%s: the assets rule is stricter than the global rule', (environment) => {
+    const record = readEnvironment(environment);
+    const global = record.waf_global_rate_limit_threshold;
+    const assets = record.waf_assets_rate_limit_threshold;
+    expect(typeof global, 'waf_global_rate_limit_threshold is a number').toBe('number');
+    expect(typeof assets, 'waf_assets_rate_limit_threshold is a number').toBe('number');
+    expect(assets as number).toBeLessThan(global as number);
+  });
+
+  it('the thresholds are declared differences (D1 "WAF thresholds")', () => {
+    for (const key of WAF_THRESHOLD_KEYS) expect(DECLARED_DIFFERENCES.has(key), key).toBe(true);
+  });
+
+  it('the threshold keys and values are not flagged as uncommitted inputs', () => {
+    expect(uncommittedInputFindings({ ...WAF_THRESHOLDS })).toEqual([]);
   });
 });

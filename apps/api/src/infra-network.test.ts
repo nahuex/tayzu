@@ -46,7 +46,9 @@
  *   fails a literal `location = "westeurope"` in the root and in a module, passes
  *   `location = var.region` and a module resource fed `var.region` through an input, never
  *   fails a resource without a location, and the sentinel run flags a literal
- *   `"northeurope"`.
+ *   `"northeurope"`. A nested `private_link.location` is a location too (046 task 4.5's
+ *   Front Door origin has no top-level one): a literal `"westeurope"` there fails, and
+ *   `var.region` there passes and follows the sentinel.
  * - The pinned Checkov cannot run: the test fails with the runner's message, never skips
  *   (D2: "A test fails with an explicit message, never a skip").
  */
@@ -240,6 +242,33 @@ describe('infra: TAYZU_NET_006 is not vacuous (self-test over __fixtures__/check
     );
     expect(resources(outcome.failed)).not.toContain(
       'module.regional.azurerm_virtual_network.from_input',
+    );
+  });
+
+  it('fails a nested private_link block with a literal location = "westeurope"', () => {
+    const outcome = fixture('real');
+    expect(resources(outcome.failed)).toContain(
+      'azurerm_cdn_frontdoor_origin.private_link_literal_other',
+    );
+    expect(resources(outcome.passed)).not.toContain(
+      'azurerm_cdn_frontdoor_origin.private_link_literal_other',
+    );
+  });
+
+  it('passes a nested private_link block with location = var.region, and fails it when the region variable is not an allowed region', () => {
+    const real = fixture('real');
+    expect(resources(real.passed)).toContain(
+      'azurerm_cdn_frontdoor_origin.private_link_from_region',
+    );
+    expect(resources(real.failed)).not.toContain(
+      'azurerm_cdn_frontdoor_origin.private_link_from_region',
+    );
+    const sentinel = fixture('sentinel');
+    expect(resources(sentinel.failed)).toContain(
+      'azurerm_cdn_frontdoor_origin.private_link_from_region',
+    );
+    expect(resources(sentinel.passed)).not.toContain(
+      'azurerm_cdn_frontdoor_origin.private_link_from_region',
     );
   });
 

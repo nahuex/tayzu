@@ -1,0 +1,39 @@
+# TAYZU_EDGE_002 (046 task 4.5, design D3; Q25, N8): "Front Door reaches it
+# [the internal Container Apps environment] through Private Link, so the
+# environment has no public endpoint at all". Every Front Door origin is a
+# Private Link origin whose target is the Container Apps environment.
+#
+# azurerm 5.14.0, azurerm_cdn_frontdoor_origin, its private_link block (at
+# most one):
+#   - target_type = "managedEnvironments" (the provider accepts blob,
+#     blob_secondary, Gateway, managedEnvironments, sites, web,
+#     web_secondary);
+#   - private_link_target_id is the id of an azurerm_container_app_environment
+#     resource. Checkov renders a reference through module inputs and outputs
+#     as the referenced expression, for example
+#     `azurerm_container_app_environment.this.id`, so the regular expression
+#     holds across modules. A plain attribute check would read such a value as
+#     "variable dependent" and report nothing; the JSONPath filter is
+#     evaluated instead;
+#   - location is the environment's region: the allowed list of the root's
+#     `region` validation (infra/variables.tf), as in TAYZU_NET_006. NET_006
+#     also checks `private_link.*.location` (and, with the sentinel region of
+#     infra-network.test.ts, that it follows var.region); this condition keeps
+#     the origin's own requirement that its private_link names the region.
+# An origin without a private_link block fails: there is no public origin.
+metadata:
+  id: 'TAYZU_EDGE_002'
+  name: 'Every Front Door origin is a Private Link origin to the Container Apps environment'
+  category: 'NETWORKING'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_origin'
+      attribute: "private_link[?(@.target_type == 'managedEnvironments' & @.private_link_target_id =~ '^azurerm_container_app_environment\\.[A-Za-z0-9_-]+\\.id$')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_origin'
+      attribute: "private_link[?(@.location == 'northeurope')]"
+      operator: 'jsonpath_exists'

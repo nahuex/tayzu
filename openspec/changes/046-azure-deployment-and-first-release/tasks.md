@@ -264,7 +264,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       admit only the Container Apps and Cloud Shell subnets, Q67), `TAYZU_NET_007` (the database subnet's
       NSG admits 5432 and the private-endpoint subnet's NSG admits 443 only from the Container Apps
       subnet and the operator path) and `TAYZU_NET_008` (peer-to-peer encryption on).
-- [ ] 4.5 Front Door, WAF and the custom domain (design D3, Q34, N7). Verify:
+- [x] 4.5 Front Door, WAF and the custom domain (design D3, Q34, N7). Verify:
       `apps/api/src/infra-edge.test.ts` covers "The edge filters and limits traffic" with policies
       `TAYZU_EDGE_001` (Front Door Premium), `TAYZU_EDGE_002` (a Private Link origin to the
       environment), `TAYZU_EDGE_003` (a WAF policy in prevention mode with `request_body_check` on and

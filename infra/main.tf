@@ -37,3 +37,17 @@ module "containers" {
   infrastructure_subnet_id = module.network.container_apps_subnet_id
   workload_secrets_ready   = var.workload_secrets_ready
 }
+
+# Front Door Premium, the WAF, the custom domain and its DNS zone: the
+# environment's only public endpoint (design D3; Q25, Q34, N7).
+module "edge" {
+  source = "./modules/edge"
+
+  location                    = var.region
+  resource_group_name         = data.azurerm_resource_group.environment.name
+  environment_id              = module.containers.environment_id
+  environment_default_domain  = module.containers.environment_default_domain
+  public_host_name            = var.public_host_name
+  global_rate_limit_threshold = var.waf_global_rate_limit_threshold
+  assets_rate_limit_threshold = var.waf_assets_rate_limit_threshold
+}

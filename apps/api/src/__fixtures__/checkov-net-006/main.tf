@@ -25,6 +25,36 @@ resource "azurerm_resource_group" "literal_allowed" {
   location = "northeurope"
 }
 
+# A location in a nested private_link block (azurerm_cdn_frontdoor_origin has
+# no top-level location) taken from the root's region variable: passes.
+resource "azurerm_cdn_frontdoor_origin" "private_link_from_region" {
+  name                           = "origin-private-link-from-region"
+  cdn_frontdoor_origin_group_id  = "origin-group"
+  host_name                      = "api.example.test"
+  certificate_name_check_enabled = true
+
+  private_link {
+    target_type            = "managedEnvironments"
+    private_link_target_id = "environment"
+    location               = var.region
+  }
+}
+
+# A literal region in a nested private_link block that is not the
+# environment's: fails.
+resource "azurerm_cdn_frontdoor_origin" "private_link_literal_other" {
+  name                           = "origin-private-link-literal-other"
+  cdn_frontdoor_origin_group_id  = "origin-group"
+  host_name                      = "api.example.test"
+  certificate_name_check_enabled = true
+
+  private_link {
+    target_type            = "managedEnvironments"
+    private_link_target_id = "environment"
+    location               = "westeurope"
+  }
+}
+
 # No location at all: outside the policy's scope, never a failure.
 resource "azurerm_subnet" "no_location" {
   name                 = "snet-no-location"

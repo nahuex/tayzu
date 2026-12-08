@@ -1,0 +1,75 @@
+# TAYZU_EDGE_005 (046 task 4.5, design D3; Q5): "a custom domain on the
+# Visma-owned subdomain with a Front Door managed certificate and
+# minimum_tls_version = TLS12; the DNS zone in Azure DNS, delegated by the
+# human (049)". The custom domain's records are in that zone.
+#
+# azurerm 5.14.0:
+#   - azurerm_cdn_frontdoor_custom_domain:
+#       tls.certificate_type = "ManagedCertificate";
+#       tls.minimum_version = "TLS12", declared (the provider accepts only
+#       TLS12, D2: invariant-bearing arguments are literals);
+#       dns_zone_id is set and references an azurerm_dns_zone resource: the
+#       root declares the zone, and the human delegates it from the parent
+#       zone in 049 (D3). A zone read through a data source fails: Checkov
+#       does not connect a resource to a data source;
+#       a TXT record references it (the `_dnsauth` validation record, whose
+#       value is the domain's validation_token).
+#   - azurerm_cdn_frontdoor_endpoint: a CNAME record (a name under the zone)
+#     or an alias A record (the zone apex) references it, so the custom
+#     domain resolves to the endpoint.
+# The references are connection checks: Checkov connects resources that
+# reference each other in the same module, so the custom domain, the
+# endpoint and their records are declared together (the edge module). The
+# filter keeps only the custom domain and the endpoint in the results: an
+# unrelated TXT or CNAME record of the zone (for example the email domain's)
+# neither passes nor fails this policy.
+# The host name is a required variable, never committed (D1), so no check
+# names it.
+metadata:
+  id: 'TAYZU_EDGE_005'
+  name: 'The custom domain has a managed certificate, minimum TLS 1.2, and its validation and routing records in its Azure DNS zone'
+  category: 'NETWORKING'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_custom_domain'
+      attribute: 'tls.certificate_type'
+      operator: 'equals'
+      value: 'ManagedCertificate'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_custom_domain'
+      attribute: 'tls.minimum_version'
+      operator: 'equals'
+      value: 'TLS12'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_custom_domain'
+      attribute: 'dns_zone_id'
+      operator: 'exists'
+    - cond_type: 'connection'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_custom_domain'
+      connected_resource_types:
+        - 'azurerm_dns_zone'
+      operator: 'exists'
+    - cond_type: 'connection'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_custom_domain'
+      connected_resource_types:
+        - 'azurerm_dns_txt_record'
+      operator: 'exists'
+    - cond_type: 'connection'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_endpoint'
+      connected_resource_types:
+        - 'azurerm_dns_cname_record'
+        - 'azurerm_dns_a_record'
+      operator: 'exists'
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      value:
+        - 'azurerm_cdn_frontdoor_custom_domain'
+        - 'azurerm_cdn_frontdoor_endpoint'
+      operator: 'within'

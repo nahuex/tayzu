@@ -39,3 +39,38 @@ variable "activity_log_export_enabled" {
   type        = bool
   default     = true
 }
+
+variable "public_host_name" {
+  description = "The API's public host name, a Visma-owned subdomain: the Front Door custom domain and the name of its Azure DNS zone, which the human delegates in 049 (design D1, D3). Never committed: supplied in 049 as TF_VAR_public_host_name."
+  type        = string
+
+  validation {
+    condition     = can(regex("^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?[.])+[a-z]{2,63}$", var.public_host_name))
+    error_message = "The public host name must be a lowercase DNS name with at least two labels (design D3)."
+  }
+}
+
+variable "waf_global_rate_limit_threshold" {
+  description = "Requests per minute per address that the WAF's global rate-limit rule allows (design D3, Q34); tuned in 049 under load."
+  type        = number
+
+  validation {
+    condition     = var.waf_global_rate_limit_threshold > 0 && floor(var.waf_global_rate_limit_threshold) == var.waf_global_rate_limit_threshold
+    error_message = "The global rate-limit threshold must be a positive whole number of requests per minute (design D3, Q34)."
+  }
+}
+
+variable "waf_assets_rate_limit_threshold" {
+  description = "Requests per minute per address that the WAF's rate-limit rule of the hashed assets and root build files allows, stricter than the global rule (design D3, Q34); tuned in 049 under load."
+  type        = number
+
+  validation {
+    condition     = var.waf_assets_rate_limit_threshold > 0 && floor(var.waf_assets_rate_limit_threshold) == var.waf_assets_rate_limit_threshold
+    error_message = "The assets rate-limit threshold must be a positive whole number of requests per minute (design D3, Q34)."
+  }
+
+  validation {
+    condition     = var.waf_assets_rate_limit_threshold < var.waf_global_rate_limit_threshold
+    error_message = "The assets rate-limit threshold must be lower than the global one (design D3, Q34)."
+  }
+}
