@@ -6,14 +6,16 @@
 #
 # - Every app and job sends OTLP/HTTP here; the collector app is reached only on
 #   the environment-internal ingress (D6, D8), never from outside the VNET.
-# - Pipelines (D8): traces run memory_limiter, transform, filter and batch; logs
-#   and metrics run memory_limiter and batch. There is no sampler and nothing
-#   drops a signal ("No sampling, no drop", G2).
+# - Pipelines (D8): traces run memory_limiter, transform, filter, attributes and
+#   batch; logs and metrics run memory_limiter and batch. There is no sampler and
+#   nothing drops a signal ("No sampling, no drop", G2).
 # - Error text (Q43, amends 048 Q40), deny by default: every span whose
 #   instrumentation scope name does not start with `@tayzu/` (better-auth,
 #   @opentelemetry/instrumentation-pg, and any instrumentation added later) loses
 #   its status message and its `exception` events and keeps `error.type` and its
 #   status code. Spans of the platform's own `@tayzu/*` tracers pass unchanged.
+# - Addresses and queries (G1): every span, of any scope, loses `client.address`,
+#   `url.query` and the older `http.client_ip` and `net.sock.peer.addr`.
 # - Exporter (D8, Q26, Q56): the contrib `azure_monitor` exporter (renamed from
 #   `azuremonitor`, beta in 0.165.0). Its connection string is a Key Vault secret
 #   that the collector app reads as a Key Vault reference through its own
@@ -62,6 +64,20 @@ processors:
       spanevent:
         - 'spanevent.name == "exception" and not IsMatch(instrumentation_scope.name, "^@tayzu/")'
 
+  # D8, G1: delete the client address (current and older names) and the URL
+  # query from every span. Exact keys only, never a pattern, so that every other
+  # attribute (`server.address`, `url.path`, ...) passes unchanged.
+  attributes/remove_client_address_and_query:
+    actions:
+      - key: client.address
+        action: delete
+      - key: url.query
+        action: delete
+      - key: http.client_ip
+        action: delete
+      - key: net.sock.peer.addr
+        action: delete
+
   batch:
 
 exporters:
@@ -82,6 +98,7 @@ service:
         - memory_limiter
         - transform/strip_error_text
         - filter/drop_exception_events
+        - attributes/remove_client_address_and_query
         - batch
       exporters:
         - azure_monitor

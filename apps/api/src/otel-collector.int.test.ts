@@ -326,6 +326,8 @@ interface JsonSpan {
   traceId?: string;
   spanId?: string;
   name?: string;
+  /** OTLP JSON enum, an integer: 2 is `SPAN_KIND_SERVER`, 3 is `SPAN_KIND_CLIENT`. */
+  kind?: number | string;
   attributes?: JsonKeyValue[];
   events?: JsonEvent[];
   status?: { message?: string; code?: number | string };
@@ -603,5 +605,191 @@ describe('Third-party error text is removed (046 task 3.1, design D8, Q43)', () 
     const exceptions = (only?.span.events ?? []).filter((e) => e.name === 'exception');
     expect(exceptions).toHaveLength(1);
     expect(stringAttribute(exceptions[0]?.attributes, 'exception.message')).toBe(exceptionMessage);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3.2: client addresses and URL queries (G1).
+// ---------------------------------------------------------------------------
+
+/**
+ * Task 3.2: "`apps/api/src/otel-collector.int.test.ts` covers 'Client addresses and queries are
+ * removed' for `client.address`, `url.query`, `http.client_ip` and `net.sock.peer.addr` on server
+ * and client spans."
+ *
+ * Scenario (`specs/platform-deployment/spec.md`), "Client addresses and queries are removed":
+ *
+ * - WHEN the collector receives spans that carry a client address or a URL query
+ * - THEN no exported span carries either attribute
+ *
+ * The requirement says the collector "MUST remove the client address and the URL query from
+ * every span"; the Observability contract's "Collector processing rules" row is "Delete
+ * addresses and queries | every span | `client.address`, `url.query`, `http.client_ip`,
+ * `net.sock.peer.addr` deleted (G1)", and "No sampling, no drop" keeps everything else. So the
+ * rule is checked on spans of a `@tayzu/*` scope and of third-party scopes alike, server and
+ * client, and every other attribute is checked to survive unchanged. Neither the spec nor D8
+ * applies this rule to logs or metrics (their pipelines are `memory_limiter` and `batch` only),
+ * so they are not covered here.
+ */
+describe('Client addresses and URL queries are removed (046 task 3.2, design D8, G1)', () => {
+  let collector: Collector | undefined;
+
+  beforeAll(async () => {
+    collector = await startCollector();
+  }, 180_000);
+
+  afterAll(() => {
+    collector?.stop();
+  });
+
+  /** The four attributes the processing rule deletes (design D8, G1). */
+  const REMOVED_KEYS = ['client.address', 'url.query', 'http.client_ip', 'net.sock.peer.addr'];
+
+  /** A platform tracer and third-party instrumentations: the rule applies to every span. */
+  const SCOPES = [
+    { scope: '@tayzu/api', version: undefined },
+    { scope: '@opentelemetry/instrumentation-http', version: '0.208.0' },
+    { scope: 'better-auth', version: '1.7.7' },
+  ] as const;
+
+  /** OTLP's `SpanKind` enum values, as the file exporter writes them. */
+  const KINDS = [
+    { kind: api.SpanKind.SERVER, label: 'server', otlp: 2 },
+    { kind: api.SpanKind.CLIENT, label: 'client', otlp: 3 },
+  ] as const;
+
+  /** Attributes that must pass unchanged (contract "No sampling, no drop"). */
+  const CONTROLS = {
+    'http.request.method': 'GET',
+    'url.path': '/v1/catalog/entities',
+    'url.scheme': 'https',
+    'http.route': '/v1/catalog/entities',
+    'server.address': 'api.tayzu.internal',
+    'http.response.status_code': 200,
+  } as const;
+
+  function exportedValue(attributes: readonly JsonKeyValue[] | undefined, key: string): unknown {
+    const value = attributes?.find((a) => a.key === key)?.value;
+    if (value === undefined) return undefined;
+    if (value.intValue !== undefined) return Number(value.intValue);
+    return value.stringValue ?? value.boolValue ?? value.doubleValue;
+  }
+
+  it('Client addresses and queries are removed', async () => {
+    if (collector === undefined) throw new Error('collector not started');
+    const running = collector;
+    const runId = randomUUID();
+    // One distinctive marker per removed attribute, in that attribute's value only.
+    const markers: Record<string, string> = Object.fromEntries(
+      REMOVED_KEYS.map((key) => [key, `${key.replace(/\W/g, '-')}-marker-${randomUUID()}`]),
+    );
+    const spanName = (scope: string, label: string): string =>
+      `collector-test addresses ${label} ${scope} ${runId}`;
+
+    // WHEN the collector receives server and client spans of a platform tracer and of
+    // third-party scopes, each carrying a client address (in its current and older names) and a
+    // URL query, next to attributes that must survive.
+    await sendSpans(running, (provider) => {
+      for (const { scope, version } of SCOPES) {
+        for (const { kind, label } of KINDS) {
+          const span = provider.getTracer(scope, version).startSpan(spanName(scope, label), {
+            kind,
+            attributes: {
+              ...CONTROLS,
+              'client.address': markers['client.address'],
+              'url.query': `q=${String(markers['url.query'])}`,
+              'http.client_ip': markers['http.client_ip'],
+              'net.sock.peer.addr': markers['net.sock.peer.addr'],
+            },
+          });
+          span.end();
+        }
+      }
+    });
+
+    const names = SCOPES.flatMap(({ scope }) => KINDS.map(({ label }) => spanName(scope, label)));
+    const spans = await waitForExport(
+      running,
+      (records) => exportedSpans(records).filter((s) => names.includes(s.span.name ?? '')),
+      (selected) => names.every((name) => selected.some((s) => s.span.name === name)),
+    );
+
+    for (const { scope } of SCOPES) {
+      for (const { label, otlp } of KINDS) {
+        const name = spanName(scope, label);
+        const exported = spans.filter((s) => s.span.name === name);
+        // Every span is still exported (nothing is dropped), with its scope and kind.
+        expect(exported, `${label} span of ${scope} exported once`).toHaveLength(1);
+        const [only] = exported;
+        expect(only?.scope).toBe(scope);
+        expect(Number(only?.span.kind), `kind of the ${label} span of ${scope}`).toBe(otlp);
+
+        // THEN no exported span carries a client address or a URL query attribute.
+        const keys = (only?.span.attributes ?? []).map((a) => a.key);
+        for (const removed of REMOVED_KEYS) {
+          expect(keys, `${removed} on the ${label} span of ${scope}`).not.toContain(removed);
+        }
+
+        // AND every other attribute passes unchanged.
+        for (const [key, value] of Object.entries(CONTROLS)) {
+          expect(
+            exportedValue(only?.span.attributes, key),
+            `${key} on the ${label} span of ${scope}`,
+          ).toBe(value);
+        }
+      }
+    }
+
+    // AND no marker appears anywhere in the export.
+    const text = running.exportedText();
+    for (const [key, marker] of Object.entries(markers)) {
+      expect(text, `the ${key} marker in the export`).not.toContain(marker);
+    }
+  });
+
+  it('each attribute is removed on its own: a span carrying only one of them exports without it', async () => {
+    if (collector === undefined) throw new Error('collector not started');
+    const running = collector;
+    const runId = randomUUID();
+    const cases = REMOVED_KEYS.flatMap((key) =>
+      KINDS.map(({ kind, label, otlp }) => ({
+        key,
+        kind,
+        label,
+        otlp,
+        marker: `${key.replace(/\W/g, '-')}-alone-${randomUUID()}`,
+        name: `collector-test address-alone ${label} ${key} ${runId}`,
+      })),
+    );
+
+    await sendSpans(running, (provider) => {
+      const tracer = provider.getTracer('@opentelemetry/instrumentation-http', '0.208.0');
+      for (const { key, kind, marker, name } of cases) {
+        tracer
+          .startSpan(name, {
+            kind,
+            attributes: { 'http.request.method': 'POST', [key]: marker },
+          })
+          .end();
+      }
+    });
+
+    const names = cases.map((c) => c.name);
+    const spans = await waitForExport(
+      running,
+      (records) => exportedSpans(records).filter((s) => names.includes(s.span.name ?? '')),
+      (selected) => names.every((name) => selected.some((s) => s.span.name === name)),
+    );
+
+    const text = running.exportedText();
+    for (const { key, label, otlp, marker, name } of cases) {
+      const exported = spans.filter((s) => s.span.name === name);
+      expect(exported, `${label} span carrying only ${key} exported once`).toHaveLength(1);
+      const [only] = exported;
+      expect(Number(only?.span.kind)).toBe(otlp);
+      expect((only?.span.attributes ?? []).map((a) => a.key)).toEqual(['http.request.method']);
+      expect(stringAttribute(only?.span.attributes, 'http.request.method')).toBe('POST');
+      expect(text, `the ${key} marker in the export`).not.toContain(marker);
+    }
   });
 });

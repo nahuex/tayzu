@@ -195,7 +195,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       each with an error status message and an `exception` event carrying a marker, export with
       `error.type` kept and neither the message nor the event, the marker in no exported record, and a
       span of a `@tayzu/*` scope keeping its status message.
-- [ ] 3.2 Addresses and queries are removed (design D8, G1). Verify:
+- [x] 3.2 Addresses and queries are removed (design D8, G1). Verify:
       `apps/api/src/otel-collector.int.test.ts` covers "Client addresses and queries are removed" for
       `client.address`, `url.query`, `http.client_ip` and `net.sock.peer.addr` on server and client
       spans.
