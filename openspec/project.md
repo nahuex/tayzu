@@ -110,7 +110,7 @@ Shared schema + `tenant_id` + Row-Level Security de Postgres (ver ADR-0006). `or
 ## 7. Despliegue en Azure Container Apps
 
 - Un único ACA Environment con VNET integration.
-- App web+API (Fastify): ingress externo, `minReplicas: 1`.
+- App web+API (Fastify): el ingress externo es Azure Front Door Premium con WAF; la app es interna detrás de él, alcanzada por Private Link (ver ADR-0029), `minReplicas: 1`.
 - Workers de BullMQ: ingress interno únicamente, autoscaling KEDA sobre longitud de cola, `minReplicas: 0`.
 - Resyncs periódicos de integraciones: **ACA Jobs** (trigger `Schedule`/`Event`), no workers siempre vivos.
 - Azure Database for PostgreSQL Flexible Server, Azure Cache for Redis, Azure Container Registry, Azure Key Vault (secretos vía referencia nativa de ACA).

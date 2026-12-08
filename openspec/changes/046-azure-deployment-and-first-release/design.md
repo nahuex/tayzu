@@ -187,7 +187,7 @@
     plan identity under Storage Blob Data Reader runs `tofu plan -lock=false`
     (<https://learn.microsoft.com/en-us/rest/api/storageservices/lease-blob>).
   - **Private Link origin (N8)**: confirmed: the API app `external_enabled = true`, the collector
-    `false`, and `public_network_access = "Disabled"` on the environment, which private endpoints
+    `false` (amended by Q67: `true`, restricted by IP to the Container Apps and Cloud Shell subnets), and `public_network_access = "Disabled"` on the environment, which private endpoints
     require; the private endpoint connection is approved by hand
     (<https://learn.microsoft.com/en-us/azure/container-apps/how-to-integrate-with-azure-front-door>,
     <https://learn.microsoft.com/en-us/azure/container-apps/networking>).

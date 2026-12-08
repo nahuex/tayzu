@@ -274,7 +274,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       route with redirect, `forwarding_protocol = HttpsOnly` with the origin certificate name check,
       `link_to_default_domain = false`, and `origin_host_header` equal to the API app's host name);
       `infra-environments.test.ts` covers the thresholds' values.
-- [ ] 4.6 _(setup)_ Docs: `docs/adr/0029-front-door-waf-over-private-link.md` (Context, Decision,
+- [x] 4.6 _(setup)_ Docs: `docs/adr/0029-front-door-waf-over-private-link.md` (Context, Decision,
       Alternatives: ACA ingress alone, Application Gateway, a public environment with the service tag;
       Consequences: two hops, thresholds tuned in `049`, `002:619-622` unchanged, and the amendment of
       `openspec/project.md:113`); edit `openspec/project.md:113` ("ingress externo") to say Front Door
