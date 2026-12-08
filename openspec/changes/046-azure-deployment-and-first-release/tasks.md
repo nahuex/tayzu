@@ -242,7 +242,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       lists, name one region from the allowed list, set `workload_secrets_ready` to `false` and
       `activity_log_export_enabled` to `true`, and hold no required-but-uncommitted input (public host
       name, addresses, budget amounts, client id).
-- [ ] 4.2 The backend and state encryption (design D2, Q41). Verify:
+- [x] 4.2 The backend and state encryption (design D2, Q41). Verify:
       `apps/api/src/infra-state.test.ts` (text rules over `infra/backend.tf` and
       `infra/encryption.tf`, which Checkov does not inspect) covers "The state is encrypted and
       reached through Entra ID": the backend uses Entra authentication and no access key or SAS
