@@ -231,7 +231,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 4. IaC root, environments and the edge
 
-- [ ] 4.1 The environment files hold only the declared differences (design D1, N10). Verify:
+- [x] 4.1 The environment files hold only the declared differences (design D1, N10). Verify:
       `apps/api/src/infra-environments.test.ts` covers "Both environments validate from the same
       root" at the data level: both files have the same keys, differ only in the keys design D1
       lists, name one region from the allowed list, set `workload_secrets_ready` to `false` and
