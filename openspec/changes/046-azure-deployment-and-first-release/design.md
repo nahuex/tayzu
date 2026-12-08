@@ -971,6 +971,12 @@ evidence:
   (N4), required reviewers and branch rules (C4, C5, C6, Q12, Q42); DNS delegation and the managed certificate (Q6); the
   Front Door Private Link connection approved; the API's and the collector's ingress reading of N8
   confirmed.
+- **Collector delivery (Q44, Q56, Q65)**: real ingestion from the collector's managed identity
+  through `azure_auth` with `DisableLocalAuth` on (Q65), and a short ingestion outage held by the
+  `azure_monitor` exporter's persistent `sending_queue`. That exporter has no `retry_on_failure`,
+  and the offline test of task 3.5 proves the queue and its `file_storage` with an `otlp_http`
+  stand-in that retries, so whether `azure_monitor` re-sends a failed batch is recorded here; if it
+  drops it, the residual and its fix are decided in `049`.
 - **State (Q41)**: one decrypted state inspected for key material, and the PostgreSQL administrator
   password reset out of band if the provider had no write-only argument.
 - **Database (B1 to B3, B6)**: `tayzu_migrator` pre-created through the operator path (Q47); the role
