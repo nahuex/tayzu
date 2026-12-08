@@ -220,6 +220,11 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       fails; and, read from the production file, `spaneventsenabled: true` (Q66) and the exporter's
       `auth.authenticator` naming an `azure_auth` extension that uses the managed identity with scope
       `https://monitor.azure.com/.default` (Q65).
+- [ ] 3.5a The collector's own metrics carry the workload's `service.name` (design D8, Q68). Verify:
+      `apps/api/src/otel-collector.int.test.ts` covers the collector's self-metrics, read from the
+      production file with the overlay and the pinned image, carrying `service.name` equal to the
+      `OTEL_SERVICE_NAME` the test sets (not `otelcol-contrib`) and `deployment.environment.name` from
+      `OTEL_RESOURCE_ATTRIBUTES`.
 - [ ] 3.6 _(setup)_ Run the `observability-auditor` over group 3;
       `docs/adr/0030-telemetry-path-through-a-collector.md` (Context, Decision with the processing
       rules, the deny-by-default error-text rule of Q43 and the delivery settings of Q44; Alternatives:
@@ -252,8 +257,9 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       Verify: `apps/api/src/infra-network.test.ts` covers "The application environment has no public
       endpoint" with policies `TAYZU_NET_002` (a VNET with the infrastructure, delegated database,
       private-endpoint and operator subnets), `TAYZU_NET_003` (the Container Apps environment
-      internal, with a workload profile), `TAYZU_NET_004` (only the API's ingress has
-      `external_enabled = true`; the collector's is `false`), `TAYZU_NET_007` (the database subnet's
+      internal, with a workload profile), `TAYZU_NET_004` (only the API's and the collector's
+      ingresses have `external_enabled = true`, and the collector's has IP security restrictions that
+      admit only the Container Apps and Cloud Shell subnets, Q67), `TAYZU_NET_007` (the database subnet's
       NSG admits 5432 and the private-endpoint subnet's NSG admits 443 only from the Container Apps
       subnet and the operator path) and `TAYZU_NET_008` (peer-to-peer encryption on).
 - [ ] 4.5 Front Door, WAF and the custom domain (design D3, Q34, N7). Verify:

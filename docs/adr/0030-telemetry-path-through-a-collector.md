@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-08
-- **Change**: [`046-azure-deployment-and-first-release`](../../openspec/changes/046-azure-deployment-and-first-release/design.md) (design D8, D10 and D11; Resolved decisions Q9, Q26, Q43, Q44, Q56, Q65 and Q66; amends `048` Q40)
+- **Change**: [`046-azure-deployment-and-first-release`](../../openspec/changes/046-azure-deployment-and-first-release/design.md) (design D6, D8, D10 and D11; Resolved decisions Q9, Q26, Q43, Q44, Q56, Q65, Q66, Q67 and Q68; amends `048` Q40)
 
 ## Context
 
@@ -45,8 +45,12 @@ Container Apps app that runs the OpenTelemetry Collector contrib distribution,
 pinned by digest, with the versioned configuration
 `config/otel-collector/config.yaml` (Q9, Q26). The collector app has its own
 user-assigned managed identity, one replica, and an HTTPS ingress reachable
-only from inside the Container Apps environment (`external_enabled = false`,
-D6). Every app and job sets `OTEL_EXPORTER_OTLP_ENDPOINT` to it.
+from the VNET only, never publicly: `external_enabled = true` inside the
+internal environment, with IP security restrictions that admit only the
+Container Apps infrastructure subnet and the Cloud Shell container subnet of
+the operator path (D6, Q67), so that `recover:admin-mfa` can flush its audit
+event from Cloud Shell. Every app and job sets `OTEL_EXPORTER_OTLP_ENDPOINT`
+to it.
 
 Container stdout, the Cerbos decision log, and the Front Door, Key Vault and
 PostgreSQL resource logs do not pass through the collector. They reach the

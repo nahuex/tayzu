@@ -60,9 +60,9 @@ firewall policy in prevention mode that applies managed rules and rate-limit rul
 rule for the hashed assets and the root build files, inspection of request bodies, a minimum TLS
 version of 1.2 on the custom domain, HTTPS only towards the client and the origin, a fixed origin
 host and no default Front Door domain. The Container Apps environment MUST be internal and
-reachable from Front Door only through Private Link; inside it, only the API MUST accept traffic
-from the environment's network, and the collector MUST accept only traffic from within the
-environment. The database server and the key vault MUST have public network access disabled: the
+reachable from Front Door only through Private Link; inside it, only the API and the collector
+MUST accept traffic from the environment's network, and the collector MUST accept it only from the
+application subnet and the operator path. The database server and the key vault MUST have public network access disabled: the
 database through private access in a delegated subnet and the key vault through a private
 endpoint, each resolved through a private DNS zone linked to the environment's network, and each
 subnet MUST admit only the application subnet and the operator path.
@@ -70,7 +70,7 @@ subnet MUST admit only the application subnet and the operator path.
 #### Scenario: The application environment has no public endpoint
 
 - **WHEN** an environment's IaC is statically checked
-- **THEN** the Container Apps environment is internal, its only inbound path is Front Door's Private Link origin, only the API accepts traffic from the environment's network, and the collector accepts only environment traffic
+- **THEN** the Container Apps environment is internal, its only inbound path is Front Door's Private Link origin, only the API and the collector accept traffic from the environment's network, and the collector accepts it only from the application subnet and the operator path
 
 #### Scenario: The database and the key vault are private
 
