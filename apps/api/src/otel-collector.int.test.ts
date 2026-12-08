@@ -2207,4 +2207,126 @@ describe('Delivery settings and self-metrics (046 task 3.5, design D8, Q44, Q56)
       collector.stop();
     }
   }, 180_000);
+
+  // -------------------------------------------------------------------------
+  // Task 3.5a: the resource of the collector's own metrics (D8, Q68).
+  // -------------------------------------------------------------------------
+
+  /**
+   * Task 3.5a: "The collector's own metrics carry the workload's `service.name` (design D8,
+   * Q68). Verify: `apps/api/src/otel-collector.int.test.ts` covers the collector's self-metrics,
+   * read from the production file with the overlay and the pinned image, carrying `service.name`
+   * equal to the `OTEL_SERVICE_NAME` the test sets (not `otelcol-contrib`) and
+   * `deployment.environment.name` from `OTEL_RESOURCE_ATTRIBUTES`."
+   *
+   * The Observability contract's row "Resource attributes | every signal | `service.name` and
+   * `deployment.environment.name` from the workload (D6)" covers the collector's own `otelcol_*`
+   * metrics too. Q68: the pinned collector ignores `OTEL_SERVICE_NAME` for its own telemetry (its
+   * default `service.name` is `otelcol-contrib`), so the production file must set it.
+   *
+   * The generated overlay replaces only `service.telemetry.metrics.readers` (the base overlay's
+   * pull reader exports nothing) with a periodic OTLP reader to the collector's own receiver, as
+   * the self-metrics test above does, so the self-metrics reach the file exporter through the
+   * production `metrics` pipeline. It sets nothing under `service.telemetry.resource`: the
+   * resource is the production file's alone.
+   */
+  describe("The collector's own metrics carry the workload's resource (046 task 3.5a, design D8, Q68)", () => {
+    /** The collector's default `service.name` for its own telemetry (Q68). */
+    const COLLECTOR_DEFAULT_SERVICE_NAME = 'otelcol-contrib';
+
+    interface SelfMetricResource {
+      readonly resource: JsonKeyValue[];
+      /** The names of the collector's own (`otelcol_*`) metrics under this resource. */
+      readonly selfMetrics: string[];
+    }
+
+    /** Every exported metrics resource that carries at least one `otelcol_*` metric. */
+    function selfMetricResources(
+      records: readonly Record<string, unknown>[],
+    ): SelfMetricResource[] {
+      const out: SelfMetricResource[] = [];
+      for (const record of records) {
+        const resourceMetrics = record['resourceMetrics'] as
+          | {
+              resource?: { attributes?: JsonKeyValue[] };
+              scopeMetrics?: { metrics?: { name?: string }[] }[];
+            }[]
+          | undefined;
+        for (const rm of resourceMetrics ?? []) {
+          const selfMetrics = (rm.scopeMetrics ?? [])
+            .flatMap((sm) => sm.metrics ?? [])
+            .map((m) => m.name ?? '')
+            .filter((name) => name.startsWith('otelcol_'));
+          if (selfMetrics.length > 0) {
+            out.push({ resource: rm.resource?.attributes ?? [], selfMetrics });
+          }
+        }
+      }
+      return out;
+    }
+
+    it("the collector's own metrics carry service.name from OTEL_SERVICE_NAME (not otelcol-contrib) and deployment.environment.name from OTEL_RESOURCE_ATTRIBUTES (Q68)", async () => {
+      const runId = randomUUID();
+      const serviceName = `tayzu-otel-collector-test-${runId}`;
+      const environmentName = `collector-test-${runId}`;
+      const overlay = writeOverlay('self-metrics-resource', [
+        'service:',
+        '  telemetry:',
+        '    metrics:',
+        '      readers:',
+        '        - periodic:',
+        '            interval: 1000',
+        '            exporter:',
+        '              otlp:',
+        '                protocol: http/protobuf',
+        `                endpoint: http://localhost:${String(OTLP_HTTP_PORT)}`,
+      ]);
+
+      // GIVEN the pinned collector running the production file with the overlay, with the
+      // workload's OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES set ...
+      const collector = await startCollector({
+        extraConfigs: [overlay],
+        env: {
+          OTEL_SERVICE_NAME: serviceName,
+          OTEL_RESOURCE_ATTRIBUTES: `deployment.environment.name=${environmentName}`,
+        },
+      });
+      try {
+        // WHEN its own metrics, the exporter self-metrics D11 alerts on among them, reach the
+        // self-telemetry output ...
+        const resources = await waitForExport(
+          collector,
+          selfMetricResources,
+          (selected) =>
+            selected.some((r) =>
+              r.selfMetrics.some((name) => name.startsWith('otelcol_exporter_')),
+            ),
+          45_000,
+        );
+        expect(
+          resources.some((r) => r.selfMetrics.some((name) => name.startsWith('otelcol_exporter_'))),
+          `otelcol_exporter_* self-metrics in the export\n${containerLogs(collector.containerName)}`,
+        ).toBe(true);
+
+        // THEN every resource of the collector's own metrics carries the workload's service.name,
+        // not the collector's default ...
+        for (const { resource, selfMetrics } of resources) {
+          const label = `resource of ${selfMetrics.slice(0, 3).join(', ')}`;
+          expect(stringAttribute(resource, 'service.name'), `service.name, ${label}`).not.toBe(
+            COLLECTOR_DEFAULT_SERVICE_NAME,
+          );
+          expect(stringAttribute(resource, 'service.name'), `service.name, ${label}`).toBe(
+            serviceName,
+          );
+          // ... AND deployment.environment.name from OTEL_RESOURCE_ATTRIBUTES.
+          expect(
+            stringAttribute(resource, 'deployment.environment.name'),
+            `deployment.environment.name, ${label}`,
+          ).toBe(environmentName);
+        }
+      } finally {
+        collector.stop();
+      }
+    }, 180_000);
+  });
 });

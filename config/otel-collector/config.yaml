@@ -131,6 +131,12 @@ service:
   # OTLP/HTTP to this collector's own receiver, so they reach Azure Monitor
   # through the `metrics` pipeline below.
   telemetry:
+    # Q68: the collector ignores `OTEL_SERVICE_NAME` for its own telemetry (its
+    # default `service.name` is `otelcol-contrib`), so the workload's name is set
+    # here; `deployment.environment.name` still comes from
+    # `OTEL_RESOURCE_ATTRIBUTES` (D6).
+    resource:
+      service.name: ${env:OTEL_SERVICE_NAME}
     metrics:
       level: normal
       readers:

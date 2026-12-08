@@ -220,12 +220,12 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       fails; and, read from the production file, `spaneventsenabled: true` (Q66) and the exporter's
       `auth.authenticator` naming an `azure_auth` extension that uses the managed identity with scope
       `https://monitor.azure.com/.default` (Q65).
-- [ ] 3.5a The collector's own metrics carry the workload's `service.name` (design D8, Q68). Verify:
+- [x] 3.5a The collector's own metrics carry the workload's `service.name` (design D8, Q68). Verify:
       `apps/api/src/otel-collector.int.test.ts` covers the collector's self-metrics, read from the
       production file with the overlay and the pinned image, carrying `service.name` equal to the
       `OTEL_SERVICE_NAME` the test sets (not `otelcol-contrib`) and `deployment.environment.name` from
       `OTEL_RESOURCE_ATTRIBUTES`.
-- [ ] 3.6 _(setup)_ Run the `observability-auditor` over group 3;
+- [x] 3.6 _(setup)_ Run the `observability-auditor` over group 3;
       `docs/adr/0030-telemetry-path-through-a-collector.md` (Context, Decision with the processing
       rules, the deny-by-default error-text rule of Q43 and the delivery settings of Q44; Alternatives:
       the ACA managed agent, the Azure Monitor distro in-process, Better Auth's
