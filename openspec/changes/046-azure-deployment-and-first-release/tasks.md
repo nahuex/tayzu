@@ -199,7 +199,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       `apps/api/src/otel-collector.int.test.ts` covers "Client addresses and queries are removed" for
       `client.address`, `url.query`, `http.client_ip` and `net.sock.peer.addr` on server and client
       spans.
-- [ ] 3.3 Security and audit signals pass unchanged (design D8, G2). Verify:
+- [x] 3.3 Security and audit signals pass unchanged (design D8, G2). Verify:
       `apps/api/src/otel-collector.int.test.ts` covers "Security and audit signals pass unchanged": one
       log record for every `auth.security.*`, `catalog.audit.*` and `catalog.security.*` event,
       `identity.internal_error` and the prune events declared in the contract modules (read from them,

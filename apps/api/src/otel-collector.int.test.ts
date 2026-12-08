@@ -67,10 +67,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
+import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
-import { api, resources, tracing } from '@opentelemetry/sdk-node';
+import { api, logs, metrics, resources, tracing } from '@opentelemetry/sdk-node';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import * as authContract from '../../../packages/auth/src/telemetry/contract.js';
+import * as identityContract from '../../../packages/auth/src/telemetry/identity-contract.js';
+import * as authzContract from '../../../packages/authz/src/telemetry/contract.js';
+import * as catalogContract from '../../../packages/catalog/src/telemetry/contract.js';
 import { child, listOf, parseYaml, type YamlNode } from './__fixtures__/workflow-yaml.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -792,4 +798,497 @@ describe('Client addresses and URL queries are removed (046 task 3.2, design D8,
       expect(text, `the ${key} marker in the export`).not.toContain(marker);
     }
   });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3.3: security and audit signals pass unchanged (G2).
+// ---------------------------------------------------------------------------
+
+/**
+ * Task 3.3: "`apps/api/src/otel-collector.int.test.ts` covers 'Security and audit signals pass
+ * unchanged': one log record for every `auth.security.*`, `catalog.audit.*` and
+ * `catalog.security.*` event, `identity.internal_error` and the prune events declared in the
+ * contract modules (read from them, not listed by hand), and the T5b and prune counters, each
+ * exported exactly once with its attributes unchanged."
+ *
+ * Scenario (`specs/platform-deployment/spec.md`), "Security and audit signals pass unchanged":
+ *
+ * - WHEN the collector receives every declared security and audit event, the identity
+ *   internal-error event and the T5b counters
+ * - THEN each is exported once, unchanged
+ *
+ * The Observability contract's "Collector processing rules" row is "No sampling, no drop | logs,
+ * metrics, every span not matched above | exported unchanged (G2)"; D8 adds "the test of D15
+ * fails if a future processor drops an exempt name".
+ *
+ * ## Where the names come from (never listed here)
+ *
+ * - Log events: the `LOG_EVENTS` of `@tayzu/auth`, `@tayzu/authz` (its mirror) and
+ *   `@tayzu/catalog`, and the `IDENTITY_LOG_EVENTS` of `@tayzu/auth`'s identity contract,
+ *   selected by name: the prefixes `auth.security.`, `catalog.audit.`, `catalog.security.` and
+ *   `auth.rate_limit.prune` (D12's `auth.rate_limit.prune_completed` and
+ *   `auth.rate_limit.prune_failed`), and the name `identity.internal_error`. An event declared
+ *   in several modules is sent once, with the union of its declared attributes; an identity
+ *   event with `forms` is sent once per form, each with that form's attributes and the event's
+ *   `conditional` ones.
+ * - Counters: the T5b counters are the `@tayzu/catalog` `METRICS` named in its
+ *   `SAMPLING_EXEMPT_SIGNALS` (`tayzu.catalog.context.rejections` and
+ *   `tayzu.catalog.validation.failures` today); the prune counters are the `@tayzu/auth` and
+ *   `@tayzu/authz` `METRICS` whose names start with `tayzu.auth.rate_limit.prune` (D12's
+ *   `tayzu.auth.rate_limit.pruned` and `tayzu.auth.rate_limit.prune_runs`).
+ * - The prune names belong to group 10 (task 10.x declares them in both auth contracts), which
+ *   runs after group 3 and before group 6 (Q63). Until then the contracts declare none, so the
+ *   selection holds no prune name; once they land, this test sends them with no edit here.
+ *
+ * ## Values
+ *
+ * Every value is synthetic: the first member of the attribute's closed value set when a
+ * contract declares one (per metric first, then contract-wide), a random UUID for an `*.id` or
+ * `*_id` key, and otherwise a random `synthetic-<uuid>` string. Each record's body is a
+ * run-unique label, so a record is matched to its event and form without any extra attribute.
+ */
+describe('Security and audit signals pass unchanged (046 task 3.3, design D8, G2)', () => {
+  let collector: Collector | undefined;
+
+  beforeAll(async () => {
+    collector = await startCollector();
+  }, 180_000);
+
+  afterAll(() => {
+    collector?.stop();
+  });
+
+  /** The OTel log data model's severity numbers of the contracts' three severities. */
+  const SEVERITY_NUMBERS = { INFO: 9, WARN: 13, ERROR: 17 } as const;
+  type Severity = keyof typeof SEVERITY_NUMBERS;
+
+  const EXEMPT_EVENT_PREFIXES = [
+    'auth.security.',
+    'catalog.audit.',
+    'catalog.security.',
+    // D12: the prune job's two events (group 10).
+    'auth.rate_limit.prune',
+  ] as const;
+  const IDENTITY_INTERNAL_ERROR = 'identity.internal_error';
+  /** D12: the prune job's two counters (group 10). */
+  const PRUNE_COUNTER_PREFIX = 'tayzu.auth.rate_limit.prune';
+
+  const AUTH_SCOPE = authContract.INSTRUMENTATION_SCOPE_NAME;
+  const CATALOG_SCOPE = catalogContract.INSTRUMENTATION_SCOPE_NAME;
+
+  interface ExemptLogEvent {
+    readonly name: string;
+    readonly severity: Severity;
+    /** The logger name: the package whose logger emits the event. */
+    readonly scope: string;
+    /** Declared attribute keys per form; an event with a single form has the form `default`. */
+    readonly forms: ReadonlyMap<string, readonly string[]>;
+  }
+
+  interface ExemptCounter {
+    readonly name: string;
+    readonly unit: string;
+    readonly scope: string;
+    readonly attributes: readonly string[];
+  }
+
+  function isExemptEventName(name: string): boolean {
+    return (
+      name === IDENTITY_INTERNAL_ERROR ||
+      EXEMPT_EVENT_PREFIXES.some((prefix) => name.startsWith(prefix))
+    );
+  }
+
+  /** Every exempt log event the contract modules declare, merged by name. */
+  function declaredExemptLogEvents(): ExemptLogEvent[] {
+    interface Declaration {
+      readonly name: string;
+      readonly severity: Severity;
+      readonly scope: string;
+      readonly forms: Readonly<Record<string, readonly string[]>>;
+    }
+    const declarations: Declaration[] = [
+      ...authContract.LOG_EVENTS.map((e) => ({
+        name: e.name,
+        severity: e.severity,
+        scope: AUTH_SCOPE,
+        forms: { default: e.attributes },
+      })),
+      // `@tayzu/authz` has no logger of its own: its `catalog.*` names are the catalog's.
+      ...authzContract.LOG_EVENTS.map((e) => ({
+        name: e.name,
+        severity: e.severity,
+        scope: e.name.startsWith('catalog.') ? CATALOG_SCOPE : AUTH_SCOPE,
+        forms: { default: e.attributes },
+      })),
+      ...catalogContract.LOG_EVENTS.map((e) => ({
+        name: e.name,
+        severity: e.severity,
+        scope: CATALOG_SCOPE,
+        forms: { default: e.attributes },
+      })),
+      ...identityContract.IDENTITY_LOG_EVENTS.map((e) => ({
+        name: e.name,
+        severity: e.severity,
+        scope: AUTH_SCOPE,
+        forms: Object.fromEntries(
+          Object.entries(e.forms ?? { default: e.attributes ?? [] }).map(([form, keys]) => [
+            form,
+            [...keys, ...(e.conditional ?? [])],
+          ]),
+        ),
+      })),
+    ];
+
+    const byName = new Map<
+      string,
+      { severity: Severity; scope: string; forms: Map<string, Set<string>> }
+    >();
+    for (const declaration of declarations) {
+      if (!isExemptEventName(declaration.name)) continue;
+      let entry = byName.get(declaration.name);
+      if (entry === undefined) {
+        entry = { severity: declaration.severity, scope: declaration.scope, forms: new Map() };
+        byName.set(declaration.name, entry);
+      }
+      for (const [form, keys] of Object.entries(declaration.forms)) {
+        const merged = entry.forms.get(form) ?? new Set<string>();
+        for (const key of keys) merged.add(key);
+        entry.forms.set(form, merged);
+      }
+    }
+    return [...byName.entries()].map(([name, entry]) => ({
+      name,
+      severity: entry.severity,
+      scope: entry.scope,
+      forms: new Map([...entry.forms.entries()].map(([form, keys]) => [form, [...keys]])),
+    }));
+  }
+
+  /** The T5b counters and the prune counters the contract modules declare, merged by name. */
+  function declaredExemptCounters(): ExemptCounter[] {
+    const t5b = catalogContract.METRICS.filter((m) =>
+      catalogContract.SAMPLING_EXEMPT_SIGNALS.includes(m.name),
+    ).map((m) => ({ ...m, scope: CATALOG_SCOPE }));
+    const prune = [...authContract.METRICS, ...authzContract.METRICS]
+      .filter((m) => m.name.startsWith(PRUNE_COUNTER_PREFIX))
+      .map((m) => ({ ...m, scope: AUTH_SCOPE }));
+
+    const byName = new Map<string, { unit: string; scope: string; attributes: Set<string> }>();
+    for (const metric of [...t5b, ...prune]) {
+      // Both are counters (T5b; D12's "Counter"): they are sent as counters.
+      expect(metric.instrumentType, `instrument type of ${metric.name}`).toBe('counter');
+      let entry = byName.get(metric.name);
+      if (entry === undefined) {
+        entry = { unit: metric.unit, scope: metric.scope, attributes: new Set() };
+        byName.set(metric.name, entry);
+      }
+      for (const key of metric.attributes) entry.attributes.add(key);
+    }
+    return [...byName.entries()].map(([name, entry]) => ({
+      name,
+      unit: entry.unit,
+      scope: entry.scope,
+      attributes: [...entry.attributes],
+    }));
+  }
+
+  const CONTRACT_WIDE_VALUES: readonly Readonly<Record<string, readonly string[]>>[] = [
+    authContract.ATTRIBUTE_VALUES,
+    authzContract.ATTRIBUTE_VALUES,
+    identityContract.IDENTITY_ATTRIBUTE_VALUES,
+  ];
+  const PER_METRIC_VALUES: readonly Readonly<
+    Record<string, Readonly<Record<string, readonly string[]>>>
+  >[] = [authContract.METRIC_ATTRIBUTE_VALUES, authzContract.METRIC_ATTRIBUTE_VALUES];
+
+  /** A safe synthetic value for a declared attribute key (see "Values" above). */
+  function syntheticValue(key: string, metric?: string): string {
+    const perMetric =
+      metric === undefined
+        ? undefined
+        : PER_METRIC_VALUES.map((sets) => sets[metric]?.[key]).find((v) => v !== undefined);
+    const closed = perMetric ?? CONTRACT_WIDE_VALUES.map((sets) => sets[key]).find(Boolean);
+    const first = closed?.[0];
+    if (first !== undefined) return first;
+    if (/[._]id$/.test(key)) return randomUUID();
+    return `synthetic-${randomUUID()}`;
+  }
+
+  /** The exported attributes as a plain map: a string value as itself, any other as its JSON. */
+  function attributeMap(attributes: readonly JsonKeyValue[] | undefined): Record<string, unknown> {
+    return Object.fromEntries(
+      (attributes ?? []).map((a) => [a.key, a.value?.stringValue ?? a.value]),
+    );
+  }
+
+  interface JsonLogRecord {
+    eventName?: string;
+    severityNumber?: number | string;
+    severityText?: string;
+    body?: JsonAnyValue;
+    attributes?: JsonKeyValue[];
+  }
+
+  interface ExportedLogRecord {
+    readonly scope: string;
+    readonly resource: JsonKeyValue[];
+    readonly record: JsonLogRecord;
+  }
+
+  function exportedLogRecords(records: readonly Record<string, unknown>[]): ExportedLogRecord[] {
+    const out: ExportedLogRecord[] = [];
+    for (const record of records) {
+      const resourceLogs = record['resourceLogs'] as
+        | {
+            resource?: { attributes?: JsonKeyValue[] };
+            scopeLogs?: { scope?: { name?: string }; logRecords?: JsonLogRecord[] }[];
+          }[]
+        | undefined;
+      for (const rl of resourceLogs ?? []) {
+        for (const sl of rl.scopeLogs ?? []) {
+          for (const logRecord of sl.logRecords ?? []) {
+            out.push({
+              scope: sl.scope?.name ?? '',
+              resource: rl.resource?.attributes ?? [],
+              record: logRecord,
+            });
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  interface JsonNumberDataPoint {
+    attributes?: JsonKeyValue[];
+    asInt?: string | number;
+    asDouble?: number;
+  }
+
+  interface JsonMetric {
+    name?: string;
+    unit?: string;
+    sum?: {
+      dataPoints?: JsonNumberDataPoint[];
+      isMonotonic?: boolean;
+      aggregationTemporality?: number | string;
+    };
+    gauge?: { dataPoints?: JsonNumberDataPoint[] };
+    histogram?: { dataPoints?: unknown[] };
+  }
+
+  interface ExportedDataPoint {
+    readonly scope: string;
+    readonly resource: JsonKeyValue[];
+    readonly metric: JsonMetric;
+    readonly point: JsonNumberDataPoint;
+  }
+
+  /** Every number data point of every exported metric (sum and gauge). */
+  function exportedDataPoints(records: readonly Record<string, unknown>[]): ExportedDataPoint[] {
+    const out: ExportedDataPoint[] = [];
+    for (const record of records) {
+      const resourceMetrics = record['resourceMetrics'] as
+        | {
+            resource?: { attributes?: JsonKeyValue[] };
+            scopeMetrics?: { scope?: { name?: string }; metrics?: JsonMetric[] }[];
+          }[]
+        | undefined;
+      for (const rm of resourceMetrics ?? []) {
+        for (const sm of rm.scopeMetrics ?? []) {
+          for (const metric of sm.metrics ?? []) {
+            for (const point of [
+              ...(metric.sum?.dataPoints ?? []),
+              ...(metric.gauge?.dataPoints ?? []),
+            ]) {
+              out.push({
+                scope: sm.scope?.name ?? '',
+                resource: rm.resource?.attributes ?? [],
+                metric,
+                point,
+              });
+            }
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Emits the records and exports them in one batch, on `forceFlush`. A simple processor would
+   * send one request per record, and the SDK's OTLP exporter drops every export beyond its
+   * concurrency limit (30 by default) on the sender's side, before the collector sees it.
+   */
+  async function sendLogRecords(
+    running: Collector,
+    serviceName: string,
+    use: (provider: logs.LoggerProvider) => void,
+  ): Promise<void> {
+    const provider = new logs.LoggerProvider({
+      resource: resources.resourceFromAttributes({ 'service.name': serviceName }),
+      processors: [
+        new logs.BatchLogRecordProcessor({
+          exporter: new OTLPLogExporter({ url: `${running.endpoint}/v1/logs` }),
+          maxQueueSize: 4096,
+          maxExportBatchSize: 4096,
+          scheduledDelayMillis: 3_600_000,
+          exportTimeoutMillis: 10_000,
+        }),
+      ],
+    });
+    try {
+      use(provider);
+      await provider.forceFlush();
+    } finally {
+      await provider.shutdown();
+    }
+  }
+
+  /**
+   * Records the counters and exports them once: the periodic reader's interval never fires, and
+   * `shutdown` collects and exports exactly once (calling `forceFlush` too would export twice).
+   */
+  async function sendCounters(
+    running: Collector,
+    serviceName: string,
+    use: (provider: metrics.MeterProvider) => void,
+  ): Promise<void> {
+    const provider = new metrics.MeterProvider({
+      resource: resources.resourceFromAttributes({ 'service.name': serviceName }),
+      readers: [
+        new metrics.PeriodicExportingMetricReader({
+          exporter: new OTLPMetricExporter({ url: `${running.endpoint}/v1/metrics` }),
+          exportIntervalMillis: 3_600_000,
+          exportTimeoutMillis: 10_000,
+        }),
+      ],
+    });
+    try {
+      use(provider);
+    } finally {
+      await provider.shutdown();
+    }
+  }
+
+  it('the contract modules declare the security and audit events, identity.internal_error and the T5b counters this test sends', () => {
+    const events = declaredExemptLogEvents().map((e) => e.name);
+    for (const prefix of ['auth.security.', 'catalog.audit.', 'catalog.security.']) {
+      expect(
+        events.some((name) => name.startsWith(prefix)),
+        `a ${prefix}* event is declared`,
+      ).toBe(true);
+    }
+    expect(events).toContain(IDENTITY_INTERNAL_ERROR);
+    const counters = declaredExemptCounters().map((c) => c.name);
+    expect(counters).toEqual(
+      expect.arrayContaining(
+        catalogContract.METRICS.map((m) => m.name).filter((name) =>
+          catalogContract.SAMPLING_EXEMPT_SIGNALS.includes(name),
+        ),
+      ),
+    );
+    expect(counters.length).toBeGreaterThan(0);
+  });
+
+  it('Security and audit signals pass unchanged', async () => {
+    if (collector === undefined) throw new Error('collector not started');
+    const running = collector;
+    const runId = randomUUID();
+    const serviceName = `tayzu-otel-collector-test-${runId}`;
+    const events = declaredExemptLogEvents();
+    const counters = declaredExemptCounters();
+
+    // One record per event and form, with every declared attribute and a run-unique body.
+    const sentRecords = events.flatMap((event) =>
+      [...event.forms.entries()].map(([form, keys]) => ({
+        event,
+        form,
+        body: `collector-test security-audit ${event.name} ${form} ${runId}`,
+        attributes: Object.fromEntries(keys.map((key) => [key, syntheticValue(key)])),
+      })),
+    );
+    // One data point per counter, each with a distinct value (the platform creates its counters
+    // with the default value type, a double, so the value is read from `asDouble` or `asInt`).
+    const sentPoints = counters.map((counter, index) => ({
+      counter,
+      value: index + 3,
+      attributes: Object.fromEntries(
+        counter.attributes.map((key) => [key, syntheticValue(key, counter.name)]),
+      ),
+    }));
+
+    // WHEN the collector receives every declared security and audit event, the identity
+    // internal-error event (and the prune events) ...
+    await sendLogRecords(running, serviceName, (provider) => {
+      for (const { event, body, attributes } of sentRecords) {
+        provider.getLogger(event.scope).emit({
+          eventName: event.name,
+          severityNumber: SEVERITY_NUMBERS[event.severity],
+          severityText: event.severity,
+          body,
+          attributes,
+        });
+      }
+    });
+    // ... AND the T5b counters (and the prune counters).
+    await sendCounters(running, serviceName, (provider) => {
+      for (const { counter, value, attributes } of sentPoints) {
+        provider
+          .getMeter(counter.scope)
+          .createCounter(counter.name, { unit: counter.unit })
+          .add(value, attributes);
+      }
+    });
+
+    const ofThisRun = (resource: readonly JsonKeyValue[]): boolean =>
+      stringAttribute(resource, 'service.name') === serviceName;
+    const exported = await waitForExport(
+      running,
+      (records) => ({
+        logRecords: exportedLogRecords(records).filter((r) => ofThisRun(r.resource)),
+        points: exportedDataPoints(records).filter((p) => ofThisRun(p.resource)),
+      }),
+      (selected) =>
+        selected.logRecords.length >= sentRecords.length &&
+        selected.points.length >= sentPoints.length,
+    );
+
+    // THEN each log record is exported exactly once, unchanged: event name, severity, body,
+    // logger and every attribute with its value, and no attribute added.
+    for (const { event, form, body, attributes } of sentRecords) {
+      const label = `${event.name} (${form})`;
+      const matches = exported.logRecords.filter((r) => r.record.body?.stringValue === body);
+      expect(matches, `log record ${label} exported once`).toHaveLength(1);
+      const [only] = matches;
+      expect(only?.record.eventName, `event name of ${label}`).toBe(event.name);
+      expect(only?.scope, `logger of ${label}`).toBe(event.scope);
+      expect(Number(only?.record.severityNumber), `severity number of ${label}`).toBe(
+        SEVERITY_NUMBERS[event.severity],
+      );
+      expect(only?.record.severityText, `severity text of ${label}`).toBe(event.severity);
+      expect(attributeMap(only?.record.attributes), `attributes of ${label}`).toEqual(attributes);
+    }
+    // AND nothing else was exported for this run (no record duplicated or invented).
+    expect(exported.logRecords).toHaveLength(sentRecords.length);
+
+    // AND each counter is exported exactly once, unchanged: name, unit, meter, value and every
+    // attribute with its value.
+    for (const { counter, value, attributes } of sentPoints) {
+      const matches = exported.points.filter((p) => p.metric.name === counter.name);
+      expect(matches, `counter ${counter.name} exported once`).toHaveLength(1);
+      const [only] = matches;
+      expect(only?.scope, `meter of ${counter.name}`).toBe(counter.scope);
+      expect(only?.metric.unit, `unit of ${counter.name}`).toBe(counter.unit);
+      expect(only?.metric.sum?.isMonotonic, `${counter.name} is a monotonic sum`).toBe(true);
+      expect(Number(only?.point.asDouble ?? only?.point.asInt), `value of ${counter.name}`).toBe(
+        value,
+      );
+      expect(attributeMap(only?.point.attributes), `attributes of ${counter.name}`).toEqual(
+        attributes,
+      );
+    }
+    expect(exported.points).toHaveLength(sentPoints.length);
+  }, 60_000);
 });
