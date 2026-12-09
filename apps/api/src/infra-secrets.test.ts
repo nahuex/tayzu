@@ -52,8 +52,8 @@
  * | `literal-secret`       | a literal for a Secret-class name (see below)                          | the variable                     |
  * | `forbidden-resource`   | `resource "azurerm_key_vault_secret"`, `resource "random_password"`, `resource "azurerm_application_insights_api_key"` | `<type>.<name>` |
  * | `key-bearing-output`   | an `output` whose `value` references a key-bearing attribute          | the output name                  |
- * | `key-bearing-resource` | `azurerm_communication_service`, `azurerm_email_communication_service*`, `azurerm_application_insights`; and `data "azurerm_application_insights"`, `data "azurerm_communication_service"`, `data "azurerm_log_analytics_workspace"` | `<type>.<name>`; `data.<type>.<name>` |
- * | `key-bearing-export`   | an `azapi_resource` of `Microsoft.Communication/communicationServices@…` or `Microsoft.Insights/components@…` whose `response_export_values` (list or map) names a path containing `key`, `connectionString` or `instrumentationKey` (case-insensitive), or `*` | `azapi_resource.<name>` |
+ * | `key-bearing-resource` | `azurerm_communication_service`, `azurerm_email_communication_service*`, `azurerm_application_insights`, `azurerm_storage_account` (task 5.6, Q81), `azurerm_relay_namespace` (task 5.6, Q82); and `data "azurerm_application_insights"`, `data "azurerm_communication_service"`, `data "azurerm_log_analytics_workspace"` | `<type>.<name>`; `data.<type>.<name>` |
+ * | `key-bearing-export`   | an `azapi_resource` of `Microsoft.Communication/communicationServices@…`, `Microsoft.Insights/components@…`, `Microsoft.Storage/storageAccounts@…` (task 5.6, Q81) or `Microsoft.Relay/namespaces@…` (task 5.6, Q82) whose `response_export_values` (list or map) names a path containing `key`, `connectionString` or `instrumentationKey` (case-insensitive), or `*` | `azapi_resource.<name>` |
  *
  * `literal-secret` covers: in `*.json`, an object key equal to a Secret-class name with a
  * non-empty string value, and an object `{ "name": "<Secret>", "value": "<literal>" }`; in
@@ -81,6 +81,21 @@
  *   key-free `data "azurerm_client_config"` and `data "azurerm_resource_group"` of the real
  *   root pass, and so does the `azurerm_log_analytics_workspace` resource (its shared keys
  *   are a listed residual, design Context "Key material in the state (Q41)").
+ *
+ * Task 5.6 (design D17; Resolved decision Q81): "With shared key on, `azurerm_storage_account`
+ * stores the account keys in the state, and they open the operators' Cloud Shell share.
+ * Decision: as Q41 did for ACS and Application Insights, the storage account, its file
+ * service and its share are declared through `azapi` with no `response_export_values` [...]
+ * and the secrets check of task 5.4 also refuses `azurerm_storage_account`." So
+ * `key-bearing-resource` refuses `resource "azurerm_storage_account"`, and an `azapi_resource`
+ * of `Microsoft.Storage/storageAccounts@…` is checked like the ACS and Application Insights
+ * ones: no export passes, an export naming `keys` or `*` is a `key-bearing-export`. The
+ * `data "azurerm_storage_account"` source is not named by Q81 and is left open here. Q82 (the
+ * human, in chat) does the same for the Cloud Shell relay: `azurerm_relay_namespace` stores
+ * the namespace's keys and connection strings in the state, so it is a
+ * `key-bearing-resource`, and an `azapi_resource` of `Microsoft.Relay/namespaces@…` passes
+ * with no export and is a `key-bearing-export` when it exports `keys`, a connection string
+ * or `*`.
  *
  * Every rule has a rejecting scratch fixture and a passing look-alike, built in a temp
  * directory per test, so each rule is shown to bite and to discriminate. The real files
@@ -148,13 +163,17 @@ const KEY_ATTRIBUTES: readonly string[] = [
   'administrator_password_wo',
 ];
 
-/** The `azurerm` resource types that store ACS or Application Insights keys (Q41). */
+/** The `azurerm` resource types that store ACS, Application Insights, storage or relay keys (Q41, Q81, Q82). */
 const KEY_BEARING_AZURERM: RegExp =
-  /^(?:azurerm_communication_service|azurerm_email_communication_service\w*|azurerm_application_insights)$/;
+  /^(?:azurerm_communication_service|azurerm_email_communication_service\w*|azurerm_application_insights|azurerm_storage_account|azurerm_relay_namespace)$/;
 
-/** The `azapi` types task 1.2 declared through `azapi` (Context "Key material in the state"). */
+/**
+ * The `azapi` types declared through `azapi` to keep their keys out of the state: task 1.2's
+ * (Context "Key material in the state"), the Cloud Shell storage account (task 5.6, Q81) and
+ * the Cloud Shell relay (task 5.6, Q82).
+ */
 const KEY_FREE_AZAPI_TYPE: RegExp =
-  /^(?:Microsoft\.Communication\/communicationServices|Microsoft\.Insights\/components)@/i;
+  /^(?:Microsoft\.Communication\/communicationServices|Microsoft\.Insights\/components|Microsoft\.Storage\/storageAccounts|Microsoft\.Relay\/namespaces)@/i;
 
 /** A `response_export_values` path that would put key material in the state. */
 const KEY_BEARING_EXPORT: RegExp = /key|connectionstring|instrumentationkey|^\*$/i;
@@ -1101,6 +1120,246 @@ resource "azapi_resource" "insights_quiet" {
 });
 
 // ---------------------------------------------------------------------------
+// Rule: key-bearing-resource and key-bearing-export for the storage account (task 5.6, Q81).
+// ---------------------------------------------------------------------------
+
+describe('infra-secrets-check: the Cloud Shell storage account only through azapi (046 task 5.6, Q81)', () => {
+  it('refuses an azurerm_storage_account, naming it', SPAWN, () => {
+    const root = scratchRoot({
+      'modules/operator/main.tf': `resource "azurerm_storage_account" "cloud_shell" {
+  name                            = "tayzucloudshell"
+  resource_group_name             = var.resource_group_name
+  location                        = var.location
+  account_tier                    = "Standard"
+  account_replication_type        = "ZRS"
+  public_network_access_enabled   = false
+  shared_access_key_enabled       = true
+  min_tls_version                 = "TLS1_2"
+  https_traffic_only_enabled      = true
+  allow_nested_items_to_be_public = false
+}
+`,
+    });
+
+    const run = runCheck([root]);
+
+    expectRefused(run);
+    expectFinding(
+      run,
+      'key-bearing-resource',
+      'modules/operator/main.tf',
+      'azurerm_storage_account.cloud_shell',
+    );
+  });
+
+  it('refuses an azapi storage account that exports its keys or the whole response', SPAWN, () => {
+    const root = scratchRoot({
+      'modules/operator/main.tf': `resource "azapi_resource" "storage_keys" {
+  type      = "Microsoft.Storage/storageAccounts@2025-06-01"
+  name      = "tayzucloudshell"
+  parent_id = var.resource_group_id
+  location  = var.location
+  body = {
+    kind = "StorageV2"
+    sku = {
+      name = "Standard_ZRS"
+    }
+    properties = {
+      publicNetworkAccess = "Disabled"
+    }
+  }
+  response_export_values = ["keys"]
+}
+
+resource "azapi_resource" "storage_all" {
+  type      = "Microsoft.Storage/storageAccounts@2025-06-01"
+  name      = "tayzucloudshellall"
+  parent_id = var.resource_group_id
+  location  = var.location
+  body = {
+    kind = "StorageV2"
+    sku = {
+      name = "Standard_ZRS"
+    }
+    properties = {
+      publicNetworkAccess = "Disabled"
+    }
+  }
+  response_export_values = ["*"]
+}
+`,
+    });
+
+    const run = runCheck([root]);
+
+    expectRefused(run);
+    expectFinding(
+      run,
+      'key-bearing-export',
+      'modules/operator/main.tf',
+      'azapi_resource.storage_keys',
+    );
+    expectFinding(
+      run,
+      'key-bearing-export',
+      'modules/operator/main.tf',
+      'azapi_resource.storage_all',
+    );
+  });
+
+  it(
+    'passes an azapi storage account, its file service and its share with no export',
+    SPAWN,
+    () => {
+      const root = scratchRoot({
+        'modules/operator/main.tf': `resource "azapi_resource" "storage" {
+  type      = "Microsoft.Storage/storageAccounts@2025-06-01"
+  name      = "tayzucloudshell"
+  parent_id = var.resource_group_id
+  location  = var.location
+  body = {
+    kind = "StorageV2"
+    sku = {
+      name = "Standard_ZRS"
+    }
+    properties = {
+      publicNetworkAccess      = "Disabled"
+      supportsHttpsTrafficOnly = true
+      minimumTlsVersion        = "TLS1_2"
+      allowBlobPublicAccess    = false
+      allowSharedKeyAccess     = true
+      networkAcls = {
+        defaultAction = "Deny"
+        bypass        = "None"
+      }
+    }
+  }
+}
+
+resource "azapi_resource" "file_service" {
+  type      = "Microsoft.Storage/storageAccounts/fileServices@2025-06-01"
+  name      = "default"
+  parent_id = azapi_resource.storage.id
+  body = {
+    properties = {
+      shareDeleteRetentionPolicy = {
+        enabled = true
+        days    = 7
+      }
+    }
+  }
+}
+
+resource "azapi_resource" "share" {
+  type      = "Microsoft.Storage/storageAccounts/fileServices/shares@2025-06-01"
+  name      = "cloud-shell"
+  parent_id = azapi_resource.file_service.id
+  body = {
+    properties = {
+      shareQuota = 6
+    }
+  }
+}
+`,
+      });
+
+      expectClean(runCheck([root]));
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------
+// Rule: key-bearing-resource and key-bearing-export for the relay (task 5.6, Q82).
+// ---------------------------------------------------------------------------
+
+describe('infra-secrets-check: the Cloud Shell relay only through azapi (046 task 5.6, Q82)', () => {
+  it('refuses an azurerm_relay_namespace, naming it', SPAWN, () => {
+    const root = scratchRoot({
+      'modules/operator/main.tf': `resource "azurerm_relay_namespace" "cloud_shell" {
+  name                = "tayzu-cloud-shell-relay"
+  location            = var.location
+  resource_group_name = var.resource_group_name
+  sku_name            = "Standard"
+}
+`,
+    });
+
+    const run = runCheck([root]);
+
+    expectRefused(run);
+    expectFinding(
+      run,
+      'key-bearing-resource',
+      'modules/operator/main.tf',
+      'azurerm_relay_namespace.cloud_shell',
+    );
+  });
+
+  it(
+    'refuses an azapi relay that exports its keys, a connection string or the whole response',
+    SPAWN,
+    () => {
+      const relay = (
+        name: string,
+        exports: string,
+      ): string => `resource "azapi_resource" "${name}" {
+  type      = "Microsoft.Relay/namespaces@2024-01-01"
+  name      = "tayzu-${name.replace(/_/g, '-')}"
+  parent_id = var.resource_group_id
+  location  = var.location
+  body = {
+    sku = {
+      name = "Standard"
+      tier = "Standard"
+    }
+  }
+  response_export_values = ${exports}
+}
+`;
+      const root = scratchRoot({
+        'modules/operator/main.tf': [
+          relay('relay_keys', '["keys"]'),
+          relay('relay_connection', '{\n    endpoint = "properties.primaryConnectionString"\n  }'),
+          relay('relay_all', '["*"]'),
+        ].join('\n'),
+      });
+
+      const run = runCheck([root]);
+
+      expectRefused(run);
+      for (const name of ['relay_keys', 'relay_connection', 'relay_all']) {
+        expectFinding(
+          run,
+          'key-bearing-export',
+          'modules/operator/main.tf',
+          `azapi_resource.${name}`,
+        );
+      }
+    },
+  );
+
+  it('passes an azapi relay with no export', SPAWN, () => {
+    const root = scratchRoot({
+      'modules/operator/main.tf': `resource "azapi_resource" "relay" {
+  type      = "Microsoft.Relay/namespaces@2024-01-01"
+  name      = "tayzu-cloud-shell-relay"
+  parent_id = var.resource_group_id
+  location  = var.location
+  body = {
+    sku = {
+      name = "Standard"
+      tier = "Standard"
+    }
+  }
+}
+`,
+    });
+
+    expectClean(runCheck([root]));
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Rule: key-bearing-resource for data sources (D2 "What the state holds", Q41).
 // ---------------------------------------------------------------------------
 
@@ -1411,7 +1670,7 @@ describe('infra/: the real files hold no secret value and no exported key materi
     expect(leaking).toEqual([]);
   });
 
-  it('ACS and Application Insights are not azurerm resources, and their azapi resources export no key-bearing path', () => {
+  it('ACS, Application Insights, the storage account and the relay are not azurerm resources, and their azapi resources export no key-bearing path', () => {
     const resources = realBlocks().filter(({ block }) => block.kind === 'resource');
 
     const azurerm = resources

@@ -317,7 +317,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       endpoint), `TAYZU_ACR_002` (exactly one `AcrPush` assignment, to the pipeline's federated
       release identity) and `TAYZU_ACR_003` (`AcrPull` only to the workloads' managed identities, and
       no other role on the registry).
-- [ ] 5.6 The operator path (design D17, Q47). Verify: `apps/api/src/infra-operator.test.ts` covers
+- [x] 5.6 The operator path (design D17, Q47). Verify: `apps/api/src/infra-operator.test.ts` covers
       "The operator path is isolated and restricted" with policies `TAYZU_OPS_001` (a Cloud Shell
       container subnet delegated to container instances), `TAYZU_OPS_002` (its relay reached through a
       private endpoint and its storage account with public access off) and `TAYZU_OPS_003` (only the

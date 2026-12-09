@@ -92,3 +92,22 @@ module "identities" {
   release_identity_principal_id     = var.release_identity_principal_id
   maintenance_identity_principal_id = var.maintenance_identity_principal_id
 }
+
+# The operator path: Cloud Shell with VNET isolation, its network profile,
+# relay and storage account, and their role assignments (design D17; Q47,
+# Q78 to Q82). The relay's and the storage account's names must be globally
+# unique across Azure; `049` confirms that they are free.
+module "operator" {
+  source = "./modules/operator"
+
+  location                               = var.region
+  resource_group_name                    = data.azurerm_resource_group.environment.name
+  resource_group_id                      = data.azurerm_resource_group.environment.id
+  relay_namespace_name                   = "tayzu-${var.environment}-shell-relay"
+  storage_account_name                   = "tayzu${var.environment}shell"
+  cloud_shell_subnet_id                  = module.network.cloud_shell_subnet_id
+  private_endpoint_subnet_id             = module.network.private_endpoints_subnet_id
+  virtual_network_id                     = module.network.virtual_network_id
+  operator_group_object_id               = var.operator_group_object_id
+  container_instance_principal_object_id = var.container_instance_principal_object_id
+}

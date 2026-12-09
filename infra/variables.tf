@@ -110,6 +110,16 @@ variable "maintenance_identity_principal_id" {
   }
 }
 
+variable "container_instance_principal_object_id" {
+  description = "Object id of the tenant's Azure Container Instance service principal, which runs Cloud Shell's containers in the VNET: Network Contributor on the VNET and the network profile and Contributor on the relay (design D17, Q79). Never committed: supplied in 049 as TF_VAR_container_instance_principal_object_id, read with az ad sp list --display-name 'Azure Container Instance'."
+  type        = string
+
+  validation {
+    condition     = length(var.container_instance_principal_object_id) > 0
+    error_message = "The Azure Container Instance principal object id must not be empty (design D17, Q79)."
+  }
+}
+
 variable "database_administrator_password" {
   description = "The database server administrator's password, sent through the write-only argument and never stored in the state or the plan (design D2, D4; Q41). Null by default, so the plan runs without it and the plan identity never sees it; only the apply receives it, as TF_VAR_database_administrator_password from a secret of the deploy-<env> GitHub environment, which the operator generates in Cloud Shell with openssl rand and sets with gh secret set, never pasting it (Q74, N22). Never committed."
   type        = string

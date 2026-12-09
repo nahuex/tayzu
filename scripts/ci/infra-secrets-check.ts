@@ -11,11 +11,13 @@
  *   `azurerm_application_insights_api_key`, since no secret value is created by
  *   the IaC;
  * - `key-bearing-output`: an output whose value references a key-bearing attribute;
- * - `key-bearing-resource`: the `azurerm` ACS and Application Insights resources,
- *   which store their keys in the state, and the `data` sources that read ACS,
- *   Application Insights or Log Analytics keys into it;
- * - `key-bearing-export`: an `azapi` ACS or Application Insights resource whose
- *   `response_export_values` would put key material in the state.
+ * - `key-bearing-resource`: the `azurerm` ACS, Application Insights, storage
+ *   account (Q81) and relay namespace (Q82) resources, which store their keys in
+ *   the state, and the `data` sources that read ACS, Application Insights or Log
+ *   Analytics keys into it;
+ * - `key-bearing-export`: an `azapi` ACS, Application Insights, storage account
+ *   or relay namespace resource whose `response_export_values` would put key
+ *   material in the state.
  *
  * Each finding is one line naming the rule, the file and the variable or
  * resource, never the value. A file that cannot be read or parsed safely fails
@@ -63,9 +65,12 @@ const FORBIDDEN_RESOURCES: ReadonlySet<string> = new Set([
   'azurerm_application_insights_api_key',
 ]);
 
-/** The `azurerm` types that store the ACS or Application Insights keys in the state. */
+/**
+ * The `azurerm` types that store their keys in the state: ACS and Application
+ * Insights (Q41), the Cloud Shell storage account (Q81) and relay namespace (Q82).
+ */
 const KEY_BEARING_AZURERM =
-  /^(?:azurerm_communication_service|azurerm_email_communication_service\w*|azurerm_application_insights)$/;
+  /^(?:azurerm_communication_service|azurerm_email_communication_service\w*|azurerm_application_insights|azurerm_storage_account|azurerm_relay_namespace)$/;
 
 /** The `data` sources that read ACS, Application Insights or Log Analytics keys into the state. */
 const KEY_BEARING_DATA: ReadonlySet<string> = new Set([
@@ -76,7 +81,7 @@ const KEY_BEARING_DATA: ReadonlySet<string> = new Set([
 
 /** The `azapi` types that replace them; their exports are checked. */
 const KEY_FREE_AZAPI_TYPE =
-  /^(?:Microsoft\.Communication\/communicationServices|Microsoft\.Insights\/components)@/i;
+  /^(?:Microsoft\.Communication\/communicationServices|Microsoft\.Insights\/components|Microsoft\.Storage\/storageAccounts|Microsoft\.Relay\/namespaces)@/i;
 
 /** A `response_export_values` path that would put key material in the state. */
 const KEY_BEARING_EXPORT = /key|connectionstring|instrumentationkey|^\*$/i;
