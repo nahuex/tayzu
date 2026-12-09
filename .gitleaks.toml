@@ -57,3 +57,18 @@ paths = [
   '''^apps/api/src/cerbos-attribute-keys\.int\.test\.ts$''',
 ]
 
+
+# Scoped allowlist for the made-up administrator passwords that the 046
+# TAYZU_DB_007 fixture (task 5.1) uses as its failing cases: a literal
+# password must be refused by the policy. They reach no server; each is
+# matched exactly, only in this file.
+[[allowlists]]
+description = "046 Checkov fixture: made-up database administrator passwords"
+condition = "AND"
+regexes = [
+  '''not\-a\-real\-password''',
+  '''reset\-out\-of\-band\-after\-the\-first\-apply''',
+]
+paths = [
+  '''^apps/api/src/__fixtures__/checkov-db-007/main\.tf$''',
+]
