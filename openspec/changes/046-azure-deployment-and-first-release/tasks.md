@@ -523,7 +523,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       explicitly, the subsets stay equal, both events appear in `SAMPLING_EXEMPT_SIGNALS`, and
       `pnpm otel-smoke-check` stays green. (Q83, amended on 2026-12-09: committed together with task 10.5, which also
       brings forward the `otel-smoke-check` prune run of task 10.9, so the smoke check stays green.)
-- [ ] 10.2 (Checkpoint 3) Migration `0018_rate_limit_prune_role` (design D12, Q31): the guarded
+- [x] 10.2 (Checkpoint 3) Migration `0018_rate_limit_prune_role` (design D12, Q31): the guarded
       `tayzu_rate_limit_prune` role, `USAGE` on `auth`, `SELECT (id, last_request)` and `DELETE` on
       `auth.rate_limit`, with `packages/db/migrations/down/0018_rate_limit_prune_role.down.sql`,
       `meta/0018_snapshot.json` and its `_journal.json` entry (the journal ends at `0017`). Verify:
@@ -532,7 +532,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       role able to `SET ROLE tayzu_rate_limit_prune`) and the down script; `schema.int.test.ts` stays
       green with its lists updated. ⛔ **Checkpoint 3: present the SQL in chat and wait for the
       human's explicit approval before applying.**
-- [ ] 10.3 `RUNTIME_DATABASE_ROLES` (`packages/db/src/index.ts:31`) gains the prune role (design D12,
+- [x] 10.3 `RUNTIME_DATABASE_ROLES` (`packages/db/src/index.ts:31`) gains the prune role (design D12,
       `048` D1). Verify: `packages/db/src/runtime-database-roles.test.ts` (the drift test at `:149`)
       fails for `tayzu_rate_limit_prune` until the constant gains it, and
       `packages/db/src/run-migrations.int.test.ts` adds it to "The migration command refuses a runtime

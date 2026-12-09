@@ -12,6 +12,12 @@
  * `RUNTIME_DATABASE_ROLES` is exported by `@tayzu/db` (task 12.2 adds the
  * warning role)."
  *
+ * Task 10.3 of 046-azure-deployment-and-first-release: "`RUNTIME_DATABASE_ROLES`
+ * [...] gains the prune role (design D12, `048` D1). Verify: [...]
+ * `packages/db/src/run-migrations.int.test.ts` adds it to 'The migration
+ * command refuses a runtime role'." The prune role is
+ * `tayzu_rate_limit_prune`, created by `0018_rate_limit_prune_role`.
+ *
  * D1: "Before `runMigrations`, `assertMigrationRole(pool)` runs `select
  * current_user` and refuses when it is in `RUNTIME_DATABASE_ROLES`, a constant
  * exported by `@tayzu/db`: `tayzu_app`, `tayzu_auth`, `tayzu_purge`,
@@ -58,6 +64,7 @@ import {
   getOwnerPool,
   getPurgeTestDatabase,
   getPurgeWarningTestDatabase,
+  getRateLimitPruneTestDatabase,
   getTestDatabase,
 } from './harness.js';
 import { RUNTIME_DATABASE_ROLES } from './index.js';
@@ -68,8 +75,9 @@ const FIXED_MESSAGE = 'db:migrate refuses to run as a runtime database role.';
 const MIGRATOR_ROLE = 'tayzu_migrator';
 
 /**
- * The harness login roles: the four task 2.3 names, and the warning role of D14, which task
- * 12.2 adds.
+ * The harness login roles: the four task 2.3 names, the warning role of D14, which task
+ * 12.2 adds, and the prune role of 046 design D12 (migration `0018`), which 046 task 10.3
+ * adds.
  */
 const REFUSED_ROLES = [
   'tayzu_app',
@@ -77,6 +85,7 @@ const REFUSED_ROLES = [
   'tayzu_purge',
   'tayzu_deletion_admin',
   'tayzu_purge_warning',
+  'tayzu_rate_limit_prune',
 ] as const;
 
 type RefusedRole = (typeof REFUSED_ROLES)[number];
@@ -88,6 +97,7 @@ const HARNESS_POOLS: Record<RefusedRole, () => Promise<{ readonly pool: Pool }>>
   tayzu_purge: getPurgeTestDatabase,
   tayzu_deletion_admin: getDeletionAdminTestDatabase,
   tayzu_purge_warning: getPurgeWarningTestDatabase,
+  tayzu_rate_limit_prune: getRateLimitPruneTestDatabase,
 };
 
 function databaseUrl(): string {
@@ -243,7 +253,7 @@ beforeAll(async () => {
 });
 
 describe('RUNTIME_DATABASE_ROLES (048 design D1)', () => {
-  it('is exported by @tayzu/db and contains tayzu_app, tayzu_auth, tayzu_purge, tayzu_deletion_admin and tayzu_purge_warning', () => {
+  it('is exported by @tayzu/db and contains tayzu_app, tayzu_auth, tayzu_purge, tayzu_deletion_admin, tayzu_purge_warning and tayzu_rate_limit_prune', () => {
     expect(Array.isArray(RUNTIME_DATABASE_ROLES)).toBe(true);
     for (const role of REFUSED_ROLES) {
       expect(RUNTIME_DATABASE_ROLES).toContain(role);
