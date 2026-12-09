@@ -5,12 +5,15 @@
  * network, over every `*.tf` and `*.json` under `infra/`. It refuses:
  *
  * - `literal-secret`: a literal value for a name that `docs/security/secrets.md`
- *   classifies as Secret, in a variables file, a manifest or a resource argument;
- * - `forbidden-resource`: `azurerm_key_vault_secret` and `random_password`, since
- *   no secret value is created by the IaC;
+ *   classifies as Secret, in a variables file, a manifest, a resource argument
+ *   or an object or map attribute keyed by that name;
+ * - `forbidden-resource`: `azurerm_key_vault_secret`, `random_password` and
+ *   `azurerm_application_insights_api_key`, since no secret value is created by
+ *   the IaC;
  * - `key-bearing-output`: an output whose value references a key-bearing attribute;
  * - `key-bearing-resource`: the `azurerm` ACS and Application Insights resources,
- *   which store their keys in the state;
+ *   which store their keys in the state, and the `data` sources that read ACS,
+ *   Application Insights or Log Analytics keys into it;
  * - `key-bearing-export`: an `azapi` ACS or Application Insights resource whose
  *   `response_export_values` would put key material in the state.
  *
@@ -56,11 +59,20 @@ const RULE_HINTS: Readonly<Record<Rule, string>> = {
 const FORBIDDEN_RESOURCES: ReadonlySet<string> = new Set([
   'azurerm_key_vault_secret',
   'random_password',
+  // It creates an API key and stores it in the state; no `azapi` form avoids that.
+  'azurerm_application_insights_api_key',
 ]);
 
 /** The `azurerm` types that store the ACS or Application Insights keys in the state. */
 const KEY_BEARING_AZURERM =
   /^(?:azurerm_communication_service|azurerm_email_communication_service\w*|azurerm_application_insights)$/;
+
+/** The `data` sources that read ACS, Application Insights or Log Analytics keys into the state. */
+const KEY_BEARING_DATA: ReadonlySet<string> = new Set([
+  'azurerm_application_insights',
+  'azurerm_communication_service',
+  'azurerm_log_analytics_workspace',
+]);
 
 /** The `azapi` types that replace them; their exports are checked. */
 const KEY_FREE_AZAPI_TYPE =
@@ -447,6 +459,41 @@ function namedLiterals(hcl: ScannedHcl, secretNames: ReadonlySet<string>): Findi
   return findings;
 }
 
+/** The start of an attribute: after a line break, `{`, `(` or `,`, a key comes next. */
+const ATTRIBUTE_START = /(?<=^|[\n,{(])[ \t]*(?=[A-Za-z_"])/g;
+const IDENTIFIER = /[A-Za-z_][\w-]*/y;
+const ASSIGNMENT = /[ \t]*(?:=(?![=>])|:)[ \t]*/y;
+
+/**
+ * `<Secret> = <literal>` or `"<Secret>": <literal>` as an attribute of any block,
+ * object or map, at any depth. Read from the masked copy, so comments, string
+ * contents and heredocs never count; a quoted key is read from its own span.
+ */
+function keyedLiterals(hcl: ScannedHcl, secretNames: ReadonlySet<string>): Finding[] {
+  const findings: Finding[] = [];
+  const { masked } = hcl;
+  for (const start of masked.matchAll(ATTRIBUTE_START)) {
+    const at = start.index + start[0].length;
+    let key: string | undefined;
+    let keyEnd: number;
+    if (masked[at] === '"') {
+      key = stringAt(hcl, at);
+      keyEnd = hcl.strings.get(at)?.end ?? at;
+    } else {
+      IDENTIFIER.lastIndex = at;
+      key = IDENTIFIER.exec(masked)?.[0];
+      keyEnd = IDENTIFIER.lastIndex;
+    }
+    if (key === undefined || !secretNames.has(key)) continue;
+    ASSIGNMENT.lastIndex = keyEnd;
+    if (!ASSIGNMENT.test(masked)) continue;
+    if (valueKind(hcl, ASSIGNMENT.lastIndex) === 'literal') {
+      findings.push({ rule: 'literal-secret', name: key });
+    }
+  }
+  return findings;
+}
+
 /** The string literals of a `response_export_values`, or undefined when it is not a literal. */
 function exportPaths(hcl: ScannedHcl, at: number): string[] | undefined {
   const opener = hcl.masked[at];
@@ -482,6 +529,12 @@ function blockFindings(
     return KEY_BEARING_ATTRIBUTE.test(value) ? [{ rule: 'key-bearing-output', name: type }] : [];
   }
 
+  if (block.kind === 'data') {
+    return KEY_BEARING_DATA.has(type)
+      ? [{ rule: 'key-bearing-resource', name: `data.${type}.${name}` }]
+      : [];
+  }
+
   if (block.kind !== 'resource') return [];
   const address = `${type}.${name}`;
   if (FORBIDDEN_RESOURCES.has(type)) return [{ rule: 'forbidden-resource', name: address }];
@@ -505,6 +558,7 @@ function hclFindings(text: string, secretNames: ReadonlySet<string>): Finding[] 
   return [
     ...topLevelBlocks(hcl).flatMap((block) => blockFindings(hcl, block, secretNames)),
     ...namedLiterals(hcl, secretNames),
+    ...keyedLiterals(hcl, secretNames),
   ];
 }
 

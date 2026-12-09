@@ -50,9 +50,9 @@
  * | Rule id                | What it refuses                                                       | Name printed                     |
  * | ---------------------- | --------------------------------------------------------------------- | -------------------------------- |
  * | `literal-secret`       | a literal for a Secret-class name (see below)                          | the variable                     |
- * | `forbidden-resource`   | `resource "azurerm_key_vault_secret"`, `resource "random_password"`  | `<type>.<name>`                  |
+ * | `forbidden-resource`   | `resource "azurerm_key_vault_secret"`, `resource "random_password"`, `resource "azurerm_application_insights_api_key"` | `<type>.<name>` |
  * | `key-bearing-output`   | an `output` whose `value` references a key-bearing attribute          | the output name                  |
- * | `key-bearing-resource` | `azurerm_communication_service`, `azurerm_email_communication_service*`, `azurerm_application_insights` | `<type>.<name>` |
+ * | `key-bearing-resource` | `azurerm_communication_service`, `azurerm_email_communication_service*`, `azurerm_application_insights`; and `data "azurerm_application_insights"`, `data "azurerm_communication_service"`, `data "azurerm_log_analytics_workspace"` | `<type>.<name>`; `data.<type>.<name>` |
  * | `key-bearing-export`   | an `azapi_resource` of `Microsoft.Communication/communicationServices@…` or `Microsoft.Insights/components@…` whose `response_export_values` (list or map) names a path containing `key`, `connectionString` or `instrumentationKey` (case-insensitive), or `*` | `azapi_resource.<name>` |
  *
  * `literal-secret` covers: in `*.json`, an object key equal to a Secret-class name with a
@@ -63,6 +63,24 @@
  * (case-insensitive) with a non-null `default`. A Key Vault reference (`secret_name`,
  * `secretRef`, `keyVaultUrl`, `secret_name`-style object, no literal) passes. Comments
  * (`#`, `//`) and string contents are not declarations.
+ *
+ * Hardening of task 5.4 (the cases below "hardening" in each block):
+ *
+ * - `literal-secret` also covers, in `*.tf`, an object or map attribute at any depth whose
+ *   key is a Secret-class name (exact case, quoted or not, `=` or `:`) and whose value is a
+ *   literal (a string with literal text, a number, a bool). It prints the key. A reference
+ *   (`local.ref`, `"${var.x}"`), `null`, a nested object (`{ secret_name = "..." }`) and a
+ *   non-secret key pass.
+ * - `forbidden-resource` also covers `azurerm_application_insights_api_key`: it creates an
+ *   API key, a secret value, and stores it in the state; unlike the `key-bearing-resource`
+ *   types there is no `azapi` form that keeps the key out, so nothing to "declare through".
+ * - `key-bearing-resource` also covers the `data` sources that read key material into the
+ *   state: `azurerm_application_insights` (instrumentation key, connection string),
+ *   `azurerm_communication_service` (keys, connection strings) and
+ *   `azurerm_log_analytics_workspace` (shared keys), printed as `data.<type>.<name>`. The
+ *   key-free `data "azurerm_client_config"` and `data "azurerm_resource_group"` of the real
+ *   root pass, and so does the `azurerm_log_analytics_workspace` resource (its shared keys
+ *   are a listed residual, design Context "Key material in the state (Q41)").
  *
  * Every rule has a rejecting scratch fixture and a passing look-alike, built in a temp
  * directory per test, so each rule is shown to bite and to discriminate. The real files
@@ -257,6 +275,10 @@ const LITERAL_LOCAL_OBJECT = 'fake-literal-for-the-check-local-object';
 const LITERAL_DEFAULT = 'fake-literal-for-the-check-default';
 const LITERAL_DEFAULT_LOWER = 'fake-literal-for-the-check-lower-default';
 const LITERAL_VAULT_SECRET = 'fake-literal-for-the-check-vault-secret';
+const LITERAL_MAP_UNQUOTED = 'fake-literal-for-the-check-map-unquoted';
+const LITERAL_MAP_QUOTED = 'fake-literal-for-the-check-map-quoted';
+const LITERAL_MAP_INLINE = 'fake-literal-for-the-check-map-inline';
+const LITERAL_MAP_COLON = 'fake-literal-for-the-check-map-colon';
 
 // ---------------------------------------------------------------------------
 // The Secret-class names come from the inventory.
@@ -566,6 +588,96 @@ variable "auth_database_url" {
       expectClean(runCheck([root]));
     },
   );
+
+  it(
+    'hardening: a map or object attribute keyed by a Secret-class name with a literal value fails (quoted or unquoted key), naming the key, not the value',
+    SPAWN,
+    () => {
+      const root = scratchRoot({
+        'modules/containers/main.tf': `resource "azapi_resource" "migrate" {
+  type      = "Microsoft.App/jobs@2025-01-01"
+  name      = "tayzu-migrate"
+  parent_id = var.resource_group_id
+  location  = var.location
+  body = {
+    properties = {
+      template = {
+        containers = [
+          {
+            name  = "migrate"
+            image = var.api_image
+            env   = { DATABASE_URL = "${LITERAL_MAP_UNQUOTED}" }
+          },
+        ]
+      }
+    }
+  }
+}
+`,
+        'modules/containers/locals.tf': `locals {
+  api_env = {
+    "BETTER_AUTH_SECRETS" = "${LITERAL_MAP_QUOTED}"
+  }
+  job_env = { EMAIL_PROVIDER = "acs", IDENTITY_TOKEN_HMAC_SECRET = "${LITERAL_MAP_INLINE}" }
+  auth_env = {
+    "AUTH_DATABASE_URL": "${LITERAL_MAP_COLON}"
+  }
+}
+`,
+      });
+
+      const run = runCheck([root]);
+
+      expectRefused(run);
+      expectFinding(run, 'literal-secret', 'modules/containers/main.tf', 'DATABASE_URL');
+      expectFinding(run, 'literal-secret', 'modules/containers/locals.tf', 'BETTER_AUTH_SECRETS');
+      expectFinding(
+        run,
+        'literal-secret',
+        'modules/containers/locals.tf',
+        'IDENTITY_TOKEN_HMAC_SECRET',
+      );
+      expectFinding(run, 'literal-secret', 'modules/containers/locals.tf', 'AUTH_DATABASE_URL');
+      expectValuesNotPrinted(run, [
+        LITERAL_MAP_UNQUOTED,
+        LITERAL_MAP_QUOTED,
+        LITERAL_MAP_INLINE,
+        LITERAL_MAP_COLON,
+      ]);
+    },
+  );
+
+  it(
+    'hardening: passes map attributes keyed by a Secret-class name whose value is a reference, null or an object, and non-secret keys (the look-alikes)',
+    SPAWN,
+    () => {
+      const root = scratchRoot({
+        'modules/containers/locals.tf': `# env = { DATABASE_URL = "in-a-comment" } is what this module never writes.
+// Nor { "BETTER_AUTH_SECRETS" = "in-a-comment" }.
+locals {
+  ref = var.database_url_secret_id
+  api_env = {
+    DATABASE_URL                = local.ref
+    "BETTER_AUTH_SECRETS"       = "\${var.better_auth_secrets_secret_id}"
+    AUTH_DATABASE_URL           = { secret_name = "auth-database-url" }
+    "PURGE_DATABASE_URL"        = { secret_name = "purge-database-url" }
+    IDENTITY_TOKEN_HMAC_SECRET  = null
+    VISMA_CONNECT_CLIENT_SECRET = var.visma_connect_client_secret_id
+    EMAIL_PROVIDER              = "acs"
+    "ACS_ENDPOINT"              = "https://acs.example.invalid"
+    BETTER_AUTH_URL             = "https://app.example.invalid"
+  }
+  notes = "DATABASE_URL = \\"not-a-declaration\\""
+  readme = <<-EOT
+    BETTER_AUTH_SECRETS = "not-a-declaration either"
+  EOT
+}
+`,
+      });
+
+      expectClean(runCheck([root]));
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------
@@ -635,6 +747,55 @@ resource "azurerm_role_assignment" "secrets_user" {
 
 variable "vault_name" {
   description = "Holds no azurerm_key_vault_secret and no random_password."
+  type        = string
+}
+`,
+      });
+
+      expectClean(runCheck([root]));
+    },
+  );
+
+  it(
+    'hardening: refuses resource "azurerm_application_insights_api_key", which creates an API key stored in the state, naming it',
+    SPAWN,
+    () => {
+      const root = scratchRoot({
+        'modules/monitoring/main.tf': `resource "azurerm_application_insights_api_key" "reader" {
+  name                    = "tayzu-reader"
+  application_insights_id = var.insights_id
+  read_permissions        = ["aggregate", "api", "draft", "extendqueries", "search"]
+}
+`,
+      });
+
+      const run = runCheck([root]);
+
+      expectRefused(run);
+      expectFinding(
+        run,
+        'forbidden-resource',
+        'modules/monitoring/main.tf',
+        'azurerm_application_insights_api_key.reader',
+      );
+    },
+  );
+
+  it(
+    'hardening: passes comments, strings and a reader role that mention azurerm_application_insights_api_key',
+    SPAWN,
+    () => {
+      const root = scratchRoot({
+        'modules/monitoring/main.tf': `# No resource "azurerm_application_insights_api_key" exists: readers use Entra ID (Q41).
+resource "azurerm_role_assignment" "insights_reader" {
+  scope                = var.insights_id
+  role_definition_name = "Monitoring Reader"
+  principal_id         = var.principal_id
+  description          = "Instead of resource \\"azurerm_application_insights_api_key\\"."
+}
+
+variable "insights_id" {
+  description = "No azurerm_application_insights_api_key is created for it."
   type        = string
 }
 `,
@@ -940,6 +1101,90 @@ resource "azapi_resource" "insights_quiet" {
 });
 
 // ---------------------------------------------------------------------------
+// Rule: key-bearing-resource for data sources (D2 "What the state holds", Q41).
+// ---------------------------------------------------------------------------
+
+describe('infra-secrets-check: no data source reads key material into the state', () => {
+  it(
+    'hardening: refuses data "azurerm_application_insights", "azurerm_communication_service" and "azurerm_log_analytics_workspace", naming each as data.<type>.<name>',
+    SPAWN,
+    () => {
+      const root = scratchRoot({
+        'modules/monitoring/data.tf': `data "azurerm_application_insights" "this" {
+  name                = "tayzu-insights"
+  resource_group_name = var.resource_group_name
+}
+
+data "azurerm_log_analytics_workspace" "logs" {
+  name                = "tayzu-logs"
+  resource_group_name = var.resource_group_name
+}
+`,
+        'modules/email/data.tf': `data "azurerm_communication_service" "acs" {
+  name                = "tayzu-acs"
+  resource_group_name = var.resource_group_name
+}
+`,
+      });
+
+      const run = runCheck([root]);
+
+      expectRefused(run);
+      expectFinding(
+        run,
+        'key-bearing-resource',
+        'modules/monitoring/data.tf',
+        'data.azurerm_application_insights.this',
+      );
+      expectFinding(
+        run,
+        'key-bearing-resource',
+        'modules/monitoring/data.tf',
+        'data.azurerm_log_analytics_workspace.logs',
+      );
+      expectFinding(
+        run,
+        'key-bearing-resource',
+        'modules/email/data.tf',
+        'data.azurerm_communication_service.acs',
+      );
+    },
+  );
+
+  it(
+    'hardening: passes the key-free data sources of the real root, the workspace resource, and comments or strings that mention the refused data types',
+    SPAWN,
+    () => {
+      const root = scratchRoot({
+        'main.tf': `# Never data "azurerm_application_insights" "x" {}: it reads the connection string.
+// Nor data "azurerm_communication_service" or data "azurerm_log_analytics_workspace".
+data "azurerm_client_config" "current" {}
+
+data "azurerm_resource_group" "environment" {
+  name = "tayzu-\${var.environment}"
+}
+
+variable "environment" {
+  description = "Read through no data \\"azurerm_log_analytics_workspace\\" block."
+  type        = string
+}
+`,
+        'modules/monitoring/main.tf': `resource "azurerm_log_analytics_workspace" "this" {
+  name                         = "tayzu-logs"
+  location                     = var.location
+  resource_group_name          = var.resource_group_name
+  sku                          = "PerGB2018"
+  local_authentication_enabled = false
+}
+`,
+      });
+
+      expectClean(runCheck([root]));
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------
 // Fail closed.
 // ---------------------------------------------------------------------------
 
@@ -1185,6 +1430,36 @@ describe('infra/: the real files hold no secret value and no exported key materi
       )
       .map(({ file, block }) => `${file}: ${block.labels.join('.')}`);
     expect(exporting).toEqual([]);
+  });
+
+  it('hardening: no Application Insights API key is created and no data source reads key material; the key-free data sources are in use', () => {
+    const blocks = realBlocks();
+
+    const apiKeys = blocks
+      .filter(({ block }) => block.kind === 'resource')
+      .filter(({ block }) => block.labels[0] === 'azurerm_application_insights_api_key')
+      .map(({ file, block }) => `${file}: ${block.labels.join('.')}`);
+    expect(apiKeys).toEqual([]);
+
+    const data = blocks.filter(({ block }) => block.kind === 'data');
+    const keyBearingData = data
+      .filter(({ block }) =>
+        [
+          'azurerm_application_insights',
+          'azurerm_communication_service',
+          'azurerm_log_analytics_workspace',
+        ].includes(block.labels[0] ?? ''),
+      )
+      .map(({ file, block }) => `${file}: data.${block.labels.join('.')}`);
+    expect(keyBearingData).toEqual([]);
+
+    const dataTypes = new Set(data.map(({ block }) => block.labels[0] ?? ''));
+    expect(dataTypes, 'the real root reads azurerm_client_config').toContain(
+      'azurerm_client_config',
+    );
+    expect(dataTypes, 'the real root reads azurerm_resource_group').toContain(
+      'azurerm_resource_group',
+    );
   });
 });
 
