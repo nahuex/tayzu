@@ -304,7 +304,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       and `TAYZU_NET_005` (a private endpoint for the vault, private DNS zones for both linked to the
       VNET), and `apps/api/src/infra-vault.test.ts` covers policy `TAYZU_KV_001` (RBAC authorization,
       purge protection, 90-day soft delete).
-- [ ] 5.4 No secret value in the IaC, and as little key material in the state (design D2, D4, Q41).
+- [x] 5.4 No secret value in the IaC, and as little key material in the state (design D2, D4, Q41).
       Verify: `apps/api/src/infra-secrets.test.ts` covers "A literal secret in the IaC is refused" (a
       scratch manifest with a literal for a Secret-class name of `docs/security/secrets.md` is
       rejected, naming the variable only) and, on the real files, no `azurerm_key_vault_secret` or

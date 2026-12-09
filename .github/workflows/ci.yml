@@ -196,6 +196,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Node and pnpm install: infra-check.sh runs infra-secrets-check.ts with tsx.
+      - uses: ./.github/actions/setup
       # 046 design D2: tofu fmt, init without a backend and validate, TFLint
       # with the azurerm ruleset, and Checkov once per environment variables
       # file. The script verifies every binary by SHA-256 and runs Checkov

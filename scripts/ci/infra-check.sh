@@ -2,6 +2,8 @@
 # The static IaC checks of infra/ (change 046, design D2; Q22, Q24, N15),
 # shared by the `infra` job of ci.yml and scripts/ci/local.sh:
 #
+#   0. infra-secrets-check.ts: no secret value in the IaC and no key-bearing
+#      output or export (task 5.4; Q41), with no network or Docker needed;
 #   1. tofu fmt -check, so an unformatted file fails and is named;
 #   2. tofu init without a backend (no cloud login, providers verified
 #      against the committed .terraform.lock.hcl), then tofu validate;
@@ -97,6 +99,11 @@ install_binary() {
   chmod +x "$dest_dir/$binary"
   rm -rf "$tmp"
 }
+
+# No secret value in the IaC and no key material in the state (D2, D4, Q41);
+# it needs no network, so it runs before any download can SKIP the script.
+echo "== Secrets in the IaC =="
+pnpm exec tsx scripts/ci/infra-secrets-check.ts
 
 TOFU_DIR="$CI_TOOLS_CACHE/opentofu/$TOFU_VERSION"
 TFLINT_DIR="$CI_TOOLS_CACHE/tflint/$TFLINT_VERSION"
