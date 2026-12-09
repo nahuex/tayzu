@@ -471,13 +471,18 @@
     to `repo:<owner>/<repo>:environment:plan-<env>`;
   - the **apply** identity (Contributor on the resource group and Role Based Access Control
     Administrator with a condition that limits it to the roles this root assigns, to principals of
-    type `ServicePrincipal`, and excludes the plan, apply, release and maintenance identities'
-    object ids) to `environment:deploy-<env>`;
+    type `ServicePrincipal`, excludes the plan and apply identities' object ids, and allows the
+    release and maintenance identities only their one role each, `AcrPush` on the registry and the
+    maintenance job-start role (Q75)) to `environment:deploy-<env>`;
   - the **release** identity (`AcrPush` and write on the environment's container apps and jobs
     only) to `environment:release-<env>`.
   The identities, their federated credentials and the subscription role assignments that let the
   apply identity work are part of the bootstrap the human does by hand (Q1) and are recorded in
-  `secrets.md`; the IaC declares everything below them. The residual (Contributor plus identity
+  `secrets.md`; the IaC declares everything below them, including the release identity's `AcrPush`
+  and the maintenance identity's job-start role, whose principal ids it reads from the required,
+  uncommitted root variables `release_identity_principal_id` and
+  `maintenance_identity_principal_id`, set in `049` as `TF_VAR_*` of the `plan-<env>` and
+  `deploy-<env>` environments (Q76). The residual (Contributor plus identity
   assignment can run an image under a workload identity) is in Risks and `secrets.md`.
 - **Plan approval** (Q42): the plan identity can decrypt the state, and the agent acts with the
   owner's account, so `plan-sandbox` and `plan-production` require the Q12 second human (named
@@ -1243,6 +1248,9 @@ recommended option except Q53's region. A later answer becomes a row from Q58 on
 | Q72 | The database's Entra administrator (found in task 5.1) | D4 names "a PIM group as Entra administrator" and D17 has the PIM operator group set role passwords and pre-create `tayzu_migrator` from Cloud Shell. Decision: one group, the PIM operator group, is both the PostgreSQL Entra administrator and the only group granted Cloud Shell (D5, D17); one required, uncommitted root variable `operator_group_object_id` supplied in `049` as `TF_VAR_*`. Database administration is held only while the PIM assignment is active. Answered by the human in chat on 2026-12-09, recommended option. |
 | Q73 | New glibc findings in the API base image (CI on 2026-12-09) | Grype blocks on CVE-2026-84243 and CVE-2026-136270 (high) in `libc6` 2.41-12+deb13u5 of the distroless runtime base; the fix, 2.41-12+deb13u6, is in no distroless image yet. Decision: two audited waiver rows in `docs/security/dependencies.md`, the Q64 pattern, expiring 2027-01-08, with a reminder to move the digest once a fixed image is 14 days old. Answered by the human in chat on 2026-12-09, recommended option. |
 | Q74 | Source of the database administrator password (found in task 5.1) | `administrator_password_wo` keeps the value out of the state and the plan, but the design did not say where it comes from. Decision: a root ephemeral, sensitive variable `database_administrator_password` with `default = null`; the plan runs without it, so the plan identity never sees it, and only the apply receives it as `TF_VAR_database_administrator_password` from a secret of the `deploy-<env>` GitHub environment (required reviewers). The operator generates it in Cloud Shell and sets the secret with `gh secret set` from `openssl rand`, never pasting it (N22); `administrator_password_wo_version` is bumped by a reviewed change to rotate it. Answered by the human in chat on 2026-12-09, recommended option. |
+| Q75 | Roles of the pipeline identities (found in task 5.5) | D5 has the IaC give `AcrPush` to the release identity and the job-start role to the maintenance identity, but the apply identity's Role Based Access Control Administrator condition excluded the release and maintenance identities' object ids, so that apply would be refused. Decision: the condition is narrowed: it still forbids any assignment to the plan and apply identities, and allows the release identity only `AcrPush` on the registry and the maintenance identity only the job-start role. The assignments stay in the IaC, under drift detection, and the apply identity can never grant itself or the plan identity a role. Answered by the human in chat on 2026-12-09, recommended option. |
+| Q76 | How the IaC knows the pipeline identities (found in task 5.5) | The release and maintenance identities are created in the bootstrap, outside the IaC. Decision: two required, uncommitted root variables, `release_identity_principal_id` and `maintenance_identity_principal_id`, set in `049` as `TF_VAR_*` of the `plan-<env>` and `deploy-<env>` environments, as `operator_group_object_id` is (Q72); no data-source lookup, so the plan identity needs no read on the bootstrap resource group. Answered by the human in chat on 2026-12-09, recommended option. |
+| Q77 | Checkov's built-in registry checks (found in task 5.5) | With Azure Container Registry Standard and a public endpoint (Q39), the pinned Checkov 3.4.6 fails seven built-in checks: `CKV_AZURE_139` (public network access, decided by Q39) and six that only Premium satisfies, `CKV_AZURE_233` (zone redundancy), `CKV_AZURE_237` (dedicated data endpoints), `CKV_AZURE_167` (retention of untagged manifests), `CKV_AZURE_165` (geo-replication, against the one region of D1), `CKV_AZURE_164` (content trust) and `CKV_AZURE_166` (quarantine). Decision: the registry stays Standard and carries the seven inline skips, each with its reason; image integrity rests on digest pinning, the CI image scan and push only by the release identity. Answered by the human in chat on 2026-12-09, recommended option. |
 
 ## Open Questions
 
