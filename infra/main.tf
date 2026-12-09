@@ -79,3 +79,16 @@ module "vault" {
   private_endpoint_subnet_id = module.network.private_endpoints_subnet_id
   virtual_network_id         = module.network.virtual_network_id
 }
+
+# The registry, the workloads' managed identities and every role assignment
+# on the registry (design D5; Q39, Q46, Q75, Q76, Q77). The registry's name
+# must be globally unique across Azure; `049` confirms that it is free.
+module "identities" {
+  source = "./modules/identities"
+
+  location                          = var.region
+  resource_group_name               = data.azurerm_resource_group.environment.name
+  registry_name                     = "tayzu${var.environment}acr"
+  release_identity_principal_id     = var.release_identity_principal_id
+  maintenance_identity_principal_id = var.maintenance_identity_principal_id
+}

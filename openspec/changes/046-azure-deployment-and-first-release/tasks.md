@@ -312,7 +312,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       `output` exposing a key-bearing attribute, the ACS and Application Insights resources declared
       as task 1.2 decided with no key-bearing `response_export_values`, and gitleaks over `infra/`
       clean.
-- [ ] 5.5 The registry (design D5, Q39, Q46). Verify: `apps/api/src/infra-registry.test.ts` covers
+- [x] 5.5 The registry (design D5, Q39, Q46). Verify: `apps/api/src/infra-registry.test.ts` covers
       policies `TAYZU_ACR_001` (admin user and anonymous pull off on a registry with a public
       endpoint), `TAYZU_ACR_002` (exactly one `AcrPush` assignment, to the pipeline's federated
       release identity) and `TAYZU_ACR_003` (`AcrPull` only to the workloads' managed identities, and
