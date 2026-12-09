@@ -521,7 +521,8 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       `packages/auth/src/telemetry/contract.test.ts` asserts every name in both modules, with the
       mirror predicate at `:48-50` widened to `auth.rate_limit.*` or the prune names asserted
       explicitly, the subsets stay equal, both events appear in `SAMPLING_EXEMPT_SIGNALS`, and
-      `pnpm otel-smoke-check` stays green.
+      `pnpm otel-smoke-check` stays green. (Q83, amended on 2026-12-09: committed together with task 10.5, which also
+      brings forward the `otel-smoke-check` prune run of task 10.9, so the smoke check stays green.)
 - [ ] 10.2 (Checkpoint 3) Migration `0018_rate_limit_prune_role` (design D12, Q31): the guarded
       `tayzu_rate_limit_prune` role, `USAGE` on `auth`, `SELECT (id, last_request)` and `DELETE` on
       `auth.rate_limit`, with `packages/db/migrations/down/0018_rate_limit_prune_role.down.sql`,
