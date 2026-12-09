@@ -248,7 +248,8 @@
     Europe (above); (6) whether a Storage Blob Data Reader identity can `tofu init` and
     `tofu plan -lock=false`, a `049` gate; (7) whether to pin Grype's database (offline import),
     to fill at pin time (task 2.6); (8) whether the Cloud Shell storage account needs shared-key
-    access, to fill at pin time (task 5.6), else a `049` gate; (9) the signatures of the OpenTofu
+    access: yes, Cloud Shell mounts the share with the account key (filled by task 5.6, Q78;
+    <https://learn.microsoft.com/en-us/azure/cloud-shell/vnet/deployment>); (9) the signatures of the OpenTofu
     sums file, TFLint's keyless signature and Grype's sigstore bundle, not verified, as for
     gitleaks, to fill at pin time if tasks 1.4 or 2.6 verify them; (10) the lock file's `h1:`
     hashes, to fill at pin time (task 1.4, `tofu providers lock`).
@@ -473,7 +474,9 @@
     Administrator with a condition that limits it to the roles this root assigns, to principals of
     type `ServicePrincipal`, excludes the plan and apply identities' object ids, and allows the
     release and maintenance identities only their one role each, `AcrPush` on the registry and the
-    maintenance job-start role (Q75)) to `environment:deploy-<env>`;
+    maintenance job-start role (Q75), allows the tenant's Azure Container Instance service principal
+    only the three roles of D17 (Q79), and allows type `Group` only for the operator group and only
+    its three Cloud Shell roles of D17 (Q80)) to `environment:deploy-<env>`;
   - the **release** identity (`AcrPush` and write on the environment's container apps and jobs
     only) to `environment:release-<env>`.
   The identities, their federated credentials and the subscription role assignments that let the
@@ -838,7 +841,21 @@ include them.
 Azure Cloud Shell with VNET isolation is declared in the root: its container subnet (delegated to
 container instances), its relay namespace reached through a private endpoint, and its storage
 account with public access off. Only the PIM operator group may use it, with personal Entra
-accounts. `049` uses it to set the Key Vault values, pre-create `tayzu_migrator`, set the role
+accounts. Resolved shapes (Q78 to Q81), all in the `operator` module: an `azurerm_network_profile`
+on the Cloud Shell subnet; an `azurerm_relay_namespace` with a private endpoint (subresource
+`namespace`) in the private-endpoint subnet and `privatelink.servicebus.windows.net` linked to the
+VNET; the storage account declared through `azapi` (`Microsoft.Storage/storageAccounts`, no
+`response_export_values`, so its keys never reach the state, Q81) with public network access
+disabled, default-deny network rules with no bypass, HTTPS only, TLS 1.2, ZRS and shared key on
+(Cloud Shell mounts the share with the account key, Q78), its file share and file-share soft delete,
+and a private endpoint (subresource `file`) with `privatelink.file.core.windows.net` linked to the
+VNET. The tenant's Azure Container Instance service principal, whose object id comes from the
+required, uncommitted root variable `container_instance_principal_object_id` (Q79), holds Network
+Contributor on the VNET and on the network profile and Contributor on the relay; the operator group
+holds Reader on the network profile and on the relay and Storage Account Key Operator Service Role
+on the storage account (Q80), and no other principal holds a role on them. `049` verifies that the
+share mounts over the private endpoint (fallback: Microsoft's service-endpoint template) and that
+the operator group's set is enough (the fallback is recorded). `049` uses it to set the Key Vault values, pre-create `tayzu_migrator`, set the role
 passwords (N22), and run the bootstrap CLI and `recover:admin-mfa`. The database and
 private-endpoint NSGs admit it (D4). Exact resource shapes are recorded by task 1.2.
 
@@ -1251,6 +1268,10 @@ recommended option except Q53's region. A later answer becomes a row from Q58 on
 | Q75 | Roles of the pipeline identities (found in task 5.5) | D5 has the IaC give `AcrPush` to the release identity and the job-start role to the maintenance identity, but the apply identity's Role Based Access Control Administrator condition excluded the release and maintenance identities' object ids, so that apply would be refused. Decision: the condition is narrowed: it still forbids any assignment to the plan and apply identities, and allows the release identity only `AcrPush` on the registry and the maintenance identity only the job-start role. The assignments stay in the IaC, under drift detection, and the apply identity can never grant itself or the plan identity a role. Answered by the human in chat on 2026-12-09, recommended option. |
 | Q76 | How the IaC knows the pipeline identities (found in task 5.5) | The release and maintenance identities are created in the bootstrap, outside the IaC. Decision: two required, uncommitted root variables, `release_identity_principal_id` and `maintenance_identity_principal_id`, set in `049` as `TF_VAR_*` of the `plan-<env>` and `deploy-<env>` environments, as `operator_group_object_id` is (Q72); no data-source lookup, so the plan identity needs no read on the bootstrap resource group. Answered by the human in chat on 2026-12-09, recommended option. |
 | Q77 | Checkov's built-in registry checks (found in task 5.5) | With Azure Container Registry Standard and a public endpoint (Q39), the pinned Checkov 3.4.6 fails seven built-in checks: `CKV_AZURE_139` (public network access, decided by Q39) and six that only Premium satisfies, `CKV_AZURE_233` (zone redundancy), `CKV_AZURE_237` (dedicated data endpoints), `CKV_AZURE_167` (retention of untagged manifests), `CKV_AZURE_165` (geo-replication, against the one region of D1), `CKV_AZURE_164` (content trust) and `CKV_AZURE_166` (quarantine). Decision: the registry stays Standard and carries the seven inline skips, each with its reason; image integrity rests on digest pinning, the CI image scan and push only by the release identity. Answered by the human in chat on 2026-12-09, recommended option. |
+| Q78 | The Cloud Shell storage account's network (found in task 5.6) | Microsoft's VNET template reaches the storage account through a `Microsoft.Storage` service endpoint and default-deny rules, and documents a private endpoint as the more secure option; Cloud Shell mounts the share with the account key, so shared key stays on (Context item 8). Decision: public network access disabled, a private endpoint (subresource `file`) in the private-endpoint subnet with `privatelink.file.core.windows.net` linked to the VNET, default-deny rules with no bypass, HTTPS only, TLS 1.2, ZRS, share soft delete and shared key on; `049` verifies the mount over the endpoint, with the service-endpoint template as the fallback. The three Checkov skips this needed on `azurerm_storage_account` are moot after Q81. Answered by the human in chat on 2026-12-09, recommended option. |
+| Q79 | The Azure Container Instance service principal (found in task 5.6) | Cloud Shell VNET isolation needs the tenant's Azure Container Instance service principal to hold Network Contributor on the VNET and the network profile and Contributor on the relay, and its object id differs per tenant. Decision: a required, uncommitted root variable `container_instance_principal_object_id`, set in `049` as `TF_VAR_*` (read with `az ad sp list --display-name 'Azure Container Instance'`), as Q76; no `azuread` provider; the apply condition allows that principal only those three roles. Answered by the human in chat on 2026-12-09, recommended option. |
+| Q80 | The operator group's Cloud Shell roles (found in task 5.6) | D17 says only the operator group may use Cloud Shell but named no roles. Decision: the IaC grants the operator group Reader on the network profile and on the relay and Storage Account Key Operator Service Role on the storage account (the mount needs the key), and no other principal but the Azure Container Instance service principal holds a role on those resources (policy `TAYZU_OPS_003`); the apply condition allows type `Group` only for the operator group and only those roles; `049` verifies the set is enough and records the fallback. Answered by the human in chat on 2026-12-09, recommended option. |
+| Q81 | Storage account keys in the state (found in task 5.6) | With shared key on, `azurerm_storage_account` stores the account keys in the state, and they open the operators' Cloud Shell share. Decision: as Q41 did for ACS and Application Insights, the storage account, its file service and its share are declared through `azapi` with no `response_export_values`, so no key reaches the state; Checkov's built-in storage checks do not read `azapi`, so policy `TAYZU_OPS_002` checks the body (public access disabled, HTTPS only, TLS 1.2, default deny, ZRS), and the secrets check of task 5.4 also refuses `azurerm_storage_account`. Answered by the human in chat on 2026-12-09, recommended option. |
 
 ## Open Questions
 
