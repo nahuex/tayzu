@@ -24,6 +24,11 @@ variable "delegated_subnet_id" {
   type        = string
 }
 
+variable "virtual_network_id" {
+  description = "The network module's VNET, which the server's private DNS zone links to (design D4; policy TAYZU_NET_005)."
+  type        = string
+}
+
 variable "high_availability_enabled" {
   description = "Same-zone high availability, on in production only (design D4, Q7, Q53)."
   type        = bool

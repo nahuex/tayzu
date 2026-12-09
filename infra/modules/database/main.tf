@@ -8,11 +8,18 @@
 
 data "azurerm_client_config" "current" {}
 
-# The private DNS zone of the server's private access (design D4). Its link to
-# the VNET is task 5.3 (policy TAYZU_NET_005).
+# The private DNS zone of the server's private access, linked to the VNET
+# (design D4; policy TAYZU_NET_005).
 resource "azurerm_private_dns_zone" "database" {
   name                = "${var.server_name}.private.postgres.database.azure.com"
   resource_group_name = var.resource_group_name
+}
+
+resource "azurerm_private_dns_zone_virtual_network_link" "database" {
+  name                 = "database"
+  private_dns_zone_id  = azurerm_private_dns_zone.database.id
+  virtual_network_id   = var.virtual_network_id
+  registration_enabled = false
 }
 
 resource "azurerm_postgresql_flexible_server" "this" {
@@ -64,6 +71,10 @@ resource "azurerm_postgresql_flexible_server" "this" {
       mode = "SameZone"
     }
   }
+
+  # Azure refuses a server whose private DNS zone is not yet linked to its
+  # VNET.
+  depends_on = [azurerm_private_dns_zone_virtual_network_link.database]
 }
 
 # The server parameters of design D4 (B4, Q45; policies TAYZU_DB_002 and

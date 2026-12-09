@@ -298,7 +298,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       variable is on, Q53; none when off), zero failed
       checks with each variables file, and `infra-environments.test.ts` asserting the variable is on
       in production only.
-- [ ] 5.3 The database and the key vault are private (design D4). Verify:
+- [x] 5.3 The database and the key vault are private (design D4). Verify:
       `apps/api/src/infra-network.test.ts` covers "The database and the key vault are private" with
       policies `TAYZU_NET_001` (public network access off on the PostgreSQL server and the key vault)
       and `TAYZU_NET_005` (a private endpoint for the vault, private DNS zones for both linked to the

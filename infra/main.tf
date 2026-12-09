@@ -61,7 +61,21 @@ module "database" {
   resource_group_name       = data.azurerm_resource_group.environment.name
   server_name               = "tayzu-${var.environment}-postgres"
   delegated_subnet_id       = module.network.database_subnet_id
+  virtual_network_id        = module.network.virtual_network_id
   high_availability_enabled = var.database_high_availability_enabled
   operator_group_object_id  = var.operator_group_object_id
   administrator_password    = var.database_administrator_password
+}
+
+# The Key Vault, its private endpoint and its private DNS zone (design D4; Q8).
+# The vault's name must be globally unique across Azure; `049` confirms that
+# it is free.
+module "vault" {
+  source = "./modules/vault"
+
+  location                   = var.region
+  resource_group_name        = data.azurerm_resource_group.environment.name
+  vault_name                 = "tayzu-${var.environment}-kv"
+  private_endpoint_subnet_id = module.network.private_endpoints_subnet_id
+  virtual_network_id         = module.network.virtual_network_id
 }

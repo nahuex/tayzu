@@ -792,3 +792,631 @@ describe('infra: the network policies are not vacuous (self-tests over __fixture
     ]);
   });
 });
+
+/**
+ * `046` task 5.3 (design D4; Resolved decisions Q8, Q70): the database and the key vault
+ * are private. Scenario "The database and the key vault are private"
+ * (`specs/platform-deployment/spec.md`):
+ *
+ * - **WHEN** an environment's IaC is statically checked
+ * - **THEN** the database server and the key vault have public network access disabled,
+ *   and their subnets admit only the application subnet and the operator path
+ *
+ * D4: "private DNS zones for the database and the vault linked to the VNET"; the server has
+ * "private access, `public_network_access_enabled = false`"; the Key Vault has "public
+ * network access disabled, a private endpoint". The vault's own rules (RBAC, purge
+ * protection, 90-day soft delete) are `TAYZU_KV_001`, in `infra-vault.test.ts`.
+ *
+ * ## Contract (red phase: the root has no vault, and the server's zone has no link)
+ *
+ * - Task 5.3's policies, YAML under `infra/__fixtures__/checkov` (D2), each with its rule
+ *   and the design line in its header:
+ *   - `TAYZU_NET_001`: `public_network_access_enabled = false`, declared, on every
+ *     `azurerm_postgresql_flexible_server` and every `azurerm_key_vault` (D4, Q8);
+ *   - `TAYZU_NET_005`: every vault is connected to a private endpoint, and the vault's
+ *     endpoint is in the network module's private-endpoint subnet
+ *     (`local.subnet_ids["private-endpoints"]`, 10.20.3.0/24), targets the declared vault
+ *     with exactly the `vault` subresource and has a zone group with a declared zone; every
+ *     `azurerm_private_dns_zone` is connected to an
+ *     `azurerm_private_dns_zone_virtual_network_link`, and every link points at the network
+ *     module's VNET (rendered `azurerm_virtual_network.this.id`) and at a declared zone. A
+ *     private endpoint of another service (Cloud Shell's relay, task 5.6) is outside it.
+ * - "Their subnets admit only the application subnet and the operator path" is task 4.4's
+ *   `TAYZU_NET_007` (the database NSG and the private-endpoint NSG, Q70); this scenario
+ *   runs it again beside the two new policies.
+ * - Zero failed checks for the three policies with each environment's variables file.
+ * - Not vacuous: each policy passes at least one resource of each type it is about;
+ *   `TAYZU_NET_001` evaluates exactly one server and exactly one vault ("the database server
+ *   and the key vault").
+ * - What a YAML check cannot see, read here from each resource's source text in the same
+ *   Checkov run (the references are written `<type>.<name>.id` inside one module):
+ *   - the vault has exactly one private endpoint that `TAYZU_NET_005` passes, whose
+ *     `private_connection_resource_id` names that vault;
+ *   - that endpoint's `private_dns_zone_ids` name a zone of its module called exactly
+ *     `privatelink.vaultcore.azure.net`, which `TAYZU_NET_005` passes, and which a link of
+ *     the same module that `TAYZU_NET_005` passes names;
+ *   - the server's `private_dns_zone_id` names a zone of its module whose name ends with
+ *     `.postgres.database.azure.com`, which `TAYZU_NET_005` passes, and which a link of the
+ *     same module that `TAYZU_NET_005` passes names.
+ * - Self-tests over `__fixtures__/checkov-net-001/` and `__fixtures__/checkov-net-005/`
+ *   (never part of `infra/`): each policy fails each bad resource and passes each good one,
+ *   and the source-text reading finds the vault's endpoint, the vault's zone and the server's
+ *   zone in the good modules, and nothing for a vault with no endpoint or a zone with no
+ *   link.
+ *
+ * ## The layout the HCL follows (for the implementer)
+ *
+ * Checkov makes no connection between resources of two child modules, and the reading
+ * above looks inside one module, so:
+ * - `infra/modules/vault` (a stub today) declares the `azurerm_key_vault`, its
+ *   `azurerm_private_endpoint`, the `azurerm_private_dns_zone` named
+ *   `privatelink.vaultcore.azure.net` and that zone's
+ *   `azurerm_private_dns_zone_virtual_network_link`, all four in that one module. The root
+ *   calls `module "vault"` with `location = var.region` (`TAYZU_NET_006`),
+ *   `private_endpoint_subnet_id = module.network.private_endpoints_subnet_id` and
+ *   `virtual_network_id = module.network.virtual_network_id` (both outputs exist).
+ * - `infra/modules/database` gains a `virtual_network_id` input (the root passes
+ *   `module.network.virtual_network_id`) and an
+ *   `azurerm_private_dns_zone_virtual_network_link` with
+ *   `private_dns_zone_id = azurerm_private_dns_zone.database.id`. The server should
+ *   `depends_on` that link, because Azure refuses a Flexible Server whose private DNS zone
+ *   is not yet linked to its VNET; no policy can see an apply-time ordering, so this is not
+ *   asserted.
+ * - Network ACLs on the vault: D4 does not name them (it disables public network access
+ *   instead), so neither `TAYZU_NET_001` nor `TAYZU_KV_001` asserts a `network_acls` block.
+ *   Checkov's built-in `CKV_AZURE_109`, which `scripts/ci/infra-check.sh` runs, fails a
+ *   vault with no `network_acls { default_action = "Deny" }`: declare it (with
+ *   `bypass = "None"`, since no trusted Azure service needs the vault in this design) or
+ *   commit a skip with its reason.
+ * - Not this task: the operator group's role on the vault and the workloads' secret-scoped
+ *   roles (group 7, D5), the vault's diagnostic settings (group 8, D10), and its
+ *   `CanNotDelete` lock (the bootstrap, D4 N24).
+ */
+
+const KEY_VAULT = 'azurerm_key_vault';
+const POSTGRES_SERVER = 'azurerm_postgresql_flexible_server';
+const PRIVATE_ENDPOINT = 'azurerm_private_endpoint';
+const PRIVATE_DNS_ZONE = 'azurerm_private_dns_zone';
+const ZONE_LINK = 'azurerm_private_dns_zone_virtual_network_link';
+
+/** The vault's private DNS zone (D4; Azure's zone for the `vault` subresource). */
+const VAULT_ZONE_NAME = 'privatelink.vaultcore.azure.net';
+/** The suffix Azure requires of a Flexible Server's private DNS zone (D4). */
+const POSTGRES_ZONE_SUFFIX = '.postgres.database.azure.com';
+
+const PRIVATE_POLICIES = [
+  {
+    id: 'TAYZU_NET_001',
+    about: 'public network access off on the server and the vault',
+    types: [POSTGRES_SERVER, KEY_VAULT],
+  },
+  {
+    id: 'TAYZU_NET_005',
+    about: "the vault's private endpoint and the zones linked to the VNET",
+    types: [KEY_VAULT, PRIVATE_ENDPOINT, PRIVATE_DNS_ZONE, ZONE_LINK],
+  },
+  {
+    id: 'TAYZU_NET_007',
+    about: 'the database and private-endpoint NSGs',
+    types: ['azurerm_virtual_network', 'azurerm_network_security_group'],
+  },
+] as const;
+
+type PrivatePolicyId = (typeof PRIVATE_POLICIES)[number]['id'];
+
+const PRIVATE_POLICY_IDS: readonly PrivatePolicyId[] = PRIVATE_POLICIES.map(({ id }) => id);
+
+/** The policies task 5.3 adds; `TAYZU_NET_007` is task 4.4's. */
+const NEW_PRIVATE_POLICY_IDS = ['TAYZU_NET_001', 'TAYZU_NET_005'] as const;
+
+type NewPrivatePolicyId = (typeof NEW_PRIVATE_POLICY_IDS)[number];
+
+const FIXTURES_ROOT = fileURLToPath(new URL('./__fixtures__/', import.meta.url));
+
+function privateFixtureDir(policy: NewPrivatePolicyId): string {
+  return join(FIXTURES_ROOT, `checkov-net-${policy.slice(-3)}`);
+}
+
+/** The module path of a Checkov address, for example `module.vault.` (empty at the root). */
+function modulePath(address: string): string {
+  const match = /[a-z0-9_]+\.[^.[]+(?:\[[^\]]*\])?$/.exec(address);
+  return match === null ? address : address.slice(0, match.index);
+}
+
+/** The resource's body, its header line excluded. */
+function body(result: CheckovResult): string {
+  return result.code.split('\n').slice(1).join('\n');
+}
+
+/** The resource's own literal `name` (top level, as `tofu fmt` indents it), if any. */
+function topLevelName(result: CheckovResult): string | undefined {
+  return /^ {2}name\s*=\s*"([^"\n]*)"\s*$/m.exec(body(result))?.[1];
+}
+
+/**
+ * The names of the `<type>.<name>.id` references in the value of `attribute`, wherever the
+ * attribute sits in the resource (a nested block too); a list value may span lines.
+ */
+function referencedNames(result: CheckovResult, attribute: string, type: string): string[] {
+  const names: string[] = [];
+  const values = body(result).matchAll(
+    new RegExp(`^\\s*${attribute}\\s*=\\s*(\\[[^\\]]*\\]|[^\\n]*)`, 'gm'),
+  );
+  for (const value of values) {
+    for (const reference of (value[1] ?? '').matchAll(
+      new RegExp(`\\b${type}\\.([A-Za-z0-9_-]+)\\.id\\b`, 'g'),
+    )) {
+      if (reference[1] !== undefined) names.push(reference[1]);
+    }
+  }
+  return names;
+}
+
+function evaluated(outcome: CheckovPolicyOutcome): CheckovResult[] {
+  return [...outcome.passed, ...outcome.failed];
+}
+
+function byAddress(results: readonly CheckovResult[], address: string): CheckovResult | undefined {
+  return results.find((result) => result.resource === address);
+}
+
+/** The vault's private endpoints that `TAYZU_NET_005` passes: same module, naming the vault. */
+function vaultEndpoints(report: CheckovReport, vault: string): CheckovResult[] {
+  const prefix = modulePath(vault);
+  const vaultName = vault.slice(prefix.length + KEY_VAULT.length + 1);
+  return ofType(outcomeOf(report, 'TAYZU_NET_005').passed, PRIVATE_ENDPOINT).filter(
+    (endpoint) =>
+      modulePath(endpoint.resource) === prefix &&
+      referencedNames(endpoint, 'private_connection_resource_id', KEY_VAULT).includes(vaultName),
+  );
+}
+
+/** The zones of `owner`'s module that `owner` names in `attribute`. */
+function zonesNamedBy(owner: CheckovResult, attribute: string): string[] {
+  const prefix = modulePath(owner.resource);
+  return referencedNames(owner, attribute, PRIVATE_DNS_ZONE).map(
+    (name) => `${prefix}${PRIVATE_DNS_ZONE}.${name}`,
+  );
+}
+
+/** The links of `zone`'s module that `TAYZU_NET_005` passes and that name `zone`. */
+function zoneLinks(report: CheckovReport, zone: string): CheckovResult[] {
+  const prefix = modulePath(zone);
+  const zoneName = zone.slice(prefix.length + PRIVATE_DNS_ZONE.length + 1);
+  return ofType(outcomeOf(report, 'TAYZU_NET_005').passed, ZONE_LINK).filter(
+    (link) =>
+      modulePath(link.resource) === prefix &&
+      referencedNames(link, 'private_dns_zone_id', PRIVATE_DNS_ZONE).includes(zoneName),
+  );
+}
+
+/** What the reading finds for one zone: whether NET_005 passes it, its name, its links. */
+interface ZoneReading {
+  readonly address: string;
+  readonly passed: boolean;
+  readonly name: string | undefined;
+  readonly links: readonly string[];
+}
+
+function readZone(report: CheckovReport, zone: string): ZoneReading {
+  const outcome = outcomeOf(report, 'TAYZU_NET_005');
+  const found = byAddress(evaluated(outcome), zone);
+  return {
+    address: zone,
+    passed: byAddress(outcome.passed, zone) !== undefined,
+    name: found === undefined ? undefined : topLevelName(found),
+    links: resources(zoneLinks(report, zone)),
+  };
+}
+
+/** The vault's endpoint and the zones its zone group names. */
+function readVaultZones(report: CheckovReport, vault: string): ZoneReading[] {
+  return vaultEndpoints(report, vault).flatMap((endpoint) =>
+    zonesNamedBy(endpoint, 'private_dns_zone_ids').map((zone) => readZone(report, zone)),
+  );
+}
+
+/** The zones the server's `private_dns_zone_id` names (the server from `TAYZU_NET_001`). */
+function readServerZones(report: CheckovReport, server: string): ZoneReading[] {
+  const found = byAddress(evaluated(outcomeOf(report, 'TAYZU_NET_001')), server);
+  if (found === undefined) return [];
+  return zonesNamedBy(found, 'private_dns_zone_id').map((zone) => readZone(report, zone));
+}
+
+const privateRuns = new Map<string, CheckovReport>();
+const privateFixtureRuns = new Map<NewPrivatePolicyId, CheckovReport>();
+
+function privateRun(environment: string): CheckovReport {
+  const found = privateRuns.get(environment);
+  if (found === undefined)
+    throw new Error(`no Checkov run of the private policies for ${environment}`);
+  return found;
+}
+
+function privateFixtureReport(policy: NewPrivatePolicyId): CheckovReport {
+  const report = privateFixtureRuns.get(policy);
+  if (report === undefined) throw new Error(`no Checkov run of the ${policy} fixture`);
+  return report;
+}
+
+function privateFixture(policy: NewPrivatePolicyId): CheckovPolicyOutcome {
+  return outcomeOf(privateFixtureReport(policy), policy);
+}
+
+/** The one evaluated resource of `type` (the scenario names one server and one vault). */
+function theOne(report: CheckovReport, type: string): string {
+  const found = resources(ofType(evaluated(outcomeOf(report, 'TAYZU_NET_001')), type));
+  expect(found, `TAYZU_NET_001 evaluated ${type} (the root declares exactly one)`).toHaveLength(1);
+  return found[0] ?? '';
+}
+
+const privatePolicyPairs = environmentNames.flatMap((environment) =>
+  PRIVATE_POLICIES.map((policy) => ({ environment, ...policy })),
+);
+
+describe('infra: the database and the key vault are private (046 D4, Q8, Q70, task 5.3)', () => {
+  beforeAll(async () => {
+    const environmentRuns = ENVIRONMENTS.map(async ({ environment, path }) => {
+      privateRuns.set(environment, await runCheckov({ checks: PRIVATE_POLICY_IDS, varFile: path }));
+    });
+    const fixtureRuns = NEW_PRIVATE_POLICY_IDS.map(async (policy) => {
+      const directory = privateFixtureDir(policy);
+      privateFixtureRuns.set(
+        policy,
+        // NET_001 runs over the NET_005 fixture too, so the reading finds its server.
+        await runCheckov({
+          checks: ['TAYZU_NET_001', 'TAYZU_NET_005'],
+          varFile: join(directory, 'fixture.tfvars.json'),
+          directory,
+        }),
+      );
+    });
+    await Promise.all([...environmentRuns, ...fixtureRuns]);
+  }, CHECKOV_TIMEOUT_MS);
+
+  it.each(NEW_PRIVATE_POLICY_IDS)(
+    '%s is a policy registered under infra/__fixtures__/checkov',
+    (id) => {
+      expect(
+        [...registeredPolicyIds()],
+        `no policy with id ${id} in ${CHECKOV_EXTERNAL_CHECKS_DIR}`,
+      ).toContain(id);
+    },
+  );
+
+  it.each(privatePolicyPairs)(
+    '$environment: zero failed $id checks ($about) with the environment variables file',
+    ({ environment, id }) => {
+      const outcome = outcomeOf(privateRun(environment), id);
+      expect(outcome.failed.map(describeResult), `resources failing ${id}`).toEqual([]);
+    },
+  );
+
+  it.each(privatePolicyPairs)(
+    '$environment: $id evaluates at least one resource of each type it is about ($about)',
+    ({ environment, id, types }) => {
+      const outcome = outcomeOf(privateRun(environment), id);
+      for (const type of types) {
+        expect(
+          ofType(outcome.passed, type).map(describeResult),
+          `${id} passed no ${type}: it ran vacuously (not registered, or the root declares none)`,
+        ).not.toEqual([]);
+      }
+    },
+  );
+
+  it.each(environmentNames)(
+    '%s: the database server and the key vault have public network access disabled (TAYZU_NET_001, exactly one of each)',
+    (environment) => {
+      const outcome = outcomeOf(privateRun(environment), 'TAYZU_NET_001');
+      for (const type of [POSTGRES_SERVER, KEY_VAULT]) {
+        expect(
+          ofType(evaluated(outcome), type).map(describeResult),
+          `TAYZU_NET_001 evaluated ${type}`,
+        ).toHaveLength(1);
+        expect(
+          ofType(outcome.passed, type).map(describeResult),
+          `the ${type} does not pass TAYZU_NET_001`,
+        ).toHaveLength(1);
+      }
+    },
+  );
+
+  it.each(environmentNames)(
+    '%s: the key vault has exactly one private endpoint, in the private-endpoint subnet (TAYZU_NET_005)',
+    (environment) => {
+      const report = privateRun(environment);
+      const vault = theOne(report, KEY_VAULT);
+      expect(
+        resources(ofType(outcomeOf(report, 'TAYZU_NET_005').passed, KEY_VAULT)),
+        `TAYZU_NET_005 does not pass ${vault} (no private endpoint connected to it)`,
+      ).toContain(vault);
+      expect(
+        resources(vaultEndpoints(report, vault)),
+        `private endpoints passing TAYZU_NET_005 in ${modulePath(vault) || 'the root'} that name ${vault}`,
+      ).toHaveLength(1);
+    },
+  );
+
+  it.each(environmentNames)(
+    `%s: the vault's endpoint registers in the ${VAULT_ZONE_NAME} zone, linked to the VNET (TAYZU_NET_005)`,
+    (environment) => {
+      const report = privateRun(environment);
+      const zones = readVaultZones(report, theOne(report, KEY_VAULT));
+      expect(zones, "the zones the vault endpoint's private_dns_zone_ids name").toHaveLength(1);
+      for (const zone of zones) {
+        expect(zone.name, `${zone.address}'s name`).toBe(VAULT_ZONE_NAME);
+        expect(zone.passed, `${zone.address} does not pass TAYZU_NET_005`).toBe(true);
+        expect(zone.links, `links of ${zone.address} passing TAYZU_NET_005`).not.toEqual([]);
+      }
+    },
+  );
+
+  it.each(environmentNames)(
+    "%s: the database server's private DNS zone is linked to the VNET (TAYZU_NET_005)",
+    (environment) => {
+      const report = privateRun(environment);
+      const zones = readServerZones(report, theOne(report, POSTGRES_SERVER));
+      expect(zones, "the zones the server's private_dns_zone_id names").toHaveLength(1);
+      for (const zone of zones) {
+        expect(
+          zone.name?.endsWith(POSTGRES_ZONE_SUFFIX),
+          `${zone.address}'s name (${String(zone.name)}) ends with ${POSTGRES_ZONE_SUFFIX}`,
+        ).toBe(true);
+        expect(zone.passed, `${zone.address} does not pass TAYZU_NET_005`).toBe(true);
+        expect(zone.links, `links of ${zone.address} passing TAYZU_NET_005`).not.toEqual([]);
+      }
+    },
+  );
+
+  it.each(environmentNames)(
+    '%s: their subnets admit only the application subnet and the operator path (TAYZU_NET_007)',
+    (environment) => {
+      const outcome = outcomeOf(privateRun(environment), 'TAYZU_NET_007');
+      expect(outcome.failed.map(describeResult), 'resources failing TAYZU_NET_007').toEqual([]);
+      const nsgs = ofType(outcome.passed, 'azurerm_network_security_group');
+      expect(
+        nsgs.filter((nsg) => topLevelName(nsg)?.includes('database') === true).map(describeResult),
+        "the database subnet's NSG (its name contains database)",
+      ).not.toEqual([]);
+      expect(
+        nsgs.filter((nsg) => topLevelName(nsg)?.includes('database') !== true).map(describeResult),
+        "the private-endpoint subnet's NSG",
+      ).not.toEqual([]);
+    },
+  );
+
+  describe('the private policies are not vacuous (self-tests over __fixtures__/checkov-net-00{1,5})', () => {
+    const PRIVATE_SELF_TESTS: Record<
+      NewPrivatePolicyId,
+      { readonly passes: readonly SelfTestCase[]; readonly fails: readonly SelfTestCase[] }
+    > = {
+      TAYZU_NET_001: {
+        passes: [
+          {
+            resource: 'azurerm_postgresql_flexible_server.private',
+            why: 'a server with public network access off',
+          },
+          { resource: 'azurerm_key_vault.private', why: 'a vault with public network access off' },
+          {
+            resource: 'module.vault.azurerm_key_vault.this',
+            why: 'a vault in a module, public access off through a plain variable',
+          },
+        ],
+        fails: [
+          {
+            resource: 'azurerm_postgresql_flexible_server.public',
+            why: 'a server with public network access on',
+          },
+          {
+            resource: 'azurerm_postgresql_flexible_server.public_unset',
+            why: "a server with public network access left to the provider's default",
+          },
+          { resource: 'azurerm_key_vault.public', why: 'a vault with public network access on' },
+          {
+            resource: 'azurerm_key_vault.public_unset',
+            why: "a vault with public network access left to Azure's default",
+          },
+          {
+            resource: 'azurerm_key_vault.public_with_acls',
+            why: 'a public vault behind deny-by-default network ACLs (Q8: rejected)',
+          },
+        ],
+      },
+      TAYZU_NET_005: {
+        passes: [
+          { resource: 'azurerm_key_vault.root', why: 'a vault whose one endpoint passes' },
+          {
+            resource: 'azurerm_private_endpoint.vault',
+            why: "the vault's endpoint: private-endpoint subnet, vault subresource, a declared zone",
+          },
+          {
+            resource: 'azurerm_private_endpoint.other_service',
+            why: "another service's endpoint, outside the policy",
+          },
+          {
+            resource: 'azurerm_private_dns_zone.root_linked',
+            why: "a zone linked to the network module's VNET",
+          },
+          {
+            resource: 'azurerm_private_dns_zone_virtual_network_link.root_linked',
+            why: "a link to the network module's VNET",
+          },
+          {
+            resource: 'azurerm_private_dns_zone_virtual_network_link.half_good',
+            why: 'the good link of a zone with a bad one',
+          },
+          { resource: 'module.vault.azurerm_key_vault.this', why: 'the vault in its module' },
+          {
+            resource: 'module.vault.azurerm_private_endpoint.this',
+            why: "the vault's endpoint in the vault's module, the subnet through an input",
+          },
+          {
+            resource: 'module.vault.azurerm_private_dns_zone.vault',
+            why: `the ${VAULT_ZONE_NAME} zone in the vault's module`,
+          },
+          {
+            resource: 'module.vault.azurerm_private_dns_zone_virtual_network_link.vault',
+            why: 'its link, the VNET through an input',
+          },
+          {
+            resource: 'module.database.azurerm_private_dns_zone.database',
+            why: "the server's zone in the database module",
+          },
+          {
+            resource: 'module.database.azurerm_private_dns_zone_virtual_network_link.database',
+            why: 'its link, the VNET through an input',
+          },
+        ],
+        fails: [
+          { resource: 'azurerm_key_vault.no_endpoint', why: 'a vault with no private endpoint' },
+          {
+            resource: 'azurerm_key_vault.bad_endpoints',
+            why: 'a vault whose endpoints fail',
+          },
+          {
+            resource: 'azurerm_private_endpoint.vault_database_subnet',
+            why: "the vault's endpoint in the database subnet",
+          },
+          {
+            resource: 'azurerm_private_endpoint.vault_literal_subnet',
+            why: "the vault's endpoint in a literal subnet id",
+          },
+          {
+            resource: 'azurerm_private_endpoint.vault_no_subresource',
+            why: 'an endpoint to the vault with no subresource',
+          },
+          {
+            resource: 'azurerm_private_endpoint.vault_extra_subresource',
+            why: 'an endpoint to the vault with a second subresource',
+          },
+          {
+            resource: 'azurerm_private_endpoint.vault_literal_target',
+            why: 'the vault subresource of a literal resource id',
+          },
+          {
+            resource: 'azurerm_private_endpoint.vault_no_dns_zone_group',
+            why: "the vault's endpoint with no zone group",
+          },
+          {
+            resource: 'azurerm_private_endpoint.vault_literal_dns_zone',
+            why: "the vault's endpoint with a literal zone id",
+          },
+          { resource: 'azurerm_private_dns_zone.unlinked', why: 'a zone with no link' },
+          {
+            resource: 'azurerm_private_dns_zone.other_vnet',
+            why: 'a zone linked only to another VNET',
+          },
+          {
+            resource: 'azurerm_private_dns_zone_virtual_network_link.other_vnet',
+            why: 'a link to another VNET',
+          },
+          {
+            resource: 'azurerm_private_dns_zone.literal_vnet',
+            why: 'a zone linked to a literal VNET id',
+          },
+          {
+            resource: 'azurerm_private_dns_zone_virtual_network_link.literal_vnet',
+            why: 'a link to a literal VNET id',
+          },
+          {
+            resource: 'azurerm_private_dns_zone_virtual_network_link.literal_zone',
+            why: 'a link to a literal zone id',
+          },
+          {
+            resource: 'azurerm_private_dns_zone.half_linked',
+            why: 'a zone linked to the VNET and to another VNET',
+          },
+          {
+            resource: 'azurerm_private_dns_zone_virtual_network_link.half_bad',
+            why: 'the link to another VNET of that zone',
+          },
+        ],
+      },
+    };
+
+    const privateSelfTestPasses = NEW_PRIVATE_POLICY_IDS.flatMap((policy) =>
+      PRIVATE_SELF_TESTS[policy].passes.map((testCase) => ({ policy, ...testCase })),
+    );
+    const privateSelfTestFails = NEW_PRIVATE_POLICY_IDS.flatMap((policy) =>
+      PRIVATE_SELF_TESTS[policy].fails.map((testCase) => ({ policy, ...testCase })),
+    );
+
+    it.each(privateSelfTestPasses)('$policy passes $resource: $why', ({ policy, resource }) => {
+      const outcome = privateFixture(policy);
+      expect(resources(outcome.passed)).toContain(resource);
+      expect(resources(outcome.failed)).not.toContain(resource);
+    });
+
+    it.each(privateSelfTestFails)('$policy fails $resource: $why', ({ policy, resource }) => {
+      const outcome = privateFixture(policy);
+      expect(resources(outcome.failed)).toContain(resource);
+      expect(resources(outcome.passed)).not.toContain(resource);
+    });
+
+    it.each([
+      { vault: 'azurerm_key_vault.root', endpoint: 'azurerm_private_endpoint.vault' },
+      {
+        vault: 'module.vault.azurerm_key_vault.this',
+        endpoint: 'module.vault.azurerm_private_endpoint.this',
+      },
+    ])('the reading finds $endpoint as the endpoint of $vault', ({ vault, endpoint }) => {
+      expect(resources(vaultEndpoints(privateFixtureReport('TAYZU_NET_005'), vault))).toEqual([
+        endpoint,
+      ]);
+    });
+
+    it('the reading finds no endpoint for a vault with none, nor one that fails', () => {
+      const report = privateFixtureReport('TAYZU_NET_005');
+      expect(resources(vaultEndpoints(report, 'azurerm_key_vault.no_endpoint'))).toEqual([]);
+      expect(resources(vaultEndpoints(report, 'azurerm_key_vault.bad_endpoints'))).toEqual([]);
+    });
+
+    it.each([
+      {
+        vault: 'azurerm_key_vault.root',
+        zone: 'azurerm_private_dns_zone.root_linked',
+        link: 'azurerm_private_dns_zone_virtual_network_link.root_linked',
+      },
+      {
+        vault: 'module.vault.azurerm_key_vault.this',
+        zone: 'module.vault.azurerm_private_dns_zone.vault',
+        link: 'module.vault.azurerm_private_dns_zone_virtual_network_link.vault',
+      },
+    ])(
+      `the reading finds $zone, named ${VAULT_ZONE_NAME} and linked, for $vault`,
+      ({ vault, zone, link }) => {
+        expect(readVaultZones(privateFixtureReport('TAYZU_NET_005'), vault)).toEqual([
+          { address: zone, passed: true, name: VAULT_ZONE_NAME, links: [link] },
+        ]);
+      },
+    );
+
+    it("the reading finds the database module's zone and its link for the server", () => {
+      const zones = readServerZones(
+        privateFixtureReport('TAYZU_NET_005'),
+        'module.database.azurerm_postgresql_flexible_server.this',
+      );
+      expect(zones).toEqual([
+        {
+          address: 'module.database.azurerm_private_dns_zone.database',
+          passed: true,
+          name: `\${var.server_name}.private${POSTGRES_ZONE_SUFFIX}`,
+          links: ['module.database.azurerm_private_dns_zone_virtual_network_link.database'],
+        },
+      ]);
+    });
+
+    it('the reading finds no passing link for a zone with none, or with one to another VNET', () => {
+      const report = privateFixtureReport('TAYZU_NET_005');
+      expect(readZone(report, 'azurerm_private_dns_zone.unlinked')).toMatchObject({
+        passed: false,
+        links: [],
+      });
+      expect(readZone(report, 'azurerm_private_dns_zone.other_vnet')).toMatchObject({
+        passed: false,
+        links: [],
+      });
+    });
+  });
+});

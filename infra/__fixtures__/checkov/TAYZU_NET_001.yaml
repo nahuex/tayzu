@@ -1,0 +1,33 @@
+# TAYZU_NET_001 (046 task 5.3, design D4; Q8): the database server and the
+# key vault have public network access disabled. D4: the PostgreSQL Flexible
+# Server has "private access, `public_network_access_enabled = false`", and
+# the Key Vault has "public network access disabled, a private endpoint";
+# D4's alternatives (Q8): "public endpoints with firewall rules; a public
+# vault with RBAC. Both rejected." The scenario "The database and the key
+# vault are private": "the database server and the key vault have public
+# network access disabled".
+#
+# azurerm 5.14.0 (its provider schema):
+#   - azurerm_postgresql_flexible_server.public_network_access_enabled
+#     (bool, optional);
+#   - azurerm_key_vault.public_network_access_enabled (bool, optional,
+#     Azure's default true).
+# Both are declared explicitly as false: an unset argument is the provider's
+# or Azure's default, and fails. A network_acls block does not replace it
+# (network ACLs filter public traffic; they do not turn the endpoint off).
+#
+# What a YAML check cannot see, asserted by
+# apps/api/src/infra-network.test.ts: that the root declares exactly one
+# server and exactly one vault, so the policy is never vacuous.
+metadata:
+  id: 'TAYZU_NET_001'
+  name: 'The PostgreSQL server and the key vault have public network access disabled'
+  category: 'NETWORKING'
+definition:
+  cond_type: 'attribute'
+  resource_types:
+    - 'azurerm_postgresql_flexible_server'
+    - 'azurerm_key_vault'
+  attribute: 'public_network_access_enabled'
+  operator: 'equals'
+  value: false
