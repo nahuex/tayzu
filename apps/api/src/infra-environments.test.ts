@@ -93,6 +93,8 @@ const DECLARED_DIFFERENCES: ReadonlySet<string> = new Set([
   // Task 4.5: the WAF thresholds (D1 "WAF thresholds"; D3, Q34 "per-environment variables").
   'waf_global_rate_limit_threshold',
   'waf_assets_rate_limit_threshold',
+  // Task 5.2: high availability (D1 "HA"; D4, Q7, Q53 "in production only").
+  'database_high_availability_enabled',
 ]);
 
 /**
@@ -413,5 +415,60 @@ describe('infra/environments: the WAF thresholds (046 D1, D3, Q34)', () => {
 
   it('the threshold keys and values are not flagged as uncommitted inputs', () => {
     expect(uncommittedInputFindings({ ...WAF_THRESHOLDS })).toEqual([]);
+  });
+});
+
+/**
+ * `046` task 5.2 (design D1, D4; Resolved decisions Q7 and Q53): high availability by
+ * environment, at the data level. Scenario "High availability differs by environment"
+ * (`specs/platform-deployment/spec.md`):
+ *
+ * - **WHEN** the two environments' variables and IaC are statically checked
+ * - **THEN** production has high availability with its mode declared explicitly as
+ *   same-zone, and the sandbox has none
+ *
+ * - D1: "Environment differences are variables only: region, HA, [...]"; D4: "high
+ *   availability in production only, declared explicitly as **same-zone**"; Q7: "no HA
+ *   in the sandbox", amended by Q53 to same-zone HA in production.
+ * - The variable is `database_high_availability_enabled`, a boolean in both files: `true`
+ *   in production and `false` in the sandbox. It is a declared difference (D1 "HA").
+ * - That the HCL reads it, and declares the mode as `SameZone`, is `infra-database.test.ts`
+ *   (`TAYZU_DB_005` and the probes run with each file and with the variable flipped).
+ */
+const HIGH_AVAILABILITY_VARIABLE = 'database_high_availability_enabled';
+
+const HIGH_AVAILABILITY: Readonly<Record<Environment, boolean>> = {
+  production: true,
+  sandbox: false,
+};
+
+describe('infra/environments: high availability in production only (046 D1, D4, Q7, Q53)', () => {
+  it.each(ENVIRONMENTS)(`%s: ${HIGH_AVAILABILITY_VARIABLE} is a boolean`, (environment) => {
+    const record = readEnvironment(environment);
+    expect(
+      Object.keys(record),
+      `${HIGH_AVAILABILITY_VARIABLE} is not in ${environment}${ENV_FILE_SUFFIX}`,
+    ).toContain(HIGH_AVAILABILITY_VARIABLE);
+    expect(
+      typeof record[HIGH_AVAILABILITY_VARIABLE],
+      `${HIGH_AVAILABILITY_VARIABLE} is a boolean`,
+    ).toBe('boolean');
+  });
+
+  it.each(ENVIRONMENTS)(
+    `%s: ${HIGH_AVAILABILITY_VARIABLE} is on in production only`,
+    (environment) => {
+      expect(readEnvironment(environment)[HIGH_AVAILABILITY_VARIABLE]).toBe(
+        HIGH_AVAILABILITY[environment],
+      );
+    },
+  );
+
+  it('the high-availability variable is a declared difference (D1 "HA")', () => {
+    expect(DECLARED_DIFFERENCES.has(HIGH_AVAILABILITY_VARIABLE)).toBe(true);
+  });
+
+  it('the high-availability key and values are not flagged as uncommitted inputs', () => {
+    expect(uncommittedInputFindings({ [HIGH_AVAILABILITY_VARIABLE]: true })).toEqual([]);
   });
 });

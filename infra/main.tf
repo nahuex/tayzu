@@ -51,3 +51,17 @@ module "edge" {
   global_rate_limit_threshold = var.waf_global_rate_limit_threshold
   assets_rate_limit_threshold = var.waf_assets_rate_limit_threshold
 }
+
+# The PostgreSQL Flexible Server, its parameters and its Entra administrator
+# (design D4; Q7, Q41, Q45, Q53, Q72).
+module "database" {
+  source = "./modules/database"
+
+  location                  = var.region
+  resource_group_name       = data.azurerm_resource_group.environment.name
+  server_name               = "tayzu-${var.environment}-postgres"
+  delegated_subnet_id       = module.network.database_subnet_id
+  high_availability_enabled = var.database_high_availability_enabled
+  operator_group_object_id  = var.operator_group_object_id
+  administrator_password    = var.database_administrator_password
+}

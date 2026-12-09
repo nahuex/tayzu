@@ -74,3 +74,26 @@ variable "waf_assets_rate_limit_threshold" {
     error_message = "The assets rate-limit threshold must be lower than the global one (design D3, Q34)."
   }
 }
+
+variable "database_high_availability_enabled" {
+  description = "Same-zone high availability of the database server, on in production only (design D1, D4; Q7, Q53)."
+  type        = bool
+}
+
+variable "operator_group_object_id" {
+  description = "Object id of the PIM operator group, the database's Entra administrator and the only group granted Cloud Shell (design D4, D17; Q72). Never committed: supplied in 049 as TF_VAR_operator_group_object_id."
+  type        = string
+
+  validation {
+    condition     = length(var.operator_group_object_id) > 0
+    error_message = "The operator group object id must not be empty (design D4, Q72)."
+  }
+}
+
+variable "database_administrator_password" {
+  description = "The database server administrator's password, sent through the write-only argument and never stored in the state or the plan (design D2, D4; Q41). Null by default, so the plan runs without it and the plan identity never sees it; only the apply receives it, as TF_VAR_database_administrator_password from a secret of the deploy-<env> GitHub environment, which the operator generates in Cloud Shell with openssl rand and sets with gh secret set, never pasting it (Q74, N22). Never committed."
+  type        = string
+  ephemeral   = true
+  sensitive   = true
+  default     = null
+}

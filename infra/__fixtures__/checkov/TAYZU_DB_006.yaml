@@ -1,0 +1,39 @@
+# TAYZU_DB_006 (046 task 5.1, design D4, D10; Q45): the server logs its
+# connections and disconnections. D4: "`log_connections` and
+# `log_disconnections` on (Q45)"; Q45: "PostgreSQL `log_connections` and
+# `log_disconnections` on".
+#
+# azurerm 5.14.0 has no server argument for either: each is an
+# azurerm_postgresql_flexible_server_configuration resource (name, server_id,
+# value), declared with the server in infra/modules/database:
+#   - server_id is the id of an azurerm_postgresql_flexible_server the IaC
+#     declares (rendered `azurerm_postgresql_flexible_server.<name>.id`), never
+#     a literal id;
+#   - the configurations named `log_connections` and `log_disconnections`
+#     have value "on". PostgreSQL 18 also accepts a list of aspects for
+#     log_connections; "on" is D4's value, and the one this policy accepts.
+# A configuration of any other name passes this policy. What a YAML check
+# cannot see, asserted by apps/api/src/infra-database.test.ts: that both
+# configurations exist (each environment's run passes one configuration of
+# each name), and that the root declares exactly one server.
+metadata:
+  id: 'TAYZU_DB_006'
+  name: 'The PostgreSQL server logs connections and disconnections'
+  category: 'LOGGING'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server_configuration'
+      attribute: "$[?(@.server_id =~ '^azurerm_postgresql_flexible_server\\.[A-Za-z0-9_-]+\\.id$')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server_configuration'
+      attribute: "$[?(@.name == 'log_connections' & @.value != 'on' & @.value != 'ON')]"
+      operator: 'jsonpath_not_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server_configuration'
+      attribute: "$[?(@.name == 'log_disconnections' & @.value != 'on' & @.value != 'ON')]"
+      operator: 'jsonpath_not_exists'

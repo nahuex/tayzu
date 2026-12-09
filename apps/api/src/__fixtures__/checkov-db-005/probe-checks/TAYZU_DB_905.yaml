@@ -1,0 +1,43 @@
+# TAYZU_DB_905, a fixture probe of apps/api/src/infra-database.test.ts (046
+# task 5.2, design D4; Q7, Q53): the server has same-zone high availability
+# in effect with the variables file of the run. Production must pass it, the
+# sandbox must fail it, and each flips when the test flips the root's
+# `database_high_availability_enabled`.
+#
+# "In effect": a static high_availability block with mode = "SameZone", or a
+# `dynamic "high_availability"` block whose rendered for_each is not empty
+# and whose content sets mode = "SameZone". Checkov 3.4.6 keeps a dynamic
+# block whose for_each is empty, so the block alone does not prove HA.
+# Never part of infra/__fixtures__/checkov, so CI's infra-check.sh does not
+# run it.
+metadata:
+  id: 'TAYZU_DB_905'
+  name: 'Fixture probe: same-zone high availability is in effect'
+  category: 'BACKUP_AND_RECOVERY'
+definition:
+  or:
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'dynamic.high_availability'
+          operator: 'not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'high_availability.mode'
+          operator: 'equals'
+          value: 'SameZone'
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'dynamic.high_availability.for_each'
+          operator: 'length_greater_than'
+          value: 0
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'dynamic.high_availability.content.mode'
+          operator: 'equals'
+          value: 'SameZone'

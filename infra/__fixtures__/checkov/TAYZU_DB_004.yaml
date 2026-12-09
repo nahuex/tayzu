@@ -1,0 +1,55 @@
+# TAYZU_DB_004 (046 task 5.1, design D4; Q41, Q72): Entra and password
+# authentication, with a PIM group as the Entra administrator. D4: "Entra
+# authentication on with a PIM group as Entra administrator; password
+# authentication on, because the runtime roles connect with passwords."
+#
+# azurerm 5.14.0:
+#   - azurerm_postgresql_flexible_server, its authentication block:
+#     active_directory_auth_enabled = true and password_auth_enabled = true,
+#     both declared;
+#   - an azurerm_postgresql_flexible_server_active_directory_administrator
+#     connected to the server (its server_name references the server), with
+#     principal_type = "Group". Every administrator connected to the server
+#     must be a group: Checkov's connection checks hold only when every
+#     connected resource matches, so a server with no administrator, or with
+#     a user or service principal beside the group, fails.
+# Checkov makes no connection across modules: the server and its Entra
+# administrator are declared in the same module (infra/modules/database).
+#
+# Q72: the group is the PIM operator group, which is also the only group
+# granted Cloud Shell (D5, D17). That it is a PIM group is Entra configuration
+# outside the IaC. What a YAML check cannot see, asserted by
+# apps/api/src/infra-database.test.ts: the group's object id comes from the
+# required, uncommitted root variable `operator_group_object_id` (each
+# environment is scanned again with a sentinel value and the fixture policy
+# TAYZU_DB_904), so no object id is a literal in the HCL.
+metadata:
+  id: 'TAYZU_DB_004'
+  name: 'The PostgreSQL server has Entra and password authentication, with a group as Entra administrator'
+  category: 'IAM'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      attribute: 'authentication.active_directory_auth_enabled'
+      operator: 'equals'
+      value: true
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      attribute: 'authentication.password_auth_enabled'
+      operator: 'equals'
+      value: true
+    - cond_type: 'connection'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      connected_resource_types:
+        - 'azurerm_postgresql_flexible_server_active_directory_administrator'
+      operator: 'exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server_active_directory_administrator'
+      attribute: 'principal_type'
+      operator: 'equals'
+      value: 'Group'

@@ -1,0 +1,71 @@
+# TAYZU_DB_001 (046 task 5.1, design D4; ADR-0024; Q7, Q53, Q70): the
+# database server runs the platform's PostgreSQL major, is General Purpose and
+# has private access only. D4: "PostgreSQL Flexible Server in North Europe
+# (Q53): major 18 (ADR-0024), General Purpose (Q7; the SKU is a variable,
+# `GP_Standard_D2ds_v5` from task 1.2), private access,
+# `public_network_access_enabled = false`"; D4's
+# network bullet: a subnet "for [...] the database (delegated to
+# `Microsoft.DBforPostgreSQL/flexibleServers`)" and "private DNS zones for the
+# database and the vault linked to the VNET".
+#
+# azurerm 5.14.0, azurerm_postgresql_flexible_server:
+#   - version = "18" (a string; the provider's validator accepts "18" with
+#     sku_name GP_Standard_D2ds_v5, task 1.2);
+#   - sku_name starts with `GP_`, the General Purpose tier (Q7). The SKU is a
+#     variable, so the check reads its rendered value: GP_Standard_D2ds_v5
+#     today, and any other General Purpose size a reviewed variable change
+#     picks. Burstable (`B_`, which Q53 records is not offered in North
+#     Europe) and Memory Optimized (`MO_`) fail. Storage is not this policy;
+#   - delegated_subnet_id is the network module's delegated database subnet.
+#     The subnets are inline blocks of the VNET (Q70) and infra/modules/
+#     network reads their ids by name into `local.subnet_ids`; Checkov renders
+#     a reference through module inputs and outputs as the referenced
+#     expression, so the value is `local.subnet_ids["database"]`, the subnet
+#     that TAYZU_NET_002 delegates to Microsoft.DBforPostgreSQL/flexibleServers
+#     with 10.20.2.0/24. A literal subnet id, another subnet, or no subnet
+#     (public access) fails;
+#   - private_dns_zone_id is the id of an azurerm_private_dns_zone the IaC
+#     declares (rendered `azurerm_private_dns_zone.<name>.id`, in whichever
+#     module declares it). That the zone is linked to the VNET is
+#     TAYZU_NET_005 (task 5.3), not this policy;
+#   - public_network_access_enabled = false, explicitly: the provider
+#     expresses it, and D4 names it. TAYZU_NET_001 (task 5.3) asserts it too,
+#     for the scenario "The database and the key vault are private".
+# The two references are matched with a JSONPath filter on the resource itself
+# (`$[?(@.<attribute> ...)]`), which is evaluated on the rendered value: a
+# plain attribute check reads a reference as "variable dependent" and reports
+# nothing, and a filter on the scalar (`<attribute>[?(...)]`) never matches.
+metadata:
+  id: 'TAYZU_DB_001'
+  name: 'The PostgreSQL server runs major 18, General Purpose, with private access in the delegated database subnet'
+  category: 'NETWORKING'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      attribute: 'version'
+      operator: 'equals'
+      value: '18'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      attribute: 'sku_name'
+      operator: 'starting_with'
+      value: 'GP_'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      attribute: '$[?(@.delegated_subnet_id == ''local.subnet_ids["database"]'')]'
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      attribute: "$[?(@.private_dns_zone_id =~ '^azurerm_private_dns_zone\\.[A-Za-z0-9_-]+\\.id$')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      attribute: 'public_network_access_enabled'
+      operator: 'equals'
+      value: false

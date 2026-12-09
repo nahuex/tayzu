@@ -1,0 +1,21 @@
+# TAYZU_DB_904, a fixture policy of apps/api/src/infra-database.test.ts
+# (046 task 5.1, design D2, D4; Q72): the Entra administrator's object id
+# comes from the root variable `operator_group_object_id`, the PIM operator
+# group that is also the only group granted Cloud Shell (D5, D17). The test
+# scans each environment with a copy of its variables file that sets the
+# variable to the sentinel below, which no real object id is (a real one is a
+# GUID, supplied at plan time and never committed); every Entra administrator
+# must then carry the sentinel. A literal object id, or one read from another
+# variable, fails. Never part of infra/__fixtures__/checkov, so CI's
+# infra-check.sh does not run it.
+metadata:
+  id: 'TAYZU_DB_904'
+  name: 'Fixture: the Entra administrator object id follows the root variable'
+  category: 'IAM'
+definition:
+  cond_type: 'attribute'
+  resource_types:
+    - 'azurerm_postgresql_flexible_server_active_directory_administrator'
+  attribute: 'object_id'
+  operator: 'equals'
+  value: 'tayzu-sentinel-operator-group'

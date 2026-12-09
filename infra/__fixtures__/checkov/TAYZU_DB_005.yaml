@@ -1,0 +1,67 @@
+# TAYZU_DB_005 (046 task 5.2, design D1, D4; Q7, Q53): high availability, when
+# the server has it, is declared explicitly as same-zone. D4: "high
+# availability in production only, declared explicitly as **same-zone**
+# (`high_availability.mode = "SameZone"`, Q53), because North Europe blocks
+# new zone-redundant deployments; zone-redundant HA is left to `049`, which
+# [...] switches through a reviewed IaC change when it is available"; D1:
+# "Environment differences are variables only: region, HA, [...]".
+#
+# azurerm 5.14.0, azurerm_postgresql_flexible_server, its high_availability
+# block (at most one; mode required, standby_availability_zone optional).
+# The server passes when:
+#   - it has no high_availability block at all; or
+#   - it has a static high_availability block with mode = "SameZone"; or
+#   - it has a `dynamic "high_availability"` block (the way the HCL makes the
+#     block depend on the root's `database_high_availability_enabled`) whose
+#     content sets mode = "SameZone" as a literal.
+# Any other mode (ZoneRedundant), or a mode that is not a literal, fails,
+# whatever the variable's value.
+#
+# Which environment has HA is not this policy: a YAML check cannot read the
+# variables file. Checkov 3.4.6 also keeps a dynamic block whose for_each is
+# empty (it renders the unexpanded block), so "no block when off" is read
+# from the rendered for_each. apps/api/src/infra-database.test.ts runs each
+# environment against the fixture probes TAYZU_DB_905 ("same-zone HA in
+# effect") and TAYZU_DB_906 ("no HA in effect"): production must have it and
+# the sandbox must not, and each flips with the variable.
+metadata:
+  id: 'TAYZU_DB_005'
+  name: 'PostgreSQL high availability, when declared, is same-zone'
+  category: 'BACKUP_AND_RECOVERY'
+definition:
+  or:
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'dynamic.high_availability'
+          operator: 'not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'high_availability'
+          operator: 'not_exists'
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'dynamic.high_availability'
+          operator: 'not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'high_availability.mode'
+          operator: 'equals'
+          value: 'SameZone'
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'dynamic.high_availability'
+          operator: 'exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'dynamic.high_availability.content.mode'
+          operator: 'equals'
+          value: 'SameZone'

@@ -975,6 +975,9 @@ evidence:
   (N4), required reviewers and branch rules (C4, C5, C6, Q12, Q42); DNS delegation and the managed certificate (Q6); the
   Front Door Private Link connection approved; the API's and the collector's ingress reading of N8
   confirmed.
+- **Database Entra administrator (Q72)**: the server's Entra administrator is created with the
+  operator group's object id and `principal_name = "tayzu-operators"`; the apply confirms whether the
+  name must equal the group's display name in Entra, and the IaC is corrected if so.
 - **Peer-to-peer encryption (Q71)**: after the first apply, a second plan shows no change to the
   environment, so `azurerm` does not reset `peerTrafficConfiguration.encryption.enabled`.
 - **Collector delivery (Q44, Q56, Q65)**: real ingestion from the collector's managed identity
@@ -1239,6 +1242,7 @@ recommended option except Q53's region. A later answer becomes a row from Q58 on
 | Q71 | Peer-to-peer encryption (found in task 4.4) | The pinned `azurerm` 5.14.0 exposes only `mutual_tls_enabled` (`peerAuthentication.mtls`); the peer-to-peer encryption of N12 is `peerTrafficConfiguration.encryption.enabled`, which has no `azurerm` attribute. Decision: the environment stays an `azurerm` resource and an `azapi_update_resource` in the same module sets `peerTrafficConfiguration.encryption.enabled = true` (D3's "`azapi` fills it"; `TAYZU_NET_008`). `049` gate: a second plan after the first apply shows no change, so `azurerm` does not reset the property. Answered by the human in chat on 2026-12-08, recommended option. |
 | Q72 | The database's Entra administrator (found in task 5.1) | D4 names "a PIM group as Entra administrator" and D17 has the PIM operator group set role passwords and pre-create `tayzu_migrator` from Cloud Shell. Decision: one group, the PIM operator group, is both the PostgreSQL Entra administrator and the only group granted Cloud Shell (D5, D17); one required, uncommitted root variable `operator_group_object_id` supplied in `049` as `TF_VAR_*`. Database administration is held only while the PIM assignment is active. Answered by the human in chat on 2026-12-09, recommended option. |
 | Q73 | New glibc findings in the API base image (CI on 2026-12-09) | Grype blocks on CVE-2026-84243 and CVE-2026-136270 (high) in `libc6` 2.41-12+deb13u5 of the distroless runtime base; the fix, 2.41-12+deb13u6, is in no distroless image yet. Decision: two audited waiver rows in `docs/security/dependencies.md`, the Q64 pattern, expiring 2027-01-08, with a reminder to move the digest once a fixed image is 14 days old. Answered by the human in chat on 2026-12-09, recommended option. |
+| Q74 | Source of the database administrator password (found in task 5.1) | `administrator_password_wo` keeps the value out of the state and the plan, but the design did not say where it comes from. Decision: a root ephemeral, sensitive variable `database_administrator_password` with `default = null`; the plan runs without it, so the plan identity never sees it, and only the apply receives it as `TF_VAR_database_administrator_password` from a secret of the `deploy-<env>` GitHub environment (required reviewers). The operator generates it in Cloud Shell and sets the secret with `gh secret set` from `openssl rand`, never pasting it (N22); `administrator_password_wo_version` is bumped by a reviewed change to rotate it. Answered by the human in chat on 2026-12-09, recommended option. |
 
 ## Open Questions
 

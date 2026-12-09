@@ -1,0 +1,43 @@
+# TAYZU_DB_007 (046 task 5.1, design D2, D4; Q41): the administrator
+# password never lands in the state. D2 "What the state holds": "the
+# PostgreSQL administrator password is a write-only argument, or, if the
+# pinned provider and OpenTofu have none, a placeholder that the operator
+# resets out of band after the first apply, under `ignore_changes`". Task 1.2
+# (design Context, "Administrator password (Q41)"): "`azurerm` 5.14.0 has
+# `administrator_password_wo` and `administrator_password_wo_version`, and
+# OpenTofu 1.11 and later stores write-only attributes as null, so D2's first
+# branch applies; the value comes from an ephemeral source". So the
+# placeholder under ignore_changes, D2's fallback, fails here.
+#
+# azurerm 5.14.0, azurerm_postgresql_flexible_server:
+#   - administrator_password (sensitive, stored in the state) is absent;
+#   - administrator_password_wo (write-only) is set, from an ephemeral source:
+#     a variable or an ephemeral resource, rendered `var.<name>` or
+#     `ephemeral.<type>.<name>.<attribute>` (Checkov 3.4.6 parses `ephemeral`
+#     blocks). A literal fails, and so does a data source, which would store
+#     the secret in the state;
+#   - administrator_password_wo_version is set, so that a rotation is a
+#     reviewed change of the version.
+# That no secret value is committed anywhere is task 5.4
+# (apps/api/src/infra-secrets.test.ts).
+metadata:
+  id: 'TAYZU_DB_007'
+  name: 'The PostgreSQL administrator password is a write-only argument from an ephemeral source'
+  category: 'SECRETS'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      attribute: 'administrator_password'
+      operator: 'not_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      attribute: "$[?(@.administrator_password_wo =~ '^(var\\.[A-Za-z0-9_-]+|ephemeral\\.[A-Za-z0-9_]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_.-]+)$')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      attribute: 'administrator_password_wo_version'
+      operator: 'exists'

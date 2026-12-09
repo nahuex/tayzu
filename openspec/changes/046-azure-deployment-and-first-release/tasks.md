@@ -284,7 +284,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 5. Data stores, vault, registry and the operator path
 
-- [ ] 5.1 The database server's data rules (design D4, Q41, Q45). Verify:
+- [x] 5.1 The database server's data rules (design D4, Q41, Q45). Verify:
       `apps/api/src/infra-database.test.ts` covers "Backups and TLS are set in both environments" with
       policies `TAYZU_DB_001` (major 18, private access in the delegated subnet), `TAYZU_DB_002`
       (`require_secure_transport` on and `azure.extensions` allowing `pg_trgm`), `TAYZU_DB_003` (7-day
@@ -292,7 +292,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       group as Entra administrator), `TAYZU_DB_006` (`log_connections` and `log_disconnections` on)
       and `TAYZU_DB_007` (the administrator password a write-only argument, or a placeholder under
       `ignore_changes`, per task 1.2).
-- [ ] 5.2 High availability by environment (design D4, Q7). Verify:
+- [x] 5.2 High availability by environment (design D4, Q7). Verify:
       `apps/api/src/infra-database.test.ts` covers "High availability differs by environment" with
       policy `TAYZU_DB_005` (`high_availability.mode = "SameZone"` declared explicitly when the HA
       variable is on, Q53; none when off), zero failed
