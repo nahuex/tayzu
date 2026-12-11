@@ -106,6 +106,16 @@ variable "database_high_availability_enabled" {
   type        = bool
 }
 
+variable "api_max_replicas" {
+  description = "The API app's replica ceiling, 3 in production and 2 in the sandbox; it always runs one replica at least (design D1, D6; Q33)."
+  type        = number
+
+  validation {
+    condition     = var.api_max_replicas >= 1 && floor(var.api_max_replicas) == var.api_max_replicas
+    error_message = "The API replica ceiling must be a positive whole number of replicas (design D6, Q33)."
+  }
+}
+
 variable "operator_group_object_id" {
   description = "Object id of the PIM operator group, the database's Entra administrator and the only group granted Cloud Shell (design D4, D17; Q72). Never committed: supplied in 049 as TF_VAR_operator_group_object_id."
   type        = string

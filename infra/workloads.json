@@ -143,6 +143,7 @@
         },
         { "name": "AZURE_CLIENT_ID", "value": "${client_id}" },
         { "name": "NODE_ENV", "value": "production" },
+        { "name": "PORT", "value": "3000" },
         { "name": "BETTER_AUTH_URL", "value": "https://${public_host_name}" },
         { "name": "ALLOWED_ORIGINS", "value": "https://${public_host_name}" },
         { "name": "INVITATION_LINK_BASE_URL", "value": "https://${public_host_name}" },

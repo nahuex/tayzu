@@ -95,6 +95,8 @@ const DECLARED_DIFFERENCES: ReadonlySet<string> = new Set([
   'waf_assets_rate_limit_threshold',
   // Task 5.2: high availability (D1 "HA"; D4, Q7, Q53 "in production only").
   'database_high_availability_enabled',
+  // Task 6.4: the API's replica ceiling (D1 "replica ceilings"; D6, Q33 "3 [...] and 2").
+  'api_max_replicas',
 ]);
 
 /**
@@ -470,5 +472,58 @@ describe('infra/environments: high availability in production only (046 D1, D4, 
 
   it('the high-availability key and values are not flagged as uncommitted inputs', () => {
     expect(uncommittedInputFindings({ [HIGH_AVAILABILITY_VARIABLE]: true })).toEqual([]);
+  });
+});
+
+/**
+ * `046` task 6.4 (design D1, D6; Resolved decision Q33): the API's replica ceilings, at the
+ * data level.
+ *
+ * - D6: "`minReplicas 1` (`openspec/project.md:113`), `maxReplicas` 3 in production and 2
+ *   in the sandbox (Q33: two replicas let `049` exercise the shared limiters)". Q33:
+ *   "API 3 in production and 2 in the sandbox; collector 1 (D6)".
+ * - D1 lists "replica ceilings" among the environment differences, so the variable,
+ *   `api_max_replicas`, is in `DECLARED_DIFFERENCES`: a positive integer in both files, 3
+ *   in production and 2 in the sandbox.
+ * - The ceiling is committed: D1's list of values that must not be committed does not name
+ *   it.
+ * - That the HCL reads it as the API app's `max_replicas`, with `min_replicas = 1`, is
+ *   `infra-containers.test.ts` (`TAYZU_APP_001` and its sentinel run).
+ */
+const REPLICA_CEILING_VARIABLE = 'api_max_replicas';
+
+const REPLICA_CEILINGS: Readonly<Record<Environment, number>> = {
+  production: 3,
+  sandbox: 2,
+};
+
+describe('infra/environments: the API replica ceilings (046 D1, D6, Q33)', () => {
+  it.each(ENVIRONMENTS)(`%s: ${REPLICA_CEILING_VARIABLE} is a positive integer`, (environment) => {
+    const record = readEnvironment(environment);
+    expect(
+      Object.keys(record),
+      `${REPLICA_CEILING_VARIABLE} is not in ${environment}${ENV_FILE_SUFFIX}`,
+    ).toContain(REPLICA_CEILING_VARIABLE);
+    const value = record[REPLICA_CEILING_VARIABLE];
+    expect(typeof value, `${REPLICA_CEILING_VARIABLE} is a number`).toBe('number');
+    expect(Number.isSafeInteger(value), `${REPLICA_CEILING_VARIABLE} is an integer`).toBe(true);
+    expect(value as number).toBeGreaterThanOrEqual(1);
+  });
+
+  it.each(ENVIRONMENTS)(
+    `%s: ${REPLICA_CEILING_VARIABLE} is Q33's ceiling (3 in production, 2 in the sandbox)`,
+    (environment) => {
+      expect(readEnvironment(environment)[REPLICA_CEILING_VARIABLE]).toBe(
+        REPLICA_CEILINGS[environment],
+      );
+    },
+  );
+
+  it('the replica ceiling is a declared difference (D1 "replica ceilings")', () => {
+    expect(DECLARED_DIFFERENCES.has(REPLICA_CEILING_VARIABLE)).toBe(true);
+  });
+
+  it('the replica ceiling key and values are not flagged as uncommitted inputs', () => {
+    expect(uncommittedInputFindings({ [REPLICA_CEILING_VARIABLE]: 3 })).toEqual([]);
   });
 });

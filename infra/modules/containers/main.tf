@@ -50,8 +50,10 @@ resource "azapi_update_resource" "peer_traffic_encryption" {
 # Its configuration (task 6.3) names a placeholder per root input; until the
 # email task (7.3) wires ACS, acs_endpoint and email_sender_address stay
 # unresolved and, once workload_secrets_ready is on, the precondition below
-# fails the plan, as for the purge-warning job. Task 6.4 completes its containers, probes and replica
-# bounds.
+# fails the plan, as for the purge-warning job. One replica at least, up to
+# the environment's ceiling (design D6, Q33; policy TAYZU_APP_001); probes on
+# the health route (TAYZU_APP_002); the application and the Cerbos sidecar,
+# reached on loopback only (design D7, Q50; TAYZU_APP_003).
 resource "azurerm_container_app" "api" {
   count = var.workload_secrets_ready ? 1 : 0
 
@@ -76,6 +78,9 @@ resource "azurerm_container_app" "api" {
   }
 
   template {
+    min_replicas = 1
+    max_replicas = var.api_max_replicas
+
     container {
       name   = "api"
       image  = var.api_image
@@ -97,6 +102,39 @@ resource "azurerm_container_app" "api" {
           secret_name = env.value.keyVaultSecret
         }
       }
+
+      # GET /healthz of apps/api/src/server.ts, on the port the ingress
+      # targets and the manifest's PORT sets. The startup probe gives the
+      # process about 50 seconds to listen; after that, a replica that stops
+      # answering for 30 seconds is restarted.
+      startup_probe {
+        transport               = "HTTP"
+        port                    = 3000
+        path                    = "/healthz"
+        interval_seconds        = 5
+        timeout                 = 3
+        failure_count_threshold = 10
+      }
+
+      liveness_probe {
+        transport               = "HTTP"
+        port                    = 3000
+        path                    = "/healthz"
+        interval_seconds        = 10
+        timeout                 = 3
+        failure_count_threshold = 3
+      }
+    }
+
+    # The Cerbos sidecar (design D7): no command or args, so it runs the
+    # image's `server --config=/config/cerbos.production.yaml`, which binds
+    # 127.0.0.1:3592 and 127.0.0.1:3593 only (Q50); CERBOS_ADDRESS points at
+    # the gRPC listener.
+    container {
+      name   = "cerbos"
+      image  = var.cerbos_image
+      cpu    = 0.25
+      memory = "0.5Gi"
     }
   }
 
@@ -110,9 +148,15 @@ resource "azurerm_container_app" "api" {
   }
 
   lifecycle {
+    # The pipeline owns the images, always by digest (design D6, D9; Q28).
+    ignore_changes = [
+      template[0].container[0].image,
+      template[0].container[1].image,
+    ]
+
     precondition {
-      condition     = var.api_image != null
-      error_message = "The API app needs an image (task 6.4)."
+      condition     = var.api_image != null && var.cerbos_image != null
+      error_message = "The API app needs the application and the Cerbos sidecar images (design D6, D7)."
     }
 
     precondition {
@@ -205,6 +249,9 @@ resource "azurerm_container_app" "otel_collector" {
   }
 
   lifecycle {
+    # The pipeline owns the images, always by digest (design D6, D9; Q28).
+    ignore_changes = [template[0].container[0].image]
+
     precondition {
       condition = alltrue([
         for entry in local.collector.env : can(templatestring(entry.value, local.collector_values))

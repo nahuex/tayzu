@@ -347,7 +347,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       `NODE_ENV=production`, `EMAIL_PROVIDER=acs`, `MOUNT_IDENTITY_ROUTES` from a variable defaulting to
       `false`, no `BETTER_AUTH_SECRET` or `ACS_CONNECTION_STRING`, every variable `loadConfig`
       requires outside test present).
-- [ ] 6.4 The API app's shape (design D6, Q33). Verify: `apps/api/src/infra-containers.test.ts`
+- [x] 6.4 The API app's shape (design D6, Q33). Verify: `apps/api/src/infra-containers.test.ts`
       covers policies `TAYZU_APP_001` (`minReplicas 1` and `maxReplicas` from the ceiling variable),
       `TAYZU_APP_002` (liveness and startup probes on `/healthz`) and `TAYZU_APP_003` (two containers,
       the sidecar's address on loopback) and a text rule of the same file asserting every container

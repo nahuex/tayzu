@@ -1,0 +1,76 @@
+# TAYZU_APP_003 (046 task 6.4, design D6, D7; Q50): the API app runs two
+# containers, the application and the Cerbos sidecar, and the sidecar is
+# reachable on loopback only. D6: "Containers: the application image
+# (command default) and the Cerbos sidecar image (D7) bound to loopback only
+# (Q50); `CERBOS_ADDRESS` points at loopback." D7: the sidecar image's
+# config/cerbos.production.yaml "binds `127.0.0.1:3592` (HTTP) and
+# `127.0.0.1:3593` (gRPC) (Q50)".
+#
+# azurerm 5.14.0, azurerm_container_app named tayzu-api (every other app
+# passes; the jobs' sidecars are task 6.5):
+#   - exactly two template.container blocks: one named `api` (the
+#     application image) and one named `cerbos` (the sidecar image);
+#   - the `cerbos` container sets neither `command` nor `args`, so it runs
+#     the image's own `server --config=/config/cerbos.production.yaml`, which
+#     binds loopback (an override such as `--set=server.grpcListenAddr=:3593`
+#     would bind every interface);
+#   - the ingress does not target the sidecar's ports, 3592 and 3593.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-containers.test.ts:
+#   - the API's `CERBOS_ADDRESS` (a value of infra/workloads.json, rendered
+#     into the `api` container by a dynamic block Checkov does not expand)
+#     is 127.0.0.1 and the gRPC port of config/cerbos.production.yaml;
+#   - that the root declares the API app, so the policy is never vacuous;
+#   - that every container's image is in lifecycle.ignore_changes (a text
+#     rule).
+metadata:
+  id: 'TAYZU_APP_003'
+  name: 'The API app runs the application and the Cerbos sidecar, the sidecar on loopback only'
+  category: 'NETWORKING'
+definition:
+  or:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app'
+      attribute: 'name'
+      operator: 'not_equals'
+      value: 'tayzu-api'
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: "template.container[?(@.name == 'api')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: "template.container[?(@.name == 'cerbos')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'template.container[1]'
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'template.container[2]'
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: "template.container[?(@.name == 'cerbos')].command"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: "template.container[?(@.name == 'cerbos')].args"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'ingress.target_port'
+          operator: 'not_within'
+          value:
+            - 3592
+            - 3593

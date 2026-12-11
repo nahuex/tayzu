@@ -1,0 +1,53 @@
+# TAYZU_APP_001 (046 task 6.4, design D6; Q33): the API app always runs one
+# replica and scales up to its per-environment ceiling. D6: "**API app**:
+# [...] `minReplicas 1` (`openspec/project.md:113`), `maxReplicas` 3 in
+# production and 2 in the sandbox (Q33: two replicas let `049` exercise the
+# shared limiters)". D1: "Environment differences are variables only:
+# region, HA, replica ceilings, [...]".
+#
+# azurerm 5.14.0, azurerm_container_app named tayzu-api (the `tayzu-<workload>`
+# name of D6; every other app passes, the collector is TAYZU_APP_005):
+#   - template.min_replicas = 1, declared (the provider leaves it unset and
+#     Azure then scales to zero, which openspec/project.md:113 rules out);
+#   - template.max_replicas declared and at least 1 (unset, Azure's default
+#     of 10 applies, which is not the ceiling of Q33).
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-containers.test.ts:
+#   - "from the ceiling variable": the test scans each environment again
+#     with a copy of its variables file whose `api_max_replicas` is a
+#     sentinel no environment has, against the fixture policy
+#     apps/api/src/__fixtures__/checkov-app-001/sentinel-checks/TAYZU_APP_901.yaml,
+#     so a literal ceiling, or one read from another variable, fails;
+#   - the ceilings themselves (3 and 2) are in the variables files, asserted
+#     by apps/api/src/infra-environments.test.ts;
+#   - that the root declares the API app, so the policy is never vacuous.
+metadata:
+  id: 'TAYZU_APP_001'
+  name: 'The API app runs one replica at least and scales up to its ceiling'
+  category: 'GENERAL_SECURITY'
+definition:
+  or:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app'
+      attribute: 'name'
+      operator: 'not_equals'
+      value: 'tayzu-api'
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'template.min_replicas'
+          operator: 'equals'
+          value: 1
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'template.max_replicas'
+          operator: 'exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'template.max_replicas'
+          operator: 'greater_than_or_equal'
+          value: 1

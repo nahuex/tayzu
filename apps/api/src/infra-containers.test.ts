@@ -1,0 +1,1074 @@
+/**
+ * `046` task 6.4 (design D1, D6, D7, D9, D15; Resolved decisions Q28, Q33, Q50): the API
+ * app's shape. D6: "**API app**: its ingress serves only the environment's VNET (D3, N8),
+ * used by the Private Link origin; `minReplicas 1` (`openspec/project.md:113`),
+ * `maxReplicas` 3 in production and 2 in the sandbox (Q33: two replicas let `049` exercise
+ * the shared limiters) [...]. Liveness and startup probes on `GET /healthz`. Containers: the
+ * application image (command default) and the Cerbos sidecar image (D7) bound to loopback
+ * only (Q50); `CERBOS_ADDRESS` points at loopback." And: "**Images are not owned by
+ * OpenTofu**: every container's `image` is in `lifecycle.ignore_changes`, so `apply`
+ * changes infrastructure and the pipeline changes images, always by digest (D9, Q28)."
+ * D15: "`infra-containers.test.ts` likewise holds a text rule for
+ * `lifecycle.ignore_changes`".
+ *
+ * Task 6.4 Verify: policies `TAYZU_APP_001` (`minReplicas 1` and `maxReplicas` from the
+ * ceiling variable), `TAYZU_APP_002` (liveness and startup probes on `/healthz`) and
+ * `TAYZU_APP_003` (two containers, the sidecar's address on loopback), and a text rule
+ * asserting every container image in `lifecycle.ignore_changes`; `infra-environments.test.ts`
+ * asserts the ceilings 3 and 2.
+ *
+ * ## Contract (red phase: the API app has one container, no probes, no replica bounds)
+ *
+ * - Policies, YAML under `infra/__fixtures__/checkov` (D2), each grading only the app named
+ *   `tayzu-api` (every other `azurerm_container_app` passes):
+ *   - `TAYZU_APP_001`: `template.min_replicas = 1` and `template.max_replicas` declared and
+ *     at least 1;
+ *   - `TAYZU_APP_002`: the container named `api` has a `liveness_probe` and a
+ *     `startup_probe`, each `transport = "HTTP"`, `port = 3000` (the port the app's ingress
+ *     targets) and `path = "/healthz"` (`server.ts`'s health route);
+ *   - `TAYZU_APP_003`: exactly two `template.container` blocks, one named `api` (the
+ *     application image) and one named `cerbos` (the sidecar image of D7); the `cerbos`
+ *     container sets neither `command` nor `args`, so it runs the image's own
+ *     `config/cerbos.production.yaml`, which binds loopback (Q50); the ingress does not
+ *     target the sidecar's ports, 3592 or 3593.
+ * - Zero failed checks for each policy with each environment's variables file.
+ * - Not vacuous: with each environment's variables file, each policy evaluates exactly one
+ *   app named `tayzu-api`, and passes it (Checkov ignores an unknown `--check` id, and
+ *   passes every other app).
+ * - "`maxReplicas` from the ceiling variable" (D1 "Environment differences are variables
+ *   only: [...] replica ceilings"), which a value check cannot see: each environment is
+ *   scanned again with a copy of its variables file whose root variable `api_max_replicas`
+ *   is a sentinel no environment has, against the fixture policy
+ *   `__fixtures__/checkov-app-001/sentinel-checks/TAYZU_APP_901.yaml`, which requires the
+ *   sentinel as the API app's `max_replicas`. A literal ceiling, or one read from another
+ *   variable, fails it. The values themselves (3 and 2) are `infra-environments.test.ts`.
+ * - "`CERBOS_ADDRESS` points at loopback": the API's variables are rendered from
+ *   `infra/workloads.json` by a dynamic block that Checkov does not expand, so this file
+ *   reads the manifest: the `tayzu-api` entry's `CERBOS_ADDRESS` is `127.0.0.1` and the
+ *   gRPC port that `config/cerbos.production.yaml` binds on `127.0.0.1` (D7, Q50).
+ * - The port: `main.ts` requires `PORT` (no default), so the `tayzu-api` entry of
+ *   `infra/workloads.json` sets `PORT` once, as a plain decimal value, equal to the API
+ *   ingress's `target_port` and to the `api` container's liveness and startup probe `port`
+ *   in `infra/modules/containers/main.tf`, each read from its file; and `main.ts` still
+ *   reads `env.PORT`, so a renamed variable breaks the test.
+ * - Text rule (D6 "every container's `image`"; D9, Q28): in every `.tf` file under
+ *   `infra/`, every `azurerm_container_app` and `azurerm_container_app_job` lists in its
+ *   `lifecycle { ignore_changes = [...] }` the path `template[0].container[<i>].image` of
+ *   each of its `container` blocks (static or `dynamic "container"`, counted in order) and
+ *   `template[0].init_container[<i>].image` of each `init_container`. `ignore_changes =
+ *   all` does not count: it would stop `apply` changing infrastructure. The rule covers the
+ *   collector app and the jobs too ("every container").
+ * - Self-tests over `__fixtures__/checkov-app-00{1,2,3}/` (never part of `infra/`): each
+ *   policy fails each bad resource and passes each good one; the sentinel policy passes a
+ *   ceiling from the variable and fails a literal one and one from another variable; the
+ *   text rule flags each missing image path.
+ * - The pinned Checkov cannot run: the test fails with the runner's message, never skips
+ *   (D2; the runner's own failure tests are in `infra-network.test.ts`).
+ *
+ * ## The shape the implementation needs (for the implementer)
+ *
+ * - A root variable `api_max_replicas` (`type = number`), set in
+ *   `infra/environments/<env>.tfvars.json` (production 3, sandbox 2), passed to
+ *   `module "containers"`, which sets the API app's `template.max_replicas` from it, with
+ *   `template.min_replicas = 1`.
+ * - The API app's containers: `api` (the application image, `var.api_image`, with the
+ *   probes above) and `cerbos` (the sidecar image built by the release, a variable like
+ *   `var.api_image`; no `command`, no `args`). The API's ingress keeps `target_port = 3000`,
+ *   and the manifest's `tayzu-api` entry gains `{ "name": "PORT", "value": "3000" }`.
+ * - `lifecycle.ignore_changes` of the API app lists `template[0].container[0].image` and
+ *   `template[0].container[1].image`; the collector app lists its container's image too.
+ */
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { isRecord, safeCopy } from '../../../scripts/ci/safe-json.js';
+import {
+  CHECKOV_EXTERNAL_CHECKS_DIR,
+  describeResult,
+  environmentVarFiles,
+  INFRA_DIR,
+  outcomeOf,
+  registeredPolicyIds,
+  REPO_ROOT,
+  runCheckov,
+  type CheckovPolicyOutcome,
+  type CheckovReport,
+  type CheckovResult,
+} from './__fixtures__/checkov-runner.js';
+
+const APP_POLICIES = [
+  { id: 'TAYZU_APP_001', about: 'minReplicas 1 and a declared ceiling' },
+  { id: 'TAYZU_APP_002', about: 'liveness and startup probes on /healthz' },
+  { id: 'TAYZU_APP_003', about: 'the application and the Cerbos sidecar on loopback' },
+] as const;
+
+type AppPolicyId = (typeof APP_POLICIES)[number]['id'];
+
+const APP_POLICY_IDS: AppPolicyId[] = APP_POLICIES.map((policy) => policy.id);
+
+const CONTAINER_APP = 'azurerm_container_app';
+const CONTAINER_APP_JOB = 'azurerm_container_app_job';
+/** The API app's name (the `tayzu-<workload>` names of D6). */
+const API_APP_NAME = 'tayzu-api';
+
+/** The root variable of the API's replica ceiling (D1 "replica ceilings", D6, Q33). */
+const CEILING_VARIABLE = 'api_max_replicas';
+/** A ceiling no environment has; `TAYZU_APP_901.yaml` requires it on the API app. */
+const SENTINEL_CEILING = 87;
+const SENTINEL_POLICY = 'TAYZU_APP_901';
+
+const FIXTURES_ROOT = fileURLToPath(new URL('./__fixtures__/', import.meta.url));
+const SENTINEL_CHECKS_DIR = join(FIXTURES_ROOT, 'checkov-app-001', 'sentinel-checks');
+
+const WORKLOADS_PATH = join(INFRA_DIR, 'workloads.json');
+const CERBOS_PRODUCTION_CONFIG = join(REPO_ROOT, 'config', 'cerbos.production.yaml');
+
+/** Each Checkov container takes about 10 s to start; the runs go in parallel. */
+const CHECKOV_TIMEOUT_MS = 300_000;
+
+const ENVIRONMENTS = environmentVarFiles();
+const environmentNames = ENVIRONMENTS.map(({ environment }) => environment);
+
+function fixtureDir(policy: AppPolicyId): string {
+  return join(FIXTURES_ROOT, `checkov-app-${policy.slice(-3)}`);
+}
+
+function unsafeKey(): never {
+  throw new Error('a JSON file holds an unsafe key (__proto__, constructor or prototype)');
+}
+
+function readJsonObject(path: string): Record<string, unknown> {
+  const copy = safeCopy(JSON.parse(readFileSync(path, 'utf8')) as unknown, unsafeKey);
+  if (!isRecord(copy)) throw new Error(`${path} is not a JSON object`);
+  return copy;
+}
+
+/**
+ * A copy of a variables file with the ceiling set to the sentinel, written under `dir`.
+ * The key is set whether or not the file already has it: a file without it is reported by
+ * the sentinel run (nothing passes) and by `infra-environments.test.ts`.
+ */
+function writeSentinelVarFile(source: string, dir: string): string {
+  const target = join(dir, basename(source).replace(/\.tfvars\.json$/, '.sentinel.tfvars.json'));
+  writeFileSync(
+    target,
+    JSON.stringify({ ...readJsonObject(source), [CEILING_VARIABLE]: SENTINEL_CEILING }),
+  );
+  return target;
+}
+
+/**
+ * The resource type of a Checkov address: the segment before the resource name, for
+ * example `azurerm_container_app` in `module.containers.azurerm_container_app.api`.
+ */
+function resourceType(address: string): string {
+  const match = /([a-z0-9_]+)\.[^.[]+(?:\[[^\]]*\])?$/.exec(address);
+  return match?.[1] ?? '';
+}
+
+function resources(results: readonly CheckovResult[]): string[] {
+  return [...new Set(results.map((result) => result.resource))].sort();
+}
+
+/** The container apps among `results` whose source declares `name = "tayzu-api"`. */
+function apiApps(results: readonly CheckovResult[]): CheckovResult[] {
+  const nameLine = new RegExp(`^\\s*name\\s*=\\s*"${API_APP_NAME}"\\s*$`, 'm');
+  return results.filter(
+    (result) => resourceType(result.resource) === CONTAINER_APP && nameLine.test(result.code),
+  );
+}
+
+let scratch = '';
+const appRuns = new Map<string, CheckovReport>();
+const sentinelRuns = new Map<string, CheckovReport>();
+const appFixtureRuns = new Map<AppPolicyId, CheckovReport>();
+let sentinelFixtureRun: CheckovReport | undefined;
+
+beforeAll(async () => {
+  scratch = mkdtempSync(join(tmpdir(), 'tayzu-checkov-app-'));
+  const environmentRuns = ENVIRONMENTS.map(async ({ environment, path }) => {
+    const [real, sentinel] = await Promise.all([
+      runCheckov({ checks: APP_POLICY_IDS, varFile: path }),
+      runCheckov({
+        checks: [SENTINEL_POLICY],
+        varFile: writeSentinelVarFile(path, scratch),
+        externalChecksDir: SENTINEL_CHECKS_DIR,
+      }),
+    ]);
+    appRuns.set(environment, real);
+    sentinelRuns.set(environment, sentinel);
+  });
+  const fixtureRuns = APP_POLICY_IDS.map(async (policy) => {
+    const directory = fixtureDir(policy);
+    appFixtureRuns.set(
+      policy,
+      await runCheckov({
+        checks: [policy],
+        varFile: join(directory, 'fixture.tfvars.json'),
+        directory,
+      }),
+    );
+  });
+  const sentinelFixture = (async () => {
+    const directory = fixtureDir('TAYZU_APP_001');
+    sentinelFixtureRun = await runCheckov({
+      checks: [SENTINEL_POLICY],
+      varFile: writeSentinelVarFile(join(directory, 'fixture.tfvars.json'), scratch),
+      directory,
+      externalChecksDir: SENTINEL_CHECKS_DIR,
+    });
+  })();
+  await Promise.all([...environmentRuns, ...fixtureRuns, sentinelFixture]);
+}, CHECKOV_TIMEOUT_MS);
+
+afterAll(() => {
+  if (scratch !== '') rmSync(scratch, { recursive: true, force: true });
+});
+
+function appRun(environment: string): CheckovReport {
+  const found = appRuns.get(environment);
+  if (found === undefined) throw new Error(`no Checkov run of the app policies for ${environment}`);
+  return found;
+}
+
+function sentinelRun(environment: string): CheckovPolicyOutcome {
+  const found = sentinelRuns.get(environment);
+  if (found === undefined) throw new Error(`no sentinel Checkov run for ${environment}`);
+  return outcomeOf(found, SENTINEL_POLICY);
+}
+
+function appFixture(policy: AppPolicyId): CheckovPolicyOutcome {
+  const report = appFixtureRuns.get(policy);
+  if (report === undefined) throw new Error(`no Checkov run of the ${policy} fixture`);
+  return outcomeOf(report, policy);
+}
+
+function sentinelFixture(): CheckovPolicyOutcome {
+  if (sentinelFixtureRun === undefined) throw new Error('no sentinel run of the app-001 fixture');
+  return outcomeOf(sentinelFixtureRun, SENTINEL_POLICY);
+}
+
+const environmentPolicyPairs = environmentNames.flatMap((environment) =>
+  APP_POLICIES.map((policy) => ({ environment, ...policy })),
+);
+
+describe("infra: the API app's replicas, probes and sidecar (046 D6, Q33, Q50)", () => {
+  it.each(APP_POLICY_IDS)('%s is a policy registered under infra/__fixtures__/checkov', (id) => {
+    expect(
+      [...registeredPolicyIds()],
+      `no policy with id ${id} in ${CHECKOV_EXTERNAL_CHECKS_DIR}`,
+    ).toContain(id);
+  });
+
+  it.each(environmentPolicyPairs)(
+    '$environment: zero failed $id checks ($about) with the environment variables file',
+    ({ environment, id }) => {
+      const outcome = outcomeOf(appRun(environment), id);
+      expect(outcome.failed.map(describeResult), `resources failing ${id}`).toEqual([]);
+    },
+  );
+
+  it.each(environmentPolicyPairs)(
+    '$environment: $id evaluates exactly one app named tayzu-api, and passes it ($about)',
+    ({ environment, id }) => {
+      const outcome = outcomeOf(appRun(environment), id);
+      expect(
+        apiApps([...outcome.passed, ...outcome.failed]).map(describeResult),
+        `${id} evaluated ${CONTAINER_APP} named "${API_APP_NAME}" (the root declares exactly one)`,
+      ).toHaveLength(1);
+      expect(
+        apiApps(outcome.passed).map(describeResult),
+        `${id} passed no ${CONTAINER_APP} named "${API_APP_NAME}"`,
+      ).toHaveLength(1);
+    },
+  );
+
+  it.each(environmentNames)(
+    `%s: the API app's maxReplicas comes from the root variable ${CEILING_VARIABLE}`,
+    (environment) => {
+      const outcome = sentinelRun(environment);
+      expect(
+        outcome.failed.map(describeResult),
+        `API apps whose max_replicas does not follow ${CEILING_VARIABLE} (a literal ceiling, ` +
+          `or another variable)`,
+      ).toEqual([]);
+      expect(
+        apiApps(outcome.passed).map(describeResult),
+        `no API app took the sentinel ceiling ${String(SENTINEL_CEILING)} of ${CEILING_VARIABLE}: ` +
+          'the root does not pass it to the app',
+      ).toHaveLength(1);
+    },
+  );
+
+  it("the API's CERBOS_ADDRESS points at the sidecar's gRPC listener on loopback (D6, D7, Q50)", () => {
+    const config = readFileSync(CERBOS_PRODUCTION_CONFIG, 'utf8');
+    const listen = /^\s*grpcListenAddr:\s*['"]?([^'"\s]+)['"]?\s*$/m.exec(config)?.[1];
+    expect(listen, `no grpcListenAddr in ${CERBOS_PRODUCTION_CONFIG}`).toBeDefined();
+    const [host, port] = (listen ?? '').split(':');
+    expect(host, 'the sidecar binds its gRPC listener on loopback only (Q50)').toBe('127.0.0.1');
+    expect(port ?? '', 'the gRPC listener has a port').toMatch(/^\d+$/);
+
+    const manifest = readJsonObject(WORKLOADS_PATH);
+    const apps = manifest.apps;
+    const api = isRecord(apps) ? apps[API_APP_NAME] : undefined;
+    expect(isRecord(api), `infra/workloads.json has no apps.${API_APP_NAME}`).toBe(true);
+    const env = isRecord(api) && Array.isArray(api.env) ? (api.env as unknown[]) : [];
+    const values = env
+      .filter(isRecord)
+      .filter((entry) => entry.name === 'CERBOS_ADDRESS')
+      .map((entry) => entry.value);
+    expect(values, `apps.${API_APP_NAME} sets CERBOS_ADDRESS once, as a plain value`).toEqual([
+      `127.0.0.1:${port ?? ''}`,
+    ]);
+  });
+});
+
+/**
+ * The API process listens on the port its ingress and its probes target (D6). `main.ts`
+ * requires `PORT` (no default), so the manifest's `tayzu-api` entry must set it, as a plain
+ * decimal value, to the `target_port` of the API app's ingress and to the `port` of the
+ * `api` container's liveness and startup probes in `infra/modules/containers/main.tf`.
+ * Both sides are read from the files; `PORT` is a Setting (`docs/security/secrets.md`),
+ * never a secret, and an API-only variable (no job receives it).
+ */
+const API_ENTRY_POINT = join(REPO_ROOT, 'apps', 'api', 'src', 'main.ts');
+const CONTAINERS_MODULE = join(INFRA_DIR, 'modules', 'containers', 'main.tf');
+const PORT_VARIABLE = 'PORT';
+
+/** The API app's resource block in the containers module, found by `name = "tayzu-api"`. */
+function apiAppBlock(): HclBlock | undefined {
+  const body = parseHcl(readFileSync(CONTAINERS_MODULE, 'utf8'));
+  return blocksOf(body, 'resource').find(
+    (block) =>
+      block.labels[0] === CONTAINER_APP &&
+      block.body.attributes.some(
+        (attribute) => attribute.name === 'name' && attribute.expression === `"${API_APP_NAME}"`,
+      ),
+  );
+}
+
+function attributeExpression(block: HclBlock | undefined, name: string): string | undefined {
+  return block?.body.attributes.find((attribute) => attribute.name === name)?.expression;
+}
+
+describe('infra: the API listens on the port its ingress and probes target (046 D6)', () => {
+  it("the API's PORT (infra/workloads.json) is its ingress target_port and its probes' port, and main.ts reads PORT", () => {
+    const entryPoint = readFileSync(API_ENTRY_POINT, 'utf8');
+    expect(
+      /\benv\[\s*['"]PORT['"]\s*\]|\benv\.PORT\b/.test(entryPoint),
+      `${relative(REPO_ROOT, API_ENTRY_POINT)} no longer reads env.PORT`,
+    ).toBe(true);
+
+    const apps = readJsonObject(WORKLOADS_PATH).apps;
+    const api = isRecord(apps) ? apps[API_APP_NAME] : undefined;
+    expect(isRecord(api), `infra/workloads.json has no apps.${API_APP_NAME}`).toBe(true);
+    const env = isRecord(api) && Array.isArray(api.env) ? (api.env as unknown[]) : [];
+    const ports = env
+      .filter(isRecord)
+      .filter((entry) => entry.name === PORT_VARIABLE)
+      .map((entry) => entry.value);
+    expect(ports, `apps.${API_APP_NAME}.env sets ${PORT_VARIABLE} exactly once`).toHaveLength(1);
+    const port = ports[0];
+    expect(typeof port, `${PORT_VARIABLE} is a plain string value`).toBe('string');
+    expect(port, `${PORT_VARIABLE} is a plain decimal port, not a placeholder`).toMatch(
+      /^[1-9]\d{0,4}$/,
+    );
+
+    const app = apiAppBlock();
+    expect(
+      app,
+      `no ${CONTAINER_APP} named "${API_APP_NAME}" in ${CONTAINERS_MODULE}`,
+    ).toBeDefined();
+    const ingress = app === undefined ? [] : blocksOf(app.body, 'ingress');
+    expect(ingress, 'the API app has one ingress block').toHaveLength(1);
+    expect(
+      attributeExpression(ingress[0], 'target_port'),
+      `the API ingress targets ${PORT_VARIABLE}`,
+    ).toBe(port);
+
+    const containers = (app === undefined ? [] : blocksOf(app.body, 'template')).flatMap(
+      (template) => blocksOf(template.body, 'container'),
+    );
+    const application = containers.find(
+      (container) => attributeExpression(container, 'name') === '"api"',
+    );
+    expect(application, 'the API app has a container named "api"').toBeDefined();
+    for (const probe of ['liveness_probe', 'startup_probe']) {
+      const probes = application === undefined ? [] : blocksOf(application.body, probe);
+      expect(probes, `the "api" container has one ${probe}`).toHaveLength(1);
+      expect(attributeExpression(probes[0], 'port'), `the ${probe} targets ${PORT_VARIABLE}`).toBe(
+        port,
+      );
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// The text rule: every container image is in lifecycle.ignore_changes (D6, D9, Q28).
+// A small HCL reader, as in infra-state.test.ts: comments stripped, then blocks and
+// attributes.
+// ---------------------------------------------------------------------------------------
+
+interface HclAttribute {
+  readonly name: string;
+  /** The expression's source text, trimmed. */
+  readonly expression: string;
+}
+
+interface HclBody {
+  readonly attributes: readonly HclAttribute[];
+  readonly blocks: readonly HclBlock[];
+}
+
+interface HclBlock {
+  readonly type: string;
+  readonly labels: readonly string[];
+  readonly body: HclBody;
+}
+
+const IDENTIFIER = /[A-Za-z_][A-Za-z0-9_-]*/y;
+const HEREDOC_START = /<<(-?)([A-Za-z_][A-Za-z0-9_-]*)[ \t]*\r?\n/y;
+
+function lineOf(text: string, position: number): number {
+  return text.slice(0, position).split('\n').length;
+}
+
+function readError(text: string, position: number, message: string): Error {
+  return new Error(`HCL reader: ${message} at line ${String(lineOf(text, position))}`);
+}
+
+/** The index just past a template interpolation `${ ... }` or directive `%{ ... }`. */
+function skipTemplate(text: string, start: number): number {
+  let depth = 0;
+  let i = start + 1; // at the `{`
+  while (i < text.length) {
+    const ch = text.charAt(i);
+    if (ch === '"') {
+      i = skipString(text, i);
+      continue;
+    }
+    if (ch === '{') depth += 1;
+    if (ch === '}') {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+    i += 1;
+  }
+  throw readError(text, start, 'unterminated template interpolation');
+}
+
+/** The index just past the quoted string that starts at `start`. */
+function skipString(text: string, start: number): number {
+  let i = start + 1;
+  while (i < text.length) {
+    const ch = text.charAt(i);
+    if (ch === '\\') {
+      i += 2;
+      continue;
+    }
+    if ((ch === '$' || ch === '%') && text.charAt(i + 1) === '{') {
+      i = skipTemplate(text, i);
+      continue;
+    }
+    if (ch === '"') return i + 1;
+    if (ch === '\n') break;
+    i += 1;
+  }
+  throw readError(text, start, 'unterminated string');
+}
+
+/** The index just past the heredoc that starts at `start`, or `undefined` if none does. */
+function skipHeredoc(text: string, start: number): number | undefined {
+  HEREDOC_START.lastIndex = start;
+  const match = HEREDOC_START.exec(text);
+  if (match === null) return undefined;
+  const marker = match[2] ?? '';
+  let lineStart = start + match[0].length;
+  while (lineStart < text.length) {
+    const newline = text.indexOf('\n', lineStart);
+    const lineEnd = newline === -1 ? text.length : newline;
+    if (text.slice(lineStart, lineEnd).trim() === marker) return lineEnd;
+    lineStart = lineEnd + 1;
+  }
+  throw readError(text, start, `unterminated heredoc ${marker}`);
+}
+
+/** The text with every comment replaced by spaces; strings and heredocs copied as they are. */
+function stripHclComments(text: string): string {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text.charAt(i);
+    const next = text.charAt(i + 1);
+    if (ch === '"') {
+      const end = skipString(text, i);
+      out += text.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '<' && next === '<') {
+      const end = skipHeredoc(text, i);
+      if (end !== undefined) {
+        out += text.slice(i, end);
+        i = end;
+        continue;
+      }
+    }
+    if (ch === '#' || (ch === '/' && next === '/')) {
+      while (i < text.length && text.charAt(i) !== '\n') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      const end = text.indexOf('*/', i + 2);
+      if (end === -1) throw readError(text, i, 'unterminated block comment');
+      out += text.slice(i, end + 2).replace(/[^\n]/g, ' ');
+      i = end + 2;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function skipBlank(text: string, start: number, newlines: boolean): number {
+  let i = start;
+  while (i < text.length) {
+    const ch = text.charAt(i);
+    if (ch === ' ' || ch === '\t' || ch === '\r' || (newlines && ch === '\n')) i += 1;
+    else break;
+  }
+  return i;
+}
+
+function readIdentifier(text: string, start: number): string | undefined {
+  IDENTIFIER.lastIndex = start;
+  const match = IDENTIFIER.exec(text);
+  return match === null ? undefined : match[0];
+}
+
+/** An attribute's expression, up to the end of its line at bracket depth 0. */
+function readExpression(text: string, start: number): { expression: string; end: number } {
+  let depth = 0;
+  let i = start;
+  while (i < text.length) {
+    const ch = text.charAt(i);
+    if (ch === '"') {
+      i = skipString(text, i);
+      continue;
+    }
+    if (ch === '<' && text.charAt(i + 1) === '<') {
+      const end = skipHeredoc(text, i);
+      if (end !== undefined) {
+        i = end;
+        continue;
+      }
+    }
+    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth === 0 && ch === '}') break; // the enclosing one-line block closes
+      depth -= 1;
+      if (depth < 0) throw readError(text, i, `unbalanced ${ch}`);
+    }
+    if (ch === '\n' && depth === 0) break;
+    i += 1;
+  }
+  if (depth !== 0) throw readError(text, start, 'unbalanced expression');
+  const expression = text.slice(start, i).trim();
+  if (expression === '') throw readError(text, start, 'empty expression');
+  return { expression, end: i };
+}
+
+function readBody(text: string, start: number, nested: boolean): { body: HclBody; end: number } {
+  const attributes: HclAttribute[] = [];
+  const blocks: HclBlock[] = [];
+  let i = start;
+  for (;;) {
+    i = skipBlank(text, i, true);
+    if (i >= text.length) {
+      if (nested) throw readError(text, start, 'unterminated block');
+      return { body: { attributes, blocks }, end: i };
+    }
+    if (text.charAt(i) === '}') {
+      if (!nested) throw readError(text, i, 'unexpected }');
+      return { body: { attributes, blocks }, end: i + 1 };
+    }
+    const name = readIdentifier(text, i);
+    if (name === undefined)
+      throw readError(text, i, `unexpected ${JSON.stringify(text.charAt(i))}`);
+    i = skipBlank(text, i + name.length, false);
+    if (text.charAt(i) === '=' && text.charAt(i + 1) !== '=') {
+      const { expression, end } = readExpression(text, i + 1);
+      attributes.push({ name, expression });
+      i = end;
+      continue;
+    }
+    const labels: string[] = [];
+    for (;;) {
+      i = skipBlank(text, i, false);
+      const ch = text.charAt(i);
+      if (ch === '{') break;
+      if (ch === '"') {
+        const end = skipString(text, i);
+        labels.push(text.slice(i + 1, end - 1));
+        i = end;
+        continue;
+      }
+      const label = readIdentifier(text, i);
+      if (label === undefined) {
+        throw readError(text, i, `expected a block label or { after ${name}`);
+      }
+      labels.push(label);
+      i += label.length;
+    }
+    const inner = readBody(text, i + 1, true);
+    blocks.push({ type: name, labels, body: inner.body });
+    i = inner.end;
+  }
+}
+
+function parseHcl(text: string): HclBody {
+  return readBody(stripHclComments(text), 0, false).body;
+}
+
+function blocksOf(body: HclBody, type: string): HclBlock[] {
+  return body.blocks.filter((block) => block.type === type);
+}
+
+/** The resource types whose containers' images the pipeline owns (D6, D9). */
+const WORKLOAD_TYPES: ReadonlySet<string> = new Set([CONTAINER_APP, CONTAINER_APP_JOB]);
+
+/** The image paths a workload's template declares, in order (`template[0].<kind>[<i>].image`). */
+function imagePaths(resource: HclBlock): string[] {
+  const paths: string[] = [];
+  blocksOf(resource.body, 'template').forEach((template, t) => {
+    for (const kind of ['container', 'init_container']) {
+      let index = 0;
+      for (const block of template.body.blocks) {
+        const isKind =
+          block.type === kind || (block.type === 'dynamic' && block.labels[0] === kind);
+        if (!isKind) continue;
+        paths.push(`template[${String(t)}].${kind}[${String(index)}].image`);
+        index += 1;
+      }
+    }
+  });
+  return paths;
+}
+
+/** The entries of `[a, b, ...]`, split at bracket depth 0, whitespace removed. */
+function listEntries(expression: string): string[] | undefined {
+  const text = expression.trim();
+  if (!text.startsWith('[') || !text.endsWith(']')) return undefined;
+  const entries: string[] = [];
+  let depth = 0;
+  let current = '';
+  for (const ch of text.slice(1, -1)) {
+    if (ch === '[' || ch === '(' || ch === '{') depth += 1;
+    if (ch === ']' || ch === ')' || ch === '}') depth -= 1;
+    if (ch === ',' && depth === 0) {
+      entries.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  entries.push(current);
+  return entries.map((entry) => entry.replace(/\s+/g, '')).filter((entry) => entry !== '');
+}
+
+/** One `<type>.<name>` per container app and job of `text`, with its image findings. */
+function imageIgnoreFindings(text: string): {
+  readonly inspected: string[];
+  readonly findings: string[];
+} {
+  const inspected: string[] = [];
+  const findings: string[] = [];
+  for (const resource of blocksOf(parseHcl(text), 'resource')) {
+    const [type, name] = resource.labels;
+    if (type === undefined || name === undefined || !WORKLOAD_TYPES.has(type)) continue;
+    const address = `${type}.${name}`;
+    inspected.push(address);
+    const ignored = new Set<string>();
+    for (const lifecycle of blocksOf(resource.body, 'lifecycle')) {
+      for (const attribute of lifecycle.body.attributes) {
+        if (attribute.name !== 'ignore_changes') continue;
+        if (attribute.expression.trim() === 'all') {
+          findings.push(
+            `${address}: ignore_changes = all would stop apply changing its infrastructure`,
+          );
+          continue;
+        }
+        const entries = listEntries(attribute.expression);
+        if (entries === undefined) {
+          findings.push(`${address}: ignore_changes is not a list of attribute paths`);
+          continue;
+        }
+        for (const entry of entries) ignored.add(entry);
+      }
+    }
+    for (const path of imagePaths(resource)) {
+      if (!ignored.has(path)) {
+        findings.push(`${address}: ${path} is not in lifecycle.ignore_changes`);
+      }
+    }
+  }
+  return { inspected, findings };
+}
+
+function tfFilesUnder(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir)) {
+    if (entry === '__fixtures__' || entry.startsWith('.')) continue;
+    const path = join(dir, entry);
+    if (statSync(path).isDirectory()) out.push(...tfFilesUnder(path));
+    else if (entry.endsWith('.tf')) out.push(path);
+  }
+  return out.sort();
+}
+
+function realImageFindings(): { inspected: string[]; findings: string[] } {
+  const inspected: string[] = [];
+  const findings: string[] = [];
+  for (const path of tfFilesUnder(INFRA_DIR)) {
+    const file = relative(REPO_ROOT, path);
+    const result = imageIgnoreFindings(readFileSync(path, 'utf8'));
+    inspected.push(...result.inspected.map((address) => `${file}: ${address}`));
+    findings.push(...result.findings.map((finding) => `${file}: ${finding}`));
+  }
+  return { inspected, findings };
+}
+
+describe('infra: every container image is in lifecycle.ignore_changes (046 D6, D9, Q28)', () => {
+  it('every container app and job under infra/ ignores the image of each of its containers', () => {
+    const { findings } = realImageFindings();
+    expect(findings, 'container images OpenTofu would own (the pipeline owns them)').toEqual([]);
+  });
+
+  it('the rule inspects the API app, the collector app and the jobs', () => {
+    const { inspected } = realImageFindings();
+    expect(inspected).toEqual(
+      expect.arrayContaining([
+        'infra/modules/containers/main.tf: azurerm_container_app.api',
+        'infra/modules/containers/main.tf: azurerm_container_app.otel_collector',
+        'infra/modules/containers/main.tf: azurerm_container_app_job.this',
+      ]),
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// Self-tests: the policies, the sentinel policy and the text rule are not vacuous.
+// ---------------------------------------------------------------------------------------
+
+interface SelfTestCase {
+  readonly resource: string;
+  readonly why: string;
+}
+
+const SELF_TESTS: Readonly<
+  Record<
+    AppPolicyId,
+    { readonly passes: readonly SelfTestCase[]; readonly fails: readonly SelfTestCase[] }
+  >
+> = {
+  TAYZU_APP_001: {
+    passes: [
+      {
+        resource: 'azurerm_container_app.from_variable',
+        why: 'one replica, the ceiling from the root variable',
+      },
+      { resource: 'module.containers.azurerm_container_app.api', why: 'the same in a module' },
+      {
+        resource: 'azurerm_container_app.literal_ceiling',
+        why: 'a literal ceiling (caught by the sentinel run, not by the policy)',
+      },
+      {
+        resource: 'azurerm_container_app.other_variable',
+        why: 'a ceiling from another variable (caught by the sentinel run)',
+      },
+      { resource: 'azurerm_container_app.not_the_api', why: 'another app, no replica bounds' },
+    ],
+    fails: [
+      { resource: 'azurerm_container_app.min_zero', why: 'scales to zero' },
+      {
+        resource: 'azurerm_container_app.min_unset',
+        why: 'the minimum left to the provider (zero)',
+      },
+      { resource: 'azurerm_container_app.min_two', why: 'two replicas at least, not one' },
+      {
+        resource: 'azurerm_container_app.max_unset',
+        why: "the ceiling left to Azure's default of 10",
+      },
+      { resource: 'azurerm_container_app.max_zero', why: 'a ceiling of zero' },
+    ],
+  },
+  TAYZU_APP_002: {
+    passes: [
+      {
+        resource: 'azurerm_container_app.compliant',
+        why: 'both probes on the application container, the sidecar beside it',
+      },
+      {
+        resource: 'azurerm_container_app.one_container',
+        why: 'both probes, the application container alone',
+      },
+      { resource: 'module.containers.azurerm_container_app.api', why: 'the same in a module' },
+      { resource: 'azurerm_container_app.not_the_api', why: 'another app, no probe' },
+    ],
+    fails: [
+      { resource: 'azurerm_container_app.no_probes', why: 'no probe at all' },
+      { resource: 'azurerm_container_app.no_liveness', why: 'no liveness probe' },
+      { resource: 'azurerm_container_app.no_startup', why: 'no startup probe' },
+      {
+        resource: 'azurerm_container_app.readiness_only',
+        why: 'a readiness probe on /healthz instead of liveness and startup',
+      },
+      {
+        resource: 'azurerm_container_app.liveness_other_path',
+        why: 'the liveness probe on /',
+      },
+      {
+        resource: 'azurerm_container_app.startup_other_path',
+        why: 'the startup probe on another route',
+      },
+      { resource: 'azurerm_container_app.liveness_tcp', why: 'a TCP liveness probe' },
+      {
+        resource: 'azurerm_container_app.startup_other_port',
+        why: "the startup probe on the sidecar's port",
+      },
+      {
+        resource: 'azurerm_container_app.probes_on_sidecar',
+        why: 'both probes on the sidecar, none on the application',
+      },
+    ],
+  },
+  TAYZU_APP_003: {
+    passes: [
+      {
+        resource: 'azurerm_container_app.compliant',
+        why: 'the application and the sidecar, the ingress on the application',
+      },
+      { resource: 'module.containers.azurerm_container_app.api', why: 'the same in a module' },
+      { resource: 'azurerm_container_app.not_the_api', why: 'another app, one container' },
+    ],
+    fails: [
+      { resource: 'azurerm_container_app.one_container', why: 'no sidecar' },
+      { resource: 'azurerm_container_app.three_containers', why: 'a third container' },
+      {
+        resource: 'azurerm_container_app.sidecar_missing',
+        why: 'two containers, the second not the sidecar',
+      },
+      {
+        resource: 'azurerm_container_app.application_missing',
+        why: 'two containers, the application missing',
+      },
+      {
+        resource: 'azurerm_container_app.sidecar_args',
+        why: "the sidecar's arguments override its loopback configuration",
+      },
+      { resource: 'azurerm_container_app.sidecar_command', why: "the sidecar's command replaced" },
+      {
+        resource: 'azurerm_container_app.ingress_to_sidecar',
+        why: "the ingress targets the sidecar's gRPC port",
+      },
+      {
+        resource: 'azurerm_container_app.ingress_to_sidecar_http',
+        why: "the ingress targets the sidecar's HTTP port",
+      },
+    ],
+  },
+};
+
+const fixturePasses = APP_POLICY_IDS.flatMap((policy) =>
+  SELF_TESTS[policy].passes.map((testCase) => ({ policy, ...testCase })),
+);
+const fixtureFails = APP_POLICY_IDS.flatMap((policy) =>
+  SELF_TESTS[policy].fails.map((testCase) => ({ policy, ...testCase })),
+);
+
+describe('infra: the app policies are not vacuous (self-tests over __fixtures__/checkov-app-00N)', () => {
+  it.each(fixturePasses)('$policy passes $resource: $why', ({ policy, resource }) => {
+    const outcome = appFixture(policy);
+    expect(resources(outcome.passed)).toContain(resource);
+    expect(resources(outcome.failed)).not.toContain(resource);
+  });
+
+  it.each(fixtureFails)('$policy fails $resource: $why', ({ policy, resource }) => {
+    const outcome = appFixture(policy);
+    expect(resources(outcome.failed)).toContain(resource);
+    expect(resources(outcome.passed)).not.toContain(resource);
+  });
+});
+
+const SENTINEL_PASSES: readonly SelfTestCase[] = [
+  { resource: 'azurerm_container_app.from_variable', why: 'the ceiling from the root variable' },
+  {
+    resource: 'module.containers.azurerm_container_app.api',
+    why: 'the root variable passed through a module',
+  },
+  { resource: 'azurerm_container_app.not_the_api', why: 'another app' },
+];
+
+const SENTINEL_FAILS: readonly SelfTestCase[] = [
+  { resource: 'azurerm_container_app.literal_ceiling', why: 'a literal ceiling' },
+  { resource: 'azurerm_container_app.other_variable', why: 'a ceiling from another variable' },
+  { resource: 'azurerm_container_app.max_unset', why: 'no ceiling' },
+];
+
+describe(`infra: the ${CEILING_VARIABLE} sentinel is not vacuous (self-test of ${SENTINEL_POLICY})`, () => {
+  it.each(SENTINEL_PASSES)('passes $resource: $why', ({ resource }) => {
+    const outcome = sentinelFixture();
+    expect(resources(outcome.passed)).toContain(resource);
+    expect(resources(outcome.failed)).not.toContain(resource);
+  });
+
+  it.each(SENTINEL_FAILS)('fails $resource: $why', ({ resource }) => {
+    const outcome = sentinelFixture();
+    expect(resources(outcome.failed)).toContain(resource);
+    expect(resources(outcome.passed)).not.toContain(resource);
+  });
+
+  it(`${SENTINEL_POLICY} lives outside infra/__fixtures__/checkov, so CI never runs it`, () => {
+    expect([...registeredPolicyIds()]).not.toContain(SENTINEL_POLICY);
+    expect([...registeredPolicyIds(SENTINEL_CHECKS_DIR)]).toEqual([SENTINEL_POLICY]);
+  });
+});
+
+const TWO_CONTAINER_APP = `
+resource "azurerm_container_app" "api" {
+  name = "tayzu-api"
+
+  template {
+    min_replicas = 1
+
+    container {
+      name  = "api"
+      image = var.api_image # the application
+    }
+
+    container {
+      name  = "cerbos"
+      image = var.cerbos_image
+    }
+  }
+
+  lifecycle {
+    # The pipeline owns the images.
+    ignore_changes = [
+      template[0].container[0].image,
+      template[0].container[1].image,
+    ]
+
+    precondition {
+      condition     = var.api_image != null
+      error_message = "The API app needs an image."
+    }
+  }
+}
+`;
+
+const ONE_CONTAINER_JOB = `
+resource "azurerm_container_app_job" "this" {
+  for_each = { for name, job in local.jobs : name => job }
+
+  template {
+    container {
+      name  = "job"
+      image = var.job_image
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [template[0].container[0].image]
+  }
+}
+`;
+
+describe('infra: the ignore_changes text rule is not vacuous', () => {
+  it('passes an app that ignores both of its images and a job that ignores its one', () => {
+    const result = imageIgnoreFindings(`${TWO_CONTAINER_APP}\n${ONE_CONTAINER_JOB}`);
+    expect(result.inspected).toEqual([
+      'azurerm_container_app.api',
+      'azurerm_container_app_job.this',
+    ]);
+    expect(result.findings).toEqual([]);
+  });
+
+  it("flags the sidecar's image when only the first container's is ignored", () => {
+    const text = TWO_CONTAINER_APP.replace('      template[0].container[1].image,\n', '');
+    expect(imageIgnoreFindings(text).findings).toEqual([
+      'azurerm_container_app.api: template[0].container[1].image is not in lifecycle.ignore_changes',
+    ]);
+  });
+
+  it('flags every image of a workload with no lifecycle block', () => {
+    const text = ONE_CONTAINER_JOB.replace(/ {2}lifecycle \{[\s\S]*?\n {2}\}\n/, '');
+    expect(imageIgnoreFindings(text).findings).toEqual([
+      'azurerm_container_app_job.this: template[0].container[0].image is not in lifecycle.ignore_changes',
+    ]);
+  });
+
+  it('flags ignore_changes = all, which would stop apply changing infrastructure', () => {
+    const text = ONE_CONTAINER_JOB.replace(
+      'ignore_changes = [template[0].container[0].image]',
+      'ignore_changes = all',
+    );
+    const { findings } = imageIgnoreFindings(text);
+    expect(findings).toContain(
+      'azurerm_container_app_job.this: ignore_changes = all would stop apply changing its infrastructure',
+    );
+    expect(findings).toContain(
+      'azurerm_container_app_job.this: template[0].container[0].image is not in lifecycle.ignore_changes',
+    );
+  });
+
+  it('flags an ignored attribute other than the image', () => {
+    const text = ONE_CONTAINER_JOB.replace(
+      'template[0].container[0].image]',
+      'template[0].container[0].env]',
+    );
+    expect(imageIgnoreFindings(text).findings).toEqual([
+      'azurerm_container_app_job.this: template[0].container[0].image is not in lifecycle.ignore_changes',
+    ]);
+  });
+
+  it('counts a dynamic "container" block as a container, in order', () => {
+    const text = ONE_CONTAINER_JOB.replace(
+      '  }\n\n  lifecycle',
+      '\n    dynamic "container" {\n      for_each = each.value.sidecar ? [1] : []\n' +
+        '      content {\n        name  = "cerbos"\n        image = var.cerbos_image\n      }\n' +
+        '    }\n  }\n\n  lifecycle',
+    );
+    expect(imageIgnoreFindings(text).findings).toEqual([
+      'azurerm_container_app_job.this: template[0].container[1].image is not in lifecycle.ignore_changes',
+    ]);
+  });
+
+  it('flags an init container whose image is not ignored', () => {
+    const text = ONE_CONTAINER_JOB.replace(
+      '  template {\n',
+      '  template {\n    init_container {\n      name  = "init"\n      image = var.job_image\n    }\n\n',
+    );
+    expect(imageIgnoreFindings(text).findings).toEqual([
+      'azurerm_container_app_job.this: template[0].init_container[0].image is not in lifecycle.ignore_changes',
+    ]);
+  });
+
+  it('ignores other resource types and comments that mention a container', () => {
+    const text = `
+# resource "azurerm_container_app" "commented" { template { container { image = "x" } } }
+resource "azurerm_container_app_environment" "this" {
+  name = "tayzu-environment"
+}
+`;
+    expect(imageIgnoreFindings(text)).toEqual({ inspected: [], findings: [] });
+  });
+});

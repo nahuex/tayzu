@@ -1,0 +1,27 @@
+# TAYZU_APP_901, a fixture policy of apps/api/src/infra-containers.test.ts
+# (046 task 6.4, design D1, D6; Q33): the API app's replica ceiling comes
+# from the root variable `api_max_replicas`. D1: "Environment differences are
+# variables only: region, HA, replica ceilings, [...]". The test scans each
+# environment with a copy of its variables file that sets that variable to
+# the sentinel below, which no environment has; every app named tayzu-api
+# must then carry it as template.max_replicas. A literal ceiling, or one read
+# from another variable, fails. Every other app passes. Never part of
+# infra/__fixtures__/checkov, so CI's infra-check.sh does not run it.
+metadata:
+  id: 'TAYZU_APP_901'
+  name: 'Fixture: the API app ceiling follows the api_max_replicas variable'
+  category: 'GENERAL_SECURITY'
+definition:
+  or:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app'
+      attribute: 'name'
+      operator: 'not_equals'
+      value: 'tayzu-api'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app'
+      attribute: 'template.max_replicas'
+      operator: 'equals'
+      value: 87

@@ -19,9 +19,20 @@ variable "workload_secrets_ready" {
 }
 
 variable "api_image" {
-  description = "The image the API app's first revision starts from; the release replaces it by digest (design D6, D9). Wired to the registry by task 6.4."
+  description = "The application image the API app's first revision starts from; the release replaces it by digest (design D6, D9)."
   type        = string
   default     = null
+}
+
+variable "cerbos_image" {
+  description = "The Cerbos sidecar image (config/cerbos/Dockerfile) the API app's first revision starts from; the release replaces it by digest (design D6, D7, D9)."
+  type        = string
+  default     = null
+}
+
+variable "api_max_replicas" {
+  description = "The API app's replica ceiling, the root's per-environment api_max_replicas (design D1, D6; Q33)."
+  type        = number
 }
 
 variable "environment" {

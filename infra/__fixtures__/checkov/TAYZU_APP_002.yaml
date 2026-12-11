@@ -1,0 +1,42 @@
+# TAYZU_APP_002 (046 task 6.4, design D6): the API app's application
+# container has a liveness probe and a startup probe on its health route.
+# D6: "**API app**: [...] Liveness and startup probes on `GET /healthz`."
+# The route is apps/api/src/server.ts's `app.get('/healthz', ...)`; the port
+# is the one the app's ingress targets, 3000 (infra/modules/containers).
+#
+# azurerm 5.14.0, azurerm_container_app named tayzu-api (every other app
+# passes), its container named `api` (the application image; the sidecar is
+# `cerbos`, TAYZU_APP_003):
+#   - a liveness_probe with transport = "HTTP", port = 3000 and
+#     path = "/healthz";
+#   - a startup_probe with transport = "HTTP", port = 3000 and
+#     path = "/healthz".
+# A probe on the sidecar does not count, and neither does a readiness probe
+# alone. Thresholds, delays and intervals are left to the implementation: D6
+# fixes none.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-containers.test.ts:
+# that the root declares the API app, so the policy is never vacuous.
+metadata:
+  id: 'TAYZU_APP_002'
+  name: 'The API app has liveness and startup probes on /healthz'
+  category: 'GENERAL_SECURITY'
+definition:
+  or:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app'
+      attribute: 'name'
+      operator: 'not_equals'
+      value: 'tayzu-api'
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: "template.container[?(@.name == 'api')].liveness_probe[?(@.transport == 'HTTP' & @.port == 3000 & @.path == '/healthz')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: "template.container[?(@.name == 'api')].startup_probe[?(@.transport == 'HTTP' & @.port == 3000 & @.path == '/healthz')]"
+          operator: 'jsonpath_exists'
