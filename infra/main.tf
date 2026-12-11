@@ -28,14 +28,29 @@ module "network" {
   resource_group_name = data.azurerm_resource_group.environment.name
 }
 
-# The internal Container Apps environment and its apps (design D3, D6; Q25).
+# The Key Vault's name and URI. The vault's name must be globally unique
+# across Azure; `049` confirms that it is free. The containers module takes
+# the URI from here, not from module.vault: Checkov stops rendering the
+# containers module's outputs, which the edge policies read
+# (TAYZU_EDGE_002, TAYZU_EDGE_006), once that module depends on module.vault.
+locals {
+  vault_name = "tayzu-${var.environment}-kv"
+  vault_uri  = "https://${local.vault_name}.vault.azure.net/"
+}
+
+# The internal Container Apps environment, its apps and its jobs, each job
+# under its own identity (design D3, D5, D6; Q25).
 module "containers" {
   source = "./modules/containers"
 
   location                 = var.region
   resource_group_name      = data.azurerm_resource_group.environment.name
+  environment              = var.environment
   infrastructure_subnet_id = module.network.container_apps_subnet_id
   workload_secrets_ready   = var.workload_secrets_ready
+  workload_identities      = module.identities.workload_identities
+  registry_login_server    = module.identities.registry_login_server
+  vault_uri                = local.vault_uri
 }
 
 # Front Door Premium, the WAF, the custom domain and its DNS zone: the
@@ -68,14 +83,12 @@ module "database" {
 }
 
 # The Key Vault, its private endpoint and its private DNS zone (design D4; Q8).
-# The vault's name must be globally unique across Azure; `049` confirms that
-# it is free.
 module "vault" {
   source = "./modules/vault"
 
   location                   = var.region
   resource_group_name        = data.azurerm_resource_group.environment.name
-  vault_name                 = "tayzu-${var.environment}-kv"
+  vault_name                 = local.vault_name
   private_endpoint_subnet_id = module.network.private_endpoints_subnet_id
   virtual_network_id         = module.network.virtual_network_id
 }

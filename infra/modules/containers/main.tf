@@ -1,8 +1,9 @@
 # The `containers` module of design D1 (046): the internal Container Apps
-# environment (design D3, D6; Q25, N8, N12) and its apps. The apps' containers,
-# variables, secrets, identities, probes and replica bounds are completed by
-# group 6 (tasks 6.3, 6.4 and 6.6); this module holds the network shape that
-# task 4.4 checks.
+# environment (design D3, D6; Q25, N8, N12), its apps and its jobs. The apps'
+# containers, variables, secrets, identities, probes and replica bounds are
+# completed by group 6 (tasks 6.3, 6.4 and 6.6); the jobs are built from
+# infra/workloads.json (task 6.1). The environment and the apps hold the
+# network shape that task 4.4 checks.
 
 # Internal, in the VNET, with no public endpoint: Front Door reaches it only
 # through Private Link (design D3, Q25; policy TAYZU_NET_003). Its logs and
@@ -123,6 +124,114 @@ resource "azurerm_container_app" "otel_collector" {
       name             = "cloud-shell"
       action           = "Allow"
       ip_address_range = "10.20.4.0/24"
+    }
+  }
+}
+
+# The jobs of design D6, one per entry of infra/workloads.json (design D1,
+# Q23), so a job receives exactly the variables the manifest declares for it
+# (task 6.1, Q86). A plain value may name a ${placeholder} of job_values,
+# resolved per job; a secret is a versionless Key Vault reference read with
+# the job's own identity (design D4, D5). The per-execution variables of a
+# job's startEnv come from its start, never from here.
+locals {
+  jobs = jsondecode(file("${path.module}/../../workloads.json")).jobs
+
+  # The placeholders this root can resolve; one it cannot yet is left out,
+  # and the job that names it fails its precondition (fail closed).
+  platform_values = {
+    for name, value in {
+      environment          = var.environment
+      otlp_endpoint        = var.workload_secrets_ready ? "https://${azurerm_container_app.otel_collector[0].ingress[0].fqdn}" : null
+      acs_endpoint         = var.acs_endpoint
+      email_sender_address = var.email_sender_address
+    } : name => value if value != null
+  }
+
+  job_values = {
+    for name, job in local.jobs : name => merge(local.platform_values, {
+      client_id = var.workload_identities[job.identity].client_id
+    })
+  }
+}
+
+# Created once the secrets are set (design D5, N10). Every job is started
+# manually here; task 6.5 adds the schedules, the sidecars and the gate's
+# role assignments.
+resource "azurerm_container_app_job" "this" {
+  for_each = { for name, job in local.jobs : name => job if var.workload_secrets_ready }
+
+  name                         = each.key
+  location                     = var.location
+  resource_group_name          = var.resource_group_name
+  container_app_environment_id = azurerm_container_app_environment.this.id
+  workload_profile_name        = "Consumption"
+  replica_timeout_in_seconds   = 1800
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [var.workload_identities[each.value.identity].id]
+  }
+
+  registry {
+    server   = var.registry_login_server
+    identity = var.workload_identities[each.value.identity].id
+  }
+
+  manual_trigger_config {
+    parallelism              = 1
+    replica_completion_count = 1
+  }
+
+  dynamic "secret" {
+    for_each = each.value.secrets
+    content {
+      name                = secret.value.keyVaultSecret
+      identity            = var.workload_identities[each.value.identity].id
+      key_vault_secret_id = "${var.vault_uri}secrets/${secret.value.keyVaultSecret}"
+    }
+  }
+
+  template {
+    container {
+      name   = "job"
+      image  = var.job_image
+      args   = each.value.command
+      cpu    = 0.5
+      memory = "1Gi"
+
+      dynamic "env" {
+        for_each = each.value.env
+        content {
+          name  = env.value.name
+          value = templatestring(env.value.value, local.job_values[each.key])
+        }
+      }
+
+      dynamic "env" {
+        for_each = each.value.secrets
+        content {
+          name        = env.value.name
+          secret_name = env.value.keyVaultSecret
+        }
+      }
+    }
+  }
+
+  lifecycle {
+    # The pipeline owns the images, always by digest (design D6, D9; Q28).
+    ignore_changes = [template[0].container[0].image]
+
+    precondition {
+      condition     = var.job_image != null
+      error_message = "The jobs need an image (design D7)."
+    }
+
+    precondition {
+      condition = alltrue([
+        for entry in each.value.env : can(templatestring(entry.value, local.job_values[each.key]))
+      ])
+      error_message = "A plain value of this job in infra/workloads.json names a placeholder this root does not provide yet."
     }
   }
 }

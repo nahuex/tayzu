@@ -23,3 +23,44 @@ variable "api_image" {
   type        = string
   default     = null
 }
+
+variable "environment" {
+  description = "The environment's name, sandbox or production: OTEL_RESOURCE_ATTRIBUTES' deployment.environment.name (design D6)."
+  type        = string
+}
+
+variable "workload_identities" {
+  description = "Each workload's user-assigned identity from the identities module, keyed by workload: id and client_id (design D5)."
+  type = map(object({
+    id        = string
+    client_id = string
+  }))
+}
+
+variable "registry_login_server" {
+  description = "The registry the workloads pull from with their identities (design D5, Q39)."
+  type        = string
+}
+
+variable "vault_uri" {
+  description = "The Key Vault's URI, https://<vault name>.vault.azure.net/, the base of every versionless secret reference (design D4)."
+  type        = string
+}
+
+variable "job_image" {
+  description = "The application image the jobs' first definitions start from; the release replaces it by digest (design D6, D7, D9)."
+  type        = string
+  default     = null
+}
+
+variable "acs_endpoint" {
+  description = "The ACS resource's endpoint, ACS_ENDPOINT of the jobs that send email (design D6). Wired by the email task (7.3); while null, such a job fails its precondition."
+  type        = string
+  default     = null
+}
+
+variable "email_sender_address" {
+  description = "The ACS sender address, EMAIL_SENDER_ADDRESS of the jobs that send email (design D6). Wired by the email task (7.3); while null, such a job fails its precondition."
+  type        = string
+  default     = null
+}

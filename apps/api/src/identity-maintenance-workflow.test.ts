@@ -104,6 +104,33 @@
  * either expression, including the bracket form `github['actor']`, still
  * fails: the operator id, the job's or the workflow's `env`, a later step's
  * `env`, any `if:`, `name:` or `with:`, and any `run:`.
+ *
+ * ## `046` task 6.1 (design D6; Resolved decisions Q85, Q86)
+ *
+ * Requirement "Workloads run with the configuration their code declares": "Each
+ * job MUST receive exactly the variables its script declares". Q86: a job's
+ * per-execution variables are its `startEnv` in `infra/workloads.json`
+ * (`["TAYZU_OPERATOR_ID","TAYZU_TENANT_ID"]` for `tayzu-cancel-org-deletion`,
+ * `["TAYZU_OPERATOR_ID"]` for `tayzu-reconcile-users`, none for the others).
+ * Q85: the workflow starts each job with exactly those, one `case` per job, so
+ * the backfill is started with no `--env-vars` at all.
+ *
+ * The rule reads each start step's `run:` with a small shell reader: for each
+ * choice option, the variables that `env` maps from `${{ inputs.job }}` hold the
+ * option, and the reader follows `case` (first matching pattern, `*` included),
+ * `if`/`elif`/`else` on `[ "$X" = value ]` (`==`, `!=`, `[[ ]]`; a condition on
+ * anything else is read both ways, its branch's `exit` ignored), `NAME=value`
+ * assignments and `exit`, and records every `az containerapp job start` it
+ * reaches. Each option must reach exactly one start, whose `--name` resolves to a
+ * job of the manifest and whose `--env-vars` names are exactly that job's
+ * `startEnv`; and every manifest job with a `startEnv` must be started by some
+ * option. The `COMPLIANT` scratch workflow below keeps the start of 7.4 (one
+ * call for every option with both variables), so this rule has its own
+ * scratch workflows and is not one of `RULES` or `WORKFLOW_RULES_7_4`.
+ *
+ * Why the real-file cases fail right now: the backfill is started in the `else`
+ * branch with `--env-vars TAYZU_OPERATOR_ID=...`, and no job of the manifest has
+ * a `startEnv` yet.
  */
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -125,6 +152,7 @@ import {
   triggerNode,
   unquote,
 } from './__fixtures__/workflow-yaml.js';
+import { isRecord, safeCopy } from '../../../scripts/ci/safe-json.js';
 
 const WORKFLOW_PATH = fileURLToPath(
   new URL('../../../.github/workflows/identity-maintenance.yml', import.meta.url),
@@ -2009,6 +2037,546 @@ describe('The workflow refuses a re-run by another actor (scratch workflows, Q17
         ),
       ),
       /the actor comparison of job start can be skipped/,
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 046 task 6.1 (design D6; Q85, Q86): each job's --env-vars are its manifest startEnv.
+// ---------------------------------------------------------------------------
+
+const WORKLOADS_PATH = fileURLToPath(new URL('../../../infra/workloads.json', import.meta.url));
+
+function unsafeJsonKey(): never {
+  throw new Error('unsafe JSON key (__proto__, constructor or prototype)');
+}
+
+/** Each job of `infra/workloads.json` with its `startEnv` (none when absent). */
+function manifestStartEnv(): Record<string, string[]> {
+  const parsed = safeCopy(
+    JSON.parse(readFileSync(WORKLOADS_PATH, 'utf8')) as unknown,
+    unsafeJsonKey,
+  );
+  const jobs = isRecord(parsed) ? parsed['jobs'] : undefined;
+  expect(isRecord(jobs), 'infra/workloads.json has a jobs object keyed by job name').toBe(true);
+  const result: Record<string, string[]> = {};
+  if (!isRecord(jobs)) return result;
+  for (const [name, job] of Object.entries(jobs)) {
+    const startEnv = isRecord(job) ? job['startEnv'] : undefined;
+    result[name] = Array.isArray(startEnv)
+      ? (startEnv as unknown[]).filter((entry): entry is string => typeof entry === 'string')
+      : [];
+  }
+  return result;
+}
+
+type ShellStatement =
+  | { readonly kind: 'simple'; readonly text: string }
+  | {
+      readonly kind: 'case';
+      readonly subject: string;
+      readonly items: readonly { patterns: string[]; body: ShellStatement[] }[];
+    }
+  | {
+      readonly kind: 'if';
+      readonly branches: readonly { cond: string | undefined; body: ShellStatement[] }[];
+    };
+
+/** The logical lines of a `run:` script: continuations joined, comments and blanks dropped. */
+function shellLines(run: string): string[] {
+  return run
+    .replace(/\\\r?\n/g, ' ')
+    .split(/\r?\n/)
+    .map((line) => stripComment(line).trim())
+    .filter((line) => line !== '');
+}
+
+function parseShellBlock(
+  lines: readonly string[],
+  start: number,
+  stop: (line: string) => boolean,
+): [ShellStatement[], number] {
+  const statements: ShellStatement[] = [];
+  let pos = start;
+  while (pos < lines.length && !stop(lines[pos] ?? '')) {
+    const line = lines[pos] ?? '';
+    const caseHead = /^case\s+(.+?)\s+in$/.exec(line);
+    const ifHead = /^if\s+(.+?);\s*then\s*(.*)$/.exec(line);
+    if (caseHead !== null) {
+      const [statement, next] = parseShellCase(lines, pos + 1, caseHead[1] ?? '');
+      statements.push(statement);
+      pos = next;
+    } else if (ifHead !== null) {
+      const [statement, next] = parseShellIf(lines, pos, ifHead[1] ?? '', ifHead[2] ?? '');
+      statements.push(statement);
+      pos = next;
+    } else {
+      statements.push({ kind: 'simple', text: line });
+      pos += 1;
+    }
+  }
+  return [statements, pos];
+}
+
+function parseShellCase(
+  lines: readonly string[],
+  start: number,
+  subject: string,
+): [ShellStatement, number] {
+  const items: { patterns: string[]; body: ShellStatement[] }[] = [];
+  let pos = start;
+  while (pos < lines.length && lines[pos] !== 'esac') {
+    const item = /^\(?\s*([^)]*?)\s*\)\s*(.*)$/.exec(lines[pos] ?? '');
+    const patterns = (item?.[1] ?? '').split('|').map((pattern) => unquote(pattern.trim()));
+    let rest = (item?.[2] ?? '').trim();
+    const body: ShellStatement[] = [];
+    pos += 1;
+    if (rest.endsWith(';;')) {
+      rest = rest.slice(0, -2).trim();
+      if (rest !== '') body.push({ kind: 'simple', text: rest });
+      items.push({ patterns, body });
+      continue;
+    }
+    if (rest !== '') body.push({ kind: 'simple', text: rest });
+    const [block, next] = parseShellBlock(
+      lines,
+      pos,
+      (line) => line.endsWith(';;') || line === 'esac',
+    );
+    body.push(...block);
+    pos = next;
+    const end = lines[pos] ?? '';
+    if (end.endsWith(';;')) {
+      const last = end.slice(0, -2).trim();
+      if (last !== '') body.push({ kind: 'simple', text: last });
+      pos += 1;
+    }
+    items.push({ patterns, body });
+  }
+  return [{ kind: 'case', subject, items }, pos + 1];
+}
+
+function parseShellIf(
+  lines: readonly string[],
+  start: number,
+  firstCond: string,
+  firstRest: string,
+): [ShellStatement, number] {
+  const branches: { cond: string | undefined; body: ShellStatement[] }[] = [];
+  let cond: string | undefined = firstCond;
+  let rest = firstRest.trim();
+  let pos = start + 1;
+  for (;;) {
+    const body: ShellStatement[] = rest === '' ? [] : [{ kind: 'simple', text: rest }];
+    const [block, next] = parseShellBlock(lines, pos, (line) => /^(?:elif|else|fi)\b/.test(line));
+    body.push(...block);
+    branches.push({ cond, body });
+    pos = next;
+    const line = lines[pos] ?? '';
+    const elif = /^elif\s+(.+?);\s*then\s*(.*)$/.exec(line);
+    if (elif !== null) {
+      cond = elif[1] ?? '';
+      rest = (elif[2] ?? '').trim();
+      pos += 1;
+    } else if (/^else\b/.test(line)) {
+      cond = undefined;
+      rest = line.replace(/^else\b/, '').trim();
+      pos += 1;
+    } else {
+      return [{ kind: 'if', branches }, pos + 1];
+    }
+  }
+}
+
+function expandShell(word: string, vars: ReadonlyMap<string, string>): string {
+  return word.replace(
+    /\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?/g,
+    (whole, name: string) => vars.get(name) ?? whole,
+  );
+}
+
+/** `[ "$X" = v ]`, `==`, `!=`, `[[ ]]`: true or false when `X` is known, else undefined. */
+function shellCondition(cond: string, vars: ReadonlyMap<string, string>): boolean | undefined {
+  const words = shellWords(cond);
+  const open = words[0];
+  const close = words[words.length - 1];
+  if (words.length !== 5 || !((open === '[' && close === ']') || (open === '[[' && close === ']]')))
+    return undefined;
+  const left = expandShell(words[1] ?? '', vars);
+  const op = words[2] ?? '';
+  const right = expandShell(words[3] ?? '', vars);
+  if (left.includes('$') || right.includes('$')) return undefined;
+  if (op === '=' || op === '==') return left === right;
+  if (op === '!=') return left !== right;
+  return undefined;
+}
+
+function casePatternMatches(pattern: string, subject: string): boolean {
+  if (pattern === '*') return true;
+  const regex = new RegExp(`^${pattern.split('*').map(escapeRegExp).join('.*')}$`);
+  return regex.test(subject);
+}
+
+interface ReachedStart {
+  /** The `--name` value, expanded; undefined when absent or still holding a variable. */
+  readonly name: string | undefined;
+  /** The names of the `--env-vars` entries. */
+  readonly envVars: readonly string[];
+}
+
+function recordStart(text: string, vars: ReadonlyMap<string, string>): ReachedStart {
+  const match = JOB_START.exec(text);
+  const words = shellWords(text.slice((match?.index ?? 0) + (match?.[0].length ?? 0)));
+  let name: string | undefined;
+  const envVars: string[] = [];
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i] ?? '';
+    const eq = word.indexOf('=');
+    const flag = word.startsWith('-') && eq !== -1 ? word.slice(0, eq) : word;
+    const inline = word.startsWith('-') && eq !== -1 ? word.slice(eq + 1) : undefined;
+    if (flag === '--name' || flag === '-n') {
+      const value = inline ?? words[i + 1] ?? '';
+      if (inline === undefined) i += 1;
+      const expanded = expandShell(value, vars);
+      name = expanded === '' || expanded.includes('$') ? undefined : expanded;
+    } else if (flag === '--env-vars') {
+      const entries: string[] = inline === undefined ? [] : [inline];
+      while (i + 1 < words.length && !(words[i + 1] ?? '').startsWith('-')) {
+        i += 1;
+        entries.push(words[i] ?? '');
+      }
+      for (const entry of entries) envVars.push(entry.split('=')[0] ?? entry);
+    }
+  }
+  return { name, envVars };
+}
+
+/** Runs `statements` for one option; 'exit' when the path exits. */
+function runShell(
+  statements: readonly ShellStatement[],
+  vars: Map<string, string>,
+  starts: ReachedStart[],
+): 'exit' | 'done' {
+  for (const statement of statements) {
+    if (statement.kind === 'simple') {
+      if (/^exit\b/.test(statement.text)) return 'exit';
+      if (JOB_START.test(statement.text)) {
+        starts.push(recordStart(statement.text, vars));
+        continue;
+      }
+      const assignment = /^([A-Za-z_][A-Za-z0-9_]*)=(\S*)$/.exec(statement.text);
+      if (assignment !== null) {
+        vars.set(assignment[1] ?? '', expandShell(unquote(assignment[2] ?? ''), vars));
+      }
+    } else if (statement.kind === 'case') {
+      const subject = expandShell(shellWords(statement.subject)[0] ?? '', vars);
+      if (subject.includes('$')) {
+        for (const item of statement.items) runShell(item.body, new Map(vars), starts);
+        continue;
+      }
+      const item = statement.items.find((candidate) =>
+        candidate.patterns.some((pattern) => casePatternMatches(pattern, subject)),
+      );
+      if (item !== undefined && runShell(item.body, vars, starts) === 'exit') return 'exit';
+    } else {
+      for (const branch of statement.branches) {
+        const holds = branch.cond === undefined ? true : shellCondition(branch.cond, vars);
+        if (holds === undefined) {
+          runShell(branch.body, new Map(vars), starts);
+          continue;
+        }
+        if (holds) {
+          if (runShell(branch.body, vars, starts) === 'exit') return 'exit';
+          break;
+        }
+      }
+    }
+  }
+  return 'done';
+}
+
+/** The variables an `env` mapping of the workflow, the job or a step maps from `inputs.job`. */
+function jobInputVariables(job: YamlNode, step: YamlNode, root: YamlNode): string[] {
+  return [child(root, 'env'), child(job, 'env'), child(step, 'env')].flatMap((env) =>
+    (env?.children ?? [])
+      .filter((entry) => normalizeExpression(unquote(entry.value)) === 'inputs.job')
+      .map((entry) => String(entry.key)),
+  );
+}
+
+/** For each choice option, the job starts its start steps reach. */
+function startsByOption(text: string): Map<string, ReachedStart[]> {
+  const root = parseYaml(text);
+  const options = choiceInputs(root).flatMap((input) => listOf(child(input, 'options')));
+  const result = new Map<string, ReachedStart[]>();
+  for (const option of options) {
+    const starts: ReachedStart[] = [];
+    for (const job of jobsOf(root)) {
+      for (const step of stepsOf(job)) {
+        const run = runOf(step);
+        if (!JOB_START.test(run)) continue;
+        const vars = new Map<string, string>();
+        for (const name of jobInputVariables(job, step, root)) vars.set(name, option);
+        const [statements] = parseShellBlock(shellLines(run), 0, () => false);
+        runShell(statements, vars, starts);
+      }
+    }
+    result.set(option, starts);
+  }
+  return result;
+}
+
+function sortedNames(names: Iterable<string>): string[] {
+  return [...new Set(names)].sort();
+}
+
+/**
+ * Each option reaches one start, of a manifest job, with exactly its `startEnv`
+ * as `--env-vars`; every manifest job with a `startEnv` is started by an option.
+ */
+function startEnvViolations(
+  text: string,
+  startEnv: Readonly<Record<string, readonly string[]>>,
+): string[] {
+  const violations: string[] = [];
+  const started = new Set<string>();
+  for (const [option, starts] of startsByOption(text)) {
+    if (starts.length !== 1) {
+      violations.push(`option ${option} reaches ${String(starts.length)} job starts, not one`);
+      continue;
+    }
+    const start = starts[0];
+    if (start?.name === undefined) {
+      violations.push(`option ${option} starts a job whose --name is not a fixed job name`);
+      continue;
+    }
+    const declared = startEnv[start.name];
+    if (declared === undefined) {
+      violations.push(`option ${option} starts ${start.name}, which infra/workloads.json lacks`);
+      continue;
+    }
+    started.add(start.name);
+    const passed = sortedNames(start.envVars);
+    const expected = sortedNames(declared);
+    for (const name of passed) {
+      if (!expected.includes(name)) {
+        violations.push(`option ${option} starts ${start.name} with ${name}, outside its startEnv`);
+      }
+    }
+    for (const name of expected) {
+      if (!passed.includes(name)) {
+        violations.push(`option ${option} starts ${start.name} without ${name} of its startEnv`);
+      }
+    }
+  }
+  for (const [name, names] of Object.entries(startEnv)) {
+    if (names.length > 0 && !started.has(name)) {
+      violations.push(`${name} has a startEnv but no option starts it`);
+    }
+  }
+  return violations;
+}
+
+/** The start of Q85: one case per job, each with exactly its startEnv. */
+const PER_JOB_START = `      - name: Start the Container Apps Job
+        run: |
+          case "$MAINTENANCE_JOB" in
+            cancel-org-deletion)
+              az containerapp job start \\
+                --name tayzu-cancel-org-deletion \\
+                --resource-group "$RESOURCE_GROUP" \\
+                --env-vars "TAYZU_OPERATOR_ID=$TAYZU_OPERATOR_ID" "TAYZU_TENANT_ID=$TAYZU_TENANT_ID"
+              ;;
+            backfill-user-blueprint)
+              az containerapp job start \\
+                --name tayzu-backfill-user-blueprint \\
+                --resource-group "$RESOURCE_GROUP"
+              ;;
+            reconcile-users)
+              az containerapp job start \\
+                --name tayzu-reconcile-users \\
+                --resource-group "$RESOURCE_GROUP" \\
+                --env-vars "TAYZU_OPERATOR_ID=$TAYZU_OPERATOR_ID"
+              ;;
+            *)
+              echo "Unknown maintenance job." >&2
+              exit 1
+              ;;
+          esac
+`;
+
+/** The start of 045 (before Q85): the backfill and the reconcile share the else branch. */
+const SHARED_ELSE_START = `      - name: Start the Container Apps Job
+        run: |
+          case "$MAINTENANCE_JOB" in
+            cancel-org-deletion) job_name=tayzu-cancel-org-deletion ;;
+            backfill-user-blueprint) job_name=tayzu-backfill-user-blueprint ;;
+            reconcile-users) job_name=tayzu-reconcile-users ;;
+            *)
+              echo "Unknown maintenance job." >&2
+              exit 1
+              ;;
+          esac
+          if [ -z "$RESOURCE_GROUP" ]; then
+            echo "The MAINTENANCE_RESOURCE_GROUP variable is not set." >&2
+            exit 1
+          fi
+          if [ "$MAINTENANCE_JOB" = cancel-org-deletion ]; then
+            az containerapp job start \\
+              --name "$job_name" \\
+              --resource-group "$RESOURCE_GROUP" \\
+              --env-vars "TAYZU_OPERATOR_ID=$TAYZU_OPERATOR_ID" "TAYZU_TENANT_ID=$TAYZU_TENANT_ID"
+          else
+            az containerapp job start \\
+              --name "$job_name" \\
+              --resource-group "$RESOURCE_GROUP" \\
+              --env-vars "TAYZU_OPERATOR_ID=$TAYZU_OPERATOR_ID"
+          fi
+`;
+
+/** COMPLIANT with its start step replaced. */
+function withStart(start: string): string {
+  const at = COMPLIANT.indexOf(START_STEP);
+  if (at === -1) throw new Error('scratch start step not found');
+  return COMPLIANT.slice(0, at) + start;
+}
+
+/** The startEnv of Q86 for the three maintenance jobs, plus a job without one. */
+const SCRATCH_START_ENV: Readonly<Record<string, readonly string[]>> = {
+  'tayzu-cancel-org-deletion': ['TAYZU_OPERATOR_ID', 'TAYZU_TENANT_ID'],
+  'tayzu-backfill-user-blueprint': [],
+  'tayzu-reconcile-users': ['TAYZU_OPERATOR_ID'],
+  'tayzu-purge': [],
+};
+
+/** The `--env-vars` names the real workflow passes when `option` is chosen, from its one start. */
+function realStartEnvVars(option: string): string[] {
+  const starts = startsByOption(readWorkflow()).get(option) ?? [];
+  expect(starts.length, `option ${option} reaches one job start`).toBe(1);
+  return sortedNames(starts[0]?.envVars ?? []);
+}
+
+describe('Each maintenance job is started with exactly its manifest startEnv (the real file, 046 task 6.1, Q85, Q86)', () => {
+  it.each(MAINTENANCE_SCRIPTS)(
+    'starts %s once, as a job of infra/workloads.json, with --env-vars names exactly its startEnv',
+    (option) => {
+      const startEnv = manifestStartEnv();
+      const starts = startsByOption(readWorkflow()).get(option) ?? [];
+      expect(starts.length, `option ${option} reaches one job start`).toBe(1);
+      const name = starts[0]?.name;
+      expect(name, `option ${option} starts a fixed job name`).toBeDefined();
+      expect(Object.keys(startEnv), 'the started job is a job of infra/workloads.json').toContain(
+        name,
+      );
+      expect(sortedNames(starts[0]?.envVars ?? []), `${String(name)}: --env-vars names`).toEqual(
+        sortedNames(startEnv[name ?? ''] ?? []),
+      );
+    },
+  );
+
+  it('starts the backfill with no --env-vars at all (Q85: backfill-user-blueprint declares no execution variable)', () => {
+    expect(realStartEnvVars('backfill-user-blueprint')).toEqual([]);
+  });
+
+  it('starts the reconcile with TAYZU_OPERATOR_ID only, and the reversal with TAYZU_OPERATOR_ID and TAYZU_TENANT_ID (Q85)', () => {
+    expect(realStartEnvVars('reconcile-users')).toEqual(['TAYZU_OPERATOR_ID']);
+    expect(realStartEnvVars('cancel-org-deletion')).toEqual([
+      'TAYZU_OPERATOR_ID',
+      'TAYZU_TENANT_ID',
+    ]);
+  });
+
+  it('the workflow and the manifest agree: no violation, and every job of infra/workloads.json with a startEnv is started here', () => {
+    const startEnv = manifestStartEnv();
+    expect(
+      Object.values(startEnv).filter((names) => names.length > 0).length,
+      'infra/workloads.json declares a startEnv for the jobs started per execution (Q86)',
+    ).toBeGreaterThan(0);
+    expect(startEnvViolations(readWorkflow(), startEnv)).toEqual([]);
+  });
+});
+
+describe('Each maintenance job is started with exactly its startEnv (scratch workflows, 046 task 6.1, Q85)', () => {
+  it('accept one case per job with exactly its startEnv, which every rule of 7.3, 7.4 and Q177 accepts too', () => {
+    const text = withStart(PER_JOB_START);
+    expect(startEnvViolations(text, SCRATCH_START_ENV)).toEqual([]);
+    for (const [name, rule] of Object.entries({ ...RULES, ...WORKFLOW_RULES_7_4 })) {
+      expect(rule(text), name).toEqual([]);
+    }
+  });
+
+  it('reject the shared else branch of 045, which starts the backfill with TAYZU_OPERATOR_ID', () => {
+    const violations = startEnvViolations(withStart(SHARED_ELSE_START), SCRATCH_START_ENV);
+    expectRejected(
+      violations,
+      /option backfill-user-blueprint starts tayzu-backfill-user-blueprint with TAYZU_OPERATOR_ID, outside its startEnv/,
+    );
+    expect(violations).toHaveLength(1);
+  });
+
+  it('reject a start that omits a variable of the startEnv', () => {
+    expectRejected(
+      startEnvViolations(
+        withStart(
+          PER_JOB_START.replace(
+            ' \\\n                --env-vars "TAYZU_OPERATOR_ID=$TAYZU_OPERATOR_ID"\n',
+            '\n',
+          ),
+        ),
+        SCRATCH_START_ENV,
+      ),
+      /option reconcile-users starts tayzu-reconcile-users without TAYZU_OPERATOR_ID of its startEnv/,
+    );
+  });
+
+  it('reject the COMPLIANT start of 7.4, whose --name is the input itself, and a --name the reader cannot resolve', () => {
+    expectRejected(
+      startEnvViolations(COMPLIANT, SCRATCH_START_ENV),
+      /option backfill-user-blueprint starts backfill-user-blueprint, which infra\/workloads.json lacks/,
+    );
+    expectRejected(
+      startEnvViolations(
+        withStart(
+          PER_JOB_START.replace('--name tayzu-backfill-user-blueprint', '--name "$UNSET_JOB_NAME"'),
+        ),
+        SCRATCH_START_ENV,
+      ),
+      /option backfill-user-blueprint starts a job whose --name is not a fixed job name/,
+    );
+  });
+
+  it('reject a job the manifest lacks, an option that reaches no start or two, and a startEnv job no option starts', () => {
+    expectRejected(
+      startEnvViolations(
+        withStart(PER_JOB_START.replace('--name tayzu-reconcile-users', '--name tayzu-reconcile')),
+        SCRATCH_START_ENV,
+      ),
+      /option reconcile-users starts tayzu-reconcile, which infra\/workloads.json lacks/,
+    );
+    expectRejected(
+      startEnvViolations(
+        withStart(
+          PER_JOB_START.replace('            reconcile-users)\n', '            reconcile-user)\n'),
+        ),
+        SCRATCH_START_ENV,
+      ),
+      /option reconcile-users reaches 0 job starts, not one/,
+    );
+    expectRejected(
+      startEnvViolations(
+        withStart(
+          `${PER_JOB_START}          az containerapp job start --name tayzu-backfill-user-blueprint --resource-group "$RESOURCE_GROUP"\n`,
+        ),
+        SCRATCH_START_ENV,
+      ),
+      /option cancel-org-deletion reaches 2 job starts, not one/,
+    );
+    expectRejected(
+      startEnvViolations(withStart(PER_JOB_START), {
+        ...SCRATCH_START_ENV,
+        'tayzu-purge': ['TAYZU_OPERATOR_ID'],
+      }),
+      /tayzu-purge has a startEnv but no option starts it/,
     );
   });
 });

@@ -327,7 +327,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
 
 Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven jobs here.
 
-- [ ] 6.1 Each job's variables match its script (design D6). Verify:
+- [x] 6.1 Each job's variables match its script (design D6). Verify:
       `apps/api/src/infra-workloads.test.ts` covers "A job's variables match its script's
       declaration": every job of `infra/workloads.json` names a package script of `apps/api` or
       `@tayzu/db`, mapped to its `SCRIPT_VARIABLES` key (the script file stem,
