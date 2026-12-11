@@ -512,7 +512,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
 
 ## 10. Prune of `auth.rate_limit` (`048` Q41)
 
-- [ ] 10.1 Declare the prune names before the code: the span `auth.rate_limit.prune`, the counters
+- [x] 10.1 Declare the prune names before the code: the span `auth.rate_limit.prune`, the counters
       `tayzu.auth.rate_limit.pruned` and `tayzu.auth.rate_limit.prune_runs` with
       `tayzu.auth.rate_limit.prune.outcome` (`completed`, `capped`, `failed`, N16), and the events
       `auth.rate_limit.prune_completed` and `auth.rate_limit.prune_failed` (ERROR, already allowed by
@@ -546,7 +546,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       and `script-config.test.ts` covers the script reading only its own variable; the job
       `tayzu-rate-limit-prune` joins `infra/workloads.json`, and `image-smoke-script.test.ts` (task 2.5)
       stays green with it (Q63).
-- [ ] 10.5 The job deletes only records older than seven days (design D12). Verify:
+- [x] 10.5 The job deletes only records older than seven days (design D12). Verify:
       `apps/api/src/prune-rate-limit-job.int.test.ts` covers "Only records older than the prune age are
       deleted" (six days, seven days and one second, thirty days) with the counter recording two and
       `auth.rate_limit.prune_completed` emitted.

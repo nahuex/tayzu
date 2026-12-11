@@ -95,6 +95,11 @@ export {
   type RateLimitScope,
 } from './rate-limit/pre-auth-rate-limit.js';
 export {
+  RATE_LIMIT_PRUNE_AGE_SECONDS,
+  withRateLimitPruneTelemetry,
+  type RateLimitPruneOutcome,
+} from './rate-limit/prune.js';
+export {
   createBucketStoreAdapter,
   createRateLimitBucketStore,
   type RateLimitBucketStore,
