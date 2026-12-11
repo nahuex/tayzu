@@ -550,12 +550,12 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       `apps/api/src/prune-rate-limit-job.int.test.ts` covers "Only records older than the prune age are
       deleted" (six days, seven days and one second, thirty days) with the counter recording two and
       `auth.rate_limit.prune_completed` emitted.
-- [ ] 10.6 Batches and the statement cap (design D12, N16). Verify:
+- [x] 10.6 Batches and the statement cap (design D12, N16). Verify:
       `apps/api/src/prune-rate-limit-job.int.test.ts` covers "A large backlog is pruned in batches"
       (more than one batch of expired records deleted over several statements, fresh records kept, and
       a run that reaches the per-run statement cap with a test-sized batch recording the `capped`
       outcome).
-- [ ] 10.7 The job needs telemetry and its own role (design D12). Verify:
+- [x] 10.7 The job needs telemetry and its own role (design D12). Verify:
       `apps/api/src/prune-rate-limit-job.int.test.ts` covers "The prune job needs telemetry" and "The
       prune job refuses another role" (the fixed message, nothing deleted), a failure emitting
       `auth.rate_limit.prune_failed` and the `failed` outcome with no SQL text in any signal, and
