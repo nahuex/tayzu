@@ -1,0 +1,29 @@
+# A test-only policy (046 task 4.5, design D1 and D3; Q34), never loaded by
+# scripts/ci/infra-check.sh: "values are per-environment variables". The test
+# apps/api/src/infra-edge.test.ts scans each environment, and the
+# TAYZU_EDGE_004 fixture, with a copy of the variables file whose thresholds
+# are sentinel values no environment has:
+#   waf_global_rate_limit_threshold = 987654
+#   waf_assets_rate_limit_threshold = 456789
+# and this policy requires each value on its own rule. A literal threshold,
+# or a rule reading the other rule's variable, fails here while passing
+# TAYZU_EDGE_004. The rules are told apart as TAYZU_EDGE_004 does: the global
+# rule has one condition with operator Any, the assets rule one condition on
+# RequestUri. The sentinel values are also constants of the test, which
+# checks that this file still names them.
+metadata:
+  id: 'TAYZU_EDGE_904'
+  name: 'Sentinel: each rate-limit rule takes its threshold from its own variable'
+  category: 'NETWORKING'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_firewall_policy'
+      attribute: "custom_rule[?(@.type == 'RateLimitRule' & @.match_condition.operator == 'Any' & @.rate_limit_threshold == 987654)]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_firewall_policy'
+      attribute: "custom_rule[?(@.type == 'RateLimitRule' & @.match_condition.match_variable == 'RequestUri' & @.rate_limit_threshold == 456789)]"
+      operator: 'jsonpath_exists'

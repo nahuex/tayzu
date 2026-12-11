@@ -3,8 +3,8 @@
  * "The pinned image accepts the production file and writes decisions to
  * stdout".
  *
- * A throwaway Cerbos container runs the pinned image by digest (the digest of
- * `packages/catalog/src/service/authz-pipeline.int.test.ts` and CI) with
+ * A throwaway Cerbos container runs the pinned image by digest (the one digest
+ * `.github/workflows/ci.yml` pins, read from it) with
  * `config/cerbos.production.yaml` and the real `policies/` tree, both mounted
  * read-only. Docker picks free host ports (`-p 127.0.0.1::<port>`), read back
  * with `docker port`, so the test never collides with the shared `tayzu-cerbos`
@@ -25,6 +25,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -32,8 +33,27 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildAttributes } from './attributes.js';
 import { createCerbosClient, type CerbosClient } from './client.js';
 
-const CERBOS_IMAGE =
-  'ghcr.io/cerbos/cerbos@sha256:4b9d3b58c4f11c1b8953bc798d8d086e64f276882253ab169625fddc7f432515';
+const CI_WORKFLOW = fileURLToPath(new URL('../../../.github/workflows/ci.yml', import.meta.url));
+
+/**
+ * The one Cerbos digest `.github/workflows/ci.yml` pins (046 design D7), read rather than
+ * written a second time here, so this test always runs the engine CI runs.
+ */
+function ciCerbosDigest(): string {
+  const workflow = readFileSync(CI_WORKFLOW, 'utf8');
+  const digests = new Set(
+    [...workflow.matchAll(/ghcr\.io\/cerbos\/cerbos(?::[\w.-]+)?@(sha256:[0-9a-f]{64})/g)].map(
+      (match) => match[1] ?? '',
+    ),
+  );
+  const [digest, ...others] = [...digests];
+  if (digest === undefined || others.length > 0) {
+    throw new Error(`ci.yml pins ${String(digests.size)} Cerbos digests, expected exactly one`);
+  }
+  return digest;
+}
+
+const CERBOS_IMAGE = `ghcr.io/cerbos/cerbos@${ciCerbosDigest()}`;
 
 const PRODUCTION_CONFIG = fileURLToPath(
   new URL('../../../config/cerbos.production.yaml', import.meta.url),
@@ -98,6 +118,12 @@ describe('Cerbos production configuration (048 task 9.2, design D10)', () => {
       CERBOS_IMAGE,
       'server',
       '--config=/config/.cerbos.yaml',
+      // 046 design D7, Q50: the production file binds the engine to loopback,
+      // which a published port cannot reach, so this harness overrides only the
+      // listen addresses. The loopback binding itself is covered by
+      // `config.test.ts` and `scripts/ci/image-smoke.sh`.
+      '--set=server.httpListenAddr=:3592',
+      '--set=server.grpcListenAddr=:3593',
     ]);
     const httpPort = hostPort(containerName, 3592);
     const grpcPort = hostPort(containerName, 3593);

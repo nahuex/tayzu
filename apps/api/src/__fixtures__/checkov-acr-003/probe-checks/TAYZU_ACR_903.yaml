@@ -1,0 +1,18 @@
+# TAYZU_ACR_903, a fixture probe of apps/api/src/infra-registry.test.ts (046
+# task 5.5, design D5): each user-assigned identity is a D5 workload's, named
+# tayzu-<workload>-id. D5: "One user-assigned managed identity per workload:
+# `api`, `otel-collector`, `migrate`, `backfill`, `reconcile`, `reversal`,
+# `purge`, `purge-warning`, `rate-limit-prune`." The test also reads the
+# identities' for_each keys, which must be exactly the nine names. Never part
+# of infra/__fixtures__/checkov, so CI's infra-check.sh does not run it.
+metadata:
+  id: 'TAYZU_ACR_903'
+  name: 'Fixture: each user-assigned identity is named for a D5 workload'
+  category: 'IAM'
+definition:
+  cond_type: 'attribute'
+  resource_types:
+    - 'azurerm_user_assigned_identity'
+  attribute: 'name'
+  operator: 'regex_match'
+  value: '^tayzu-(api|otel-collector|migrate|backfill|reconcile|reversal|purge|purge-warning|rate-limit-prune)-id$'

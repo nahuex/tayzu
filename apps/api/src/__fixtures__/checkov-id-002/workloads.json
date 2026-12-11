@@ -1,0 +1,21 @@
+{
+  "jobs": {
+    "tayzu-first-job": {
+      "identity": "first",
+      "secrets": [
+        { "name": "DATABASE_URL", "keyVaultSecret": "database-url" },
+        { "name": "FIRST_TOKEN", "keyVaultSecret": "first-token" }
+      ]
+    },
+    "tayzu-second-job": {
+      "identity": "second",
+      "secrets": [{ "name": "DATABASE_URL", "keyVaultSecret": "database-url" }]
+    }
+  },
+  "apps": {
+    "tayzu-third-app": {
+      "identity": "third",
+      "secrets": [{ "name": "THIRD_KEY", "keyVaultSecret": "third-key" }]
+    }
+  }
+}

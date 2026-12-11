@@ -1,0 +1,124 @@
+# TAYZU_NET_005 (046 task 5.3, design D4; Q70): the vault is reached through
+# a private endpoint in the private-endpoint subnet, and the private DNS
+# zones of the database and the vault are linked to the VNET. D4's network
+# bullet: "subnets for [...] private endpoints [...]; private DNS zones for
+# the database and the vault linked to the VNET"; D4's Key Vault bullet:
+# "public network access disabled, a private endpoint".
+#
+# Three branches (azurerm 5.14.0, its provider schema):
+#   - A private endpoint of another service (its private_service_connection
+#     neither targets an azurerm_key_vault nor names the `vault` subresource;
+#     Cloud Shell's relay, task 5.6) is outside this policy and passes.
+#   - The vault and its private endpoint: every azurerm_key_vault is
+#     connected to an azurerm_private_endpoint (the endpoint's
+#     private_connection_resource_id references the vault), and every
+#     endpoint connected to a vault, or naming the `vault` subresource, has:
+#       - subnet_id the network module's private-endpoint subnet. The subnets
+#         are inline blocks of the VNET (Q70) and infra/modules/network reads
+#         their ids by name into `local.subnet_ids`; Checkov renders a
+#         reference through module inputs and outputs as the referenced
+#         expression, so the value is `local.subnet_ids["private-endpoints"]`
+#         (10.20.3.0/24, whose NSG is TAYZU_NET_007);
+#       - private_service_connection.private_connection_resource_id the id of
+#         an azurerm_key_vault the IaC declares (rendered
+#         `azurerm_key_vault.<name>.id`), never a literal id;
+#       - subresource_names exactly ["vault"];
+#       - a private_dns_zone_group with the id of an azurerm_private_dns_zone
+#         the IaC declares, so the endpoint's A record is written in a zone.
+#     A vault with no endpoint, and an endpoint with a literal vault id, fail.
+#   - Every azurerm_private_dns_zone is connected to an
+#     azurerm_private_dns_zone_virtual_network_link (the link's
+#     private_dns_zone_id references the zone), and every link has as
+#     virtual_network_id the network module's VNET (rendered
+#     `azurerm_virtual_network.this.id`) and as private_dns_zone_id the id of
+#     a declared zone, never a literal id. A zone with no link, or with a link
+#     to another VNET, fails.
+# Checkov's connection checks hold only when every connected resource
+# matches, so a vault or a zone fails when any of its endpoints or links
+# fails. An `or` with a connection branch reports only the resource types of
+# its connection branches, which is why the vault's endpoint is checked in a
+# connection branch (vault to endpoint) and not in an attribute-only one.
+# The references are matched with a JSONPath filter on the resource itself
+# (`$[?(@.<attribute> ...)]`), which is evaluated on the rendered value: a
+# plain attribute check reads a reference as "variable dependent" and reports
+# nothing.
+#
+# Checkov makes no connection between resources of two child modules, so
+# infra/ declares the vault with its endpoint, and each zone with its link,
+# in one module: the vault,
+# its private endpoint, the `privatelink.vaultcore.azure.net` zone and its
+# link in infra/modules/vault; the server's zone and its link in
+# infra/modules/database. What a YAML check cannot see, asserted by
+# apps/api/src/infra-network.test.ts: that the vault's endpoint, the vault's
+# zone and the server's zone exist, that the endpoint's zone group names the
+# zone called `privatelink.vaultcore.azure.net`, and that the server's
+# private_dns_zone_id names a zone this policy passes.
+metadata:
+  id: 'TAYZU_NET_005'
+  name: 'The vault has a private endpoint in the private-endpoint subnet, and every private DNS zone is linked to the VNET'
+  category: 'NETWORKING'
+definition:
+  or:
+    # A private endpoint of another service: outside this policy.
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[?(@.private_connection_resource_id =~ '^azurerm_key_vault\\.')]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[*].subresource_names[?(@ == 'vault')]"
+          operator: 'jsonpath_not_exists'
+    # The vault and its private endpoint.
+    - and:
+        - cond_type: 'connection'
+          resource_types:
+            - 'azurerm_key_vault'
+          connected_resource_types:
+            - 'azurerm_private_endpoint'
+          operator: 'exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: '$[?(@.subnet_id == ''local.subnet_ids["private-endpoints"]'')]'
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[?(@.private_connection_resource_id =~ '^azurerm_key_vault\\.[A-Za-z0-9_-]+\\.id$')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[*].subresource_names[?(@ == 'vault')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[*].subresource_names[?(@ != 'vault')]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_dns_zone_group[*].private_dns_zone_ids[?(@ =~ '^azurerm_private_dns_zone\\.[A-Za-z0-9_-]+\\.id$')]"
+          operator: 'jsonpath_exists'
+    # Every private DNS zone, linked to the VNET.
+    - and:
+        - cond_type: 'connection'
+          resource_types:
+            - 'azurerm_private_dns_zone'
+          connected_resource_types:
+            - 'azurerm_private_dns_zone_virtual_network_link'
+          operator: 'exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_dns_zone_virtual_network_link'
+          attribute: "$[?(@.virtual_network_id == 'azurerm_virtual_network.this.id')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_dns_zone_virtual_network_link'
+          attribute: "$[?(@.private_dns_zone_id =~ '^azurerm_private_dns_zone\\.[A-Za-z0-9_-]+\\.id$')]"
+          operator: 'jsonpath_exists'

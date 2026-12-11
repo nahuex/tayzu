@@ -1,0 +1,80 @@
+# TAYZU_ACR_003 (046 task 5.5, design D5; Q39, Q46): pull only through the
+# workloads' managed identities, and no other role on the registry. D5: "One
+# user-assigned managed identity per workload [...]. Each gets `AcrPull` on
+# the registry"; "pull only through the workloads' managed identities
+# (`AcrPull`)"; Risks (Q39): "the release identity can push, the workload
+# identities can pull, nothing else can."
+#
+# azurerm 5.14.0, azurerm_role_assignment:
+#   - with role_definition_name = "AcrPull": its scope is a registry
+#     (connected to an azurerm_container_registry), its principal a workload
+#     identity (connected to an azurerm_user_assigned_identity, whose
+#     principal_id it references) and principal_type = "ServicePrincipal",
+#     declared (Q46);
+#   - connected to an azurerm_container_registry (its scope is the
+#     registry): role_definition_name is "AcrPull" or "AcrPush", declared, so
+#     an Owner, a Contributor, a role-assignment role or a role given by
+#     role_definition_id alone fails.
+# Checkov makes no connection across modules: the registry, the workload
+# identities and every role assignment on the registry share one module
+# (infra/modules/identities).
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-registry.test.ts:
+# that the AcrPull assignments are exactly one per D5 workload, and that each
+# names its identity's principal_id (a connection holds for any reference).
+#
+# Only role assignments are graded (the `filter` condition): without it, Checkov's
+# connection conditions also grade the connected resources, and would fail
+# a compliant resource on the other end of an edge.
+metadata:
+  id: 'TAYZU_ACR_003'
+  name: 'AcrPull is granted only to workload identities, and the registry holds only AcrPull and AcrPush'
+  category: 'IAM'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_role_assignment'
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_role_assignment'
+          attribute: 'role_definition_name'
+          operator: 'not_equals'
+          value: 'AcrPull'
+        - and:
+            - cond_type: 'connection'
+              resource_types:
+                - 'azurerm_role_assignment'
+              connected_resource_types:
+                - 'azurerm_container_registry'
+              operator: 'exists'
+            - cond_type: 'connection'
+              resource_types:
+                - 'azurerm_role_assignment'
+              connected_resource_types:
+                - 'azurerm_user_assigned_identity'
+              operator: 'exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_type'
+              operator: 'equals'
+              value: 'ServicePrincipal'
+    - or:
+        - cond_type: 'connection'
+          resource_types:
+            - 'azurerm_role_assignment'
+          connected_resource_types:
+            - 'azurerm_container_registry'
+          operator: 'not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_role_assignment'
+          attribute: 'role_definition_name'
+          operator: 'within'
+          value:
+            - 'AcrPull'
+            - 'AcrPush'

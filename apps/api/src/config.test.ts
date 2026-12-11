@@ -44,6 +44,7 @@ vi.mock('@tayzu/db', async (importActual) => {
   return { ...actual, createPool: vi.fn(actual.createPool) };
 });
 
+import { RATE_LIMIT_PRUNE_AGE_SECONDS } from '@tayzu/auth';
 import { createPool } from '@tayzu/db';
 
 import { createAppFromEnv } from './bootstrap.js';
@@ -2294,5 +2295,326 @@ describe('ACS_ENDPOINT replaces ACS_CONNECTION_STRING (048 task 11.1, design D13
         expect(field(config, 'acsEndpoint')).toBe(ENDPOINT);
       },
     );
+  });
+});
+
+/**
+ * Task 10.8 of `046-azure-deployment-and-first-release` (design D12 "Prune age and the window
+ * bound", Resolved decision b4): no rate-limit or cap window outlives the prune age, so no record
+ * of an open window can be pruned. `RATE_LIMIT_PRUNE_AGE_SECONDS` (seven days) is exported by
+ * `@tayzu/auth`; `loadConfig` refuses any window above it, naming only the variable.
+ *
+ * Spec (auth-and-rbac, "Expired rate-limit records are pruned"), scenario "A window longer than
+ * the prune age is refused at startup":
+ *
+ * - WHEN the platform starts with a rate-limit or cap window longer than seven days
+ * - THEN startup fails with a message that names only that window's variable
+ *
+ * Every window variable that `loadConfig` reads is in seconds, so the boundary is
+ * `RATE_LIMIT_PRUNE_AGE_SECONDS` (accepted) and `RATE_LIMIT_PRUNE_AGE_SECONDS + 1` (refused).
+ * The drift checks below fail when `loadConfig` starts reading a window variable missing from
+ * `WINDOWS`, so a new window cannot escape the bound.
+ *
+ * ## Why this fails right now
+ *
+ * `loadConfig` accepts any positive integer as a window, so seven days plus one second starts.
+ */
+describe('no window outlives the prune age (046 task 10.8, design D12, b4)', () => {
+  const EVERY_ENVIRONMENT = ['test', 'production'] as const;
+  const SEVEN_DAYS_SECONDS = 7 * 24 * 60 * 60;
+
+  /** Every rate-limit and cap window variable `loadConfig` reads, with its value in seconds. */
+  const WINDOWS = [
+    {
+      variable: 'PRE_AUTH_SIGN_IN_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'preAuthSignInRateLimit',
+      field: 'window',
+      unit: 's',
+    },
+    {
+      variable: 'PRE_AUTH_PASSWORD_CHECK_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'preAuthPasswordCheckRateLimit',
+      field: 'window',
+      unit: 's',
+    },
+    { variable: 'RATE_LIMIT_WINDOW_SECONDS', key: 'rateLimit', field: 'timeWindowMs', unit: 'ms' },
+    {
+      variable: 'TOKEN_EXCHANGE_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'tokenExchangeRateLimit',
+      field: 'timeWindowMs',
+      unit: 'ms',
+    },
+    {
+      variable: 'TOKEN_EXCHANGE_CLIENT_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'tokenExchangeClientRateLimit',
+      field: 'timeWindowMs',
+      unit: 'ms',
+    },
+    {
+      variable: 'INVITATION_TENANT_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'invitationTenantCap',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'INVITATION_RECIPIENT_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'invitationRecipientCap',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'NOTICE_TENANT_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'noticeTenantCap',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'MACHINE_CREDENTIAL_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'machineCredentialRateLimit',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'INVITATION_ACCEPT_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'invitationAcceptRateLimit',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'REAUTHORIZATION_CALLBACK_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'reauthorizationCallbackRateLimit',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'PASSWORD_RESET_REQUEST_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'passwordResetRequestRateLimit',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'PASSWORD_RESET_CONFIRM_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'passwordResetConfirmRateLimit',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'PASSWORD_RESET_RECIPIENT_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'passwordResetRecipientCap',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'PASSWORD_RESET_IP_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'passwordResetIpCap',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'PASSWORD_RESET_GLOBAL_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'passwordResetGlobalCap',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'RECOVERY_NOTICE_RECIPIENT_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'recoveryNoticeRecipientCap',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'ACCOUNT_CREATED_NOTICE_TENANT_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'accountCreatedNoticeTenantCap',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+    {
+      variable: 'ACCOUNT_CREATED_NOTICE_GLOBAL_RATE_LIMIT_WINDOW_SECONDS',
+      key: 'accountCreatedNoticeGlobalCap',
+      field: 'windowSeconds',
+      unit: 's',
+    },
+  ] as const;
+  const WINDOW_VARIABLES: readonly string[] = WINDOWS.map(({ variable }) => variable);
+
+  /**
+   * Variables `loadConfig` reads that look like a window, a rate limit or a cap but are not a
+   * rate-limit or cap window, each with its reason. Anything else that matches must be in
+   * `WINDOWS` or be a `_MAX`.
+   */
+  const NOT_A_WINDOW: Readonly<Record<string, string>> = {
+    // The org-deletion grace period (045 D1, Q21), 7..14 days; not a rate-limit record.
+    ORG_DELETION_WINDOW_DAYS: 'org-deletion grace period, not a rate-limit window',
+    // A per-minute budget: the window is fixed at one minute in code.
+    BACKCHANNEL_LOGOUT_RATE_LIMIT_PER_MINUTE: 'budget over a fixed one-minute window',
+    // Count caps with no window (043 Q56).
+    CREDENTIAL_CAP: 'count cap, no window',
+    SERVICE_ACCOUNT_CAP: 'count cap, no window',
+  };
+
+  const start = (
+    nodeEnv: string,
+    overrides: Record<string, string | undefined> = {},
+  ): Record<string, string | undefined> =>
+    env({
+      NODE_ENV: nodeEnv,
+      EMAIL_PROVIDER: 'none',
+      BETTER_AUTH_URL: 'https://app.tayzu.test',
+      ALLOWED_ORIGINS: 'https://app.tayzu.test',
+      ...overrides,
+    });
+
+  /** The configured window of `entry`, in seconds, whatever unit its `Config` field uses. */
+  function windowSecondsOf(config: Config, entry: (typeof WINDOWS)[number]): unknown {
+    const limit = (config as unknown as Record<string, unknown>)[entry.key] as
+      Record<string, unknown> | undefined;
+    const value = limit?.[entry.field];
+    if (typeof value !== 'number') {
+      return value;
+    }
+    return entry.unit === 'ms' ? value / 1000 : value;
+  }
+
+  /** Every variable name `loadConfig` reads from its environment argument. */
+  function variablesRead(nodeEnv: string): Set<string> {
+    const read = new Set<string>();
+    const target = start(nodeEnv);
+    const probe = new Proxy(target, {
+      get(object, property, receiver) {
+        if (typeof property === 'string') {
+          read.add(property);
+        }
+        return Reflect.get(object, property, receiver) as unknown;
+      },
+      has(object, property) {
+        if (typeof property === 'string') {
+          read.add(property);
+        }
+        return Reflect.has(object, property);
+      },
+    });
+    loadConfig(probe);
+    return read;
+  }
+
+  /** True when `message` mentions `name` as a whole variable name, not as part of a longer one. */
+  const mentions = (message: string, name: string): boolean =>
+    new RegExp(`(?<![A-Z0-9_])${name}(?![A-Z0-9_])`).test(message);
+
+  it('the prune age is seven days, in seconds', () => {
+    expect(RATE_LIMIT_PRUNE_AGE_SECONDS).toBe(SEVEN_DAYS_SECONDS);
+  });
+
+  describe('the window table is complete', () => {
+    it.each(EVERY_ENVIRONMENT)(
+      'every window variable loadConfig reads is in the table (NODE_ENV=%s)',
+      (nodeEnv) => {
+        const read = [...variablesRead(nodeEnv)];
+        const windowLike = read.filter((name) => /WINDOW/.test(name));
+        const unlisted = windowLike.filter(
+          (name) => !WINDOW_VARIABLES.includes(name) && !(name in NOT_A_WINDOW),
+        );
+        expect(unlisted, 'window variables missing from WINDOWS').toEqual([]);
+        const limitLike = read.filter((name) => /RATE_LIMIT|_CAP(?![A-Z0-9])/.test(name));
+        const unclassified = limitLike.filter(
+          (name) =>
+            !name.endsWith('_MAX') && !WINDOW_VARIABLES.includes(name) && !(name in NOT_A_WINDOW),
+        );
+        expect(unclassified, 'rate-limit or cap variables neither a max nor a window').toEqual([]);
+      },
+    );
+
+    it.each(EVERY_ENVIRONMENT)(
+      'every variable in the table is read by loadConfig (NODE_ENV=%s)',
+      (nodeEnv) => {
+        const read = variablesRead(nodeEnv);
+        expect(WINDOW_VARIABLES.filter((name) => !read.has(name))).toEqual([]);
+      },
+    );
+
+    it('every quoted window variable name in config.ts is in the table', async () => {
+      const source = await readFile(fileURLToPath(new URL('./config.ts', import.meta.url)), 'utf8');
+      const quoted = [...source.matchAll(/['"`]([A-Z][A-Z0-9_]*WINDOW[A-Z0-9_]*)['"`]/g)].map(
+        (match) => match[1] ?? '',
+      );
+      expect(quoted.length).toBeGreaterThan(0);
+      expect(
+        quoted.filter((name) => !WINDOW_VARIABLES.includes(name) && !(name in NOT_A_WINDOW)),
+      ).toEqual([]);
+    });
+  });
+
+  describe('every default is accepted', () => {
+    it.each(EVERY_ENVIRONMENT)(
+      'loadConfig starts with every default window (NODE_ENV=%s)',
+      (nodeEnv) => {
+        expect(() => loadConfig(start(nodeEnv))).not.toThrow();
+      },
+    );
+
+    it.each(WINDOWS.map((entry) => [entry.variable, entry] as const))(
+      'the default %s is at most the prune age',
+      (_variable, entry) => {
+        const seconds = windowSecondsOf(loadConfig(start('production')), entry);
+        expect(typeof seconds).toBe('number');
+        expect(Number.isSafeInteger(seconds)).toBe(true);
+        expect(seconds as number).toBeGreaterThan(0);
+        expect(seconds as number).toBeLessThanOrEqual(RATE_LIMIT_PRUNE_AGE_SECONDS);
+      },
+    );
+  });
+
+  describe('scenario: A window longer than the prune age is refused at startup', () => {
+    const cases = EVERY_ENVIRONMENT.flatMap((nodeEnv) =>
+      WINDOWS.map((entry) => [entry.variable, nodeEnv, { nodeEnv, ...entry }] as const),
+    );
+
+    it.each(cases)('%s at seven days starts (NODE_ENV=%s)', (_variable, _nodeEnv, entry) => {
+      const config = loadConfig(
+        start(entry.nodeEnv, { [entry.variable]: String(RATE_LIMIT_PRUNE_AGE_SECONDS) }),
+      );
+      expect(windowSecondsOf(config, entry)).toBe(RATE_LIMIT_PRUNE_AGE_SECONDS);
+    });
+
+    it.each(cases)(
+      '%s at seven days plus one second fails startup naming only that variable (NODE_ENV=%s)',
+      (_variable, _nodeEnv, entry) => {
+        const value = String(RATE_LIMIT_PRUNE_AGE_SECONDS + 1);
+        const error = thrown(() => loadConfig(start(entry.nodeEnv, { [entry.variable]: value })));
+        expect(mentions(error.message, entry.variable)).toBe(true);
+        expect(error.message).not.toContain(value);
+        for (const other of WINDOW_VARIABLES.filter((name) => name !== entry.variable)) {
+          expect(mentions(error.message, other), `message names ${other}`).toBe(false);
+        }
+        const max = entry.variable.replace(/_WINDOW_SECONDS$/, '_MAX');
+        expect(mentions(error.message, max), `message names ${max}`).toBe(false);
+        for (const secret of SECRET_VALUES) {
+          expect(error.message).not.toContain(secret);
+        }
+      },
+    );
+
+    it('a far longer window (thirty days) is refused too', () => {
+      for (const { variable } of WINDOWS) {
+        const value = String(30 * 24 * 60 * 60);
+        const error = thrown(() => loadConfig(start('production', { [variable]: value })));
+        expect(mentions(error.message, variable)).toBe(true);
+        expect(error.message).not.toContain(value);
+      }
+    });
+
+    it('createAppFromEnv refuses an over-long window before building any pool', async () => {
+      vi.mocked(createPool).mockClear();
+      const variable = 'INVITATION_RECIPIENT_RATE_LIMIT_WINDOW_SECONDS';
+      const error: unknown = await createAppFromEnv(
+        start('production', { [variable]: String(RATE_LIMIT_PRUNE_AGE_SECONDS + 1) }),
+      ).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+      expect(error).toBeInstanceOf(Error);
+      expect(mentions((error as Error).message, variable)).toBe(true);
+      expect(vi.mocked(createPool)).not.toHaveBeenCalled();
+    });
   });
 });

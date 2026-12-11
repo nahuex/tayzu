@@ -131,13 +131,14 @@ The owner is the team that holds the Key Vault secret and runs its rotation.
 Each procedure below follows the [Change procedure](#change-procedure): a new
 Key Vault version, a new app revision, then revocation of the old version.
 
-| Secret                                                                               | Owner    | Rotation                                                    |
-| ------------------------------------------------------------------------------------ | -------- | ----------------------------------------------------------- |
-| `IDENTITY_TOKEN_HMAC_SECRET`                                                         | Platform | [Recipient cap key secret](#recipient-cap-key-secret)       |
-| `AUTH_DATABASE_URL` of the jobs and the CLIs (the `tayzu_auth` password)             | Platform | [Maintenance jobs](#maintenance-jobs-and-the-bootstrap-cli) |
-| `PURGE_DATABASE_URL` of the purge job (the `tayzu_purge` password)                   | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
-| `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password)    | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
-| `PURGE_WARNING_DATABASE_URL` of the warning job (the `tayzu_purge_warning` password) | Platform | [Pre-purge warning job](#pre-purge-warning-job)             |
+| Secret                                                                                   | Owner    | Rotation                                                    |
+| ---------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------- |
+| `IDENTITY_TOKEN_HMAC_SECRET`                                                             | Platform | [Recipient cap key secret](#recipient-cap-key-secret)       |
+| `AUTH_DATABASE_URL` of the jobs and the CLIs (the `tayzu_auth` password)                 | Platform | [Maintenance jobs](#maintenance-jobs-and-the-bootstrap-cli) |
+| `PURGE_DATABASE_URL` of the purge job (the `tayzu_purge` password)                       | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
+| `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password)        | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
+| `PURGE_WARNING_DATABASE_URL` of the warning job (the `tayzu_purge_warning` password)     | Platform | [Pre-purge warning job](#pre-purge-warning-job)             |
+| `RATE_LIMIT_PRUNE_DATABASE_URL` of the prune job (the `tayzu_rate_limit_prune` password) | Platform | [Rate-limit prune job](#rate-limit-prune-job)               |
 
 The credential lifecycle of machine credentials (the 90-day cadence and the
 immediate cutover of a rotation) is a policy, not a Key Vault secret: it is in
@@ -232,20 +233,20 @@ The scripts do not use `loadConfig`. They read only the variables they declare i
 `apps/api/scripts/script-config.ts`, and a missing or malformed one throws an
 error that names the variable and never a value.
 
-| Variable                                                        | Backfill | Reconcile | Bootstrap CLI | `recover:admin-mfa` CLI | Class     | Owner                           |
-| --------------------------------------------------------------- | -------- | --------- | ------------- | ----------------------- | --------- | ------------------------------- |
-| `DATABASE_URL`                                                  | Yes      | Yes       | Yes           | **No**                  | Secret    | Platform                        |
-| `AUTH_DATABASE_URL`                                             | Yes      | Yes       | Yes           | Yes                     | Secret    | Platform                        |
-| `CERBOS_ADDRESS`                                                | Yes      | Yes       | Yes           | **No**                  | Sensitive | Platform                        |
-| `TAYZU_OPERATOR_ID`                                             | No       | Yes       | Yes           | Yes                     | Sensitive | The operator who starts the run |
-| `BETTER_AUTH_SECRETS`                                           | **No**   | **No**    | Yes           | **No**                  | Secret    | Platform                        |
-| `IDENTITY_TOKEN_HMAC_SECRET`                                    | No       | No        | No            | **No**                  | Secret    | Platform                        |
-| `EMAIL_PROVIDER`, `EMAIL_SENDER_ADDRESS`                        | No       | No        | No            | Yes                     | Sensitive | Platform                        |
-| `ACS_ENDPOINT`                                                  | No       | No        | No            | Yes, when `acs`         | Sensitive | Platform                        |
-| `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST`                              | No       | No        | No            | Yes, for a real sender  | Sensitive | Platform                        |
-| `EMAIL_DISABLED_TENANT_IDS`, `INVITATION_EMAIL_KILL_SWITCH`     | No       | No        | No            | Optional                | Sensitive | Platform                        |
-| `OTEL_EXPORTER_OTLP_*_ENDPOINT`, `OTEL_EXPORTER_OTLP_*_HEADERS` | Yes      | Yes       | Yes           | Yes, required           | Sensitive | Platform                        |
-| `TAYZU_TELEMETRY_DISABLED`                                      | Yes      | Yes       | Yes           | Refused when true       | Setting   | Platform                        |
+| Variable                                                        | Backfill | Reconcile | Bootstrap CLI | `recover:admin-mfa` CLI | Class                                   | Owner                           |
+| --------------------------------------------------------------- | -------- | --------- | ------------- | ----------------------- | --------------------------------------- | ------------------------------- |
+| `DATABASE_URL`                                                  | Yes      | Yes       | Yes           | **No**                  | Secret                                  | Platform                        |
+| `AUTH_DATABASE_URL`                                             | Yes      | Yes       | Yes           | Yes                     | Secret                                  | Platform                        |
+| `CERBOS_ADDRESS`                                                | Yes      | Yes       | Yes           | **No**                  | Sensitive                               | Platform                        |
+| `TAYZU_OPERATOR_ID`                                             | No       | Yes       | Yes           | Yes                     | Sensitive                               | The operator who starts the run |
+| `BETTER_AUTH_SECRETS`                                           | **No**   | **No**    | Yes           | **No**                  | Secret                                  | Platform                        |
+| `IDENTITY_TOKEN_HMAC_SECRET`                                    | No       | No        | No            | **No**                  | Secret                                  | Platform                        |
+| `EMAIL_PROVIDER`, `EMAIL_SENDER_ADDRESS`                        | No       | No        | No            | Yes                     | Sensitive                               | Platform                        |
+| `ACS_ENDPOINT`                                                  | No       | No        | No            | Yes, when `acs`         | Sensitive                               | Platform                        |
+| `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST`                              | No       | No        | No            | Yes, for a real sender  | Sensitive                               | Platform                        |
+| `EMAIL_DISABLED_TENANT_IDS`, `INVITATION_EMAIL_KILL_SWITCH`     | No       | No        | No            | Optional                | Sensitive                               | Platform                        |
+| `OTEL_EXPORTER_OTLP_*_ENDPOINT`, `OTEL_EXPORTER_OTLP_*_HEADERS` | Yes      | Yes       | Yes           | Yes, required           | Sensitive (endpoints), Secret (headers) | Platform                        |
+| `TAYZU_TELEMETRY_DISABLED`                                      | Yes      | Yes       | Yes           | Refused when true       | Setting                                 | Platform                        |
 
 The `recover:admin-mfa` CLI also takes the argument `--approver <opaque id>`
 (not an environment variable). It has no `BETTER_AUTH_SECRETS` (it cannot sign a
@@ -365,15 +366,15 @@ either role. Like every database URL here, neither is ever printed, and
 harness. The two roles are created by migration `0013` with no password: the
 password is set out of band, never in a migration.
 
-| Variable                                                                                          | Purge job | Reversal | Class               | Owner                                                          |
-| ------------------------------------------------------------------------------------------------- | --------- | -------- | ------------------- | -------------------------------------------------------------- |
-| `PURGE_DATABASE_URL`                                                                              | Yes       | **No**   | Secret              | Platform                                                       |
-| `REVERSAL_DATABASE_URL`                                                                           | **No**    | Yes      | Secret              | Platform                                                       |
-| `TAYZU_OPERATOR_ID`                                                                               | **No**    | Yes      | Sensitive           | The maintenance workflow, from its authenticated actor         |
-| `TAYZU_TENANT_ID`                                                                                 | **No**    | Yes      | Sensitive           | The maintenance workflow, from its validated `tenant_id` input |
-| `DATABASE_URL`, `AUTH_DATABASE_URL`, `BETTER_AUTH_SECRETS`, `CERBOS_ADDRESS`, the email variables | **No**    | **No**   | Secret or Sensitive | Platform                                                       |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` (and per-signal variants), `OTEL_EXPORTER_OTLP_*_HEADERS`           | Yes       | Yes      | Sensitive           | Platform                                                       |
-| `TAYZU_TELEMETRY_DISABLED`                                                                        | Yes       | Yes      | Setting             | Platform                                                       |
+| Variable                                                                                          | Purge job | Reversal | Class                                   | Owner                                                          |
+| ------------------------------------------------------------------------------------------------- | --------- | -------- | --------------------------------------- | -------------------------------------------------------------- |
+| `PURGE_DATABASE_URL`                                                                              | Yes       | **No**   | Secret                                  | Platform                                                       |
+| `REVERSAL_DATABASE_URL`                                                                           | **No**    | Yes      | Secret                                  | Platform                                                       |
+| `TAYZU_OPERATOR_ID`                                                                               | **No**    | Yes      | Sensitive                               | The maintenance workflow, from its authenticated actor         |
+| `TAYZU_TENANT_ID`                                                                                 | **No**    | Yes      | Sensitive                               | The maintenance workflow, from its validated `tenant_id` input |
+| `DATABASE_URL`, `AUTH_DATABASE_URL`, `BETTER_AUTH_SECRETS`, `CERBOS_ADDRESS`, the email variables | **No**    | **No**   | Secret or Sensitive                     | Platform                                                       |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` (and per-signal variants), `OTEL_EXPORTER_OTLP_*_HEADERS`           | Yes       | Yes      | Sensitive (endpoints), Secret (headers) | Platform                                                       |
+| `TAYZU_TELEMETRY_DISABLED`                                                                        | Yes       | Yes      | Setting                                 | Platform                                                       |
 
 `TAYZU_TENANT_ID` is the reversal's input, not its configuration (Resolved
 decision Q172): `cancel-org-deletion.ts` reads it directly and
@@ -413,17 +414,17 @@ refusing to run as any other role, the owner included. It refuses to start,
 before any pool or email, with `TAYZU_TELEMETRY_DISABLED=true` or no OTLP
 endpoint. Migration `0017` creates `tayzu_purge_warning` with no password.
 
-| Variable                                                                                     | Warning job       | Class     | Owner    |
-| -------------------------------------------------------------------------------------------- | ----------------- | --------- | -------- |
-| `PURGE_WARNING_DATABASE_URL`                                                                 | Yes               | Secret    | Platform |
-| `AUTH_DATABASE_URL` (`tayzu_auth`: the administrators' addresses and the notice buckets)     | Yes               | Secret    | Platform |
-| `IDENTITY_TOKEN_HMAC_SECRET` (the per-recipient notice key)                                  | Yes               | Secret    | Platform |
-| `EMAIL_PROVIDER`, `EMAIL_SENDER_ADDRESS`, `ACS_ENDPOINT`, `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST` | Yes               | Sensitive | Platform |
-| `AZURE_CLIENT_ID` (the job's user-assigned managed identity)                                 | Optional          | Sensitive | Platform |
-| `EMAIL_DISABLED_TENANT_IDS`, `INVITATION_EMAIL_KILL_SWITCH`                                  | Optional          | Sensitive | Platform |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` (and per-signal variants), `OTEL_EXPORTER_OTLP_*_HEADERS`      | Yes, required     | Sensitive | Platform |
-| `TAYZU_TELEMETRY_DISABLED`                                                                   | Refused when true | Setting   | Platform |
-| `DATABASE_URL`, `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL`, `BETTER_AUTH_SECRETS`         | **No**            | Secret    | Platform |
+| Variable                                                                                     | Warning job       | Class                                   | Owner    |
+| -------------------------------------------------------------------------------------------- | ----------------- | --------------------------------------- | -------- |
+| `PURGE_WARNING_DATABASE_URL`                                                                 | Yes               | Secret                                  | Platform |
+| `AUTH_DATABASE_URL` (`tayzu_auth`: the administrators' addresses and the notice buckets)     | Yes               | Secret                                  | Platform |
+| `IDENTITY_TOKEN_HMAC_SECRET` (the per-recipient notice key)                                  | Yes               | Secret                                  | Platform |
+| `EMAIL_PROVIDER`, `EMAIL_SENDER_ADDRESS`, `ACS_ENDPOINT`, `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST` | Yes               | Sensitive                               | Platform |
+| `AZURE_CLIENT_ID` (the job's user-assigned managed identity)                                 | Optional          | Sensitive                               | Platform |
+| `EMAIL_DISABLED_TENANT_IDS`, `INVITATION_EMAIL_KILL_SWITCH`                                  | Optional          | Sensitive                               | Platform |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` (and per-signal variants), `OTEL_EXPORTER_OTLP_*_HEADERS`      | Yes, required     | Sensitive (endpoints), Secret (headers) | Platform |
+| `TAYZU_TELEMETRY_DISABLED`                                                                   | Refused when true | Setting                                 | Platform |
+| `DATABASE_URL`, `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL`, `BETTER_AUTH_SECRETS`         | **No**            | Secret                                  | Platform |
 
 - **`PURGE_WARNING_DATABASE_URL`** is the `tayzu_purge_warning` secret, held by
   the warning job alone. The role reads only the tenant id, the purge date, the
@@ -441,6 +442,44 @@ endpoint. Migration `0017` creates `tayzu_purge_warning` with no password.
 - **Suspected exposure** is handled the same way, immediately. The worst a
   leaked URL allows is marking an in-window marker as warned, which suppresses
   that organization's warning, never its purge or its reversal.
+
+### Rate-limit prune job
+
+`046` (design D12, Resolved decisions Q31 and b5) adds the daily Container
+Apps Job `tayzu-rate-limit-prune` (package script `auth:prune-rate-limit`),
+which deletes the `auth.rate_limit` rows older than seven days
+([Data retention](data-retention.md#pruning-expired-authrate_limit-rows)). It
+has **its own identity** (the user-assigned managed identity
+`rate-limit-prune`) and its own Key Vault reference, and `runScript` asserts
+its role (`current_user`) before any statement, refusing to run as any other
+role, the owner included. It refuses to start, before any configuration or
+pool, with `TAYZU_TELEMETRY_DISABLED=true` or no OTLP endpoint. Migration
+`0018` creates `tayzu_rate_limit_prune` with no password.
+
+| Variable                                                                                | Prune job         | Class                                   | Owner    |
+| --------------------------------------------------------------------------------------- | ----------------- | --------------------------------------- | -------- |
+| `RATE_LIMIT_PRUNE_DATABASE_URL`                                                         | Yes               | Secret                                  | Platform |
+| `AZURE_CLIENT_ID` (the job's user-assigned managed identity)                            | Optional          | Sensitive                               | Platform |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` (and per-signal variants), `OTEL_EXPORTER_OTLP_*_HEADERS` | Yes, required     | Sensitive (endpoints), Secret (headers) | Platform |
+| `TAYZU_TELEMETRY_DISABLED`                                                              | Refused when true | Setting                                 | Platform |
+| Every other database URL, `BETTER_AUTH_SECRETS`, `IDENTITY_TOKEN_HMAC_SECRET`           | **No**            | Secret                                  | Platform |
+
+- **`RATE_LIMIT_PRUNE_DATABASE_URL`** is the `tayzu_rate_limit_prune` secret,
+  held by the prune job alone (`script-config.ts` declares only this variable
+  for `prune-rate-limit-job`). The role holds `USAGE` on `auth`,
+  `SELECT (id, last_request)` and `DELETE` on `auth.rate_limit`, and nothing
+  else: it cannot read a key or a count, write a row, or touch any other table.
+  Rotation: `ALTER ROLE tayzu_rate_limit_prune PASSWORD` with an
+  administrative role, then a new Key Vault version of
+  `RATE_LIMIT_PRUNE_DATABASE_URL` ([Change procedure](#change-procedure) steps
+  1 and 2). The job resolves the secret when an execution starts, so the
+  rotation affects the next daily run. Revoke the old version once a run on
+  the new one has succeeded. A run that fails on a revoked password deletes
+  nothing and alerts (`auth.rate_limit.prune_failed`).
+- **Suspected exposure** is handled the same way, immediately. The worst a
+  leaked URL allows is deleting rate-limit rows, which resets the buckets they
+  count (a rate-limit bypass for one window), never reading a key or any other
+  table.
 
 ### OIDC federation of the maintenance workflow
 
@@ -496,6 +535,52 @@ PIM) (Resolved decision Q155), see
 [Operator CLI](#operator-cli-recover-admin-mfa). `CODEOWNERS` still covers both,
 because they live under `apps/api/scripts/`.
 
+## Secrets per workload in Azure
+
+`infra/workloads.json` is the single list of what each Container Apps job and
+app reads in Azure (`046` design D6, tasks 6.1 to 6.6). Every secret is a
+versionless Key Vault reference, read with the workload's own user-assigned
+identity; task 7.1 scopes each of that identity's Key Vault Secrets User
+assignments to one secret its workload declares. No value is in the manifest,
+the OpenTofu state or the image: `scripts/ci/workloads-check.ts` fails CI when
+a Secret-class variable is set as a plain value or left to the job's start,
+or when a reference carries anything besides `name` and `keyVaultSecret`. The
+values are set out of band in `049`.
+
+| Workload (Container Apps)       | Kind | Identity           | Variable                                | Key Vault secret                        |
+| ------------------------------- | ---- | ------------------ | --------------------------------------- | --------------------------------------- |
+| `tayzu-api`                     | App  | `api`              | `DATABASE_URL`                          | `database-url`                          |
+|                                 |      |                    | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
+|                                 |      |                    | `BETTER_AUTH_SECRETS`                   | `better-auth-secrets`                   |
+|                                 |      |                    | `VISMA_CONNECT_CLIENT_SECRET`           | `visma-connect-client-secret`           |
+|                                 |      |                    | `IDENTITY_TOKEN_HMAC_SECRET`            | `identity-token-hmac-secret`            |
+| `tayzu-otel-collector`          | App  | `otel-collector`   | `APPLICATIONINSIGHTS_CONNECTION_STRING` | `applicationinsights-connection-string` |
+| `tayzu-migrate`                 | Job  | `migrate`          | `MIGRATION_DATABASE_URL`                | `migration-database-url`                |
+| `tayzu-backfill-user-blueprint` | Job  | `backfill`         | `DATABASE_URL`                          | `database-url`                          |
+|                                 |      |                    | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
+| `tayzu-reconcile-users`         | Job  | `reconcile`        | `DATABASE_URL`                          | `database-url`                          |
+|                                 |      |                    | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
+| `tayzu-cancel-org-deletion`     | Job  | `reversal`         | `REVERSAL_DATABASE_URL`                 | `reversal-database-url`                 |
+| `tayzu-purge`                   | Job  | `purge`            | `PURGE_DATABASE_URL`                    | `purge-database-url`                    |
+| `tayzu-purge-warning`           | Job  | `purge-warning`    | `PURGE_WARNING_DATABASE_URL`            | `purge-warning-database-url`            |
+|                                 |      |                    | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
+|                                 |      |                    | `IDENTITY_TOKEN_HMAC_SECRET`            | `identity-token-hmac-secret`            |
+| `tayzu-rate-limit-prune`        | Job  | `rate-limit-prune` | `RATE_LIMIT_PRUNE_DATABASE_URL`         | `rate-limit-prune-database-url`         |
+
+Two of these secrets are not in the [Inventory](#inventory), because
+`apps/api` does not read them:
+
+- **`MIGRATION_DATABASE_URL`**, class Secret, owner Platform: the migration
+  role's connection string, read only by the migration job's identity (see
+  [Migrations](#migrations)).
+- **`APPLICATIONINSIGHTS_CONNECTION_STRING`**, class Secret, owner Platform:
+  the collector's ingestion connection string for the environment's
+  Application Insights resource (ADR-0030). Only the collector's identity
+  reads it, and no other workload talks to Azure Monitor: they export OTLP to
+  the collector inside the VNET, so in Azure they set no
+  `OTEL_EXPORTER_OTLP_*_HEADERS`. It is set out of band in `049` and replaced
+  by a new secret version if the resource is recreated.
+
 ## Change procedure
 
 Rotation procedure, the same for every secret:
@@ -505,7 +590,8 @@ Rotation procedure, the same for every secret:
 2. For a database role password, first `ALTER ROLE ... PASSWORD` on the server
    (using an administrative role), then update the Key Vault secret and the
    URL that embeds it (`DATABASE_URL`, `AUTH_DATABASE_URL`,
-   `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL` or `PURGE_WARNING_DATABASE_URL`).
+   `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL`, `PURGE_WARNING_DATABASE_URL`,
+   `RATE_LIMIT_PRUNE_DATABASE_URL` or `MIGRATION_DATABASE_URL`).
 3. For `BETTER_AUTH_SECRETS` (`048` design D4), follow
    [Rotating the authentication secrets](#rotating-the-authentication-secrets)
    below instead of replacing the value.

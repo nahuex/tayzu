@@ -8,6 +8,8 @@
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
+import { isRecord, safeCopy } from './safe-json.js';
+
 export interface DastExclusion {
   /** An upper-case HTTP method, for example `DELETE`. */
   readonly method: string;
@@ -27,7 +29,6 @@ const HTTP_METHODS: ReadonlySet<string> = new Set([
   'PATCH',
   'TRACE',
 ]);
-const UNSAFE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 const LIST_KEYS: ReadonlySet<string> = new Set(['exclusions']);
 const ENTRY_KEYS: ReadonlySet<string> = new Set(['method', 'path', 'reason']);
 /** Checked before parsing: the list is a handful of entries. */
@@ -35,25 +36,6 @@ const MAX_EXCLUSIONS_BYTES = 64 * 1024;
 
 function invalidList(): never {
   throw new Error('DAST exclusion list is malformed');
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/**
- * Rebuilds parsed JSON as null-prototype objects and rejects `__proto__`,
- * `constructor` and `prototype` as a key at every depth.
- */
-function safeCopy(value: unknown, onUnsafeKey: () => never): unknown {
-  if (Array.isArray(value)) return value.map((item) => safeCopy(item, onUnsafeKey));
-  if (!isRecord(value)) return value;
-  const result = Object.create(null) as Record<string, unknown>;
-  for (const key of Object.keys(value)) {
-    if (UNSAFE_KEYS.has(key)) onUnsafeKey();
-    result[key] = safeCopy(value[key], onUnsafeKey);
-  }
-  return result;
 }
 
 function hasOnlyKeys(value: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {

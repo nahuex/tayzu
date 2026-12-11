@@ -1,0 +1,34 @@
+# TAYZU_EDGE_001 (046 task 4.5, design D3; Q5): "Front Door Premium, one
+# endpoint". The edge is an Azure Front Door Standard/Premium profile on the
+# Premium tier, the only tier with Private Link origins (Q25) and the managed
+# WAF rule sets (TAYZU_EDGE_003).
+#
+# azurerm 5.14.0:
+#   - azurerm_cdn_frontdoor_profile: sku_name = "Premium_AzureFrontDoor"
+#     (the provider accepts Premium_AzureFrontDoor or Standard_AzureFrontDoor);
+#   - azurerm_frontdoor, the classic Front Door, has no sku_name and always
+#     fails: the edge is never a classic profile;
+#   - azurerm_cdn_frontdoor_endpoint: the endpoint is not disabled
+#     (`enabled = false` would take the only public entry point down).
+# "One endpoint" is a count, which a YAML check cannot express: the test
+# (apps/api/src/infra-edge.test.ts) asserts that this policy evaluates exactly
+# one profile and exactly one endpoint with each environment's variables file.
+metadata:
+  id: 'TAYZU_EDGE_001'
+  name: 'The edge is one Front Door Premium profile with an enabled endpoint'
+  category: 'NETWORKING'
+definition:
+  or:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_profile'
+        - 'azurerm_frontdoor'
+      attribute: 'sku_name'
+      operator: 'equals'
+      value: 'Premium_AzureFrontDoor'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_endpoint'
+      attribute: 'enabled'
+      operator: 'not_equals'
+      value: false

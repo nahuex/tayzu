@@ -1,0 +1,40 @@
+# TAYZU_DB_906, a fixture probe of apps/api/src/infra-database.test.ts (046
+# task 5.2, design D4; Q7): the server has no high availability in effect
+# with the variables file of the run. The sandbox must pass it, production
+# must fail it, and each flips when the test flips the root's
+# `database_high_availability_enabled`.
+#
+# "No HA in effect": no high_availability block at all, or a
+# `dynamic "high_availability"` block whose rendered for_each is empty.
+# Checkov 3.4.6 keeps such a dynamic block, unexpanded, in the rendered
+# resource, which is why the for_each is read instead. Never part of
+# infra/__fixtures__/checkov, so CI's infra-check.sh does not run it.
+metadata:
+  id: 'TAYZU_DB_906'
+  name: 'Fixture probe: no high availability is in effect'
+  category: 'BACKUP_AND_RECOVERY'
+definition:
+  or:
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'dynamic.high_availability'
+          operator: 'not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'high_availability'
+          operator: 'not_exists'
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'dynamic.high_availability'
+          operator: 'exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server'
+          attribute: 'dynamic.high_availability.for_each'
+          operator: 'length_equals'
+          value: 0

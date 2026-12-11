@@ -1,0 +1,197 @@
+{
+  "jobs": {
+    "tayzu-migrate": {
+      "script": "db:migrate",
+      "command": ["--import", "tsx", "node_modules/@tayzu/db/src/run-migrations.ts"],
+      "identity": "migrate",
+      "sidecar": false,
+      "env": [
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-migrate" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" }
+      ],
+      "secrets": [{ "name": "MIGRATION_DATABASE_URL", "keyVaultSecret": "migration-database-url" }]
+    },
+    "tayzu-backfill-user-blueprint": {
+      "script": "identity:backfill-user-blueprint",
+      "command": ["--import", "tsx", "scripts/backfill-user-blueprint.ts"],
+      "identity": "backfill",
+      "sidecar": true,
+      "env": [
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-backfill-user-blueprint" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" },
+        { "name": "CERBOS_ADDRESS", "value": "127.0.0.1:3593" }
+      ],
+      "secrets": [
+        { "name": "DATABASE_URL", "keyVaultSecret": "database-url" },
+        { "name": "AUTH_DATABASE_URL", "keyVaultSecret": "auth-database-url" }
+      ]
+    },
+    "tayzu-reconcile-users": {
+      "script": "identity:reconcile-users",
+      "command": ["--import", "tsx", "scripts/reconcile-users.ts"],
+      "identity": "reconcile",
+      "sidecar": true,
+      "env": [
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-reconcile-users" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" },
+        { "name": "CERBOS_ADDRESS", "value": "127.0.0.1:3593" }
+      ],
+      "secrets": [
+        { "name": "DATABASE_URL", "keyVaultSecret": "database-url" },
+        { "name": "AUTH_DATABASE_URL", "keyVaultSecret": "auth-database-url" }
+      ],
+      "startEnv": ["TAYZU_OPERATOR_ID"]
+    },
+    "tayzu-cancel-org-deletion": {
+      "script": "identity:cancel-org-deletion",
+      "command": ["--import", "tsx", "scripts/cancel-org-deletion.ts"],
+      "identity": "reversal",
+      "sidecar": false,
+      "env": [
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-cancel-org-deletion" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" }
+      ],
+      "secrets": [{ "name": "REVERSAL_DATABASE_URL", "keyVaultSecret": "reversal-database-url" }],
+      "startEnv": ["TAYZU_OPERATOR_ID", "TAYZU_TENANT_ID"]
+    },
+    "tayzu-purge": {
+      "script": "identity:purge",
+      "command": ["--import", "tsx", "scripts/purge-job.ts"],
+      "identity": "purge",
+      "sidecar": false,
+      "schedule": { "cron": "30 2 * * *", "enabled": "${purge_job_enabled}" },
+      "env": [
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-purge" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" }
+      ],
+      "secrets": [{ "name": "PURGE_DATABASE_URL", "keyVaultSecret": "purge-database-url" }]
+    },
+    "tayzu-purge-warning": {
+      "script": "identity:purge-warning",
+      "command": ["--import", "tsx", "scripts/purge-warning-job.ts"],
+      "identity": "purge-warning",
+      "sidecar": false,
+      "schedule": { "cron": "30 1 * * *" },
+      "env": [
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-purge-warning" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" },
+        { "name": "EMAIL_PROVIDER", "value": "acs" },
+        { "name": "EMAIL_SENDER_ADDRESS", "value": "${email_sender_address}" },
+        { "name": "EMAIL_RECIPIENT_DOMAIN_ALLOWLIST", "value": "" },
+        { "name": "ACS_ENDPOINT", "value": "${acs_endpoint}" },
+        { "name": "EMAIL_DISABLED_TENANT_IDS", "value": "" },
+        { "name": "INVITATION_EMAIL_KILL_SWITCH", "value": "false" }
+      ],
+      "secrets": [
+        { "name": "PURGE_WARNING_DATABASE_URL", "keyVaultSecret": "purge-warning-database-url" },
+        { "name": "AUTH_DATABASE_URL", "keyVaultSecret": "auth-database-url" },
+        { "name": "IDENTITY_TOKEN_HMAC_SECRET", "keyVaultSecret": "identity-token-hmac-secret" }
+      ]
+    },
+    "tayzu-rate-limit-prune": {
+      "script": "auth:prune-rate-limit",
+      "command": ["--import", "tsx", "scripts/prune-rate-limit-job.ts"],
+      "identity": "rate-limit-prune",
+      "sidecar": false,
+      "schedule": { "cron": "15 3 * * *" },
+      "env": [
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-rate-limit-prune" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" }
+      ],
+      "secrets": [
+        {
+          "name": "RATE_LIMIT_PRUNE_DATABASE_URL",
+          "keyVaultSecret": "rate-limit-prune-database-url"
+        }
+      ]
+    }
+  },
+  "apps": {
+    "tayzu-api": {
+      "identity": "api",
+      "env": [
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-api" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" },
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "PORT", "value": "3000" },
+        { "name": "BETTER_AUTH_URL", "value": "https://${public_host_name}" },
+        { "name": "ALLOWED_ORIGINS", "value": "https://${public_host_name}" },
+        { "name": "INVITATION_LINK_BASE_URL", "value": "https://${public_host_name}" },
+        { "name": "PASSWORD_RESET_LINK_BASE_URL", "value": "https://${public_host_name}" },
+        { "name": "TRUST_PROXY_HOPS", "value": "2" },
+        { "name": "TRUST_PROXY_CIDRS", "value": "${infrastructure_subnet_cidr}" },
+        { "name": "CERBOS_ADDRESS", "value": "127.0.0.1:3593" },
+        { "name": "EMAIL_PROVIDER", "value": "acs" },
+        { "name": "EMAIL_SENDER_ADDRESS", "value": "${email_sender_address}" },
+        { "name": "ACS_ENDPOINT", "value": "${acs_endpoint}" },
+        { "name": "VISMA_CONNECT_DISCOVERY_URL", "value": "${visma_connect_discovery_url}" },
+        { "name": "VISMA_CONNECT_CLIENT_ID", "value": "${visma_connect_client_id}" },
+        { "name": "MOUNT_IDENTITY_ROUTES", "value": "${mount_identity_routes}" }
+      ],
+      "secrets": [
+        { "name": "DATABASE_URL", "keyVaultSecret": "database-url" },
+        { "name": "AUTH_DATABASE_URL", "keyVaultSecret": "auth-database-url" },
+        { "name": "BETTER_AUTH_SECRETS", "keyVaultSecret": "better-auth-secrets" },
+        { "name": "VISMA_CONNECT_CLIENT_SECRET", "keyVaultSecret": "visma-connect-client-secret" },
+        { "name": "IDENTITY_TOKEN_HMAC_SECRET", "keyVaultSecret": "identity-token-hmac-secret" }
+      ]
+    },
+    "tayzu-otel-collector": {
+      "identity": "otel-collector",
+      "env": [
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-otel-collector" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" }
+      ],
+      "secrets": [
+        {
+          "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
+          "keyVaultSecret": "applicationinsights-connection-string"
+        }
+      ]
+    }
+  }
+}

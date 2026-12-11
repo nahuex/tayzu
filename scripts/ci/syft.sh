@@ -1,10 +1,19 @@
 #!/usr/bin/env bash
-# Generates an SPDX JSON SBOM of the pnpm dependency tree with Syft, from a
-# pinned release binary downloaded once into CI_TOOLS_CACHE and verified by
-# sha256. A scan failure fails the caller; only an unsupported platform or an
-# unreachable download is a SKIP.
-# Usage: syft.sh [output-path]. Defaults to a path outside the repo so a
-# local run never leaves an untracked file in the working tree.
+# Generates an SPDX JSON SBOM with Syft, from a pinned release binary
+# downloaded once into CI_TOOLS_CACHE and verified by sha256. By default it
+# scans the repository (the pnpm dependency tree); the `image` job of ci.yml
+# passes an image instead (change 046, design D7), which Syft reads from the
+# local Docker daemon.
+#
+# A scan failure fails the caller. A Syft that cannot run here (unsupported
+# platform, unreachable download) prints an explicit SKIP for local.sh, and
+# fails the job in GitHub Actions (N14).
+#
+# Usage: syft.sh [output-path] [source]. The output path defaults to a path
+# outside the repo so a local run never leaves an untracked file in the
+# working tree; the source defaults to `dir:.` and is passed to `syft scan`
+# unchanged (for example `tayzu-api:smoke` or
+# `docker:tayzu-cerbos-sidecar:smoke`).
 
 set -euo pipefail
 
@@ -13,6 +22,16 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib.sh"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
+
+# A Syft that cannot run is a SKIP locally, never in CI, where the SBOM must be
+# produced (the pattern of image-scan.sh).
+cannot_run() {
+  if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+    echo "ERROR: syft: $*" >&2
+    exit 1
+  fi
+  skip "syft: $*"
+}
 
 VERSION="1.52.0"
 OS="$(host_os)"
@@ -32,14 +51,28 @@ case "$OS-$ARCH" in
     SHA256="014d561b6d13059124155f74a6c5a9a99501f5e209313638dd884f39eb418ee6"
     ;;
   *)
-    skip "syft: unsupported platform $OS-$ARCH"
+    cannot_run "unsupported platform $OS-$ARCH"
     ;;
 esac
 
 BIN_DIR="$CI_TOOLS_CACHE/syft/$VERSION"
 BIN="$BIN_DIR/syft"
 OUT="${1:-$CI_TOOLS_CACHE/sbom/sbom.spdx.json}"
+SOURCE="${2:-dir:.}"
 mkdir -p "$(dirname "$OUT")"
+
+# The SBOM's source name: `tayzu` for the repository, as before, and for an
+# image its repository name, without the `docker:` scheme, tag or digest
+# (`tayzu-api`, `tayzu-cerbos-sidecar`).
+if [ "$SOURCE" = "dir:." ]; then
+  SOURCE_NAME="tayzu"
+else
+  SOURCE_NAME="${SOURCE#docker:}"
+  SOURCE_NAME="${SOURCE_NAME%%@*}"
+  case "${SOURCE_NAME##*/}" in
+    *:*) SOURCE_NAME="${SOURCE_NAME%:*}" ;;
+  esac
+fi
 
 if [ ! -x "$BIN" ]; then
   mkdir -p "$BIN_DIR"
@@ -49,7 +82,7 @@ if [ ! -x "$BIN" ]; then
   if ! curl -fsSL -o "$ARCHIVE" \
     "https://github.com/anchore/syft/releases/download/v${VERSION}/syft_${VERSION}_${OS}_${ARCH}.tar.gz"; then
     rm -rf "$TMP"
-    skip "syft v$VERSION could not be downloaded (network unavailable)"
+    cannot_run "syft v$VERSION could not be downloaded (network unavailable)"
   fi
   verify_sha256 "$ARCHIVE" "$SHA256"
   tar -xzf "$ARCHIVE" -C "$BIN_DIR" syft
@@ -57,5 +90,5 @@ if [ ! -x "$BIN" ]; then
   rm -rf "$TMP"
 fi
 
-"$BIN" scan dir:. --source-name tayzu -o "spdx-json=$OUT"
+"$BIN" scan "$SOURCE" --source-name "$SOURCE_NAME" -o "spdx-json=$OUT"
 echo "syft: SBOM written to $OUT"

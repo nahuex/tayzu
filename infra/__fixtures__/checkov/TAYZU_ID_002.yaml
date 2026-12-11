@@ -1,0 +1,115 @@
+# TAYZU_ID_002 (046 task 7.1, design D5, D4, D8): a workload reads only the
+# secrets it declares. D5: "One user-assigned managed identity per workload
+# [...]. Each gets `AcrPull` on the registry and `Key Vault Secrets User`
+# **scoped to each secret it declares**, never to the vault." D8: the
+# collector "reads it as a Key Vault reference through its own identity, whose
+# `Key Vault Secrets User` assignment is scoped to that one secret". Spec
+# scenario "A workload cannot read another workload's secret": "each
+# secret-reader assignment is scoped to one secret declared by the assigned
+# workload, and no assignment grants a vault-wide secret role to a workload".
+#
+# azurerm 5.14.0, azurerm_role_assignment:
+#   - of the Key Vault Secrets User role (by role_definition_name, or by the
+#     built-in role's id 4633458b-17de-408a-b874-0445c86b69e6 in
+#     role_definition_id):
+#       - its scope is one secret's versionless id, <vault id>/secrets/<name>:
+#         it ends in /secrets/ and one more segment, so the vault, the
+#         resource group, the secrets collection and one version of a secret
+#         all fail;
+#       - its principal is a workload identity: connected to an
+#         azurerm_user_assigned_identity (its principal_id references the
+#         identity; Checkov makes no connection across modules, so the
+#         identities and their secret reads share infra/modules/identities);
+#       - principal_type = "ServicePrincipal", declared (the apply identity's
+#         condition restricts the principal type, Q46);
+#   - connected to a workload identity: never Key Vault Secrets Officer
+#     (b86a8fe4-44ce-4948-aee5-eccb2c155cd7) or Key Vault Administrator
+#     (00482a5a-887f-4fb3-b363-3b7fe8e74483), the roles that manage every
+#     secret of a vault (D5 gives a workload only Secrets User).
+# Every other role assignment passes this policy.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-identities.test.ts:
+#   - that the secret is one the assigned workload declares in
+#     infra/workloads.json, and that the assignments are exactly the
+#     manifest's (workload, secret) pairs, no more: the assignments are
+#     created only with workload_secrets_ready on (TAYZU_APP_006), so each
+#     environment is scanned again with the gate on and the test compares the
+#     rendered instances with the manifest;
+#   - that the root declares any secret read at all, so the policy is never
+#     vacuous.
+#
+# Only role assignments are graded (the `filter` condition): without it, Checkov's
+# connection conditions also grade the connected resources, and would fail
+# a compliant resource on the other end of an edge.
+metadata:
+  id: 'TAYZU_ID_002'
+  name: 'Every Key Vault Secrets User assignment is scoped to one secret and given to a workload identity, and no workload identity holds a vault-wide secret role'
+  category: 'IAM'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_role_assignment'
+    - or:
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_name'
+              operator: 'not_equals'
+              value: 'Key Vault Secrets User'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_id'
+              operator: 'not_contains'
+              value: '4633458b-17de-408a-b874-0445c86b69e6'
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'scope'
+              operator: 'regex_match'
+              value: '^.+/secrets/[^/]+$'
+            - cond_type: 'connection'
+              resource_types:
+                - 'azurerm_role_assignment'
+              connected_resource_types:
+                - 'azurerm_user_assigned_identity'
+              operator: 'exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_type'
+              operator: 'equals'
+              value: 'ServicePrincipal'
+    - or:
+        - cond_type: 'connection'
+          resource_types:
+            - 'azurerm_role_assignment'
+          connected_resource_types:
+            - 'azurerm_user_assigned_identity'
+          operator: 'not_exists'
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_name'
+              operator: 'not_within'
+              value:
+                - 'Key Vault Secrets Officer'
+                - 'Key Vault Administrator'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_id'
+              operator: 'not_contains'
+              value: 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_id'
+              operator: 'not_contains'
+              value: '00482a5a-887f-4fb3-b363-3b7fe8e74483'

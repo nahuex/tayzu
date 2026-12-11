@@ -389,6 +389,8 @@ describe('the scripts read BETTER_AUTH_SECRETS (048 task 4.4, design D4)', () =>
     PURGE_WARNING_DATABASE_URL: 'postgres://purge-warning@localhost:5432/purge-warning-db',
     IDENTITY_TOKEN_HMAC_SECRET: 'every-env-identity-hmac-secret-0123456789',
     EMAIL_PROVIDER: 'none',
+    // 046 task 10.4: the rate-limit prune job's own variable.
+    RATE_LIMIT_PRUNE_DATABASE_URL: 'postgres://rate-limit-prune@localhost:5432/prune-db',
   } as const;
 
   const OTHER_SCRIPTS = (Object.keys(SCRIPT_VARIABLES) as (keyof typeof SCRIPT_VARIABLES)[]).filter(
@@ -451,6 +453,7 @@ describe('the scripts read BETTER_AUTH_SECRETS (048 task 4.4, design D4)', () =>
           'purge-job',
           'cancel-org-deletion',
           'purge-warning-job',
+          'prune-rate-limit-job',
         ]),
       );
     });
@@ -565,6 +568,8 @@ describe('the scripts refuse the retired ACS connection string (048 task 11.4, d
     EMAIL_SENDER_ADDRESS: 'sender-scripts@mail.example.test',
     EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'allowed-scripts.example.test',
     ACS_ENDPOINT: 'https://scripts.example.test/',
+    // 046 task 10.4: the rate-limit prune job's own variable.
+    RATE_LIMIT_PRUNE_DATABASE_URL: 'postgres://rate-limit-prune@localhost:5432/prune-db',
   } as const;
 
   const SCRIPTS = Object.keys(SCRIPT_VARIABLES) as (keyof typeof SCRIPT_VARIABLES)[];
@@ -588,6 +593,7 @@ describe('the scripts refuse the retired ACS connection string (048 task 11.4, d
         'purge-job',
         'cancel-org-deletion',
         'purge-warning-job',
+        'prune-rate-limit-job',
       ]),
     );
     expect(SCRIPT_VARIABLES['recover-admin-mfa'] as readonly string[]).toContain('ACS_ENDPOINT');
@@ -736,6 +742,8 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
     ...FULL_ENV,
     PURGE_DATABASE_URL: 'postgres://purge@localhost:5432/purge-db',
     REVERSAL_DATABASE_URL: 'postgres://reversal@localhost:5432/reversal-db',
+    // 046 task 10.4: the rate-limit prune job's own variable.
+    RATE_LIMIT_PRUNE_DATABASE_URL: 'postgres://rate-limit-prune@localhost:5432/prune-db',
     TAYZU_TELEMETRY_DISABLED: 'false',
     OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector.example.test:4318',
     NODE_ENV: 'production',
@@ -1008,5 +1016,196 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
     const message = (error as Error).message;
     expect(message).toBe('ACS_CONNECTION_STRING is retired and must not be set.');
     expect(message).not.toContain(accessKey);
+  });
+});
+
+/**
+ * `046` task 10.4 (design D12 "Prune of `auth.rate_limit`", the Job bullet; Resolved decision
+ * Q31, b5): "**Job**: `apps/api/scripts/prune-rate-limit-job.ts`, package script
+ * `auth:prune-rate-limit`, daily ACA job. In `script-config.ts` it declares only
+ * `RATE_LIMIT_PRUNE_DATABASE_URL`; its entry point refuses to start without telemetry (`045`
+ * Q178), as the warning job's does (b5)". The job holds `tayzu_rate_limit_prune` and nothing
+ * else: D12 rejects running it as `tayzu_auth` (`AUTH_DATABASE_URL`), and no script declares a
+ * rate-limit window variable (b4: the window bound lives in `config.ts` only).
+ *
+ * Production behaviour assumed: `SCRIPT_VARIABLES['prune-rate-limit-job']` is exactly
+ * `['RATE_LIMIT_PRUNE_DATABASE_URL']`, read by no other script; the variable is required (a
+ * blank value counts as missing), and the refusal is a `FixedMessageError` that names the
+ * variable and never a value. Like the warning job, the telemetry refusal lives in the entry
+ * point (task 10.7, "The prune job needs telemetry"), not in `SCRIPT_VARIABLES`.
+ */
+describe('prune-rate-limit-job script configuration (046 task 10.4, design D12, Q31)', () => {
+  const PRUNE_SCRIPT = 'prune-rate-limit-job';
+  const PRUNE_VARIABLE = 'RATE_LIMIT_PRUNE_DATABASE_URL';
+  const PRUNE_URL =
+    'postgres://tayzu_rate_limit_prune:prune-p4ssw0rd-0123456789@prune-host.example.test:5432/prune-db?sslmode=verify-full';
+  /** Every other script's variables, valid, the telemetry variables and the window variables. */
+  const OTHER_ENV = {
+    ...FULL_ENV,
+    PURGE_DATABASE_URL: 'postgres://purge@localhost:5432/purge-db',
+    REVERSAL_DATABASE_URL: 'postgres://reversal@localhost:5432/reversal-db',
+    PURGE_WARNING_DATABASE_URL: 'postgres://purge-warning@localhost:5432/purge-warning-db',
+    IDENTITY_TOKEN_HMAC_SECRET: 'prune-block-identity-hmac-secret-0123456789',
+    EMAIL_PROVIDER: 'none',
+    TAYZU_TELEMETRY_DISABLED: 'false',
+    OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector.example.test:4318',
+    NODE_ENV: 'production',
+    RATE_LIMIT_MAX: '100',
+    RATE_LIMIT_WINDOW_SECONDS: '60',
+  } as const;
+
+  const SCRIPTS = Object.keys(SCRIPT_VARIABLES) as (keyof typeof SCRIPT_VARIABLES)[];
+
+  function errorOf(run: () => unknown): unknown {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  }
+
+  /** The enumerated words (`none`, `false`, `production`) and the small numbers may be named. */
+  const ENUMERATED = new Set([
+    'EMAIL_PROVIDER',
+    'TAYZU_TELEMETRY_DISABLED',
+    'NODE_ENV',
+    'RATE_LIMIT_MAX',
+    'RATE_LIMIT_WINDOW_SECONDS',
+  ]);
+
+  function expectNoValue(message: string): void {
+    const values = Object.entries({ ...OTHER_ENV, [PRUNE_VARIABLE]: PRUNE_URL })
+      .filter(([name]) => !ENUMERATED.has(name))
+      .map(([, value]) => value);
+    for (const [index, value] of values.entries()) {
+      expect(message.includes(value), `the message must not hold value #${String(index)}`).toBe(
+        false,
+      );
+    }
+    for (const fragment of ['prune-p4ssw0rd', 'prune-host.example.test', 'postgres://']) {
+      expect(message, 'the message must not hold a part of the URL').not.toContain(fragment);
+    }
+  }
+
+  describe('the job declares only its own variable', () => {
+    it('declares exactly RATE_LIMIT_PRUNE_DATABASE_URL', () => {
+      expect(SCRIPTS).toContain(PRUNE_SCRIPT);
+      expect([...(SCRIPT_VARIABLES[PRUNE_SCRIPT] as readonly string[])]).toEqual([PRUNE_VARIABLE]);
+    });
+
+    it('declares none of the other roles, the signing keys, the email variables, the telemetry or the window variables', () => {
+      const declared = SCRIPT_VARIABLES[PRUNE_SCRIPT] as readonly string[];
+      for (const name of [
+        'DATABASE_URL',
+        'AUTH_DATABASE_URL',
+        'PURGE_DATABASE_URL',
+        'REVERSAL_DATABASE_URL',
+        'PURGE_WARNING_DATABASE_URL',
+        'MIGRATION_DATABASE_URL',
+        'BETTER_AUTH_SECRETS',
+        'BETTER_AUTH_SECRET',
+        'IDENTITY_TOKEN_HMAC_SECRET',
+        'CERBOS_ADDRESS',
+        'TAYZU_OPERATOR_ID',
+        'EMAIL_PROVIDER',
+        'ACS_ENDPOINT',
+        'ACS_CONNECTION_STRING',
+        'AZURE_CLIENT_ID',
+        'TAYZU_TELEMETRY_DISABLED',
+        'OTEL_EXPORTER_OTLP_ENDPOINT',
+        'RATE_LIMIT_WINDOW_SECONDS',
+      ]) {
+        expect(declared, name).not.toContain(name);
+      }
+    });
+
+    it('RATE_LIMIT_PRUNE_DATABASE_URL is declared by the prune job alone', () => {
+      for (const script of SCRIPTS) {
+        const declared = SCRIPT_VARIABLES[script] as readonly string[];
+        expect(declared.includes(PRUNE_VARIABLE), script).toBe(script === PRUNE_SCRIPT);
+      }
+    });
+  });
+
+  describe('the job reads only its own variable', () => {
+    it('reads RATE_LIMIT_PRUNE_DATABASE_URL and nothing else, beside every other script variable, telemetry and the windows', () => {
+      const { env, reads } = recordingEnv({ ...OTHER_ENV, [PRUNE_VARIABLE]: PRUNE_URL });
+      loadScriptConfig(PRUNE_SCRIPT, env);
+      expect(declaredReads(reads)).toEqual([PRUNE_VARIABLE]);
+    });
+
+    it('returns exactly its own variable when every variable is set', () => {
+      const config: Record<string, string | undefined> = loadScriptConfig(PRUNE_SCRIPT, {
+        ...OTHER_ENV,
+        [PRUNE_VARIABLE]: PRUNE_URL,
+      });
+      expect(config).toEqual({ [PRUNE_VARIABLE]: PRUNE_URL });
+    });
+
+    it('succeeds with only its own variable set', () => {
+      expect(loadScriptConfig(PRUNE_SCRIPT, { [PRUNE_VARIABLE]: PRUNE_URL })).toEqual({
+        [PRUNE_VARIABLE]: PRUNE_URL,
+      });
+    });
+
+    it('no other script reads RATE_LIMIT_PRUNE_DATABASE_URL', () => {
+      for (const script of SCRIPTS.filter((name) => name !== PRUNE_SCRIPT)) {
+        const { env, reads } = recordingEnv({ ...OTHER_ENV, [PRUNE_VARIABLE]: PRUNE_URL });
+        const config: Record<string, string | undefined> = loadScriptConfig(script, env);
+        expect(reads.has(PRUNE_VARIABLE), script).toBe(false);
+        expect(Object.values(config), script).not.toContain(PRUNE_URL);
+      }
+    });
+
+    it('a missing RATE_LIMIT_PRUNE_DATABASE_URL fails only the prune job', () => {
+      expect(() => loadScriptConfig(PRUNE_SCRIPT, { ...OTHER_ENV })).toThrow(
+        'RATE_LIMIT_PRUNE_DATABASE_URL is required',
+      );
+      for (const script of SCRIPTS.filter((name) => name !== PRUNE_SCRIPT)) {
+        expect(() => loadScriptConfig(script, { ...OTHER_ENV }), script).not.toThrow();
+      }
+    });
+  });
+
+  describe('a missing or blank RATE_LIMIT_PRUNE_DATABASE_URL is refused, naming the variable and never a value', () => {
+    it('refuses a missing value with the fixed message, beside every other variable', () => {
+      const error = errorOf(() => loadScriptConfig(PRUNE_SCRIPT, { ...OTHER_ENV }));
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toBe('RATE_LIMIT_PRUNE_DATABASE_URL is required.');
+      expectNoValue(message);
+    });
+
+    it('refuses an empty environment with the same fixed message', () => {
+      const error = errorOf(() => loadScriptConfig(PRUNE_SCRIPT, {}));
+      expect(error).toBeInstanceOf(FixedMessageError);
+      expect((error as Error).message).toBe('RATE_LIMIT_PRUNE_DATABASE_URL is required.');
+    });
+
+    it.each(['', '   ', '\t\n'])('a blank value (%j) counts as missing', (blank) => {
+      const error = errorOf(() =>
+        loadScriptConfig(PRUNE_SCRIPT, { ...OTHER_ENV, [PRUNE_VARIABLE]: blank }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toBe('RATE_LIMIT_PRUNE_DATABASE_URL is required.');
+      expectNoValue(message);
+    });
+
+    it('refuses a set ACS_CONNECTION_STRING with the fixed message that never holds the value (048 D13)', () => {
+      const accessKey = 'prune-acs-access-key-value-0123456789';
+      const error = errorOf(() =>
+        loadScriptConfig(PRUNE_SCRIPT, {
+          [PRUNE_VARIABLE]: PRUNE_URL,
+          ACS_CONNECTION_STRING: `endpoint=https://prune.example.test/;accesskey=${accessKey}`,
+        }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toBe('ACS_CONNECTION_STRING is retired and must not be set.');
+      expect(message).not.toContain(accessKey);
+      expectNoValue(message);
+    });
   });
 });

@@ -119,6 +119,7 @@ import {
   getOwnerPool,
   getPurgeTestDatabase,
   getPurgeWarningTestDatabase,
+  getRateLimitPruneTestDatabase,
 } from '../../../packages/db/src/harness.js';
 import { csrfHeaders } from './__fixtures__/csrf.js';
 import {
@@ -146,6 +147,7 @@ import { main as reconcileUsersMain } from '../scripts/reconcile-users.js';
 import { main as cancelOrgDeletionMain } from '../scripts/cancel-org-deletion.js';
 import { runPurge } from '../scripts/purge-job.js';
 import { runPurgeWarning } from '../scripts/purge-warning-job.js';
+import { runPruneRateLimit } from '../scripts/prune-rate-limit-job.js';
 import type { Telemetry } from './telemetry.js';
 import type * as MachineCredentialsModule from '@tayzu/auth/machine-credentials';
 import { TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
@@ -1432,6 +1434,229 @@ describe('otel-smoke-check, 003: A Visma Connect step-up is logged (task 3.11)',
       new Set(['local']),
     );
   }, 60_000);
+});
+
+/**
+ * `046` tasks 10.5 and 10.9, brought forward by Resolved decision Q83 (design D12 and
+ * "Observability contract"): task 10.1 declares the prune names in
+ * `packages/authz/src/telemetry/contract.ts`, so the 002 checks below require every one of them
+ * to be emitted with its declared attributes and level. This drive runs the prune job
+ * (`runPruneRateLimit` of `../scripts/prune-rate-limit-job.js`) three times, one run per
+ * declared outcome of `tayzu.auth.rate_limit.prune.outcome`:
+ *
+ * - `completed`: one record eight days old and one a day old; the old one is deleted, so
+ *   `tayzu.auth.rate_limit.pruned` (`{record}`, no attribute) records it, and
+ *   `auth.rate_limit.prune_completed` (INFO, no attribute) is emitted;
+ * - `capped`: three expired records with a test-sized batch of one and a statement cap of two
+ *   (D12, N16: "a run that stops at the statement cap records the outcome `capped`"), so the
+ *   cap is reached with an expired record left;
+ * - `failed`: a view of the prune pool whose delete statement rejects with an error whose text
+ *   carries SQL, so the span `auth.rate_limit.prune` gets its conditional `error.type`
+ *   (`internal`) and `auth.rate_limit.prune_failed` (ERROR, `error.type` `internal`) is emitted.
+ *   The role check (`SELECT current_user`) goes through to the database. Neither the injected
+ *   text nor any record key reaches any signal.
+ *
+ * As in `prune-rate-limit-job.int.test.ts`, the job runs on the harness's
+ * `getRateLimitPruneTestDatabase()` pool (`tayzu_rate_limit_prune`), so `runScript`'s role
+ * check passes for real; every run is scoped through the `recordIds` seam to this drive's own
+ * records, because `auth.rate_limit` is not tenant-scoped and other files seed expired records
+ * in parallel; the `telemetry` seam is `harnessTelemetry`, whose `shutdown` only flushes the
+ * shared in-memory harness. Seeding and reads go through the owner pool. Whether a failed run
+ * resolves or rejects is task 10.7's, so the drive accepts either.
+ */
+const PRUNE_FAILURE_MESSAGE =
+  'injected prune failure: delete from auth.rate_limit where id in (select id from auth.rate_limit where key = $1)';
+const PRUNE_DAY_SECONDS = 86_400;
+/** `SpanStatusCode.ERROR`, compared as a number (the 043 drive's `isErrorStatus` rule). */
+const PRUNE_SPAN_STATUS_ERROR: number = 2;
+const isPruneErrorStatus = (code: number): boolean => code === PRUNE_SPAN_STATUS_ERROR;
+
+describe('otel-smoke-check, 046: the rate-limit prune job completes, is capped and fails (tasks 10.5 and 10.9, Q83)', () => {
+  let harness: TelemetryTestHarness;
+  let owner: Pool;
+  let prunePool: Pool;
+
+  beforeAll(async () => {
+    harness = registeredHarness();
+    owner = await getOwnerPool();
+    prunePool = (await getRateLimitPruneTestDatabase()).pool;
+  }, 120_000);
+
+  interface PruneRecord {
+    readonly id: string;
+    readonly key: string;
+  }
+
+  const seededKeys: string[] = [];
+  const seededIds: string[] = [];
+
+  // Leave no record of this drive for another file's run.
+  afterAll(async () => {
+    await owner.query('delete from auth.rate_limit where id = any($1::text[])', [[...seededIds]]);
+  });
+
+  async function seedPruneRecord(ageDays: number): Promise<PruneRecord> {
+    const record = { id: `rl-smoke-${randomUUID()}`, key: `prune-smoke:${randomUUID()}` };
+    await owner.query(
+      `insert into auth.rate_limit (id, key, count, last_request)
+       values ($1, $2, 3, now() - make_interval(secs => $3::double precision))`,
+      [record.id, record.key, ageDays * PRUNE_DAY_SECONDS],
+    );
+    seededKeys.push(record.key);
+    seededIds.push(record.id);
+    return record;
+  }
+
+  async function remaining(ids: readonly string[]): Promise<string[]> {
+    const { rows } = await owner.query<{ id: string }>(
+      'select id from auth.rate_limit where id = any($1::text[]) order by id',
+      [[...ids]],
+    );
+    return rows.map((row) => row.id);
+  }
+
+  function queryText(args: readonly unknown[]): string {
+    const [first] = args;
+    if (typeof first === 'string') return first;
+    if (typeof first === 'object' && first !== null && 'text' in first) {
+      const { text } = first;
+      return typeof text === 'string' ? text : '';
+    }
+    return '';
+  }
+
+  /** A view of `pool` whose delete statements reject with `PRUNE_FAILURE_MESSAGE`. */
+  function failingDeletes(pool: Pool): Pool {
+    const guard =
+      (target: { query: (...args: unknown[]) => unknown }) =>
+      (...args: unknown[]): unknown =>
+        /\bdelete\b/i.test(queryText(args))
+          ? Promise.reject(new Error(PRUNE_FAILURE_MESSAGE))
+          : target.query(...args);
+    const view = <T extends object>(target: T, overrides: Record<string, unknown>): T =>
+      new Proxy(target, {
+        get(object, property) {
+          if (typeof property === 'string' && property in overrides) return overrides[property];
+          const value: unknown = Reflect.get(object, property, object);
+          return typeof value === 'function'
+            ? (value as (...a: unknown[]) => unknown).bind(object)
+            : value;
+        },
+      });
+    return view(pool, {
+      query: guard(pool as unknown as { query: (...args: unknown[]) => unknown }),
+      connect: async (...args: unknown[]): Promise<unknown> => {
+        const client = await (pool.connect as (...a: unknown[]) => Promise<object>).apply(
+          pool,
+          args,
+        );
+        return view(client, {
+          query: guard(client as unknown as { query: (...a: unknown[]) => unknown }),
+        });
+      },
+    });
+  }
+
+  it('one completed run, one capped run and one failed run, each with its span, outcome and event, and no key or SQL text in any signal', async () => {
+    const spansBefore = spansNamed(harness, 'auth.rate_limit.prune').length;
+    const completedBefore = logRecords(harness, 'auth.rate_limit.prune_completed').length;
+    const failedBefore = logRecords(harness, 'auth.rate_limit.prune_failed').length;
+
+    // completed: the expired record is deleted, the fresh one remains.
+    const expired = await seedPruneRecord(8);
+    const fresh = await seedPruneRecord(1);
+    await runPruneRateLimit({
+      pool: prunePool,
+      recordIds: [expired.id, fresh.id],
+      telemetry: harnessTelemetry(harness),
+    });
+    expect(
+      await remaining([expired.id, fresh.id]),
+      'the completed run deletes the expired record',
+    ).toEqual([fresh.id]);
+
+    // capped: two statements of one record each, then the cap, with one expired record left.
+    const backlog = [await seedPruneRecord(8), await seedPruneRecord(8), await seedPruneRecord(8)];
+    const backlogIds = backlog.map((record) => record.id);
+    await runPruneRateLimit({
+      pool: prunePool,
+      recordIds: backlogIds,
+      batchSize: 1,
+      statementCap: 2,
+      telemetry: harnessTelemetry(harness),
+    });
+    expect(
+      await remaining(backlogIds),
+      'the capped run deletes one record per statement, two statements, and stops',
+    ).toHaveLength(1);
+
+    // failed: the delete statement rejects; nothing is deleted.
+    const unreachable = await seedPruneRecord(8);
+    await runPruneRateLimit({
+      pool: failingDeletes(prunePool),
+      recordIds: [unreachable.id],
+      telemetry: harnessTelemetry(harness),
+    }).then(
+      () => undefined,
+      () => undefined,
+    );
+    expect(await remaining([unreachable.id]), 'the failed run deletes nothing').toEqual([
+      unreachable.id,
+    ]);
+
+    await harness.forceFlush();
+    const spans = spansNamed(harness, 'auth.rate_limit.prune').slice(spansBefore);
+    expect(spans, 'one auth.rate_limit.prune span per run').toHaveLength(3);
+    for (const span of spans) {
+      expect(span.instrumentationScope.name, 'tracer @tayzu/auth').toBe('@tayzu/auth');
+    }
+    const failedSpans = spans.filter((span) => isPruneErrorStatus(span.status.code));
+    expect(failedSpans, 'the failed run’s span ends with ERROR').toHaveLength(1);
+    expect(failedSpans[0]?.attributes['error.type'], 'error.type internal on failure').toBe(
+      'internal',
+    );
+    for (const span of spans.filter((entry) => !isPruneErrorStatus(entry.status.code))) {
+      expect(span.attributes, 'a run that did not fail carries no attribute').toEqual({});
+    }
+
+    expect(
+      metricValues(
+        harness,
+        'tayzu.auth.rate_limit.prune_runs',
+        'tayzu.auth.rate_limit.prune.outcome',
+      ),
+      'the run counter covers completed, capped and failed',
+    ).toEqual(new Set(['completed', 'capped', 'failed']));
+    expect(
+      dataPointAttributes(harness, 'tayzu.auth.rate_limit.pruned').length,
+      'tayzu.auth.rate_limit.pruned is recorded',
+    ).toBeGreaterThan(0);
+
+    const completed = logRecords(harness, 'auth.rate_limit.prune_completed').slice(completedBefore);
+    expect(completed.length, 'auth.rate_limit.prune_completed is emitted').toBeGreaterThan(0);
+    for (const record of completed) {
+      expect(record.severityNumber, 'prune_completed is INFO').toBe(SEVERITY_NUMBER.INFO);
+      expect(record.attributes, 'prune_completed carries no attribute').toEqual({});
+    }
+    const failed = logRecords(harness, 'auth.rate_limit.prune_failed').slice(failedBefore);
+    expect(failed, 'one auth.rate_limit.prune_failed for the failed run').toHaveLength(1);
+    expect(failed[0]?.severityNumber, 'prune_failed is ERROR').toBe(SEVERITY_NUMBER.ERROR);
+    expect(failed[0]?.attributes, 'prune_failed carries error.type internal only').toEqual({
+      'error.type': 'internal',
+    });
+
+    const corpus = exportedCorpus(harness);
+    expect(leaks(corpus, PRUNE_FAILURE_MESSAGE), 'the injected SQL text reaches no signal').toEqual(
+      [],
+    );
+    expect(
+      leaks(corpus, 'from auth.rate_limit where key'),
+      'no part of the injected SQL text reaches any signal',
+    ).toEqual([]);
+    for (const key of seededKeys) {
+      expect(leaks(corpus, key), 'a record key reaches no signal').toEqual([]);
+    }
+  }, 120_000);
 });
 
 /**

@@ -41,7 +41,7 @@
  */
 import { randomInt, randomUUID } from 'node:crypto';
 
-import type { createRecordingEmailSender } from '@tayzu/auth';
+import { RATE_LIMIT_PRUNE_AGE_SECONDS, type createRecordingEmailSender } from '@tayzu/auth';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -521,10 +521,16 @@ describe('password reset controls through createAppFromEnv (task 13.2)', () => {
     }, 120_000);
 
     it('the global cap', async () => {
-      // A private fixed-window bucket: the window length is random per run.
+      // A private fixed-window bucket: the window length is random per run, so the window index
+      // in the bucket value `<key>:<floor(now / window)>` is in practice private to this run, and
+      // a window of at least 200000 s cannot roll over during the test. The draw stays within
+      // [200000, RATE_LIMIT_PRUNE_AGE_SECONDS] inclusive because `loadConfig` refuses a window
+      // above the prune age (046 design D12, task 10.8).
       const { app, sender } = await build({
         PASSWORD_RESET_GLOBAL_RATE_LIMIT_MAX: '1',
-        PASSWORD_RESET_GLOBAL_RATE_LIMIT_WINDOW_SECONDS: String(200_000 + randomInt(1_000_000)),
+        PASSWORD_RESET_GLOBAL_RATE_LIMIT_WINDOW_SECONDS: String(
+          randomInt(200_000, RATE_LIMIT_PRUNE_AGE_SECONDS + 1),
+        ),
       });
       const account = await createAccount(app);
       const link = await requestLink(app, sender, account.email);

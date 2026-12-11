@@ -5,8 +5,9 @@
  * Both files are outside every package, so, like `zap-seed.test.ts`,
  * `dast-script.test.ts` and `identity-maintenance-workflow.test.ts`, this text test
  * lives in `apps/api/src`. No YAML parser is a dependency, so the workflow is read
- * with a minimal indentation-based reader of the subset GitHub Actions files use
- * (the one of `identity-maintenance-workflow.test.ts`).
+ * with a minimal indentation-based reader of the subset GitHub Actions files use,
+ * shared with `identity-maintenance-workflow.test.ts` (`__fixtures__/workflow-yaml.ts`,
+ * `046` design D15).
  *
  * ## Contract (red phase: neither the job nor the local step exists yet)
  *
@@ -60,6 +61,25 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import {
+  PINNED_ACTION,
+  type YamlNode,
+  child,
+  isSkippable,
+  jobOf,
+  jobsOf,
+  newNode,
+  normalizeExpression,
+  parseYaml,
+  runOf,
+  stepsOf,
+  stripComment,
+  textOf,
+  unquote,
+  usesOf,
+  withOf,
+} from './__fixtures__/workflow-yaml.js';
+
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const WORKFLOW_PATH = join(repoRoot, '.github', 'workflows', 'ci.yml');
 const SETUP_ACTION_PATH = join(repoRoot, '.github', 'actions', 'setup', 'action.yml');
@@ -78,159 +98,8 @@ function read(path: string): string {
   return readFileSync(path, 'utf8');
 }
 
-// ---------------------------------------------------------------------------
-// A minimal reader for the YAML subset of a GitHub Actions workflow.
-// ---------------------------------------------------------------------------
-
-interface YamlNode {
-  /** The mapping key, unquoted; `undefined` for a sequence item. */
-  key: string | undefined;
-  /** The inline scalar after `key:` or `- `, comment stripped and unquoted. */
-  value: string;
-  /** The content of a `|` or `>` block scalar, dedented. */
-  block: string | undefined;
-  children: YamlNode[];
-}
-
-function newNode(key: string | undefined): YamlNode {
-  return { key, value: '', block: undefined, children: [] };
-}
-
-/** Removes a trailing ` # comment` that is outside quotes. */
-function stripComment(content: string): string {
-  let quote: string | undefined;
-  for (let i = 0; i < content.length; i += 1) {
-    const ch = content.charAt(i);
-    if (quote !== undefined) {
-      if (ch === quote) quote = undefined;
-    } else if (ch === '"' || ch === "'") {
-      quote = ch;
-    } else if (ch === '#' && (i === 0 || /\s/.test(content.charAt(i - 1)))) {
-      return content.slice(0, i).trimEnd();
-    }
-  }
-  return content;
-}
-
-function unquote(value: string): string {
-  const trimmed = value.trim();
-  if (
-    trimmed.length >= 2 &&
-    ((trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-      (trimmed.startsWith("'") && trimmed.endsWith("'")))
-  ) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
-}
-
-const KEY_LINE = /^("[^"]*"|'[^']*'|[^\s"'#\-[{][^:]*?|-[^\s:][^:]*?)\s*:(?=\s|$)\s*(.*)$/;
-
-function indentOf(raw: string): number {
-  return raw.length - raw.trimStart().length;
-}
-
-function isSkippable(raw: string): boolean {
-  return /^\s*(#.*)?$/.test(raw);
-}
-
-function parseYaml(text: string): YamlNode {
-  const lines = text.split(/\r?\n/);
-  const root = newNode(undefined);
-  const stack: { indent: number; node: YamlNode }[] = [{ indent: -1, node: root }];
-
-  const top = (): YamlNode => stack[stack.length - 1]?.node ?? root;
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const raw = lines[i] ?? '';
-    if (isSkippable(raw)) continue;
-    let indent = indentOf(raw);
-    let content = stripComment(raw.trim());
-
-    while (stack.length > 1 && (stack[stack.length - 1]?.indent ?? -1) >= indent) stack.pop();
-
-    if (content === '-' || content.startsWith('- ')) {
-      const item = newNode(undefined);
-      top().children.push(item);
-      stack.push({ indent, node: item });
-      const rest = content.slice(1).trimStart();
-      indent += content.length - rest.length;
-      content = rest;
-      if (content === '') continue;
-      if (!KEY_LINE.test(content)) {
-        item.value = unquote(content);
-        continue;
-      }
-    }
-
-    const match = KEY_LINE.exec(content);
-    if (match === null) {
-      // A continuation of a multi-line plain scalar: append to the parent.
-      const parent = top();
-      parent.value = `${parent.value} ${unquote(content)}`.trim();
-      continue;
-    }
-    const node = newNode(unquote(match[1] ?? ''));
-    const value = match[2] ?? '';
-    top().children.push(node);
-    stack.push({ indent, node });
-
-    if (/^[|>][-+0-9]*$/.test(value)) {
-      const blockLines: string[] = [];
-      let j = i + 1;
-      while (j < lines.length) {
-        const next = lines[j] ?? '';
-        if (next.trim() !== '' && indentOf(next) <= indent) break;
-        blockLines.push(next);
-        j += 1;
-      }
-      const nonBlank = blockLines.filter((l) => l.trim() !== '');
-      const base = nonBlank.length === 0 ? 0 : Math.min(...nonBlank.map(indentOf));
-      node.block = blockLines.map((l) => l.slice(base)).join('\n');
-      i = j - 1;
-    } else {
-      node.value = unquote(value);
-    }
-  }
-  return root;
-}
-
-function child(node: YamlNode | undefined, key: string): YamlNode | undefined {
-  return node?.children.find((c) => c.key === key);
-}
-
-function textOf(node: YamlNode | undefined): string {
-  return node === undefined ? '' : (node.block ?? node.value);
-}
-
-function jobsOf(root: YamlNode): YamlNode[] {
-  return child(root, 'jobs')?.children ?? [];
-}
-
-function stepsOf(job: YamlNode | undefined): YamlNode[] {
-  return child(job, 'steps')?.children ?? [];
-}
-
-function runOf(step: YamlNode): string {
-  return textOf(child(step, 'run'));
-}
-
-function usesOf(step: YamlNode): string {
-  return child(step, 'uses')?.value ?? '';
-}
-
-function withOf(step: YamlNode, key: string): string {
-  return textOf(child(child(step, 'with'), key));
-}
-
-/** `${{ failure() }}` and `failure()` are the same condition. */
-function normalizeExpression(value: string): string {
-  return value
-    .trim()
-    .replace(/^\$\{\{([\s\S]*)\}\}$/, '$1')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
+// The workflow is read with the shared reader of `__fixtures__/workflow-yaml.ts`
+// (046 design D15).
 
 /** `${{runner.temp}}` and `${{ runner.temp }}` are the same path. */
 function normalizePath(value: string): string {
@@ -239,10 +108,6 @@ function normalizePath(value: string): string {
 
 function workflow(): YamlNode {
   return parseYaml(read(WORKFLOW_PATH));
-}
-
-function jobOf(root: YamlNode, key: string): YamlNode | undefined {
-  return jobsOf(root).find((job) => job.key === key);
 }
 
 function e2eJob(): YamlNode | undefined {
@@ -320,7 +185,6 @@ function interpolationViolations(text: string): string[] {
   return violations;
 }
 
-const PINNED_ACTION = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+(?:\/[^@\s]+)?@[0-9a-f]{40}$/;
 const USES_LINE = /^\s*(?:-\s+)?uses\s*:\s*(.*)$/;
 
 /** Every remote `uses:` of a composite action file, as text. */

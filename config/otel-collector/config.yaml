@@ -1,0 +1,175 @@
+# The platform's OpenTelemetry Collector configuration (change 046, design D8):
+# the file the collector app of D6 runs, on the contrib image pinned by digest in
+# scripts/ci/Dockerfile.images (stage `otel-collector`, 0.165.0). See
+# openspec/changes/046-azure-deployment-and-first-release/design.md, D8 and the
+# Observability contract's "Collector processing rules".
+#
+# - Every app and job sends OTLP/HTTP here; the collector app is reached only on
+#   the environment-internal ingress (D6, D8), never from outside the VNET.
+# - Pipelines (D8): traces run memory_limiter, transform, filter, attributes and
+#   batch; logs and metrics run memory_limiter and batch. There is no sampler and
+#   nothing drops a signal ("No sampling, no drop", G2).
+# - Error text (Q43, amends 048 Q40), deny by default: every span whose
+#   instrumentation scope name does not start with `@tayzu/` (better-auth,
+#   @opentelemetry/instrumentation-pg, and any instrumentation added later) loses
+#   its status message and its `exception` events and keeps `error.type` and its
+#   status code. Spans of the platform's own `@tayzu/*` tracers pass unchanged.
+# - Addresses and queries (G1): every span, of any scope, loses `client.address`,
+#   `url.query` and the older `http.client_ip` and `net.sock.peer.addr`.
+# - Exporter (D8, Q26, Q56): the contrib `azure_monitor` exporter (renamed from
+#   `azuremonitor`, beta in 0.165.0). Its connection string carries only the
+#   instrumentation key and the ingestion endpoint (Q65); it is a Key Vault secret
+#   that the collector app reads as a Key Vault reference through its own
+#   identity and receives as an environment variable. It has no
+#   `retry_on_failure`; its `sending_queue` is off by default, so it is enabled
+#   here with persistent storage on the `file_storage` extension (Q44 as amended
+#   by Q56). It exports span events (`spaneventsenabled`, Q66); third-party
+#   `exception` events are already dropped by the Q43 filter above.
+# - Authentication (Q65): Application Insights has local authentication
+#   disabled, so the exporter authenticates through the contrib `azure_auth`
+#   extension with the collector's user-assigned managed identity
+#   (`AZURE_CLIENT_ID`) and the Azure Monitor scope. Managed identity only: no
+#   other credential kind, no default credential chain and no inbound `server`
+#   block (exporter-only usage).
+# - Self-telemetry (D8, Q44, Q56): the collector's own metrics
+#   (`otelcol_exporter_send_failed_*`, `otelcol_exporter_queue_size`, ...) are
+#   exported by a periodic OTLP reader to the collector's own OTLP receiver, so
+#   they go through the `metrics` pipeline to Azure Monitor, where D11 alerts on
+#   them.
+#
+# apps/api/src/otel-collector.int.test.ts runs this file with the overlay
+# apps/api/src/__fixtures__/otel-collector-overlay.yaml, which replaces the
+# pipelines' exporters, the started extensions (only `file_storage`, so no
+# extension needs Azure) and the self-telemetry readers
+# (`service.telemetry.metrics.readers`). Block style only: that test and
+# apps/api/src/otel-collector-config.test.ts read this file with the YAML subset
+# reader of apps/api/src/__fixtures__/workflow-yaml.ts.
+
+extensions:
+  # The exporter queue's persistent storage (Q44, Q56), on a volume of the
+  # collector app.
+  file_storage:
+    directory: /var/lib/otelcol/file_storage
+
+  # The exporter's authenticator (Q65): the collector's user-assigned managed
+  # identity, with the scope Azure Monitor ingestion requires. The credential is
+  # built at startup without a network call; a token is requested only when the
+  # exporter first sends.
+  azure_auth:
+    managed_identity:
+      client_id: ${env:AZURE_CLIENT_ID}
+    scopes:
+      - https://monitor.azure.com/.default
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 25
+
+  # Q43: empty the status message of every span that is not a `@tayzu/*`
+  # tracer's. `error.type` and the status code are left as they are.
+  # `propagate` (the default, stated here) drops the payload when a statement
+  # fails, so error text never passes through on an error (fail closed).
+  transform/strip_error_text:
+    error_mode: propagate
+    trace_statements:
+      - 'set(span.status.message, "") where not IsMatch(instrumentation_scope.name, "^@tayzu/")'
+
+  # Q43: drop the `exception` span events of those same spans. Only span events
+  # match; no span, log record or metric is ever dropped here.
+  filter/drop_exception_events:
+    error_mode: propagate
+    traces:
+      spanevent:
+        - 'spanevent.name == "exception" and not IsMatch(instrumentation_scope.name, "^@tayzu/")'
+
+  # D8, G1: delete the client address (current and older names) and the URL
+  # query from every span. Exact keys only, never a pattern, so that every other
+  # attribute (`server.address`, `url.path`, ...) passes unchanged.
+  attributes/remove_client_address_and_query:
+    actions:
+      - key: client.address
+        action: delete
+      - key: url.query
+        action: delete
+      - key: http.client_ip
+        action: delete
+      - key: net.sock.peer.addr
+        action: delete
+
+  batch:
+
+exporters:
+  azure_monitor:
+    # Instrumentation key and ingestion endpoint only (Q65); a Key Vault
+    # reference (Q26).
+    connection_string: ${env:APPLICATIONINSIGHTS_CONNECTION_STRING}
+    # Entra authentication through the managed identity (Q65).
+    auth:
+      authenticator: azure_auth
+    # Span events reach Application Insights (Q66); the default is false.
+    spaneventsenabled: true
+    # Explicitly enabled (off by default), persistent across restarts (Q44, Q56).
+    # No `retry_on_failure`: the exporter has none (Q56).
+    sending_queue:
+      enabled: true
+      storage: file_storage
+
+service:
+  extensions:
+    - file_storage
+    - azure_auth
+  # The collector's own metrics (D8, Q44, Q56), at the documented default level,
+  # read by a periodic reader at the SDK's default interval (60 s) and sent over
+  # OTLP/HTTP to this collector's own receiver, so they reach Azure Monitor
+  # through the `metrics` pipeline below.
+  telemetry:
+    # Q68: the collector ignores `OTEL_SERVICE_NAME` for its own telemetry (its
+    # default `service.name` is `otelcol-contrib`), so the workload's name is set
+    # here; `deployment.environment.name` still comes from
+    # `OTEL_RESOURCE_ATTRIBUTES` (D6).
+    resource:
+      service.name: ${env:OTEL_SERVICE_NAME}
+    metrics:
+      level: normal
+      readers:
+        - periodic:
+            exporter:
+              otlp:
+                protocol: http/protobuf
+                endpoint: http://localhost:4318
+  pipelines:
+    traces:
+      receivers:
+        - otlp
+      processors:
+        - memory_limiter
+        - transform/strip_error_text
+        - filter/drop_exception_events
+        - attributes/remove_client_address_and_query
+        - batch
+      exporters:
+        - azure_monitor
+    metrics:
+      receivers:
+        - otlp
+      processors:
+        - memory_limiter
+        - batch
+      exporters:
+        - azure_monitor
+    logs:
+      receivers:
+        - otlp
+      processors:
+        - memory_limiter
+        - batch
+      exporters:
+        - azure_monitor

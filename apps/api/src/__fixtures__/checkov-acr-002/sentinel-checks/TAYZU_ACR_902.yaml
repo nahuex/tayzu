@@ -1,0 +1,30 @@
+# TAYZU_ACR_902, a fixture policy of apps/api/src/infra-registry.test.ts
+# (046 task 5.5, design D2, D5; Q46, Q75, Q76): every AcrPush assignment's
+# principal comes from the root variable `release_identity_principal_id`,
+# the pipeline's federated release identity, created in the bootstrap and
+# never committed (supplied in 049 as TF_VAR_release_identity_principal_id).
+# The test scans each environment with a copy of its variables file that sets
+# that variable to the release sentinel below and
+# `maintenance_identity_principal_id` to a different sentinel; every AcrPush
+# assignment must then carry the release sentinel. A literal principal, or
+# one read from another variable (the maintenance identity's), fails. Every
+# other role assignment passes. Never part of infra/__fixtures__/checkov, so
+# CI's infra-check.sh does not run it.
+metadata:
+  id: 'TAYZU_ACR_902'
+  name: 'Fixture: the AcrPush principal follows the release identity variable'
+  category: 'IAM'
+definition:
+  or:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_role_assignment'
+      attribute: 'role_definition_name'
+      operator: 'not_equals'
+      value: 'AcrPush'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_role_assignment'
+      attribute: 'principal_id'
+      operator: 'equals'
+      value: 'tayzu-sentinel-release-identity'

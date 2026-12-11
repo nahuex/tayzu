@@ -79,6 +79,8 @@ const AUTH_ROLE = 'tayzu_auth';
 const MIGRATOR_ROLE = 'tayzu_migrator';
 const PURGE_ROLE = 'tayzu_purge';
 const DELETION_ADMIN_ROLE = 'tayzu_deletion_admin';
+/** The rate-limit prune job's role (046 design D12, migration `0018`, task 10.2). */
+const RATE_LIMIT_PRUNE_ROLE = 'tayzu_rate_limit_prune';
 
 /** Every other role of the platform: none may reach `tayzu_purge_warning` (D14). */
 const OTHER_PLATFORM_ROLES = [
@@ -87,6 +89,7 @@ const OTHER_PLATFORM_ROLES = [
   MIGRATOR_ROLE,
   PURGE_ROLE,
   DELETION_ADMIN_ROLE,
+  RATE_LIMIT_PRUNE_ROLE,
 ] as const;
 
 /** Every platform role, the warning role included. */
@@ -974,7 +977,7 @@ describe('The warning role is narrow: the other roles (migration 0017, task 12.1
 });
 
 describe('The warning role is narrow: no role can SET ROLE tayzu_purge_warning (migration 0017, task 12.1)', () => {
-  it('tayzu_app, tayzu_auth, tayzu_migrator, tayzu_purge and tayzu_deletion_admin hold neither SET nor INHERIT on it', async () => {
+  it('tayzu_app, tayzu_auth, tayzu_migrator, tayzu_purge, tayzu_deletion_admin and tayzu_rate_limit_prune hold neither SET nor INHERIT on it', async () => {
     const owner = await getOwnerPool();
     await expectRoleExists(owner, WARNING_ROLE);
     for (const role of OTHER_PLATFORM_ROLES) {
