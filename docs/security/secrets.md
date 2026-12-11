@@ -131,13 +131,14 @@ The owner is the team that holds the Key Vault secret and runs its rotation.
 Each procedure below follows the [Change procedure](#change-procedure): a new
 Key Vault version, a new app revision, then revocation of the old version.
 
-| Secret                                                                               | Owner    | Rotation                                                    |
-| ------------------------------------------------------------------------------------ | -------- | ----------------------------------------------------------- |
-| `IDENTITY_TOKEN_HMAC_SECRET`                                                         | Platform | [Recipient cap key secret](#recipient-cap-key-secret)       |
-| `AUTH_DATABASE_URL` of the jobs and the CLIs (the `tayzu_auth` password)             | Platform | [Maintenance jobs](#maintenance-jobs-and-the-bootstrap-cli) |
-| `PURGE_DATABASE_URL` of the purge job (the `tayzu_purge` password)                   | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
-| `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password)    | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
-| `PURGE_WARNING_DATABASE_URL` of the warning job (the `tayzu_purge_warning` password) | Platform | [Pre-purge warning job](#pre-purge-warning-job)             |
+| Secret                                                                                   | Owner    | Rotation                                                    |
+| ---------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------- |
+| `IDENTITY_TOKEN_HMAC_SECRET`                                                             | Platform | [Recipient cap key secret](#recipient-cap-key-secret)       |
+| `AUTH_DATABASE_URL` of the jobs and the CLIs (the `tayzu_auth` password)                 | Platform | [Maintenance jobs](#maintenance-jobs-and-the-bootstrap-cli) |
+| `PURGE_DATABASE_URL` of the purge job (the `tayzu_purge` password)                       | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
+| `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password)        | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
+| `PURGE_WARNING_DATABASE_URL` of the warning job (the `tayzu_purge_warning` password)     | Platform | [Pre-purge warning job](#pre-purge-warning-job)             |
+| `RATE_LIMIT_PRUNE_DATABASE_URL` of the prune job (the `tayzu_rate_limit_prune` password) | Platform | [Rate-limit prune job](#rate-limit-prune-job)               |
 
 The credential lifecycle of machine credentials (the 90-day cadence and the
 immediate cutover of a rotation) is a policy, not a Key Vault secret: it is in
@@ -442,6 +443,44 @@ endpoint. Migration `0017` creates `tayzu_purge_warning` with no password.
   leaked URL allows is marking an in-window marker as warned, which suppresses
   that organization's warning, never its purge or its reversal.
 
+### Rate-limit prune job
+
+`046` (design D12, Resolved decisions Q31 and b5) adds the daily Container
+Apps Job `tayzu-rate-limit-prune` (package script `auth:prune-rate-limit`),
+which deletes the `auth.rate_limit` rows older than seven days
+([Data retention](data-retention.md#pruning-expired-authrate_limit-rows)). It
+has **its own identity** (the user-assigned managed identity
+`rate-limit-prune`) and its own Key Vault reference, and `runScript` asserts
+its role (`current_user`) before any statement, refusing to run as any other
+role, the owner included. It refuses to start, before any configuration or
+pool, with `TAYZU_TELEMETRY_DISABLED=true` or no OTLP endpoint. Migration
+`0018` creates `tayzu_rate_limit_prune` with no password.
+
+| Variable                                                                                | Prune job         | Class     | Owner    |
+| --------------------------------------------------------------------------------------- | ----------------- | --------- | -------- |
+| `RATE_LIMIT_PRUNE_DATABASE_URL`                                                         | Yes               | Secret    | Platform |
+| `AZURE_CLIENT_ID` (the job's user-assigned managed identity)                            | Optional          | Sensitive | Platform |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` (and per-signal variants), `OTEL_EXPORTER_OTLP_*_HEADERS` | Yes, required     | Sensitive | Platform |
+| `TAYZU_TELEMETRY_DISABLED`                                                              | Refused when true | Setting   | Platform |
+| Every other database URL, `BETTER_AUTH_SECRETS`, `IDENTITY_TOKEN_HMAC_SECRET`           | **No**            | Secret    | Platform |
+
+- **`RATE_LIMIT_PRUNE_DATABASE_URL`** is the `tayzu_rate_limit_prune` secret,
+  held by the prune job alone (`script-config.ts` declares only this variable
+  for `prune-rate-limit-job`). The role holds `USAGE` on `auth`,
+  `SELECT (id, last_request)` and `DELETE` on `auth.rate_limit`, and nothing
+  else: it cannot read a key or a count, write a row, or touch any other table.
+  Rotation: `ALTER ROLE tayzu_rate_limit_prune PASSWORD` with an
+  administrative role, then a new Key Vault version of
+  `RATE_LIMIT_PRUNE_DATABASE_URL` ([Change procedure](#change-procedure) steps
+  1 and 2). The job resolves the secret when an execution starts, so the
+  rotation affects the next daily run. Revoke the old version once a run on
+  the new one has succeeded. A run that fails on a revoked password deletes
+  nothing and alerts (`auth.rate_limit.prune_failed`).
+- **Suspected exposure** is handled the same way, immediately. The worst a
+  leaked URL allows is deleting rate-limit rows, which resets the buckets they
+  count (a rate-limit bypass for one window), never reading a key or any other
+  table.
+
 ### OIDC federation of the maintenance workflow
 
 `.github/workflows/identity-maintenance.yml` (`045` design D3, Resolved
@@ -505,7 +544,8 @@ Rotation procedure, the same for every secret:
 2. For a database role password, first `ALTER ROLE ... PASSWORD` on the server
    (using an administrative role), then update the Key Vault secret and the
    URL that embeds it (`DATABASE_URL`, `AUTH_DATABASE_URL`,
-   `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL` or `PURGE_WARNING_DATABASE_URL`).
+   `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL`, `PURGE_WARNING_DATABASE_URL`
+   or `RATE_LIMIT_PRUNE_DATABASE_URL`).
 3. For `BETTER_AUTH_SECRETS` (`048` design D4), follow
    [Rotating the authentication secrets](#rotating-the-authentication-secrets)
    below instead of replacing the value.
