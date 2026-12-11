@@ -1,9 +1,10 @@
 # The `identities` module of design D1 (046): the environment's container
 # registry, one user-assigned managed identity per workload, every role
-# assignment on the registry and the workloads' secret-scoped vault reads
-# (design D5; Q39, Q46, Q75, Q76, Q77). They are in one module because
-# Checkov makes no connection across modules (policies TAYZU_ACR_001 to
-# TAYZU_ACR_003, TAYZU_ID_002). Every invariant-bearing argument is a
+# assignment on the registry, the workloads' secret-scoped vault reads and the
+# collector's ingestion role on Application Insights (design D5; Q39, Q46,
+# Q65, Q75, Q76, Q77). They are in one module because Checkov makes no
+# connection across modules (policies TAYZU_ACR_001 to TAYZU_ACR_003,
+# TAYZU_ID_002, TAYZU_ID_003). Every invariant-bearing argument is a
 # literal or a plain variable, so that the static checks see it (design D2).
 
 # D5: "One user-assigned managed identity per workload".
@@ -94,5 +95,16 @@ resource "azurerm_role_assignment" "secret_read" {
   scope                = "${var.key_vault_id}/secrets/${each.value.secret}"
   role_definition_name = "Key Vault Secrets User"
   principal_id         = azurerm_user_assigned_identity.workload[each.value.workload].principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# The collector exports to Application Insights through its own identity:
+# Monitoring Metrics Publisher scoped to the Application Insights component
+# only, never to the resource group or the subscription (design D5, Q65). A
+# narrow role, so policy TAYZU_ID_003 passes it.
+resource "azurerm_role_assignment" "collector_ingestion" {
+  scope                = var.application_insights_id
+  role_definition_name = "Monitoring Metrics Publisher"
+  principal_id         = azurerm_user_assigned_identity.workload["otel-collector"].principal_id
   principal_type       = "ServicePrincipal"
 }

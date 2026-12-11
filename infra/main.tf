@@ -35,9 +35,15 @@ module "network" {
 # (TAYZU_EDGE_002, TAYZU_EDGE_006), once that module depends on module.vault.
 # The identities module, which the containers module reads, builds the
 # vault's id from the name here for the same reason.
+#
+# The Application Insights component's name: task 8.1's monitoring module
+# names the component with this same local, and the identities module builds
+# the component's id from it, for the same reason as the vault's id (design
+# D5, Q65).
 locals {
-  vault_name = "tayzu-${var.environment}-kv"
-  vault_uri  = "https://${local.vault_name}.vault.azure.net/"
+  vault_name                = "tayzu-${var.environment}-kv"
+  vault_uri                 = "https://${local.vault_name}.vault.azure.net/"
+  application_insights_name = "tayzu-${var.environment}-appi"
 }
 
 # The internal Container Apps environment, its apps and its jobs, each job
@@ -110,9 +116,13 @@ module "vault" {
 
 # The registry, the workloads' managed identities, every role assignment on
 # the registry and the workloads' secret-scoped vault reads (design D5; Q39,
-# Q46, Q75, Q76, Q77; N10). The registry's name must be globally unique
-# across Azure; `049` confirms that it is free. The vault's id is built from
-# local.vault_name, not read from module.vault (see the locals above).
+# Q46, Q75, Q76, Q77; N10) and the collector's Monitoring Metrics Publisher
+# assignment (Q65). The registry's name must be globally unique across Azure;
+# `049` confirms that it is free. The vault's id is built from
+# local.vault_name, not read from module.vault, and the Application Insights
+# component's id from local.application_insights_name, not read from a
+# module.monitoring output, both for the same Checkov rendering reason (see
+# the locals above).
 module "identities" {
   source = "./modules/identities"
 
@@ -123,6 +133,7 @@ module "identities" {
   maintenance_identity_principal_id = var.maintenance_identity_principal_id
   workload_secrets_ready            = var.workload_secrets_ready
   key_vault_id                      = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.KeyVault/vaults/${local.vault_name}"
+  application_insights_id           = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.Insights/components/${local.application_insights_name}"
 }
 
 # The operator path: Cloud Shell with VNET isolation, its network profile,

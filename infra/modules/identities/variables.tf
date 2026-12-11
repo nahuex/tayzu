@@ -32,3 +32,8 @@ variable "key_vault_id" {
   description = "The environment's Key Vault's resource id, the scope under which each secret read names one secret (design D4, D5; policy TAYZU_ID_002)."
   type        = string
 }
+
+variable "application_insights_id" {
+  description = "The environment's Application Insights component's resource id, the only scope of the collector's Monitoring Metrics Publisher assignment (design D5, Q65)."
+  type        = string
+}

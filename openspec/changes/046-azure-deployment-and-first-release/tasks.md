@@ -384,7 +384,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       assignment is scoped to a secret, never to the vault), "A workload cannot read another workload's secret"
       (one user-assigned identity per workload, each `Key Vault Secrets User` assignment scoped to one
       secret declared by its workload in the manifest).
-- [ ] 7.2 No broad role for a workload (design D5). Verify: `apps/api/src/infra-identities.test.ts`
+- [x] 7.2 No broad role for a workload (design D5). Verify: `apps/api/src/infra-identities.test.ts`
       covers "No workload holds a broad role" with policy `TAYZU_ID_003` (no assignment to a workload
       identity names Owner, Contributor, User Access Administrator or a role-assignment role)), and the collector's
       identity holds `Monitoring Metrics Publisher` scoped to the Application Insights resource only (Q65).

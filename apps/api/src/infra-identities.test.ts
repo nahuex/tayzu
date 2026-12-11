@@ -81,7 +81,7 @@
  */
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, relative } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -108,6 +108,7 @@ import {
   forEachInstances,
   loadModule,
   parseExpression,
+  parseHcl,
   resourcesOf,
   toPlain,
   type Expr,
@@ -1083,5 +1084,1116 @@ describe('infra: the HCL readings of the secret reads are not vacuous (self-test
     expect(toPlain(evaluate(parseExpression('keys(local.manifest.apps)'), { module }))).toEqual([
       'tayzu-third-app',
     ]);
+  });
+});
+
+// =======================================================================================
+// `046` task 7.2 (design D5; Q65): no broad role for a workload, and the collector's
+// ingestion role.
+// =======================================================================================
+
+/*
+ * D5: "No workload identity holds Owner, Contributor, User Access Administrator or a
+ * role-assignment role; a Checkov policy test asserts it (D2)."
+ *
+ * Spec scenario "No workload holds a broad role" (`specs/platform-deployment/spec.md`):
+ *
+ * - **WHEN** every role assignment of an environment's IaC is statically checked
+ * - **THEN** no managed identity of a workload holds Owner, Contributor, User Access
+ *   Administrator or a role-assignment role
+ *
+ * Q65: "the identity holds `Monitoring Metrics Publisher` on the Application Insights
+ * resource only [...] task 7.2 asserts the role."
+ *
+ * ## Contract (red phase: the root declares no Monitoring Metrics Publisher assignment)
+ *
+ * - Policy `TAYZU_ID_003` (`infra/__fixtures__/checkov/TAYZU_ID_003.yaml`): no
+ *   `azurerm_role_assignment` connected to an `azurerm_user_assigned_identity` names Owner
+ *   or Contributor (exact names, any case), a role-assignment role by name (one containing
+ *   "role assignment", "access administrator", "access control administrator" or "RBAC
+ *   admin": User Access Administrator, Role Based Access Control Administrator, Key Vault
+ *   Data Access Administrator), or the built-in id of Owner, Contributor, User Access
+ *   Administrator, Role Based Access Control Administrator or Key Vault Data Access
+ *   Administrator. Zero failed checks for each environment, the gate off and on; self-tests
+ *   over `__fixtures__/checkov-id-003/`.
+ * - What Checkov cannot connect or render, read from the HCL: every role assignment under
+ *   `infra/` whose principal may be a workload identity (anything but a variable the root
+ *   takes from its own variables, the bootstrap principals of D5 and D17) names its role
+ *   statically, and that role is not broad by name, by built-in id, or as a custom
+ *   `azurerm_role_definition` of the same module whose name is broad or whose `actions`
+ *   cover `Microsoft.Authorization/roleAssignments/write`.
+ * - The built-in role ids live in `__fixtures__/checkov-id-003/built-in-roles.json`, not in
+ *   this file (gitleaks' generic rule).
+ * - Q65, read from the HCL:
+ *   - exactly one `azurerm_role_assignment` under `infra/` names Monitoring Metrics
+ *     Publisher (by name or by its built-in id), declared in `infra/modules/identities`;
+ *   - it makes exactly one instance with `workload_secrets_ready` on, at most one with it
+ *     off (whether it is gated is left open), and its principal is
+ *     `azurerm_user_assigned_identity.workload["otel-collector"].principal_id`;
+ *   - its `scope` is `var.<argument>`, and the root's `module "identities"` sets that
+ *     argument to `"${data.azurerm_resource_group.environment.id}/providers/Microsoft.Insights/components/${<name>}"`
+ *     (one literal or interpolated name segment, evaluated for each environment): the
+ *     Application Insights resource, never the resource group or the workspace;
+ *   - `TAYZU_ID_003` evaluates and passes that assignment.
+ *
+ * ## The shape the implementation needs (for the implementer)
+ *
+ * - The Application Insights component is not declared yet (task 8.1, `azapi`
+ *   `Microsoft.Insights/components`). Its id reaches the identities module the way the
+ *   vault's does (see the root's locals): the root builds it from
+ *   `data.azurerm_resource_group.environment.id` and a root local holding the component's
+ *   name, never from an output of `module.monitoring`, so Checkov keeps rendering the
+ *   identities module; the monitoring module of task 8.1 then names the component with that
+ *   same local.
+ * - In `infra/modules/identities`: a variable for that id, and one
+ *   `azurerm_role_assignment` with `role_definition_name = "Monitoring Metrics Publisher"`,
+ *   `scope = var.<that variable>`,
+ *   `principal_id = azurerm_user_assigned_identity.workload["otel-collector"].principal_id`.
+ */
+
+const ID_003 = 'TAYZU_ID_003';
+const ID_003_FIXTURE = join(FIXTURES_ROOT, 'checkov-id-003');
+const BUILT_IN_ROLES_PATH = join(ID_003_FIXTURE, 'built-in-roles.json');
+
+const ROLE_DEFINITION = 'azurerm_role_definition';
+const COLLECTOR_WORKLOAD = 'otel-collector';
+const IDENTITIES_SOURCE = './modules/identities';
+const ROOT_SOURCE = '';
+const ENVIRONMENT_RESOURCE_GROUP_ID = 'data.azurerm_resource_group.environment.id';
+/** The operation a role-assignment role exists to grant. */
+const ROLE_ASSIGNMENTS_WRITE = 'microsoft.authorization/roleassignments/write';
+
+/** D5's broad roles by name: Owner, Contributor, and any role-assignment role. */
+const BROAD_ROLE_NAME =
+  /^\s*(?:owner|contributor)\s*$|role\s*assignment|access\s*(?:control\s*)?administrator|rbac\s*admin/i;
+
+/** `${<resource group id>}/providers/Microsoft.Insights/components/<one segment>`. */
+const APPLICATION_INSIGHTS_ID_SHAPE =
+  /^\/providers\/Microsoft\.Insights\/components\/(?:|[^/]+)$/;
+
+interface BuiltInRole {
+  readonly name: string;
+  /** Lowercase. */
+  readonly id: string;
+}
+
+interface BuiltInRoles {
+  readonly broad: readonly BuiltInRole[];
+  readonly collectorIngestion: BuiltInRole;
+}
+
+function builtInRole(value: unknown, where: string): BuiltInRole {
+  if (!isRecord(value) || typeof value.name !== 'string' || typeof value.id !== 'string') {
+    throw new Error(`${BUILT_IN_ROLES_PATH}: ${where} is not { name, id }`);
+  }
+  return { name: value.name, id: value.id.toLowerCase() };
+}
+
+function readBuiltInRoles(): BuiltInRoles {
+  const json = readJsonObject(BUILT_IN_ROLES_PATH);
+  if (!Array.isArray(json.broad)) throw new Error(`${BUILT_IN_ROLES_PATH}: broad is not a list`);
+  return {
+    broad: (json.broad as unknown[]).map((role, i) => builtInRole(role, `broad[${String(i)}]`)),
+    collectorIngestion: builtInRole(json.collectorIngestion, 'collectorIngestion'),
+  };
+}
+
+/** The text of a template with no interpolation, or undefined. */
+function staticString(expr: Expr | undefined): string | undefined {
+  if (expr?.kind !== 'template') return undefined;
+  let text = '';
+  for (const part of expr.parts) {
+    if (part.kind !== 'literal') return undefined;
+    text += part.text;
+  }
+  return text;
+}
+
+/** `a.b.c` of a reference with attribute access only, or undefined. */
+function dotted(expr: Expr | undefined): string | undefined {
+  if (expr?.kind === 'ref') return expr.name;
+  if (expr?.kind !== 'attr') return undefined;
+  const target = dotted(expr.target);
+  return target === undefined ? undefined : `${target}.${expr.name}`;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Whether an action pattern (`*` a wildcard, any case) covers `operation`. */
+function actionCovers(action: string, operation: string): boolean {
+  const pattern = action.toLowerCase().split('*').map(escapeRegExp).join('.*');
+  return new RegExp(`^${pattern}$`).test(operation);
+}
+
+interface InfraTree {
+  readonly root: HclModule;
+  /** Each module the root may call, by its `source` (`./modules/<name>`). */
+  readonly children: ReadonlyMap<string, HclModule>;
+}
+
+function loadInfraTree(): InfraTree {
+  return {
+    root: loadModule(INFRA_DIR),
+    children: new Map(
+      infraModuleDirs()
+        .filter((dir) => dir !== INFRA_DIR)
+        .map((dir) => [`./modules/${basename(dir)}`, loadModule(dir)]),
+    ),
+  };
+}
+
+/** A module read from text, for the self-tests of the readings. */
+function moduleFromText(dir: string, text: string): HclModule {
+  const body = parseHcl(text);
+  const locals = new Map<string, Expr>();
+  for (const block of body.blocks) {
+    if (block.type !== 'locals') continue;
+    for (const found of block.body.attributes) locals.set(found.name, found.expression);
+  }
+  return {
+    dir,
+    blocks: body.blocks.map((block) => ({ ...block, file: join(dir, 'main.tf') })),
+    locals,
+  };
+}
+
+function treeFromText(root: string, children: Readonly<Record<string, string>>): InfraTree {
+  return {
+    root: moduleFromText('/inline', root),
+    children: new Map(
+      Object.entries(children).map(([source, text]) => [
+        source,
+        moduleFromText(join('/inline', source), text),
+      ]),
+    ),
+  };
+}
+
+/** The root and each child module, with the `source` the root calls it by ('' for the root). */
+function modulesOf(tree: InfraTree): [string, HclModule][] {
+  return [[ROOT_SOURCE, tree.root], ...tree.children];
+}
+
+function moduleCall(tree: InfraTree, source: string): HclBlock | undefined {
+  return tree.root.blocks.find(
+    (block) =>
+      block.type === 'module' &&
+      staticString(attribute(block.body, 'source')?.expression) === source,
+  );
+}
+
+function located(source: string, block: HclBlock): string {
+  return `${source === ROOT_SOURCE ? 'infra (root)' : source}: ${address(block)}`;
+}
+
+/**
+ * Whether an assignment's principal is a bootstrap principal, never a workload identity:
+ * `var.<x>` of the root, or `var.<x>` of a module the root sets from a root variable.
+ */
+function isBootstrapPrincipal(tree: InfraTree, source: string, block: HclBlock): boolean {
+  const path = dotted(attribute(block.body, 'principal_id')?.expression)?.split('.');
+  if (path?.length !== 2 || path[0] !== 'var') return false;
+  if (source === ROOT_SOURCE) return true;
+  const call = moduleCall(tree, source);
+  const passed = call === undefined ? undefined : attribute(call.body, path[1] ?? '');
+  const passedPath = dotted(passed?.expression)?.split('.');
+  return passedPath?.length === 2 && passedPath[0] === 'var';
+}
+
+type RoleReading =
+  | { readonly kind: 'name'; readonly name: string }
+  | { readonly kind: 'id'; readonly id: string }
+  | {
+      readonly kind: 'custom';
+      readonly definition: string;
+      readonly name: string | undefined;
+      readonly actions: readonly string[] | undefined;
+    }
+  | { readonly kind: 'unreadable'; readonly source: string };
+
+/** The `actions` of a custom role's `permissions` blocks, or undefined if not static. */
+function customActions(definition: HclBlock): string[] | undefined {
+  const actions: string[] = [];
+  for (const permissions of childBlocks(definition.body, 'permissions')) {
+    const found = attribute(permissions.body, 'actions');
+    if (found === undefined) continue;
+    if (found.expression.kind !== 'tuple') return undefined;
+    for (const item of found.expression.items) {
+      const action = staticString(item);
+      if (action === undefined) return undefined;
+      actions.push(action);
+    }
+  }
+  if (childBlocks(definition.body, 'dynamic').length > 0) return undefined;
+  return actions;
+}
+
+/** The role an assignment names, read statically. */
+function readRole(block: HclBlock, module: HclModule): RoleReading {
+  const name = attribute(block.body, 'role_definition_name');
+  if (name !== undefined) {
+    const value = staticString(name.expression);
+    return value === undefined
+      ? { kind: 'unreadable', source: `role_definition_name = ${name.source}` }
+      : { kind: 'name', name: value };
+  }
+  const id = attribute(block.body, 'role_definition_id');
+  if (id === undefined) {
+    return { kind: 'unreadable', source: 'no role_definition_name or role_definition_id' };
+  }
+  const literal = staticString(id.expression);
+  if (literal !== undefined) return { kind: 'id', id: literal };
+  const path = dotted(id.expression)?.split('.');
+  if (
+    path?.length === 3 &&
+    path[0] === ROLE_DEFINITION &&
+    ['role_definition_resource_id', 'role_definition_id', 'id'].includes(path[2] ?? '')
+  ) {
+    const definition = resourcesOf(module, ROLE_DEFINITION).find(
+      (found) => found.labels[1] === path[1],
+    );
+    if (definition !== undefined) {
+      return {
+        kind: 'custom',
+        definition: address(definition),
+        name: staticString(attribute(definition.body, 'name')?.expression),
+        actions: customActions(definition),
+      };
+    }
+  }
+  return { kind: 'unreadable', source: `role_definition_id = ${id.source}` };
+}
+
+/** Why a role is broad (D5), or undefined when it is not. */
+function broadRoleFinding(role: RoleReading, roles: BuiltInRoles): string | undefined {
+  switch (role.kind) {
+    case 'name': {
+      const lower = role.name.trim().toLowerCase();
+      if (
+        BROAD_ROLE_NAME.test(role.name) ||
+        roles.broad.some((broad) => broad.name.toLowerCase() === lower)
+      ) {
+        return `names the broad role "${role.name}"`;
+      }
+      return undefined;
+    }
+    case 'id': {
+      const lower = role.id.toLowerCase();
+      const broad = roles.broad.find((found) => lower.includes(found.id));
+      return broad === undefined ? undefined : `names ${broad.name} by its built-in id`;
+    }
+    case 'custom': {
+      if (role.name === undefined || role.actions === undefined) {
+        return `names the custom role ${role.definition}, whose name or actions are not static`;
+      }
+      if (BROAD_ROLE_NAME.test(role.name)) {
+        return `names the custom role ${role.definition}, "${role.name}"`;
+      }
+      const writer = role.actions.find((action) => actionCovers(action, ROLE_ASSIGNMENTS_WRITE));
+      return writer === undefined
+        ? undefined
+        : `names the custom role ${role.definition}, whose action ${writer} writes role assignments`;
+    }
+    case 'unreadable':
+      return `does not name its role statically (${role.source})`;
+  }
+}
+
+interface BroadRoleReading {
+  /** Every role assignment of the tree, `<source>: <type>.<name>`. */
+  readonly assignments: readonly string[];
+  /** The assignments whose principal may be a workload identity. */
+  readonly workloadReachable: readonly string[];
+  /** Each assignment that may give a workload identity a broad or unreadable role. */
+  readonly findings: readonly string[];
+}
+
+/** Every role assignment of the tree that may reach a workload identity, and its role. */
+function readBroadRoles(tree: InfraTree, roles: BuiltInRoles): BroadRoleReading {
+  const assignments: string[] = [];
+  const workloadReachable: string[] = [];
+  const findings: string[] = [];
+  for (const [source, module] of modulesOf(tree)) {
+    for (const block of resourcesOf(module, ROLE_ASSIGNMENT)) {
+      const name = located(source, block);
+      assignments.push(name);
+      if (isBootstrapPrincipal(tree, source, block)) continue;
+      workloadReachable.push(name);
+      const finding = broadRoleFinding(readRole(block, module), roles);
+      if (finding !== undefined) {
+        findings.push(`${name} ${finding}, and its principal may be a workload identity`);
+      }
+    }
+  }
+  return { assignments, workloadReachable, findings };
+}
+
+/** A Monitoring Metrics Publisher assignment, by name (any case) or by its built-in id. */
+function isCollectorIngestionAssignment(block: HclBlock, roles: BuiltInRoles): boolean {
+  if (block.labels[0] !== ROLE_ASSIGNMENT) return false;
+  const name = staticString(attribute(block.body, 'role_definition_name')?.expression);
+  const id = attribute(block.body, 'role_definition_id')?.source.toLowerCase() ?? '';
+  return (
+    name?.trim().toLowerCase() === roles.collectorIngestion.name.toLowerCase() ||
+    id.includes(roles.collectorIngestion.id)
+  );
+}
+
+interface CollectorIngestionReading {
+  /** Every Monitoring Metrics Publisher assignment of the tree, `<source>: <type>.<name>`. */
+  readonly assignments: readonly string[];
+  /** `<type>.<name>` of the one assignment, when it is in the identities module. */
+  readonly identitiesAddress: string | undefined;
+  /** The workload of each instance with the gate on. */
+  readonly principalsWithGateOn: readonly string[];
+  readonly findings: readonly string[];
+}
+
+/** Why the root's argument is not the Application Insights resource's id, or undefined. */
+function applicationInsightsIdFinding(
+  argument: HclAttribute,
+  root: HclModule,
+  environments: readonly Readonly<Record<string, HclValue>>[],
+): string | undefined {
+  const expr = argument.expression;
+  const shape = templateShape(expr);
+  const first = expr.kind === 'template' ? expr.parts[0] : undefined;
+  const last = expr.kind === 'template' ? expr.parts[expr.parts.length - 1] : undefined;
+  if (
+    shape === undefined ||
+    !APPLICATION_INSIGHTS_ID_SHAPE.test(shape) ||
+    first?.kind !== 'interpolation' ||
+    dotted(first.expression) !== ENVIRONMENT_RESOURCE_GROUP_ID ||
+    last === undefined
+  ) {
+    return (
+      `${argument.name} = ${argument.source} is not the Application Insights resource's id, ` +
+      `\${${ENVIRONMENT_RESOURCE_GROUP_ID}}/providers/Microsoft.Insights/components/<name>`
+    );
+  }
+  for (const variables of environments) {
+    let name: HclValue;
+    try {
+      name =
+        last.kind === 'interpolation'
+          ? evaluate(last.expression, { module: root, variables })
+          : last.text.slice(last.text.lastIndexOf('/') + 1);
+    } catch (error) {
+      return `${argument.name}: cannot evaluate the component's name: ${messageOf(error)}`;
+    }
+    if (typeof name !== 'string' || !/^[^/\s]+$/.test(name)) {
+      return `${argument.name}: the component's name is not one segment`;
+    }
+  }
+  return undefined;
+}
+
+/** The collector's ingestion role (Q65): its assignments, principal and scope. */
+function readCollectorIngestion(
+  tree: InfraTree,
+  roles: BuiltInRoles,
+  environments: readonly Readonly<Record<string, HclValue>>[],
+): CollectorIngestionReading {
+  const found = modulesOf(tree).flatMap(([source, module]) =>
+    resourcesOf(module, ROLE_ASSIGNMENT)
+      .filter((block) => isCollectorIngestionAssignment(block, roles))
+      .map((block) => ({ source, module, block })),
+  );
+  const assignments = found.map(({ source, block }) => located(source, block));
+  const findings: string[] = [];
+  const principalsWithGateOn: string[] = [];
+  const result = (identitiesAddress?: string): CollectorIngestionReading => ({
+    assignments,
+    identitiesAddress,
+    principalsWithGateOn,
+    findings,
+  });
+  const [only] = found;
+  if (only === undefined || found.length !== 1) {
+    findings.push(
+      `${String(found.length)} Monitoring Metrics Publisher assignments under infra/, not ` +
+        `exactly one: [${assignments.join(', ')}]`,
+    );
+    return result();
+  }
+  const { source, module, block } = only;
+  const name = located(source, block);
+  if (source !== IDENTITIES_SOURCE) {
+    findings.push(`${name} is not declared in ${IDENTITIES_SOURCE}`);
+    return result();
+  }
+  const key = workloadPrincipalKey(attribute(block.body, 'principal_id'));
+  if (key === undefined) {
+    findings.push(
+      `${name}: principal_id is not ${IDENTITY_TYPE}.workload[<workload>].principal_id`,
+    );
+  }
+  for (const gate of [true, false]) {
+    let instances: ReadonlyMap<string, HclValue>[];
+    try {
+      instances = instancesOf(block, module, gate);
+    } catch (error) {
+      findings.push(`${name}: cannot evaluate its instances: ${messageOf(error)}`);
+      continue;
+    }
+    if (gate ? instances.length !== 1 : instances.length > 1) {
+      findings.push(
+        `${name}: ${String(instances.length)} instances with the gate ${gate ? 'on' : 'off'}`,
+      );
+    }
+    if (key === undefined) continue;
+    for (const bindings of instances) {
+      try {
+        const workload = evaluateKey(key, module, bindings);
+        if (gate) principalsWithGateOn.push(workload);
+        if (workload !== COLLECTOR_WORKLOAD) {
+          findings.push(`${name}: an instance is given to the ${workload} identity`);
+        }
+      } catch (error) {
+        findings.push(`${name}: cannot evaluate its principal: ${messageOf(error)}`);
+      }
+    }
+  }
+  const scope = attribute(block.body, 'scope');
+  const scopePath = dotted(scope?.expression)?.split('.');
+  if (scopePath?.length !== 2 || scopePath[0] !== 'var') {
+    findings.push(`${name}: scope = ${scope?.source ?? '(none)'} is not a variable the root sets`);
+    return result(address(block));
+  }
+  const call = moduleCall(tree, source);
+  const argument = call === undefined ? undefined : attribute(call.body, scopePath[1] ?? '');
+  if (argument === undefined) {
+    findings.push(`${name}: the root's module call does not set ${scopePath[1] ?? ''}`);
+    return result(address(block));
+  }
+  const scopeFindingText = applicationInsightsIdFinding(argument, tree.root, environments);
+  if (scopeFindingText !== undefined) findings.push(`${name}: ${scopeFindingText}`);
+  return result(address(block));
+}
+
+/** Each environment's scalar variables, for evaluating root locals. */
+function environmentVariables(): Record<string, HclValue>[] {
+  return ENVIRONMENTS.map(({ path }) => {
+    const variables: Record<string, HclValue> = {};
+    for (const [name, value] of Object.entries(readJsonObject(path))) {
+      if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+        variables[name] = value;
+      }
+    }
+    return variables;
+  });
+}
+
+// ---------------------------------------------------------------------------------------
+// The TAYZU_ID_003 Checkov runs.
+// ---------------------------------------------------------------------------------------
+
+const id003RealRuns = new Map<string, CheckovReport>();
+const id003FixtureRuns = new Map<Gate, CheckovReport>();
+
+function id003RealRun(environment: string, gate: Gate): CheckovPolicyOutcome {
+  const report = id003RealRuns.get(runKey(environment, gate));
+  if (report === undefined) throw new Error(`no ${ID_003} run for ${environment}, gate ${gate}`);
+  return outcomeOf(report, ID_003);
+}
+
+function id003FixtureRun(gate: Gate): CheckovPolicyOutcome {
+  const report = id003FixtureRuns.get(gate);
+  if (report === undefined) throw new Error(`no ${ID_003} run of its fixture, gate ${gate}`);
+  return outcomeOf(report, ID_003);
+}
+
+const ID_003_PASSES: readonly SelfTestCase[] = [
+  { resource: `${ROLE_ASSIGNMENT}.acr_pull`, why: 'a narrow role to a workload identity' },
+  { resource: `${ROLE_ASSIGNMENT}.metrics_publisher`, why: "the collector's ingestion role" },
+  {
+    resource: `${ROLE_ASSIGNMENT}.metrics_publisher_by_id`,
+    why: "the collector's ingestion role by its id",
+  },
+  {
+    resource: `${ROLE_ASSIGNMENT}.network_contributor`,
+    why: 'a resource-specific Contributor role is not Contributor',
+  },
+  {
+    resource: `${ROLE_ASSIGNMENT}.contributor_to_bootstrap_principal`,
+    why: 'Contributor to a bootstrap principal, not a workload',
+  },
+  { resource: `${ROLE_ASSIGNMENT}.owner_to_group`, why: 'Owner to a group, not a workload' },
+  {
+    resource: `module.identities.${ROLE_ASSIGNMENT}.acr_pull`,
+    why: 'a narrow role to each workload identity of a module',
+  },
+];
+
+const ID_003_FAILS: readonly SelfTestCase[] = [
+  { resource: `${ROLE_ASSIGNMENT}.owner`, why: 'Owner' },
+  { resource: `${ROLE_ASSIGNMENT}.owner_by_id`, why: 'Owner by its id' },
+  { resource: `${ROLE_ASSIGNMENT}.owner_lowercase`, why: 'Owner in another case' },
+  { resource: `${ROLE_ASSIGNMENT}.contributor`, why: 'Contributor' },
+  { resource: `${ROLE_ASSIGNMENT}.contributor_by_id`, why: 'Contributor by its id' },
+  {
+    resource: `${ROLE_ASSIGNMENT}.contributor_by_uppercase_id`,
+    why: 'Contributor by its id in upper case',
+  },
+  { resource: `${ROLE_ASSIGNMENT}.user_access_administrator`, why: 'User Access Administrator' },
+  {
+    resource: `${ROLE_ASSIGNMENT}.user_access_administrator_by_id`,
+    why: 'User Access Administrator by its id',
+  },
+  {
+    resource: `${ROLE_ASSIGNMENT}.rbac_administrator`,
+    why: 'Role Based Access Control Administrator',
+  },
+  {
+    resource: `${ROLE_ASSIGNMENT}.rbac_administrator_by_id`,
+    why: 'Role Based Access Control Administrator by its id',
+  },
+  {
+    resource: `${ROLE_ASSIGNMENT}.vault_data_access_administrator`,
+    why: 'Key Vault Data Access Administrator, a role-assignment role',
+  },
+  {
+    resource: `${ROLE_ASSIGNMENT}.vault_data_access_administrator_by_id`,
+    why: 'Key Vault Data Access Administrator by its id',
+  },
+  {
+    resource: `${ROLE_ASSIGNMENT}.role_assignment_writer`,
+    why: 'a role named for writing role assignments',
+  },
+  { resource: `${ROLE_ASSIGNMENT}.gated_contributor`, why: 'Contributor, gated' },
+  {
+    resource: `module.identities.${ROLE_ASSIGNMENT}.workload_contributor`,
+    why: 'Contributor to each workload identity of a module, gated',
+  },
+];
+
+describe('infra: no workload holds a broad role (046 D5; spec scenario "No workload holds a broad role")', () => {
+  beforeAll(async () => {
+    const real = ENVIRONMENTS.flatMap(({ environment, path }) =>
+      GATES.map(async (gate) => {
+        id003RealRuns.set(
+          runKey(environment, gate),
+          await runCheckov({
+            checks: [ID_003],
+            varFile: writeGateVarFile(path, scratch, `${environment}-id-003`, gate),
+          }),
+        );
+      }),
+    );
+    const fixtures = GATES.map(async (gate) => {
+      id003FixtureRuns.set(
+        gate,
+        await runCheckov({
+          checks: [ID_003],
+          varFile: writeGateVarFile(
+            join(ID_003_FIXTURE, 'fixture.tfvars.json'),
+            scratch,
+            `fixture-${ID_003}`,
+            gate,
+          ),
+          directory: ID_003_FIXTURE,
+        }),
+      );
+    });
+    await Promise.all([...real, ...fixtures]);
+  }, CHECKOV_TIMEOUT_MS);
+
+  it(`${ID_003} is a policy registered under infra/__fixtures__/checkov`, () => {
+    expect(
+      [...registeredPolicyIds()],
+      `no policy with id ${ID_003} in ${CHECKOV_EXTERNAL_CHECKS_DIR}`,
+    ).toContain(ID_003);
+  });
+
+  it.each(environmentGates)(
+    `$environment, gate $gate: zero failed ${ID_003} checks (no workload identity holds Owner, Contributor, User Access Administrator or a role-assignment role)`,
+    ({ environment, gate }) => {
+      const outcome = id003RealRun(environment, gate);
+      expect(outcome.failed.map(describeResult), `resources failing ${ID_003}`).toEqual([]);
+    },
+  );
+
+  it.each(environmentGates)(
+    `$environment, gate $gate: ${ID_003} evaluates and passes the workloads' registry pulls in module.identities`,
+    ({ environment, gate }) => {
+      expect(
+        resources(id003RealRun(environment, gate).passed),
+        `${ID_003} passes module.identities.${ROLE_ASSIGNMENT}.acr_pull`,
+      ).toContain(`module.identities.${ROLE_ASSIGNMENT}.acr_pull`);
+    },
+  );
+
+  it.each(environmentGates)(
+    `$environment, gate $gate: ${ID_003} never fails the collector's Monitoring Metrics Publisher assignment, and passes it with the gate on`,
+    ({ environment, gate }) => {
+      const reading = readCollectorIngestion(
+        loadInfraTree(),
+        readBuiltInRoles(),
+        environmentVariables(),
+      );
+      expect(
+        reading.identitiesAddress,
+        `no Monitoring Metrics Publisher assignment in ${IDENTITIES_SOURCE}`,
+      ).toBeDefined();
+      const passed = resources(id003RealRun(environment, gate).passed);
+      if (gate === 'on') {
+        expect(passed).toContain(`module.identities.${reading.identitiesAddress ?? ''}`);
+      }
+      expect(resources(id003RealRun(environment, gate).failed)).not.toContain(
+        `module.identities.${reading.identitiesAddress ?? ''}`,
+      );
+    },
+  );
+
+  it('every role assignment under infra/ that may reach a workload identity names a narrow role, statically (what Checkov cannot connect across modules)', () => {
+    const reading = readBroadRoles(loadInfraTree(), readBuiltInRoles());
+    expect(
+      reading.workloadReachable,
+      'the reading sees the workload identities assignments',
+    ).toContain(`${IDENTITIES_SOURCE}: ${ROLE_ASSIGNMENT}.acr_pull`);
+    expect(
+      reading.findings,
+      'role assignments that may give a workload a broad or unreadable role',
+    ).toEqual([]);
+  });
+
+  it('the built-in roles the readings use are D5 broad roles and Q65 ingestion role', () => {
+    const roles = readBuiltInRoles();
+    expect(roles.broad.map((role) => role.name)).toEqual(
+      expect.arrayContaining(['Owner', 'Contributor', 'User Access Administrator']),
+    );
+    expect(roles.broad.map((role) => role.name)).toContain(
+      'Role Based Access Control Administrator',
+    );
+    for (const role of roles.broad) {
+      expect(role.id, role.name).toMatch(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    }
+    expect(roles.collectorIngestion.name).toBe('Monitoring Metrics Publisher');
+  });
+
+  it.each(GATES.flatMap((gate) => ID_003_PASSES.map((testCase) => ({ gate, ...testCase }))))(
+    `${ID_003} self-test, gate $gate, passes $resource: $why`,
+    ({ gate, resource }) => {
+      const outcome = id003FixtureRun(gate);
+      expect(resources(outcome.passed)).toContain(resource);
+      expect(resources(outcome.failed)).not.toContain(resource);
+    },
+  );
+
+  it.each(GATES.flatMap((gate) => ID_003_FAILS.map((testCase) => ({ gate, ...testCase }))))(
+    `${ID_003} self-test, gate $gate, fails $resource: $why`,
+    ({ gate, resource }) => {
+      const outcome = id003FixtureRun(gate);
+      expect(resources(outcome.failed)).toContain(resource);
+      expect(resources(outcome.passed)).not.toContain(resource);
+    },
+  );
+});
+
+describe("infra: the collector's identity holds Monitoring Metrics Publisher on the Application Insights resource only (046 Q65)", () => {
+  const roles = readBuiltInRoles();
+
+  it('exactly one Monitoring Metrics Publisher assignment exists under infra/, in the identities module', () => {
+    const reading = readCollectorIngestion(loadInfraTree(), roles, environmentVariables());
+    expect(reading.assignments, 'the Monitoring Metrics Publisher assignments').toHaveLength(1);
+    expect(reading.identitiesAddress, `declared in ${IDENTITIES_SOURCE}`).toBeDefined();
+  });
+
+  it("it is given to the collector's identity only, once: no other workload holds the role", () => {
+    const reading = readCollectorIngestion(loadInfraTree(), roles, environmentVariables());
+    expect(reading.principalsWithGateOn, 'the identities holding the role, gate on').toEqual([
+      COLLECTOR_WORKLOAD,
+    ]);
+  });
+
+  it("its scope is the environment's Application Insights resource, never the resource group or the workspace", () => {
+    const reading = readCollectorIngestion(loadInfraTree(), roles, environmentVariables());
+    expect(reading.assignments).toHaveLength(1);
+    expect(reading.findings, "the collector's ingestion role").toEqual([]);
+  });
+});
+
+describe('infra: the HCL readings of the broad roles and the ingestion role are not vacuous (self-tests)', () => {
+  const roles = readBuiltInRoles();
+  const ownerId = roles.broad.find((role) => role.name === 'Owner')?.id ?? 'no-owner-id';
+  const ingestionId = roles.collectorIngestion.id;
+  const environments: Record<string, HclValue>[] = [
+    { environment: 'sandbox' },
+    { environment: 'production' },
+  ];
+
+  const IDENTITIES = `
+locals {
+  workloads = toset(["api", "otel-collector"])
+}
+
+resource "azurerm_user_assigned_identity" "workload" {
+  for_each = local.workloads
+  name     = "tayzu-\${each.key}-id"
+}
+
+resource "azurerm_role_assignment" "acr_pull" {
+  for_each             = local.workloads
+  scope                = "registry"
+  role_definition_name = "AcrPull"
+  principal_id         = azurerm_user_assigned_identity.workload[each.key].principal_id
+}
+
+resource "azurerm_role_assignment" "acr_push" {
+  scope                = "registry"
+  role_definition_name = "AcrPush"
+  principal_id         = var.release_identity_principal_id
+}
+
+resource "azurerm_role_definition" "job_starter" {
+  name  = "Tayzu Job Starter"
+  scope = "rg"
+  permissions {
+    actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action"]
+  }
+}
+
+resource "azurerm_role_assignment" "job_starter" {
+  scope              = "jobs"
+  role_definition_id = azurerm_role_definition.job_starter.role_definition_resource_id
+  principal_id       = azurerm_user_assigned_identity.workload["api"].principal_id
+}
+
+resource "azurerm_role_assignment" "collector_ingestion" {
+  scope                = var.application_insights_id
+  role_definition_name = "Monitoring Metrics Publisher"
+  principal_id         = azurerm_user_assigned_identity.workload["otel-collector"].principal_id
+  principal_type       = "ServicePrincipal"
+}
+`;
+
+  const OPERATOR = `
+resource "azurerm_role_assignment" "container_instance_relay_contributor" {
+  scope                = "relay"
+  role_definition_name = "Contributor"
+  principal_id         = var.container_instance_principal_object_id
+}
+`;
+
+  const EMAIL = `
+resource "azurerm_role_definition" "email_sender" {
+  name  = "Tayzu ACS Email Sender"
+  scope = "acs"
+  permissions {
+    actions = ["Microsoft.Communication/CommunicationServices/Read"]
+  }
+}
+
+resource "azurerm_role_assignment" "api_email" {
+  scope              = "acs"
+  role_definition_id = azurerm_role_definition.email_sender.role_definition_resource_id
+  principal_id       = var.api_principal_id
+}
+`;
+
+  const ROOT = `
+data "azurerm_resource_group" "environment" {
+  name = "tayzu-\${var.environment}"
+}
+
+locals {
+  application_insights_name = "tayzu-\${var.environment}-appi"
+}
+
+resource "azurerm_role_assignment" "bootstrap_owner" {
+  scope                = "subscription"
+  role_definition_name = "Owner"
+  principal_id         = var.apply_identity_principal_id
+}
+
+module "identities" {
+  source = "./modules/identities"
+
+  release_identity_principal_id = var.release_identity_principal_id
+  application_insights_id       = "\${data.azurerm_resource_group.environment.id}/providers/Microsoft.Insights/components/\${local.application_insights_name}"
+}
+
+module "operator" {
+  source = "./modules/operator"
+
+  container_instance_principal_object_id = var.container_instance_principal_object_id
+}
+
+module "email" {
+  source = "./modules/email"
+
+  api_principal_id = module.identities.workload_principals["api"]
+}
+`;
+
+  function tree(
+    changes: {
+      readonly root?: string;
+      readonly identities?: string;
+      readonly operator?: string;
+      readonly email?: string;
+    } = {},
+  ): InfraTree {
+    return treeFromText(changes.root ?? ROOT, {
+      './modules/identities': changes.identities ?? IDENTITIES,
+      './modules/operator': changes.operator ?? OPERATOR,
+      './modules/email': changes.email ?? EMAIL,
+    });
+  }
+
+  function replaced(text: string, from: string, to: string): string {
+    if (!text.includes(from)) throw new Error(`the self-test text has no ${from}`);
+    return text.replace(from, to);
+  }
+
+  const ROOT_APPLICATION_INSIGHTS_ID =
+    '"${data.azurerm_resource_group.environment.id}/providers/Microsoft.Insights/components/${local.application_insights_name}"';
+  const COLLECTOR_PRINCIPAL =
+    'azurerm_user_assigned_identity.workload["otel-collector"].principal_id';
+
+  it('the broad-role reading accepts narrow roles to workloads and broad roles to bootstrap principals', () => {
+    const reading = readBroadRoles(tree(), roles);
+    expect(reading.findings).toEqual([]);
+    expect(reading.workloadReachable).toEqual(
+      expect.arrayContaining([
+        `./modules/identities: ${ROLE_ASSIGNMENT}.acr_pull`,
+        `./modules/identities: ${ROLE_ASSIGNMENT}.job_starter`,
+        `./modules/email: ${ROLE_ASSIGNMENT}.api_email`,
+      ]),
+    );
+    expect(reading.workloadReachable).not.toContain(
+      `./modules/operator: ${ROLE_ASSIGNMENT}.container_instance_relay_contributor`,
+    );
+    expect(reading.workloadReachable).not.toContain(
+      `infra (root): ${ROLE_ASSIGNMENT}.bootstrap_owner`,
+    );
+  });
+
+  it.each([
+    {
+      why: 'Contributor in another module, to a workload principal passed in as a variable',
+      changes: {
+        email: replaced(
+          EMAIL,
+          'role_definition_id = azurerm_role_definition.email_sender.role_definition_resource_id',
+          'role_definition_name = "Contributor"',
+        ),
+      },
+      finding:
+        /\.\/modules\/email: azurerm_role_assignment\.api_email names the broad role "Contributor"/,
+    },
+    {
+      why: 'a bootstrap module variable set from a workload identity',
+      changes: {
+        root: replaced(
+          ROOT,
+          'container_instance_principal_object_id = var.container_instance_principal_object_id',
+          'container_instance_principal_object_id = module.identities.workload_principals["api"]',
+        ),
+      },
+      finding:
+        /\.\/modules\/operator: azurerm_role_assignment\.container_instance_relay_contributor names the broad role "Contributor"/,
+    },
+    {
+      why: 'Owner by its built-in id',
+      changes: {
+        identities: replaced(
+          IDENTITIES,
+          'role_definition_name = "AcrPull"',
+          `role_definition_id = "/providers/Microsoft.Authorization/roleDefinitions/${ownerId}"`,
+        ),
+      },
+      finding: /acr_pull names Owner by its built-in id/,
+    },
+    {
+      why: 'User Access Administrator by name',
+      changes: {
+        identities: replaced(IDENTITIES, '"AcrPull"', '"User Access Administrator"'),
+      },
+      finding: /acr_pull names the broad role "User Access Administrator"/,
+    },
+    {
+      why: 'a custom role whose action writes role assignments',
+      changes: {
+        identities: replaced(
+          IDENTITIES,
+          '"Microsoft.App/jobs/start/action"',
+          '"Microsoft.Authorization/roleAssignments/write"',
+        ),
+      },
+      finding:
+        /job_starter names the custom role azurerm_role_definition\.job_starter, whose action Microsoft\.Authorization\/roleAssignments\/write writes role assignments/,
+    },
+    {
+      why: 'a custom role with every action',
+      changes: { identities: replaced(IDENTITIES, '"Microsoft.App/jobs/start/action"', '"*"') },
+      finding: /job_starter names the custom role .* whose action \* writes role assignments/,
+    },
+    {
+      why: 'a custom role with every authorization action',
+      changes: {
+        identities: replaced(
+          IDENTITIES,
+          '"Microsoft.App/jobs/start/action"',
+          '"Microsoft.Authorization/*"',
+        ),
+      },
+      finding:
+        /job_starter names the custom role .* whose action Microsoft\.Authorization\/\* writes/,
+    },
+    {
+      why: 'a role named by a variable',
+      changes: { identities: replaced(IDENTITIES, '"AcrPull"', 'var.pull_role') },
+      finding:
+        /acr_pull does not name its role statically \(role_definition_name = var\.pull_role\)/,
+    },
+  ])('the broad-role reading refuses $why', ({ changes, finding }) => {
+    expect(readBroadRoles(tree(changes), roles).findings.join('\n')).toMatch(finding);
+  });
+
+  it('the ingestion reading accepts the root-built Application Insights id, and a gated assignment', () => {
+    const reading = readCollectorIngestion(tree(), roles, environments);
+    expect(reading.findings).toEqual([]);
+    expect(reading.identitiesAddress).toBe(`${ROLE_ASSIGNMENT}.collector_ingestion`);
+    expect(reading.principalsWithGateOn).toEqual([COLLECTOR_WORKLOAD]);
+    const gated = readCollectorIngestion(
+      tree({
+        identities: replaced(
+          IDENTITIES,
+          'scope                = var.application_insights_id',
+          'count = var.workload_secrets_ready ? 1 : 0\n  scope = var.application_insights_id',
+        ),
+      }),
+      roles,
+      environments,
+    );
+    expect(gated.findings).toEqual([]);
+  });
+
+  it.each([
+    {
+      why: 'no ingestion assignment',
+      changes: {
+        identities: replaced(IDENTITIES, '"Monitoring Metrics Publisher"', '"Monitoring Reader"'),
+      },
+      finding: /0 Monitoring Metrics Publisher assignments under infra\/, not exactly one/,
+    },
+    {
+      why: 'the resource group',
+      changes: {
+        root: replaced(
+          ROOT,
+          ROOT_APPLICATION_INSIGHTS_ID,
+          'data.azurerm_resource_group.environment.id',
+        ),
+      },
+      finding:
+        /application_insights_id = data\.azurerm_resource_group\.environment\.id is not the Application Insights resource's id/,
+    },
+    {
+      why: 'the workspace',
+      changes: {
+        root: replaced(
+          ROOT,
+          ROOT_APPLICATION_INSIGHTS_ID,
+          '"${data.azurerm_resource_group.environment.id}/providers/Microsoft.OperationalInsights/workspaces/${local.application_insights_name}"',
+        ),
+      },
+      finding: /is not the Application Insights resource's id/,
+    },
+    {
+      why: 'an output of another module',
+      changes: {
+        root: replaced(
+          ROOT,
+          ROOT_APPLICATION_INSIGHTS_ID,
+          'module.monitoring.application_insights_id',
+        ),
+      },
+      finding:
+        /application_insights_id = module\.monitoring\.application_insights_id is not the Application Insights resource's id/,
+    },
+    {
+      why: 'a child of the component',
+      changes: {
+        root: replaced(
+          ROOT,
+          '${local.application_insights_name}"',
+          '${local.application_insights_name}/extra"',
+        ),
+      },
+      finding: /is not the Application Insights resource's id/,
+    },
+    {
+      why: 'a scope the root does not set',
+      changes: {
+        identities: replaced(
+          IDENTITIES,
+          'scope                = var.application_insights_id',
+          'scope                = "/subscriptions/sub/resourceGroups/rg/providers/Microsoft.Insights/components/x"',
+        ),
+      },
+      finding: /scope = .* is not a variable the root sets/,
+    },
+    {
+      why: 'the API identity instead of the collector',
+      changes: {
+        identities: replaced(
+          IDENTITIES,
+          COLLECTOR_PRINCIPAL,
+          'azurerm_user_assigned_identity.workload["api"].principal_id',
+        ),
+      },
+      finding: /an instance is given to the api identity/,
+    },
+    {
+      why: 'every workload identity',
+      changes: {
+        identities: replaced(
+          replaced(
+            IDENTITIES,
+            COLLECTOR_PRINCIPAL,
+            'azurerm_user_assigned_identity.workload[each.key].principal_id',
+          ),
+          'scope                = var.application_insights_id',
+          'for_each = local.workloads\n  scope = var.application_insights_id',
+        ),
+      },
+      finding: /collector_ingestion: 2 instances with the gate on/,
+    },
+    {
+      why: 'a second assignment of the role, by its id, to another workload',
+      changes: {
+        identities: `${IDENTITIES}
+resource "azurerm_role_assignment" "api_ingestion" {
+  scope              = var.application_insights_id
+  role_definition_id = "/providers/Microsoft.Authorization/roleDefinitions/${ingestionId}"
+  principal_id       = azurerm_user_assigned_identity.workload["api"].principal_id
+}
+`,
+      },
+      finding: /2 Monitoring Metrics Publisher assignments under infra\/, not exactly one/,
+    },
+    {
+      why: 'the assignment in another module',
+      changes: {
+        identities: replaced(IDENTITIES, '"Monitoring Metrics Publisher"', '"Monitoring Reader"'),
+        operator: `${OPERATOR}
+resource "azurerm_role_assignment" "collector_ingestion" {
+  scope                = var.application_insights_id
+  role_definition_name = "Monitoring Metrics Publisher"
+  principal_id         = var.collector_principal_id
+}
+`,
+      },
+      finding:
+        /\.\/modules\/operator: azurerm_role_assignment\.collector_ingestion is not declared in \.\/modules\/identities/,
+    },
+  ])('the ingestion reading refuses $why', ({ changes, finding }) => {
+    expect(readCollectorIngestion(tree(changes), roles, environments).findings.join('\n')).toMatch(
+      finding,
+    );
   });
 });
