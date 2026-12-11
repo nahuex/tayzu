@@ -16,6 +16,7 @@ export type ScriptVariable =
   | 'PURGE_DATABASE_URL'
   | 'REVERSAL_DATABASE_URL'
   | 'PURGE_WARNING_DATABASE_URL'
+  | 'RATE_LIMIT_PRUNE_DATABASE_URL'
   | 'BETTER_AUTH_SECRETS'
   | 'IDENTITY_TOKEN_HMAC_SECRET'
   | 'CERBOS_ADDRESS'
@@ -49,6 +50,10 @@ export type ScriptVariable =
  * the notice key `IDENTITY_TOKEN_HMAC_SECRET`, the email variables of D13
  * (with the optional `AZURE_CLIENT_ID` of its managed identity) and the two
  * controls. Its telemetry refusal lives in its entry point, not here.
+ * `046` D12 (task 10.4, Q31, b5): the rate-limit prune job holds
+ * `tayzu_rate_limit_prune` (`RATE_LIMIT_PRUNE_DATABASE_URL`, read by no other
+ * script) and nothing else: not `tayzu_auth`, and no rate-limit window
+ * variable (b4). Its telemetry refusal also lives in its entry point.
  */
 export const SCRIPT_VARIABLES = {
   'backfill-user-blueprint': ['DATABASE_URL', 'AUTH_DATABASE_URL', 'CERBOS_ADDRESS'],
@@ -84,6 +89,7 @@ export const SCRIPT_VARIABLES = {
     'EMAIL_DISABLED_TENANT_IDS',
     'INVITATION_EMAIL_KILL_SWITCH',
   ],
+  'prune-rate-limit-job': ['RATE_LIMIT_PRUNE_DATABASE_URL'],
 } as const satisfies Record<string, readonly ScriptVariable[]>;
 
 export type ScriptName = keyof typeof SCRIPT_VARIABLES;

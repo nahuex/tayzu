@@ -509,6 +509,7 @@ expected_job_error() {
     tayzu-cancel-org-deletion) echo "cancel-org-deletion failed: cancel-org-deletion requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
     tayzu-purge) echo "purge-job failed: purge-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
     tayzu-purge-warning) echo "purge-warning-job failed: purge-warning-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
+    tayzu-rate-limit-prune) echo "prune-rate-limit-job failed: prune-rate-limit-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
     *) fail "infra/workloads.json has the job $1, which has no expected configuration error here" ;;
   esac
 }

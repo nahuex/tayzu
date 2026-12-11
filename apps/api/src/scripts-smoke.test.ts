@@ -99,6 +99,24 @@ describe('@tayzu/api maintenance scripts smoke (048)', () => {
   );
 });
 
+/**
+ * `046` task 10.4 (design D12, the Job bullet): the rate-limit prune job lives in
+ * `apps/api/scripts/prune-rate-limit-job.ts` and exports `main`, whose entry-point guard keeps
+ * an import from running it (as `purge-warning-job.ts`'s does). Its behavior is tested by tasks
+ * 10.5 to 10.7 (`prune-rate-limit-job.int.test.ts`).
+ */
+describe('@tayzu/api maintenance scripts smoke (046)', () => {
+  it.each([['prune-rate-limit-job', () => import('../scripts/prune-rate-limit-job.js')]])(
+    'loads scripts/%s.ts and exports its main without running it',
+    async (_name, load) => {
+      const module = await load();
+
+      expect(module).toBeTypeOf('object');
+      expect(module.main).toBeTypeOf('function');
+    },
+  );
+});
+
 describe('@tayzu/api manual ACS smoke script (048 task 11.2)', () => {
   const ENDPOINT = 'https://acs-test.communication.azure.com/';
   const SENDER = 'DoNotReply@mail.tayzu.example';

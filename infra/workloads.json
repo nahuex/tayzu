@@ -23,6 +23,10 @@
     "tayzu-purge-warning": {
       "script": "identity:purge-warning",
       "command": ["--import", "tsx", "scripts/purge-warning-job.ts"]
+    },
+    "tayzu-rate-limit-prune": {
+      "script": "auth:prune-rate-limit",
+      "command": ["--import", "tsx", "scripts/prune-rate-limit-job.ts"]
     }
   }
 }

@@ -537,7 +537,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       fails for `tayzu_rate_limit_prune` until the constant gains it, and
       `packages/db/src/run-migrations.int.test.ts` adds it to "The migration command refuses a runtime
       role" (`:271`, `:305`).
-- [ ] 10.4 _(setup)_ The harness and the configuration of the new role (b5):
+- [x] 10.4 _(setup)_ The harness and the configuration of the new role (b5):
       `packages/db/src/harness.ts` creates the login role and its pool; `script-config.ts` declares
       only `RATE_LIMIT_PRUNE_DATABASE_URL` for `prune-rate-limit-job`; the package script
       `auth:prune-rate-limit` and a `main` in `apps/api/scripts/prune-rate-limit-job.ts` whose entry

@@ -96,8 +96,8 @@
  *
  * - **The manifest**: `infra/workloads.json` has a `jobs` object keyed by the D6 job name;
  *   each job has `script` (its package script, of `@tayzu/api` or `@tayzu/db`) and `command`
- *   (a string array). Its jobs are exactly the D6 jobs whose package script exists, and only
- *   the jobs of Q63 may wait for theirs; each `script` is the one of D6's table.
+ *   (a string array). Its jobs are exactly the D6 jobs whose package script exists, and since
+ *   task 10.4 no D6 job may wait for its script (Q63); each `script` is the one of D6's table.
  * - **The command rule**: the image is distroless, has no pnpm, has `node` as its entry point
  *   and `/app` (the `pnpm deploy --legacy --filter @tayzu/api --prod` tree) as its working
  *   directory. A package script must be exactly `tsx <file>.ts`, and its command in the image
@@ -968,9 +968,6 @@ const D6_JOBS: readonly { name: string; script: string }[] = [
   { name: 'tayzu-rate-limit-prune', script: 'auth:prune-rate-limit' },
 ];
 
-/** Q63: the D6 jobs whose package script may not exist yet (task 10.4 adds it). */
-const LATER_JOBS = new Set(['tayzu-rate-limit-prune']);
-
 /** The packages whose scripts a job runs: the deployed `@tayzu/api` and `@tayzu/db`. */
 const JOB_SCRIPT_PACKAGE_DIRS = ['apps/api', 'packages/db'] as const;
 const DEPLOYED_PACKAGE = '@tayzu/api';
@@ -1459,13 +1456,13 @@ describe('image-smoke.sh: The image serves the API and the web app (046 task 2.4
 });
 
 describe('image-smoke.sh: Every job command starts from the image (046 task 2.5, design D1, D6, D7, Q63)', () => {
-  it('infra/workloads.json holds exactly the D6 jobs whose package script exists (the six of Q63), each naming its D6 package script', () => {
+  it('infra/workloads.json holds exactly the D6 jobs, every one with its package script (the seven of D6 once task 10.4 adds tayzu-rate-limit-prune, Q63), each naming its D6 package script', () => {
     const jobs = manifestJobs();
     const waiting = D6_JOBS.filter((job) => !scriptExists(job.script)).map((job) => job.name);
-    // Q63: only tayzu-rate-limit-prune may wait for its script (task 10.4).
-    expect(waiting.filter((name) => !LATER_JOBS.has(name))).toEqual([]);
+    // Q63: task 10.4 adds tayzu-rate-limit-prune's script, so no D6 job may wait for its script.
+    expect(waiting).toEqual([]);
     const expected = expectedManifestJobs();
-    expect(expected.length).toBeGreaterThanOrEqual(6);
+    expect(expected.length).toBe(D6_JOBS.length);
     expect(jobs.map((job) => job.name).sort()).toEqual(expected.map((job) => job.name).sort());
     for (const job of jobs) {
       expect(job.script, job.name).toBe(D6_JOBS.find((d6) => d6.name === job.name)?.script);
