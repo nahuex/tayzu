@@ -1,9 +1,10 @@
 # The `containers` module of design D1 (046): the internal Container Apps
-# environment (design D3, D6; Q25, N8, N12), its apps and its jobs. The apps'
-# containers, variables, secrets, identities, probes and replica bounds are
-# completed by group 6 (tasks 6.3, 6.4 and 6.6); the jobs are built from
-# infra/workloads.json (task 6.1). The environment and the apps hold the
-# network shape that task 4.4 checks.
+# environment (design D3, D6; Q25, N8, N12), its apps and its jobs. Every
+# workload's identity, variables and Key Vault references come from
+# infra/workloads.json (tasks 6.1 and 6.2); the apps' configuration,
+# containers, probes and replica bounds are completed by tasks 6.3, 6.4 and
+# 6.6. The environment and the apps hold the network shape that task 4.4
+# checks.
 
 # Internal, in the VNET, with no public endpoint: Front Door reaches it only
 # through Private Link (design D3, Q25; policy TAYZU_NET_003). Its logs and
@@ -44,8 +45,10 @@ resource "azapi_update_resource" "peer_traffic_encryption" {
 # The API. Its ingress, external inside the internal environment, accepts
 # traffic from the VNET only, which is Front Door's Private Link path (design
 # D3, N8; policy TAYZU_NET_004). Created once the secrets are set (design D5,
-# N10). Task 6.3 completes its configuration and task 6.4 its containers,
-# probes and replica bounds.
+# N10). Its variables and Key Vault references are the manifest's
+# tayzu-api entry, read with its own identity (design D4, D5; task 6.2).
+# Task 6.3 completes its configuration and task 6.4 its containers, probes
+# and replica bounds.
 resource "azurerm_container_app" "api" {
   count = var.workload_secrets_ready ? 1 : 0
 
@@ -55,12 +58,42 @@ resource "azurerm_container_app" "api" {
   revision_mode                = "Single"
   workload_profile_name        = "Consumption"
 
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [var.workload_identities[local.api.identity].id]
+  }
+
+  dynamic "secret" {
+    for_each = local.api.secrets
+    content {
+      name                = secret.value.keyVaultSecret
+      identity            = var.workload_identities[local.api.identity].id
+      key_vault_secret_id = "${var.vault_uri}secrets/${secret.value.keyVaultSecret}"
+    }
+  }
+
   template {
     container {
       name   = "api"
       image  = var.api_image
       cpu    = 0.5
       memory = "1Gi"
+
+      dynamic "env" {
+        for_each = local.api.env
+        content {
+          name  = env.value.name
+          value = templatestring(env.value.value, local.api_values)
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.api.secrets
+        content {
+          name        = env.value.name
+          secret_name = env.value.keyVaultSecret
+        }
+      }
     }
   }
 
@@ -78,6 +111,13 @@ resource "azurerm_container_app" "api" {
       condition     = var.api_image != null
       error_message = "The API app needs an image (task 6.4)."
     }
+
+    precondition {
+      condition = alltrue([
+        for entry in local.api.env : can(templatestring(entry.value, local.api_values))
+      ])
+      error_message = "A plain value of tayzu-api in infra/workloads.json names a placeholder this root does not provide yet."
+    }
   }
 }
 
@@ -86,7 +126,11 @@ resource "azurerm_container_app" "api" {
 # it, and admits only the Container Apps infrastructure subnet and Cloud
 # Shell's container subnet (Q67; policy TAYZU_NET_004). The image is the
 # contrib collector pinned in scripts/ci/Dockerfile.images (stage
-# otel-collector). Task 6.6 completes its configuration and identity.
+# otel-collector). Its variables and Key Vault references are the manifest's
+# tayzu-otel-collector entry: the ingestion connection string is a Key Vault
+# reference read with the collector's own identity, with no container-secret
+# exception (design D4, D8; Q26; task 6.2). Task 6.6 completes its
+# configuration.
 resource "azurerm_container_app" "otel_collector" {
   count = var.workload_secrets_ready ? 1 : 0
 
@@ -95,6 +139,20 @@ resource "azurerm_container_app" "otel_collector" {
   resource_group_name          = var.resource_group_name
   revision_mode                = "Single"
   workload_profile_name        = "Consumption"
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [var.workload_identities[local.collector.identity].id]
+  }
+
+  dynamic "secret" {
+    for_each = local.collector.secrets
+    content {
+      name                = secret.value.keyVaultSecret
+      identity            = var.workload_identities[local.collector.identity].id
+      key_vault_secret_id = "${var.vault_uri}secrets/${secret.value.keyVaultSecret}"
+    }
+  }
 
   template {
     min_replicas = 1
@@ -105,6 +163,22 @@ resource "azurerm_container_app" "otel_collector" {
       image  = "otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea"
       cpu    = 0.5
       memory = "1Gi"
+
+      dynamic "env" {
+        for_each = local.collector.env
+        content {
+          name  = env.value.name
+          value = templatestring(env.value.value, local.collector_values)
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.collector.secrets
+        content {
+          name        = env.value.name
+          secret_name = env.value.keyVaultSecret
+        }
+      }
     }
   }
 
@@ -126,27 +200,54 @@ resource "azurerm_container_app" "otel_collector" {
       ip_address_range = "10.20.4.0/24"
     }
   }
+
+  lifecycle {
+    precondition {
+      condition = alltrue([
+        for entry in local.collector.env : can(templatestring(entry.value, local.collector_values))
+      ])
+      error_message = "A plain value of tayzu-otel-collector in infra/workloads.json names a placeholder this root does not provide yet."
+    }
+  }
 }
 
-# The jobs of design D6, one per entry of infra/workloads.json (design D1,
-# Q23), so a job receives exactly the variables the manifest declares for it
-# (task 6.1, Q86). A plain value may name a ${placeholder} of job_values,
-# resolved per job; a secret is a versionless Key Vault reference read with
-# the job's own identity (design D4, D5). The per-execution variables of a
-# job's startEnv come from its start, never from here.
+# The workloads of design D6, the apps and one job per entry of
+# infra/workloads.json (design D1, Q23), so a workload receives exactly the
+# variables the manifest declares for it (tasks 6.1 and 6.2, Q86). A plain
+# value may name a ${placeholder}, resolved per workload; a secret is a
+# versionless Key Vault reference read with the workload's own identity
+# (design D4, D5). The per-execution variables of a job's startEnv come from
+# its start, never from here.
 locals {
-  jobs = jsondecode(file("${path.module}/../../workloads.json")).jobs
+  workloads = jsondecode(file("${path.module}/../../workloads.json"))
+  jobs      = local.workloads.jobs
+  api       = local.workloads.apps["tayzu-api"]
+  collector = local.workloads.apps["tayzu-otel-collector"]
 
   # The placeholders this root can resolve; one it cannot yet is left out,
-  # and the job that names it fails its precondition (fail closed).
-  platform_values = {
+  # and the workload that names it fails its precondition (fail closed).
+  # The collector's own values leave out otlp_endpoint, its own address.
+  base_values = {
     for name, value in {
       environment          = var.environment
-      otlp_endpoint        = var.workload_secrets_ready ? "https://${azurerm_container_app.otel_collector[0].ingress[0].fqdn}" : null
       acs_endpoint         = var.acs_endpoint
       email_sender_address = var.email_sender_address
     } : name => value if value != null
   }
+
+  platform_values = merge(local.base_values, {
+    for name, value in {
+      otlp_endpoint = var.workload_secrets_ready ? "https://${azurerm_container_app.otel_collector[0].ingress[0].fqdn}" : null
+    } : name => value if value != null
+  })
+
+  api_values = merge(local.platform_values, {
+    client_id = var.workload_identities[local.api.identity].client_id
+  })
+
+  collector_values = merge(local.base_values, {
+    client_id = var.workload_identities[local.collector.identity].client_id
+  })
 
   job_values = {
     for name, job in local.jobs : name => merge(local.platform_values, {

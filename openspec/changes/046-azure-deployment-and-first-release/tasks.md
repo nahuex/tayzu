@@ -335,7 +335,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       exactly the variables declared for it plus the telemetry and identity variables; the migration
       job, which has no entry, receives only `MIGRATION_DATABASE_URL` (`run-migrations.ts:24`) plus
       those; and a scratch script with an extra variable fails the check.
-- [ ] 6.2 Secret-class variables are references (design D4, D6). Verify:
+- [x] 6.2 Secret-class variables are references (design D4, D6). Verify:
       `apps/api/src/infra-workloads.test.ts` covers "Secret-class variables reach workloads only as
       references": every variable that `docs/security/secrets.md` classifies as Secret is a Key Vault
       secret name in the manifest, never a plain value, with no exception: the collector's ingestion

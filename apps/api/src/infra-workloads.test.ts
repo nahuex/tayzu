@@ -105,6 +105,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import type * as WorkloadsCheck from '../../../scripts/ci/workloads-check.js';
+import { readSecretNames } from '../../../scripts/ci/infra-secrets-check.js';
 import { isRecord, safeCopy } from '../../../scripts/ci/safe-json.js';
 import { TENANT_ID_VARIABLE } from '../scripts/cancel-org-deletion.js';
 import { SCRIPT_VARIABLES } from '../scripts/script-config.js';
@@ -764,6 +765,507 @@ describe("infra/workloads.json: A job's variables match its script's declaration
       expect(
         /^\s*env\s*\{/m.test(job.body),
         `${where} sets no variable through a static env block`,
+      ).toBe(false);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 6.2
+// ---------------------------------------------------------------------------
+
+/*
+ * ## Task 6.2: Secret-class variables are references (design D4, D6)
+ *
+ * Scenario "Secret-class variables reach workloads only as references"
+ * (`specs/platform-deployment/spec.md`):
+ *
+ * - **WHEN** the workload definitions are compared with the secrets inventory
+ * - **THEN** every secret-class variable of every workload is a Key Vault reference read by
+ *   that workload's identity, and no Key Vault secret value is declared
+ *
+ * Task 6.2: "every variable that `docs/security/secrets.md` classifies as Secret is a Key Vault
+ * secret name in the manifest, never a plain value, with no exception: the collector's ingestion
+ * connection string is a Key Vault secret of the collector too." D4: "Secrets are named by the
+ * IaC (in `workloads.json`) but their values are set out of band [...] Container apps use
+ * versionless secret references". D8 and Q26: the collector's connection string "is a Key Vault
+ * secret like every other [...] the collector app reads it as a Key Vault reference through its
+ * own identity [...] There is no container-secret exception".
+ *
+ * ### Contract (red phase)
+ *
+ * - **The Secret-class names**: every name `docs/security/secrets.md` classifies as Secret,
+ *   read through `readSecretNames` of `scripts/ci/infra-secrets-check.ts` (task 5.4, the one
+ *   parser), plus two names the inventory's table does not list as Secret today (task 6.7 adds
+ *   the collector's): `MIGRATION_DATABASE_URL` (`secrets.md` "Migrations": "a pipeline-only
+ *   secret") and the collector's ingestion connection string, the variable that
+ *   `config/otel-collector/config.yaml` reads as `connection_string: ${env:<NAME>}`
+ *   (`APPLICATIONINSIGHTS_CONNECTION_STRING`).
+ * - **The manifest describes the apps too** (D1: "every app and job", D6): `infra/workloads.json`
+ *   gains, beside `jobs`, an `apps` object keyed by app name with exactly `tayzu-api` (identity
+ *   `api`) and `tayzu-otel-collector` (identity `otel-collector`, D5), each with `identity`, `env`
+ *   (`{ name, value }`) and `secrets` (`{ name, keyVaultSecret }`), the same list forms as a job.
+ *   The API's `secrets` hold at least the Secret-class variables `loadConfig` requires outside
+ *   test (`DATABASE_URL`, `AUTH_DATABASE_URL`, `BETTER_AUTH_SECRETS`,
+ *   `VISMA_CONNECT_CLIENT_SECRET`, `IDENTITY_TOKEN_HMAC_SECRET`; the rest of its configuration is
+ *   task 6.3's), and the collector's `secrets` hold the ingestion connection string, which no
+ *   other workload receives.
+ * - **Every workload** (each job and each app): a Secret-class name is never in `env` (whatever
+ *   its value, empty included) nor in a job's `startEnv`; every `secrets` entry has exactly the
+ *   keys `name` and `keyVaultSecret`, the latter a Key Vault secret name (`[0-9A-Za-z-]{1,127}`).
+ * - **The check**, a pure function added to `scripts/ci/workloads-check.ts`:
+ *
+ *   ```ts
+ *   // One line per problem, each naming the workload and, where there is one, the variable,
+ *   // never a value; [] when every job and app of `manifest` (a parsed `workloads.json`) sets
+ *   // every name of `secretNames` only as a Key Vault reference.
+ *   export function checkSecretReferences(
+ *     manifest: unknown,
+ *     secretNames: ReadonlySet<string>,
+ *   ): string[];
+ *   ```
+ *
+ *   It reports: a manifest with no `jobs` object or no `apps` object; a workload that is not an
+ *   object; a Secret-class name in a workload's `env` or a job's `startEnv`; a `secrets` entry
+ *   that is not an object, has no string `keyVaultSecret`, a `keyVaultSecret` that is not a Key
+ *   Vault secret name, or any key besides `name` and `keyVaultSecret` (a `value` above all).
+ * - **The IaC**: every `azurerm_container_app` and `azurerm_container_app_job` resource of
+ *   `infra/` (the API and collector apps among them) has an `identity` block with
+ *   `identity_ids = [<expr>]`, at least one `dynamic "secret"` block iterating a manifest
+ *   workload's `secrets` (`for_each = <...>.secrets`), and no static `secret {}` block; every
+ *   secret block sets `key_vault_secret_id = "${var.vault_uri}secrets/${<...>.keyVaultSecret}"`
+ *   (versionless) and `identity = <expr>`, the same expression as the resource's
+ *   `identity_ids`, and never a `value`; each resource maps a manifest secret into the
+ *   container's environment through an `env` block with `secret_name = <...>.keyVaultSecret`.
+ *   No `.tf` file names a Secret-class variable in a string literal (its variables come from the
+ *   manifest), and no `azurerm_key_vault_secret` resource exists.
+ *
+ * ### Why this fails right now
+ *
+ * The manifest has no `apps`; `checkSecretReferences` is not exported (the cases of the check
+ * fail on that missing export only); and the API and collector resources have no identity and
+ * no secret block.
+ */
+
+const COLLECTOR_CONFIG_PATH = join(repoRoot, 'config', 'otel-collector', 'config.yaml');
+
+/** The apps of D6, with their D5 identities. */
+const D6_APP_IDENTITIES: Readonly<Record<string, string>> = {
+  'tayzu-api': 'api',
+  'tayzu-otel-collector': 'otel-collector',
+};
+
+/** The Secret-class variables the API's `loadConfig` requires outside test. */
+const API_REQUIRED_SECRETS: readonly string[] = [
+  'DATABASE_URL',
+  'AUTH_DATABASE_URL',
+  'BETTER_AUTH_SECRETS',
+  'VISMA_CONNECT_CLIENT_SECRET',
+  'IDENTITY_TOKEN_HMAC_SECRET',
+];
+
+/** A Key Vault secret name: 1 to 127 letters, digits and dashes. */
+const KEY_VAULT_SECRET_NAME = /^[0-9A-Za-z-]{1,127}$/;
+
+/** The variable the collector's `azure_monitor` exporter reads its connection string from. */
+function collectorConnectionVariable(): string {
+  const config = readFileSync(COLLECTOR_CONFIG_PATH, 'utf8');
+  const lines = [...config.matchAll(/^\s*connection_string:\s*(.*\S)\s*$/gm)];
+  expect(lines.length, 'the collector configuration has one connection_string').toBe(1);
+  const variable = /^\$\{env:([A-Z][A-Z0-9_]*)\}$/.exec(lines[0]?.[1] ?? '')?.[1];
+  expect(variable, 'the connection string is read from the environment, never inline').toBe(
+    'APPLICATIONINSIGHTS_CONNECTION_STRING',
+  );
+  return variable ?? '';
+}
+
+/** The Secret-class names: the inventory's (one parser), the migration role's, the collector's. */
+function workloadSecretNames(): ReadonlySet<string> {
+  const inventory = readSecretNames();
+  // Not vacuous: the inventory's Secret rows are read.
+  for (const name of [...API_REQUIRED_SECRETS, 'PURGE_DATABASE_URL', 'REVERSAL_DATABASE_URL']) {
+    expect(inventory.has(name), `docs/security/secrets.md classifies ${name} as Secret`).toBe(true);
+  }
+  return new Set([...inventory, MIGRATION_VARIABLE, collectorConnectionVariable()]);
+}
+
+interface Workload {
+  readonly kind: 'job' | 'app';
+  readonly name: string;
+  readonly identity: unknown;
+  readonly env: readonly Record<string, unknown>[];
+  readonly secrets: readonly Record<string, unknown>[];
+  readonly startEnv: readonly string[];
+}
+
+function entries(where: string, field: string, value: unknown): Record<string, unknown>[] {
+  if (value === undefined) return [];
+  expect(Array.isArray(value), `${where}: ${field} is an array`).toBe(true);
+  if (!Array.isArray(value)) return [];
+  return (value as unknown[]).map((entry, index) => {
+    expect(isRecord(entry), `${where}: ${field}[${String(index)}] is an object`).toBe(true);
+    return isRecord(entry) ? entry : {};
+  });
+}
+
+/** Every job and app of the real manifest. */
+function manifestWorkloads(): Workload[] {
+  const manifest = readManifest();
+  const record = isRecord(manifest) ? manifest : {};
+  const jobs = record['jobs'];
+  const apps = record['apps'];
+  expect(isRecord(jobs), 'infra/workloads.json has a jobs object').toBe(true);
+  expect(isRecord(apps), 'infra/workloads.json has an apps object keyed by app name').toBe(true);
+  const read = (kind: 'job' | 'app', group: unknown): Workload[] =>
+    Object.entries(isRecord(group) ? group : {}).map(([name, definition]) => {
+      const def = isRecord(definition) ? definition : {};
+      const startEnv = def['startEnv'];
+      return {
+        kind,
+        name,
+        identity: def['identity'],
+        env: entries(name, 'env', def['env']),
+        secrets: entries(name, 'secrets', def['secrets']),
+        startEnv: Array.isArray(startEnv) ? (startEnv as unknown[]).map(String) : [],
+      };
+    });
+  return [...read('job', jobs), ...read('app', apps)];
+}
+
+function names(list: readonly Record<string, unknown>[]): string[] {
+  return list.map((entry) => (typeof entry['name'] === 'string' ? entry['name'] : ''));
+}
+
+function appOf(name: string): Workload | undefined {
+  return manifestWorkloads().find((workload) => workload.kind === 'app' && workload.name === name);
+}
+
+/** The nested blocks of an HCL body named `name`, static (`name {`) or `dynamic "name" {`. */
+function nestedBlocks(body: string, name: string): { dynamic: boolean; body: string }[] {
+  const found: { dynamic: boolean; body: string }[] = [];
+  const header = /^[ \t]*(?:dynamic[ \t]+"(\w+)"|(\w+))[ \t]*\{/gm;
+  for (const match of body.matchAll(header)) {
+    const blockName = match[1] ?? match[2] ?? '';
+    if (blockName !== name) continue;
+    const start = match.index + match[0].length;
+    let depth = 1;
+    let inString = false;
+    let i = start;
+    for (; i < body.length && depth > 0; i += 1) {
+      const char = body[i];
+      if (inString) {
+        if (char === '\\') i += 1;
+        else if (char === '"') inString = false;
+      } else if (char === '"') inString = true;
+      else if (char === '{') depth += 1;
+      else if (char === '}') depth -= 1;
+    }
+    found.push({ dynamic: match[1] !== undefined, body: body.slice(start, i - 1) });
+  }
+  return found;
+}
+
+function squash(expression: string): string {
+  return expression.replace(/\s+/g, '');
+}
+
+/** The container apps and jobs of `infra/`. */
+function workloadResources(): HclBlock[] {
+  return infraTexts().flatMap(({ file, text }) =>
+    hclBlocks(file, text).filter(
+      (block) =>
+        block.kind === 'resource' &&
+        (block.labels[0] === 'azurerm_container_app' ||
+          block.labels[0] === 'azurerm_container_app_job'),
+    ),
+  );
+}
+
+const SCRATCH_APP = 'tayzu-scratch-app';
+const SCRATCH_SECRET = 'SCRATCH_SECRET_VARIABLE';
+const SCRATCH_SECRET_NAMES: ReadonlySet<string> = new Set([
+  'DATABASE_URL',
+  'BETTER_AUTH_SECRETS',
+  SCRATCH_SECRET,
+]);
+
+/** A scratch manifest with one job and one app, each overridable. */
+function scratchWorkloads(
+  job: Record<string, unknown> = {},
+  app: Record<string, unknown> = {},
+): unknown {
+  return {
+    jobs: {
+      [SCRATCH_JOB]: {
+        script: SCRATCH_SCRIPT,
+        command: ['--import', 'tsx', `scripts/${SCRATCH_STEM}.ts`],
+        identity: 'scratch-job',
+        env: env('OTEL_SERVICE_NAME'),
+        secrets: secrets('DATABASE_URL'),
+        ...job,
+      },
+    },
+    apps: {
+      [SCRATCH_APP]: {
+        identity: 'scratch-app',
+        env: env('OTEL_SERVICE_NAME'),
+        secrets: secrets('BETTER_AUTH_SECRETS'),
+        ...app,
+      },
+    },
+  };
+}
+
+describe('infra/workloads.json: Secret-class variables reach workloads only as references (046 task 6.2, design D4, D6)', () => {
+  it('the manifest describes the API and the collector apps beside the jobs, each with its own identity', () => {
+    const apps = manifestWorkloads().filter((workload) => workload.kind === 'app');
+    expect(sorted(apps.map((app) => app.name))).toEqual(sorted(Object.keys(D6_APP_IDENTITIES)));
+    for (const app of apps) {
+      expect(app.identity, `${app.name}: identity`).toBe(D6_APP_IDENTITIES[app.name]);
+    }
+  });
+
+  it('every Secret-class variable of every workload, jobs and apps, is a Key Vault secret name in secrets, never in env or startEnv', () => {
+    const secretNames = workloadSecretNames();
+    const workloads = manifestWorkloads();
+    expect(workloads.filter((w) => w.kind === 'job').length).toBe(Object.keys(D6_JOB_STEMS).length);
+    expect(workloads.filter((w) => w.kind === 'app').length).toBe(
+      Object.keys(D6_APP_IDENTITIES).length,
+    );
+    for (const workload of workloads) {
+      const inEnv = names(workload.env).filter((name) => secretNames.has(name));
+      expect(inEnv, `${workload.name}: Secret-class variables in env`).toEqual([]);
+      const atStart = workload.startEnv.filter((name) => secretNames.has(name));
+      expect(atStart, `${workload.name}: Secret-class variables in startEnv`).toEqual([]);
+    }
+    // Not vacuous: the database URLs of the jobs are references.
+    const migrate = workloads.find((w) => w.name === 'tayzu-migrate');
+    expect(names(migrate?.secrets ?? [])).toContain(MIGRATION_VARIABLE);
+  });
+
+  it('every secrets entry is a Key Vault secret name, versionless, with no plain value', () => {
+    for (const workload of manifestWorkloads()) {
+      workload.secrets.forEach((entry, index) => {
+        const at = `${workload.name}: secrets[${String(index)}]`;
+        expect(sorted(Object.keys(entry)), `${at} has exactly name and keyVaultSecret`).toEqual([
+          'keyVaultSecret',
+          'name',
+        ]);
+        const secret = entry['keyVaultSecret'];
+        expect(
+          typeof secret === 'string' && KEY_VAULT_SECRET_NAME.test(secret),
+          `${at}.keyVaultSecret is a Key Vault secret name`,
+        ).toBe(true);
+      });
+    }
+  });
+
+  it('the API receives every Secret-class variable its configuration requires outside test as a Key Vault reference', () => {
+    const api = appOf('tayzu-api');
+    expect(api, 'infra/workloads.json holds the tayzu-api app').toBeDefined();
+    const received = names(api?.secrets ?? []);
+    for (const name of API_REQUIRED_SECRETS) {
+      expect(received, `tayzu-api: secrets`).toContain(name);
+    }
+  });
+
+  it("the collector's ingestion connection string is a Key Vault secret of the collector app, with no exception, and no other workload receives it", () => {
+    const variable = collectorConnectionVariable();
+    const collector = appOf('tayzu-otel-collector');
+    expect(collector, 'infra/workloads.json holds the tayzu-otel-collector app').toBeDefined();
+    const entry = collector?.secrets.find((secret) => secret['name'] === variable);
+    expect(entry, `tayzu-otel-collector: ${variable} is in secrets`).toBeDefined();
+    const vaultName = entry?.['keyVaultSecret'];
+    expect(
+      typeof vaultName === 'string' && KEY_VAULT_SECRET_NAME.test(vaultName),
+      `tayzu-otel-collector: ${variable} names a Key Vault secret`,
+    ).toBe(true);
+    expect(names(collector?.env ?? [])).not.toContain(variable);
+    for (const workload of manifestWorkloads()) {
+      if (workload.name === 'tayzu-otel-collector') continue;
+      expect(
+        [...names(workload.env), ...names(workload.secrets), ...workload.startEnv],
+        `${workload.name} does not receive ${variable}`,
+      ).not.toContain(variable);
+      expect(
+        workload.secrets.map((secret) => secret['keyVaultSecret']),
+        `${workload.name} does not read the collector's Key Vault secret`,
+      ).not.toContain(vaultName);
+    }
+  });
+
+  it('the check passes the real manifest', async () => {
+    const { checkSecretReferences } = await loadCheck();
+    expect(checkSecretReferences(readManifest(), workloadSecretNames())).toEqual([]);
+  });
+
+  it('a scratch manifest whose Secret-class variables are all references passes, and a plain variable in env passes too (the look-alike)', async () => {
+    const { checkSecretReferences } = await loadCheck();
+    expect(checkSecretReferences(scratchWorkloads(), SCRATCH_SECRET_NAMES)).toEqual([]);
+    expect(
+      checkSecretReferences(
+        scratchWorkloads(
+          { secrets: secrets('DATABASE_URL', SCRATCH_SECRET) },
+          { env: env('OTEL_SERVICE_NAME', SCRATCH_EXTRA) },
+        ),
+        SCRATCH_SECRET_NAMES,
+      ),
+    ).toEqual([]);
+  });
+
+  it('a scratch manifest with a Secret-class variable in env fails the check, for a job and for an app, naming the workload and the variable, never the value', async () => {
+    const { checkSecretReferences } = await loadCheck();
+    const inJob = checkSecretReferences(
+      scratchWorkloads({ env: env('OTEL_SERVICE_NAME', SCRATCH_SECRET) }),
+      SCRATCH_SECRET_NAMES,
+    );
+    expectProblem(inJob, SCRATCH_JOB, SCRATCH_SECRET);
+    expectNoValue(inJob);
+    const inApp = checkSecretReferences(
+      scratchWorkloads({}, { env: env('OTEL_SERVICE_NAME', SCRATCH_SECRET) }),
+      SCRATCH_SECRET_NAMES,
+    );
+    expectProblem(inApp, SCRATCH_APP, SCRATCH_SECRET);
+    expectNoValue(inApp);
+    // Whatever its value: an empty plain value is still not a reference.
+    const empty = checkSecretReferences(
+      scratchWorkloads(
+        {},
+        { env: [...env('OTEL_SERVICE_NAME'), { name: SCRATCH_SECRET, value: '' }] },
+      ),
+      SCRATCH_SECRET_NAMES,
+    );
+    expectProblem(empty, SCRATCH_APP, SCRATCH_SECRET);
+    // A Secret-class variable both in env and in secrets is still in env.
+    const both = checkSecretReferences(
+      scratchWorkloads({ env: env('OTEL_SERVICE_NAME', 'DATABASE_URL') }),
+      SCRATCH_SECRET_NAMES,
+    );
+    expectProblem(both, SCRATCH_JOB, 'DATABASE_URL');
+    expectNoValue(both);
+  });
+
+  it("a Secret-class variable left to a job's start fails the check (a start passes plain values)", async () => {
+    const { checkSecretReferences } = await loadCheck();
+    const problems = checkSecretReferences(
+      scratchWorkloads({ startEnv: [SCRATCH_SECRET] }),
+      SCRATCH_SECRET_NAMES,
+    );
+    expectProblem(problems, SCRATCH_JOB, SCRATCH_SECRET);
+  });
+
+  it('a secrets entry that carries a value, has no Key Vault secret name, a name Key Vault refuses, or another key fails the check, never quoting a value', async () => {
+    const { checkSecretReferences } = await loadCheck();
+    for (const entry of [
+      { name: SCRATCH_SECRET, keyVaultSecret: 'scratch-secret', value: SCRATCH_VALUE },
+      { name: SCRATCH_SECRET, value: SCRATCH_VALUE },
+      { name: SCRATCH_SECRET },
+      { name: SCRATCH_SECRET, keyVaultSecret: 'scratch_secret.v1' },
+      { name: SCRATCH_SECRET, keyVaultSecret: '' },
+      { name: SCRATCH_SECRET, keyVaultSecret: 'scratch-secret', version: SCRATCH_VALUE },
+    ]) {
+      for (const [where, problems] of [
+        [
+          SCRATCH_JOB,
+          checkSecretReferences(
+            scratchWorkloads({ secrets: [...secrets('DATABASE_URL'), entry] }),
+            SCRATCH_SECRET_NAMES,
+          ),
+        ],
+        [
+          SCRATCH_APP,
+          checkSecretReferences(
+            scratchWorkloads({}, { secrets: [...secrets('BETTER_AUTH_SECRETS'), entry] }),
+            SCRATCH_SECRET_NAMES,
+          ),
+        ],
+      ] as const) {
+        expectProblem(problems, where);
+        expectNoValue(problems);
+      }
+    }
+  });
+
+  it('a manifest without an apps object or a jobs object, or with a workload that is not an object, fails the check', async () => {
+    const { checkSecretReferences } = await loadCheck();
+    const full = scratchWorkloads() as Record<string, unknown>;
+    expect(
+      checkSecretReferences({ jobs: full['jobs'] }, SCRATCH_SECRET_NAMES).length,
+    ).toBeGreaterThan(0);
+    expect(
+      checkSecretReferences({ apps: full['apps'] }, SCRATCH_SECRET_NAMES).length,
+    ).toBeGreaterThan(0);
+    expect(
+      checkSecretReferences({ jobs: full['jobs'], apps: [] }, SCRATCH_SECRET_NAMES).length,
+    ).toBeGreaterThan(0);
+    const notObject = checkSecretReferences(
+      { jobs: full['jobs'], apps: { [SCRATCH_APP]: SCRATCH_VALUE } },
+      SCRATCH_SECRET_NAMES,
+    );
+    expectProblem(notObject, SCRATCH_APP);
+    expectNoValue(notObject);
+  });
+
+  it("the IaC turns every manifest secret into a versionless Key Vault reference read with the workload's own identity, never a value, the API and the collector included", () => {
+    const resources = workloadResources();
+    const labels = resources.map((block) => `${block.labels[0] ?? ''}.${block.labels[1] ?? ''}`);
+    expect(labels).toContain('azurerm_container_app.api');
+    expect(labels).toContain('azurerm_container_app.otel_collector');
+    expect(labels).toContain('azurerm_container_app_job.this');
+    for (const resource of resources) {
+      const where = `${resource.file}: ${resource.labels[0] ?? ''}.${resource.labels[1] ?? ''}`;
+      const identityBlocks = nestedBlocks(resource.body, 'identity');
+      expect(identityBlocks.length, `${where} has one identity block`).toBe(1);
+      const identityIds = /^\s*identity_ids\s*=\s*\[\s*(.*\S)\s*\]\s*$/m.exec(
+        identityBlocks[0]?.body ?? '',
+      )?.[1];
+      expect(identityIds, `${where}: identity_ids names one identity`).toBeDefined();
+
+      const secretBlocks = nestedBlocks(resource.body, 'secret');
+      expect(
+        secretBlocks.filter((block) => block.dynamic).length,
+        `${where} has a dynamic "secret" block`,
+      ).toBeGreaterThan(0);
+      for (const block of secretBlocks) {
+        expect(block.dynamic, `${where}: no static secret block`).toBe(true);
+        expect(
+          /^\s*for_each\s*=\s*[^\n]*\.secrets\s*$/m.test(block.body),
+          `${where}: the secret block iterates a manifest workload's secrets`,
+        ).toBe(true);
+        expect(
+          /^\s*key_vault_secret_id\s*=\s*"\$\{var\.vault_uri\}secrets\/\$\{[\w.[\]"-]+\.keyVaultSecret\}"\s*$/m.test(
+            block.body,
+          ),
+          `${where}: key_vault_secret_id is the versionless reference of the manifest's keyVaultSecret`,
+        ).toBe(true);
+        const secretIdentity = /^\s*identity\s*=\s*(.*\S)\s*$/m.exec(block.body)?.[1];
+        expect(
+          squash(secretIdentity ?? ''),
+          `${where}: the secret is read with the workload's own identity`,
+        ).toBe(squash(identityIds ?? '<none>'));
+        expect(/^\s*value\s*=/m.test(block.body), `${where}: a secret block sets no value`).toBe(
+          false,
+        );
+      }
+      expect(
+        nestedBlocks(resource.body, 'env').some((block) =>
+          /^\s*secret_name\s*=\s*[^\n]*\.keyVaultSecret\s*$/m.test(block.body),
+        ),
+        `${where} maps each manifest secret into the environment through secret_name`,
+      ).toBe(true);
+    }
+  });
+
+  it('no .tf file names a Secret-class variable in a string or declares a Key Vault secret value', () => {
+    const secretNames = workloadSecretNames();
+    for (const { file, text } of infraTexts()) {
+      const quoted = [...text.matchAll(/"([A-Z][A-Z0-9_]*)"/g)]
+        .map((match) => match[1] ?? '')
+        .filter((name) => secretNames.has(name));
+      expect(quoted, `${file}: Secret-class variables named in the IaC`).toEqual([]);
+      expect(
+        /^resource\s+"azurerm_key_vault_secret"/m.test(text),
+        `${file} declares no azurerm_key_vault_secret`,
       ).toBe(false);
     }
   });

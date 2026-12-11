@@ -12,10 +12,15 @@
  * job, never by its definition). That union must be exactly the variables its
  * script declares plus `PLATFORM_JOB_VARIABLES`.
  *
- * Each problem is one line naming the job and, where there is one, the
- * variable, never a value. A name that does not look like a job, script or
- * variable name is replaced by its position, so manifest text never reaches
- * a problem line unchecked.
+ * `checkSecretReferences` covers every workload, the jobs and the `apps`
+ * (task 6.2, design D4, D6; Q26): a Secret-class variable reaches a workload
+ * only as a versionless Key Vault reference, `{ name, keyVaultSecret }` in
+ * `secrets`, never as a plain value in `env` or from a job's start.
+ *
+ * Each problem is one line naming the workload and, where there is one, the
+ * variable, never a value. A name that does not look like a workload, script
+ * or variable name is replaced by its position, so manifest text never
+ * reaches a problem line unchecked.
  */
 import { isRecord, safeCopy } from './safe-json.js';
 
@@ -46,6 +51,10 @@ const TSX_SCRIPT = /^tsx\s+(?:\.\/)?(?:[\w.-]+\/)*([\w-]+)\.ts$/;
 const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const JOB_NAME = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/;
 const SCRIPT_NAME = /^[\w:.-]{1,128}$/;
+/** A Key Vault secret name: 1 to 127 letters, digits and dashes. */
+const KEY_VAULT_SECRET_NAME = /^[0-9A-Za-z-]{1,127}$/;
+/** The only keys of a `secrets` entry: a reference carries no value (D4). */
+const SECRET_ENTRY_KEYS: ReadonlySet<string> = new Set(['name', 'keyVaultSecret']);
 
 function unsafeKey(): never {
   throw new Error('unsafe JSON key');
@@ -53,6 +62,24 @@ function unsafeKey(): never {
 
 function own<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
   return Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
+/** The manifest rebuilt with null prototypes, or undefined when it has an unsafe key. */
+function safeManifest(manifest: unknown): Record<string, unknown> | undefined {
+  let copy: unknown;
+  try {
+    copy = safeCopy(manifest, unsafeKey);
+  } catch {
+    return undefined;
+  }
+  return isRecord(copy) ? copy : (Object.create(null) as Record<string, unknown>);
+}
+
+const UNSAFE_MANIFEST = 'the manifest has an unsafe key (__proto__, constructor or prototype)';
+
+/** A workload's name for a problem line: itself when it looks like one, else its position. */
+function workloadLabel(kind: 'job' | 'app', name: string, index: number): string {
+  return JOB_NAME.test(name) ? name : `${kind} ${String(index)}`;
 }
 
 /** The variable lists of one job, with the problems found while reading them. */
@@ -196,15 +223,115 @@ function jobProblems(job: string, definition: unknown, sources: JobVariableSourc
  * variables.
  */
 export function checkJobVariables(manifest: unknown, sources: JobVariableSources): string[] {
-  let copy: unknown;
-  try {
-    copy = safeCopy(manifest, unsafeKey);
-  } catch {
-    return ['the manifest has an unsafe key (__proto__, constructor or prototype)'];
-  }
-  const jobs = isRecord(copy) ? copy['jobs'] : undefined;
+  const copy = safeManifest(manifest);
+  if (copy === undefined) return [UNSAFE_MANIFEST];
+  const jobs = copy['jobs'];
   if (!isRecord(jobs)) return ['the manifest has no jobs object keyed by job name'];
   return Object.entries(jobs).flatMap(([name, definition], index) =>
-    jobProblems(JOB_NAME.test(name) ? name : `job ${String(index)}`, definition, sources),
+    jobProblems(workloadLabel('job', name, index), definition, sources),
   );
+}
+
+/** The variable name of an entry for a problem line, or its position. */
+function entryLabel(field: string, name: unknown, index: number): string {
+  return typeof name === 'string' && VARIABLE_NAME.test(name) ? name : `${field}[${String(index)}]`;
+}
+
+/** The array a variable list field holds; anything else but absence is a problem. */
+function listOf(workload: string, field: string, value: unknown, problems: string[]): unknown[] {
+  if (value === undefined) return [];
+  if (Array.isArray(value)) return value as unknown[];
+  problems.push(`${workload}: ${field} is not a list`);
+  return [];
+}
+
+/** A Secret-class name in `env` or `startEnv`: a plain value, whatever it is, is not a reference. */
+function plainSecretProblems(
+  workload: string,
+  definition: Record<string, unknown>,
+  secretNames: ReadonlySet<string>,
+  problems: string[],
+): void {
+  listOf(workload, 'env', definition['env'], problems).forEach((entry, index) => {
+    if (!isRecord(entry)) {
+      problems.push(`${workload}: env[${String(index)}] is not an object`);
+      return;
+    }
+    const name = entry['name'];
+    if (typeof name === 'string' && secretNames.has(name)) {
+      problems.push(
+        `${workload}: ${entryLabel('env', name, index)} is Secret-class and set as a plain value in env; use a Key Vault reference in secrets`,
+      );
+    }
+  });
+  listOf(workload, 'startEnv', definition['startEnv'], problems).forEach((name, index) => {
+    if (typeof name === 'string' && secretNames.has(name)) {
+      problems.push(
+        `${workload}: ${entryLabel('startEnv', name, index)} is Secret-class and left to the start, which passes plain values; use a Key Vault reference in secrets`,
+      );
+    }
+  });
+}
+
+/** Every `secrets` entry is exactly `{ name, keyVaultSecret }`, a Key Vault secret name. */
+function referenceProblems(
+  workload: string,
+  definition: Record<string, unknown>,
+  problems: string[],
+): void {
+  listOf(workload, 'secrets', definition['secrets'], problems).forEach((entry, index) => {
+    if (!isRecord(entry)) {
+      problems.push(`${workload}: secrets[${String(index)}] is not an object`);
+      return;
+    }
+    const at = `${workload}: secrets entry ${entryLabel('secrets', entry['name'], index)}`;
+    const vaultName = entry['keyVaultSecret'];
+    if (typeof vaultName !== 'string') {
+      problems.push(`${at} has no string keyVaultSecret`);
+    } else if (!KEY_VAULT_SECRET_NAME.test(vaultName)) {
+      problems.push(`${at} has a keyVaultSecret that is not a Key Vault secret name`);
+    }
+    for (const key of Object.keys(entry)) {
+      if (SECRET_ENTRY_KEYS.has(key)) continue;
+      const shown = VARIABLE_NAME.test(key) && key.length <= 64 ? key : 'an unexpected key';
+      problems.push(
+        `${at} has ${shown} besides name and keyVaultSecret; a reference carries no value`,
+      );
+    }
+  });
+}
+
+/**
+ * One line per problem, each naming the workload and, where there is one, the
+ * variable, never a value; `[]` when every job and app of `manifest` (a
+ * parsed `workloads.json`) sets every name of `secretNames` only as a Key
+ * Vault reference (task 6.2, design D4, D6).
+ */
+export function checkSecretReferences(
+  manifest: unknown,
+  secretNames: ReadonlySet<string>,
+): string[] {
+  const copy = safeManifest(manifest);
+  if (copy === undefined) return [UNSAFE_MANIFEST];
+  const problems: string[] = [];
+  for (const [kind, field] of [
+    ['job', 'jobs'],
+    ['app', 'apps'],
+  ] as const) {
+    const group = copy[field];
+    if (!isRecord(group)) {
+      problems.push(`the manifest has no ${field} object keyed by ${kind} name`);
+      continue;
+    }
+    Object.entries(group).forEach(([name, definition], index) => {
+      const workload = workloadLabel(kind, name, index);
+      if (!isRecord(definition)) {
+        problems.push(`${workload}: the ${kind} is not an object`);
+        return;
+      }
+      plainSecretProblems(workload, definition, secretNames, problems);
+      referenceProblems(workload, definition, problems);
+    });
+  }
+  return problems;
 }

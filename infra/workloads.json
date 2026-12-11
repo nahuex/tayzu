@@ -130,5 +130,43 @@
         }
       ]
     }
+  },
+  "apps": {
+    "tayzu-api": {
+      "identity": "api",
+      "env": [
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-api" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" }
+      ],
+      "secrets": [
+        { "name": "DATABASE_URL", "keyVaultSecret": "database-url" },
+        { "name": "AUTH_DATABASE_URL", "keyVaultSecret": "auth-database-url" },
+        { "name": "BETTER_AUTH_SECRETS", "keyVaultSecret": "better-auth-secrets" },
+        { "name": "VISMA_CONNECT_CLIENT_SECRET", "keyVaultSecret": "visma-connect-client-secret" },
+        { "name": "IDENTITY_TOKEN_HMAC_SECRET", "keyVaultSecret": "identity-token-hmac-secret" }
+      ]
+    },
+    "tayzu-otel-collector": {
+      "identity": "otel-collector",
+      "env": [
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-otel-collector" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" }
+      ],
+      "secrets": [
+        {
+          "name": "APPLICATIONINSIGHTS_CONNECTION_STRING",
+          "keyVaultSecret": "applicationinsights-connection-string"
+        }
+      ]
+    }
   }
 }
