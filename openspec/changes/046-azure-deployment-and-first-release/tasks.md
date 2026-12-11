@@ -378,7 +378,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
 
 ## 7. Identities and roles
 
-- [ ] 7.1 One identity per workload and secret-scoped reads (design D5). Verify:
+- [x] 7.1 One identity per workload and secret-scoped reads (design D5). Verify:
       `apps/api/src/infra-identities.test.ts` covers, with policies `TAYZU_ID_001` (every container
       app and job has a user-assigned identity) and `TAYZU_ID_002` (every `Key Vault Secrets User`
       assignment is scoped to a secret, never to the vault), "A workload cannot read another workload's secret"

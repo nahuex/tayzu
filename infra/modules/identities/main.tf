@@ -1,8 +1,9 @@
 # The `identities` module of design D1 (046): the environment's container
-# registry, one user-assigned managed identity per workload, and every role
-# assignment on the registry (design D5; Q39, Q46, Q75, Q76, Q77). They are
-# in one module because Checkov makes no connection across modules (policies
-# TAYZU_ACR_001 to TAYZU_ACR_003). Every invariant-bearing argument is a
+# registry, one user-assigned managed identity per workload, every role
+# assignment on the registry and the workloads' secret-scoped vault reads
+# (design D5; Q39, Q46, Q75, Q76, Q77). They are in one module because
+# Checkov makes no connection across modules (policies TAYZU_ACR_001 to
+# TAYZU_ACR_003, TAYZU_ID_002). Every invariant-bearing argument is a
 # literal or a plain variable, so that the static checks see it (design D2).
 
 # D5: "One user-assigned managed identity per workload".
@@ -18,6 +19,20 @@ locals {
     "purge-warning",
     "rate-limit-prune",
   ])
+
+  # D5: "Key Vault Secrets User scoped to each secret it declares". One read
+  # per (workload identity, Key Vault secret) pair of infra/workloads.json,
+  # its apps and its jobs, each pair once; a secret several workloads declare
+  # is one pair, and one read, for each of them.
+  manifest = jsondecode(file("${path.module}/../../workloads.json"))
+  secret_reads = merge([
+    for name, workload in merge(local.manifest.jobs, local.manifest.apps) : {
+      for secret in workload.secrets : "${workload.identity}/${secret.keyVaultSecret}" => {
+        workload = workload.identity
+        secret   = secret.keyVaultSecret
+      }
+    }
+  ]...)
 }
 
 # Standard with a public endpoint, because GitHub-hosted runners push to it;
@@ -67,5 +82,17 @@ resource "azurerm_role_assignment" "acr_push" {
   scope                = azurerm_container_registry.this.id
   role_definition_name = "AcrPush"
   principal_id         = var.release_identity_principal_id
+  principal_type       = "ServicePrincipal"
+}
+
+# Each workload reads only the secrets it declares, through its own identity:
+# Key Vault Secrets User scoped to one secret's versionless id, never to the
+# vault (design D4, D5, D8; policy TAYZU_ID_002). Created only once
+# workload_secrets_ready is on, after `049` sets the secret values (N10).
+resource "azurerm_role_assignment" "secret_read" {
+  for_each             = var.workload_secrets_ready ? local.secret_reads : {}
+  scope                = "${var.key_vault_id}/secrets/${each.value.secret}"
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = azurerm_user_assigned_identity.workload[each.value.workload].principal_id
   principal_type       = "ServicePrincipal"
 }

@@ -22,3 +22,13 @@ variable "maintenance_identity_principal_id" {
   description = "Principal id of the maintenance workflow's federated identity, created in the bootstrap: the principal of the job-start role (design D5, C4 item 4; Q75, Q76)."
   type        = string
 }
+
+variable "workload_secrets_ready" {
+  description = "Creates the workloads' secret-scoped vault reads once the secret values are set; false on the first apply (design D5, N10)."
+  type        = bool
+}
+
+variable "key_vault_id" {
+  description = "The environment's Key Vault's resource id, the scope under which each secret read names one secret (design D4, D5; policy TAYZU_ID_002)."
+  type        = string
+}

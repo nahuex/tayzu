@@ -33,6 +33,8 @@ module "network" {
 # the URI from here, not from module.vault: Checkov stops rendering the
 # containers module's outputs, which the edge policies read
 # (TAYZU_EDGE_002, TAYZU_EDGE_006), once that module depends on module.vault.
+# The identities module, which the containers module reads, builds the
+# vault's id from the name here for the same reason.
 locals {
   vault_name = "tayzu-${var.environment}-kv"
   vault_uri  = "https://${local.vault_name}.vault.azure.net/"
@@ -106,9 +108,11 @@ module "vault" {
   virtual_network_id         = module.network.virtual_network_id
 }
 
-# The registry, the workloads' managed identities and every role assignment
-# on the registry (design D5; Q39, Q46, Q75, Q76, Q77). The registry's name
-# must be globally unique across Azure; `049` confirms that it is free.
+# The registry, the workloads' managed identities, every role assignment on
+# the registry and the workloads' secret-scoped vault reads (design D5; Q39,
+# Q46, Q75, Q76, Q77; N10). The registry's name must be globally unique
+# across Azure; `049` confirms that it is free. The vault's id is built from
+# local.vault_name, not read from module.vault (see the locals above).
 module "identities" {
   source = "./modules/identities"
 
@@ -117,6 +121,8 @@ module "identities" {
   registry_name                     = "tayzu${var.environment}acr"
   release_identity_principal_id     = var.release_identity_principal_id
   maintenance_identity_principal_id = var.maintenance_identity_principal_id
+  workload_secrets_ready            = var.workload_secrets_ready
+  key_vault_id                      = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.KeyVault/vaults/${local.vault_name}"
 }
 
 # The operator path: Cloud Shell with VNET isolation, its network profile,
