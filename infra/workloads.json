@@ -4,6 +4,7 @@
       "script": "db:migrate",
       "command": ["--import", "tsx", "node_modules/@tayzu/db/src/run-migrations.ts"],
       "identity": "migrate",
+      "sidecar": false,
       "env": [
         { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
         { "name": "OTEL_SERVICE_NAME", "value": "tayzu-migrate" },
@@ -19,6 +20,7 @@
       "script": "identity:backfill-user-blueprint",
       "command": ["--import", "tsx", "scripts/backfill-user-blueprint.ts"],
       "identity": "backfill",
+      "sidecar": true,
       "env": [
         { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
         { "name": "OTEL_SERVICE_NAME", "value": "tayzu-backfill-user-blueprint" },
@@ -38,6 +40,7 @@
       "script": "identity:reconcile-users",
       "command": ["--import", "tsx", "scripts/reconcile-users.ts"],
       "identity": "reconcile",
+      "sidecar": true,
       "env": [
         { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
         { "name": "OTEL_SERVICE_NAME", "value": "tayzu-reconcile-users" },
@@ -58,6 +61,7 @@
       "script": "identity:cancel-org-deletion",
       "command": ["--import", "tsx", "scripts/cancel-org-deletion.ts"],
       "identity": "reversal",
+      "sidecar": false,
       "env": [
         { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
         { "name": "OTEL_SERVICE_NAME", "value": "tayzu-cancel-org-deletion" },
@@ -74,6 +78,8 @@
       "script": "identity:purge",
       "command": ["--import", "tsx", "scripts/purge-job.ts"],
       "identity": "purge",
+      "sidecar": false,
+      "schedule": { "cron": "30 2 * * *", "enabled": "${purge_job_enabled}" },
       "env": [
         { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
         { "name": "OTEL_SERVICE_NAME", "value": "tayzu-purge" },
@@ -89,6 +95,8 @@
       "script": "identity:purge-warning",
       "command": ["--import", "tsx", "scripts/purge-warning-job.ts"],
       "identity": "purge-warning",
+      "sidecar": false,
+      "schedule": { "cron": "30 1 * * *" },
       "env": [
         { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
         { "name": "OTEL_SERVICE_NAME", "value": "tayzu-purge-warning" },
@@ -114,6 +122,8 @@
       "script": "auth:prune-rate-limit",
       "command": ["--import", "tsx", "scripts/prune-rate-limit-job.ts"],
       "identity": "rate-limit-prune",
+      "sidecar": false,
+      "schedule": { "cron": "15 3 * * *" },
       "env": [
         { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
         { "name": "OTEL_SERVICE_NAME", "value": "tayzu-rate-limit-prune" },

@@ -353,7 +353,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       the sidecar's address on loopback) and a text rule of the same file asserting every container
       image in `lifecycle.ignore_changes`, with `infra-environments.test.ts` asserting the ceilings 3
       and 2.
-- [ ] 6.5 The jobs' sidecars, triggers and schedules, and the secrets gate (design D5, D6, N10).
+- [x] 6.5 The jobs' sidecars, triggers and schedules, and the secrets gate (design D5, D6, N10).
       Verify: `apps/api/src/infra-workloads.test.ts` covers "Sidecars and schedules follow each job's
       design" in `infra/workloads.json`, and `infra-containers.test.ts` covers policies
       `TAYZU_APP_004` (every job's trigger type from the manifest field the design names) and

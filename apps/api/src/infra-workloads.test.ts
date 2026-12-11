@@ -2245,3 +2245,834 @@ describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3
     expect(checkRetiredVariables({ apps: full['apps'] }).length).toBeGreaterThan(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 6.5
+// ---------------------------------------------------------------------------
+
+/*
+ * ## Task 6.5: the jobs' sidecars, triggers and schedules (design D1, D5, D6; N10)
+ *
+ * Requirement "Workloads run with the configuration their code declares"
+ * (`specs/platform-deployment/spec.md`): "Only the backfill and reconcile jobs, and the API,
+ * MUST run with an authorization-engine sidecar; the purge, reversal, warning, prune and
+ * migration jobs MUST have none. The purge job MUST be provisioned disabled, the warning and
+ * prune jobs MUST run daily, and the reversal, backfill, reconcile and migration jobs MUST start
+ * only on demand. Only the migration job MUST receive the migration role's connection string."
+ * Its scenario "Sidecars and schedules follow each job's design":
+ *
+ * - **WHEN** the job definitions of an environment are checked
+ * - **THEN** only the backfill and reconcile jobs carry the authorization-engine sidecar, the
+ *   purge job is disabled, the warning and prune jobs are scheduled daily, and the migration
+ *   role's connection string is referenced by the migration job only
+ *
+ * D6's table: `tayzu-migrate` manual (pipeline), no sidecar; `tayzu-backfill-user-blueprint` and
+ * `tayzu-reconcile-users` manual (maintenance), Cerbos sidecar; `tayzu-cancel-org-deletion`
+ * manual (maintenance), no sidecar; `tayzu-purge` "schedule, **disabled** (H2)", no sidecar;
+ * `tayzu-purge-warning` and `tayzu-rate-limit-prune` "daily schedule", no sidecar. "The job
+ * names of the maintenance workflow (`identity-maintenance.yml:83-108`) are kept, and a test
+ * cross-checks them. The purge job is provisioned with its schedule present but the job
+ * disabled through a per-environment variable that `049` flips only after C5 and the first
+ * warning run (`045` Q68, `048:848-853`)." D1: `infra/workloads.json` holds "every app and job:
+ * command, plain variables, Key Vault secret names, schedule, sidecar, replica bounds", and D2:
+ * "values the HCL derives from the JSON manifests (job containers, schedules, sidecars) are
+ * asserted by the manifest tests instead" (Checkov expands neither a for_each over a decoded
+ * file nor a dynamic block; `infra-containers.test.ts` holds the policies `TAYZU_APP_004` and
+ * `TAYZU_APP_006` of this task).
+ *
+ * ### Contract (red phase)
+ *
+ * - **The manifest fields the design names** (D1: `schedule`, `sidecar`), on every job of
+ *   `infra/workloads.json`:
+ *   - `sidecar`: a JSON boolean on every job, `true` exactly for
+ *     `tayzu-backfill-user-blueprint` and `tayzu-reconcile-users`. A job with the sidecar sets
+ *     `CERBOS_ADDRESS` in `env` to the loopback gRPC listener of
+ *     `config/cerbos.production.yaml` (`127.0.0.1:3593`, as the API, D7, Q50); a job without it
+ *     receives no `CERBOS_ADDRESS`.
+ *   - `schedule`: absent on the four jobs started on demand (`tayzu-migrate`,
+ *     `tayzu-backfill-user-blueprint`, `tayzu-reconcile-users`, `tayzu-cancel-org-deletion`).
+ *     On the three scheduled jobs it is an object with `cron` (a five-field cron expression)
+ *     and, only on `tayzu-purge`, `enabled`, and no other key:
+ *     - `tayzu-purge-warning` and `tayzu-rate-limit-prune`: `cron` is daily (`<minute> <hour> *
+ *       * *`, one minute 0-59 and one hour 0-23) and there is no `enabled`: they always run
+ *       (G10: the warning job is enabled before the purge job);
+ *     - `tayzu-purge`: a five-field `cron` (the schedule is present, D6) and `enabled` exactly
+ *       one `${placeholder}`, `${purge_job_enabled}` recommended, never a literal.
+ *   A job runs on its schedule when it has one and its `enabled`, where present, resolves to
+ *   `true`; otherwise it is started manually. Azure Container Apps jobs have no "disabled"
+ *   switch, so a disabled schedule is a manual trigger that nobody starts: the purge job is not
+ *   among the maintenance role's three jobs (D5) nor the workflow's.
+ * - **The per-environment variable** (D6, N10 pattern of `workload_secrets_ready`): the purge
+ *   job's `enabled` placeholder is resolved through the jobs' values map (the `local.<map>` the
+ *   job resource resolves its `env` with, `local.job_values` today), which maps it exactly once
+ *   from exactly one `containers` input; that input is a `bool` (default `false` if it has one),
+ *   set by the root's `module "containers"` from a root variable that is a `bool` with
+ *   `default = false`, and each environment file sets that variable to `false`, explicitly.
+ * - **The migration role's connection string**: `MIGRATION_DATABASE_URL` is in the `secrets` of
+ *   `tayzu-migrate` and of no other job or app (in no `env`, `secrets` or `startEnv`), and the
+ *   Key Vault secret that `tayzu-migrate` reads it from is referenced by no other workload.
+ * - **The check**, a pure function added to `scripts/ci/workloads-check.ts`:
+ *
+ *   ```ts
+ *   // D6's table: each job's trigger and whether it runs with the Cerbos sidecar.
+ *   export interface JobDesign {
+ *     readonly trigger: 'manual' | 'daily' | 'disabled';
+ *     readonly sidecar: boolean;
+ *   }
+ *   export const JOB_DESIGN: Readonly<Record<string, JobDesign>>;
+ *   // One line per problem, naming the job (or app) and the field or variable, never a value;
+ *   // [] when the jobs of `manifest` (a parsed workloads.json) are exactly JOB_DESIGN's, with
+ *   // their sidecar, schedule and switch as above, and only the migration job references the
+ *   // migration role's secret.
+ *   export function checkJobSchedules(manifest: unknown): string[];
+ *   ```
+ *
+ *   A problem about the sidecar names `sidecar` (or `CERBOS_ADDRESS`); about the trigger names
+ *   `schedule`, and about the switch also `enabled`; about the migration role's secret names the
+ *   workload, the variable and the word `migration`. It reports: an unsafe manifest or one
+ *   without a `jobs` object; a job of `JOB_DESIGN` missing or a job it does not name; a
+ *   `sidecar` that is missing, not a boolean or not the design's; a sidecar job without the
+ *   loopback `CERBOS_ADDRESS`, or `CERBOS_ADDRESS` on a job without the sidecar; a `schedule` on
+ *   a manual job, a missing or malformed `schedule` (not an object, no five-field `cron`, an
+ *   unknown key) on a scheduled one, a daily job whose `cron` is not daily or that has
+ *   `enabled`, and a disabled job whose `enabled` is missing or not exactly one placeholder;
+ *   `MIGRATION_DATABASE_URL` missing from `tayzu-migrate`'s `secrets` or received by another
+ *   workload, and the migration Key Vault secret read by another workload under any variable.
+ * - **The IaC** (`infra/`, every `azurerm_container_app_job`):
+ *   - the trigger comes from the manifest: exactly one `dynamic "manual_trigger_config"` and
+ *     one `dynamic "schedule_trigger_config"`, no static trigger block and no
+ *     `event_trigger_config`; the `for_each` of each, with the module's locals expanded, reads
+ *     the manifest's `schedule` and its `enabled` through `templatestring` and the jobs' values
+ *     map; the schedule's `cron_expression` reads the entry's `cron` (policy `TAYZU_APP_004`
+ *     checks the block shape in Checkov too);
+ *   - the sidecar comes from the manifest: the template has one static `container` (the job)
+ *     and one `dynamic "container"` whose `for_each`, locals expanded, reads `sidecar`, and
+ *     whose content is named `cerbos`, has the same `image` expression as the API app's
+ *     `cerbos` container and no `command` or `args` (so it binds loopback, Q50); the
+ *     `ignore_changes` text rule of `infra-containers.test.ts` then requires its image path.
+ * - **The maintenance workflow's job names are kept** (D6): the jobs that
+ *   `.github/workflows/identity-maintenance.yml` starts (`az containerapp job start --name`)
+ *   are exactly the three "manual (maintenance)" jobs of D6's table, each a manual job of the
+ *   manifest.
+ *
+ * ### Why this fails right now
+ *
+ * No job of `infra/workloads.json` has `sidecar` or `schedule`; the root declares no purge
+ * switch; `checkJobSchedules` and `JOB_DESIGN` are not exported (the cases of the check fail on
+ * that missing export only); and the job resource has a static manual trigger and one container.
+ */
+
+/** D6's table: the trigger of each job, who starts a manual one, and its Cerbos sidecar. */
+const D6_JOB_DESIGN: Readonly<
+  Record<
+    string,
+    {
+      readonly trigger: 'manual' | 'daily' | 'disabled';
+      readonly startedBy?: 'pipeline' | 'maintenance';
+      readonly sidecar: boolean;
+    }
+  >
+> = {
+  'tayzu-migrate': { trigger: 'manual', startedBy: 'pipeline', sidecar: false },
+  'tayzu-backfill-user-blueprint': { trigger: 'manual', startedBy: 'maintenance', sidecar: true },
+  'tayzu-reconcile-users': { trigger: 'manual', startedBy: 'maintenance', sidecar: true },
+  'tayzu-cancel-org-deletion': { trigger: 'manual', startedBy: 'maintenance', sidecar: false },
+  'tayzu-purge': { trigger: 'disabled', sidecar: false },
+  'tayzu-purge-warning': { trigger: 'daily', sidecar: false },
+  'tayzu-rate-limit-prune': { trigger: 'daily', sidecar: false },
+};
+
+const MIGRATION_JOB = 'tayzu-migrate';
+const PURGE_JOB = 'tayzu-purge';
+const WARNING_JOB = 'tayzu-purge-warning';
+const PRUNE_JOB = 'tayzu-rate-limit-prune';
+const BACKFILL_JOB = 'tayzu-backfill-user-blueprint';
+const REVERSAL_JOB = 'tayzu-cancel-org-deletion';
+
+const CERBOS_PRODUCTION_CONFIG_PATH = join(repoRoot, 'config', 'cerbos.production.yaml');
+const MAINTENANCE_WORKFLOW_PATH = join(
+  repoRoot,
+  '.github',
+  'workflows',
+  'identity-maintenance.yml',
+);
+
+/** A daily cron: one minute and one hour, every day of every month. */
+const DAILY_CRON = /^([0-5]?\d) ([01]?\d|2[0-3]) \* \* \*$/;
+/** A five-field cron expression. */
+const FIVE_FIELD_CRON = /^[0-9*,/-]+( [0-9*,/-]+){4}$/;
+
+function jobNamesWith(predicate: (design: (typeof D6_JOB_DESIGN)[string]) => boolean): string[] {
+  return sorted(
+    Object.entries(D6_JOB_DESIGN)
+      .filter(([, design]) => predicate(design))
+      .map(([name]) => name),
+  );
+}
+
+/** The jobs of the real manifest, as records keyed by job name. */
+function manifestJobRecords(): Record<string, Record<string, unknown>> {
+  const manifest = readManifest();
+  const jobs = isRecord(manifest) ? manifest['jobs'] : undefined;
+  expect(isRecord(jobs), 'infra/workloads.json has a jobs object keyed by job name').toBe(true);
+  const result: Record<string, Record<string, unknown>> = {};
+  for (const [name, job] of Object.entries(isRecord(jobs) ? jobs : {})) {
+    result[name] = isRecord(job) ? job : {};
+  }
+  return result;
+}
+
+function scheduleOf(job: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  const schedule = job?.['schedule'];
+  return isRecord(schedule) ? schedule : undefined;
+}
+
+/** The plain `env` values of a job, by name. */
+function jobEnvValues(job: Record<string, unknown> | undefined): Map<string, unknown[]> {
+  const values = new Map<string, unknown[]>();
+  const list = job?.['env'];
+  for (const entry of Array.isArray(list) ? (list as unknown[]) : []) {
+    if (!isRecord(entry) || typeof entry['name'] !== 'string') continue;
+    values.set(entry['name'], [...(values.get(entry['name']) ?? []), entry['value']]);
+  }
+  return values;
+}
+
+/** The sidecar's loopback gRPC address, from `config/cerbos.production.yaml` (D7, Q50). */
+function cerbosLoopbackAddress(): string {
+  const config = readFileSync(CERBOS_PRODUCTION_CONFIG_PATH, 'utf8');
+  const listen = /^\s*grpcListenAddr:\s*['"]?([^'"\s]+)['"]?\s*$/m.exec(config)?.[1];
+  expect(listen, 'config/cerbos.production.yaml has a grpcListenAddr').toBeDefined();
+  expect(listen ?? '', 'the sidecar binds its gRPC listener on loopback only (Q50)').toMatch(
+    /^127\.0\.0\.1:\d+$/,
+  );
+  return listen ?? '';
+}
+
+/** The job names `identity-maintenance.yml` starts, one per `az containerapp job start`. */
+function maintenanceStartedJobs(): string[] {
+  const text = readFileSync(MAINTENANCE_WORKFLOW_PATH, 'utf8');
+  const starts = [...text.matchAll(/\baz\s+containerapp\s+job\s+start\b/g)];
+  expect(starts.length, 'the maintenance workflow starts Container Apps jobs').toBeGreaterThan(0);
+  return starts.map((start) => {
+    const rest = text.slice(start.index + start[0].length, start.index + start[0].length + 400);
+    const name = /--name\s+["']?([A-Za-z0-9-]+)["']?/.exec(rest)?.[1];
+    expect(name, 'every job start names its job with --name').toBeDefined();
+    return name ?? '';
+  });
+}
+
+/** A deep copy of the real manifest, as plain objects a case may change. */
+function manifestCopy(): Record<string, Record<string, Record<string, unknown>>> {
+  return JSON.parse(JSON.stringify(readManifest())) as Record<
+    string,
+    Record<string, Record<string, unknown>>
+  >;
+}
+
+/** The real manifest with one job changed by `change`. */
+function withJob(name: string, change: (job: Record<string, unknown>) => void): unknown {
+  const copy = manifestCopy();
+  const job = copy['jobs']?.[name];
+  if (job === undefined) throw new Error(`the real manifest has no job ${name}`);
+  change(job);
+  return copy;
+}
+
+/** The real manifest with one field of one job set to `value`. */
+function withJobField(name: string, field: string, value: unknown): unknown {
+  return withJob(name, (job) => {
+    job[field] = value;
+  });
+}
+
+/** The directory of a `.tf` file under `infra/` (`''` for the root). */
+function moduleDirOf(file: string): string {
+  const slash = file.lastIndexOf('/');
+  return slash === -1 ? '' : file.slice(0, slash);
+}
+
+/** The jobs' values map: `templatestring(env.value.value, local.<map>[each.key])` of a job. */
+function jobValuesMap(job: HclBlock): string | undefined {
+  return /templatestring\(\s*env\.value\.value\s*,\s*local\.(\w+)\[\s*each\.key\s*\]\s*\)/.exec(
+    job.body,
+  )?.[1];
+}
+
+function containerJobs(): HclBlock[] {
+  return workloadResources().filter((block) => block.labels[0] === 'azurerm_container_app_job');
+}
+
+describe("infra/workloads.json: Sidecars and schedules follow each job's design (046 task 6.5, design D1, D5, D6; N10)", () => {
+  it('the manifest holds exactly the seven jobs of D6, each with a boolean sidecar', () => {
+    const jobs = manifestJobRecords();
+    expect(sorted(Object.keys(jobs))).toEqual(sorted(Object.keys(D6_JOB_DESIGN)));
+    for (const [name, job] of Object.entries(jobs)) {
+      expect(typeof job['sidecar'], `${name}: sidecar is a JSON boolean`).toBe('boolean');
+    }
+  });
+
+  it('only the backfill and reconcile jobs carry the authorization-engine sidecar', () => {
+    const jobs = manifestJobRecords();
+    const withSidecar = sorted(
+      Object.entries(jobs)
+        .filter(([, job]) => job['sidecar'] === true)
+        .map(([name]) => name),
+    );
+    expect(withSidecar).toEqual(jobNamesWith((design) => design.sidecar));
+    expect(withSidecar).toEqual(sorted(['tayzu-backfill-user-blueprint', 'tayzu-reconcile-users']));
+  });
+
+  it("a job with the sidecar reaches it on loopback (CERBOS_ADDRESS is the sidecar's gRPC listener), and a job without it receives no CERBOS_ADDRESS", () => {
+    const address = cerbosLoopbackAddress();
+    const workloads = manifestWorkloads();
+    for (const [name, design] of Object.entries(D6_JOB_DESIGN)) {
+      const job = manifestJobRecords()[name];
+      const values = jobEnvValues(job).get('CERBOS_ADDRESS');
+      if (design.sidecar) {
+        expect(
+          values,
+          `${name}: CERBOS_ADDRESS is set once, in env, to the loopback listener`,
+        ).toEqual([address]);
+      } else {
+        const workload = workloads.find((entry) => entry.kind === 'job' && entry.name === name);
+        const received = [
+          ...names(workload?.env ?? []),
+          ...names(workload?.secrets ?? []),
+          ...(workload?.startEnv ?? []),
+        ];
+        expect(
+          received,
+          `${name} runs without the sidecar and receives no CERBOS_ADDRESS`,
+        ).not.toContain('CERBOS_ADDRESS');
+      }
+    }
+  });
+
+  it('the four jobs started on demand (migration, backfill, reconcile, reversal) have no schedule', () => {
+    const jobs = manifestJobRecords();
+    const manual = jobNamesWith((design) => design.trigger === 'manual');
+    expect(manual).toEqual(
+      sorted([MIGRATION_JOB, BACKFILL_JOB, 'tayzu-reconcile-users', REVERSAL_JOB]),
+    );
+    for (const name of manual) {
+      expect(
+        jobs[name]?.['schedule'],
+        `${name} starts only on demand: no schedule`,
+      ).toBeUndefined();
+    }
+  });
+
+  it('the warning and prune jobs are scheduled daily, always on (no switch)', () => {
+    const jobs = manifestJobRecords();
+    const daily = jobNamesWith((design) => design.trigger === 'daily');
+    expect(daily).toEqual(sorted([WARNING_JOB, PRUNE_JOB]));
+    for (const name of daily) {
+      const schedule = scheduleOf(jobs[name]);
+      expect(schedule, `${name}: schedule is an object`).toBeDefined();
+      expect(Object.keys(schedule ?? {}), `${name}: schedule has only cron`).toEqual(['cron']);
+      expect(schedule?.['cron'], `${name}: the cron is daily, <minute> <hour> * * *`).toMatch(
+        DAILY_CRON,
+      );
+    }
+  });
+
+  it('the purge job is disabled: its schedule is present, switched by exactly one placeholder, never a literal', () => {
+    const schedule = scheduleOf(manifestJobRecords()[PURGE_JOB]);
+    expect(schedule, `${PURGE_JOB}: schedule is present (D6)`).toBeDefined();
+    expect(
+      sorted(Object.keys(schedule ?? {})),
+      `${PURGE_JOB}: schedule has cron and enabled`,
+    ).toEqual(['cron', 'enabled']);
+    expect(schedule?.['cron'], `${PURGE_JOB}: the cron is a five-field cron expression`).toMatch(
+      FIVE_FIELD_CRON,
+    );
+    const enabled = schedule?.['enabled'];
+    expect(typeof enabled, `${PURGE_JOB}: enabled is a string`).toBe('string');
+    expect(
+      solePlaceholder(typeof enabled === 'string' ? enabled : undefined),
+      `${PURGE_JOB}: enabled is exactly one placeholder, never a literal`,
+    ).toBeDefined();
+  });
+
+  it('the purge job is disabled: its switch is a root bool variable defaulting to false that every environment file sets to false, through the jobs values map and one containers input', () => {
+    const enabled = scheduleOf(manifestJobRecords()[PURGE_JOB])?.['enabled'];
+    const switchName = solePlaceholder(typeof enabled === 'string' ? enabled : undefined);
+    expect(switchName, `${PURGE_JOB}: enabled is exactly one placeholder`).toBeDefined();
+
+    const jobs = containerJobs();
+    expect(jobs, 'infra/ declares one azurerm_container_app_job resource').toHaveLength(1);
+    const job = jobs[0];
+    const map = job === undefined ? undefined : jobValuesMap(job);
+    expect(
+      map,
+      "the jobs' env values are resolved with templatestring(..., local.<map>[each.key])",
+    ).toBeDefined();
+    const containers = moduleBlocks(CONTAINERS_DIR);
+    const reachable = expandLocals(`local.${map ?? '<map>'}`, moduleLocals(containers));
+    const mappings = [
+      ...reachable.matchAll(
+        new RegExp(`^\\s*${switchName ?? '<switch>'}\\s*=(?![=>])\\s*(.*\\S)\\s*$`, 'gm'),
+      ),
+    ].map((match) => match[1] ?? '');
+    expect(mappings.length, `local.${map ?? ''} maps the placeholder exactly once`).toBe(1);
+    const inputs = distinctVars(mappings[0] ?? '');
+    expect(inputs.length, 'the mapping reads exactly one containers input').toBe(1);
+    const input = inputs[0] ?? '<input>';
+    const containersVariable = blockOf(containers, 'variable', input);
+    expect(
+      containersVariable,
+      `infra/modules/containers declares variable "${input}"`,
+    ).toBeDefined();
+    const containersAttributes = assignments(containersVariable?.body ?? '');
+    expect(squash(containersAttributes.get('type') ?? ''), 'the containers input is a bool').toBe(
+      'bool',
+    );
+    const containersDefault = containersAttributes.get('default');
+    if (containersDefault !== undefined) {
+      expect(squash(containersDefault), 'the containers input defaults to false').toBe('false');
+    }
+
+    const root = blockOf(moduleBlocks(''), 'module', 'containers');
+    expect(root, 'the root declares module "containers"').toBeDefined();
+    const rootExpression = assignments(root?.body ?? '').get(input);
+    expect(rootExpression, `the root's module "containers" sets ${input}`).toBeDefined();
+    const rootVariable = /^var\.([A-Za-z_][\w-]*)$/.exec(squash(rootExpression ?? ''))?.[1];
+    expect(rootVariable, 'the root sets the switch from a root variable').toBeDefined();
+    const declared = blockOf(moduleBlocks(''), 'variable', rootVariable ?? '<variable>');
+    expect(declared, `the root declares variable "${rootVariable ?? ''}"`).toBeDefined();
+    const attributes = assignments(declared?.body ?? '');
+    expect(squash(attributes.get('type') ?? ''), `variable "${rootVariable ?? ''}" is a bool`).toBe(
+      'bool',
+    );
+    expect(
+      squash(attributes.get('default') ?? ''),
+      `variable "${rootVariable ?? ''}" defaults to false`,
+    ).toBe('false');
+    const files = tfvarsFiles();
+    expect(files.map((entry) => entry.file).sort()).toEqual([
+      'production.tfvars.json',
+      'sandbox.tfvars.json',
+    ]);
+    for (const { file, values } of files) {
+      expect(
+        values[rootVariable ?? '<variable>'],
+        `${file} sets the purge switch, a per-environment variable, to false`,
+      ).toBe(false);
+    }
+  });
+
+  it("the migration role's connection string is referenced by the migration job only", () => {
+    const workloads = manifestWorkloads();
+    const migrate = workloads.find((entry) => entry.kind === 'job' && entry.name === MIGRATION_JOB);
+    const references = (migrate?.secrets ?? []).filter(
+      (entry) => entry['name'] === MIGRATION_VARIABLE,
+    );
+    expect(
+      references,
+      `${MIGRATION_JOB} reads ${MIGRATION_VARIABLE} as one Key Vault reference`,
+    ).toHaveLength(1);
+    const vaultSecret = references[0]?.['keyVaultSecret'];
+    expect(
+      typeof vaultSecret,
+      `${MIGRATION_JOB}: ${MIGRATION_VARIABLE} names its Key Vault secret`,
+    ).toBe('string');
+    for (const workload of workloads) {
+      if (workload.kind === 'job' && workload.name === MIGRATION_JOB) continue;
+      const received = [...names(workload.env), ...names(workload.secrets), ...workload.startEnv];
+      expect(received, `${workload.name} does not receive ${MIGRATION_VARIABLE}`).not.toContain(
+        MIGRATION_VARIABLE,
+      );
+      expect(
+        workload.secrets.map((entry) => entry['keyVaultSecret']),
+        `${workload.name} reads the migration role's Key Vault secret under no variable`,
+      ).not.toContain(vaultSecret);
+    }
+  });
+
+  it("the maintenance workflow's job names are kept: it starts exactly the three manual (maintenance) jobs of D6, each a manual job of the manifest", () => {
+    const started = sorted(maintenanceStartedJobs());
+    expect(started).toEqual(jobNamesWith((design) => design.startedBy === 'maintenance'));
+    const jobs = manifestJobRecords();
+    for (const name of started) {
+      expect(Object.keys(jobs), `the workflow starts ${name}, a job of the manifest`).toContain(
+        name,
+      );
+      expect(jobs[name]?.['schedule'], `${name} is started on demand: no schedule`).toBeUndefined();
+    }
+  });
+
+  it("the IaC takes each job's trigger from the manifest: a dynamic manual and a dynamic schedule trigger reading schedule and its switch, the cron from the entry, no static or event trigger", () => {
+    const jobs = containerJobs();
+    expect(jobs.length, 'infra/ declares an azurerm_container_app_job resource').toBeGreaterThan(0);
+    for (const job of jobs) {
+      const where = `${job.file}: azurerm_container_app_job.${job.labels[1] ?? ''}`;
+      const locals = moduleLocals(moduleBlocks(moduleDirOf(job.file)));
+      const map = jobValuesMap(job);
+      expect(
+        map,
+        `${where} resolves its env with templatestring(..., local.<map>[each.key])`,
+      ).toBeDefined();
+      expect(
+        nestedBlocks(job.body, 'event_trigger_config'),
+        `${where} has no event trigger`,
+      ).toEqual([]);
+      for (const trigger of ['manual_trigger_config', 'schedule_trigger_config']) {
+        const blocks = nestedBlocks(job.body, trigger);
+        expect(
+          blocks.map((block) => block.dynamic),
+          `${where} has exactly one ${trigger}, a dynamic block`,
+        ).toEqual([true]);
+        const forEach = assignments(blocks[0]?.body ?? '').get('for_each') ?? '';
+        const expanded = expandLocals(forEach, locals);
+        expect(expanded, `${where}: the ${trigger} for_each reads the manifest's schedule`).toMatch(
+          /\bschedule\b/,
+        );
+        expect(expanded, `${where}: the ${trigger} for_each reads the schedule's switch`).toMatch(
+          /\benabled\b/,
+        );
+        expect(
+          expanded,
+          `${where}: the switch is resolved with templatestring and local.${map ?? '<map>'}`,
+        ).toMatch(new RegExp(`templatestring\\([\\s\\S]*local\\.${map ?? '<map>'}\\b`));
+      }
+      const schedule = nestedBlocks(job.body, 'schedule_trigger_config')[0];
+      const content = nestedBlocks(schedule?.body ?? '', 'content');
+      expect(content, `${where}: the schedule trigger has one content block`).toHaveLength(1);
+      const cron = assignments(content[0]?.body ?? '').get('cron_expression') ?? '';
+      expect(cron, `${where}: the cron_expression reads the entry's cron, never a literal`).toMatch(
+        /\bcron\b/,
+      );
+      expect(
+        cron.trim().startsWith('"'),
+        `${where}: the cron_expression is not a string literal`,
+      ).toBe(false);
+    }
+  });
+
+  it("the IaC adds the Cerbos sidecar to a job only from the manifest's sidecar: one static job container and one dynamic cerbos container, the API's sidecar image, no command or args", () => {
+    const api = blockOf(moduleBlocks(CONTAINERS_DIR), 'resource', 'azurerm_container_app', 'api');
+    expect(api, 'infra/modules/containers declares azurerm_container_app.api').toBeDefined();
+    const apiSidecar = nestedBlocks(api?.body ?? '', 'container').find(
+      (block) => !block.dynamic && assignments(block.body).get('name') === '"cerbos"',
+    );
+    const sidecarImage = squash(assignments(apiSidecar?.body ?? '').get('image') ?? '');
+    expect(sidecarImage, "the API app's cerbos container has an image").not.toBe('');
+
+    const jobs = containerJobs();
+    expect(jobs.length, 'infra/ declares an azurerm_container_app_job resource').toBeGreaterThan(0);
+    for (const job of jobs) {
+      const where = `${job.file}: azurerm_container_app_job.${job.labels[1] ?? ''}`;
+      const templates = nestedBlocks(job.body, 'template');
+      expect(templates, `${where} has one template`).toHaveLength(1);
+      const containers = nestedBlocks(templates[0]?.body ?? '', 'container');
+      expect(
+        containers.map((block) => block.dynamic),
+        `${where}: one static container (the job), then one dynamic container (the sidecar)`,
+      ).toEqual([false, true]);
+      const sidecar = containers[1];
+      const forEach = assignments(sidecar?.body ?? '').get('for_each') ?? '';
+      expect(
+        expandLocals(forEach, moduleLocals(moduleBlocks(moduleDirOf(job.file)))),
+        `${where}: the sidecar's for_each reads the manifest's sidecar`,
+      ).toMatch(/\bsidecar\b/);
+      const content = nestedBlocks(sidecar?.body ?? '', 'content');
+      expect(content, `${where}: the sidecar has one content block`).toHaveLength(1);
+      const attributes = assignments(content[0]?.body ?? '');
+      expect(attributes.get('name'), `${where}: the sidecar container is named cerbos`).toBe(
+        '"cerbos"',
+      );
+      expect(
+        squash(attributes.get('image') ?? ''),
+        `${where}: the sidecar runs the API's sidecar image`,
+      ).toBe(sidecarImage);
+      expect(attributes.has('command'), `${where}: the sidecar keeps the image's command`).toBe(
+        false,
+      );
+      expect(
+        attributes.has('args'),
+        `${where}: the sidecar keeps the image's arguments (loopback, Q50)`,
+      ).toBe(false);
+    }
+  });
+
+  it('the check exports the design table of D6 and passes the real manifest', async () => {
+    const check = await loadCheck();
+    const expected = Object.fromEntries(
+      Object.entries(D6_JOB_DESIGN).map(([name, design]) => [
+        name,
+        { trigger: design.trigger, sidecar: design.sidecar },
+      ]),
+    );
+    const design: unknown = check.JOB_DESIGN;
+    expect(design, 'workloads-check exports JOB_DESIGN').toBeDefined();
+    expect(JSON.parse(JSON.stringify(design ?? {})) as unknown).toEqual(expected);
+    expect(check.checkJobSchedules(readManifest())).toEqual([]);
+  });
+
+  it('a manifest that breaks the sidecar rule fails the check, naming the job and sidecar or CERBOS_ADDRESS, never a value', async () => {
+    const { checkJobSchedules } = await loadCheck();
+    const cases: { job: string; part: string; manifest: unknown }[] = [
+      { job: PURGE_JOB, part: 'sidecar', manifest: withJobField(PURGE_JOB, 'sidecar', true) },
+      {
+        job: BACKFILL_JOB,
+        part: 'sidecar',
+        manifest: withJobField(BACKFILL_JOB, 'sidecar', false),
+      },
+      {
+        job: MIGRATION_JOB,
+        part: 'sidecar',
+        manifest: withJob(MIGRATION_JOB, (j) => {
+          delete j['sidecar'];
+        }),
+      },
+      {
+        job: 'tayzu-reconcile-users',
+        part: 'sidecar',
+        manifest: withJobField('tayzu-reconcile-users', 'sidecar', SCRATCH_VALUE),
+      },
+      {
+        job: BACKFILL_JOB,
+        part: 'CERBOS_ADDRESS',
+        manifest: withJob(BACKFILL_JOB, (j) => {
+          j['env'] = (j['env'] as Record<string, unknown>[]).map((entry) =>
+            entry['name'] === 'CERBOS_ADDRESS'
+              ? { name: 'CERBOS_ADDRESS', value: `${SCRATCH_VALUE}:3593` }
+              : entry,
+          );
+        }),
+      },
+      {
+        job: BACKFILL_JOB,
+        part: 'CERBOS_ADDRESS',
+        manifest: withJob(BACKFILL_JOB, (j) => {
+          j['env'] = (j['env'] as Record<string, unknown>[]).filter(
+            (entry) => entry['name'] !== 'CERBOS_ADDRESS',
+          );
+        }),
+      },
+      {
+        job: REVERSAL_JOB,
+        part: 'CERBOS_ADDRESS',
+        manifest: withJob(REVERSAL_JOB, (j) => {
+          j['env'] = [
+            ...(j['env'] as Record<string, unknown>[]),
+            { name: 'CERBOS_ADDRESS', value: '127.0.0.1:3593' },
+          ];
+        }),
+      },
+    ];
+    for (const entry of cases) {
+      const problems = checkJobSchedules(entry.manifest);
+      expectProblem(problems, entry.job, entry.part);
+      expectNoValue(problems);
+    }
+  });
+
+  it('a manifest that breaks a trigger rule fails the check, naming the job and schedule (and enabled for the switch), never a value', async () => {
+    const { checkJobSchedules } = await loadCheck();
+    const daily = { cron: '0 3 * * *' };
+    const cases: { job: string; parts: string[]; manifest: unknown }[] = [
+      // A manual job with a schedule.
+      {
+        job: REVERSAL_JOB,
+        parts: ['schedule'],
+        manifest: withJobField(REVERSAL_JOB, 'schedule', daily),
+      },
+      {
+        job: MIGRATION_JOB,
+        parts: ['schedule'],
+        manifest: withJobField(MIGRATION_JOB, 'schedule', daily),
+      },
+      // A daily job without its schedule, or not daily.
+      {
+        job: WARNING_JOB,
+        parts: ['schedule'],
+        manifest: withJob(WARNING_JOB, (j) => {
+          delete j['schedule'];
+        }),
+      },
+      {
+        job: PRUNE_JOB,
+        parts: ['schedule'],
+        manifest: withJobField(PRUNE_JOB, 'schedule', { cron: '0 * * * *' }),
+      },
+      {
+        job: PRUNE_JOB,
+        parts: ['schedule'],
+        manifest: withJobField(PRUNE_JOB, 'schedule', { cron: '0 3 * * 1' }),
+      },
+      {
+        job: WARNING_JOB,
+        parts: ['schedule'],
+        manifest: withJobField(WARNING_JOB, 'schedule', { cron: '0 0 3 * * *' }),
+      },
+      {
+        job: WARNING_JOB,
+        parts: ['schedule'],
+        manifest: withJobField(WARNING_JOB, 'schedule', { cron: SCRATCH_VALUE }),
+      },
+      {
+        job: WARNING_JOB,
+        parts: ['schedule'],
+        manifest: withJobField(WARNING_JOB, 'schedule', '0 3 * * *'),
+      },
+      {
+        job: PRUNE_JOB,
+        parts: ['schedule'],
+        manifest: withJobField(PRUNE_JOB, 'schedule', { ...daily, timeZone: 'UTC' }),
+      },
+      // A daily job with a switch.
+      {
+        job: PRUNE_JOB,
+        parts: ['schedule', 'enabled'],
+        manifest: withJobField(PRUNE_JOB, 'schedule', {
+          ...daily,
+          enabled: placeholder('prune_on'),
+        }),
+      },
+      // The purge job without its schedule, without its switch, or with a literal switch.
+      {
+        job: PURGE_JOB,
+        parts: ['schedule'],
+        manifest: withJob(PURGE_JOB, (j) => {
+          delete j['schedule'];
+        }),
+      },
+      {
+        job: PURGE_JOB,
+        parts: ['schedule', 'enabled'],
+        manifest: withJobField(PURGE_JOB, 'schedule', daily),
+      },
+      {
+        job: PURGE_JOB,
+        parts: ['schedule', 'enabled'],
+        manifest: withJobField(PURGE_JOB, 'schedule', { ...daily, enabled: 'false' }),
+      },
+      {
+        job: PURGE_JOB,
+        parts: ['schedule', 'enabled'],
+        manifest: withJobField(PURGE_JOB, 'schedule', { ...daily, enabled: SCRATCH_VALUE }),
+      },
+      {
+        job: PURGE_JOB,
+        parts: ['schedule', 'enabled'],
+        manifest: withJobField(PURGE_JOB, 'schedule', {
+          ...daily,
+          enabled: `${placeholder('purge_job_enabled')}${placeholder('other_switch')}`,
+        }),
+      },
+      {
+        job: PURGE_JOB,
+        parts: ['schedule', 'enabled'],
+        manifest: withJobField(PURGE_JOB, 'schedule', { ...daily, enabled: false }),
+      },
+      {
+        job: PURGE_JOB,
+        parts: ['schedule'],
+        manifest: withJobField(PURGE_JOB, 'schedule', {
+          cron: SCRATCH_VALUE,
+          enabled: placeholder('purge_job_enabled'),
+        }),
+      },
+    ];
+    for (const entry of cases) {
+      const problems = checkJobSchedules(entry.manifest);
+      expectProblem(problems, entry.job, ...entry.parts);
+      expectNoValue(problems);
+    }
+    // The look-alike: the purge job's switch may have any placeholder name, and the daily jobs
+    // any minute and hour.
+    expect(
+      checkJobSchedules(
+        withJobField(PURGE_JOB, 'schedule', {
+          cron: '30 2 * * *',
+          enabled: placeholder('purge_on'),
+        }),
+      ),
+    ).toEqual([]);
+    expect(checkJobSchedules(withJobField(PRUNE_JOB, 'schedule', { cron: '59 23 * * *' }))).toEqual(
+      [],
+    );
+  });
+
+  it("a manifest where another workload references the migration role's secret, or the migration job lacks it, fails the check, naming the workload, the variable and migration", async () => {
+    const { checkJobSchedules } = await loadCheck();
+    const migrationSecret = (): string => {
+      const secrets = manifestCopy()['jobs']?.[MIGRATION_JOB]?.['secrets'];
+      const entry = (Array.isArray(secrets) ? (secrets as Record<string, unknown>[]) : []).find(
+        (candidate) => candidate['name'] === MIGRATION_VARIABLE,
+      );
+      return typeof entry?.['keyVaultSecret'] === 'string' ? entry['keyVaultSecret'] : '';
+    };
+    const cases: { where: string; variable: string; manifest: unknown }[] = [
+      {
+        where: BACKFILL_JOB,
+        variable: MIGRATION_VARIABLE,
+        manifest: withJob(BACKFILL_JOB, (j) => {
+          j['secrets'] = [
+            ...(j['secrets'] as Record<string, unknown>[]),
+            { name: MIGRATION_VARIABLE, keyVaultSecret: migrationSecret() },
+          ];
+        }),
+      },
+      {
+        where: BACKFILL_JOB,
+        variable: 'DATABASE_URL',
+        manifest: withJob(BACKFILL_JOB, (j) => {
+          j['secrets'] = (j['secrets'] as Record<string, unknown>[]).map((entry) =>
+            entry['name'] === 'DATABASE_URL'
+              ? { name: 'DATABASE_URL', keyVaultSecret: migrationSecret() }
+              : entry,
+          );
+        }),
+      },
+      {
+        where: PURGE_JOB,
+        variable: MIGRATION_VARIABLE,
+        manifest: withJob(PURGE_JOB, (j) => {
+          j['startEnv'] = [MIGRATION_VARIABLE];
+        }),
+      },
+      {
+        where: MIGRATION_JOB,
+        variable: MIGRATION_VARIABLE,
+        manifest: withJob(MIGRATION_JOB, (j) => {
+          j['secrets'] = [];
+        }),
+      },
+    ];
+    const toApi = manifestCopy();
+    const api = toApi['apps']?.[API_APP];
+    if (api === undefined) throw new Error(`the real manifest has no app ${API_APP}`);
+    api['secrets'] = [
+      ...(api['secrets'] as Record<string, unknown>[]),
+      { name: MIGRATION_VARIABLE, keyVaultSecret: migrationSecret() },
+    ];
+    cases.push({ where: API_APP, variable: MIGRATION_VARIABLE, manifest: toApi });
+    for (const entry of cases) {
+      const problems = checkJobSchedules(entry.manifest);
+      expectProblem(problems, entry.where, entry.variable, 'migration');
+      expectNoValue(problems);
+    }
+  });
+
+  it('a manifest without a job of D6, with a job D6 does not name, without jobs, or with an unsafe key fails the check', async () => {
+    const { checkJobSchedules } = await loadCheck();
+    const missing = manifestCopy();
+    delete missing['jobs']?.[PURGE_JOB];
+    expectProblem(checkJobSchedules(missing), PURGE_JOB);
+
+    const extra = manifestCopy();
+    const jobs = extra['jobs'];
+    if (jobs === undefined) throw new Error('the real manifest has no jobs');
+    jobs[SCRATCH_JOB] = { ...(jobs[REVERSAL_JOB] ?? {}) };
+    expectProblem(checkJobSchedules(extra), SCRATCH_JOB);
+
+    expect(checkJobSchedules({ apps: manifestCopy()['apps'] }).length).toBeGreaterThan(0);
+    const unsafe = JSON.parse(
+      `{"jobs":{"${MIGRATION_JOB}":{"sidecar":false,"__proto__":{"sidecar":true}}}}`,
+    ) as unknown;
+    expect(checkJobSchedules(unsafe).length).toBeGreaterThan(0);
+  });
+});

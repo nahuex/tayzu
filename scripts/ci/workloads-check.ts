@@ -23,6 +23,11 @@
  * origin, the proxy trust and the mount switch from placeholders, and no
  * retired variable or `NODE_ENV` other than `production` in any workload.
  *
+ * `checkJobSchedules` covers the jobs' shape (task 6.5, design D5, D6; Q87):
+ * exactly the jobs of D6's table, each with its `sidecar` and `schedule`, the
+ * purge job's schedule switched by one placeholder, and the migration role's
+ * connection string referenced by the migration job only.
+ *
  * Each problem is one line naming the workload and, where there is one, the
  * variable, never a value. A name that does not look like a workload, script
  * or variable name is replaced by its position, so manifest text never
@@ -534,5 +539,228 @@ export function checkRetiredVariables(manifest: unknown): string[] {
       else problems.push(`${workload}: the ${kind} is not an object`);
     });
   }
+  return problems;
+}
+
+/** D6's table: each job's trigger and whether it runs with the Cerbos sidecar. */
+export interface JobDesign {
+  readonly trigger: 'manual' | 'daily' | 'disabled';
+  readonly sidecar: boolean;
+}
+
+/**
+ * The jobs of design D6's table. A `manual` job has no `schedule`; a `daily`
+ * job has a daily `cron` and no switch; the `disabled` job (the purge job,
+ * H2, Q87) has its `cron` and an `enabled` switch that is one placeholder,
+ * resolved by the IaC from a per-environment variable that defaults to false.
+ */
+export const JOB_DESIGN: Readonly<Record<string, JobDesign>> = Object.freeze({
+  'tayzu-migrate': { trigger: 'manual', sidecar: false },
+  'tayzu-backfill-user-blueprint': { trigger: 'manual', sidecar: true },
+  'tayzu-reconcile-users': { trigger: 'manual', sidecar: true },
+  'tayzu-cancel-org-deletion': { trigger: 'manual', sidecar: false },
+  'tayzu-purge': { trigger: 'disabled', sidecar: false },
+  'tayzu-purge-warning': { trigger: 'daily', sidecar: false },
+  'tayzu-rate-limit-prune': { trigger: 'daily', sidecar: false },
+});
+
+/** The sidecar's loopback gRPC listener (`config/cerbos.production.yaml`; D7, Q50). */
+const CERBOS_LOOPBACK_ADDRESS = '127.0.0.1:3593';
+const CERBOS_ADDRESS = 'CERBOS_ADDRESS';
+
+/** The migration job and the migration role's connection string, its alone (D5, D6). */
+const MIGRATION_JOB = 'tayzu-migrate';
+const MIGRATION_VARIABLE = 'MIGRATION_DATABASE_URL';
+
+/** A five-field cron expression, and a daily one: one minute, one hour, every day. */
+const FIVE_FIELD_CRON = /^[0-9*,/-]+( [0-9*,/-]+){4}$/;
+const DAILY_CRON = /^([0-5]?\d) ([01]?\d|2[0-3]) \* \* \*$/;
+
+/** The variables one workload receives, by where, with each reference's Key Vault secret. */
+interface Received {
+  readonly env: Map<string, unknown[]>;
+  readonly secrets: { readonly name: unknown; readonly keyVaultSecret: unknown }[];
+  readonly startEnv: unknown[];
+}
+
+function receivedBy(definition: Record<string, unknown>): Received {
+  const lists = (field: string): unknown[] => {
+    const value = definition[field];
+    return Array.isArray(value) ? (value as unknown[]) : [];
+  };
+  const env = new Map<string, unknown[]>();
+  for (const entry of lists('env')) {
+    if (!isRecord(entry) || typeof entry['name'] !== 'string') continue;
+    env.set(entry['name'], [...(env.get(entry['name']) ?? []), entry['value']]);
+  }
+  return {
+    env,
+    secrets: lists('secrets')
+      .filter(isRecord)
+      .map((entry) => ({ name: entry['name'], keyVaultSecret: entry['keyVaultSecret'] })),
+    startEnv: lists('startEnv'),
+  };
+}
+
+/** The sidecar flag and the loopback `CERBOS_ADDRESS` that goes with it. */
+function sidecarProblems(
+  job: string,
+  definition: Record<string, unknown>,
+  design: JobDesign,
+  problems: string[],
+): void {
+  const sidecar = definition['sidecar'];
+  if (typeof sidecar !== 'boolean') {
+    problems.push(`${job}: sidecar is missing or not a boolean`);
+  } else if (sidecar !== design.sidecar) {
+    problems.push(
+      `${job}: sidecar is ${design.sidecar ? 'off' : 'on'}, but design D6 gives it ${design.sidecar ? 'the' : 'no'} Cerbos sidecar`,
+    );
+  }
+  const received = receivedBy(definition);
+  const values = received.env.get(CERBOS_ADDRESS) ?? [];
+  if (design.sidecar) {
+    if (values.length !== 1 || values[0] !== CERBOS_LOOPBACK_ADDRESS) {
+      problems.push(
+        `${job}: ${CERBOS_ADDRESS} is not set once in env to the sidecar's loopback gRPC listener`,
+      );
+    }
+    return;
+  }
+  const elsewhere =
+    received.secrets.some((entry) => entry.name === CERBOS_ADDRESS) ||
+    received.startEnv.includes(CERBOS_ADDRESS);
+  if (values.length > 0 || elsewhere) {
+    problems.push(`${job}: ${CERBOS_ADDRESS} is received by a job that runs without the sidecar`);
+  }
+}
+
+/** The `schedule` of one job, against its trigger in D6's table (Q87). */
+function scheduleProblems(
+  job: string,
+  definition: Record<string, unknown>,
+  design: JobDesign,
+  problems: string[],
+): void {
+  const schedule = definition['schedule'];
+  if (design.trigger === 'manual') {
+    if (schedule !== undefined) problems.push(`${job}: schedule is set on a job started on demand`);
+    return;
+  }
+  if (!isRecord(schedule)) {
+    problems.push(`${job}: schedule is missing or not an object with a cron`);
+    return;
+  }
+  for (const key of Object.keys(schedule)) {
+    if (key === 'cron' || (key === 'enabled' && design.trigger === 'disabled')) continue;
+    if (key === 'enabled') {
+      problems.push(`${job}: schedule has enabled, but a daily job always runs (no switch)`);
+      continue;
+    }
+    const shown = VARIABLE_NAME.test(key) && key.length <= 64 ? key : 'an unexpected key';
+    problems.push(`${job}: schedule has ${shown} besides cron and enabled`);
+  }
+  const cron = schedule['cron'];
+  if (typeof cron !== 'string' || !FIVE_FIELD_CRON.test(cron)) {
+    problems.push(`${job}: schedule cron is not a five-field cron expression`);
+  } else if (design.trigger === 'daily' && !DAILY_CRON.test(cron)) {
+    problems.push(`${job}: schedule cron is not daily (<minute> <hour> * * *)`);
+  }
+  if (design.trigger === 'disabled') {
+    const enabled = schedule['enabled'];
+    if (typeof enabled !== 'string' || !SOLE_PLACEHOLDER.test(enabled)) {
+      problems.push(
+        `${job}: schedule enabled is not exactly one \${placeholder}; the job is disabled through a per-environment variable`,
+      );
+    }
+  }
+}
+
+/**
+ * `MIGRATION_DATABASE_URL` is a Key Vault reference of the migration job, and
+ * neither that variable nor the Key Vault secret it reads reaches any other
+ * workload (requirement "Workloads run with the configuration their code
+ * declares").
+ */
+function migrationProblems(
+  workloads: readonly { readonly label: string; readonly definition: Record<string, unknown> }[],
+  migrate: Record<string, unknown> | undefined,
+  problems: string[],
+): void {
+  const references =
+    migrate === undefined
+      ? []
+      : receivedBy(migrate).secrets.filter((entry) => entry.name === MIGRATION_VARIABLE);
+  const vaultSecret = references[0]?.keyVaultSecret;
+  if (migrate !== undefined && (references.length !== 1 || typeof vaultSecret !== 'string')) {
+    problems.push(
+      `${MIGRATION_JOB}: ${MIGRATION_VARIABLE}, the migration role's connection string, is not one Key Vault reference in secrets`,
+    );
+  }
+  for (const { label, definition } of workloads) {
+    const received = receivedBy(definition);
+    const isMigrate = definition === migrate;
+    if (
+      received.env.has(MIGRATION_VARIABLE) ||
+      received.startEnv.includes(MIGRATION_VARIABLE) ||
+      (!isMigrate && received.secrets.some((entry) => entry.name === MIGRATION_VARIABLE))
+    ) {
+      problems.push(
+        isMigrate
+          ? `${label}: ${MIGRATION_VARIABLE}, the migration role's connection string, is received outside secrets`
+          : `${label}: ${MIGRATION_VARIABLE}, the migration role's connection string, is received; only ${MIGRATION_JOB} may`,
+      );
+    }
+    if (isMigrate || typeof vaultSecret !== 'string') continue;
+    received.secrets.forEach((entry, index) => {
+      if (entry.keyVaultSecret !== vaultSecret || entry.name === MIGRATION_VARIABLE) return;
+      problems.push(
+        `${label}: ${entryLabel('secrets', entry.name, index)} reads the migration role's Key Vault secret; only ${MIGRATION_JOB} may`,
+      );
+    });
+  }
+}
+
+/**
+ * One line per problem, naming the job (or app) and the field or variable,
+ * never a value; `[]` when the jobs of `manifest` (a parsed `workloads.json`)
+ * are exactly `JOB_DESIGN`'s, each with its `sidecar` and the loopback
+ * `CERBOS_ADDRESS` that goes with it, its `schedule` and, for the disabled
+ * job, its `enabled` switch, and only the migration job references the
+ * migration role's secret (task 6.5, design D5, D6; Q87).
+ */
+export function checkJobSchedules(manifest: unknown): string[] {
+  const copy = safeManifest(manifest);
+  if (copy === undefined) return [UNSAFE_MANIFEST];
+  const jobs = copy['jobs'];
+  if (!isRecord(jobs)) return ['the manifest has no jobs object keyed by job name'];
+
+  const problems: string[] = [];
+  for (const name of Object.keys(JOB_DESIGN)) {
+    if (!Object.hasOwn(jobs, name)) problems.push(`${name}: the job of design D6 is missing`);
+  }
+  const workloads: { label: string; definition: Record<string, unknown> }[] = [];
+  Object.entries(jobs).forEach(([name, definition], index) => {
+    const label = workloadLabel('job', name, index);
+    if (!isRecord(definition)) {
+      problems.push(`${label}: the job is not an object`);
+      return;
+    }
+    workloads.push({ label, definition });
+    const design = own(JOB_DESIGN, name);
+    if (design === undefined) {
+      problems.push(`${label}: the job is not in design D6's table`);
+      return;
+    }
+    sidecarProblems(label, definition, design, problems);
+    scheduleProblems(label, definition, design, problems);
+  });
+  const apps = copy['apps'];
+  Object.entries(isRecord(apps) ? apps : {}).forEach(([name, definition], index) => {
+    if (isRecord(definition))
+      workloads.push({ label: workloadLabel('app', name, index), definition });
+  });
+  const migrate = own(jobs, MIGRATION_JOB);
+  migrationProblems(workloads, isRecord(migrate) ? migrate : undefined, problems);
   return problems;
 }

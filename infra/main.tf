@@ -59,6 +59,9 @@ module "containers" {
   visma_connect_client_id     = var.visma_connect_client_id
   mount_identity_routes       = var.mount_identity_routes
 
+  # The purge job's switch, per environment (design D6, H2; Q87).
+  purge_job_enabled = var.purge_job_enabled
+
   # The API's replica ceiling, per environment (design D1, D6; Q33).
   api_max_replicas = var.api_max_replicas
 }

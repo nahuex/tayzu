@@ -56,6 +56,12 @@ variable "mount_identity_routes" {
   default     = false
 }
 
+variable "purge_job_enabled" {
+  description = "Turns on the purge job's daily schedule. Off by default and in both environment files; 049 turns it on only after C5 and the first warning run (design D6, H2; Q87)."
+  type        = bool
+  default     = false
+}
+
 variable "visma_connect_discovery_url" {
   description = "The Visma Connect OIDC discovery document's URL, the API's VISMA_CONNECT_DISCOVERY_URL (design D1, D6). Never committed: supplied in 049 as TF_VAR_visma_connect_discovery_url."
   type        = string

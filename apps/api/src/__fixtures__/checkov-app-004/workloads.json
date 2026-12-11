@@ -1,0 +1,10 @@
+{
+  "jobs": {
+    "tayzu-manual": { "sidecar": false },
+    "tayzu-daily": { "sidecar": false, "schedule": { "cron": "0 3 * * *" } },
+    "tayzu-switched": {
+      "sidecar": false,
+      "schedule": { "cron": "0 4 * * *", "enabled": "${purge_job_enabled}" }
+    }
+  }
+}

@@ -309,16 +309,39 @@ locals {
 
   job_values = {
     for name, job in local.jobs : name => merge(local.platform_values, {
-      client_id = var.workload_identities[job.identity].client_id
+      client_id         = var.workload_identities[job.identity].client_id
+      purge_job_enabled = var.purge_job_enabled
     })
+  }
+
+  # The jobs' gate collection, one string per job: the manifest's jobs differ
+  # in shape, so `var.workload_secrets_ready ? local.jobs : {}` has no common
+  # type and fails at plan time, while a map of names converts to {}.
+  job_names = { for name, job in local.jobs : name => name }
+
+  # A job runs on its schedule when its manifest entry has one and the
+  # schedule's switch, where it has one, resolves to true; any other job is
+  # started manually (design D6; Q87). Fail closed: a switch that does not
+  # resolve, or resolves to anything but true, leaves the job manual. A sole
+  # placeholder resolves to the variable's own type, hence tostring.
+  job_scheduled = {
+    for name, job in local.jobs : name => (
+      try(job.schedule, null) != null && (
+        try(job.schedule.enabled, null) == null ||
+        try(tostring(templatestring(job.schedule.enabled, local.job_values[name])), "false") == "true"
+      )
+    )
   }
 }
 
-# Created once the secrets are set (design D5, N10). Every job is started
-# manually here; task 6.5 adds the schedules, the sidecars and the gate's
-# role assignments.
+# Created once the secrets are set (design D5, N10; policy TAYZU_APP_006).
+# Each job's trigger and its Cerbos sidecar come from its manifest entry
+# (design D1, D6; Q87; policy TAYZU_APP_004): a daily schedule for the
+# warning and prune jobs, a manual trigger for the others, and the purge
+# job's schedule only once purge_job_enabled is on; the sidecar only for the
+# backfill and reconcile jobs.
 resource "azurerm_container_app_job" "this" {
-  for_each = { for name, job in local.jobs : name => job if var.workload_secrets_ready }
+  for_each = var.workload_secrets_ready ? local.job_names : {}
 
   name                         = each.key
   location                     = var.location
@@ -329,24 +352,36 @@ resource "azurerm_container_app_job" "this" {
 
   identity {
     type         = "UserAssigned"
-    identity_ids = [var.workload_identities[each.value.identity].id]
+    identity_ids = [var.workload_identities[local.jobs[each.key].identity].id]
   }
 
   registry {
     server   = var.registry_login_server
-    identity = var.workload_identities[each.value.identity].id
+    identity = var.workload_identities[local.jobs[each.key].identity].id
   }
 
-  manual_trigger_config {
-    parallelism              = 1
-    replica_completion_count = 1
+  dynamic "manual_trigger_config" {
+    for_each = local.job_scheduled[each.key] ? [] : [1]
+    content {
+      parallelism              = 1
+      replica_completion_count = 1
+    }
+  }
+
+  dynamic "schedule_trigger_config" {
+    for_each = local.job_scheduled[each.key] ? [local.jobs[each.key].schedule] : []
+    content {
+      cron_expression          = schedule_trigger_config.value.cron
+      parallelism              = 1
+      replica_completion_count = 1
+    }
   }
 
   dynamic "secret" {
-    for_each = each.value.secrets
+    for_each = local.jobs[each.key].secrets
     content {
       name                = secret.value.keyVaultSecret
-      identity            = var.workload_identities[each.value.identity].id
+      identity            = var.workload_identities[local.jobs[each.key].identity].id
       key_vault_secret_id = "${var.vault_uri}secrets/${secret.value.keyVaultSecret}"
     }
   }
@@ -355,12 +390,12 @@ resource "azurerm_container_app_job" "this" {
     container {
       name   = "job"
       image  = var.job_image
-      args   = each.value.command
+      args   = local.jobs[each.key].command
       cpu    = 0.5
       memory = "1Gi"
 
       dynamic "env" {
-        for_each = each.value.env
+        for_each = local.jobs[each.key].env
         content {
           name  = env.value.name
           value = templatestring(env.value.value, local.job_values[each.key])
@@ -368,27 +403,42 @@ resource "azurerm_container_app_job" "this" {
       }
 
       dynamic "env" {
-        for_each = each.value.secrets
+        for_each = local.jobs[each.key].secrets
         content {
           name        = env.value.name
           secret_name = env.value.keyVaultSecret
         }
       }
     }
+
+    # The Cerbos sidecar, as the API's (design D7): no command or args, so it
+    # binds loopback only (Q50), where the job's CERBOS_ADDRESS points.
+    dynamic "container" {
+      for_each = local.jobs[each.key].sidecar ? [1] : []
+      content {
+        name   = "cerbos"
+        image  = var.cerbos_image
+        cpu    = 0.25
+        memory = "0.5Gi"
+      }
+    }
   }
 
   lifecycle {
     # The pipeline owns the images, always by digest (design D6, D9; Q28).
-    ignore_changes = [template[0].container[0].image]
+    ignore_changes = [
+      template[0].container[0].image,
+      template[0].container[1].image,
+    ]
 
     precondition {
-      condition     = var.job_image != null
-      error_message = "The jobs need an image (design D7)."
+      condition     = var.job_image != null && (!local.jobs[each.key].sidecar || var.cerbos_image != null)
+      error_message = "The jobs need an image, and the jobs with the sidecar the Cerbos sidecar image too (design D7)."
     }
 
     precondition {
       condition = alltrue([
-        for entry in each.value.env : can(templatestring(entry.value, local.job_values[each.key]))
+        for entry in local.jobs[each.key].env : can(templatestring(entry.value, local.job_values[each.key]))
       ])
       error_message = "A plain value of this job in infra/workloads.json names a placeholder this root does not provide yet."
     }

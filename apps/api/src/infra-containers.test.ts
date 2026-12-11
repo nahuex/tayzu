@@ -1072,3 +1072,465 @@ resource "azurerm_container_app_environment" "this" {
     expect(imageIgnoreFindings(text)).toEqual({ inspected: [], findings: [] });
   });
 });
+
+// ---------------------------------------------------------------------------------------
+// Task 6.5: the jobs' triggers (TAYZU_APP_004) and the secrets gate (TAYZU_APP_006).
+// ---------------------------------------------------------------------------------------
+
+/*
+ * `046` task 6.5 (design D1, D2, D5, D6; N10). Task 6.5 Verify: "`infra-containers.test.ts`
+ * covers policies `TAYZU_APP_004` (every job's trigger type from the manifest field the design
+ * names) and `TAYZU_APP_006` (every container app, job and secret-scoped role assignment
+ * counted on `workload_secrets_ready`), for the seven jobs of the design's table". D5: "The
+ * secret-scoped assignments and the apps and jobs that need them are created only when the
+ * per-environment variable `workload_secrets_ready` is true (default `false`, N10)". D6: the
+ * jobs' triggers (manual, daily schedule, schedule disabled) and D1: the manifest holds each
+ * job's "schedule, sidecar". The per-job values (which trigger, which sidecar, the purge switch)
+ * are the manifest's, asserted by `infra-workloads.test.ts` ("Sidecars and schedules follow each
+ * job's design"); Checkov expands neither a for_each over a decoded JSON file nor a dynamic
+ * block (D2).
+ *
+ * ## Contract (red phase: one static manual trigger, and the jobs gated by a filtered `for`)
+ *
+ * - `TAYZU_APP_004`, every `azurerm_container_app_job`: a `dynamic "manual_trigger_config"` and
+ *   a `dynamic "schedule_trigger_config"` (the trigger chosen per job from its manifest entry),
+ *   no `event_trigger_config`, and a `cron_expression` that is not a literal cron.
+ * - `TAYZU_APP_006`, every `azurerm_container_app`, `azurerm_container_app_job` and
+ *   `azurerm_role_assignment` of `Key Vault Secrets User` (by name or by the built-in id): its
+ *   `count` renders to 0 or its `for_each` to an empty collection with the gate off (every
+ *   environment file). Only `count = var.workload_secrets_ready ? 1 : 0` and
+ *   `for_each = var.workload_secrets_ready ? <collection> : {}` render; a `for` expression
+ *   filtered by `if var.workload_secrets_ready` (the jobs today) does not, and Checkov then
+ *   reports the resource under neither result.
+ * - Zero failed checks for each policy with each environment's variables file.
+ * - Not vacuous: `TAYZU_APP_004` reports and passes every job resource declared under `infra/`
+ *   (at least one); `TAYZU_APP_006` reports every container app, job and role assignment
+ *   declared under `infra/` (matched by file and `<type>.<name>`), so none escapes unrendered,
+ *   and passes every container app and job.
+ * - Counted on `workload_secrets_ready`, which a value check cannot see (a literal `count = 0`,
+ *   `for_each = {}` or another variable also renders empty): each environment is scanned again
+ *   with a copy of its variables file that turns the gate on, and `TAYZU_APP_006` must then pass
+ *   no container app, no job and no `Key Vault Secrets User` assignment.
+ * - Self-tests over `__fixtures__/checkov-app-004/` and `__fixtures__/checkov-app-006/` (never
+ *   part of `infra/`): each policy passes each good resource and fails each bad one; the
+ *   filtered gate is reported by neither result and is the one resource the "reported" rule
+ *   flags; with the gate on, the gated resources no longer pass and the look-alikes (a literal
+ *   0, an empty literal, another variable) still do, so the gate-on rule flags exactly them.
+ *
+ * ## The shape the implementation needs (for the implementer)
+ *
+ * - `azurerm_container_app_job.this`: `for_each = var.workload_secrets_ready ? local.jobs : {}`
+ *   (not a filtered `for`), the static `manual_trigger_config` replaced by the two dynamic
+ *   trigger blocks of `infra-workloads.test.ts`'s contract, the cron read from the entry.
+ * - Every secret-scoped `Key Vault Secrets User` assignment (task 7.1 creates them) uses one of
+ *   the two rendered gate forms.
+ */
+
+const JOB_POLICIES = [
+  { id: 'TAYZU_APP_004', about: "every job's trigger chosen from its manifest entry" },
+  {
+    id: 'TAYZU_APP_006',
+    about: 'every app, job and Key Vault secret read counted on workload_secrets_ready',
+  },
+] as const;
+
+type JobPolicyId = (typeof JOB_POLICIES)[number]['id'];
+
+const JOB_POLICY_IDS: JobPolicyId[] = JOB_POLICIES.map((policy) => policy.id);
+const TRIGGER_POLICY: JobPolicyId = 'TAYZU_APP_004';
+const GATE_POLICY: JobPolicyId = 'TAYZU_APP_006';
+
+/** D5, N10: the per-environment gate of the apps, the jobs and the secret-scoped reads. */
+const GATE_VARIABLE = 'workload_secrets_ready';
+const ROLE_ASSIGNMENT = 'azurerm_role_assignment';
+const SECRETS_USER_ROLE = 'Key Vault Secrets User';
+/** The built-in Key Vault Secrets User role's id. */
+const SECRETS_USER_ROLE_ID = '4633458b-17de-408a-b874-0445c86b69e6';
+
+const GATED_TYPES: ReadonlySet<string> = new Set([CONTAINER_APP, CONTAINER_APP_JOB]);
+const GATE_REPORTED_TYPES: ReadonlySet<string> = new Set([
+  CONTAINER_APP,
+  CONTAINER_APP_JOB,
+  ROLE_ASSIGNMENT,
+]);
+
+function jobFixtureDir(policy: JobPolicyId): string {
+  return join(FIXTURES_ROOT, `checkov-app-${policy.slice(-3)}`);
+}
+
+/** A copy of a variables file with the gate on, written under `dir`. */
+function writeGateOnVarFile(source: string, dir: string, tag: string): string {
+  const target = join(dir, `${tag}.gate-on.tfvars.json`);
+  writeFileSync(target, JSON.stringify({ ...readJsonObject(source), [GATE_VARIABLE]: true }));
+  return target;
+}
+
+interface DeclaredResource {
+  /** The declaring file, relative to the repository root. */
+  readonly file: string;
+  /** `<type>.<name>`. */
+  readonly address: string;
+}
+
+/** The resources of `types` declared in the `.tf` files under `dir` (fixtures skipped). */
+function declaredResources(dir: string, types: ReadonlySet<string>): DeclaredResource[] {
+  const declared: DeclaredResource[] = [];
+  for (const path of tfFilesUnder(dir)) {
+    for (const resource of blocksOf(parseHcl(readFileSync(path, 'utf8')), 'resource')) {
+      const [type, name] = resource.labels;
+      if (type === undefined || name === undefined || !types.has(type)) continue;
+      declared.push({ file: relative(REPO_ROOT, path), address: `${type}.${name}` });
+    }
+  }
+  return declared;
+}
+
+/** `<type>.<name>` of a Checkov address, its module path and instance key removed. */
+function bareAddress(resource: string): string {
+  return resource
+    .replace(/\[[^\]]*\]$/, '')
+    .split('.')
+    .slice(-2)
+    .join('.');
+}
+
+/** The declared resources Checkov reports under neither result of `outcome`. */
+function unreported(
+  declared: readonly DeclaredResource[],
+  outcome: CheckovPolicyOutcome,
+): string[] {
+  const reported = [...outcome.passed, ...outcome.failed];
+  return declared
+    .filter(
+      (resource) =>
+        !reported.some(
+          (result) =>
+            result.file === resource.file && bareAddress(result.resource) === resource.address,
+        ),
+    )
+    .map((resource) => `${resource.file}: ${resource.address}`);
+}
+
+/** A role assignment of the Key Vault Secrets User role, by name or by id. */
+function isSecretRead(result: CheckovResult): boolean {
+  return (
+    resourceType(result.resource) === ROLE_ASSIGNMENT &&
+    (result.code.includes(`"${SECRETS_USER_ROLE}"`) || result.code.includes(SECRETS_USER_ROLE_ID))
+  );
+}
+
+/**
+ * The gate-on rule: with the gate on, every gated resource is created, so `TAYZU_APP_006`
+ * passes none. What it still passes is gated on something else (a literal or another variable).
+ */
+function passedWithGateOn(outcome: CheckovPolicyOutcome): string[] {
+  return resources(
+    outcome.passed.filter(
+      (result) => GATED_TYPES.has(resourceType(result.resource)) || isSecretRead(result),
+    ),
+  );
+}
+
+describe('infra: the jobs take their trigger from the manifest and every workload waits for its secrets (046 D5, D6, N10; TAYZU_APP_004, TAYZU_APP_006)', () => {
+  let jobScratch = '';
+  const jobRuns = new Map<string, CheckovReport>();
+  const gateOnRuns = new Map<string, CheckovReport>();
+  const jobFixtureRuns = new Map<JobPolicyId, CheckovReport>();
+  let gateOnFixtureRun: CheckovReport | undefined;
+
+  beforeAll(async () => {
+    jobScratch = mkdtempSync(join(tmpdir(), 'tayzu-checkov-jobs-'));
+    const environmentRuns = ENVIRONMENTS.map(async ({ environment, path }) => {
+      const [real, gateOn] = await Promise.all([
+        runCheckov({ checks: JOB_POLICY_IDS, varFile: path }),
+        runCheckov({
+          checks: [GATE_POLICY],
+          varFile: writeGateOnVarFile(path, jobScratch, environment),
+        }),
+      ]);
+      jobRuns.set(environment, real);
+      gateOnRuns.set(environment, gateOn);
+    });
+    const fixtureRuns = JOB_POLICY_IDS.map(async (policy) => {
+      const directory = jobFixtureDir(policy);
+      jobFixtureRuns.set(
+        policy,
+        await runCheckov({
+          checks: [policy],
+          varFile: join(directory, 'fixture.tfvars.json'),
+          directory,
+        }),
+      );
+    });
+    const gateOnFixture = (async () => {
+      const directory = jobFixtureDir(GATE_POLICY);
+      gateOnFixtureRun = await runCheckov({
+        checks: [GATE_POLICY],
+        varFile: writeGateOnVarFile(join(directory, 'fixture.tfvars.json'), jobScratch, 'fixture'),
+        directory,
+      });
+    })();
+    await Promise.all([...environmentRuns, ...fixtureRuns, gateOnFixture]);
+  }, CHECKOV_TIMEOUT_MS);
+
+  afterAll(() => {
+    if (jobScratch !== '') rmSync(jobScratch, { recursive: true, force: true });
+  });
+
+  function jobRun(environment: string, policy: JobPolicyId): CheckovPolicyOutcome {
+    const found = jobRuns.get(environment);
+    if (found === undefined)
+      throw new Error(`no Checkov run of the job policies for ${environment}`);
+    return outcomeOf(found, policy);
+  }
+
+  function gateOnRun(environment: string): CheckovPolicyOutcome {
+    const found = gateOnRuns.get(environment);
+    if (found === undefined) throw new Error(`no gate-on Checkov run for ${environment}`);
+    return outcomeOf(found, GATE_POLICY);
+  }
+
+  function jobFixture(policy: JobPolicyId): CheckovPolicyOutcome {
+    const report = jobFixtureRuns.get(policy);
+    if (report === undefined) throw new Error(`no Checkov run of the ${policy} fixture`);
+    return outcomeOf(report, policy);
+  }
+
+  function gateOnFixture(): CheckovPolicyOutcome {
+    if (gateOnFixtureRun === undefined) throw new Error('no gate-on run of the app-006 fixture');
+    return outcomeOf(gateOnFixtureRun, GATE_POLICY);
+  }
+
+  const pairs = environmentNames.flatMap((environment) =>
+    JOB_POLICIES.map((policy) => ({ environment, ...policy })),
+  );
+
+  describe('the policies over infra/', () => {
+    it.each(JOB_POLICY_IDS)('%s is a policy registered under infra/__fixtures__/checkov', (id) => {
+      expect(
+        [...registeredPolicyIds()],
+        `no policy with id ${id} in ${CHECKOV_EXTERNAL_CHECKS_DIR}`,
+      ).toContain(id);
+    });
+
+    it.each(pairs)(
+      '$environment: zero failed $id checks ($about) with the environment variables file',
+      ({ environment, id }) => {
+        const outcome = jobRun(environment, id);
+        expect(outcome.failed.map(describeResult), `resources failing ${id}`).toEqual([]);
+      },
+    );
+
+    it.each(environmentNames)(
+      `%s: ${TRIGGER_POLICY} reports and passes every job resource declared under infra/`,
+      (environment) => {
+        const declared = declaredResources(INFRA_DIR, new Set([CONTAINER_APP_JOB]));
+        expect(declared.length, 'infra/ declares a Container Apps job').toBeGreaterThan(0);
+        const outcome = jobRun(environment, TRIGGER_POLICY);
+        expect(unreported(declared, outcome), `jobs ${TRIGGER_POLICY} did not evaluate`).toEqual(
+          [],
+        );
+        expect(
+          outcome.passed.filter((result) => resourceType(result.resource) === CONTAINER_APP_JOB)
+            .length,
+          `${TRIGGER_POLICY} passed no job`,
+        ).toBeGreaterThan(0);
+      },
+    );
+
+    it.each(environmentNames)(
+      `%s: ${GATE_POLICY} reports every container app, job and role assignment declared under infra/ (none escapes unrendered), and passes every app and job`,
+      (environment) => {
+        const declared = declaredResources(INFRA_DIR, GATE_REPORTED_TYPES);
+        const outcome = jobRun(environment, GATE_POLICY);
+        expect(
+          unreported(declared, outcome),
+          `resources ${GATE_POLICY} cannot render (a gate in a form Checkov does not evaluate)`,
+        ).toEqual([]);
+        const workloads = declared.filter((resource) =>
+          GATED_TYPES.has(resource.address.split('.')[0] ?? ''),
+        );
+        expect(
+          workloads.map((resource) => resource.address),
+          'infra/ declares the API app, the collector app and the jobs',
+        ).toEqual(
+          expect.arrayContaining([
+            `${CONTAINER_APP}.api`,
+            `${CONTAINER_APP}.otel_collector`,
+            `${CONTAINER_APP_JOB}.this`,
+          ]),
+        );
+        const passed = new Set(
+          outcome.passed.map((result) => `${result.file}: ${bareAddress(result.resource)}`),
+        );
+        for (const resource of workloads) {
+          expect(
+            passed.has(`${resource.file}: ${resource.address}`),
+            `${GATE_POLICY} passes ${resource.file}: ${resource.address} with the gate off`,
+          ).toBe(true);
+        }
+      },
+    );
+
+    it.each(environmentNames)(
+      `%s: every app, job and Key Vault secret read is counted on ${GATE_VARIABLE}: with the gate on, ${GATE_POLICY} passes none of them`,
+      (environment) => {
+        const outcome = gateOnRun(environment);
+        expect(
+          passedWithGateOn(outcome),
+          `resources still off with ${GATE_VARIABLE} on (a literal 0, an empty literal, or another variable)`,
+        ).toEqual([]);
+        // Not vacuous: the gate-on run evaluated the root (its other role assignments pass).
+        expect(
+          outcome.passed.filter((result) => resourceType(result.resource) === ROLE_ASSIGNMENT)
+            .length,
+          'the gate-on run passed no role assignment at all',
+        ).toBeGreaterThan(0);
+      },
+    );
+  });
+
+  describe('the job policies are not vacuous (self-tests over __fixtures__/checkov-app-004 and -006)', () => {
+    const triggerPasses: readonly SelfTestCase[] = [
+      {
+        resource: 'azurerm_container_app_job.from_manifest',
+        why: 'both triggers dynamic, chosen per job, the cron from the entry',
+      },
+      { resource: 'module.containers.azurerm_container_app_job.this', why: 'the same in a module' },
+    ];
+    const triggerFails: readonly SelfTestCase[] = [
+      { resource: 'azurerm_container_app_job.manual_only', why: 'every job started manually' },
+      { resource: 'azurerm_container_app_job.literal_schedule', why: 'one literal schedule' },
+      {
+        resource: 'azurerm_container_app_job.static_manual',
+        why: 'a static manual trigger beside the dynamic schedule',
+      },
+      {
+        resource: 'azurerm_container_app_job.manual_dynamic_only',
+        why: 'no schedule trigger for a scheduled job',
+      },
+      {
+        resource: 'azurerm_container_app_job.schedule_dynamic_only',
+        why: 'no manual trigger for a manual job',
+      },
+      { resource: 'azurerm_container_app_job.event_trigger', why: 'an event trigger' },
+      { resource: 'azurerm_container_app_job.literal_cron', why: 'a literal cron' },
+      { resource: 'azurerm_container_app_job.no_trigger', why: 'no trigger' },
+    ];
+
+    it.each(triggerPasses)(`${TRIGGER_POLICY} passes $resource: $why`, ({ resource }) => {
+      const outcome = jobFixture(TRIGGER_POLICY);
+      expect(resources(outcome.passed)).toContain(resource);
+      expect(resources(outcome.failed)).not.toContain(resource);
+    });
+
+    it.each(triggerFails)(`${TRIGGER_POLICY} fails $resource: $why`, ({ resource }) => {
+      const outcome = jobFixture(TRIGGER_POLICY);
+      expect(resources(outcome.failed)).toContain(resource);
+      expect(resources(outcome.passed)).not.toContain(resource);
+    });
+
+    const gatedResources: readonly SelfTestCase[] = [
+      { resource: 'azurerm_container_app.counted', why: 'an app counted on the gate' },
+      {
+        resource: 'azurerm_container_app_job.from_manifest',
+        why: 'jobs iterating the manifest only with the gate on',
+      },
+      {
+        resource: 'azurerm_role_assignment.secret_reads',
+        why: 'one secret-scoped read per workload secret, only with the gate on',
+      },
+      {
+        resource: 'azurerm_role_assignment.secret_read_counted',
+        why: 'a secret-scoped read counted on the gate',
+      },
+      {
+        resource: 'azurerm_role_assignment.secret_read_by_id',
+        why: 'the role by its built-in id, counted on the gate',
+      },
+      {
+        resource: 'module.containers.azurerm_container_app.api',
+        why: 'an app in a module, the gate passed in',
+      },
+      {
+        resource: 'module.containers.azurerm_container_app_job.this',
+        why: 'jobs in a module, the gate passed in',
+      },
+    ];
+    const lookAlikes: readonly SelfTestCase[] = [
+      { resource: 'azurerm_container_app.literal_zero', why: 'count = 0' },
+      { resource: 'azurerm_container_app.other_flag', why: 'counted on another variable' },
+      { resource: 'azurerm_container_app_job.empty_literal', why: 'for_each = {}' },
+      {
+        resource: 'azurerm_role_assignment.secret_read_other_flag',
+        why: 'a secret-scoped read counted on another variable',
+      },
+    ];
+    const gatePasses: readonly SelfTestCase[] = [
+      ...gatedResources,
+      ...lookAlikes.map((testCase) => ({
+        ...testCase,
+        why: `${testCase.why} (caught by the gate-on run, not by the policy)`,
+      })),
+      { resource: 'azurerm_role_assignment.acr_pull', why: 'not a secret-scoped read' },
+    ];
+    const gateFails: readonly SelfTestCase[] = [
+      { resource: 'azurerm_container_app.ungated', why: 'an app with no count' },
+      { resource: 'azurerm_container_app.always[0]', why: 'an app with count = 1' },
+      { resource: 'azurerm_container_app_job.single', why: 'a job with no for_each' },
+      {
+        resource: 'azurerm_container_app_job.static_map["tayzu-static"]',
+        why: 'jobs iterating a map whatever the gate',
+      },
+      {
+        resource: 'azurerm_role_assignment.secret_read_ungated',
+        why: 'a secret-scoped read whatever the gate',
+      },
+      {
+        resource: 'azurerm_role_assignment.secret_read_by_id_ungated',
+        why: 'the role by id, whatever the gate',
+      },
+    ];
+
+    it.each(gatePasses)(
+      `${GATE_POLICY} passes $resource with the gate off: $why`,
+      ({ resource }) => {
+        const outcome = jobFixture(GATE_POLICY);
+        expect(resources(outcome.passed)).toContain(resource);
+        expect(resources(outcome.failed)).not.toContain(resource);
+      },
+    );
+
+    it.each(gateFails)(`${GATE_POLICY} fails $resource with the gate off: $why`, ({ resource }) => {
+      const outcome = jobFixture(GATE_POLICY);
+      expect(resources(outcome.failed)).toContain(resource);
+      expect(resources(outcome.passed)).not.toContain(resource);
+    });
+
+    it(`${GATE_POLICY} reports a job gated by a filtered for expression under neither result, and the reported rule flags exactly it`, () => {
+      const outcome = jobFixture(GATE_POLICY);
+      const all = [...resources(outcome.passed), ...resources(outcome.failed)];
+      expect(
+        all.some((resource) => bareAddress(resource) === 'azurerm_container_app_job.filtered'),
+      ).toBe(false);
+      const directory = jobFixtureDir(GATE_POLICY);
+      expect(unreported(declaredResources(directory, GATE_REPORTED_TYPES), outcome)).toEqual([
+        `${relative(REPO_ROOT, join(directory, 'main.tf'))}: azurerm_container_app_job.filtered`,
+      ]);
+    });
+
+    it.each(gatedResources)(
+      `with the gate on, ${GATE_POLICY} no longer passes $resource: $why`,
+      ({ resource }) => {
+        const outcome = gateOnFixture();
+        expect(resources(outcome.passed).map(bareAddress)).not.toContain(bareAddress(resource));
+      },
+    );
+
+    it('with the gate on, the gate-on rule flags exactly the look-alikes, which still pass', () => {
+      expect(passedWithGateOn(gateOnFixture())).toEqual(
+        lookAlikes.map((testCase) => testCase.resource).sort(),
+      );
+    });
+  });
+});

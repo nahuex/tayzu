@@ -100,3 +100,9 @@ variable "mount_identity_routes" {
   description = "Mounts the API's identity routes, MOUNT_IDENTITY_ROUTES; the root's per-environment switch, off by default (design D6, Q18)."
   type        = bool
 }
+
+variable "purge_job_enabled" {
+  description = "Turns the purge job's manifest schedule into its schedule trigger; while false the job has a manual trigger nothing starts (design D6, H2; Q87)."
+  type        = bool
+  default     = false
+}
