@@ -560,7 +560,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       prune job refuses another role" (the fixed message, nothing deleted), a failure emitting
       `auth.rate_limit.prune_failed` and the `failed` outcome with no SQL text in any signal, and
       telemetry flushed before exit.
-- [ ] 10.8 No window outlives the prune age (design D12, b4). Verify: `apps/api/src/config.test.ts`
+- [x] 10.8 No window outlives the prune age (design D12, b4). Verify: `apps/api/src/config.test.ts`
       covers "A window longer than the prune age is refused at startup" for every rate-limit and cap
       window variable that `loadConfig` reads (seven days accepted, seven days plus one second refused,
       the message naming only the variable), with every default accepted.
