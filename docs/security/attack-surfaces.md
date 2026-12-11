@@ -123,6 +123,29 @@ tunes them (see [Secrets](secrets.md#rate-limits-and-request-size)).
 | Runtime role assertion           | Process startup                                                                    | On outside test (Q62, task 25.3). `createAppFromEnv` checks `current_user` of both pools and aborts with a fixed message when the role is a superuser, has `BYPASSRLS` or owns a `catalog_*` table. Skipped when `NODE_ENV=test`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | Error sanitizing                 | `/v1/*` and the plain routes                                                       | On. An error with no table code becomes a generic `INTERNAL` `500` with no message from the thrown value. Input-validation failures keep only JSON Pointer paths and a fixed message. `createApp` also sets a Fastify error handler (Q67): an unmapped error that reaches Fastify, for example a database failure in the admin MFA gate or the re-authorization callback, answers the same generic `500 INTERNAL`. Only 4xx errors that Fastify and its plugins raise on purpose keep their status and body.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
+### Replica ceiling and per-replica budgets
+
+The API app runs one replica at least and scales up to a ceiling set per
+environment (`046` design D6, Q33): `api_max_replicas` is 3 in
+`infra/environments/production.tfvars.json` and 2 in
+`infra/environments/sandbox.tfvars.json`, and `infra/modules/containers/`
+sets the app's `min_replicas = 1` and `max_replicas` from it. The collector
+app is fixed at one replica (Q26, Q44). The limiters below keep their bucket
+in process memory, so each replica has its own budget and the platform-wide
+budget is at most the ceiling times the per-replica value (`048` Q11):
+
+| Limiter                              | Per replica (default)                                                            | Production (3 replicas) | Sandbox (2 replicas) |
+| ------------------------------------ | -------------------------------------------------------------------------------- | ----------------------- | -------------------- |
+| Per-principal (`/v1/*`, `/v1/me`)    | 600 per 60 seconds per principal (`RATE_LIMIT_MAX`, `RATE_LIMIT_WINDOW_SECONDS`) | 1,800 per 60 seconds    | 1,200 per 60 seconds |
+| SPA fallback (`GET /*`)              | 300 per minute per address                                                       | 900 per minute          | 600 per minute       |
+| CSP reports (`POST /v1/csp-reports`) | 60 per minute per address                                                        | 180 per minute          | 120 per minute       |
+
+Every other application limiter (token exchange, pre-authentication,
+password reset, back-channel logout and the email caps) counts in the shared
+`auth.rate_limit` store, so its budget does not grow with the replicas. The
+edge's WAF rate limits act before any replica and are counted by Front Door.
+`049` confirms the ceiling and these budgets in the deployed environments.
+
 ## Better Auth routes (`/api/auth/*`, allowlisted)
 
 All methods are mounted (`app.all`), and Better Auth answers a method it does

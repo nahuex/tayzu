@@ -368,7 +368,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       configuration of group 3 carried in the image, the ingestion connection string as a Key Vault
       reference read by the collector's identity, and every other workload's OTLP endpoint pointing at
       the collector.
-- [ ] 6.7 _(setup)_ Docs: `docs/security/secrets.md` gains the per-workload secret table (each job
+- [x] 6.7 _(setup)_ Docs: `docs/security/secrets.md` gains the per-workload secret table (each job
       and app, its identity, its Key Vault secret names), with the collector's ingestion connection
       string as a Secret-class Key Vault secret read only by the collector's identity and set out of
       band in `049`, and the job tables' class of `OTEL_EXPORTER_OTLP_*_HEADERS` (`:375, :424`)
