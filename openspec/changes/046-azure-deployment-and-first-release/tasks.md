@@ -564,7 +564,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       covers "A window longer than the prune age is refused at startup" for every rate-limit and cap
       window variable that `loadConfig` reads (seven days accepted, seven days plus one second refused,
       the message naming only the variable), with every default accepted.
-- [ ] 10.9 _(setup)_ Run the `observability-auditor` over group 10; `otel-smoke-check` drives one
+- [x] 10.9 _(setup)_ Run the `observability-auditor` over group 10; `otel-smoke-check` drives one
       prune run; `docs/security/data-retention.md` states the prune as the retention of
       `auth.rate_limit` (seven days, daily); `docs/security/secrets.md` adds
       `RATE_LIMIT_PRUNE_DATABASE_URL` (owner, rotation, its own job identity);

@@ -163,6 +163,14 @@ Each run emits the span `auth.rate_limit.prune`, the counters
 `auth.rate_limit.prune_failed`. No key or count reaches any signal. A missing
 `prune_completed` for 26 hours, any `prune_failed` and any `capped` run alert.
 
+A start that fails before the prune opens its span (a refused telemetry
+configuration, a refused database role or a failed connection at the role
+check) emits no prune signal, by design: the job exits non-zero with a fixed
+message, and only the 26-hour alert on a missing
+`auth.rate_limit.prune_completed` reports it. A broken credential therefore
+pages up to a day late; after a rotation of `RATE_LIMIT_PRUNE_DATABASE_URL`,
+check the next run's `prune_completed` instead of waiting for the alert.
+
 ### Hand-off note to `045` (closed)
 
 **Closed by `045`, Resolved decision Q150.** Both families are classified as
