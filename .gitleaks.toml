@@ -72,3 +72,18 @@ regexes = [
 paths = [
   '''^apps/api/src/__fixtures__/checkov-db-007/main\.tf$''',
 ]
+
+# Scoped allowlist for the public id of Azure's built-in "Key Vault Secrets
+# User" role, which the 046 secrets-gate policy test (task 6.5) matches in
+# rendered role assignments. It is a documented, tenant-independent role
+# definition id, not a credential; it is matched exactly, only in this file.
+# Approved by the human in chat on 2026-12-11.
+[[allowlists]]
+description = "046 infra test: built-in Key Vault Secrets User role definition id"
+condition = "AND"
+regexes = [
+  '''4633458b\-17de\-408a\-b874\-0445c86b69e6''',
+]
+paths = [
+  '''^apps/api/src/infra-containers\.test\.ts$''',
+]
