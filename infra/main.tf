@@ -51,6 +51,13 @@ module "containers" {
   workload_identities      = module.identities.workload_identities
   registry_login_server    = module.identities.registry_login_server
   vault_uri                = local.vault_uri
+
+  # The API's configuration (design D3, D6; Q18, Q25).
+  public_host_name            = var.public_host_name
+  infrastructure_subnet_cidr  = module.network.container_apps_subnet_cidr
+  visma_connect_discovery_url = var.visma_connect_discovery_url
+  visma_connect_client_id     = var.visma_connect_client_id
+  mount_identity_routes       = var.mount_identity_routes
 }
 
 # Front Door Premium, the WAF, the custom domain and its DNS zone: the

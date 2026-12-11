@@ -54,13 +54,38 @@ variable "job_image" {
 }
 
 variable "acs_endpoint" {
-  description = "The ACS resource's endpoint, ACS_ENDPOINT of the jobs that send email (design D6). Wired by the email task (7.3); while null, such a job fails its precondition."
+  description = "The ACS resource's endpoint, ACS_ENDPOINT of the API and of the jobs that send email (design D6). Wired by the email task (7.3); while null, such a workload fails its precondition."
   type        = string
   default     = null
 }
 
 variable "email_sender_address" {
-  description = "The ACS sender address, EMAIL_SENDER_ADDRESS of the jobs that send email (design D6). Wired by the email task (7.3); while null, such a job fails its precondition."
+  description = "The ACS sender address, EMAIL_SENDER_ADDRESS of the API and of the jobs that send email (design D6). Wired by the email task (7.3); while null, such a workload fails its precondition."
   type        = string
   default     = null
+}
+
+variable "public_host_name" {
+  description = "The root's public host name: the one origin of the API's BETTER_AUTH_URL, ALLOWED_ORIGINS and both link bases (design D3, D6)."
+  type        = string
+}
+
+variable "infrastructure_subnet_cidr" {
+  description = "The infrastructure subnet's address range, the API's TRUST_PROXY_CIDRS: the environment's ingress is the second trusted hop (design D3, Q25)."
+  type        = string
+}
+
+variable "visma_connect_discovery_url" {
+  description = "The Visma Connect OIDC discovery URL, the API's VISMA_CONNECT_DISCOVERY_URL (design D1, D6)."
+  type        = string
+}
+
+variable "visma_connect_client_id" {
+  description = "The Visma Connect OAuth client id, the API's VISMA_CONNECT_CLIENT_ID (design D1, D6)."
+  type        = string
+}
+
+variable "mount_identity_routes" {
+  description = "Mounts the API's identity routes, MOUNT_IDENTITY_ROUTES; the root's per-environment switch, off by default (design D6, Q18)."
+  type        = bool
 }

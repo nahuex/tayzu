@@ -1270,3 +1270,978 @@ describe('infra/workloads.json: Secret-class variables reach workloads only as r
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 6.3
+// ---------------------------------------------------------------------------
+
+/*
+ * ## Task 6.3: the API's configuration (design D3, D6; Q18, Q25)
+ *
+ * Requirement "Workloads run with the configuration their code declares"
+ * (`specs/platform-deployment/spec.md`): "the API MUST receive every variable its startup requires
+ * outside the test environment. In every environment: `NODE_ENV` MUST be `production`; the
+ * authentication base URL, the allowed origins and both link bases MUST name the one public
+ * origin; the proxy trust MUST be two hops from the Container Apps environment's infrastructure
+ * subnet; the email provider MUST be named explicitly; the identity routes' mount switch MUST
+ * default to off; and the retired variables `BETTER_AUTH_SECRET` and `ACS_CONNECTION_STRING` MUST
+ * never be set." Its scenarios:
+ *
+ * - "One public origin in every variable": **WHEN** an environment's API configuration is
+ *   evaluated **THEN** the authentication base URL, the allowed origins and both link bases share
+ *   one origin derived from the environment's public host name.
+ * - "The proxy trust matches the ingress": **WHEN** an environment's API configuration is
+ *   evaluated **THEN** the hop count is 2 and the trusted ranges are the Container Apps
+ *   environment's infrastructure subnet.
+ * - "Retired variables and the test environment are never configured": **WHEN** every workload's
+ *   configuration is evaluated **THEN** none sets `BETTER_AUTH_SECRET`, `ACS_CONNECTION_STRING` or
+ *   `NODE_ENV=test`, and the mount switch defaults to off.
+ *
+ * D6 "Runtime configuration": "`NODE_ENV=production`; `BETTER_AUTH_URL`, `ALLOWED_ORIGINS` and
+ * both link bases derived from `var.public_host_name`; `EMAIL_PROVIDER=acs` and `ACS_ENDPOINT` from
+ * the ACS resource; [...] `MOUNT_IDENTITY_ROUTES` from a per-environment variable defaulting to
+ * `false` (Q18)". D3 (Q25): "`TRUST_PROXY_HOPS=2` (Front Door, then the environment's ingress) and
+ * `TRUST_PROXY_CIDRS` = the environment's infrastructure subnet, derived in HCL from the subnet
+ * resource."
+ *
+ * ### Contract (red phase)
+ *
+ * - **The API's `env`** in `infra/workloads.json` (`apps["tayzu-api"]`), beside what 6.1 and 6.2
+ *   put there: `NODE_ENV` = `production`; `EMAIL_PROVIDER` = `acs`; `TRUST_PROXY_HOPS` = `2`;
+ *   `TRUST_PROXY_CIDRS` = exactly one placeholder (`${infrastructure_subnet_cidr}` recommended),
+ *   never a literal range; `MOUNT_IDENTITY_ROUTES` = exactly one placeholder
+ *   (`${mount_identity_routes}` recommended), never a literal; and the four origin variables
+ *   `BETTER_AUTH_URL`, `ALLOWED_ORIGINS`, `INVITATION_LINK_BASE_URL` and
+ *   `PASSWORD_RESET_LINK_BASE_URL` (`config.ts`), each naming the same one host-name placeholder
+ *   (`${public_host_name}` recommended) and no other: `ALLOWED_ORIGINS` exactly
+ *   `https://${<host>}`, the other three `https://${<host>}` optionally followed by a path.
+ *   Every variable `loadConfig` requires outside test is in the API's `env` or `secrets`; the
+ *   list is derived by probing `loadConfig` under `NODE_ENV=production` (each refusal names the
+ *   variable it demands), never hard-coded. With every placeholder resolved, the API's variables
+ *   start `loadConfig` under `NODE_ENV=production` (so the variables a set variable makes
+ *   required, such as the other two `VISMA_CONNECT_*` beside the client secret of 6.2, are there).
+ * - **Every workload**: no `BETTER_AUTH_SECRET` or `ACS_CONNECTION_STRING` in `env`, `secrets` or
+ *   `startEnv`; `NODE_ENV`, when set, only in `env` and only `production`. Neither retired name
+ *   appears in `workloads.json`, any `.tf` file of `infra/` or the `Dockerfile`, which sets no
+ *   `NODE_ENV` other than `production`.
+ * - **The IaC** (`infra/modules/containers`, the root, `infra/modules/network`): the API app's
+ *   `dynamic "env"` resolves values with `templatestring(env.value.value, local.<map>)`; that map,
+ *   its `local.*` references expanded, maps each placeholder above exactly once, on one line,
+ *   `<placeholder> = <expression>` with exactly one `var.<input>` of the containers module (a
+ *   declared variable), and the root's `module "containers"` sets that input:
+ *   - host name: `<input> = var.public_host_name`;
+ *   - subnet range: `<input> = module.network.<output>`, an output of the network module whose
+ *     value, its locals expanded, reads `address_prefix(es)` of the `"container-apps"` subnet (the
+ *     subnet the environment's `infrastructure_subnet_id` comes from, and no other) from
+ *     `azurerm_virtual_network.this` (or an `azurerm_subnet`), with no IPv4 literal there or in the
+ *     containers mapping;
+ *   - mount switch: `<input> = var.<root variable>`, a root variable with `type = bool` and
+ *     `default = false` (the containers variable is `bool` with no default or `false`), which no
+ *     `environments/*.tfvars.json` sets to `true`.
+ * - **The checks**, pure functions added to `scripts/ci/workloads-check.ts`:
+ *
+ *   ```ts
+ *   // The four variables that must name the one public origin (D6).
+ *   export const API_ORIGIN_VARIABLES: readonly string[];
+ *   // The retired variables no workload may set (048 D4, D13).
+ *   export const RETIRED_VARIABLES: readonly string[];
+ *   // One line per problem, naming tayzu-api and the variable, never a value; [] when the API
+ *   // app of `manifest` has every name of `requiredVariables` in env or secrets, NODE_ENV
+ *   // production, EMAIL_PROVIDER acs, TRUST_PROXY_HOPS 2, TRUST_PROXY_CIDRS and
+ *   // MOUNT_IDENTITY_ROUTES each exactly one ${placeholder}, and the four origin variables in
+ *   // env naming one same host placeholder as above.
+ *   export function checkApiConfiguration(
+ *     manifest: unknown,
+ *     requiredVariables: readonly string[],
+ *   ): string[];
+ *   // One line per problem, naming the workload and the variable, never a value; [] when no job
+ *   // or app sets a retired variable (env, secrets or startEnv) and NODE_ENV, where set, is
+ *   // production in env. A manifest with no jobs or apps object is a problem.
+ *   export function checkRetiredVariables(manifest: unknown): string[];
+ *   ```
+ *
+ * ### Why this fails right now
+ *
+ * The API's `env` has only the telemetry and identity variables; the containers module maps no
+ * host-name, subnet-range or mount placeholder, the root passes no such input and declares no
+ * mount variable, and the network module has no subnet-range output; the two checks and their
+ * constants are not exported (their cases fail on that missing export only). The retired-variable
+ * assertions over the real files already hold.
+ */
+
+const API_APP = 'tayzu-api';
+const DOCKERFILE_PATH = join(repoRoot, 'Dockerfile');
+const ENVIRONMENTS_DIR = join(INFRA_DIR, 'environments');
+
+/** The four variables that name the public origin (`config.ts`: `loadBetterAuthUrl`, `loadLinkBaseUrl`). */
+const ORIGIN_VARIABLES: readonly string[] = [
+  'BETTER_AUTH_URL',
+  'ALLOWED_ORIGINS',
+  'INVITATION_LINK_BASE_URL',
+  'PASSWORD_RESET_LINK_BASE_URL',
+];
+
+/** The retired variables (`config.ts`: `RETIRED_BETTER_AUTH_SECRET`, `RETIRED_ACS_CONNECTION_STRING`). */
+const RETIRED: readonly string[] = ['BETTER_AUTH_SECRET', 'ACS_CONNECTION_STRING'];
+
+/** Two sample public host names: the origins must follow whichever the environment has. */
+const SAMPLE_HOST = 'tayzu.example.test';
+const OTHER_SAMPLE_HOST = 'other-tayzu.example.test';
+/** A sample infrastructure-subnet range. */
+const SAMPLE_CIDR = '10.20.0.0/23';
+/** The sample of every other placeholder or variable: a valid absolute https URL. */
+const GENERIC_SAMPLE = 'https://probe.example.test';
+
+/** Valid probe values for the variables `loadConfig` validates; any other gets the generic sample. */
+const PROBE_VALUES: Readonly<Record<string, string>> = {
+  DATABASE_URL: 'postgres://probe@db.invalid:5432/tayzu?sslmode=verify-full',
+  AUTH_DATABASE_URL: 'postgres://probe-auth@db.invalid:5432/tayzu?sslmode=verify-full',
+  BETTER_AUTH_SECRETS: `1:${'probe-auth-secret-'.repeat(3)}`,
+  IDENTITY_TOKEN_HMAC_SECRET: 'probe-hmac-secret-'.repeat(3),
+  CERBOS_ADDRESS: '127.0.0.1:3593',
+  ALLOWED_ORIGINS: `https://${SAMPLE_HOST}`,
+  BETTER_AUTH_URL: `https://${SAMPLE_HOST}`,
+  INVITATION_LINK_BASE_URL: `https://${SAMPLE_HOST}`,
+  PASSWORD_RESET_LINK_BASE_URL: `https://${SAMPLE_HOST}`,
+  // D6: the provider is acs, so the probe names it and loadConfig then demands its settings.
+  EMAIL_PROVIDER: 'acs',
+  EMAIL_SENDER_ADDRESS: 'probe@example.test',
+  TRUST_PROXY_HOPS: '2',
+  TRUST_PROXY_CIDRS: SAMPLE_CIDR,
+  VISMA_CONNECT_CLIENT_ID: 'probe-client-id',
+  VISMA_CONNECT_CLIENT_SECRET: 'probe-client-secret',
+};
+
+function probeValue(name: string): string {
+  return PROBE_VALUES[name] ?? GENERIC_SAMPLE;
+}
+
+/** `${name}` as it appears in a manifest value. */
+function placeholder(name: string): string {
+  return `\${${name}}`;
+}
+
+const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+
+function placeholdersOf(value: string): string[] {
+  return [...value.matchAll(PLACEHOLDER)].map((match) => match[1] ?? '');
+}
+
+/** The placeholder a value consists of, exactly and alone, or undefined. */
+function solePlaceholder(value: string | undefined): string | undefined {
+  return /^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/.exec(value ?? '')?.[1];
+}
+
+/**
+ * The variables `loadConfig` requires outside test: starting from `NODE_ENV=production` alone,
+ * each refusal names the variable it demands (`X is required` or `X is malformed`), which gets a
+ * valid probe value, until `loadConfig` accepts the probe.
+ */
+async function requiredOutsideTest(): Promise<string[]> {
+  const { loadConfig } = await import('./config.js');
+  const probe: Record<string, string> = { NODE_ENV: 'production' };
+  const demanded: string[] = [];
+  for (let round = 0; round < 64; round += 1) {
+    let message: string;
+    try {
+      loadConfig(probe);
+      return demanded;
+    } catch (caught) {
+      message = caught instanceof Error ? caught.message : String(caught);
+    }
+    const name = /^([A-Z][A-Z0-9_]*) is (?:required|malformed)\b/.exec(message)?.[1];
+    expect(name, `loadConfig's refusal names the variable it demands: ${message}`).toBeDefined();
+    if (name === undefined) return demanded;
+    expect(probe[name], `loadConfig accepts the probe value of ${name}`).toBeUndefined();
+    if (probe[name] !== undefined) return demanded;
+    probe[name] = probeValue(name);
+    demanded.push(name);
+  }
+  throw new Error('loadConfig kept demanding variables');
+}
+
+function apiApp(): Workload | undefined {
+  const api = appOf(API_APP);
+  expect(api, 'infra/workloads.json holds the tayzu-api app').toBeDefined();
+  return api;
+}
+
+/** A plain variable of a workload's env: its value, or undefined when it is not in env. */
+function envValue(workload: Workload | undefined, name: string): string | undefined {
+  const entry = workload?.env.find((candidate) => candidate['name'] === name);
+  const value = entry?.['value'];
+  return typeof value === 'string' ? value : undefined;
+}
+
+/** The host-name placeholder: the one placeholder of the API's ALLOWED_ORIGINS. */
+function hostPlaceholder(api: Workload | undefined): string | undefined {
+  const found = placeholdersOf(envValue(api, 'ALLOWED_ORIGINS') ?? '');
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/**
+ * The API's variables as the container receives them: each plain value with its placeholders
+ * resolved (the host name to `host`, the subnet range to the sample range, the mount switch to
+ * `false`, any other to the generic sample) and each Key Vault reference given a probe value.
+ * `WEB_DIST_DIR` is left out: the image sets it and `loadConfig` checks it on the image's disk.
+ */
+function resolvedApiEnvironment(host: string): Record<string, string> {
+  const api = apiApp();
+  const hostName = hostPlaceholder(api);
+  const cidrName = solePlaceholder(envValue(api, 'TRUST_PROXY_CIDRS'));
+  const mountName = solePlaceholder(envValue(api, 'MOUNT_IDENTITY_ROUTES'));
+  const sample = (name: string): string => {
+    if (name === hostName) return host;
+    if (name === cidrName) return SAMPLE_CIDR;
+    if (name === mountName) return 'false';
+    return GENERIC_SAMPLE;
+  };
+  const resolved: Record<string, string> = {};
+  for (const entry of api?.env ?? []) {
+    const name = entry['name'];
+    const value = entry['value'];
+    if (typeof name !== 'string' || typeof value !== 'string' || name === 'WEB_DIST_DIR') continue;
+    resolved[name] = value.replace(PLACEHOLDER, (_match, inner: string) => sample(inner));
+  }
+  for (const name of names(api?.secrets ?? [])) resolved[name] = probeValue(name);
+  return resolved;
+}
+
+// ---------------------------------------------------------------------------
+// The IaC side of the placeholders: module locals, inputs and outputs.
+// ---------------------------------------------------------------------------
+
+/** The net bracket depth of a line, outside strings. */
+function depthChange(line: string): number {
+  let depth = 0;
+  let inString = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const char = line[i];
+    if (inString) {
+      if (char === '\\') i += 1;
+      else if (char === '"') inString = false;
+    } else if (char === '"') inString = true;
+    else if (char === '{' || char === '[' || char === '(') depth += 1;
+    else if (char === '}' || char === ']' || char === ')') depth -= 1;
+  }
+  return depth;
+}
+
+/** The top-level `name = expression` assignments of an HCL body, multi-line expressions joined. */
+function assignments(body: string): Map<string, string> {
+  const result = new Map<string, string>();
+  let depth = 0;
+  let current: { name: string; lines: string[] } | undefined;
+  const close = (): void => {
+    if (current !== undefined) result.set(current.name, current.lines.join('\n').trim());
+    current = undefined;
+  };
+  for (const line of body.split('\n')) {
+    if (depth === 0) {
+      close();
+      const match = /^\s*([A-Za-z_][\w-]*)\s*=(?![=>])\s*(.*)$/.exec(line);
+      if (match !== null) current = { name: match[1] ?? '', lines: [match[2] ?? ''] };
+    } else {
+      current?.lines.push(line);
+    }
+    depth += depthChange(line);
+  }
+  close();
+  return result;
+}
+
+/** The top-level blocks of one directory of `infra/` (`''` is the root), not its subdirectories. */
+function moduleBlocks(dir: string): HclBlock[] {
+  return infraTexts()
+    .filter(({ file }) => {
+      if (dir === '') return !file.includes('/');
+      return file.startsWith(`${dir}/`) && !file.slice(dir.length + 1).includes('/');
+    })
+    .flatMap(({ file, text }) => hclBlocks(file, text));
+}
+
+function blockOf(
+  blocks: readonly HclBlock[],
+  kind: string,
+  ...labels: string[]
+): HclBlock | undefined {
+  return blocks.find(
+    (block) => block.kind === kind && labels.every((label, index) => block.labels[index] === label),
+  );
+}
+
+function moduleLocals(blocks: readonly HclBlock[]): Map<string, string> {
+  const locals = new Map<string, string>();
+  for (const block of blocks.filter((candidate) => candidate.kind === 'locals')) {
+    for (const [name, expression] of assignments(block.body)) locals.set(name, expression);
+  }
+  return locals;
+}
+
+/** An expression with the definitions of every `local.*` it reaches appended. */
+function expandLocals(expression: string, locals: ReadonlyMap<string, string>): string {
+  const seen = new Set<string>();
+  const parts = [expression];
+  const queue = [expression];
+  for (let text = queue.pop(); text !== undefined; text = queue.pop()) {
+    for (const match of text.matchAll(/\blocal\.([A-Za-z_][\w-]*)/g)) {
+      const name = match[1] ?? '';
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const definition = locals.get(name);
+      if (definition !== undefined) {
+        parts.push(definition);
+        queue.push(definition);
+      }
+    }
+  }
+  return parts.join('\n');
+}
+
+function distinctVars(expression: string): string[] {
+  return sorted([...expression.matchAll(/\bvar\.([A-Za-z_][\w-]*)/g)].map((m) => m[1] ?? ''));
+}
+
+const IPV4_LITERAL = /\b\d{1,3}(?:\.\d{1,3}){3}\b/;
+
+const CONTAINERS_DIR = 'modules/containers';
+const NETWORK_DIR = 'modules/network';
+
+interface PlaceholderSource {
+  /** The containers module's mapping expression of the placeholder. */
+  readonly mapping: string;
+  /** The containers module input it reads. */
+  readonly input: string;
+  /** What the root's module "containers" sets that input to. */
+  readonly rootExpression: string;
+}
+
+/**
+ * Where an API placeholder comes from: its one mapping in the values map the API's env is
+ * resolved with, the one containers input that mapping reads, and the root's value of it.
+ */
+function apiPlaceholderSource(name: string): PlaceholderSource | undefined {
+  const containers = moduleBlocks(CONTAINERS_DIR);
+  const api = blockOf(containers, 'resource', 'azurerm_container_app', 'api');
+  expect(api, 'infra/modules/containers declares azurerm_container_app.api').toBeDefined();
+  const valuesMap = /templatestring\(\s*env\.value\.value\s*,\s*local\.(\w+)\s*\)/.exec(
+    api?.body ?? '',
+  )?.[1];
+  expect(
+    valuesMap,
+    "the API's env values are resolved with templatestring(..., local.<map>)",
+  ).toBeDefined();
+  if (valuesMap === undefined) return undefined;
+  const reachable = expandLocals(`local.${valuesMap}`, moduleLocals(containers));
+  const mappings = [
+    ...reachable.matchAll(new RegExp(`^\\s*${name}\\s*=(?![=>])\\s*(.*\\S)\\s*$`, 'gm')),
+  ].map((match) => match[1] ?? '');
+  expect(mappings.length, `local.${valuesMap} maps the placeholder ${name} exactly once`).toBe(1);
+  const mapping = mappings[0];
+  if (mapping === undefined) return undefined;
+  const inputs = distinctVars(mapping);
+  expect(inputs.length, `the mapping of ${name} reads exactly one containers input`).toBe(1);
+  const input = inputs[0];
+  if (input === undefined) return undefined;
+  expect(
+    blockOf(containers, 'variable', input),
+    `infra/modules/containers declares variable "${input}"`,
+  ).toBeDefined();
+  const root = blockOf(moduleBlocks(''), 'module', 'containers');
+  expect(root, 'the root declares module "containers"').toBeDefined();
+  const rootExpression = assignments(root?.body ?? '').get(input);
+  expect(rootExpression, `the root's module "containers" sets ${input}`).toBeDefined();
+  if (rootExpression === undefined) return undefined;
+  return { mapping, input, rootExpression };
+}
+
+/** The names of the VNET's inline subnets. */
+function vnetSubnetNames(): string[] {
+  const vnet = blockOf(moduleBlocks(NETWORK_DIR), 'resource', 'azurerm_virtual_network', 'this');
+  expect(vnet, 'infra/modules/network declares azurerm_virtual_network.this').toBeDefined();
+  return nestedBlocks(vnet?.body ?? '', 'subnet')
+    .map((subnet) => /^\s*name\s*=\s*"([^"]+)"/m.exec(subnet.body)?.[1] ?? '')
+    .filter((name) => name !== '');
+}
+
+/** A network output's value with its locals expanded. */
+function networkOutput(name: string): string | undefined {
+  const network = moduleBlocks(NETWORK_DIR);
+  const output = blockOf(network, 'output', name);
+  expect(output, `infra/modules/network declares output "${name}"`).toBeDefined();
+  const value = assignments(output?.body ?? '').get('value');
+  expect(value, `output "${name}" has a value`).toBeDefined();
+  return value === undefined ? undefined : expandLocals(value, moduleLocals(network));
+}
+
+/** The subnets of the VNET a text names in a string. */
+function subnetsNamedIn(text: string): string[] {
+  const quoted = new Set([...text.matchAll(/"([^"]+)"/g)].map((match) => match[1] ?? ''));
+  return vnetSubnetNames().filter((name) => quoted.has(name));
+}
+
+function tfvarsFiles(): { file: string; values: Record<string, unknown> }[] {
+  return readdirSync(ENVIRONMENTS_DIR)
+    .filter((file) => file.endsWith('.tfvars.json'))
+    .map((file) => {
+      const parsed = parseJson(readFileSync(join(ENVIRONMENTS_DIR, file), 'utf8'));
+      return { file, values: isRecord(parsed) ? parsed : {} };
+    });
+}
+
+// ---------------------------------------------------------------------------
+// Scratch manifests for the checks of 6.3.
+// ---------------------------------------------------------------------------
+
+const SCRATCH_HOST_PLACEHOLDER = 'public_host_name';
+
+/** The plain variables of a scratch API app that follows every rule, overridable (undefined removes). */
+function scratchApiEnv(
+  overrides: Record<string, string | undefined> = {},
+): { name: string; value: string }[] {
+  const host = placeholder(SCRATCH_HOST_PLACEHOLDER);
+  const base: Record<string, string | undefined> = {
+    OTEL_SERVICE_NAME: API_APP,
+    NODE_ENV: 'production',
+    EMAIL_PROVIDER: 'acs',
+    TRUST_PROXY_HOPS: '2',
+    TRUST_PROXY_CIDRS: placeholder('infrastructure_subnet_cidr'),
+    MOUNT_IDENTITY_ROUTES: placeholder('mount_identity_routes'),
+    BETTER_AUTH_URL: `https://${host}`,
+    ALLOWED_ORIGINS: `https://${host}`,
+    INVITATION_LINK_BASE_URL: `https://${host}`,
+    PASSWORD_RESET_LINK_BASE_URL: `https://${host}`,
+    CERBOS_ADDRESS: '127.0.0.1:3593',
+    ...overrides,
+  };
+  return Object.entries(base).flatMap(([name, value]) =>
+    value === undefined ? [] : [{ name, value }],
+  );
+}
+
+/** The required list of the scratch: some plain, some secret. */
+const SCRATCH_REQUIRED: readonly string[] = [
+  'DATABASE_URL',
+  'BETTER_AUTH_SECRETS',
+  'CERBOS_ADDRESS',
+  'ALLOWED_ORIGINS',
+  'BETTER_AUTH_URL',
+  'TRUST_PROXY_HOPS',
+  'TRUST_PROXY_CIDRS',
+  'EMAIL_PROVIDER',
+];
+
+function scratchApiManifest(
+  envOverrides: Record<string, string | undefined> = {},
+  apiSecrets: unknown = secrets('DATABASE_URL', 'BETTER_AUTH_SECRETS'),
+): unknown {
+  const base = scratchWorkloads() as Record<string, unknown>;
+  return {
+    jobs: base['jobs'],
+    apps: {
+      [API_APP]: { identity: 'api', env: scratchApiEnv(envOverrides), secrets: apiSecrets },
+    },
+  };
+}
+
+describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3, D6; Q18, Q25)", () => {
+  it('One public origin in every variable: BETTER_AUTH_URL, ALLOWED_ORIGINS and both link bases are plain variables of the API naming one same host-name placeholder and no other', () => {
+    const api = apiApp();
+    const host = hostPlaceholder(api);
+    expect(host, 'ALLOWED_ORIGINS names exactly one placeholder, the host name').toBeDefined();
+    for (const name of ORIGIN_VARIABLES) {
+      const value = envValue(api, name);
+      expect(value, `tayzu-api: ${name} is a plain variable in env`).toBeDefined();
+      expect(placeholdersOf(value ?? ''), `tayzu-api: the placeholders of ${name}`).toEqual([
+        host ?? '<the host-name placeholder>',
+      ]);
+      expect(
+        names(api?.secrets ?? []),
+        `tayzu-api: ${name} is not a Key Vault reference`,
+      ).not.toContain(name);
+    }
+    expect(envValue(api, 'ALLOWED_ORIGINS'), 'ALLOWED_ORIGINS is exactly the one origin').toBe(
+      `https://${placeholder(host ?? '<host>')}`,
+    );
+  });
+
+  it('One public origin in every variable: with the host name resolved, the four variables share the https origin of that host name, whichever it is', () => {
+    const api = apiApp();
+    const host = hostPlaceholder(api);
+    expect(host, 'ALLOWED_ORIGINS names exactly one placeholder, the host name').toBeDefined();
+    for (const sample of [SAMPLE_HOST, OTHER_SAMPLE_HOST]) {
+      for (const name of ORIGIN_VARIABLES) {
+        const value = envValue(api, name) ?? '';
+        const resolved = value.replace(PLACEHOLDER, (match, inner: string) =>
+          inner === host ? sample : match,
+        );
+        let origin: string;
+        try {
+          origin = new URL(resolved.split(',')[0] ?? '').origin;
+        } catch {
+          origin = '';
+        }
+        expect(origin, `tayzu-api: the origin of ${name} for ${sample}`).toBe(`https://${sample}`);
+        expect(
+          /^https:\/\/\$\{[A-Za-z_]\w*\}(?:\/[^,\s]*)?$/.test(value),
+          `tayzu-api: ${name} is https://<host name>, a path at most, and nothing else`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it('One public origin in every variable: the host-name placeholder is resolved from the root variable public_host_name', () => {
+    const host = hostPlaceholder(apiApp());
+    expect(host, 'ALLOWED_ORIGINS names exactly one placeholder, the host name').toBeDefined();
+    const source = apiPlaceholderSource(host ?? '<host>');
+    expect(squash(source?.rootExpression ?? ''), `the root's value of the host-name input`).toBe(
+      'var.public_host_name',
+    );
+    expect(IPV4_LITERAL.test(source?.mapping ?? ''), 'the mapping holds no literal address').toBe(
+      false,
+    );
+    // The root variable is the one the edge's custom domain uses (design D3).
+    expect(blockOf(moduleBlocks(''), 'variable', 'public_host_name')).toBeDefined();
+  });
+
+  it('The proxy trust matches the ingress: TRUST_PROXY_HOPS is 2 and TRUST_PROXY_CIDRS is exactly one placeholder, never a literal range', () => {
+    const api = apiApp();
+    expect(envValue(api, 'TRUST_PROXY_HOPS'), 'tayzu-api: TRUST_PROXY_HOPS').toBe('2');
+    const cidrs = envValue(api, 'TRUST_PROXY_CIDRS');
+    expect(cidrs, 'tayzu-api: TRUST_PROXY_CIDRS is a plain variable in env').toBeDefined();
+    expect(
+      solePlaceholder(cidrs),
+      'tayzu-api: TRUST_PROXY_CIDRS is exactly one placeholder',
+    ).toBeDefined();
+    expect(IPV4_LITERAL.test(cidrs ?? ''), 'TRUST_PROXY_CIDRS holds no literal range').toBe(false);
+  });
+
+  it("The proxy trust matches the ingress: the range placeholder is resolved from the network module's output of the infrastructure subnet's range, read from the subnet resource, not a literal", () => {
+    const cidrName = solePlaceholder(envValue(apiApp(), 'TRUST_PROXY_CIDRS'));
+    expect(cidrName, 'tayzu-api: TRUST_PROXY_CIDRS is exactly one placeholder').toBeDefined();
+    const source = apiPlaceholderSource(cidrName ?? '<cidr>');
+    expect(
+      IPV4_LITERAL.test(source?.mapping ?? ''),
+      'the containers mapping holds no literal range',
+    ).toBe(false);
+    const output = /^module\.network\.([A-Za-z_][\w-]*)$/.exec(
+      squash(source?.rootExpression ?? ''),
+    )?.[1];
+    expect(output, 'the root sets the range input from a network module output').toBeDefined();
+    const value = networkOutput(output ?? '<output>') ?? '';
+    expect(
+      /address_prefix/.test(value),
+      `output "${output ?? ''}" reads a subnet's address prefix`,
+    ).toBe(true);
+    expect(
+      /\bazurerm_virtual_network\.this\b|\bazurerm_subnet\./.test(value),
+      `output "${output ?? ''}" reads it from the network resource`,
+    ).toBe(true);
+    expect(IPV4_LITERAL.test(value), `output "${output ?? ''}" holds no literal range`).toBe(false);
+
+    // The subnet is the one the environment runs in: the root's infrastructure_subnet_id.
+    const root = blockOf(moduleBlocks(''), 'module', 'containers');
+    const subnetIdOutput = /^module\.network\.([A-Za-z_][\w-]*)$/.exec(
+      squash(assignments(root?.body ?? '').get('infrastructure_subnet_id') ?? ''),
+    )?.[1];
+    expect(subnetIdOutput, 'the environment takes its subnet from a network output').toBeDefined();
+    const environmentSubnets = subnetsNamedIn(networkOutput(subnetIdOutput ?? '<output>') ?? '');
+    expect(environmentSubnets, "the environment's infrastructure subnet").toEqual([
+      'container-apps',
+    ]);
+    expect(subnetsNamedIn(value), `the subnets output "${output ?? ''}" reads`).toEqual(
+      environmentSubnets,
+    );
+  });
+
+  it('Retired variables and the test environment are never configured: no workload sets BETTER_AUTH_SECRET or ACS_CONNECTION_STRING, and neither the manifest, the IaC nor the Dockerfile names them', () => {
+    for (const workload of manifestWorkloads()) {
+      const received = [...names(workload.env), ...names(workload.secrets), ...workload.startEnv];
+      for (const name of RETIRED) {
+        expect(received, `${workload.name} does not receive ${name}`).not.toContain(name);
+      }
+      expect(
+        workload.secrets.map((secret) => secret['keyVaultSecret']),
+        `${workload.name} reads no Key Vault secret named after a retired variable`,
+      ).not.toEqual(expect.arrayContaining(['better-auth-secret']));
+      expect(
+        workload.secrets.map((secret) => secret['keyVaultSecret']),
+        `${workload.name} reads no Key Vault secret named after a retired variable`,
+      ).not.toEqual(expect.arrayContaining(['acs-connection-string']));
+    }
+    const retiredPattern = /\b(?:BETTER_AUTH_SECRET|ACS_CONNECTION_STRING)\b/;
+    expect(retiredPattern.test(readFileSync(WORKLOADS_PATH, 'utf8')), 'workloads.json').toBe(false);
+    for (const { file, text } of infraTexts()) {
+      expect(retiredPattern.test(text), `${file} names a retired variable`).toBe(false);
+    }
+    expect(retiredPattern.test(readFileSync(DOCKERFILE_PATH, 'utf8')), 'Dockerfile').toBe(false);
+  });
+
+  it('Retired variables and the test environment are never configured: NODE_ENV is production in the API, and no workload or the image sets it to anything else', () => {
+    const api = apiApp();
+    expect(envValue(api, 'NODE_ENV'), 'tayzu-api: NODE_ENV').toBe('production');
+    for (const workload of manifestWorkloads()) {
+      expect(names(workload.secrets), `${workload.name}: secrets`).not.toContain('NODE_ENV');
+      expect(workload.startEnv, `${workload.name}: startEnv`).not.toContain('NODE_ENV');
+      for (const entry of workload.env.filter((candidate) => candidate['name'] === 'NODE_ENV')) {
+        expect(entry['value'], `${workload.name}: NODE_ENV`).toBe('production');
+      }
+    }
+    const dockerfile = readFileSync(DOCKERFILE_PATH, 'utf8');
+    for (const match of dockerfile.matchAll(/^\s*ENV\s+(.*)$/gim)) {
+      const assignment = /\bNODE_ENV[= ]\s*"?([^"\s]*)/.exec(match[1] ?? '');
+      if (assignment !== null) expect(assignment[1], 'Dockerfile: ENV NODE_ENV').toBe('production');
+    }
+  });
+
+  it('Retired variables and the test environment are never configured: the email provider is named explicitly, EMAIL_PROVIDER=acs in the API and in every workload that sets it', () => {
+    const api = apiApp();
+    expect(envValue(api, 'EMAIL_PROVIDER'), 'tayzu-api: EMAIL_PROVIDER').toBe('acs');
+    for (const workload of manifestWorkloads()) {
+      for (const entry of workload.env.filter(
+        (candidate) => candidate['name'] === 'EMAIL_PROVIDER',
+      )) {
+        expect(entry['value'], `${workload.name}: EMAIL_PROVIDER`).toBe('acs');
+      }
+    }
+  });
+
+  it('Retired variables and the test environment are never configured: the mount switch defaults to off, MOUNT_IDENTITY_ROUTES from a root bool variable defaulting to false that no environment file turns on', () => {
+    const value = envValue(apiApp(), 'MOUNT_IDENTITY_ROUTES');
+    expect(value, 'tayzu-api: MOUNT_IDENTITY_ROUTES is a plain variable in env').toBeDefined();
+    const mountName = solePlaceholder(value);
+    expect(
+      mountName,
+      'tayzu-api: MOUNT_IDENTITY_ROUTES is exactly one placeholder, never a literal',
+    ).toBeDefined();
+    const source = apiPlaceholderSource(mountName ?? '<mount>');
+    const containersVariable = blockOf(
+      moduleBlocks(CONTAINERS_DIR),
+      'variable',
+      source?.input ?? '<input>',
+    );
+    const containersAttributes = assignments(containersVariable?.body ?? '');
+    expect(squash(containersAttributes.get('type') ?? ''), 'the containers input is a bool').toBe(
+      'bool',
+    );
+    const containersDefault = containersAttributes.get('default');
+    if (containersDefault !== undefined) {
+      expect(squash(containersDefault), 'the containers input defaults to false').toBe('false');
+    }
+    const rootVariable = /^var\.([A-Za-z_][\w-]*)$/.exec(squash(source?.rootExpression ?? ''))?.[1];
+    expect(rootVariable, 'the root sets the mount input from a root variable').toBeDefined();
+    const declared = blockOf(moduleBlocks(''), 'variable', rootVariable ?? '<variable>');
+    expect(declared, `the root declares variable "${rootVariable ?? ''}"`).toBeDefined();
+    const attributes = assignments(declared?.body ?? '');
+    expect(squash(attributes.get('type') ?? ''), `variable "${rootVariable ?? ''}" is a bool`).toBe(
+      'bool',
+    );
+    expect(
+      squash(attributes.get('default') ?? ''),
+      `variable "${rootVariable ?? ''}" defaults to false`,
+    ).toBe('false');
+    const files = tfvarsFiles();
+    expect(files.map((entry) => entry.file).sort()).toEqual([
+      'production.tfvars.json',
+      'sandbox.tfvars.json',
+    ]);
+    for (const { file, values } of files) {
+      expect([undefined, false], `${file} leaves the mount switch off`).toContain(
+        values[rootVariable ?? '<variable>'],
+      );
+    }
+  });
+
+  it('every variable loadConfig requires outside test, derived by probing loadConfig under NODE_ENV=production, is in the API env or secrets', async () => {
+    const required = await requiredOutsideTest();
+    // Not vacuous: the probe reaches the variables that only outside test are required.
+    for (const name of [
+      'DATABASE_URL',
+      'BETTER_AUTH_URL',
+      'INVITATION_LINK_BASE_URL',
+      'PASSWORD_RESET_LINK_BASE_URL',
+      'IDENTITY_TOKEN_HMAC_SECRET',
+      'EMAIL_PROVIDER',
+      'ACS_ENDPOINT',
+      'EMAIL_SENDER_ADDRESS',
+      'TRUST_PROXY_HOPS',
+      'TRUST_PROXY_CIDRS',
+    ]) {
+      expect(required, 'the probe derives what loadConfig demands').toContain(name);
+    }
+    const api = apiApp();
+    const received = new Set([...names(api?.env ?? []), ...names(api?.secrets ?? [])]);
+    expect(
+      required.filter((name) => !received.has(name)),
+      'tayzu-api: required outside test but not received',
+    ).toEqual([]);
+  });
+
+  it("the API's variables, their placeholders resolved, start loadConfig under NODE_ENV=production: one origin from the host name, two hops from the subnet range, acs and the mount switch off", async () => {
+    const { loadConfig } = await import('./config.js');
+    for (const sample of [SAMPLE_HOST, OTHER_SAMPLE_HOST]) {
+      const environment = resolvedApiEnvironment(sample);
+      expect(environment['NODE_ENV'], 'the API runs outside test').toBe('production');
+      if (environment['NODE_ENV'] !== 'production') continue;
+      let config: ReturnType<typeof loadConfig> | undefined;
+      let refusal = '';
+      try {
+        config = loadConfig(environment);
+      } catch (caught) {
+        refusal = caught instanceof Error ? caught.message : String(caught);
+      }
+      expect(refusal, 'loadConfig accepts the resolved API configuration').toBe('');
+      const origin = `https://${sample}`;
+      expect(config?.allowedOrigins).toEqual([origin]);
+      for (const url of [
+        config?.betterAuthUrl,
+        config?.invitationLinkBaseUrl,
+        config?.passwordResetLinkBaseUrl,
+      ]) {
+        expect(url === undefined ? '' : new URL(url).origin).toBe(origin);
+      }
+      expect(config?.trustProxy).toEqual({ hops: 2, cidrs: [SAMPLE_CIDR] });
+      expect(config?.emailProvider).toBe('acs');
+      expect(config?.mountIdentityRoutes).toBe(false);
+    }
+  });
+
+  it('the checks pass the real manifest, with the four origin variables and the two retired variables', async () => {
+    const check = await loadCheck();
+    expect(sorted(check.API_ORIGIN_VARIABLES)).toEqual(sorted(ORIGIN_VARIABLES));
+    expect(sorted(check.RETIRED_VARIABLES)).toEqual(sorted(RETIRED));
+    expect(check.checkApiConfiguration(readManifest(), await requiredOutsideTest())).toEqual([]);
+    expect(check.checkRetiredVariables(readManifest())).toEqual([]);
+  });
+
+  it('a scratch API that follows every rule passes, whatever its host placeholder is called, with link bases that carry a path and required variables as references (the look-alikes)', async () => {
+    const { checkApiConfiguration } = await loadCheck();
+    expect(checkApiConfiguration(scratchApiManifest(), SCRATCH_REQUIRED)).toEqual([]);
+    const edge = placeholder('edge_host_name');
+    expect(
+      checkApiConfiguration(
+        scratchApiManifest({
+          BETTER_AUTH_URL: `https://${edge}`,
+          ALLOWED_ORIGINS: `https://${edge}`,
+          INVITATION_LINK_BASE_URL: `https://${edge}/invitations`,
+          PASSWORD_RESET_LINK_BASE_URL: `https://${edge}/reset`,
+          TRUST_PROXY_CIDRS: placeholder('subnet_range'),
+          MOUNT_IDENTITY_ROUTES: placeholder('identity_routes_mounted'),
+        }),
+        SCRATCH_REQUIRED,
+      ),
+    ).toEqual([]);
+  });
+
+  it('One public origin in every variable: a scratch API whose origin variable is a literal, another placeholder, http, a longer host, two origins, missing or a reference fails the check, naming the variable, never a value', async () => {
+    const { checkApiConfiguration } = await loadCheck();
+    const host = placeholder(SCRATCH_HOST_PLACEHOLDER);
+    const cases: {
+      variable: string;
+      env?: Record<string, string | undefined>;
+      secrets?: unknown;
+    }[] = [
+      {
+        variable: 'BETTER_AUTH_URL',
+        env: { BETTER_AUTH_URL: `https://${SCRATCH_VALUE}.example.test` },
+      },
+      {
+        variable: 'INVITATION_LINK_BASE_URL',
+        env: { INVITATION_LINK_BASE_URL: `https://${placeholder('other_host')}` },
+      },
+      {
+        variable: 'PASSWORD_RESET_LINK_BASE_URL',
+        env: { PASSWORD_RESET_LINK_BASE_URL: `http://${host}` },
+      },
+      {
+        variable: 'BETTER_AUTH_URL',
+        env: { BETTER_AUTH_URL: `https://${host}.${SCRATCH_VALUE}.test` },
+      },
+      {
+        variable: 'BETTER_AUTH_URL',
+        env: { BETTER_AUTH_URL: `https://${host}${placeholder('suffix')}` },
+      },
+      {
+        variable: 'ALLOWED_ORIGINS',
+        env: { ALLOWED_ORIGINS: `https://${host},https://${placeholder('other_host')}` },
+      },
+      { variable: 'ALLOWED_ORIGINS', env: { ALLOWED_ORIGINS: `https://${host}/v1` } },
+      {
+        variable: 'PASSWORD_RESET_LINK_BASE_URL',
+        env: { PASSWORD_RESET_LINK_BASE_URL: undefined },
+      },
+      {
+        variable: 'INVITATION_LINK_BASE_URL',
+        env: { INVITATION_LINK_BASE_URL: undefined },
+        secrets: secrets('DATABASE_URL', 'BETTER_AUTH_SECRETS', 'INVITATION_LINK_BASE_URL'),
+      },
+    ];
+    for (const entry of cases) {
+      const problems = checkApiConfiguration(
+        scratchApiManifest(entry.env, entry.secrets),
+        SCRATCH_REQUIRED.filter((name) => !ORIGIN_VARIABLES.includes(name)),
+      );
+      expectProblem(problems, API_APP, entry.variable);
+      expectNoValue(problems);
+    }
+  });
+
+  it('The proxy trust matches the ingress: a scratch API with another hop count, a literal or extra range, or none fails the check, naming the variable, never a value', async () => {
+    const { checkApiConfiguration } = await loadCheck();
+    const cidr = placeholder('infrastructure_subnet_cidr');
+    const cases: { variable: string; env: Record<string, string | undefined> }[] = [
+      { variable: 'TRUST_PROXY_HOPS', env: { TRUST_PROXY_HOPS: '1' } },
+      { variable: 'TRUST_PROXY_HOPS', env: { TRUST_PROXY_HOPS: SCRATCH_VALUE } },
+      { variable: 'TRUST_PROXY_HOPS', env: { TRUST_PROXY_HOPS: undefined } },
+      { variable: 'TRUST_PROXY_CIDRS', env: { TRUST_PROXY_CIDRS: '10.20.0.0/23' } },
+      { variable: 'TRUST_PROXY_CIDRS', env: { TRUST_PROXY_CIDRS: `10.0.0.0/8,${cidr}` } },
+      {
+        variable: 'TRUST_PROXY_CIDRS',
+        env: { TRUST_PROXY_CIDRS: `${cidr},${placeholder('other_range')}` },
+      },
+      { variable: 'TRUST_PROXY_CIDRS', env: { TRUST_PROXY_CIDRS: undefined } },
+    ];
+    for (const entry of cases) {
+      const problems = checkApiConfiguration(
+        scratchApiManifest(entry.env),
+        SCRATCH_REQUIRED.filter((name) => !name.startsWith('TRUST_PROXY_')),
+      );
+      expectProblem(problems, API_APP, entry.variable);
+      expectNoValue(problems);
+    }
+  });
+
+  it('a scratch API without NODE_ENV=production, EMAIL_PROVIDER=acs or the mount switch from a placeholder fails the check, naming the variable, never a value', async () => {
+    const { checkApiConfiguration } = await loadCheck();
+    const cases: { variable: string; env: Record<string, string | undefined> }[] = [
+      { variable: 'NODE_ENV', env: { NODE_ENV: 'test' } },
+      { variable: 'NODE_ENV', env: { NODE_ENV: SCRATCH_VALUE } },
+      { variable: 'NODE_ENV', env: { NODE_ENV: '' } },
+      { variable: 'NODE_ENV', env: { NODE_ENV: undefined } },
+      { variable: 'EMAIL_PROVIDER', env: { EMAIL_PROVIDER: 'none' } },
+      { variable: 'EMAIL_PROVIDER', env: { EMAIL_PROVIDER: undefined } },
+      { variable: 'MOUNT_IDENTITY_ROUTES', env: { MOUNT_IDENTITY_ROUTES: 'false' } },
+      { variable: 'MOUNT_IDENTITY_ROUTES', env: { MOUNT_IDENTITY_ROUTES: 'true' } },
+      { variable: 'MOUNT_IDENTITY_ROUTES', env: { MOUNT_IDENTITY_ROUTES: undefined } },
+      {
+        variable: 'MOUNT_IDENTITY_ROUTES',
+        env: { MOUNT_IDENTITY_ROUTES: `${placeholder('a')}${placeholder('b')}` },
+      },
+    ];
+    for (const entry of cases) {
+      const problems = checkApiConfiguration(
+        scratchApiManifest(entry.env),
+        SCRATCH_REQUIRED.filter((name) => name !== 'EMAIL_PROVIDER'),
+      );
+      expectProblem(problems, API_APP, entry.variable);
+      expectNoValue(problems);
+    }
+    // In secrets instead of env, a fixed setting is still missing from env.
+    const asReference = checkApiConfiguration(
+      scratchApiManifest(
+        { NODE_ENV: undefined },
+        secrets('DATABASE_URL', 'BETTER_AUTH_SECRETS', 'NODE_ENV'),
+      ),
+      SCRATCH_REQUIRED,
+    );
+    expectProblem(asReference, API_APP, 'NODE_ENV');
+  });
+
+  it('a scratch API missing a variable loadConfig requires outside test fails the check, naming it; a manifest without the API app fails too', async () => {
+    const { checkApiConfiguration } = await loadCheck();
+    const missing = checkApiConfiguration(scratchApiManifest(), [
+      ...SCRATCH_REQUIRED,
+      SCRATCH_EXTRA,
+    ]);
+    expectProblem(missing, API_APP, SCRATCH_EXTRA);
+    expect(missing.every((problem) => problem.includes(SCRATCH_EXTRA))).toBe(true);
+    const noSecret = checkApiConfiguration(
+      scratchApiManifest({}, secrets('BETTER_AUTH_SECRETS')),
+      SCRATCH_REQUIRED,
+    );
+    expectProblem(noSecret, API_APP, 'DATABASE_URL');
+    const full = scratchApiManifest() as Record<string, unknown>;
+    expectProblem(checkApiConfiguration({ jobs: full['jobs'] }, SCRATCH_REQUIRED), API_APP);
+    expectProblem(
+      checkApiConfiguration({ jobs: full['jobs'], apps: {} }, SCRATCH_REQUIRED),
+      API_APP,
+    );
+    expectProblem(
+      checkApiConfiguration(
+        { jobs: full['jobs'], apps: { [API_APP]: SCRATCH_VALUE } },
+        SCRATCH_REQUIRED,
+      ),
+      API_APP,
+    );
+  });
+
+  it('Retired variables and the test environment are never configured: a scratch job or app that sets a retired variable, in env, secrets or startEnv, or NODE_ENV other than production, fails the check, naming the workload and the variable, never a value', async () => {
+    const { checkRetiredVariables } = await loadCheck();
+    expect(
+      checkRetiredVariables(scratchWorkloads()),
+      'the look-alike: BETTER_AUTH_SECRETS passes',
+    ).toEqual([]);
+    expect(
+      checkRetiredVariables(
+        scratchWorkloads(
+          {},
+          { env: env('OTEL_SERVICE_NAME').concat({ name: 'NODE_ENV', value: 'production' }) },
+        ),
+      ),
+      'the look-alike: NODE_ENV=production passes',
+    ).toEqual([]);
+    const cases: { where: string; variable: string; manifest: unknown }[] = [
+      {
+        where: SCRATCH_JOB,
+        variable: 'BETTER_AUTH_SECRET',
+        manifest: scratchWorkloads({ env: env('OTEL_SERVICE_NAME', 'BETTER_AUTH_SECRET') }),
+      },
+      {
+        where: SCRATCH_APP,
+        variable: 'ACS_CONNECTION_STRING',
+        manifest: scratchWorkloads(
+          {},
+          { secrets: secrets('BETTER_AUTH_SECRETS', 'ACS_CONNECTION_STRING') },
+        ),
+      },
+      {
+        where: SCRATCH_JOB,
+        variable: 'BETTER_AUTH_SECRET',
+        manifest: scratchWorkloads({ startEnv: ['BETTER_AUTH_SECRET'] }),
+      },
+      {
+        where: SCRATCH_APP,
+        variable: 'ACS_CONNECTION_STRING',
+        manifest: scratchWorkloads(
+          {},
+          { env: [...env('OTEL_SERVICE_NAME'), { name: 'ACS_CONNECTION_STRING', value: '' }] },
+        ),
+      },
+      {
+        where: SCRATCH_JOB,
+        variable: 'NODE_ENV',
+        manifest: scratchWorkloads({
+          env: [...env('OTEL_SERVICE_NAME'), { name: 'NODE_ENV', value: 'test' }],
+        }),
+      },
+      {
+        where: SCRATCH_APP,
+        variable: 'NODE_ENV',
+        manifest: scratchWorkloads({}, { env: env('OTEL_SERVICE_NAME', 'NODE_ENV') }),
+      },
+      {
+        where: SCRATCH_APP,
+        variable: 'NODE_ENV',
+        manifest: scratchWorkloads({}, { secrets: secrets('BETTER_AUTH_SECRETS', 'NODE_ENV') }),
+      },
+    ];
+    for (const entry of cases) {
+      const problems = checkRetiredVariables(entry.manifest);
+      expectProblem(problems, entry.where, entry.variable);
+      expectNoValue(problems);
+    }
+    const full = scratchWorkloads() as Record<string, unknown>;
+    expect(checkRetiredVariables({ jobs: full['jobs'] }).length).toBeGreaterThan(0);
+    expect(checkRetiredVariables({ apps: full['apps'] }).length).toBeGreaterThan(0);
+  });
+});

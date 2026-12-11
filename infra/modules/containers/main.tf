@@ -47,8 +47,11 @@ resource "azapi_update_resource" "peer_traffic_encryption" {
 # D3, N8; policy TAYZU_NET_004). Created once the secrets are set (design D5,
 # N10). Its variables and Key Vault references are the manifest's
 # tayzu-api entry, read with its own identity (design D4, D5; task 6.2).
-# Task 6.3 completes its configuration and task 6.4 its containers, probes
-# and replica bounds.
+# Its configuration (task 6.3) names a placeholder per root input; until the
+# email task (7.3) wires ACS, acs_endpoint and email_sender_address stay
+# unresolved and, once workload_secrets_ready is on, the precondition below
+# fails the plan, as for the purge-warning job. Task 6.4 completes its containers, probes and replica
+# bounds.
 resource "azurerm_container_app" "api" {
   count = var.workload_secrets_ready ? 1 : 0
 
@@ -241,8 +244,16 @@ locals {
     } : name => value if value != null
   })
 
+  # The API's own values (design D3, D6; Q18, Q25): the one public origin,
+  # the infrastructure subnet's range its proxy trust admits, the Visma
+  # Connect client and the identity routes' mount switch.
   api_values = merge(local.platform_values, {
-    client_id = var.workload_identities[local.api.identity].client_id
+    client_id                   = var.workload_identities[local.api.identity].client_id
+    public_host_name            = var.public_host_name
+    infrastructure_subnet_cidr  = var.infrastructure_subnet_cidr
+    visma_connect_discovery_url = var.visma_connect_discovery_url
+    visma_connect_client_id     = var.visma_connect_client_id
+    mount_identity_routes       = var.mount_identity_routes
   })
 
   collector_values = merge(local.base_values, {

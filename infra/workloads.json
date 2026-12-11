@@ -141,7 +141,21 @@
           "name": "OTEL_RESOURCE_ATTRIBUTES",
           "value": "deployment.environment.name=${environment}"
         },
-        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" }
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" },
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "BETTER_AUTH_URL", "value": "https://${public_host_name}" },
+        { "name": "ALLOWED_ORIGINS", "value": "https://${public_host_name}" },
+        { "name": "INVITATION_LINK_BASE_URL", "value": "https://${public_host_name}" },
+        { "name": "PASSWORD_RESET_LINK_BASE_URL", "value": "https://${public_host_name}" },
+        { "name": "TRUST_PROXY_HOPS", "value": "2" },
+        { "name": "TRUST_PROXY_CIDRS", "value": "${infrastructure_subnet_cidr}" },
+        { "name": "CERBOS_ADDRESS", "value": "127.0.0.1:3593" },
+        { "name": "EMAIL_PROVIDER", "value": "acs" },
+        { "name": "EMAIL_SENDER_ADDRESS", "value": "${email_sender_address}" },
+        { "name": "ACS_ENDPOINT", "value": "${acs_endpoint}" },
+        { "name": "VISMA_CONNECT_DISCOVERY_URL", "value": "${visma_connect_discovery_url}" },
+        { "name": "VISMA_CONNECT_CLIENT_ID", "value": "${visma_connect_client_id}" },
+        { "name": "MOUNT_IDENTITY_ROUTES", "value": "${mount_identity_routes}" }
       ],
       "secrets": [
         { "name": "DATABASE_URL", "keyVaultSecret": "database-url" },

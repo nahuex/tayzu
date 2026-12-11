@@ -1,7 +1,10 @@
-# The subnet ids the other modules attach to, read from the VNET's inline
-# subnet blocks by name.
+# The subnet ids the other modules attach to, and the ranges the API's proxy
+# trust admits, read from the VNET's inline subnet blocks by name.
 locals {
   subnet_ids = { for subnet in azurerm_virtual_network.this.subnet : subnet.name => subnet.id }
+  subnet_prefixes = {
+    for subnet in azurerm_virtual_network.this.subnet : subnet.name => subnet.address_prefixes
+  }
 }
 
 output "virtual_network_id" {
@@ -12,6 +15,11 @@ output "virtual_network_id" {
 output "container_apps_subnet_id" {
   description = "The Container Apps environment's infrastructure subnet (design D3)."
   value       = local.subnet_ids["container-apps"]
+}
+
+output "container_apps_subnet_cidr" {
+  description = "The Container Apps infrastructure subnet's address range, comma-separated: the API's TRUST_PROXY_CIDRS (design D3, Q25)."
+  value       = join(",", local.subnet_prefixes["container-apps"])
 }
 
 output "database_subnet_id" {

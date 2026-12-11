@@ -17,6 +17,12 @@
  * only as a versionless Key Vault reference, `{ name, keyVaultSecret }` in
  * `secrets`, never as a plain value in `env` or from a job's start.
  *
+ * `checkApiConfiguration` and `checkRetiredVariables` cover the API's
+ * configuration (task 6.3, design D3, D6; Q18, Q25): every variable
+ * `loadConfig` requires outside test, the fixed settings, the one public
+ * origin, the proxy trust and the mount switch from placeholders, and no
+ * retired variable or `NODE_ENV` other than `production` in any workload.
+ *
  * Each problem is one line naming the workload and, where there is one, the
  * variable, never a value. A name that does not look like a workload, script
  * or variable name is replaced by its position, so manifest text never
@@ -331,6 +337,201 @@ export function checkSecretReferences(
       }
       plainSecretProblems(workload, definition, secretNames, problems);
       referenceProblems(workload, definition, problems);
+    });
+  }
+  return problems;
+}
+
+/** The API app of the manifest (design D6). */
+const API_APP = 'tayzu-api';
+
+/** The four variables that must name the one public origin (D6). */
+export const API_ORIGIN_VARIABLES: readonly string[] = [
+  'BETTER_AUTH_URL',
+  'ALLOWED_ORIGINS',
+  'INVITATION_LINK_BASE_URL',
+  'PASSWORD_RESET_LINK_BASE_URL',
+];
+
+/** The retired variables no workload may set (048 D4, D13); `config.ts` refuses both. */
+export const RETIRED_VARIABLES: readonly string[] = ['BETTER_AUTH_SECRET', 'ACS_CONNECTION_STRING'];
+
+/** The API's fixed plain settings (D3, D6): outside test, acs, two hops. */
+const API_FIXED_VALUES: Readonly<Record<string, string>> = {
+  NODE_ENV: 'production',
+  EMAIL_PROVIDER: 'acs',
+  TRUST_PROXY_HOPS: '2',
+};
+
+/** The API variables that are exactly one `${placeholder}`, resolved by the IaC (D3, Q18, Q25). */
+const API_PLACEHOLDER_VARIABLES: readonly string[] = ['TRUST_PROXY_CIDRS', 'MOUNT_IDENTITY_ROUTES'];
+
+const SOLE_PLACEHOLDER = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
+
+/**
+ * An origin variable's value: `https://${<host>}`, then, except for
+ * `ALLOWED_ORIGINS`, an optional path of plain URL characters (no other
+ * placeholder, no template directive).
+ */
+const ORIGIN_VALUE = /^https:\/\/\$\{([A-Za-z_][A-Za-z0-9_]*)\}$/;
+const ORIGIN_WITH_PATH_VALUE = /^https:\/\/\$\{([A-Za-z_][A-Za-z0-9_]*)\}(?:\/[A-Za-z0-9._~/-]*)?$/;
+
+/** A workload's plain values by name and its reference names, with the problems of reading them. */
+interface ReadVariables {
+  readonly env: Map<string, string>;
+  readonly secrets: Set<string>;
+}
+
+function readVariables(
+  workload: string,
+  definition: Record<string, unknown>,
+  problems: string[],
+): ReadVariables {
+  const read: ReadVariables = { env: new Map(), secrets: new Set() };
+  listOf(workload, 'env', definition['env'], problems).forEach((entry, index) => {
+    const name = isRecord(entry) ? entry['name'] : undefined;
+    const value = isRecord(entry) ? entry['value'] : undefined;
+    if (typeof name !== 'string' || !VARIABLE_NAME.test(name) || typeof value !== 'string') {
+      problems.push(`${workload}: env[${String(index)}] is not a named plain value`);
+    } else if (read.env.has(name)) {
+      problems.push(`${workload}: ${name} is set more than once in env`);
+    } else {
+      read.env.set(name, value);
+    }
+  });
+  listOf(workload, 'secrets', definition['secrets'], problems).forEach((entry, index) => {
+    const name = isRecord(entry) ? entry['name'] : undefined;
+    if (typeof name === 'string' && VARIABLE_NAME.test(name)) read.secrets.add(name);
+    else problems.push(`${workload}: secrets[${String(index)}] has no variable name`);
+  });
+  return read;
+}
+
+/** The four origin variables: plain, one same host placeholder, `https`, a path at most. */
+function originProblems(env: ReadonlyMap<string, string>, problems: string[]): void {
+  const hosts = new Map<string, string>();
+  for (const name of API_ORIGIN_VARIABLES) {
+    const value = env.get(name);
+    if (value === undefined) {
+      problems.push(`${API_APP}: ${name} is not a plain value in env`);
+      continue;
+    }
+    const pattern = name === 'ALLOWED_ORIGINS' ? ORIGIN_VALUE : ORIGIN_WITH_PATH_VALUE;
+    const host = pattern.exec(value)?.[1];
+    if (host === undefined) {
+      problems.push(
+        name === 'ALLOWED_ORIGINS'
+          ? `${API_APP}: ${name} is not exactly https://\${<host name>}, the one public origin`
+          : `${API_APP}: ${name} is not https://\${<host name>} with a path at most`,
+      );
+    } else {
+      hosts.set(name, host);
+    }
+  }
+  // The reference host is ALLOWED_ORIGINS' when it is well formed, else the first well-formed one.
+  const reference = hosts.get('ALLOWED_ORIGINS') ?? [...hosts.values()][0];
+  for (const [name, host] of hosts) {
+    if (host !== reference) {
+      problems.push(`${API_APP}: ${name} names another host placeholder than ALLOWED_ORIGINS`);
+    }
+  }
+}
+
+/**
+ * One line per problem, naming tayzu-api and the variable, never a value;
+ * `[]` when the API app of `manifest` receives every name of
+ * `requiredVariables` (what `loadConfig` requires outside test) in env or
+ * secrets, has `NODE_ENV=production`, `EMAIL_PROVIDER=acs` and
+ * `TRUST_PROXY_HOPS=2`, `TRUST_PROXY_CIDRS` and `MOUNT_IDENTITY_ROUTES` each
+ * exactly one `${placeholder}`, and the four origin variables in env naming
+ * one same host placeholder (task 6.3, design D3, D6; Q18, Q25).
+ */
+export function checkApiConfiguration(
+  manifest: unknown,
+  requiredVariables: readonly string[],
+): string[] {
+  const copy = safeManifest(manifest);
+  if (copy === undefined) return [`${API_APP}: ${UNSAFE_MANIFEST}`];
+  const apps = copy['apps'];
+  if (!isRecord(apps)) return [`${API_APP}: the manifest has no apps object keyed by app name`];
+  const api = own(apps, API_APP);
+  if (api === undefined) return [`${API_APP}: the manifest has no ${API_APP} app`];
+  if (!isRecord(api)) return [`${API_APP}: the app is not an object`];
+
+  const problems: string[] = [];
+  const { env, secrets } = readVariables(API_APP, api, problems);
+  requiredVariables.forEach((name, index) => {
+    if (env.has(name) || secrets.has(name)) return;
+    const shown = VARIABLE_NAME.test(name) ? name : `required variable ${String(index)}`;
+    problems.push(`${API_APP}: ${shown} is required by loadConfig outside test but not received`);
+  });
+  for (const [name, expected] of Object.entries(API_FIXED_VALUES)) {
+    if (env.get(name) !== expected) {
+      problems.push(`${API_APP}: ${name} is not ${expected} as a plain value in env`);
+    }
+  }
+  for (const name of API_PLACEHOLDER_VARIABLES) {
+    if (!SOLE_PLACEHOLDER.test(env.get(name) ?? '')) {
+      problems.push(`${API_APP}: ${name} is not exactly one \${placeholder} in env`);
+    }
+  }
+  originProblems(env, problems);
+  return problems;
+}
+
+/** The retired names and a `NODE_ENV` other than plain `production` in one workload. */
+function retiredProblems(
+  workload: string,
+  definition: Record<string, unknown>,
+  problems: string[],
+): void {
+  const { env, secrets } = readVariables(workload, definition, problems);
+  const startEnv = new Set(
+    listOf(workload, 'startEnv', definition['startEnv'], problems).filter(
+      (name): name is string => typeof name === 'string',
+    ),
+  );
+  for (const [field, set] of [
+    ['env', new Set(env.keys())],
+    ['secrets', secrets],
+    ['startEnv', startEnv],
+  ] as const) {
+    for (const name of RETIRED_VARIABLES) {
+      if (set.has(name)) problems.push(`${workload}: ${name} is retired and set in ${field}`);
+    }
+  }
+  if (secrets.has('NODE_ENV') || startEnv.has('NODE_ENV')) {
+    problems.push(`${workload}: NODE_ENV is set outside env; it is only ever plain production`);
+  }
+  const nodeEnv = env.get('NODE_ENV');
+  if (nodeEnv !== undefined && nodeEnv !== 'production') {
+    problems.push(`${workload}: NODE_ENV is set in env to another value than production`);
+  }
+}
+
+/**
+ * One line per problem, naming the workload and the variable, never a value;
+ * `[]` when no job or app of `manifest` sets a retired variable (env, secrets
+ * or startEnv) and `NODE_ENV`, where set, is `production` in env (task 6.3,
+ * 048 D4, D13). A manifest with no jobs or apps object is a problem.
+ */
+export function checkRetiredVariables(manifest: unknown): string[] {
+  const copy = safeManifest(manifest);
+  if (copy === undefined) return [UNSAFE_MANIFEST];
+  const problems: string[] = [];
+  for (const [kind, field] of [
+    ['job', 'jobs'],
+    ['app', 'apps'],
+  ] as const) {
+    const group = copy[field];
+    if (!isRecord(group)) {
+      problems.push(`the manifest has no ${field} object keyed by ${kind} name`);
+      continue;
+    }
+    Object.entries(group).forEach(([name, definition], index) => {
+      const workload = workloadLabel(kind, name, index);
+      if (isRecord(definition)) retiredProblems(workload, definition, problems);
+      else problems.push(`${workload}: the ${kind} is not an object`);
     });
   }
   return problems;

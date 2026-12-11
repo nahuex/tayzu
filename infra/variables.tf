@@ -50,6 +50,32 @@ variable "public_host_name" {
   }
 }
 
+variable "mount_identity_routes" {
+  description = "Mounts the API's identity routes (MOUNT_IDENTITY_ROUTES). Off by default; 049 turns it on in the sandbox during the rehearsal and in production as the last step of the release checklist, never in a committed variables file (design D6, D14; Q18)."
+  type        = bool
+  default     = false
+}
+
+variable "visma_connect_discovery_url" {
+  description = "The Visma Connect OIDC discovery document's URL, the API's VISMA_CONNECT_DISCOVERY_URL (design D1, D6). Never committed: supplied in 049 as TF_VAR_visma_connect_discovery_url."
+  type        = string
+
+  validation {
+    condition     = can(regex("^https://[^/?#[:space:]]+", var.visma_connect_discovery_url))
+    error_message = "The Visma Connect discovery URL must be an absolute https URL (design D6)."
+  }
+}
+
+variable "visma_connect_client_id" {
+  description = "The Visma Connect OAuth client id, the API's VISMA_CONNECT_CLIENT_ID (design D1, D6). Never committed: supplied in 049 as TF_VAR_visma_connect_client_id."
+  type        = string
+
+  validation {
+    condition     = length(var.visma_connect_client_id) > 0
+    error_message = "The Visma Connect client id must not be empty (design D1)."
+  }
+}
+
 variable "waf_global_rate_limit_threshold" {
   description = "Requests per minute per address that the WAF's global rate-limit rule allows (design D3, Q34); tuned in 049 under load."
   type        = number

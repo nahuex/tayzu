@@ -340,7 +340,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       references": every variable that `docs/security/secrets.md` classifies as Secret is a Key Vault
       secret name in the manifest, never a plain value, with no exception: the collector's ingestion
       connection string is a Key Vault secret of the collector too.
-- [ ] 6.3 The API's configuration (design D6). Verify: `apps/api/src/infra-workloads.test.ts`
+- [x] 6.3 The API's configuration (design D6). Verify: `apps/api/src/infra-workloads.test.ts`
       covers "One public origin in every variable", "The proxy trust matches
       the ingress" and "Retired variables and the test environment are never configured" (the four
       origin variables from one host name, hops 2 and the infrastructure subnet's range,
