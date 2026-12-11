@@ -1534,3 +1534,538 @@ describe('infra: the jobs take their trigger from the manifest and every workloa
     });
   });
 });
+
+// ---------------------------------------------------------------------------------------
+// Task 6.6: the collector app (TAYZU_APP_005) and the registry pull of every workload.
+// ---------------------------------------------------------------------------------------
+
+/*
+ * `046` task 6.6 (design D5, D6, D8; Q26, Q39, Q44, Q67). Task 6.6 Verify:
+ * "`apps/api/src/infra-containers.test.ts` covers policy `TAYZU_APP_005` (one replica, a
+ * VNET-only HTTPS ingress with `external_enabled = true` and IP restrictions for the Container
+ * Apps and Cloud Shell subnets, Q67, its own identity)". D6: "**Collector app** (Q26, Q44): one
+ * internal app, `minReplicas 1`, `maxReplicas 1` (kept at one, the loss of which D11 alerts on),
+ * with its own identity, receiving OTLP/HTTP on the environment-only HTTPS ingress, reachable from
+ * the VNET only (`external_enabled = true` inside the internal environment, IP security
+ * restrictions admitting the Container Apps and Cloud Shell subnets, Q67)". D5: "One
+ * user-assigned managed identity per workload [...]. Each gets `AcrPull` on the registry", and
+ * (Q39) "pull only through the workloads' managed identities (`AcrPull`)". Requirement "Every
+ * workload has its own identity and the narrowest role": "Each container app and each job MUST
+ * run under its own user-assigned managed identity. A workload's identity MUST be able to [...]
+ * pull images from the platform's registry."
+ *
+ * ## Contract (red phase: the collector app already has the shape of TAYZU_APP_005, which is
+ * written here; the API app and the collector app pull from no registry)
+ *
+ * - `TAYZU_APP_005`, YAML under `infra/__fixtures__/checkov`, grading only the app named
+ *   `tayzu-otel-collector` (every other app passes): `template.min_replicas = 1` and
+ *   `template.max_replicas = 1`; an ingress with `external_enabled = true`, no
+ *   `allow_insecure_connections = true` and a transport other than `tcp`; exactly two static
+ *   `ip_security_restriction` blocks, both `Allow`, for `10.20.0.0/23` and `10.20.4.0/24`;
+ *   `identity.type = "UserAssigned"` with exactly one `identity_ids` entry.
+ * - Zero failed checks with each environment's variables file, and not vacuous: with each
+ *   environment's file it evaluates exactly one app named `tayzu-otel-collector`, and passes it.
+ *   No sentinel run: the collector's bounds are fixed at one (D6, Q44), not a variable, and the
+ *   ranges are the network module's literal prefixes (Q70). Checkov connects no module output to
+ *   another module's input, so ranges passed in from `module.network` would render unresolved
+ *   and fail `TAYZU_NET_004` (4.4); the ranges are instead compared with the subnets' prefixes
+ *   by a text rule.
+ * - Text rules (the parts a YAML check cannot see):
+ *   - its own identity: the collector app's one `identity_ids` entry reads the `identity` of the
+ *     containers-module local bound to the manifest's `apps["tayzu-otel-collector"]` entry, and no
+ *     other container app or job of `infra/` names the same entry;
+ *   - the subnets: its two `ip_address_range` values are exactly the `address_prefixes` of the
+ *     `container-apps` and `cloud-shell` subnets of `azurerm_virtual_network.this` in
+ *     `infra/modules/network/main.tf`;
+ *   - the registry (orchestrator's decision for 6.6, a gap found in 6.4): every
+ *     `azurerm_container_app` and `azurerm_container_app_job` of `infra/` has exactly one static
+ *     `registry` block with exactly `server = var.registry_login_server` and `identity` equal to
+ *     its own `identity_ids` entry (no `username`, no `password_secret_name`), as the jobs have
+ *     since 6.1; the containers module declares `registry_login_server`, and the root sets it from
+ *     a module output, never a literal.
+ * - Self-tests: `__fixtures__/checkov-app-005/` for the policy (each good resource passes, each
+ *   bad one fails), and inline HCL for the registry rule.
+ *
+ * ## The shape the implementation needs (for the implementer)
+ *
+ * - `azurerm_container_app.api` and `azurerm_container_app.otel_collector` gain
+ *   `registry { server = var.registry_login_server, identity = <the same expression as their
+ *   identity_ids entry> }`, as `azurerm_container_app_job.this` has.
+ * - The collector keeps its replicas, its static restrictions, its ingress and its identity.
+ */
+
+const COLLECTOR_POLICY = 'TAYZU_APP_005';
+/** The collector app's name (the `tayzu-<workload>` names of D6). */
+const COLLECTOR_APP_NAME = 'tayzu-otel-collector';
+const NETWORK_MODULE = join(INFRA_DIR, 'modules', 'network', 'main.tf');
+const CONTAINERS_VARIABLES = join(INFRA_DIR, 'modules', 'containers', 'variables.tf');
+const ROOT_MAIN = join(INFRA_DIR, 'main.tf');
+/** Q67: the Container Apps infrastructure subnet and Cloud Shell's container subnet. */
+const COLLECTOR_SUBNETS: readonly string[] = ['container-apps', 'cloud-shell'];
+/** The containers module's input naming the registry (D5, Q39). */
+const REGISTRY_INPUT = 'registry_login_server';
+
+/** The container apps among `results` whose source declares `name = "tayzu-otel-collector"`. */
+function collectorApps(results: readonly CheckovResult[]): CheckovResult[] {
+  const nameLine = new RegExp(`^\\s*name\\s*=\\s*"${COLLECTOR_APP_NAME}"\\s*$`, 'm');
+  return results.filter(
+    (result) => resourceType(result.resource) === CONTAINER_APP && nameLine.test(result.code),
+  );
+}
+
+function attributeOf(body: HclBody | undefined, name: string): string | undefined {
+  return body?.attributes.find((attribute) => attribute.name === name)?.expression;
+}
+
+/** The one entry of a resource's `identity { identity_ids = [<entry>] }`, whitespace removed. */
+function identityEntry(resource: HclBlock): string | undefined {
+  const identities = blocksOf(resource.body, 'identity');
+  if (identities.length !== 1) return undefined;
+  const entries = listEntries(attributeOf(identities[0]?.body, 'identity_ids') ?? '');
+  return entries?.length === 1 ? entries[0] : undefined;
+}
+
+/** Every container app and job declared in the `.tf` files under `infra/`. */
+function infraWorkloadResources(): { file: string; address: string; block: HclBlock }[] {
+  return tfFilesUnder(INFRA_DIR).flatMap((path) =>
+    blocksOf(parseHcl(readFileSync(path, 'utf8')), 'resource')
+      .filter((block) => WORKLOAD_TYPES.has(block.labels[0] ?? ''))
+      .map((block) => ({
+        file: relative(REPO_ROOT, path),
+        address: `${block.labels[0] ?? ''}.${block.labels[1] ?? ''}`,
+        block,
+      })),
+  );
+}
+
+/** The collector app's resource block in the containers module, found by its name. */
+function collectorAppBlock(): HclBlock | undefined {
+  const body = parseHcl(readFileSync(CONTAINERS_MODULE, 'utf8'));
+  return blocksOf(body, 'resource').find(
+    (block) =>
+      block.labels[0] === CONTAINER_APP &&
+      attributeOf(block.body, 'name') === `"${COLLECTOR_APP_NAME}"`,
+  );
+}
+
+/** The literal string of an expression `"..."`, or undefined. */
+function stringLiteral(expression: string | undefined): string | undefined {
+  return /^"([^"$]*)"$/.exec(expression?.trim() ?? '')?.[1];
+}
+
+/**
+ * The registry rule over one HCL text: one finding per container app or job that does not pull
+ * from `var.registry_login_server` with its own identity.
+ */
+function registryFindings(text: string): {
+  readonly inspected: string[];
+  readonly findings: string[];
+} {
+  const inspected: string[] = [];
+  const findings: string[] = [];
+  for (const resource of blocksOf(parseHcl(text), 'resource')) {
+    const [type, name] = resource.labels;
+    if (type === undefined || name === undefined || !WORKLOAD_TYPES.has(type)) continue;
+    const address = `${type}.${name}`;
+    inspected.push(address);
+    const dynamicRegistries = resource.body.blocks.filter(
+      (block) => block.type === 'dynamic' && block.labels[0] === 'registry',
+    );
+    if (dynamicRegistries.length > 0) {
+      findings.push(`${address}: the registry is a dynamic block, not one static registry block`);
+    }
+    const registries = blocksOf(resource.body, 'registry');
+    if (registries.length !== 1) {
+      findings.push(
+        `${address}: has ${String(registries.length)} registry blocks, expected exactly one`,
+      );
+      continue;
+    }
+    const registry = registries[0]?.body;
+    const keys = (registry?.attributes ?? []).map((attribute) => attribute.name).sort();
+    if (keys.join(',') !== 'identity,server' || (registry?.blocks.length ?? 0) > 0) {
+      findings.push(
+        `${address}: the registry block sets ${keys.join(', ') || 'nothing'}, expected exactly server and identity (no username or password)`,
+      );
+    }
+    const server = (attributeOf(registry, 'server') ?? '').replace(/\s+/g, '');
+    if (server !== `var.${REGISTRY_INPUT}`) {
+      findings.push(`${address}: the registry server is not var.${REGISTRY_INPUT}`);
+    }
+    const own = identityEntry(resource);
+    const pulledWith = (attributeOf(registry, 'identity') ?? '').replace(/\s+/g, '');
+    if (own === undefined) {
+      findings.push(`${address}: has no identity block with exactly one identity_ids entry`);
+    } else if (pulledWith !== own) {
+      findings.push(`${address}: the registry identity is not its own identity_ids entry`);
+    }
+  }
+  return { inspected, findings };
+}
+
+function realRegistryFindings(): { inspected: string[]; findings: string[] } {
+  const inspected: string[] = [];
+  const findings: string[] = [];
+  for (const path of tfFilesUnder(INFRA_DIR)) {
+    const file = relative(REPO_ROOT, path);
+    const result = registryFindings(readFileSync(path, 'utf8'));
+    inspected.push(...result.inspected.map((address) => `${file}: ${address}`));
+    findings.push(...result.findings.map((finding) => `${file}: ${finding}`));
+  }
+  return { inspected, findings };
+}
+
+describe("infra: the collector app's replica, ingress and identity (046 D6, D8; Q26, Q44, Q67; TAYZU_APP_005)", () => {
+  const collectorRuns = new Map<string, CheckovReport>();
+  let collectorFixtureRun: CheckovReport | undefined;
+
+  beforeAll(async () => {
+    const environmentRuns = ENVIRONMENTS.map(async ({ environment, path }) => {
+      collectorRuns.set(
+        environment,
+        await runCheckov({ checks: [COLLECTOR_POLICY], varFile: path }),
+      );
+    });
+    const fixtureRun = (async () => {
+      const directory = join(FIXTURES_ROOT, 'checkov-app-005');
+      collectorFixtureRun = await runCheckov({
+        checks: [COLLECTOR_POLICY],
+        varFile: join(directory, 'fixture.tfvars.json'),
+        directory,
+      });
+    })();
+    await Promise.all([...environmentRuns, fixtureRun]);
+  }, CHECKOV_TIMEOUT_MS);
+
+  function collectorRun(environment: string): CheckovPolicyOutcome {
+    const found = collectorRuns.get(environment);
+    if (found === undefined) throw new Error(`no ${COLLECTOR_POLICY} run for ${environment}`);
+    return outcomeOf(found, COLLECTOR_POLICY);
+  }
+
+  function collectorFixture(): CheckovPolicyOutcome {
+    if (collectorFixtureRun === undefined) throw new Error('no Checkov run of the app-005 fixture');
+    return outcomeOf(collectorFixtureRun, COLLECTOR_POLICY);
+  }
+
+  it(`${COLLECTOR_POLICY} is a policy registered under infra/__fixtures__/checkov`, () => {
+    expect(
+      [...registeredPolicyIds()],
+      `no policy with id ${COLLECTOR_POLICY} in ${CHECKOV_EXTERNAL_CHECKS_DIR}`,
+    ).toContain(COLLECTOR_POLICY);
+  });
+
+  it.each(environmentNames)(
+    `%s: zero failed ${COLLECTOR_POLICY} checks (one replica, an HTTPS ingress external inside the internal environment and restricted to the Container Apps and Cloud Shell subnets, its own user-assigned identity)`,
+    (environment) => {
+      const outcome = collectorRun(environment);
+      expect(outcome.failed.map(describeResult), `resources failing ${COLLECTOR_POLICY}`).toEqual(
+        [],
+      );
+    },
+  );
+
+  it.each(environmentNames)(
+    `%s: ${COLLECTOR_POLICY} evaluates exactly one app named ${COLLECTOR_APP_NAME}, and passes it`,
+    (environment) => {
+      const outcome = collectorRun(environment);
+      expect(
+        collectorApps([...outcome.passed, ...outcome.failed]).map(describeResult),
+        `${COLLECTOR_POLICY} evaluated ${CONTAINER_APP} named "${COLLECTOR_APP_NAME}" (the root declares exactly one)`,
+      ).toHaveLength(1);
+      expect(
+        collectorApps(outcome.passed).map(describeResult),
+        `${COLLECTOR_POLICY} passed no ${CONTAINER_APP} named "${COLLECTOR_APP_NAME}"`,
+      ).toHaveLength(1);
+    },
+  );
+
+  it("its own identity: the collector app's one identity is the manifest's collector entry's, and no other app or job names it", () => {
+    const collector = collectorAppBlock();
+    expect(
+      collector,
+      `no ${CONTAINER_APP} named "${COLLECTOR_APP_NAME}" in ${CONTAINERS_MODULE}`,
+    ).toBeDefined();
+    const own = collector === undefined ? undefined : identityEntry(collector);
+    expect(
+      own,
+      `${COLLECTOR_APP_NAME} has one identity block with one identity_ids entry`,
+    ).toBeDefined();
+
+    const locals = blocksOf(parseHcl(readFileSync(CONTAINERS_MODULE, 'utf8')), 'locals').flatMap(
+      (block) => block.body.attributes,
+    );
+    const bound = locals
+      .filter((attribute) =>
+        new RegExp(`\\.apps\\s*\\[\\s*"${COLLECTOR_APP_NAME}"\\s*\\]$`).test(attribute.expression),
+      )
+      .map((attribute) => attribute.name);
+    expect(
+      bound,
+      `one local of the containers module is the manifest's apps["${COLLECTOR_APP_NAME}"] entry`,
+    ).toHaveLength(1);
+    expect(own ?? '', `the identity reads local.${bound[0] ?? ''}.identity`).toContain(
+      `local.${bound[0] ?? '<none>'}.identity`,
+    );
+
+    const others = infraWorkloadResources().filter(
+      ({ file, address }) =>
+        !(
+          file === relative(REPO_ROOT, CONTAINERS_MODULE) &&
+          address === `${CONTAINER_APP}.otel_collector`
+        ),
+    );
+    expect(
+      others.length,
+      'infra/ declares other workloads (the API app, the jobs)',
+    ).toBeGreaterThan(0);
+    for (const { file, address, block } of others) {
+      expect(
+        identityEntry(block),
+        `${file}: ${address} does not run under the collector's identity`,
+      ).not.toBe(own);
+    }
+  });
+
+  it("the IP restrictions are the Container Apps and Cloud Shell subnets: their ranges are exactly those subnets' prefixes in infra/modules/network", () => {
+    const vnet = blocksOf(parseHcl(readFileSync(NETWORK_MODULE, 'utf8')), 'resource').find(
+      (block) => block.labels[0] === 'azurerm_virtual_network' && block.labels[1] === 'this',
+    );
+    expect(vnet, `azurerm_virtual_network.this in ${NETWORK_MODULE}`).toBeDefined();
+    const prefixes = COLLECTOR_SUBNETS.flatMap((subnet) => {
+      const block = blocksOf(vnet?.body ?? { attributes: [], blocks: [] }, 'subnet').find(
+        (candidate) => stringLiteral(attributeOf(candidate.body, 'name')) === subnet,
+      );
+      expect(block, `the VNET declares the ${subnet} subnet`).toBeDefined();
+      const entries = listEntries(attributeOf(block?.body, 'address_prefixes') ?? '') ?? [];
+      expect(entries.length, `the ${subnet} subnet has address prefixes`).toBeGreaterThan(0);
+      return entries.map((entry) => stringLiteral(entry) ?? entry);
+    });
+
+    const collector = collectorAppBlock();
+    const ingress = collector === undefined ? [] : blocksOf(collector.body, 'ingress');
+    expect(ingress, `${COLLECTOR_APP_NAME} has one ingress`).toHaveLength(1);
+    const ranges = blocksOf(
+      ingress[0]?.body ?? { attributes: [], blocks: [] },
+      'ip_security_restriction',
+    ).map((restriction) => {
+      const expression = attributeOf(restriction.body, 'ip_address_range');
+      return stringLiteral(expression) ?? expression ?? '';
+    });
+    expect([...ranges].sort(), `${COLLECTOR_APP_NAME}'s ip_address_range values`).toEqual(
+      [...prefixes].sort(),
+    );
+  });
+
+  const passes: readonly SelfTestCase[] = [
+    {
+      resource: 'azurerm_container_app.compliant',
+      why: 'one replica, its own identity, the HTTPS ingress restricted to the two subnets',
+    },
+    {
+      resource: 'azurerm_container_app.explicit_https',
+      why: 'the same with the HTTP transport and insecure connections off, stated',
+    },
+    {
+      resource: 'module.containers.azurerm_container_app.otel_collector',
+      why: 'the same in a module, gated, its identity and secrets from a manifest entry',
+    },
+    { resource: 'azurerm_container_app.not_the_collector', why: 'another app (the API)' },
+  ];
+  const fails: readonly SelfTestCase[] = [
+    { resource: 'azurerm_container_app.min_zero', why: 'scales to zero' },
+    { resource: 'azurerm_container_app.min_unset', why: 'the minimum left to the provider' },
+    { resource: 'azurerm_container_app.max_two', why: 'two replicas at most, not one' },
+    { resource: 'azurerm_container_app.max_unset', why: "the ceiling left to Azure's default" },
+    { resource: 'azurerm_container_app.no_ingress', why: 'no ingress' },
+    {
+      resource: 'azurerm_container_app.environment_only',
+      why: 'an environment-only ingress the VNET cannot reach (Q67)',
+    },
+    { resource: 'azurerm_container_app.insecure', why: 'insecure connections allowed' },
+    { resource: 'azurerm_container_app.tcp_transport', why: 'a TCP ingress, no TLS' },
+    { resource: 'azurerm_container_app.no_restrictions', why: 'no IP restriction' },
+    {
+      resource: 'azurerm_container_app.apps_subnet_only',
+      why: 'only the Container Apps subnet (the operator path cannot reach it)',
+    },
+    {
+      resource: 'azurerm_container_app.shell_subnet_only',
+      why: 'only the Cloud Shell subnet (the workloads cannot export)',
+    },
+    { resource: 'azurerm_container_app.extra_subnet', why: 'a third range' },
+    { resource: 'azurerm_container_app.wrong_range', why: 'the database subnet for Cloud Shell' },
+    { resource: 'azurerm_container_app.deny_rule', why: 'a Deny rule in place of an Allow' },
+    {
+      resource: 'azurerm_container_app.dynamic_restrictions',
+      why: 'restrictions from a dynamic block Checkov does not expand',
+    },
+    { resource: 'azurerm_container_app.no_identity', why: 'no identity' },
+    { resource: 'azurerm_container_app.system_assigned', why: 'a system-assigned identity' },
+    {
+      resource: 'azurerm_container_app.both_identity_kinds',
+      why: 'a system-assigned identity beside the user-assigned one',
+    },
+    { resource: 'azurerm_container_app.two_identities', why: 'two user-assigned identities' },
+  ];
+
+  it.each(passes)(`${COLLECTOR_POLICY} passes $resource: $why`, ({ resource }) => {
+    const outcome = collectorFixture();
+    expect(resources(outcome.passed)).toContain(resource);
+    expect(resources(outcome.failed)).not.toContain(resource);
+  });
+
+  it.each(fails)(`${COLLECTOR_POLICY} fails $resource: $why`, ({ resource }) => {
+    const outcome = collectorFixture();
+    expect(resources(outcome.failed)).toContain(resource);
+    expect(resources(outcome.passed)).not.toContain(resource);
+  });
+});
+
+const REGISTRY_APP = `
+resource "azurerm_container_app" "api" {
+  name = "tayzu-api"
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [var.workload_identities[local.api.identity].id]
+  }
+
+  registry {
+    server   = var.registry_login_server
+    identity = var.workload_identities[ local.api.identity ].id # spacing differs
+  }
+}
+`;
+
+const REGISTRY_JOB = `
+resource "azurerm_container_app_job" "this" {
+  for_each = var.workload_secrets_ready ? local.job_names : {}
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [var.workload_identities[local.jobs[each.key].identity].id]
+  }
+
+  registry {
+    server   = var.registry_login_server
+    identity = var.workload_identities[local.jobs[each.key].identity].id
+  }
+}
+`;
+
+describe('infra: every container app and job pulls its images from the registry with its own identity (046 D5, D6; Q39)', () => {
+  it('every container app and job under infra/ has one registry block: server var.registry_login_server, identity its own identity_ids entry, no username or password', () => {
+    const { findings } = realRegistryFindings();
+    expect(findings, 'workloads that do not pull with their own identity').toEqual([]);
+  });
+
+  it('the rule inspects the API app, the collector app and the jobs', () => {
+    const { inspected } = realRegistryFindings();
+    expect(inspected).toEqual(
+      expect.arrayContaining([
+        'infra/modules/containers/main.tf: azurerm_container_app.api',
+        'infra/modules/containers/main.tf: azurerm_container_app.otel_collector',
+        'infra/modules/containers/main.tf: azurerm_container_app_job.this',
+      ]),
+    );
+  });
+
+  it(`the containers module declares ${REGISTRY_INPUT}, and the root sets it from a module output, never a literal`, () => {
+    const variables = blocksOf(parseHcl(readFileSync(CONTAINERS_VARIABLES, 'utf8')), 'variable');
+    expect(variables.map((block) => block.labels[0])).toContain(REGISTRY_INPUT);
+    const containers = blocksOf(parseHcl(readFileSync(ROOT_MAIN, 'utf8')), 'module').find(
+      (block) => block.labels[0] === 'containers',
+    );
+    expect(containers, 'the root declares module "containers"').toBeDefined();
+    expect(
+      (attributeOf(containers?.body, REGISTRY_INPUT) ?? '').replace(/\s+/g, ''),
+      `the root's module "containers" sets ${REGISTRY_INPUT} from a module output`,
+    ).toMatch(/^module\.[A-Za-z_][\w-]*\.[A-Za-z_][\w-]*$/);
+  });
+
+  describe('the registry rule is not vacuous', () => {
+    it('passes an app and a job that pull with their own identity (whitespace aside)', () => {
+      expect(registryFindings(`${REGISTRY_APP}\n${REGISTRY_JOB}`)).toEqual({
+        inspected: ['azurerm_container_app.api', 'azurerm_container_app_job.this'],
+        findings: [],
+      });
+    });
+
+    const broken: readonly { why: string; text: string; finding: string }[] = [
+      {
+        why: 'no registry block (the 6.4 gap)',
+        text: REGISTRY_APP.replace(/ {2}registry \{[\s\S]*?\n {2}\}\n/, ''),
+        finding: 'has 0 registry blocks',
+      },
+      {
+        why: "another workload's identity",
+        text: REGISTRY_APP.replace(
+          'identity = var.workload_identities[ local.api.identity ].id',
+          'identity = var.workload_identities[local.collector.identity].id',
+        ),
+        finding: 'is not its own identity_ids entry',
+      },
+      {
+        why: 'a literal registry server',
+        text: REGISTRY_APP.replace(
+          'server   = var.registry_login_server',
+          'server   = "tayzu.azurecr.io"',
+        ),
+        finding: 'server is not var.registry_login_server',
+      },
+      {
+        why: 'an admin user and password instead of the identity',
+        text: REGISTRY_APP.replace(
+          'identity = var.workload_identities[ local.api.identity ].id # spacing differs',
+          'username = "admin"\n    password_secret_name = "registry-password"',
+        ),
+        finding: 'expected exactly server and identity',
+      },
+      {
+        why: 'a password beside the identity',
+        text: REGISTRY_APP.replace(
+          '# spacing differs',
+          '\n    password_secret_name = "registry-password"',
+        ),
+        finding: 'expected exactly server and identity',
+      },
+      {
+        why: 'two registry blocks',
+        text: REGISTRY_APP.replace(
+          '  registry {',
+          '  registry {\n    server   = var.registry_login_server\n    identity = var.workload_identities[local.api.identity].id\n  }\n\n  registry {',
+        ),
+        finding: 'has 2 registry blocks',
+      },
+      {
+        why: 'a dynamic registry block',
+        text: REGISTRY_APP.replace(
+          / {2}registry \{[\s\S]*?\n {2}\}\n/,
+          '  dynamic "registry" {\n    for_each = [1]\n    content {\n      server   = var.registry_login_server\n      identity = var.workload_identities[local.api.identity].id\n    }\n  }\n',
+        ),
+        finding: 'the registry is a dynamic block',
+      },
+      {
+        why: 'no identity block to pull with',
+        text: REGISTRY_JOB.replace(/ {2}identity \{[\s\S]*?\n {2}\}\n/, ''),
+        finding: 'has no identity block',
+      },
+    ];
+
+    it.each(broken)('flags $why', ({ text, finding }) => {
+      const result = registryFindings(text);
+      expect(result.inspected).toHaveLength(1);
+      expect(
+        result.findings.some((line) => line.includes(finding)),
+        `a finding includes "${finding}"; got ${JSON.stringify(result.findings)}`,
+      ).toBe(true);
+    });
+
+    it('ignores other resource types', () => {
+      expect(
+        registryFindings('resource "azurerm_container_registry" "this" {\n  name = "tayzu"\n}\n'),
+      ).toEqual({ inspected: [], findings: [] });
+    });
+  });
+});

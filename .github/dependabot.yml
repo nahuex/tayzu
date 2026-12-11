@@ -32,13 +32,15 @@ updates:
       default-days: 14
 
   # Reads compose.yaml (Cerbos), scripts/ci/Dockerfile.images (postgres, ZAP,
-  # and since 046 task 1.2 Checkov and the OTel Collector contrib image) and
-  # config/cerbos/Dockerfile (the Cerbos sidecar image, 046 task 2.2).
+  # and since 046 task 1.2 Checkov and the OTel Collector contrib image),
+  # config/cerbos/Dockerfile (the Cerbos sidecar image, 046 task 2.2) and
+  # config/otel-collector/Dockerfile (the collector image, 046 task 6.6).
   - package-ecosystem: docker
     directories:
       - /
       - /scripts/ci
       - /config/cerbos
+      - /config/otel-collector
     schedule:
       interval: weekly
     cooldown:

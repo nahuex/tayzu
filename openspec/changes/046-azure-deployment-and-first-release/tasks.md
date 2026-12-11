@@ -361,7 +361,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       `workload_secrets_ready`), for the seven jobs of the design's table (the purge job disabled
       through its variable, the warning and prune jobs daily, the four manual jobs, the sidecar only on
       backfill and reconcile, and the migration role's secret referenced by the migration job only).
-- [ ] 6.6 The collector app (design D6, D8, Q26, Q44). Verify: `apps/api/src/infra-containers.test.ts`
+- [x] 6.6 The collector app (design D6, D8, Q26, Q44). Verify: `apps/api/src/infra-containers.test.ts`
       covers policy `TAYZU_APP_005` (one replica, a VNET-only HTTPS ingress with
       `external_enabled = true` and IP restrictions for the Container Apps and Cloud Shell subnets,
       Q67, its own identity), and `infra-workloads.test.ts` covers the

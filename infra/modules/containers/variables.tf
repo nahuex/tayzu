@@ -30,6 +30,12 @@ variable "cerbos_image" {
   default     = null
 }
 
+variable "otel_collector_image" {
+  description = "The collector image (config/otel-collector/Dockerfile) the collector app's first revision starts from; the release replaces it by digest (design D6, D8, D9)."
+  type        = string
+  default     = null
+}
+
 variable "api_max_replicas" {
   description = "The API app's replica ceiling, the root's per-environment api_max_replicas (design D1, D6; Q33)."
   type        = number

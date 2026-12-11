@@ -105,7 +105,10 @@ The traces pipeline is `memory_limiter` → `transform` → `filter` →
   is off by default. The configuration enables `sending_queue` explicitly with
   `storage: file_storage`. The `file_storage` extension keeps the queue on a
   volume of the collector app (`/var/lib/otelcol/file_storage`), so queued
-  data outlives the collector process. No
+  data outlives the collector process. The volume is an `EmptyDir` (`046`
+  Q88): the queue survives a collector restart and a short ingestion outage,
+  and is lost when the replica is replaced, which is accepted for telemetry.
+  An Azure Files share would need a storage account and an access key. No
   `retry_on_failure` key is set on this exporter (Q56 amends Q44, which had
   asked for both).
 - **Self-telemetry.** The collector's own metrics, at level `normal`, are read
@@ -198,13 +201,14 @@ extension or the AAD proxy sidecar.
   `otel/opentelemetry-collector-contrib:0.165.0` by its multi-arch index
   digest, the `otel-collector` stage of `scripts/ci/Dockerfile.images`. The
   collector test (`apps/api/src/otel-collector.int.test.ts`) reads that stage,
-  and the collector app runs the same image. Dependabot's `docker` entry for
-  `/scripts/ci` proposes updates after its 14-day cooldown. Each bump is
+  and `config/otel-collector/Dockerfile` builds the collector app's image
+  from the same base and digest, adding only the production configuration
+  (`046` task 6.6). Dependabot's `docker` entry for `/scripts/ci` and
+  `/config/otel-collector` proposes updates after its 14-day cooldown, and
+  the two copies of the digest move together. Each bump is
   reviewed like any other pin in `docs/security/dependencies.md`: the
   components' stability levels, renamed component types such as
-  `azuremonitor` → `azure_monitor`, and the advisories. If the collector image
-  is later built from a Dockerfile under `config/otel-collector/`, that
-  directory joins the Dependabot `docker` entry in the same change. The
+  `azuremonitor` → `azure_monitor`, and the advisories. The
   `azure_monitor` exporter and the `azure_auth`, `file_storage`, `transform`
   and `attributes` components are beta, and the `filter` processor is alpha.
   Their configuration can still change between releases, and the tests of

@@ -3076,3 +3076,561 @@ describe("infra/workloads.json: Sidecars and schedules follow each job's design 
     expect(checkJobSchedules(unsafe).length).toBeGreaterThan(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 6.6
+// ---------------------------------------------------------------------------
+
+/*
+ * ## Task 6.6: the collector app (design D6, D8; Q26, Q44, Q65, Q67, Q68)
+ *
+ * Task 6.6 Verify: "`infra-workloads.test.ts` covers the configuration of group 3 carried in the
+ * image, the ingestion connection string as a Key Vault reference read by the collector's
+ * identity, and every other workload's OTLP endpoint pointing at the collector" (the app's shape,
+ * policy `TAYZU_APP_005`, is `infra-containers.test.ts`).
+ *
+ * Requirement "Telemetry is shaped before it leaves the platform"
+ * (`specs/platform-deployment/spec.md`): "All telemetry MUST pass through the platform's collector
+ * before it reaches Azure Monitor. [...] Its configuration MUST be versioned, MUST queue exports
+ * explicitly in persistent storage, and MUST run from a collector image pinned by digest."
+ * Requirement "No secret value is part of the IaC": every Secret-class variable "MUST reach a
+ * workload only as a reference to a Key Vault secret, read through the workload's own identity,
+ * with no exception, including [...] the telemetry ingestion connection string". D6: "every app
+ * and job sets `OTEL_EXPORTER_OTLP_ENDPOINT` to it". D8: "`config/otel-collector/config.yaml` for
+ * the contrib collector pinned by digest", "the `file_storage` extension on a volume of the
+ * collector app (Q44 as amended by Q56)", and "the collector app reads it as a Key Vault reference
+ * through its own identity". The group 3 tests (`otel-collector.int.test.ts`,
+ * `otel-collector-config.test.ts`) run `config/otel-collector/config.yaml` on the image of the
+ * `otel-collector` stage of `scripts/ci/Dockerfile.images`.
+ *
+ * ### Contract (red phase)
+ *
+ * - **The configuration of group 3 carried in the image.** The stock contrib image runs its own
+ *   default configuration (`/etc/otelcol-contrib/config.yaml`, none of D8's rules), so the
+ *   collector app runs an image built from `config/otel-collector/Dockerfile`, as the Cerbos
+ *   sidecar's is from `config/cerbos/Dockerfile` (D7):
+ *   - exactly one `FROM`, the image the group 3 tests run: the `otel-collector` stage of
+ *     `scripts/ci/Dockerfile.images`, by tag and digest;
+ *   - a `COPY` of the production file (`config/otel-collector/config.yaml`, or `config.yaml`
+ *     with that directory as the build context) to the one file the image's command loads with
+ *     `--config`: with no `CMD` and no `ENTRYPOINT`, the base image's own
+ *     `--config /etc/otelcol-contrib/config.yaml` (its `Config.Cmd`, read from the pinned
+ *     image); otherwise a JSON-form `CMD` with exactly one `--config=<path>` (or `--config
+ *     <path>`), a file path, never `env:`, `yaml:` or a URL; an `ENTRYPOINT`, when set, is
+ *     exactly `["/otelcol-contrib"]`;
+ *   - no test overlay or fixture copied in.
+ *   (`.github/dependabot.yml` then covers `/config/otel-collector`: `dependabot-config.test.ts`
+ *   requires it for every pinned `FROM`; task 3.1 and ADR-0030 name this move.)
+ * - **The app runs the image's configuration.** `azurerm_container_app` named
+ *   `tayzu-otel-collector`: one static `container` and no init container; its `image` is a
+ *   containers-module variable (`var.<name>`, declared, pipeline-owned like `var.api_image`),
+ *   never a literal image; no `command` and no `args` (so nothing replaces or adds a `--config`);
+ *   no `volume_mounts` over the configuration file or a directory holding it.
+ * - **The queue's storage is a volume of the app** (D8, Q44, Q56): the container has a
+ *   `volume_mounts` whose `path` is the configuration's `extensions.file_storage.directory` (or
+ *   a parent of it), naming a `volume` block of the app's template. The storage type is left
+ *   open (D8 says "a volume").
+ * - **The app receives every variable the configuration reads**: each `${env:NAME}` of the
+ *   production file is in the `tayzu-otel-collector` entry's `env` or `secrets` of
+ *   `infra/workloads.json`; and the ingress's `target_port` is the port of the configuration's
+ *   OTLP/HTTP receiver (`receivers.otlp.protocols.http.endpoint`).
+ * - **The ingestion connection string is a Key Vault reference read by the collector's
+ *   identity**: the manifest entry holds it in `secrets` (6.2) under an identity no other workload
+ *   has; in `infra/modules/containers`, one local is the manifest's `apps["tayzu-otel-collector"]`
+ *   entry, and the collector app's `identity_ids` reads that local's `identity`, its
+ *   `dynamic "secret"` and its `secret_name` env iterate that local's `secrets`, and the secret
+ *   block's `identity` is the `identity_ids` entry.
+ * - **Every other workload's OTLP endpoint is the collector**: every job and every app but the
+ *   collector sets `OTEL_EXPORTER_OTLP_ENDPOINT` once, in `env`, as one same sole placeholder;
+ *   no workload sets a per-signal `OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_ENDPOINT`; and the
+ *   values maps the API app and the jobs resolve with map that placeholder exactly once to
+ *   `https://` and the collector app's ingress FQDN
+ *   (`azurerm_container_app.otel_collector[0].ingress[0].fqdn`), with no literal address.
+ *
+ * ### Why this fails right now
+ *
+ * `config/otel-collector/Dockerfile` does not exist; the collector app runs the stock contrib
+ * image as a literal (`image = "otel/opentelemetry-collector-contrib:...@sha256:..."`), so it runs
+ * the image's default configuration; and it has no volume for `file_storage`. The variable,
+ * port, Key Vault reference and OTLP endpoint cases already hold (they cover 6.2 and 6.3's work
+ * for the collector).
+ */
+
+const COLLECTOR_APP = 'tayzu-otel-collector';
+const COLLECTOR_DOCKERFILE_PATH = join(repoRoot, 'config', 'otel-collector', 'Dockerfile');
+const COLLECTOR_DOCKERFILE = 'config/otel-collector/Dockerfile';
+const CI_IMAGES_PATH = join(repoRoot, 'scripts', 'ci', 'Dockerfile.images');
+/** The pinned contrib image's `Config.Entrypoint` (`docker image inspect`, 0.165.0). */
+const CONTRIB_ENTRYPOINT = '/otelcol-contrib';
+/** The pinned contrib image's `Config.Cmd`: `["--config", "/etc/otelcol-contrib/config.yaml"]`. */
+const CONTRIB_DEFAULT_ARGS: readonly string[] = ['--config', '/etc/otelcol-contrib/config.yaml'];
+/** The production file as a build source: from the repository root or from its own directory. */
+const CONFIG_SOURCES: ReadonlySet<string> = new Set([
+  'config/otel-collector/config.yaml',
+  './config/otel-collector/config.yaml',
+  'config.yaml',
+  './config.yaml',
+]);
+const OTLP_ENDPOINT_VARIABLE = 'OTEL_EXPORTER_OTLP_ENDPOINT';
+const PER_SIGNAL_ENDPOINTS: readonly string[] = [
+  'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT',
+  'OTEL_EXPORTER_OTLP_METRICS_ENDPOINT',
+  'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT',
+];
+/** `https://` and the collector app's ingress FQDN, as an HCL template. */
+const COLLECTOR_ENDPOINT_TEMPLATE =
+  /"https:\/\/\$\{azurerm_container_app\.otel_collector(?:\[0\])?\.ingress\[0\]\.fqdn\}"/;
+
+/** The image of the `otel-collector` stage of `scripts/ci/Dockerfile.images`, the group 3 image. */
+function groupThreeCollectorImage(): string {
+  const stages = readFileSync(CI_IMAGES_PATH, 'utf8')
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+    .filter((words) => words[0] === 'FROM' && words[2] === 'AS' && words[3] === 'otel-collector');
+  expect(stages, 'scripts/ci/Dockerfile.images has one otel-collector stage').toHaveLength(1);
+  const image = stages[0]?.[1] ?? '';
+  expect(image, 'the otel-collector stage is pinned by tag and digest').toMatch(
+    /^[^\s@]+:[^\s@]+@sha256:[0-9a-f]{64}$/,
+  );
+  return image;
+}
+
+interface DockerInstruction {
+  readonly keyword: string;
+  readonly args: string;
+}
+
+/** A Dockerfile's instructions: comments dropped, continuation lines joined. */
+function dockerInstructions(text: string): DockerInstruction[] {
+  const logical: string[] = [];
+  let current = '';
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (current === '' && (line === '' || line.startsWith('#'))) continue;
+    if (line.endsWith('\\')) {
+      current += `${line.slice(0, -1)} `;
+      continue;
+    }
+    logical.push(current + line);
+    current = '';
+  }
+  if (current !== '') logical.push(current);
+  return logical.map((line) => {
+    const match = /^(\S+)\s*(.*)$/.exec(line);
+    return { keyword: (match?.[1] ?? '').toUpperCase(), args: (match?.[2] ?? '').trim() };
+  });
+}
+
+/** The words of an exec-form (`["a", "b"]`) instruction, or undefined for the shell form. */
+function execForm(args: string): string[] | undefined {
+  if (!args.startsWith('[')) return undefined;
+  try {
+    const parsed = JSON.parse(args) as unknown;
+    if (!Array.isArray(parsed)) return undefined;
+    const words: string[] = [];
+    for (const word of parsed as unknown[]) {
+      if (typeof word !== 'string') return undefined;
+      words.push(word);
+    }
+    return words;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The sources and destination of a `COPY`, its `--flag` options dropped. */
+function copyOperands(args: string): { sources: string[]; destination: string } | undefined {
+  const words = execForm(args) ?? args.split(/\s+/).filter((word) => !word.startsWith('--'));
+  const operands = words.filter((word) => !word.startsWith('--'));
+  const destination = operands.at(-1);
+  if (operands.length < 2 || destination === undefined) return undefined;
+  return { sources: operands.slice(0, -1), destination };
+}
+
+/** The values of every `--config=<v>` and `--config <v>` in a command line. */
+function configFlags(words: readonly string[]): string[] {
+  const values: string[] = [];
+  words.forEach((word, index) => {
+    if (word.startsWith('--config=')) values.push(word.slice('--config='.length));
+    else if (word === '--config') values.push(words[index + 1] ?? '');
+  });
+  return values;
+}
+
+/** The file the image's command loads with `--config`, per the contract above. */
+function imageConfigPaths(instructions: readonly DockerInstruction[]): string[] {
+  const entrypoints = instructions.filter((instruction) => instruction.keyword === 'ENTRYPOINT');
+  const commands = instructions.filter((instruction) => instruction.keyword === 'CMD');
+  const entrypoint = entrypoints.at(-1);
+  const command = commands.at(-1);
+  if (entrypoint !== undefined) {
+    expect(
+      execForm(entrypoint.args),
+      `${COLLECTOR_DOCKERFILE}: an ENTRYPOINT is exactly ["${CONTRIB_ENTRYPOINT}"]`,
+    ).toEqual([CONTRIB_ENTRYPOINT]);
+  }
+  if (command === undefined) {
+    // A Dockerfile ENTRYPOINT clears the base image's CMD; with neither, the base's applies.
+    return entrypoint === undefined ? configFlags(CONTRIB_DEFAULT_ARGS) : [];
+  }
+  const words = execForm(command.args);
+  expect(words, `${COLLECTOR_DOCKERFILE}: CMD is in exec (JSON) form`).toBeDefined();
+  return configFlags(words ?? []);
+}
+
+/** The production file, read with the YAML subset reader (its header requires block style). */
+async function productionCollectorConfig(): Promise<{
+  readonly fileStorageDirectory: string;
+  readonly otlpHttpEndpoint: string;
+  readonly envReferences: string[];
+}> {
+  const { child, parseYaml, textOf } = await import('./__fixtures__/workflow-yaml.js');
+  const text = readFileSync(COLLECTOR_CONFIG_PATH, 'utf8');
+  const root = parseYaml(text);
+  const envReferences = sorted(
+    [...text.matchAll(/\$\{env:([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}/g)].map((m) => m[1] ?? ''),
+  );
+  return {
+    fileStorageDirectory: textOf(
+      child(child(child(root, 'extensions'), 'file_storage'), 'directory'),
+    ),
+    otlpHttpEndpoint: textOf(
+      child(child(child(child(child(root, 'receivers'), 'otlp'), 'protocols'), 'http'), 'endpoint'),
+    ),
+    envReferences,
+  };
+}
+
+/** The collector app's resource block in the containers module, found by its name. */
+function collectorResource(): HclBlock | undefined {
+  const found = moduleBlocks(CONTAINERS_DIR).filter(
+    (block) =>
+      block.kind === 'resource' &&
+      block.labels[0] === 'azurerm_container_app' &&
+      assignments(block.body).get('name') === `"${COLLECTOR_APP}"`,
+  );
+  expect(
+    found.map((block) => block.labels[1]),
+    `infra/modules/containers declares one azurerm_container_app named "${COLLECTOR_APP}"`,
+  ).toHaveLength(1);
+  return found[0];
+}
+
+/** The collector app's containers (static and dynamic) and its template body. */
+function collectorTemplate(): {
+  template: string;
+  containers: { dynamic: boolean; body: string }[];
+} {
+  const collector = collectorResource();
+  const templates = nestedBlocks(collector?.body ?? '', 'template');
+  expect(templates, `${COLLECTOR_APP} has one template`).toHaveLength(1);
+  const template = templates[0]?.body ?? '';
+  return { template, containers: nestedBlocks(template, 'container') };
+}
+
+/** Whether `path` is `mount` or lies under it. */
+function isUnder(path: string, mount: string): boolean {
+  const base = mount.replace(/\/+$/, '');
+  return path === base || path.startsWith(`${base}/`);
+}
+
+/** The local of the containers module bound to the manifest's collector entry. */
+function collectorManifestLocal(): string | undefined {
+  const bound = [...moduleLocals(moduleBlocks(CONTAINERS_DIR))]
+    .filter(([, expression]) =>
+      new RegExp(`\\.apps\\s*\\[\\s*"${COLLECTOR_APP}"\\s*\\]\\s*$`).test(expression.trim()),
+    )
+    .map(([name]) => name);
+  expect(
+    bound,
+    `one local of infra/modules/containers is the manifest's apps["${COLLECTOR_APP}"] entry`,
+  ).toHaveLength(1);
+  return bound[0];
+}
+
+/** The resolution map `templatestring(env.value.value, local.<map>...)` of a workload resource. */
+function valuesMapOf(resource: HclBlock): string | undefined {
+  return /templatestring\(\s*env\.value\.value\s*,\s*local\.(\w+)/.exec(resource.body)?.[1];
+}
+
+describe('infra/workloads.json: the collector app runs the configuration of group 3, reads its ingestion string as a Key Vault reference and receives every OTLP endpoint (046 task 6.6, design D6, D8; Q26, Q44, Q67)', () => {
+  it(`the configuration of group 3 is carried in the image: ${COLLECTOR_DOCKERFILE} is FROM the image the group 3 tests run, pinned by tag and digest`, () => {
+    expect(
+      existsSync(COLLECTOR_DOCKERFILE_PATH),
+      `${COLLECTOR_DOCKERFILE} builds the collector image with the production configuration`,
+    ).toBe(true);
+    const instructions = existsSync(COLLECTOR_DOCKERFILE_PATH)
+      ? dockerInstructions(readFileSync(COLLECTOR_DOCKERFILE_PATH, 'utf8'))
+      : [];
+    const froms = instructions.filter((instruction) => instruction.keyword === 'FROM');
+    expect(
+      froms.map((instruction) => instruction.args),
+      `${COLLECTOR_DOCKERFILE} has exactly one FROM, the otel-collector stage of scripts/ci/Dockerfile.images`,
+    ).toEqual([groupThreeCollectorImage()]);
+  });
+
+  it(`the configuration of group 3 is carried in the image: ${COLLECTOR_DOCKERFILE} copies config/otel-collector/config.yaml to the one file the image's command loads, and no test overlay`, () => {
+    expect(existsSync(COLLECTOR_DOCKERFILE_PATH), `${COLLECTOR_DOCKERFILE} exists`).toBe(true);
+    const instructions = existsSync(COLLECTOR_DOCKERFILE_PATH)
+      ? dockerInstructions(readFileSync(COLLECTOR_DOCKERFILE_PATH, 'utf8'))
+      : [];
+    const copies = instructions
+      .filter((instruction) => instruction.keyword === 'COPY' || instruction.keyword === 'ADD')
+      .map((instruction) => ({
+        keyword: instruction.keyword,
+        operands: copyOperands(instruction.args),
+      }));
+    for (const copy of copies) {
+      expect(
+        copy.operands,
+        `${COLLECTOR_DOCKERFILE}: a ${copy.keyword} has a source and a destination`,
+      ).toBeDefined();
+      for (const source of copy.operands?.sources ?? []) {
+        expect(
+          /overlay|__fixtures__|\.test\./.test(source),
+          `${COLLECTOR_DOCKERFILE} copies no test overlay or fixture (${source})`,
+        ).toBe(false);
+      }
+    }
+    const configCopies = copies.filter(
+      (copy) =>
+        copy.keyword === 'COPY' &&
+        copy.operands?.sources.length === 1 &&
+        CONFIG_SOURCES.has(copy.operands.sources[0] ?? ''),
+    );
+    expect(configCopies, `${COLLECTOR_DOCKERFILE} copies the production file once`).toHaveLength(1);
+    const destination = configCopies[0]?.operands?.destination ?? '';
+    const copiedTo = destination.endsWith('/') ? `${destination}config.yaml` : destination;
+
+    const loaded = imageConfigPaths(instructions);
+    expect(loaded, "the image's command loads exactly one --config").toHaveLength(1);
+    expect(loaded[0] ?? '', 'the --config is a file path, not env:, yaml: or a URL').toMatch(/^\//);
+    expect(loaded[0], "the image's command loads the copied production file").toBe(copiedTo);
+  });
+
+  it(`the collector app runs the image's configuration: one container whose image is a pipeline-owned variable, never the stock image, with no command, no args and no volume over the configuration`, () => {
+    const { template, containers } = collectorTemplate();
+    expect(
+      containers.map((block) => block.dynamic),
+      `${COLLECTOR_APP}: exactly one static container`,
+    ).toEqual([false]);
+    expect(nestedBlocks(template, 'init_container'), `${COLLECTOR_APP}: no init container`).toEqual(
+      [],
+    );
+    const container = assignments(containers[0]?.body ?? '');
+    const image = squash(container.get('image') ?? '');
+    const variable = /^var\.([A-Za-z_][\w-]*)$/.exec(image)?.[1];
+    expect(
+      variable,
+      `${COLLECTOR_APP}: the image is a containers-module variable the release sets by digest, ` +
+        'not a literal (the stock contrib image runs its own default configuration)',
+    ).toBeDefined();
+    expect(
+      blockOf(moduleBlocks(CONTAINERS_DIR), 'variable', variable ?? '<none>'),
+      `infra/modules/containers declares variable "${variable ?? ''}"`,
+    ).toBeDefined();
+    expect(container.has('command'), `${COLLECTOR_APP}: the image's command is kept`).toBe(false);
+    expect(container.has('args'), `${COLLECTOR_APP}: no args replace or add a --config`).toBe(
+      false,
+    );
+
+    const instructions = existsSync(COLLECTOR_DOCKERFILE_PATH)
+      ? dockerInstructions(readFileSync(COLLECTOR_DOCKERFILE_PATH, 'utf8'))
+      : [];
+    const loaded = [
+      ...configFlags(CONTRIB_DEFAULT_ARGS),
+      ...(instructions.length > 0 ? imageConfigPaths(instructions) : []),
+    ];
+    for (const mount of nestedBlocks(containers[0]?.body ?? '', 'volume_mounts')) {
+      const path = /^"([^"]*)"$/.exec(assignments(mount.body).get('path') ?? '')?.[1] ?? '';
+      for (const file of loaded) {
+        expect(
+          isUnder(file, path),
+          `${COLLECTOR_APP}: no volume is mounted over the configuration file ${file} (${path})`,
+        ).toBe(false);
+      }
+    }
+  });
+
+  it("the queue's persistent storage is a volume of the collector app: the configuration's file_storage directory is a volume mount of the container, naming a volume of the template (D8, Q44, Q56)", async () => {
+    const { fileStorageDirectory } = await productionCollectorConfig();
+    expect(fileStorageDirectory, 'extensions.file_storage.directory').toMatch(/^\//);
+    const { template, containers } = collectorTemplate();
+    const volumes = nestedBlocks(template, 'volume')
+      .filter((block) => !block.dynamic)
+      .map((block) => /^"([^"]*)"$/.exec(assignments(block.body).get('name') ?? '')?.[1] ?? '');
+    const mounts = nestedBlocks(containers[0]?.body ?? '', 'volume_mounts').map((block) => {
+      const attributes = assignments(block.body);
+      return {
+        name: /^"([^"]*)"$/.exec(attributes.get('name') ?? '')?.[1] ?? '',
+        path: /^"([^"]*)"$/.exec(attributes.get('path') ?? '')?.[1] ?? '',
+      };
+    });
+    const storage = mounts.filter(
+      (mount) => mount.path !== '' && isUnder(fileStorageDirectory, mount.path),
+    );
+    expect(
+      storage.map((mount) => mount.path),
+      `${COLLECTOR_APP}: a volume_mounts holds ${fileStorageDirectory}`,
+    ).toHaveLength(1);
+    expect(
+      volumes,
+      `${COLLECTOR_APP}: the template declares the volume that mount names`,
+    ).toContain(storage[0]?.name ?? '<none>');
+  });
+
+  it('the collector app receives every variable its configuration reads, and its ingress targets the OTLP/HTTP receiver of the configuration', async () => {
+    const { envReferences, otlpHttpEndpoint } = await productionCollectorConfig();
+    expect(
+      envReferences,
+      'the configuration reads its connection string and identity from the environment',
+    ).toEqual(expect.arrayContaining(['APPLICATIONINSIGHTS_CONNECTION_STRING', 'AZURE_CLIENT_ID']));
+    const collector = appOf(COLLECTOR_APP);
+    expect(collector, `infra/workloads.json holds the ${COLLECTOR_APP} app`).toBeDefined();
+    const received = [...names(collector?.env ?? []), ...names(collector?.secrets ?? [])];
+    for (const name of envReferences) {
+      expect(
+        received,
+        `${COLLECTOR_APP} receives ${name}, which the configuration reads`,
+      ).toContain(name);
+    }
+
+    const port = /:(\d+)$/.exec(otlpHttpEndpoint)?.[1];
+    expect(port, 'receivers.otlp.protocols.http.endpoint has a port').toBeDefined();
+    const ingress = nestedBlocks(collectorResource()?.body ?? '', 'ingress');
+    expect(ingress, `${COLLECTOR_APP} has one ingress`).toHaveLength(1);
+    expect(
+      assignments(ingress[0]?.body ?? '').get('target_port'),
+      `${COLLECTOR_APP}: the ingress targets the OTLP/HTTP receiver`,
+    ).toBe(port);
+  });
+
+  it("the ingestion connection string is a Key Vault reference read by the collector's identity: its own manifest identity, and the app's identity, Key Vault secrets and secret env all from the collector's manifest entry", () => {
+    const variable = collectorConnectionVariable();
+    const collector = appOf(COLLECTOR_APP);
+    expect(
+      collector?.secrets.find((secret) => secret['name'] === variable),
+      `${COLLECTOR_APP}: ${variable} is a Key Vault secret of the collector`,
+    ).toBeDefined();
+    expect(collector?.identity, `${COLLECTOR_APP}: identity`).toBe(
+      D6_APP_IDENTITIES[COLLECTOR_APP],
+    );
+    for (const workload of manifestWorkloads()) {
+      if (workload.name === COLLECTOR_APP) continue;
+      expect(
+        workload.identity,
+        `${workload.name} does not share the collector's identity`,
+      ).not.toBe(collector?.identity);
+    }
+
+    const local = collectorManifestLocal() ?? '<none>';
+    const resource = collectorResource();
+    const body = resource?.body ?? '';
+    const identityBlocks = nestedBlocks(body, 'identity');
+    expect(identityBlocks, `${COLLECTOR_APP} has one identity block`).toHaveLength(1);
+    const identityIds = /^\s*identity_ids\s*=\s*\[\s*(.*\S)\s*\]\s*$/m.exec(
+      identityBlocks[0]?.body ?? '',
+    )?.[1];
+    expect(identityIds, `${COLLECTOR_APP}: identity_ids names one identity`).toBeDefined();
+    expect(
+      squash(identityIds ?? ''),
+      `${COLLECTOR_APP}: the identity is the collector entry's (local.${local}.identity)`,
+    ).toContain(`local.${local}.identity`);
+
+    const secretBlocks = nestedBlocks(body, 'secret');
+    expect(secretBlocks.length, `${COLLECTOR_APP} has a secret block`).toBeGreaterThan(0);
+    for (const block of secretBlocks) {
+      expect(
+        squash(assignments(block.body).get('for_each') ?? ''),
+        `${COLLECTOR_APP}: the secret block iterates the collector entry's secrets`,
+      ).toBe(`local.${local}.secrets`);
+      const content = nestedBlocks(block.body, 'content');
+      expect(
+        squash(assignments(content[0]?.body ?? '').get('identity') ?? ''),
+        `${COLLECTOR_APP}: the Key Vault reference is read with the collector's identity`,
+      ).toBe(squash(identityIds ?? '<none>'));
+    }
+    const secretEnv = nestedBlocks(body, 'env').filter((block) =>
+      /^\s*secret_name\s*=/m.test(block.body),
+    );
+    expect(secretEnv.length, `${COLLECTOR_APP} maps a secret into its environment`).toBeGreaterThan(
+      0,
+    );
+    for (const block of secretEnv) {
+      expect(
+        squash(assignments(block.body).get('for_each') ?? ''),
+        `${COLLECTOR_APP}: the secret env iterates the collector entry's secrets`,
+      ).toBe(`local.${local}.secrets`);
+    }
+  });
+
+  it(`every other workload's OTLP endpoint points at the collector: each job and app but the collector sets ${OTLP_ENDPOINT_VARIABLE} once, as one same placeholder, and no per-signal endpoint`, () => {
+    const placeholders = new Set<string>();
+    for (const workload of manifestWorkloads()) {
+      const all = [...names(workload.env), ...names(workload.secrets), ...workload.startEnv];
+      for (const name of PER_SIGNAL_ENDPOINTS) {
+        expect(all, `${workload.name} sets no per-signal endpoint`).not.toContain(name);
+      }
+      if (workload.name === COLLECTOR_APP) continue;
+      expect(
+        all.filter((name) => name === OTLP_ENDPOINT_VARIABLE),
+        `${workload.name} sets ${OTLP_ENDPOINT_VARIABLE} once`,
+      ).toHaveLength(1);
+      const value = envValue(workload, OTLP_ENDPOINT_VARIABLE);
+      const sole = solePlaceholder(value);
+      expect(
+        sole,
+        `${workload.name}: ${OTLP_ENDPOINT_VARIABLE} is exactly one placeholder in env`,
+      ).toBeDefined();
+      if (sole !== undefined) placeholders.add(sole);
+    }
+    expect(
+      [...placeholders],
+      `every workload's ${OTLP_ENDPOINT_VARIABLE} names one same placeholder`,
+    ).toHaveLength(1);
+  });
+
+  it(`every other workload's OTLP endpoint points at the collector: the API's and the jobs' values maps resolve that placeholder to https:// and the collector app's ingress FQDN, never a literal address`, () => {
+    const placeholderName = solePlaceholder(envValue(apiApp(), OTLP_ENDPOINT_VARIABLE));
+    expect(
+      placeholderName,
+      `${API_APP}: ${OTLP_ENDPOINT_VARIABLE} is one placeholder`,
+    ).toBeDefined();
+    const containers = moduleBlocks(CONTAINERS_DIR);
+    const locals = moduleLocals(containers);
+    const api = blockOf(containers, 'resource', 'azurerm_container_app', 'api');
+    const resolvers = [api, ...containerJobs()].filter(
+      (resource): resource is HclBlock => resource !== undefined,
+    );
+    expect(resolvers.length, 'the API app and the jobs are declared').toBeGreaterThan(1);
+    for (const resource of resolvers) {
+      const where = `${resource.file}: ${resource.labels[0] ?? ''}.${resource.labels[1] ?? ''}`;
+      const map = valuesMapOf(resource);
+      expect(map, `${where} resolves its env with templatestring(..., local.<map>)`).toBeDefined();
+      const reachable = expandLocals(`local.${map ?? '<none>'}`, locals);
+      const mappings = [
+        ...reachable.matchAll(
+          new RegExp(`^\\s*${placeholderName ?? '<none>'}\\s*=(?![=>])\\s*(.*\\S)\\s*$`, 'gm'),
+        ),
+      ].map((match) => match[1] ?? '');
+      expect(
+        mappings,
+        `${where}: local.${map ?? ''} maps ${placeholderName ?? ''} exactly once`,
+      ).toHaveLength(1);
+      const mapping = mappings[0] ?? '';
+      expect(
+        COLLECTOR_ENDPOINT_TEMPLATE.test(mapping),
+        `${where}: ${placeholderName ?? ''} is https:// and the collector app's ingress FQDN`,
+      ).toBe(true);
+      expect(IPV4_LITERAL.test(mapping), `${where}: the endpoint holds no literal address`).toBe(
+        false,
+      );
+      expect(
+        [...mapping.matchAll(/"https?:\/\/([^"$]*)/g)]
+          .map((m) => m[1] ?? '')
+          .filter((host) => host !== ''),
+        `${where}: the endpoint names no literal host`,
+      ).toEqual([]);
+    }
+  });
+});

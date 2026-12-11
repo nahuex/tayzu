@@ -68,6 +68,12 @@ resource "azurerm_container_app" "api" {
     identity_ids = [var.workload_identities[local.api.identity].id]
   }
 
+  # Pulls with its own identity's AcrPull, never an admin user (design D5, Q39).
+  registry {
+    server   = var.registry_login_server
+    identity = var.workload_identities[local.api.identity].id
+  }
+
   dynamic "secret" {
     for_each = local.api.secrets
     content {
@@ -171,13 +177,14 @@ resource "azurerm_container_app" "api" {
 # The telemetry collector, one replica (design D6, D8). Its ingress is
 # external inside the internal environment so that the operator path reaches
 # it, and admits only the Container Apps infrastructure subnet and Cloud
-# Shell's container subnet (Q67; policy TAYZU_NET_004). The image is the
-# contrib collector pinned in scripts/ci/Dockerfile.images (stage
-# otel-collector). Its variables and Key Vault references are the manifest's
-# tayzu-otel-collector entry: the ingestion connection string is a Key Vault
-# reference read with the collector's own identity, with no container-secret
-# exception (design D4, D8; Q26; task 6.2). Task 6.6 completes its
-# configuration.
+# Shell's container subnet (Q67; policies TAYZU_NET_004 and TAYZU_APP_005).
+# The image is built from config/otel-collector/Dockerfile: the contrib
+# collector pinned in scripts/ci/Dockerfile.images (stage otel-collector) with
+# config/otel-collector/config.yaml, which its own command loads, so the
+# container sets no command or args. Its variables and Key Vault references
+# are the manifest's tayzu-otel-collector entry: the ingestion connection
+# string is a Key Vault reference read with the collector's own identity, with
+# no container-secret exception (design D4, D8; Q26; task 6.2).
 resource "azurerm_container_app" "otel_collector" {
   count = var.workload_secrets_ready ? 1 : 0
 
@@ -190,6 +197,12 @@ resource "azurerm_container_app" "otel_collector" {
   identity {
     type         = "UserAssigned"
     identity_ids = [var.workload_identities[local.collector.identity].id]
+  }
+
+  # Pulls with its own identity's AcrPull, never an admin user (design D5, Q39).
+  registry {
+    server   = var.registry_login_server
+    identity = var.workload_identities[local.collector.identity].id
   }
 
   dynamic "secret" {
@@ -205,11 +218,25 @@ resource "azurerm_container_app" "otel_collector" {
     min_replicas = 1
     max_replicas = 1
 
+    # The exporter queue's persistent storage, the file_storage directory of
+    # config/otel-collector/config.yaml (design D8; Q44, Q56). EmptyDir lives
+    # as long as the replica: the queue survives a collector restart and a
+    # short ingestion outage, not the replacement of the replica.
+    volume {
+      name         = "file-storage"
+      storage_type = "EmptyDir"
+    }
+
     container {
       name   = "otel-collector"
-      image  = "otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea"
+      image  = var.otel_collector_image
       cpu    = 0.5
       memory = "1Gi"
+
+      volume_mounts {
+        name = "file-storage"
+        path = "/var/lib/otelcol/file_storage"
+      }
 
       dynamic "env" {
         for_each = local.collector.env
@@ -251,6 +278,11 @@ resource "azurerm_container_app" "otel_collector" {
   lifecycle {
     # The pipeline owns the images, always by digest (design D6, D9; Q28).
     ignore_changes = [template[0].container[0].image]
+
+    precondition {
+      condition     = var.otel_collector_image != null
+      error_message = "The collector app needs the collector image (config/otel-collector/Dockerfile; design D6, D8)."
+    }
 
     precondition {
       condition = alltrue([
