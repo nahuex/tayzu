@@ -75,15 +75,17 @@ paths = [
 
 # Scoped allowlist for the public id of Azure's built-in "Key Vault Secrets
 # User" role, which the 046 secrets-gate policy test (task 6.5) matches in
-# rendered role assignments. It is a documented, tenant-independent role
-# definition id, not a credential; it is matched exactly, only in this file.
-# Approved by the human in chat on 2026-12-11.
+# rendered role assignments, and the secret-scoped reads test (task 7.1)
+# matches in the identities module. It is a documented, tenant-independent
+# role definition id, not a credential; it is matched exactly, only in these
+# files. Approved by the human in chat on 2026-12-11 (both files).
 [[allowlists]]
-description = "046 infra test: built-in Key Vault Secrets User role definition id"
+description = "046 infra tests: built-in Key Vault Secrets User role definition id"
 condition = "AND"
 regexes = [
   '''4633458b\-17de\-408a\-b874\-0445c86b69e6''',
 ]
 paths = [
   '''^apps/api/src/infra-containers\.test\.ts$''',
+  '''^apps/api/src/infra-identities\.test\.ts$''',
 ]
