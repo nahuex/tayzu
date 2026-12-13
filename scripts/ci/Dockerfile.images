@@ -1,5 +1,5 @@
 # Pinned image digests used by scripts/ci/dast.sh. Never built: it exists so
 # Dependabot's `docker` ecosystem (.github/dependabot.yml) can read and bump
 # the pins, and dast.sh reads the FROM lines from here (task 13.12).
-FROM postgres:18@sha256:2ea8630df176ad090ec92136dee850397c5af8781e4bcf2e4162593691c61bbc AS postgres
+FROM postgres:19@sha256:4ea94de574c17f0372722806c949757050fbb1cd7648410fe45d6bba275cc00e AS postgres
 FROM ghcr.io/zaproxy/zaproxy@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef AS zap
