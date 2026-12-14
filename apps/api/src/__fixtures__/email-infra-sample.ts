@@ -13,6 +13,9 @@
  *   DMARC records in the zone of the public host name.
  * - the ACS resource, the email service and the domain carry `location = "global"` as the
  *   top-level argument, never in `body` (Q41, Q89).
+ * - the ACS resource links the domain only once `workload_secrets_ready` is on, which the
+ *   root passes through: `linkedDomains = var.workload_secrets_ready ?
+ *   [azapi_resource.domain.id] : []` (Q90: Azure links only a verified domain).
  *
  * Never part of `infra/`.
  */
@@ -67,6 +70,7 @@ module "email" {
   sender_username            = local.email_sender_username
   dns_zone_name              = var.public_host_name
   operator_group_object_id   = var.operator_group_object_id
+  workload_secrets_ready     = var.workload_secrets_ready
   sender_principal_ids = {
     api             = module.identities.workload_identities["api"].principal_id
     "purge-warning" = module.identities.workload_identities["purge-warning"].principal_id
@@ -150,6 +154,10 @@ variable "sender_principal_ids" {
   type = map(string)
 }
 
+variable "workload_secrets_ready" {
+  type = bool
+}
+
 resource "azapi_resource" "communication" {
   type      = "Microsoft.Communication/communicationServices@2026-03-18"
   name      = var.communication_service_name
@@ -160,7 +168,7 @@ resource "azapi_resource" "communication" {
     properties = {
       dataLocation     = "Europe"
       disableLocalAuth = true
-      linkedDomains    = [azapi_resource.domain.id]
+      linkedDomains    = var.workload_secrets_ready ? [azapi_resource.domain.id] : []
     }
   }
 }

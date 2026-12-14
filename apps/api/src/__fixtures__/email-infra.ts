@@ -1,6 +1,6 @@
 /**
  * The static readings of the email setup (`046` task 7.3; design D3, D5, D6; Resolved
- * decisions Q3, Q41, Q55, Q80; N25), shared by `apps/api/src/infra-email.test.ts` and the
+ * decisions Q3, Q41, Q55, Q80, Q89, Q90; N25), shared by `apps/api/src/infra-email.test.ts` and the
  * assignee block of `apps/api/src/infra-workloads.test.ts`. They answer what the pinned
  * Checkov cannot: Checkov makes no connection across modules, counts no resource, and does
  * not render a value built from `data.*` or from an unset root variable.
@@ -18,7 +18,9 @@
  *   `principal-id:api`;
  * - a child module's variables are the root's arguments of its `module` block, evaluated so,
  *   over the module's own defaults. An argument that cannot be evaluated (another module's
- *   output, a resource attribute) is left out, and whatever reads it fails with that reason.
+ *   output, a resource attribute) is left out, and whatever reads it fails with that reason;
+ * - in the ACS resource's `linkedDomains` only, `azapi_resource.<label>.id` of each azapi
+ *   resource of its module is bound to the marker `azapi-id:<label>` (`azapiIdMarker`).
  *
  * Nothing here guesses: a reading that cannot evaluate what it needs reports a finding
  * naming the resource and the reason.
@@ -481,11 +483,35 @@ function evaluateArgument(
   entry: Located,
   expr: Expr | undefined,
   scenario: Scenario,
+  bindings?: ReadonlyMap<string, HclValue>,
 ): HclValue {
   return evaluate(expr ?? NULL_EXPR, {
     module: entry.module,
     variables: moduleVariables(tree, entry.source, scenario),
+    ...(bindings === undefined ? {} : { bindings }),
   });
+}
+
+/** The marker `azapi_resource.<label>.id` evaluates to in the linked-domain reading. */
+export function azapiIdMarker(label: string): string {
+  return `azapi-id:${label}`;
+}
+
+/** `azapi_resource.<label>.id` of each azapi resource of a module, bound to its marker. */
+function azapiIdBindings(module: HclModule): ReadonlyMap<string, HclValue> {
+  return map([
+    [
+      'azapi_resource',
+      map(
+        module.blocks
+          .filter((block) => block.type === 'resource' && block.labels[0] === 'azapi_resource')
+          .map((block) => {
+            const label = block.labels[1] ?? '';
+            return [label, map([['id', azapiIdMarker(label)]])] as const;
+          }),
+      ),
+    ],
+  ]);
 }
 
 function describeScenario(scenario: Scenario): string {
@@ -570,8 +596,10 @@ function evaluateString(
  * The ACS resource, the email service, the domain and the single sender: each declared
  * exactly once under `infra/`, in the email module, through azapi, with no count or
  * for_each; the service and the ACS resource in the environment's resource group; the
- * domain under the service, one label under the public host name, linked to the ACS
- * resource; the sender under the domain, its name and username one same local part; the
+ * domain under the service, one label under the public host name; the ACS resource's
+ * `body.properties.linkedDomains` exactly `[azapi_resource.<domain>.id]` with the
+ * `workload_secrets_ready` gate on and `[]` with it off, since Azure links only a verified
+ * domain (Q90); the sender under the domain, its name and username one same local part; the
  * location the top-level argument, `"global"` on the ACS resource and the service (none or
  * `"global"` on the domain and the sender), never in the body (Q41, Q89). And no azurerm ACS
  * or email resource anywhere (Q41; the secrets check of task 5.4).
@@ -666,38 +694,36 @@ export function readEmailResources(
   locationIs(domain, 'the domain', false);
   locationIs(sender, 'the sender', false);
 
-  if (acs !== undefined && domain !== undefined) {
-    const linked = bodyProperty(acs, ['properties', 'linkedDomains']);
-    const associations = acs.module.blocks.filter(
-      (block) =>
-        block.type === 'resource' &&
-        block.labels[0] === 'azurerm_communication_service_email_domain_association',
-    );
-    const linkedByBody =
-      linked?.kind === 'tuple' &&
-      linked.items.length === 1 &&
-      dotted(linked.items[0]) === `azapi_resource.${label(domain)}.id`;
-    const linkedByAssociation =
-      linked === undefined &&
-      associations.length === 1 &&
-      associations.every(
-        (block) =>
-          dotted(attribute(block.body, 'communication_service_id')?.expression) ===
-            `azapi_resource.${label(acs)}.id` &&
-          dotted(attribute(block.body, 'email_service_domain_id')?.expression) ===
-            `azapi_resource.${label(domain)}.id`,
-      );
-    if (!linkedByBody && !linkedByAssociation) {
-      findings.push(
-        `the ACS resource is not linked to exactly the domain: body.properties.linkedDomains = ` +
-          `[azapi_resource.${label(domain)}.id], or one association resource`,
-      );
-    }
-  }
+  // Resolved decision Q90: Azure links only a verified domain, so the ACS resource's
+  // body.properties.linkedDomains is exactly [the domain's id] when workload_secrets_ready is
+  // on and [] when it is off. Evaluated per scenario, with each azapi resource's id of the
+  // ACS resource's module bound to a marker.
+  const linked = bodyProperty(acs, ['properties', 'linkedDomains']);
+  const domainId = `azapi_resource.${label(domain)}.id`;
 
   const values: EmailValues[] = [];
   for (const scenario of all) {
     const where = describeScenario(scenario);
+    if (acs !== undefined && domain !== undefined) {
+      const what = "the ACS resource's body.properties.linkedDomains";
+      const expected = scenario.gate ? [azapiIdMarker(label(domain))] : [];
+      const shown = scenario.gate ? `[${domainId}]` : '[]';
+      try {
+        const value = evaluateArgument(tree, acs, linked, scenario, azapiIdBindings(acs.module));
+        if (
+          !Array.isArray(value) ||
+          value.length !== expected.length ||
+          value.some((item, index) => item !== expected[index])
+        ) {
+          findings.push(
+            `${where}: ${what} is not ${shown} (Q90: the domain is linked exactly when ` +
+              `workload_secrets_ready is on)`,
+          );
+        }
+      } catch (error) {
+        findings.push(`${where}: ${what} cannot be evaluated: ${messageOf(error)}`);
+      }
+    }
     const text = (entry: Located | undefined, expr: Expr | undefined, what: string) =>
       evaluateString(tree, entry, expr, scenario, what, findings);
     const group = resourceGroupOf(scenario);

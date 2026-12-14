@@ -1,7 +1,7 @@
 # The `email` module of design D1 (046): Azure Communication Services and its
 # email resources, the narrow `Tayzu ACS Email Sender` role with its
 # assignments, and the sending domain's SPF, DKIM and DMARC records (design
-# D3, D5; Q3, Q41, Q55, Q80, Q89; N25). They are in one module because
+# D3, D5; Q3, Q41, Q55, Q80, Q89, Q90; N25). They are in one module because
 # Checkov makes no connection across modules (policies TAYZU_ACS_001 to
 # TAYZU_ACS_003). The names come from root locals, which also build the
 # workloads' ACS_ENDPOINT and EMAIL_SENDER_ADDRESS, so no output of this
@@ -16,8 +16,10 @@
 # Entra tokens authenticate (`048` D13). ACS is global and keeps its data in
 # Europe (Q3); the location is the top-level argument, never in the body
 # (Q89; policies TAYZU_ACS_002 and TAYZU_NET_006). Azure links only a
-# verified domain, so the first apply that reaches this resource follows the
-# domain's verification (`049`).
+# verified domain, so the domain is linked only once `049` has verified it
+# (Domain, SPF, DKIM, DKIM2), behind the same workload_secrets_ready gate as
+# the apps, the jobs and the role assignments; the first apply leaves it
+# unlinked (Q90).
 resource "azapi_resource" "communication" {
   type      = "Microsoft.Communication/communicationServices@2026-03-18"
   name      = var.communication_service_name
@@ -28,7 +30,7 @@ resource "azapi_resource" "communication" {
     properties = {
       dataLocation     = "Europe"
       disableLocalAuth = true
-      linkedDomains    = [azapi_resource.domain.id]
+      linkedDomains    = var.workload_secrets_ready ? [azapi_resource.domain.id] : []
     }
   }
 }

@@ -8,6 +8,14 @@ variable "environment" {
   type = string
 }
 
+# The secrets gate of the root (design D5, N10): the domain is linked only once it is on
+# (Resolved decision Q90). The policy does not read linkedDomains; the conditional proves the
+# ACS resource is still graded with it.
+variable "workload_secrets_ready" {
+  type    = bool
+  default = false
+}
+
 locals {
   resource_group_id = "/subscriptions/sub/resourceGroups/rg"
 }
@@ -16,7 +24,8 @@ locals {
 # Pass.
 # ---------------------------------------------------------------------------
 
-# The ACS resource, location "global" as the top-level argument.
+# The ACS resource, location "global" as the top-level argument, the domain linked behind
+# the secrets gate (Q90).
 resource "azapi_resource" "acs" {
   type      = "Microsoft.Communication/communicationServices@2026-03-18"
   name      = "tayzu-${var.environment}-acs"
@@ -27,7 +36,7 @@ resource "azapi_resource" "acs" {
     properties = {
       dataLocation     = "Europe"
       disableLocalAuth = true
-      linkedDomains    = [azapi_resource.domain.id]
+      linkedDomains    = var.workload_secrets_ready ? [azapi_resource.domain.id] : []
     }
   }
 }

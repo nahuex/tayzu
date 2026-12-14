@@ -1,5 +1,5 @@
 /**
- * `046` task 7.3 (design D3, D5, D6; Resolved decisions Q3, Q41, Q55, Q80, Q89; N25): the email
+ * `046` task 7.3 (design D3, D5, D6; Resolved decisions Q3, Q41, Q55, Q80, Q89, Q90; N25): the email
  * resource and its narrow role. D5: "**Email** (C1, Q55): a custom role definition, `Tayzu
  * ACS Email Sender`, holding only `Microsoft.Communication/CommunicationServices/Read`,
  * `Microsoft.Communication/CommunicationServices/Write` and
@@ -47,8 +47,13 @@
  *     the secrets check of task 5.4 already refuses them as key-bearing);
  *   - the ACS resource and the email service in the environment's resource group
  *     (`parent_id` evaluates to `data.azurerm_resource_group.environment.id`), the domain
- *     under the service, the sender under the domain, the ACS resource linked to exactly the
- *     domain (`body.properties.linkedDomains`, or one association resource);
+ *     under the service, the sender under the domain;
+ *   - Resolved decision Q90 (Azure links only a verified email domain): the ACS resource's
+ *     `body.properties.linkedDomains`, evaluated per scenario, is exactly
+ *     `[azapi_resource.<the domain>.id]` with the `workload_secrets_ready` gate on and `[]`
+ *     with it off, as `linkedDomains = var.workload_secrets_ready ?
+ *     [azapi_resource.domain.id] : []` gives; an ungated, inverted or otherwise gated link,
+ *     a link to another resource, or no `linkedDomains`, is found;
  *   - the dedicated domain is one DNS label under the public host name (so it is in D3's zone
  *     and is not the web host itself), whatever the host name; the sender's name and
  *     `body.properties.username` are one same local part;
@@ -106,6 +111,10 @@
  * `infra/modules/email` declares nothing and the root does not call it: the readings report
  * the missing resources, role and records, and the policies evaluate nothing on the real tree,
  * so the "evaluates and passes" cases fail. The policies' zero-failed cases and self-tests pass.
+ *
+ * Amendment (Resolved decision Q90, red): `infra/modules/email` links the domain with no gate
+ * (`linkedDomains = [azapi_resource.domain.id]`), so the readings find the link with the gate
+ * off. TAYZU_ACS_002 does not read `linkedDomains` and is unchanged; the gate is read here.
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -382,6 +391,19 @@ describe('infra: the email resource: Europe, a dedicated domain, tracking off, a
     expect(email.findings, 'the email resources').toEqual([]);
   });
 
+  it('the ACS resource links the domain exactly when workload_secrets_ready is on: [the domain id] with the gate on, [] with it off (Resolved decision Q90)', () => {
+    const { all, email } = readReal();
+    expect(email.acsLabel, 'the email module declares the ACS resource').toBeDefined();
+    expect(
+      all.map(({ gate }) => gate),
+      'every environment and host is read with the gate off and on',
+    ).toEqual(expect.arrayContaining([false, true]));
+    expect(
+      email.findings.filter((finding) => /linkedDomains/.test(finding)),
+      "the ACS resource's body.properties.linkedDomains per scenario",
+    ).toEqual([]);
+  });
+
   it('the dedicated domain follows the public host name: a different host name gives a different domain under it', () => {
     const { email } = readReal();
     for (const host of SAMPLE_HOSTS) {
@@ -571,6 +593,16 @@ interface ReadingCase {
   readonly finding: RegExp;
 }
 
+/** The compliant sample's link of the domain, gated by `workload_secrets_ready` (Q90). */
+const GATED_LINK =
+  'linkedDomains    = var.workload_secrets_ready ? [azapi_resource.domain.id] : []';
+/** The domain linked while the gate is off (Q90: Azure links only a verified domain). */
+const LINKED_WITH_GATE_OFF =
+  /gate off: the ACS resource's body\.properties\.linkedDomains is not \[\] \(Q90/;
+/** The domain not linked exactly once the gate is on. */
+const NOT_LINKED_WITH_GATE_ON =
+  /gate on: the ACS resource's body\.properties\.linkedDomains is not \[azapi_resource\.domain\.id\] \(Q90/;
+
 const ACS_LOCATION =
   'parent_id = var.resource_group_id\n  location  = "global"\n\n  body = {\n    properties = {\n      dataLocation     = "Europe"';
 
@@ -667,10 +699,83 @@ const READING_CASES: readonly ReadingCase[] = [
     finding: /the ACS resource's parent_id is not the environment's resource group/,
   },
   {
-    name: 'the ACS resource not linked to the domain',
-    edits: [{ file: 'email', from: 'linkedDomains    = [azapi_resource.domain.id]', to: '' }],
+    name: 'the domain linked with no gate (Q90)',
+    edits: [
+      { file: 'email', from: GATED_LINK, to: 'linkedDomains    = [azapi_resource.domain.id]' },
+    ],
     reading: 'email',
-    finding: /not linked to exactly the domain/,
+    finding: LINKED_WITH_GATE_OFF,
+  },
+  {
+    name: 'the gate inverted (Q90)',
+    edits: [
+      {
+        file: 'email',
+        from: GATED_LINK,
+        to: 'linkedDomains    = var.workload_secrets_ready ? [] : [azapi_resource.domain.id]',
+      },
+    ],
+    reading: 'email',
+    finding: NOT_LINKED_WITH_GATE_ON,
+  },
+  {
+    name: 'the link gated on another variable (Q90)',
+    edits: [
+      {
+        file: 'email',
+        from: GATED_LINK,
+        to: 'linkedDomains    = var.link_domain ? [azapi_resource.domain.id] : []',
+      },
+      {
+        file: 'email',
+        from: 'variable "workload_secrets_ready" {',
+        to: 'variable "link_domain" {\n  type    = bool\n  default = true\n}\n\nvariable "workload_secrets_ready" {',
+      },
+    ],
+    reading: 'email',
+    finding: LINKED_WITH_GATE_OFF,
+  },
+  {
+    name: "the email module's gate set to a constant by the root (Q90)",
+    edits: [
+      {
+        file: 'root',
+        from: 'workload_secrets_ready     = var.workload_secrets_ready',
+        to: 'workload_secrets_ready     = true',
+      },
+    ],
+    reading: 'email',
+    finding: LINKED_WITH_GATE_OFF,
+  },
+  {
+    name: 'a link to a resource other than the domain (Q90)',
+    edits: [
+      {
+        file: 'email',
+        from: GATED_LINK,
+        to: 'linkedDomains    = var.workload_secrets_ready ? [azapi_resource.email_service.id] : []',
+      },
+    ],
+    reading: 'email',
+    finding: NOT_LINKED_WITH_GATE_ON,
+  },
+  {
+    name: 'the domain linked twice (Q90)',
+    edits: [
+      {
+        file: 'email',
+        from: GATED_LINK,
+        to: 'linkedDomains    = var.workload_secrets_ready ? [azapi_resource.domain.id, azapi_resource.domain.id] : []',
+      },
+    ],
+    reading: 'email',
+    finding: NOT_LINKED_WITH_GATE_ON,
+  },
+  {
+    name: 'no linkedDomains on the ACS resource (Q90)',
+    edits: [{ file: 'email', from: GATED_LINK, to: '' }],
+    reading: 'email',
+    finding: NOT_LINKED_WITH_GATE_ON,
   },
   {
     name: 'an azurerm email resource',
