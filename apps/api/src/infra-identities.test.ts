@@ -118,6 +118,12 @@ import {
   type HclModule,
   type HclValue,
 } from './__fixtures__/hcl-eval.js';
+import {
+  MAINTENANCE_ACTIONS,
+  MAINTENANCE_ROLE_NAME,
+  MAINTENANCE_VARIABLE,
+  readMaintenanceRole,
+} from './__fixtures__/maintenance-role.js';
 
 const POLICIES = [
   { id: 'TAYZU_ID_001', about: 'every container app and job has one user-assigned identity' },
@@ -2195,5 +2201,698 @@ resource "azurerm_role_assignment" "collector_ingestion" {
     expect(readCollectorIngestion(tree(changes), roles, environments).findings.join('\n')).toMatch(
       finding,
     );
+  });
+});
+
+// =======================================================================================
+// `046` task 7.4 (design D5, C4 item 4; Q75, Q76): the maintenance identity starts only its
+// three jobs.
+// =======================================================================================
+
+/*
+ * D5: "**Maintenance** (C4 item 4): a custom role allowing only to read and start jobs
+ * (`Microsoft.App/jobs/read`, `Microsoft.App/jobs/start/action`; task 1.2 confirms the
+ * names), assigned at the scope of the three jobs to the maintenance workflow's federated
+ * identity." Q76: its principal id comes from "the required, uncommitted root variable
+ * `maintenance_identity_principal_id`". D6: the maintenance jobs are
+ * `tayzu-backfill-user-blueprint`, `tayzu-reconcile-users` and `tayzu-cancel-org-deletion`.
+ *
+ * Spec scenario "The maintenance identity starts only its three jobs"
+ * (`specs/platform-deployment/spec.md`):
+ *
+ * - **WHEN** the maintenance identity's role and the maintenance workflow are compared
+ * - **THEN** the role's scope is exactly the reversal, backfill and reconcile jobs, and those
+ *   are the jobs the workflow starts
+ *
+ * The second half (the jobs the workflow starts) is in `identity-maintenance-workflow.test.ts`.
+ *
+ * ## Contract (red phase: the root declares no maintenance role)
+ *
+ * - Policy `TAYZU_ID_004` (`infra/__fixtures__/checkov/TAYZU_ID_004.yaml`): the role
+ *   definition named `Tayzu Maintenance Job Starter` holds exactly the two actions (D5's
+ *   spelling), no wildcard, no data action, and its `assignable_scopes` are exactly three
+ *   references `azurerm_container_app_job.<name>["<job>"].id` to the three jobs; no other role
+ *   definition holds `Microsoft.App/jobs/start/action` or a wildcard that could cover it. Zero
+ *   failed checks in each environment, the gate off and on, and the policy evaluates and passes
+ *   the maintenance role in both; self-tests over `__fixtures__/checkov-id-004/`.
+ * - What Checkov cannot see, read from the HCL (`__fixtures__/maintenance-role.ts`):
+ *   - exactly one role definition with that name under `infra/`, declared in
+ *     `infra/modules/containers`, the module that declares the jobs;
+ *   - it is created only with `workload_secrets_ready` on (one instance on, none off), as the
+ *     jobs are;
+ *   - its scopes are exactly the three jobs, and each is a job the containers module creates;
+ *   - its assignments make exactly three instances with the gate on, one per job (scope
+ *     `azurerm_container_app_job.<name>[<job>].id`), none with the gate off; each is
+ *     `principal_type = "ServicePrincipal"` with the principal the root variable
+ *     `maintenance_identity_principal_id`;
+ *   - that principal holds no other role assignment anywhere under `infra/`, and no other
+ *     role definition can start a job.
+ *
+ * ## The shape the implementation needs (for the implementer)
+ *
+ * Why the containers module, not the identities module: Checkov renders the role's scopes and
+ * the assignments' per-job instances only when the jobs are resources of the same module and
+ * the scopes list them one by one. Ids built at the root from
+ * `data.azurerm_resource_group.environment.id` and passed in as a module variable stay
+ * unrendered (`values(...)`, `each.value`), and a `for` expression over the jobs is not
+ * rendered either. Referencing the job resources also makes Terraform create the role and its
+ * assignments after the jobs, and again when a job is replaced; the identities module cannot
+ * wait for the jobs, because the containers module already reads its outputs (a cycle).
+ *
+ * - Root: the `module "containers"` call passes
+ *   `maintenance_identity_principal_id = var.maintenance_identity_principal_id`.
+ * - `infra/modules/containers`: a variable `maintenance_identity_principal_id`, and
+ *   - `resource "azurerm_role_definition" "<name>"` with
+ *     `count = var.workload_secrets_ready ? 1 : 0`, `name = "Tayzu Maintenance Job Starter"`,
+ *     a `scope` of the implementer's choice (for example the first job's id),
+ *     `assignable_scopes = [azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+ *     azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+ *     azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id]` (listed one by one), and
+ *     one `permissions` block with
+ *     `actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action"]`;
+ *   - `resource "azurerm_role_assignment" "<name>"` with
+ *     `for_each = var.workload_secrets_ready ? <a local map or set of the three job names> : {}`
+ *     (the gate form `TAYZU_APP_006` renders), `scope = azurerm_container_app_job.this[each.key].id`,
+ *     `role_definition_id = azurerm_role_definition.<name>[0].role_definition_resource_id`,
+ *     `principal_id = var.maintenance_identity_principal_id` and
+ *     `principal_type = "ServicePrincipal"`.
+ * - The identities module keeps receiving `maintenance_identity_principal_id` (task 5.5's
+ *   registry test) and gives it no role.
+ */
+
+const ID_004 = 'TAYZU_ID_004';
+const ID_004_FIXTURE = join(FIXTURES_ROOT, 'checkov-id-004');
+const CONTAINERS_SOURCE = './modules/containers';
+
+/** D6: the three jobs the maintenance workflow starts, sorted. */
+const MAINTENANCE_JOBS: readonly string[] = [
+  'tayzu-backfill-user-blueprint',
+  'tayzu-cancel-org-deletion',
+  'tayzu-reconcile-users',
+];
+
+const id004RealRuns = new Map<string, CheckovReport>();
+const id004FixtureRuns = new Map<Gate, CheckovReport>();
+
+function id004RealRun(environment: string, gate: Gate): CheckovPolicyOutcome {
+  const report = id004RealRuns.get(runKey(environment, gate));
+  if (report === undefined) throw new Error(`no ${ID_004} run for ${environment}, gate ${gate}`);
+  return outcomeOf(report, ID_004);
+}
+
+function id004FixtureRun(gate: Gate): CheckovPolicyOutcome {
+  const report = id004FixtureRuns.get(gate);
+  if (report === undefined) throw new Error(`no ${ID_004} run of its fixture, gate ${gate}`);
+  return outcomeOf(report, ID_004);
+}
+
+const ID_004_PASSES: readonly SelfTestCase[] = [
+  {
+    resource: `${ROLE_DEFINITION}.maintenance`,
+    why: 'the two actions, assignable at the three jobs listed one by one',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.maintenance_reordered`,
+    why: 'the same in another order, defined at the resource group, with a not_action',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.release_like`,
+    why: 'another role that reads and writes apps and jobs but never starts one',
+  },
+  { resource: `${ROLE_DEFINITION}.email_like`, why: 'another role outside Microsoft.App' },
+  {
+    resource: `module.containers.${ROLE_DEFINITION}.maintenance`,
+    why: 'the real shape: in the module of the jobs, gated as they are',
+  },
+];
+
+const ID_004_FAILS: readonly SelfTestCase[] = [
+  {
+    resource: `${ROLE_DEFINITION}.executions_read`,
+    why: 'Microsoft.App/jobs/executions/read, which the maintenance workflow does not need',
+  },
+  { resource: `${ROLE_DEFINITION}.job_write`, why: 'Microsoft.App/jobs/write in a second block' },
+  { resource: `${ROLE_DEFINITION}.jobs_wildcard`, why: 'Microsoft.App/jobs/*' },
+  { resource: `${ROLE_DEFINITION}.star`, why: 'the two actions and *' },
+  { resource: `${ROLE_DEFINITION}.read_only`, why: 'no start action' },
+  { resource: `${ROLE_DEFINITION}.start_only`, why: 'no read action' },
+  { resource: `${ROLE_DEFINITION}.data_action`, why: 'a data action' },
+  {
+    resource: `${ROLE_DEFINITION}.lowercase_actions`,
+    why: 'the actions not spelled as D5 spells them',
+  },
+  { resource: `${ROLE_DEFINITION}.fourth_job`, why: 'assignable at the purge job too' },
+  {
+    resource: `${ROLE_DEFINITION}.purge_for_reconcile`,
+    why: 'assignable at the purge job instead of the reconcile job',
+  },
+  { resource: `${ROLE_DEFINITION}.two_jobs`, why: 'assignable at two jobs only' },
+  { resource: `${ROLE_DEFINITION}.resource_group_scope`, why: 'assignable at the resource group' },
+  {
+    resource: `${ROLE_DEFINITION}.built_job_ids`,
+    why: 'job ids built from a resource group id, which Checkov cannot tie to the jobs',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.for_expression_scopes`,
+    why: 'the scopes as a for expression, which Checkov does not render',
+  },
+  { resource: `${ROLE_DEFINITION}.other_starter`, why: 'another role that starts jobs' },
+  {
+    resource: `${ROLE_DEFINITION}.other_starter_lowercase`,
+    why: 'another role that starts jobs, in lower case',
+  },
+  { resource: `${ROLE_DEFINITION}.other_app_wildcard`, why: 'another role with Microsoft.App/*' },
+  {
+    resource: `${ROLE_DEFINITION}.other_jobs_wildcard`,
+    why: 'another role with Microsoft.App/jobs/*',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.other_action_wildcard`,
+    why: 'another role with Microsoft.App/*/action',
+  },
+  { resource: `${ROLE_DEFINITION}.other_star`, why: 'another role with *' },
+  {
+    resource: `module.containers.${ROLE_DEFINITION}.gated_executions_read`,
+    why: 'the gated real shape with an extra action',
+  },
+];
+
+describe('infra: the maintenance identity starts only its three jobs (046 D5; spec scenario "The maintenance identity starts only its three jobs")', () => {
+  beforeAll(async () => {
+    const real = ENVIRONMENTS.flatMap(({ environment, path }) =>
+      GATES.map(async (gate) => {
+        id004RealRuns.set(
+          runKey(environment, gate),
+          await runCheckov({
+            checks: [ID_004],
+            varFile: writeGateVarFile(path, scratch, `${environment}-id-004`, gate),
+          }),
+        );
+      }),
+    );
+    const fixtures = GATES.map(async (gate) => {
+      id004FixtureRuns.set(
+        gate,
+        await runCheckov({
+          checks: [ID_004],
+          varFile: writeGateVarFile(
+            join(ID_004_FIXTURE, 'fixture.tfvars.json'),
+            scratch,
+            `fixture-${ID_004}`,
+            gate,
+          ),
+          directory: ID_004_FIXTURE,
+        }),
+      );
+    });
+    await Promise.all([...real, ...fixtures]);
+  }, CHECKOV_TIMEOUT_MS);
+
+  it(`${ID_004} is a policy registered under infra/__fixtures__/checkov`, () => {
+    expect(
+      [...registeredPolicyIds()],
+      `no policy with id ${ID_004} in ${CHECKOV_EXTERNAL_CHECKS_DIR}`,
+    ).toContain(ID_004);
+  });
+
+  it.each(environmentGates)(
+    `$environment, gate $gate: zero failed ${ID_004} checks (the maintenance role holds only job read and start, at the three jobs; no other role starts a job)`,
+    ({ environment, gate }) => {
+      const outcome = id004RealRun(environment, gate);
+      expect(outcome.failed.map(describeResult), `resources failing ${ID_004}`).toEqual([]);
+    },
+  );
+
+  it.each(environmentGates)(
+    `$environment, gate $gate: ${ID_004} evaluates and passes the maintenance role of module.containers`,
+    ({ environment, gate }) => {
+      const reading = readMaintenanceRole(loadInfraTree());
+      expect(
+        reading.checkovAddress,
+        `no role definition named "${MAINTENANCE_ROLE_NAME}" under infra/`,
+      ).toBeDefined();
+      const outcome = id004RealRun(environment, gate);
+      expect(resources(outcome.passed), `${ID_004} passes the maintenance role`).toContain(
+        reading.checkovAddress,
+      );
+      expect(resources(outcome.failed)).not.toContain(reading.checkovAddress);
+    },
+  );
+
+  it(`exactly one role definition named "${MAINTENANCE_ROLE_NAME}" exists under infra/, in the containers module that declares the jobs`, () => {
+    const reading = readMaintenanceRole(loadInfraTree());
+    expect(reading.definitions, 'the maintenance role definitions').toHaveLength(1);
+    expect(reading.source, `declared in ${CONTAINERS_SOURCE}`).toBe(CONTAINERS_SOURCE);
+  });
+
+  it('its actions are exactly Microsoft.App/jobs/read and Microsoft.App/jobs/start/action', () => {
+    const reading = readMaintenanceRole(loadInfraTree());
+    expect(reading.actions, 'the maintenance role actions').toEqual(
+      [...MAINTENANCE_ACTIONS].sort(),
+    );
+  });
+
+  it("the role's scope is exactly the reversal, backfill and reconcile jobs, each a job the containers module creates", () => {
+    const reading = readMaintenanceRole(loadInfraTree());
+    expect(reading.scopeJobs, 'the jobs of its assignable scopes').toEqual(MAINTENANCE_JOBS);
+    for (const job of MAINTENANCE_JOBS) {
+      expect(reading.createdJobs, `the containers module creates ${job}`).toContain(job);
+    }
+  });
+
+  it('the role and its assignments follow workload_secrets_ready, as the jobs do (N10)', () => {
+    const reading = readMaintenanceRole(loadInfraTree());
+    expect(reading.definitionInstances, 'the role definition instances').toEqual({
+      on: 1,
+      off: 0,
+    });
+    expect(reading.assignedJobsWithGateOff, 'assignments created with the gate off').toEqual([]);
+  });
+
+  it('it is assigned once per maintenance job, exactly three, to the maintenance principal as a ServicePrincipal', () => {
+    const reading = readMaintenanceRole(loadInfraTree());
+    expect(reading.assignments.length, 'the maintenance role assignments').toBeGreaterThan(0);
+    expect(reading.assignedJobs, 'the job of each assignment instance, gate on').toEqual(
+      MAINTENANCE_JOBS,
+    );
+    expect(reading.findings, 'the maintenance role and its assignments').toEqual([]);
+  });
+
+  it(`the maintenance principal (root variable ${MAINTENANCE_VARIABLE}) holds no other role assignment under infra/`, () => {
+    const reading = readMaintenanceRole(loadInfraTree());
+    expect(reading.maintenancePrincipalAssignments.length).toBeGreaterThan(0);
+    expect(
+      reading.maintenancePrincipalAssignments,
+      'the assignments to the maintenance principal',
+    ).toEqual(reading.assignments);
+    expect(reading.findings.filter((finding) => finding.includes('maintenance principal'))).toEqual(
+      [],
+    );
+  });
+
+  it.each(GATES.flatMap((gate) => ID_004_PASSES.map((testCase) => ({ gate, ...testCase }))))(
+    `${ID_004} self-test, gate $gate, passes $resource: $why`,
+    ({ gate, resource }) => {
+      const outcome = id004FixtureRun(gate);
+      expect(resources(outcome.passed)).toContain(resource);
+      expect(resources(outcome.failed)).not.toContain(resource);
+    },
+  );
+
+  it.each(GATES.flatMap((gate) => ID_004_FAILS.map((testCase) => ({ gate, ...testCase }))))(
+    `${ID_004} self-test, gate $gate, fails $resource: $why`,
+    ({ gate, resource }) => {
+      const outcome = id004FixtureRun(gate);
+      expect(resources(outcome.failed)).toContain(resource);
+      expect(resources(outcome.passed)).not.toContain(resource);
+    },
+  );
+});
+
+describe('infra: the HCL reading of the maintenance role is not vacuous (self-tests)', () => {
+  const ROOT = `
+module "containers" {
+  source = "./modules/containers"
+
+  workload_secrets_ready            = var.workload_secrets_ready
+  maintenance_identity_principal_id = var.maintenance_identity_principal_id
+}
+
+module "identities" {
+  source = "./modules/identities"
+
+  maintenance_identity_principal_id = var.maintenance_identity_principal_id
+  release_identity_principal_id     = var.release_identity_principal_id
+}
+`;
+
+  const CONTAINERS = `
+locals {
+  job_names = {
+    "tayzu-backfill-user-blueprint" = "tayzu-backfill-user-blueprint"
+    "tayzu-reconcile-users"         = "tayzu-reconcile-users"
+    "tayzu-cancel-org-deletion"     = "tayzu-cancel-org-deletion"
+    "tayzu-purge"                   = "tayzu-purge"
+  }
+  maintenance_jobs = toset([
+    "tayzu-backfill-user-blueprint",
+    "tayzu-reconcile-users",
+    "tayzu-cancel-org-deletion",
+  ])
+}
+
+resource "azurerm_container_app_job" "this" {
+  for_each = var.workload_secrets_ready ? local.job_names : {}
+  name     = each.key
+}
+
+resource "azurerm_role_definition" "maintenance_job_starter" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  name  = "Tayzu Maintenance Job Starter"
+  scope = azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id
+  assignable_scopes = [
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+  ]
+
+  permissions {
+    actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action"]
+  }
+}
+
+resource "azurerm_role_assignment" "maintenance_job_start" {
+  for_each = var.workload_secrets_ready ? local.maintenance_jobs : []
+
+  scope              = azurerm_container_app_job.this[each.key].id
+  role_definition_id = azurerm_role_definition.maintenance_job_starter[0].role_definition_resource_id
+  principal_id       = var.maintenance_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
+`;
+
+  const IDENTITIES = `
+resource "azurerm_role_assignment" "acr_push" {
+  scope                = "registry"
+  role_definition_name = "AcrPush"
+  principal_id         = var.release_identity_principal_id
+  principal_type       = "ServicePrincipal"
+}
+`;
+
+  const EMAIL = `
+resource "azurerm_role_definition" "acs_email_sender" {
+  name  = "Tayzu ACS Email Sender"
+  scope = "acs"
+  permissions {
+    actions = ["Microsoft.Communication/CommunicationServices/Read"]
+  }
+}
+`;
+
+  function tree(
+    changes: {
+      readonly root?: string;
+      readonly containers?: string;
+      readonly identities?: string;
+      readonly email?: string;
+    } = {},
+  ): InfraTree {
+    return treeFromText(changes.root ?? ROOT, {
+      './modules/containers': changes.containers ?? CONTAINERS,
+      './modules/identities': changes.identities ?? IDENTITIES,
+      './modules/email': changes.email ?? EMAIL,
+    });
+  }
+
+  function replaced(text: string, from: string, to: string): string {
+    if (!text.includes(from)) throw new Error(`the self-test text has no ${from}`);
+    return text.replace(from, to);
+  }
+
+  const DEFINITION_ACTIONS =
+    'actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action"]';
+  const ASSIGNMENT_FOR_EACH = 'for_each = var.workload_secrets_ready ? local.maintenance_jobs : []';
+
+  it('the reading accepts the compliant shape: one role in the containers module, three scopes, three gated assignments', () => {
+    const reading = readMaintenanceRole(tree());
+    expect(reading.findings).toEqual([]);
+    expect(reading.definitions).toEqual([
+      `${CONTAINERS_SOURCE}: ${ROLE_DEFINITION}.maintenance_job_starter`,
+    ]);
+    expect(reading.source).toBe(CONTAINERS_SOURCE);
+    expect(reading.checkovAddress).toBe(
+      `module.containers.${ROLE_DEFINITION}.maintenance_job_starter`,
+    );
+    expect(reading.actions).toEqual([...MAINTENANCE_ACTIONS].sort());
+    expect(reading.scopeJobs).toEqual(MAINTENANCE_JOBS);
+    expect(reading.createdJobs).toEqual([...MAINTENANCE_JOBS, 'tayzu-purge'].sort());
+    expect(reading.definitionInstances).toEqual({ on: 1, off: 0 });
+    expect(reading.assignedJobs).toEqual(MAINTENANCE_JOBS);
+    expect(reading.assignedJobsWithGateOff).toEqual([]);
+    expect(reading.maintenancePrincipalAssignments).toEqual([
+      `${CONTAINERS_SOURCE}: ${ROLE_ASSIGNMENT}.maintenance_job_start`,
+    ]);
+    expect(reading.maintenancePrincipalAssignments).toEqual(reading.assignments);
+  });
+
+  it('the reading finds no role, and two roles', () => {
+    expect(
+      readMaintenanceRole(
+        tree({
+          containers: replaced(
+            CONTAINERS,
+            'name  = "Tayzu Maintenance Job Starter"',
+            'name  = "Tayzu Job Starter"',
+          ),
+        }),
+      ).findings.join('\n'),
+    ).toMatch(/0 role definitions named "Tayzu Maintenance Job Starter"/);
+    expect(
+      readMaintenanceRole(
+        tree({
+          email: `${EMAIL}
+resource "azurerm_role_definition" "second" {
+  name  = "Tayzu Maintenance Job Starter"
+  scope = "rg"
+  permissions {
+    actions = ["Microsoft.App/jobs/read"]
+  }
+}
+`,
+        }),
+      ).findings.join('\n'),
+    ).toMatch(/2 role definitions named "Tayzu Maintenance Job Starter"/);
+  });
+
+  it.each([
+    {
+      why: 'an extra action',
+      containers: replaced(
+        CONTAINERS,
+        DEFINITION_ACTIONS,
+        'actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action", "Microsoft.App/jobs/executions/read"]',
+      ),
+      finding: /its actions are \[.*executions\/read.*\], not exactly/,
+    },
+    {
+      why: 'a wildcard action',
+      containers: replaced(CONTAINERS, DEFINITION_ACTIONS, 'actions = ["Microsoft.App/jobs/*"]'),
+      finding: /its actions are \[Microsoft\.App\/jobs\/\*\], not exactly/,
+    },
+    {
+      why: 'a data action',
+      containers: replaced(
+        CONTAINERS,
+        DEFINITION_ACTIONS,
+        `${DEFINITION_ACTIONS}\n    data_actions = ["Microsoft.App/containerApps/exec/action"]`,
+      ),
+      finding: /it holds data actions/,
+    },
+    {
+      why: 'actions built from a local',
+      containers: replaced(CONTAINERS, DEFINITION_ACTIONS, 'actions = local.start_actions'),
+      finding: /its actions are not static/,
+    },
+    {
+      why: 'scopes as a for expression',
+      containers: replaced(
+        CONTAINERS,
+        `assignable_scopes = [
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+  ]`,
+        'assignable_scopes = [for job in local.maintenance_jobs : azurerm_container_app_job.this[job].id]',
+      ),
+      finding:
+        /assignable_scopes = \[for job in .*\] is not a list of azurerm_container_app_job\.<name>\[<job>\]\.id/,
+    },
+    {
+      why: 'a scope that is the resource group',
+      containers: replaced(
+        CONTAINERS,
+        '    azurerm_container_app_job.this["tayzu-reconcile-users"].id,\n',
+        '    var.resource_group_id,\n',
+      ),
+      finding: /an assignable scope is not azurerm_container_app_job\.<name>\[<job>\]\.id/,
+    },
+    {
+      why: 'an assignment to a workload identity',
+      containers: replaced(
+        CONTAINERS,
+        'principal_id       = var.maintenance_identity_principal_id',
+        'principal_id       = var.workload_identities["reversal"].principal_id',
+      ),
+      finding:
+        /principal_id = var\.workload_identities\["reversal"\]\.principal_id is not the root variable maintenance_identity_principal_id/,
+    },
+    {
+      why: 'an assignment without principal_type',
+      containers: replaced(CONTAINERS, '  principal_type     = "ServicePrincipal"\n', ''),
+      finding: /principal_type = \(none\), not "ServicePrincipal"/,
+    },
+    {
+      why: 'an assignment scoped to the resource group',
+      containers: replaced(
+        CONTAINERS,
+        'scope              = azurerm_container_app_job.this[each.key].id',
+        'scope              = var.resource_group_id',
+      ),
+      finding:
+        /scope = var\.resource_group_id is not azurerm_container_app_job\.<name>\[<job>\]\.id/,
+    },
+    {
+      why: 'an assignment whose for_each the gate does not drive',
+      containers: replaced(
+        CONTAINERS,
+        ASSIGNMENT_FOR_EACH,
+        'for_each = var.purge_job_enabled ? local.maintenance_jobs : []',
+      ),
+      finding: /cannot evaluate its instances: .*purge_job_enabled/,
+    },
+    {
+      why: 'an assignment that names the role by name',
+      containers: replaced(
+        CONTAINERS,
+        'role_definition_id = azurerm_role_definition.maintenance_job_starter[0].role_definition_resource_id',
+        'role_definition_name = "Tayzu Maintenance Job Starter"',
+      ),
+      finding: /names the role by name/,
+    },
+  ])('the reading refuses $why', ({ containers, finding }) => {
+    expect(readMaintenanceRole(tree({ containers })).findings.join('\n')).toMatch(finding);
+  });
+
+  it('the reading refuses the role in a module without the jobs (the identities module, with root-built ids)', () => {
+    const reading = readMaintenanceRole(
+      tree({
+        containers: replaced(
+          CONTAINERS,
+          CONTAINERS.slice(CONTAINERS.indexOf('resource "azurerm_role_definition"')),
+          '',
+        ),
+        identities: `${IDENTITIES}
+resource "azurerm_role_definition" "maintenance_job_starter" {
+  name              = "Tayzu Maintenance Job Starter"
+  scope             = var.resource_group_id
+  assignable_scopes = values(var.maintenance_job_ids)
+
+  permissions {
+    actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action"]
+  }
+}
+
+resource "azurerm_role_assignment" "maintenance_job_start" {
+  for_each = var.workload_secrets_ready ? var.maintenance_job_ids : {}
+
+  scope              = each.value
+  role_definition_id = azurerm_role_definition.maintenance_job_starter.role_definition_resource_id
+  principal_id       = var.maintenance_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
+`,
+      }),
+    );
+    const findings = reading.findings.join('\n');
+    expect(reading.source).toBe('./modules/identities');
+    expect(findings).toMatch(/is not declared in the module that declares the jobs/);
+    expect(findings).toMatch(
+      /assignable_scopes = values\(var\.maintenance_job_ids\) is not a list/,
+    );
+    expect(findings).toMatch(/scope = each\.value is not azurerm_container_app_job/);
+  });
+
+  it('the reading reports a fourth job in the scopes and in the assignments, so the comparison with the three jobs fails', () => {
+    const reading = readMaintenanceRole(
+      tree({
+        containers: replaced(
+          replaced(
+            CONTAINERS,
+            '    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,\n  ]',
+            '    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,\n    azurerm_container_app_job.this["tayzu-purge"].id,\n  ]',
+          ),
+          ASSIGNMENT_FOR_EACH,
+          'for_each = var.workload_secrets_ready ? local.job_names : {}',
+        ),
+      }),
+    );
+    expect(reading.findings).toEqual([]);
+    expect(reading.scopeJobs).toEqual([...MAINTENANCE_JOBS, 'tayzu-purge'].sort());
+    expect(reading.assignedJobs).toEqual([...MAINTENANCE_JOBS, 'tayzu-purge'].sort());
+    expect(reading.scopeJobs).not.toEqual(MAINTENANCE_JOBS);
+  });
+
+  it('the reading reports ungated definitions and assignments, so the gate comparison fails', () => {
+    const reading = readMaintenanceRole(
+      tree({
+        containers: replaced(
+          replaced(CONTAINERS, '  count = var.workload_secrets_ready ? 1 : 0\n', ''),
+          ASSIGNMENT_FOR_EACH,
+          'for_each = local.maintenance_jobs',
+        ),
+      }),
+    );
+    expect(reading.definitionInstances).toEqual({ on: 1, off: 1 });
+    expect(reading.assignedJobsWithGateOff).toEqual(MAINTENANCE_JOBS);
+  });
+
+  it('the reading refuses another role for the maintenance principal, in the root or through a module variable', () => {
+    expect(
+      readMaintenanceRole(
+        tree({
+          root: `${ROOT}
+resource "azurerm_role_assignment" "maintenance_reader" {
+  scope                = "rg"
+  role_definition_name = "Reader"
+  principal_id         = var.maintenance_identity_principal_id
+}
+`,
+        }),
+      ).findings.join('\n'),
+    ).toMatch(
+      /infra \(root\): azurerm_role_assignment\.maintenance_reader gives the maintenance principal a role other than the job start/,
+    );
+    expect(
+      readMaintenanceRole(
+        tree({
+          identities: `${IDENTITIES}
+resource "azurerm_role_assignment" "maintenance_acr_push" {
+  scope                = "registry"
+  role_definition_name = "AcrPush"
+  principal_id         = var.maintenance_identity_principal_id
+}
+`,
+        }),
+      ).findings.join('\n'),
+    ).toMatch(
+      /\.\/modules\/identities: azurerm_role_assignment\.maintenance_acr_push gives the maintenance principal a role other than the job start/,
+    );
+  });
+
+  it('the reading refuses another role definition that starts a job, even through a wildcard', () => {
+    for (const action of [
+      'Microsoft.App/jobs/start/action',
+      'microsoft.app/jobs/start/action',
+      'Microsoft.App/*',
+      'Microsoft.App/jobs/*',
+      '*',
+    ]) {
+      expect(
+        readMaintenanceRole(
+          tree({
+            email: replaced(
+              EMAIL,
+              '"Microsoft.Communication/CommunicationServices/Read"',
+              `"${action}"`,
+            ),
+          }),
+        ).findings.join('\n'),
+        action,
+      ).toMatch(
+        /\.\/modules\/email: azurerm_role_definition\.acs_email_sender is not the maintenance role, but an action starts a job/,
+      );
+    }
   });
 });

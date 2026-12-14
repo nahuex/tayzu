@@ -1,0 +1,124 @@
+# TAYZU_ID_004 (046 task 7.4, design D5, C4 item 4; Q75, Q76): the
+# maintenance identity starts only its three jobs. D5: "a custom role allowing
+# only to read and start jobs (`Microsoft.App/jobs/read`,
+# `Microsoft.App/jobs/start/action`; task 1.2 confirms the names), assigned
+# at the scope of the three jobs to the maintenance workflow's federated
+# identity." Spec scenario "The maintenance identity starts only its three
+# jobs": "the role's scope is exactly the reversal, backfill and reconcile
+# jobs, and those are the jobs the workflow starts".
+#
+# azurerm 5.14.0, azurerm_role_definition:
+#   - named "Tayzu Maintenance Job Starter":
+#       - its permissions hold exactly `Microsoft.App/jobs/read` and
+#         `Microsoft.App/jobs/start/action`, spelled as D5 spells them, and
+#         nothing else: no other action, in any permissions block, no
+#         wildcard and no data action (not_actions only take away, so they
+#         are left open). The maintenance workflow does not wait for the
+#         execution, so `Microsoft.App/jobs/executions/read` (task 1.2, D9)
+#         is not one of them;
+#       - its assignable scopes are exactly three references to the jobs
+#         `tayzu-backfill-user-blueprint`, `tayzu-reconcile-users` and
+#         `tayzu-cancel-org-deletion` of an azurerm_container_app_job of the
+#         same module (`azurerm_container_app_job.<name>["<job>"].id`).
+#         Checkov renders such a list only when the jobs are declared in the
+#         role's module and listed one by one: a `for` expression, or ids
+#         built from a resource group id passed in by the root, stay
+#         unrendered and fail here. Its `scope` (where the definition is
+#         created) is left open;
+#   - any other name: no `Microsoft.App/jobs/start/action` (any case) and no
+#     wildcard action that could cover it (`*`, `Microsoft.App/*`,
+#     `Microsoft.App/jobs/*`, `Microsoft.App/*/action`, ...), so no second
+#     role starts a job.
+#
+# What a YAML check cannot see, asserted by
+# apps/api/src/infra-identities.test.ts (an HCL reading) and
+# apps/api/src/identity-maintenance-workflow.test.ts: that the role exists
+# once (the policy passes one definition with that name on the real tree);
+# that it and its assignments follow workload_secrets_ready, as the jobs do;
+# that its assignments are exactly one per job, of type ServicePrincipal, to
+# the root variable maintenance_identity_principal_id, which holds no other
+# role; and that the three jobs are the ones the maintenance workflow starts.
+#
+# Only role definitions are graded (the `filter` condition). The jsonpath
+# regular expressions use character classes (`[.]`, `[*]`) instead of
+# backslash escapes, which Checkov's jsonpath parser mangles, and match the
+# quotes and brackets around a job's key with `[^A-Za-z0-9_.-]+`.
+metadata:
+  id: 'TAYZU_ID_004'
+  name: 'The Tayzu Maintenance Job Starter role holds only job read and start and is assignable only at the three maintenance jobs'
+  category: 'IAM'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_role_definition'
+    - or:
+        # Another role: it cannot start a job, not even through a wildcard.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: 'name'
+              operator: 'not_equals'
+              value: 'Tayzu Maintenance Job Starter'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "permissions[*].actions[?(@ =~ '(?i)^[ ]*microsoft[.]app/jobs/start/')]"
+              operator: 'jsonpath_not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "permissions[*].actions[?(@ =~ '(?i)^[ ]*(microsoft[.]app/(jobs/(start/)?)?)?[^/]*[*]')]"
+              operator: 'jsonpath_not_exists'
+        # The maintenance role.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: 'name'
+              operator: 'equals'
+              value: 'Tayzu Maintenance Job Starter'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "permissions[*].actions[?(@ == 'Microsoft.App/jobs/read')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "permissions[*].actions[?(@ == 'Microsoft.App/jobs/start/action')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "permissions[*].actions[?(@ != 'Microsoft.App/jobs/read' & @ != 'Microsoft.App/jobs/start/action')]"
+              operator: 'jsonpath_not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: 'permissions[*].data_actions[*]'
+              operator: 'jsonpath_not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: 'assignable_scopes'
+              operator: 'length_equals'
+              value: 3
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app_job[.][A-Za-z0-9_-]+[^A-Za-z0-9_.-]+tayzu-backfill-user-blueprint[^A-Za-z0-9_.-]+[.]id$')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app_job[.][A-Za-z0-9_-]+[^A-Za-z0-9_.-]+tayzu-reconcile-users[^A-Za-z0-9_.-]+[.]id$')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app_job[.][A-Za-z0-9_-]+[^A-Za-z0-9_.-]+tayzu-cancel-org-deletion[^A-Za-z0-9_.-]+[.]id$')]"
+              operator: 'jsonpath_exists'

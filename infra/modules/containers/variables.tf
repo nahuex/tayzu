@@ -112,3 +112,8 @@ variable "purge_job_enabled" {
   type        = bool
   default     = false
 }
+
+variable "maintenance_identity_principal_id" {
+  description = "Principal id of the maintenance workflow's federated identity, created in the bootstrap: the only principal of the job-start role, assigned at the three maintenance jobs (design D5, C4 item 4; Q75, Q76)."
+  type        = string
+}

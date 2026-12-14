@@ -152,6 +152,8 @@ import {
   triggerNode,
   unquote,
 } from './__fixtures__/workflow-yaml.js';
+import { loadInfraTree } from './__fixtures__/email-infra.js';
+import { readMaintenanceRole } from './__fixtures__/maintenance-role.js';
 import { isRecord, safeCopy } from '../../../scripts/ci/safe-json.js';
 
 const WORKFLOW_PATH = fileURLToPath(
@@ -2577,6 +2579,192 @@ describe('Each maintenance job is started with exactly its startEnv (scratch wor
         'tayzu-purge': ['TAYZU_OPERATOR_ID'],
       }),
       /tayzu-purge has a startEnv but no option starts it/,
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 046 task 7.4 (design D5, C4 item 4; spec scenario "The maintenance identity starts only
+// its three jobs"): the jobs the workflow starts are the maintenance role's jobs.
+// ---------------------------------------------------------------------------
+
+/*
+ * Spec scenario "The maintenance identity starts only its three jobs":
+ *
+ * - **WHEN** the maintenance identity's role and the maintenance workflow are compared
+ * - **THEN** the role's scope is exactly the reversal, backfill and reconcile jobs, and those
+ *   are the jobs the workflow starts
+ *
+ * The workflow side is read with the shell reader of task 6.1 (`startsByOption`): the fixed
+ * `--name` of every `az containerapp job start` any choice option reaches. The role side is
+ * the shared HCL reading of `__fixtures__/maintenance-role.ts` (also used by
+ * `infra-identities.test.ts`, which asserts the role's actions, its gate and its principal):
+ * the jobs of the role's `assignable_scopes`, and the job of each of its assignments' instances
+ * with `workload_secrets_ready` on. The three sets must be equal, and each job is assigned
+ * once.
+ *
+ * Why the real-file cross-check fails right now: `infra/` declares no maintenance role, so
+ * the reading finds no scope and no assignment.
+ */
+
+/** D6: the maintenance jobs, sorted; `identity-maintenance.yml` starts these three. */
+const MAINTENANCE_JOB_NAMES: readonly string[] = [
+  'tayzu-backfill-user-blueprint',
+  'tayzu-cancel-org-deletion',
+  'tayzu-reconcile-users',
+];
+
+/** The fixed job names the workflow's starts reach over every option, sorted, once each. */
+function startedJobNames(text: string): string[] {
+  const names = [...startsByOption(text).values()].flatMap((starts) =>
+    starts.flatMap((start) => (start.name === undefined ? [] : [start.name])),
+  );
+  return sortedNames(names);
+}
+
+interface MaintenanceRoleJobs {
+  /** The jobs of the role's assignable scopes. */
+  readonly scopeJobs: readonly string[];
+  /** The job of each of the role's assignment instances with the gate on. */
+  readonly assignedJobs: readonly string[];
+}
+
+/** How the jobs the workflow starts differ from the maintenance role's jobs. */
+function maintenanceScopeViolations(text: string, role: MaintenanceRoleJobs): string[] {
+  const violations: string[] = [];
+  for (const [option, starts] of startsByOption(text)) {
+    if (starts.some((start) => start.name === undefined)) {
+      violations.push(`option ${option} starts a job whose --name is not a fixed job name`);
+    }
+  }
+  const started = startedJobNames(text);
+  const scope = sortedNames(role.scopeJobs);
+  const assigned = sortedNames(role.assignedJobs);
+  for (const job of started) {
+    if (!scope.includes(job)) {
+      violations.push(`the workflow starts ${job}, which the maintenance role's scope lacks`);
+    }
+    if (!assigned.includes(job)) {
+      violations.push(`the workflow starts ${job}, which no maintenance role assignment covers`);
+    }
+  }
+  for (const job of scope) {
+    if (!started.includes(job)) {
+      violations.push(`the maintenance role's scope holds ${job}, which the workflow never starts`);
+    }
+  }
+  for (const job of assigned) {
+    if (!started.includes(job)) {
+      violations.push(
+        `the maintenance role is assigned at ${job}, which the workflow never starts`,
+      );
+    }
+    if (role.assignedJobs.filter((found) => found === job).length > 1) {
+      violations.push(`the maintenance role is assigned at ${job} more than once`);
+    }
+  }
+  return [...new Set(violations)];
+}
+
+describe('The jobs the workflow starts are the maintenance role\'s jobs (the real files, 046 task 7.4, spec scenario "The maintenance identity starts only its three jobs")', () => {
+  it('starts exactly tayzu-backfill-user-blueprint, tayzu-cancel-org-deletion and tayzu-reconcile-users, each by a fixed --name', () => {
+    expect(startedJobNames(readWorkflow())).toEqual(MAINTENANCE_JOB_NAMES);
+  });
+
+  it("the maintenance role's scope and its assignments are exactly the jobs the workflow starts", () => {
+    const reading = readMaintenanceRole(loadInfraTree());
+    expect(reading.findings, 'the maintenance role reading of infra/').toEqual([]);
+    expect(reading.scopeJobs, "the jobs of the maintenance role's scope").toEqual(
+      MAINTENANCE_JOB_NAMES,
+    );
+    expect(reading.assignedJobs, 'the jobs of its assignments, gate on').toEqual(
+      MAINTENANCE_JOB_NAMES,
+    );
+    expect(maintenanceScopeViolations(readWorkflow(), reading)).toEqual([]);
+  });
+});
+
+describe("The jobs the workflow starts are the maintenance role's jobs (scratch workflows and roles, 046 task 7.4)", () => {
+  const ROLE: MaintenanceRoleJobs = {
+    scopeJobs: MAINTENANCE_JOB_NAMES,
+    assignedJobs: MAINTENANCE_JOB_NAMES,
+  };
+
+  it('accept the per-job start of Q85 against a role scoped and assigned at the three jobs', () => {
+    const text = withStart(PER_JOB_START);
+    expect(startedJobNames(text)).toEqual(MAINTENANCE_JOB_NAMES);
+    expect(maintenanceScopeViolations(text, ROLE)).toEqual([]);
+  });
+
+  it("reject a workflow that starts a job outside the role's scope", () => {
+    const violations = maintenanceScopeViolations(
+      withStart(PER_JOB_START.replace('--name tayzu-reconcile-users', '--name tayzu-purge')),
+      ROLE,
+    );
+    expectRejected(
+      violations,
+      /the workflow starts tayzu-purge, which the maintenance role's scope lacks/,
+    );
+    expectRejected(
+      violations,
+      /the maintenance role's scope holds tayzu-reconcile-users, which the workflow never starts/,
+    );
+  });
+
+  it('reject a role scoped at a job the workflow never starts, or missing one it starts', () => {
+    expectRejected(
+      maintenanceScopeViolations(withStart(PER_JOB_START), {
+        ...ROLE,
+        scopeJobs: [...MAINTENANCE_JOB_NAMES, 'tayzu-purge'],
+      }),
+      /the maintenance role's scope holds tayzu-purge, which the workflow never starts/,
+    );
+    expectRejected(
+      maintenanceScopeViolations(withStart(PER_JOB_START), {
+        ...ROLE,
+        scopeJobs: ['tayzu-backfill-user-blueprint', 'tayzu-reconcile-users'],
+      }),
+      /the workflow starts tayzu-cancel-org-deletion, which the maintenance role's scope lacks/,
+    );
+  });
+
+  it('reject assignments that miss a started job, reach another job, or repeat one', () => {
+    expectRejected(
+      maintenanceScopeViolations(withStart(PER_JOB_START), {
+        ...ROLE,
+        assignedJobs: ['tayzu-backfill-user-blueprint', 'tayzu-cancel-org-deletion'],
+      }),
+      /the workflow starts tayzu-reconcile-users, which no maintenance role assignment covers/,
+    );
+    expectRejected(
+      maintenanceScopeViolations(withStart(PER_JOB_START), {
+        ...ROLE,
+        assignedJobs: [...MAINTENANCE_JOB_NAMES, 'tayzu-migrate'],
+      }),
+      /the maintenance role is assigned at tayzu-migrate, which the workflow never starts/,
+    );
+    expectRejected(
+      maintenanceScopeViolations(withStart(PER_JOB_START), {
+        ...ROLE,
+        assignedJobs: [...MAINTENANCE_JOB_NAMES, 'tayzu-reconcile-users'],
+      }),
+      /the maintenance role is assigned at tayzu-reconcile-users more than once/,
+    );
+  });
+
+  it('reject a start whose --name the reader cannot resolve, and a role with no jobs at all', () => {
+    expectRejected(
+      maintenanceScopeViolations(
+        withStart(
+          PER_JOB_START.replace('--name tayzu-backfill-user-blueprint', '--name "$UNSET_JOB_NAME"'),
+        ),
+        ROLE,
+      ),
+      /option backfill-user-blueprint starts a job whose --name is not a fixed job name/,
+    );
+    expectRejected(
+      maintenanceScopeViolations(withStart(PER_JOB_START), { scopeJobs: [], assignedJobs: [] }),
+      /the workflow starts tayzu-backfill-user-blueprint, which the maintenance role's scope lacks/,
     );
   });
 });

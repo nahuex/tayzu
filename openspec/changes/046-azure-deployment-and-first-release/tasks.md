@@ -398,7 +398,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       DMARC records in the DNS zone, the DMARC policy `p=quarantine` or `p=reject`), and
       `infra-workloads.test.ts` covers the assignees (the API, the warning job and the operator
       group).
-- [ ] 7.4 The maintenance identity (design D5, C4). Verify: `apps/api/src/infra-identities.test.ts`
+- [x] 7.4 The maintenance identity (design D5, C4). Verify: `apps/api/src/infra-identities.test.ts`
       with policy `TAYZU_ID_004` (the custom role's actions are only job read and start) and
       `apps/api/src/identity-maintenance-workflow.test.ts` (extended) cover "The maintenance
       identity starts only its three jobs": the custom role's actions and its three job scopes, and the

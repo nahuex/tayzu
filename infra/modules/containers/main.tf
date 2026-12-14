@@ -476,3 +476,52 @@ resource "azurerm_container_app_job" "this" {
     }
   }
 }
+
+# ---- The maintenance identity (design D5, C4 item 4; Q75, Q76; policy
+# TAYZU_ID_004) ----
+
+# The maintenance workflow's federated identity may only read and start the
+# three maintenance jobs (design D6): exactly the jobs
+# .github/workflows/identity-maintenance.yml starts. The role and its
+# assignments live in the module that declares the jobs and reference the job
+# resources, so Checkov renders each scope and each assignment's job, and
+# Terraform creates them after the jobs, and again when a job is replaced.
+# They are created once workload_secrets_ready is on, as the jobs are (design
+# D5, N10), in the one gate form Checkov renders (policy TAYZU_APP_006).
+locals {
+  maintenance_jobs = {
+    "tayzu-backfill-user-blueprint" = "tayzu-backfill-user-blueprint"
+    "tayzu-reconcile-users"         = "tayzu-reconcile-users"
+    "tayzu-cancel-org-deletion"     = "tayzu-cancel-org-deletion"
+  }
+}
+
+# Assignable only at the three jobs, listed one by one: Checkov does not
+# render a for expression (TAYZU_ID_004). No data action.
+resource "azurerm_role_definition" "maintenance_job_starter" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  name        = "Tayzu Maintenance Job Starter"
+  description = "Reads and starts the three Tayzu maintenance jobs, nothing else (046 design D5, C4 item 4)."
+  scope       = azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id
+  assignable_scopes = [
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+  ]
+
+  permissions {
+    actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action"]
+  }
+}
+
+# One assignment per maintenance job, to the maintenance principal only; it
+# holds no other role (design D5, Q76).
+resource "azurerm_role_assignment" "maintenance_job_starter" {
+  for_each = var.workload_secrets_ready ? local.maintenance_jobs : {}
+
+  scope              = azurerm_container_app_job.this[each.key].id
+  role_definition_id = azurerm_role_definition.maintenance_job_starter[0].role_definition_resource_id
+  principal_id       = var.maintenance_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}

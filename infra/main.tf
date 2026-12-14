@@ -94,6 +94,11 @@ module "containers" {
   # The purge job's switch, per environment (design D6, H2; Q87).
   purge_job_enabled = var.purge_job_enabled
 
+  # The maintenance workflow's federated identity: the containers module
+  # gives it the job-start role at the three maintenance jobs, its only role
+  # (design D5, C4 item 4; Q75, Q76).
+  maintenance_identity_principal_id = var.maintenance_identity_principal_id
+
   # The API's replica ceiling, per environment (design D1, D6; Q33).
   api_max_replicas = var.api_max_replicas
 }

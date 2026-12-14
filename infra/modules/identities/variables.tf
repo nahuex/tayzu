@@ -19,7 +19,7 @@ variable "release_identity_principal_id" {
 }
 
 variable "maintenance_identity_principal_id" {
-  description = "Principal id of the maintenance workflow's federated identity, created in the bootstrap: the principal of the job-start role (design D5, C4 item 4; Q75, Q76)."
+  description = "Principal id of the maintenance workflow's federated identity, created in the bootstrap. This module gives it no role: its only role, the job start at the three maintenance jobs, is the containers module's (design D5, C4 item 4; Q75, Q76)."
   type        = string
 }
 
