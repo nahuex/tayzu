@@ -71,13 +71,13 @@ variable "job_image" {
 }
 
 variable "acs_endpoint" {
-  description = "The ACS resource's endpoint, ACS_ENDPOINT of the API and of the jobs that send email (design D6). Wired by the email task (7.3); while null, such a workload fails its precondition."
+  description = "The ACS resource's endpoint, ACS_ENDPOINT of the API and of the jobs that send email (design D6), built by the root from its email locals (design D5). While null, such a workload fails its precondition."
   type        = string
   default     = null
 }
 
 variable "email_sender_address" {
-  description = "The ACS sender address, EMAIL_SENDER_ADDRESS of the API and of the jobs that send email (design D6). Wired by the email task (7.3); while null, such a workload fails its precondition."
+  description = "The ACS sender address, EMAIL_SENDER_ADDRESS of the API and of the jobs that send email (design D6), built by the root from its email locals (design D5). While null, such a workload fails its precondition."
   type        = string
   default     = null
 }

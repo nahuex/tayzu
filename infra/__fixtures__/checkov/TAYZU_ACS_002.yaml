@@ -1,0 +1,186 @@
+# TAYZU_ACS_002 (046 task 7.3, design D5; Resolved decisions Q3, Q41, Q89; N25):
+# the email resource keeps its data in Europe and sends only from a
+# dedicated domain, untracked, as one sender. Q3: "ACS data location
+# Europe"; design Context "Key material in the state (Q41)": ACS through
+# azapi, `Microsoft.Communication/communicationServices@2026-03-18`,
+# `location = "global"`, `dataLocation = "Europe"`, `disableLocalAuth =
+# true`; SEC11 (N25): "ACS with a dedicated domain, a single sender, tracking
+# off". `043` (SEC11): the ACS resource has "engagement and click tracking
+# disabled".
+#
+# Every email resource is an azapi_resource: the secrets check of task 5.4
+# (scripts/ci/infra-secrets-check.ts) refuses `azurerm_communication_service`
+# and every `azurerm_email_communication_service*` as key-bearing. So, for an
+# azapi_resource whose type is of the Microsoft.Communication provider
+# (any case):
+#   - `communicationServices@...` (the ACS resource): the top-level argument
+#     `location = "global"`; body.properties.dataLocation "Europe";
+#     body.properties.disableLocalAuth true (no access key authenticates:
+#     048 D13);
+#   - `emailServices@...` (the Email Communication Service): the top-level
+#     `location = "global"`; body.properties.dataLocation "Europe";
+#   - `emailServices/domains@...` (the sending domain): no location, or the
+#     top-level `location = "global"`; a dedicated, customer
+#     managed domain, body.properties.domainManagement "CustomerManaged"
+#     (never the shared `AzureManaged` azurecomm.net domain); engagement
+#     tracking, which covers opens and clicks, off:
+#     body.properties.userEngagementTracking "Disabled", stated, not left to
+#     the default;
+#   - `emailServices/domains/senderUsernames@...` (the sender): its name and
+#     body.properties.username are one local part (letters, digits, and
+#     single `.`, `_` or `-` between them);
+#   - any other Microsoft.Communication type fails (fail closed: D5 declares
+#     no other).
+# On none of the four is the location in the body: Resolved decision Q89
+# keeps `location = "global"` the top-level argument, which TAYZU_NET_006
+# accepts on exactly these four types, and moves no location into `body`.
+# azapi resources of other providers are outside this policy.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-email.test.ts:
+# that each of these resources exists exactly once (one ACS resource, one
+# email service, one domain and a single sender username, none with count or
+# for_each), that they are linked (the domain under the service, the sender
+# under the domain, the ACS resource's linkedDomains the domain), that the
+# domain's name is one label under the public host name's zone, and that the
+# sender's name and username agree. The domain's name is not read here: it
+# embeds var.public_host_name, which no committed variables file sets, so
+# Checkov would report the domain under neither result.
+#
+# Only azapi resources are graded (the `filter` condition).
+metadata:
+  id: 'TAYZU_ACS_002'
+  name: 'The ACS and email resources keep data in Europe, send from a dedicated customer-managed domain with tracking off, as one sender'
+  category: 'GENERAL_SECURITY'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azapi_resource'
+    - or:
+        # Another provider: outside this policy.
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'type'
+          operator: 'not_regex_match'
+          value: '(?i)^Microsoft\.Communication/'
+        # The ACS resource.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'type'
+              operator: 'regex_match'
+              value: '(?i)^Microsoft\.Communication/communicationServices@'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'location'
+              operator: 'equals'
+              value: 'global'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'body.location'
+              operator: 'not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'body.properties.dataLocation'
+              operator: 'equals'
+              value: 'Europe'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'body.properties.disableLocalAuth'
+              operator: 'equals'
+              value: true
+        # The Email Communication Service.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'type'
+              operator: 'regex_match'
+              value: '(?i)^Microsoft\.Communication/emailServices@'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'location'
+              operator: 'equals'
+              value: 'global'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'body.location'
+              operator: 'not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'body.properties.dataLocation'
+              operator: 'equals'
+              value: 'Europe'
+        # The sending domain.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'type'
+              operator: 'regex_match'
+              value: '(?i)^Microsoft\.Communication/emailServices/domains@'
+            - or:
+                - cond_type: 'attribute'
+                  resource_types:
+                    - 'azapi_resource'
+                  attribute: 'location'
+                  operator: 'not_exists'
+                - cond_type: 'attribute'
+                  resource_types:
+                    - 'azapi_resource'
+                  attribute: 'location'
+                  operator: 'equals'
+                  value: 'global'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'body.location'
+              operator: 'not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'body.properties.domainManagement'
+              operator: 'equals'
+              value: 'CustomerManaged'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'body.properties.userEngagementTracking'
+              operator: 'equals'
+              value: 'Disabled'
+        # The sender username.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'type'
+              operator: 'regex_match'
+              value: '(?i)^Microsoft\.Communication/emailServices/domains/senderUsernames@'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'body.location'
+              operator: 'not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'name'
+              operator: 'regex_match'
+              value: '^[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*$'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azapi_resource'
+              attribute: 'body.properties.username'
+              operator: 'regex_match'
+              value: '^[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*$'

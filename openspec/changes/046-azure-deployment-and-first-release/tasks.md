@@ -388,7 +388,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       covers "No workload holds a broad role" with policy `TAYZU_ID_003` (no assignment to a workload
       identity names Owner, Contributor, User Access Administrator or a role-assignment role)), and the collector's
       identity holds `Monitoring Metrics Publisher` scoped to the Application Insights resource only (Q65).
-- [ ] 7.3 The email resource and its narrow role (design D5, Q3, N25). Verify:
+- [x] 7.3 The email resource and its narrow role (design D5, Q3, N25). Verify:
       `apps/api/src/infra-email.test.ts` covers "The email role is narrow" with policies
       `TAYZU_ACS_001` (the custom role holds only `Microsoft.Communication/CommunicationServices/Read`,
       `Microsoft.Communication/CommunicationServices/Write` and

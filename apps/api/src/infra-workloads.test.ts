@@ -109,6 +109,17 @@ import { readSecretNames } from '../../../scripts/ci/infra-secrets-check.js';
 import { isRecord, safeCopy } from '../../../scripts/ci/safe-json.js';
 import { TENANT_ID_VARIABLE } from '../scripts/cancel-org-deletion.js';
 import { SCRIPT_VARIABLES } from '../scripts/script-config.js';
+import { sampleTree, SAMPLE_ENVIRONMENTS } from './__fixtures__/email-infra-sample.js';
+import {
+  loadInfraTree,
+  OPERATOR_GROUP,
+  readEmailResources,
+  readEmailWiring,
+  readSenderRole,
+  scenarios,
+  type InfraTree,
+  type SenderRoleReading,
+} from './__fixtures__/email-infra.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const INFRA_DIR = join(repoRoot, 'infra');
@@ -3632,5 +3643,264 @@ describe('infra/workloads.json: the collector app runs the configuration of grou
         `${where}: the endpoint names no literal host`,
       ).toEqual([]);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 7.3: the email role's assignees are the email-sending workloads and the operator group.
+// ---------------------------------------------------------------------------
+
+/*
+ * `046` task 7.3 (design D5, D6; Resolved decisions Q55, Q80). D5: the `Tayzu ACS Email
+ * Sender` role "is assigned to the identities of the API and the warning job (the only
+ * workloads that declare `ACS_ENDPOINT` [...]) and to the operator PIM group". Spec scenario
+ * "The email role is narrow" (`specs/platform-deployment/spec.md`):
+ *
+ * - **WHEN** the email role and its assignments are evaluated
+ * - **THEN** [...] its assignees are exactly the email-sending workloads and the operator group
+ *
+ * The role's actions and scope are covered by `infra-email.test.ts`; this block compares its
+ * assignees with the manifest.
+ *
+ * ## Contract (red phase: `infra/modules/email` is empty and the root does not call it)
+ *
+ * - The email-sending workloads are the manifest's workloads that receive `ACS_ENDPOINT` or
+ *   `EMAIL_SENDER_ADDRESS`: exactly `tayzu-api` and `tayzu-purge-warning` (D5), with the
+ *   identities `api` and `purge-warning`; each receives both, as plain variables, each one
+ *   placeholder, the same two placeholders in both.
+ * - The warning job's values map resolves the two placeholders through the same containers
+ *   inputs as the API's, and the root sets those inputs from the same locals that name the
+ *   ACS resource, the domain and the sender (`readEmailWiring` of
+ *   `__fixtures__/email-infra.ts`): the endpoint `https://<ACS name>.<geography>.communication.azure.com`,
+ *   the address `<username>@<domain>`, never a `module.email` output or a credential.
+ * - Read from the HCL (`readSenderRole`), per environment, per sample public host name: with
+ *   the `workload_secrets_ready` gate on, the role's assignees are exactly the identities of
+ *   the email-sending workloads and the operator group (`var.operator_group_object_id`, as
+ *   `Group`); with the gate off, a subset of them (whether the assignments wait for the gate
+ *   is left open), each once. Never `migrate`, never another workload.
+ * - The comparison is not vacuous: the compliant sample of `__fixtures__/email-infra-sample.ts`
+ *   matches, and an extra, a missing or a repeated assignee is found.
+ *
+ * ## Why this fails right now
+ *
+ * The root does not set the containers' `acs_endpoint` and `email_sender_address`, and the
+ * email module declares no role and no assignment: the wiring and the assignee cases fail. The
+ * manifest cases pass (task 6.3 already declares the two variables).
+ */
+
+const EMAIL_VARIABLES: readonly string[] = ['ACS_ENDPOINT', 'EMAIL_SENDER_ADDRESS'];
+const EMAIL_SENDING_WORKLOADS: readonly string[] = [API_APP, WARNING_JOB];
+const EMAIL_WIRING_VARIABLES = {
+  endpoint: 'ACS_ENDPOINT',
+  address: 'EMAIL_SENDER_ADDRESS',
+} as const;
+
+/** Every name a workload receives, from env, secrets or startEnv. */
+function receivedNames(workload: Workload): string[] {
+  return [...names(workload.env), ...names(workload.secrets), ...workload.startEnv];
+}
+
+/** The manifest's workloads that receive an email variable. */
+function emailSendingWorkloads(): Workload[] {
+  return manifestWorkloads().filter((workload) =>
+    receivedNames(workload).some((name) => EMAIL_VARIABLES.includes(name)),
+  );
+}
+
+/** The identities of the email-sending workloads and the operator group, sorted. */
+function expectedAssignees(): string[] {
+  const identities = emailSendingWorkloads().map(({ identity }) =>
+    typeof identity === 'string' ? identity : '<no identity>',
+  );
+  return [...identities, OPERATOR_GROUP].sort();
+}
+
+/**
+ * The problems of the role's assignees against the expected ones: one line per scenario that
+ * holds another assignee, misses one (gate on) or holds one twice; [] when they match.
+ */
+function assigneeProblems(reading: SenderRoleReading, expected: readonly string[]): string[] {
+  const problems: string[] = [];
+  if (reading.assignees.length === 0) problems.push('no scenario was read');
+  for (const { scenario, assignees } of reading.assignees) {
+    const where = `${scenario.environment}, ${scenario.host}, gate ${scenario.gate ? 'on' : 'off'}`;
+    const extra = assignees.filter((assignee) => !expected.includes(assignee));
+    if (extra.length > 0) problems.push(`${where}: assignees beyond D5: ${extra.join(', ')}`);
+    const repeated = assignees.filter((assignee, index) => assignees.indexOf(assignee) !== index);
+    if (repeated.length > 0)
+      problems.push(`${where}: assigned more than once: ${repeated.join(', ')}`);
+    if (scenario.gate) {
+      const missing = expected.filter((assignee) => !assignees.includes(assignee));
+      if (missing.length > 0) problems.push(`${where}: assignees missing: ${missing.join(', ')}`);
+    }
+  }
+  return problems;
+}
+
+function senderRoleOf(
+  tree: InfraTree,
+  environments?: typeof SAMPLE_ENVIRONMENTS,
+): SenderRoleReading {
+  const all = scenarios(tree, environments);
+  const email = readEmailResources(tree, all);
+  return readSenderRole(tree, email.acsLabel, all);
+}
+
+const SAMPLE_PRINCIPALS =
+  '    "purge-warning" = module.identities.workload_identities["purge-warning"].principal_id\n';
+
+describe('infra/workloads.json: The email role is narrow: its assignees are exactly the email-sending workloads and the operator group (spec scenario; 046 task 7.3, design D5, D6; Q55, Q80)', () => {
+  it('the email-sending workloads are exactly the API and the warning job, with the identities api and purge-warning, each receiving both email variables', () => {
+    const sending = emailSendingWorkloads();
+    expect(sorted(sending.map(({ name }) => name))).toEqual(sorted(EMAIL_SENDING_WORKLOADS));
+    expect(sorted(sending.map(({ identity }) => String(identity)))).toEqual([
+      'api',
+      'purge-warning',
+    ]);
+    for (const workload of sending) {
+      for (const name of EMAIL_VARIABLES) {
+        expect(
+          names(workload.env),
+          `${workload.name} receives ${name} as a plain variable`,
+        ).toContain(name);
+      }
+    }
+  });
+
+  it('each email variable is one placeholder, the same in the API and the warning job', () => {
+    for (const name of EMAIL_VARIABLES) {
+      const placeholders = emailSendingWorkloads().map((workload) =>
+        solePlaceholder(envValue(workload, name)),
+      );
+      expect(
+        placeholders.every((found) => found !== undefined),
+        `${name} is one placeholder`,
+      ).toBe(true);
+      expect(new Set(placeholders).size, `${name} is the same placeholder in both`).toBe(1);
+    }
+  });
+
+  it("the warning job's values map resolves the email placeholders through the same containers inputs as the API's", () => {
+    const containers = moduleBlocks(CONTAINERS_DIR);
+    const locals = moduleLocals(containers);
+    const job = containerJobs()[0];
+    expect(job, 'infra declares the Container Apps jobs').toBeDefined();
+    const map = job === undefined ? undefined : jobValuesMap(job);
+    expect(
+      map,
+      "the jobs' env is resolved with templatestring(..., local.<map>[each.key])",
+    ).toBeDefined();
+    const reachable = expandLocals(`local.${map ?? '<none>'}`, locals);
+    for (const name of EMAIL_VARIABLES) {
+      const placeholderName = solePlaceholder(envValue(apiApp(), name)) ?? '<none>';
+      const source = apiPlaceholderSource(placeholderName);
+      const mappings = [
+        ...reachable.matchAll(
+          new RegExp(`^\\s*${placeholderName}\\s*=(?![=>])\\s*(.*\\S)\\s*$`, 'gm'),
+        ),
+      ].map((match) => match[1] ?? '');
+      expect(mappings, `local.${map ?? ''} maps ${placeholderName} exactly once`).toHaveLength(1);
+      expect(
+        distinctVars(mappings[0] ?? ''),
+        `the jobs' ${placeholderName} reads the API's input`,
+      ).toEqual([source?.input ?? '<the API input>']);
+    }
+  });
+
+  it('the root sets the endpoint and the sender address the workloads receive from the ACS resource and the single sender, built from root locals, never a module.email output or a credential', () => {
+    const inputs = {
+      endpoint: apiPlaceholderSource(
+        solePlaceholder(envValue(apiApp(), EMAIL_WIRING_VARIABLES.endpoint)) ?? '<none>',
+      )?.input,
+      address: apiPlaceholderSource(
+        solePlaceholder(envValue(apiApp(), EMAIL_WIRING_VARIABLES.address)) ?? '<none>',
+      )?.input,
+    };
+    expect(inputs.endpoint, 'the containers input of ACS_ENDPOINT').toBeDefined();
+    expect(inputs.address, 'the containers input of EMAIL_SENDER_ADDRESS').toBeDefined();
+    const tree = loadInfraTree();
+    const email = readEmailResources(tree, scenarios(tree));
+    expect(email.values.length, 'the email resources are read in every scenario').toBeGreaterThan(
+      0,
+    );
+    expect(
+      readEmailWiring(
+        tree,
+        {
+          endpoint: inputs.endpoint ?? 'acs_endpoint',
+          address: inputs.address ?? 'email_sender_address',
+        },
+        email.values,
+      ).findings,
+    ).toEqual([]);
+  });
+
+  it('with the secrets gate on, the role is assigned to exactly the identities of the email-sending workloads and the operator group, in both environments, whatever the host name; with it off, to no other, each once', () => {
+    const expected = expectedAssignees();
+    expect(expected).toEqual(['api', OPERATOR_GROUP, 'purge-warning']);
+    const reading = senderRoleOf(loadInfraTree());
+    expect(reading.assignments.length, 'the role has assignments').toBeGreaterThan(0);
+    expect(assigneeProblems(reading, expected)).toEqual([]);
+    for (const { scenario, assignees } of reading.assignees.filter(
+      ({ scenario }) => scenario.gate,
+    )) {
+      expect(
+        assignees,
+        `${scenario.environment}, ${scenario.host}, gate on: the assignees`,
+      ).toEqual(expected);
+    }
+  });
+
+  it('the comparison is not vacuous: the compliant sample matches, and an extra, a missing or a repeated assignee is found', () => {
+    const expected = ['api', OPERATOR_GROUP, 'purge-warning'];
+    const clean = senderRoleOf(sampleTree(), SAMPLE_ENVIRONMENTS);
+    expect(clean.findings).toEqual([]);
+    expect(assigneeProblems(clean, expected)).toEqual([]);
+
+    const migrate = senderRoleOf(
+      sampleTree([
+        {
+          file: 'root',
+          from: SAMPLE_PRINCIPALS,
+          to: `${SAMPLE_PRINCIPALS}    migrate         = module.identities.workload_identities["migrate"].principal_id\n`,
+        },
+      ]),
+      SAMPLE_ENVIRONMENTS,
+    );
+    expect(assigneeProblems(migrate, expected).join('\n')).toMatch(/assignees beyond D5: migrate/);
+
+    const noWarning = senderRoleOf(
+      sampleTree([{ file: 'root', from: SAMPLE_PRINCIPALS, to: '' }]),
+      SAMPLE_ENVIRONMENTS,
+    );
+    expect(assigneeProblems(noWarning, expected).join('\n')).toMatch(
+      /gate on: assignees missing: purge-warning/,
+    );
+
+    const noOperator = senderRoleOf(
+      sampleTree([
+        {
+          file: 'email',
+          from: 'resource "azurerm_role_assignment" "operator_acs_email_sender" {',
+          to: 'resource "azurerm_role_assignment" "operator_acs_email_sender" {\n  count              = 0',
+        },
+      ]),
+      SAMPLE_ENVIRONMENTS,
+    );
+    expect(assigneeProblems(noOperator, expected).join('\n')).toMatch(
+      new RegExp(`gate on: assignees missing: ${OPERATOR_GROUP}`),
+    );
+
+    const twice = senderRoleOf(
+      sampleTree([
+        {
+          file: 'root',
+          from: SAMPLE_PRINCIPALS,
+          to: `${SAMPLE_PRINCIPALS}    again           = module.identities.workload_identities["api"].principal_id\n`,
+        },
+      ]),
+      SAMPLE_ENVIRONMENTS,
+    );
+    expect(assigneeProblems(twice, expected).join('\n')).toMatch(/assigned more than once: api/);
   });
 });

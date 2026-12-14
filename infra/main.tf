@@ -46,6 +46,25 @@ locals {
   application_insights_name = "tayzu-${var.environment}-appi"
 }
 
+# The email setup's names (design D5, D6; N25): the ACS resource, the email
+# service, the dedicated sending domain (one label under the public host
+# name, so its records live in the edge module's zone) and the single
+# sender's username. The containers module builds ACS_ENDPOINT and
+# EMAIL_SENDER_ADDRESS from these locals, not from module.email outputs, for
+# the same Checkov rendering reason as the vault URI. The ACS resource's name
+# is its endpoint's host label and must be globally unique across Azure;
+# `049` confirms that it is free and that the endpoint's geography label is
+# `europe` (data location Europe, Q3).
+locals {
+  communication_service_name = "tayzu-${var.environment}-acs"
+  email_service_name         = "tayzu-${var.environment}-email"
+  email_domain_label         = "mail"
+  email_domain_name          = "${local.email_domain_label}.${var.public_host_name}"
+  email_sender_username      = "no-reply"
+  acs_endpoint               = "https://${local.communication_service_name}.europe.communication.azure.com"
+  email_sender_address       = "${local.email_sender_username}@${local.email_domain_name}"
+}
+
 # The internal Container Apps environment, its apps and its jobs, each job
 # under its own identity (design D3, D5, D6; Q25).
 module "containers" {
@@ -59,6 +78,11 @@ module "containers" {
   workload_identities      = module.identities.workload_identities
   registry_login_server    = module.identities.registry_login_server
   vault_uri                = local.vault_uri
+
+  # The email workloads' ACS_ENDPOINT and EMAIL_SENDER_ADDRESS, from the email
+  # locals above (design D5, D6).
+  acs_endpoint         = local.acs_endpoint
+  email_sender_address = local.email_sender_address
 
   # The API's configuration (design D3, D6; Q18, Q25).
   public_host_name            = var.public_host_name
@@ -153,4 +177,32 @@ module "operator" {
   virtual_network_id                     = module.network.virtual_network_id
   operator_group_object_id               = var.operator_group_object_id
   container_instance_principal_object_id = var.container_instance_principal_object_id
+}
+
+# Azure Communication Services, its email service, the dedicated domain and
+# the single sender, the Tayzu ACS Email Sender role assigned to the API's
+# and the warning job's identities and to the operator group, and the
+# domain's SPF, DKIM and DMARC records in the public host name's zone (design
+# D3, D5; Q3, Q41, Q55, Q80, Q89; N25). The records name the zone by the
+# root's var.public_host_name, the edge module's zone name, so the module
+# waits for the edge module rather than reading its outputs.
+module "email" {
+  source = "./modules/email"
+
+  resource_group_id          = data.azurerm_resource_group.environment.id
+  resource_group_name        = data.azurerm_resource_group.environment.name
+  communication_service_name = local.communication_service_name
+  email_service_name         = local.email_service_name
+  domain_name                = local.email_domain_name
+  domain_label               = local.email_domain_label
+  sender_username            = local.email_sender_username
+  dns_zone_name              = var.public_host_name
+  operator_group_object_id   = var.operator_group_object_id
+  workload_secrets_ready     = var.workload_secrets_ready
+  sender_principal_ids = {
+    api             = module.identities.workload_identities["api"].principal_id
+    "purge-warning" = module.identities.workload_identities["purge-warning"].principal_id
+  }
+
+  depends_on = [module.edge]
 }

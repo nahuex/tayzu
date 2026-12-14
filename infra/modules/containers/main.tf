@@ -47,10 +47,10 @@ resource "azapi_update_resource" "peer_traffic_encryption" {
 # D3, N8; policy TAYZU_NET_004). Created once the secrets are set (design D5,
 # N10). Its variables and Key Vault references are the manifest's
 # tayzu-api entry, read with its own identity (design D4, D5; task 6.2).
-# Its configuration (task 6.3) names a placeholder per root input; until the
-# email task (7.3) wires ACS, acs_endpoint and email_sender_address stay
-# unresolved and, once workload_secrets_ready is on, the precondition below
-# fails the plan, as for the purge-warning job. One replica at least, up to
+# Its configuration (task 6.3) names a placeholder per root input; a
+# placeholder left unresolved (an input left null) fails the precondition
+# below once workload_secrets_ready is on, as for the purge-warning job. One
+# replica at least, up to
 # the environment's ceiling (design D6, Q33; policy TAYZU_APP_001); probes on
 # the health route (TAYZU_APP_002); the application and the Cerbos sidecar,
 # reached on loopback only (design D7, Q50; TAYZU_APP_003).
