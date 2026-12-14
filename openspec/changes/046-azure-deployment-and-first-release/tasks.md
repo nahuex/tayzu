@@ -408,7 +408,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       the registry and a custom release role, assignable only at the container apps and jobs, whose
       actions are reading and writing apps and jobs) and that no assignment in the root targets the
       plan, apply or maintenance identities' principal variables.
-- [ ] 7.6 _(setup)_ Docs: `docs/security/secrets.md` records the bootstrap required by
+- [x] 7.6 _(setup)_ Docs: `docs/security/secrets.md` records the bootstrap required by
       ADR-0027:44-46 (the state storage controls of N6, one state container and key per environment,
       the bootstrap vault's purge protection, lock and key backup, the delete locks of N24, the plan,
       apply, release and maintenance identities, their federated credential subjects, and the apply

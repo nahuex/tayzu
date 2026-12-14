@@ -514,16 +514,16 @@ The workflow is only as strong as these settings, which are human-owned
 workflow's text tests (`identity-maintenance-workflow.test.ts`) cover only the
 file. Each item is a first-deployment gate for `010`.
 
-| Item         | Setting                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Where                                              | Decision   |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ---------- |
-| 1            | Required reviewers on the `identity-maintenance` environment, with "prevent self-review"                                                                                                                                                                                                                                                                                                                                                                                            | GitHub, environment settings                       | Q55        |
-| 2            | Deployment branches of the environment limited to `master`                                                                                                                                                                                                                                                                                                                                                                                                                          | GitHub, environment settings                       | Q55        |
-| 3            | The OIDC federated credential's subject pinned to the `identity-maintenance` environment                                                                                                                                                                                                                                                                                                                                                                                            | Azure, federated identity                          | Q55        |
-| 4            | The federated identity's Azure role limited to the action that starts the named Container Apps Jobs and scoped to those three job resources only                                                                                                                                                                                                                                                                                                                                    | Azure, role assignment                             | Q64        |
-| 5            | `@nahuex` as the `CODEOWNERS` owner of `.github/workflows/**`, `.github/actions/**`, `.github/CODEOWNERS` and `apps/api/scripts/**`, with branch protection on `master` and "Require review from Code Owners", without which `CODEOWNERS` has no effect                                                                                                                                                                                                                             | GitHub, `.github/CODEOWNERS` and branch protection | Q64, Q72   |
-| 6            | Administrator bypass **off** on the `identity-maintenance` environment ("Allow administrators to bypass configured protection rules" unchecked), and **no bypass actors** on the `master` ruleset or branch protection, so neither the required reviewer nor "Require review from Code Owners" can be skipped by an admin account, the sole owner's included, which is the account the agent acts with. Every pull request touching a `CODEOWNERS` path waits for the second human. | GitHub, environment and `master` ruleset           | Q179       |
-| Second human | The reviewer of the environment and the second code owner is a **second human**, added before the first deployment. "Prevent self-review" leaves a single-person repository with nobody who can approve, so the workflow cannot be enabled until that person is added. Neither a bot account nor self-review stands in.                                                                                                                                                             | GitHub, environment reviewers and `CODEOWNERS`     | Q153       |
-| Rehearsal    | `010`'s sandbox rehearsal confirms whether a job start can override the job's command, arguments or image, and whether `--env-vars` needs `--container-name`. If an override is possible, the human records it as an accepted risk covered by `CODEOWNERS`, the environment approval and the workflow's text tests, and a custom Azure role is a ticket. If `--env-vars` needs `--container-name`, the workflow's flag allowlist changes.                                           | `010` sandbox                                      | Q157, Q174 |
+| Item         | Setting                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Where                                                    | Decision            |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------- |
+| 1            | Required reviewers on the `identity-maintenance` environment, with "prevent self-review"                                                                                                                                                                                                                                                                                                                                                                                            | GitHub, environment settings                             | Q55                 |
+| 2            | Deployment branches of the environment limited to `master`                                                                                                                                                                                                                                                                                                                                                                                                                          | GitHub, environment settings                             | Q55                 |
+| 3            | The OIDC federated credential's subject pinned to the `identity-maintenance` environment                                                                                                                                                                                                                                                                                                                                                                                            | Azure, federated identity                                | Q55                 |
+| 4            | The federated identity's Azure role limited to the actions that read and start the named Container Apps Jobs and scoped to those three job resources only. Since `046` task 7.4 the IaC declares it (`Tayzu Maintenance Job Starter`, `Microsoft.App/jobs/read` and `Microsoft.App/jobs/start/action`, assigned per job behind `workload_secrets_ready`); the human only creates the federated identity and supplies its principal id (Q76)                                         | Azure, role assignment (IaC, `infra/modules/containers`) | Q64; `046` Q75, Q76 |
+| 5            | `@nahuex` as the `CODEOWNERS` owner of `.github/workflows/**`, `.github/actions/**`, `.github/CODEOWNERS` and `apps/api/scripts/**`, with branch protection on `master` and "Require review from Code Owners", without which `CODEOWNERS` has no effect                                                                                                                                                                                                                             | GitHub, `.github/CODEOWNERS` and branch protection       | Q64, Q72            |
+| 6            | Administrator bypass **off** on the `identity-maintenance` environment ("Allow administrators to bypass configured protection rules" unchecked), and **no bypass actors** on the `master` ruleset or branch protection, so neither the required reviewer nor "Require review from Code Owners" can be skipped by an admin account, the sole owner's included, which is the account the agent acts with. Every pull request touching a `CODEOWNERS` path waits for the second human. | GitHub, environment and `master` ruleset                 | Q179                |
+| Second human | The reviewer of the environment and the second code owner is a **second human**, added before the first deployment. "Prevent self-review" leaves a single-person repository with nobody who can approve, so the workflow cannot be enabled until that person is added. Neither a bot account nor self-review stands in.                                                                                                                                                             | GitHub, environment reviewers and `CODEOWNERS`           | Q153                |
+| Rehearsal    | `010`'s sandbox rehearsal confirms whether a job start can override the job's command, arguments or image, and whether `--env-vars` needs `--container-name`. If an override is possible, the human records it as an accepted risk covered by `CODEOWNERS`, the environment approval and the workflow's text tests, and a custom Azure role is a ticket. If `--env-vars` needs `--container-name`, the workflow's flag allowlist changes.                                           | `010` sandbox                                            | Q157, Q174          |
 
 ### Out-of-band CLIs
 
@@ -580,6 +580,262 @@ Two of these secrets are not in the [Inventory](#inventory), because
   the collector inside the VNET, so in Azure they set no
   `OTEL_EXPORTER_OTLP_*_HEADERS`. It is set out of band in `049` and replaced
   by a new secret version if the resource is recreated.
+
+## Azure bootstrap
+
+What the human creates by hand, once, before the first `apply` (`046` design
+D2, D4 and D5; Resolved decisions Q1 and Q69), as ADR-0027 requires. None of
+it is in the OpenTofu root, so the apply identity can neither create nor
+remove it. `049` does the bootstrap and records it with the evidence of the
+state storage controls (N6).
+
+### Resource groups and the state storage
+
+- **One resource group per environment** (Q69), `tayzu-<environment>`, in the
+  environment's region, with the pipeline identities' role assignments below
+  and a `CanNotDelete` lock. The root reads it as a data source
+  (`infra/main.tf`) and never creates or deletes it; the apply identity has no
+  right to create a resource group.
+- **The state storage account** (D2, N6). The `azurerm` backend
+  (`infra/backend.tf`) reaches it with `use_azuread_auth = true`, and the
+  deployment workflow supplies the account, the container and the key with
+  `-backend-config` at `tofu init`. Its required controls:
+  - shared-key access disabled, so only Entra ID authenticates (no access key,
+    no SAS token);
+  - blob versioning and soft delete;
+  - TLS 1.2;
+  - a `CanNotDelete` lock;
+  - no human holds a data role on the state containers: break-glass access is
+    only through PIM;
+  - the apply identity can write only its own environment's container;
+  - the plan identity holds Storage Blob Data Reader and runs
+    `tofu plan -lock=false`, because no data action takes a lease without
+    `blobs/write` (task 1.2). `049` verifies that this identity can run
+    `tofu init` and `tofu plan -lock=false`.
+- **One state container and one state-encryption key per environment**
+  (Q41), so the sandbox's identities can read neither production's state nor
+  its key.
+
+### The bootstrap key vault and state encryption
+
+The bootstrap key vault holds one RSA state-encryption key per environment,
+and nothing else that `046` names. It has purge protection, a `CanNotDelete`
+lock and a backup of each key, because losing a key loses that environment's
+state.
+
+`infra/encryption.tf` enforces encryption of the state and of every plan file
+(D2, Q30, Q46), with no fallback to plaintext. OpenTofu 1.13.9's native
+`azure_vault` key provider wraps a 32-byte data key with the environment's key
+through Key Vault Encrypt and Decrypt (`aes_gcm` method). The vault's URI and
+the key's name are the root variables `state_encryption_vault_uri` and
+`state_encryption_key_name`, never values in a committed file. The key never
+leaves the vault, so there is no passphrase, no `pbkdf2` and no GitHub secret
+for it. The plan and apply identities need `keys/encrypt/action` and
+`keys/decrypt/action` on their own environment's key (Key Vault Crypto User or
+a custom role, task 1.2), so both can decrypt the state; the plan environment
+needs the second human's approval for that reason (Q42).
+
+### Delete locks
+
+The human sets every `CanNotDelete` lock; the apply identity cannot remove
+one.
+
+| Resource                                                | Lock           | Source  |
+| ------------------------------------------------------- | -------------- | ------- |
+| Each environment's resource group                       | `CanNotDelete` | Q69     |
+| The state storage account                               | `CanNotDelete` | D2, N6  |
+| The bootstrap key vault                                 | `CanNotDelete` | D2      |
+| Each environment's Log Analytics workspace              | `CanNotDelete` | D4, N24 |
+| Each environment's Key Vault (`tayzu-<environment>-kv`) | `CanNotDelete` | D4, N24 |
+| Each environment's PostgreSQL server                    | `CanNotDelete` | D4, N24 |
+
+The last three resources are created by the first `apply`, so their locks are
+set once it has run.
+
+### Pipeline identities and their federated credentials
+
+Four Entra identities reach Azure from GitHub Actions through OIDC, with no
+stored client secret (D5, D9; Q46). Each federated credential trusts only the
+subject of one GitHub environment, and each of those environments requires
+the second human's review with "prevent self-review" (Q12, Q42), which `049`
+sets once that person is named (Q49).
+
+| Identity                     | GitHub environment     | Federated credential subject                                 | Bootstrap roles                                                                                                                                                                                               | Roles the IaC assigns                                                                                         |
+| ---------------------------- | ---------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Plan, one per environment    | `plan-<env>`           | `repo:<owner>/<repository>:environment:plan-<env>`           | Reader on the resource group; Storage Blob Data Reader on its state container; encrypt and decrypt on its state key                                                                                           | None                                                                                                          |
+| Apply, one per environment   | `deploy-<env>`         | `repo:<owner>/<repository>:environment:deploy-<env>`         | Contributor and Role Based Access Control Administrator (with the condition below) on the resource group; the role-definition role of Q92; write on its state container; encrypt and decrypt on its state key | None                                                                                                          |
+| Release, one per environment | `release-<env>`        | `repo:<owner>/<repository>:environment:release-<env>`        | None                                                                                                                                                                                                          | `AcrPush` on the registry, `Tayzu Release` on the apps and jobs, `Tayzu Migration Starter` on `tayzu-migrate` |
+| Maintenance                  | `identity-maintenance` | `repo:<owner>/<repository>:environment:identity-maintenance` | None                                                                                                                                                                                                          | `Tayzu Maintenance Job Starter` on the three maintenance jobs                                                 |
+
+- **Plan** runs `tofu plan -out` on a pull request that touches `infra/**` and
+  as the first job of a dispatch. It is read-only on Azure resources.
+- **Apply** applies exactly the encrypted plan file that the plan job
+  uploaded, after the `deploy-<env>` review. The apply identity also holds a
+  custom role on the environment's resource group with only
+  `Microsoft.Authorization/roleDefinitions/read`, `/write` and `/delete`
+  (Q92), because Contributor excludes `Microsoft.Authorization/*/Write` and
+  Role Based Access Control Administrator writes only assignments, so without
+  it the apply could not create the four custom roles of the IaC. Its
+  bootstrap rights also cover the subscription-level resources of D16 (the
+  Defender for Cloud plans, the Activity Log diagnostic setting and the
+  budget); the design names no role for them, so the bootstrap records the
+  one it grants.
+- **Release** pushes both images and updates the migration job, the other
+  jobs and the API by `@sha256:` digest; it starts `tayzu-migrate` and waits
+  for its execution (D9, Q91).
+- **Maintenance** is the federated identity of
+  [OIDC federation of the maintenance workflow](#oidc-federation-of-the-maintenance-workflow).
+  The workflow has one environment, and its `MAINTENANCE_RESOURCE_GROUP`
+  variable names the resource group it reaches.
+
+The release and maintenance identities get every role from the IaC, under
+drift detection, never from the bootstrap (Q75). Their principal ids reach the
+root through required, uncommitted variables:
+
+| Root variable                            | Supplied as                                                                                           | Decision |
+| ---------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------- |
+| `release_identity_principal_id`          | `TF_VAR_release_identity_principal_id` on the `plan-<env>` and `deploy-<env>` environments            | Q76      |
+| `maintenance_identity_principal_id`      | `TF_VAR_maintenance_identity_principal_id` on the `plan-<env>` and `deploy-<env>` environments        | Q76      |
+| `operator_group_object_id`               | `TF_VAR_operator_group_object_id`, as the two above                                                   | Q72      |
+| `container_instance_principal_object_id` | `TF_VAR_container_instance_principal_object_id`, as the two above                                     | Q79      |
+| `database_administrator_password`        | `TF_VAR_database_administrator_password`, a secret of the `deploy-<env>` environment only (see below) | Q74      |
+
+No data source looks the identities up, so the plan identity needs no read on
+the bootstrap resource group (Q76).
+
+### The apply identity's role-assignment condition
+
+The apply identity's Role Based Access Control Administrator assignment
+carries a condition (D5; Q46, as amended by Q75, Q79, Q80 and Q91). It may
+create or delete a role assignment only when all of these hold:
+
+- the role is one this root assigns (see [Azure role assignments](#azure-role-assignments));
+- the principal type is `ServicePrincipal`, or `Group` only for the operator
+  group (`operator_group_object_id`) and only its roles of D5 and D17:
+  `Tayzu ACS Email Sender`, Reader and Storage Account Key Operator Service
+  Role (Q80);
+- the principal is never the plan identity or the apply identity (their
+  object ids are excluded);
+- the release identity receives only `AcrPush` on the registry,
+  `Tayzu Release` and `Tayzu Migration Starter` (Q75, Q91);
+- the maintenance identity receives only `Tayzu Maintenance Job Starter`
+  (Q75);
+- the tenant's Azure Container Instance service principal
+  (`container_instance_principal_object_id`) receives only its three
+  assignments of D17: Network Contributor on the VNET and on the network
+  profile, and Contributor on the relay (Q79).
+
+So the apply identity can never grant a role to itself or to the plan
+identity, nor to a group other than the operator group. The operator group's
+PIM eligibility, including the right to set the Key Vault values out of band,
+is outside both the IaC and this bootstrap list; `049` sets and reviews it
+(C6).
+
+## Key material and the state
+
+The state holds as little key material as the providers allow (D2, Q41), and
+it is encrypted with its environment's key. Its readers are the plan and apply
+identities only. `049` decrypts one state and inspects it for key material.
+The `infra-secrets-check` of CI (`scripts/ci/infra-secrets-check.ts`) refuses
+the `azurerm` resources and data sources that would store ACS, Application
+Insights, storage account or relay keys in the state, and any `azapi`
+`response_export_values` that would. The Log Analytics workspace and the
+Application Insights component belong to the `monitoring` module, which group
+8 of `046` fills, so their rows below follow design D2 and D10.
+
+| Item (N22)                                                                           | Class  | Owner    | Where it lives                                                                                                                                                                                  | In the state or the plan                                                                                                                                                                                  | Rotation                                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------------------------------------------ | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| State-encryption key, one RSA key per environment (no passphrase)                    | Secret | Platform | The bootstrap key vault. It never leaves it: OpenTofu calls Key Vault Encrypt and Decrypt.                                                                                                      | No. The state holds only data encrypted under it.                                                                                                                                                         | No procedure is defined in `046`. The vault's purge protection, lock and key backup keep it from being lost.                                                                                                                                                                                                               |
+| PostgreSQL administrator password (`tayzu_admin`)                                    | Secret | Platform | A secret of the `deploy-<env>` GitHub environment, generated by the operator in Cloud Shell with `openssl rand` and set with `gh secret set`, never pasted (Q74).                               | No. `administrator_password_wo` is write-only, so OpenTofu stores it as null, and the ephemeral, sensitive root variable is null at plan time, so the plan and the plan identity never see it (Q41, Q74). | A new value in the GitHub secret, then a reviewed change that bumps `administrator_password_wo_version`, applied from an approved plan (Q74). The design's fallback, a reset out of band under `ignore_changes`, is not needed: the pinned provider has the write-only argument (task 1.2).                                |
+| Azure Communication Services access keys and connection strings                      | Secret | Platform | On the ACS resource only. Unused: `disableLocalAuth = true`, so only Entra tokens authenticate (`048` D13).                                                                                     | No. The resource is declared through `azapi` with no key-bearing `response_export_values`.                                                                                                                | None: nothing uses them, and no workload or operator reads them.                                                                                                                                                                                                                                                           |
+| Log Analytics workspace shared keys (primary and secondary)                          | Secret | Platform | On the workspace. Unused: local (shared-key) authentication is off, and the Container Apps environment sends its logs through a diagnostic setting (`azure-monitor`), not the shared key (D10). | **Yes**, a residual: `azurerm` 5.14.0 exports both keys even with local authentication off (see [Residuals](#residuals)).                                                                                 | None: they do not authenticate while local authentication is off.                                                                                                                                                                                                                                                          |
+| `APPLICATIONINSIGHTS_CONNECTION_STRING`, the collector's ingestion connection string | Secret | Platform | The environment's Key Vault (`applicationinsights-connection-string`), read only by the collector's identity (D8, Q26).                                                                         | No. The Application Insights component is declared through `azapi` with no key-bearing `response_export_values`, and the value is set out of band in `049`.                                               | A new Key Vault version if the component is recreated (see [Secrets per workload in Azure](#secrets-per-workload-in-azure)). It holds only the instrumentation key and the ingestion endpoint: with local authentication off, ingestion is authorized by the collector identity's Monitoring Metrics Publisher role (Q65). |
+
+The Cloud Shell storage account's keys and the relay's keys are kept out of
+the state the same way (`azapi` with no `response_export_values`, Q81 and
+Q82). The database role passwords are generated in the operator path at 128
+bits or more and never pasted into a chat, ticket or terminal history (D4,
+N22).
+
+### Residuals
+
+- **Log Analytics shared keys in the state (Q41).** `azurerm` 5.14.0 exports
+  `primary_shared_key` and `secondary_shared_key` even with local
+  authentication off. With local authentication off they do not authenticate,
+  the state is encrypted with a key per environment, and the decrypted-state
+  inspection of `049` covers them.
+- **Contributor plus identity assignment can run an image under a workload
+  identity (Q46).** The apply identity holds Contributor on the resource group
+  and may assign roles to service principals, so it could run any image under
+  a workload identity and act with that identity's roles. It runs only on a
+  plan file that the second human approved, and its condition never lets it
+  grant a role to the plan or apply identities.
+- **The ACS send role can change the ACS resource (Q55).**
+  `Microsoft.Communication/CommunicationServices/Write` is in the only action
+  set Microsoft documents for sending with an Entra identity, and it also lets
+  a holder change the resource itself (for example `disableLocalAuth` or
+  `linkedDomains`). `Tayzu ACS Email Sender` is assignable only at the one
+  sending resource and held only by the API, the warning job and the operator
+  group, and every change appears in the Activity Log (D10). `049` verifies
+  that the role is enough for the REST/SDK send path.
+- **The apply identity could widen a custom role definition (Q92).** Its
+  role-definition role lets it change the actions of `Tayzu ACS Email Sender`,
+  `Tayzu Maintenance Job Starter`, `Tayzu Release` or
+  `Tayzu Migration Starter`. Its condition still caps which roles it assigns
+  and to whom. The definitions stay in the IaC, under drift detection and
+  their policies (`TAYZU_ACS_001`, `TAYZU_ID_004`, `TAYZU_ID_005`), and `049`
+  checks the bootstrap role.
+
+## Azure role assignments
+
+Every Azure role assignment of an environment, from the bootstrap and from the
+IaC. "Gate" is when the assignment exists: by hand in the bootstrap, on every
+`apply` (Always), or only once the per-environment variable
+`workload_secrets_ready` is true (N10), after `049` has set the secret values.
+With the gate on, the IaC creates 50 assignments: the 17 "Always" ones and 33
+behind the gate.
+
+| Principal                                                                             | Role                                                                                         | Scope                                                                                                | Gate                     | Module                                                                 | Design                      |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------- | --------------------------- |
+| Plan identity                                                                         | Reader                                                                                       | The resource group `tayzu-<environment>`                                                             | Bootstrap                | By hand                                                                | D5, Q69                     |
+| Plan identity                                                                         | Storage Blob Data Reader                                                                     | Its environment's state container                                                                    | Bootstrap                | By hand                                                                | D2, N6                      |
+| Plan identity                                                                         | Key Vault Crypto User, or a custom role with `keys/encrypt/action` and `keys/decrypt/action` | Its environment's state key in the bootstrap key vault                                               | Bootstrap                | By hand                                                                | D2, Q30                     |
+| Apply identity                                                                        | Contributor                                                                                  | The resource group                                                                                   | Bootstrap                | By hand                                                                | D5                          |
+| Apply identity                                                                        | Role Based Access Control Administrator, with the condition above                            | The resource group                                                                                   | Bootstrap                | By hand                                                                | D5; Q46, Q75, Q79, Q80, Q91 |
+| Apply identity                                                                        | Custom role: `Microsoft.Authorization/roleDefinitions/read`, `/write`, `/delete`             | The resource group                                                                                   | Bootstrap                | By hand                                                                | Q92                         |
+| Apply identity                                                                        | Write on blobs (the design names no role)                                                    | Its environment's state container                                                                    | Bootstrap                | By hand                                                                | D2, N6                      |
+| Apply identity                                                                        | Key Vault Crypto User, or a custom role with `keys/encrypt/action` and `keys/decrypt/action` | Its environment's state key in the bootstrap key vault                                               | Bootstrap                | By hand                                                                | D2, Q30                     |
+| Apply identity                                                                        | The rights over the subscription-level resources (the design names no role)                  | The subscription                                                                                     | Bootstrap                | By hand                                                                | D16                         |
+| Each of the nine workload identities (`tayzu-<workload>-id`)                          | AcrPull                                                                                      | The registry `tayzu<environment>acr`                                                                 | Always                   | `identities` (`acr_pull`)                                              | D5, Q39                     |
+| Release identity (`release_identity_principal_id`)                                    | AcrPush                                                                                      | The registry                                                                                         | Always                   | `identities` (`acr_push`)                                              | D5; Q39, Q46, Q75, Q76      |
+| A workload identity, once per identity and secret of `infra/workloads.json` (17)      | Key Vault Secrets User                                                                       | One secret of `tayzu-<environment>-kv`                                                               | `workload_secrets_ready` | `identities` (`secret_read`)                                           | D4, D5, D8; N10             |
+| The `otel-collector` identity                                                         | Monitoring Metrics Publisher                                                                 | The Application Insights component `tayzu-<environment>-appi`                                        | Always                   | `identities` (`collector_ingestion`)                                   | D5, Q65                     |
+| Maintenance identity (`maintenance_identity_principal_id`)                            | `Tayzu Maintenance Job Starter`                                                              | Each of `tayzu-backfill-user-blueprint`, `tayzu-reconcile-users` and `tayzu-cancel-org-deletion` (3) | `workload_secrets_ready` | `containers` (`maintenance_job_starter`)                               | D5, C4; Q75, Q76            |
+| Release identity                                                                      | `Tayzu Release`                                                                              | `tayzu-api`, `tayzu-otel-collector` and each of the seven jobs (9)                                   | `workload_secrets_ready` | `containers` (`release_api`, `release_otel_collector`, `release_jobs`) | D5, D9; Q46, Q91            |
+| Release identity                                                                      | `Tayzu Migration Starter`                                                                    | `tayzu-migrate`                                                                                      | `workload_secrets_ready` | `containers` (`migration_starter`)                                     | D9, Q91                     |
+| The `api` and `purge-warning` identities (2)                                          | `Tayzu ACS Email Sender`                                                                     | The ACS resource `tayzu-<environment>-acs`                                                           | `workload_secrets_ready` | `email` (`acs_email_sender`)                                           | D5, Q55                     |
+| Operator group (`operator_group_object_id`)                                           | `Tayzu ACS Email Sender`                                                                     | The ACS resource                                                                                     | `workload_secrets_ready` | `email` (`operator_acs_email_sender`)                                  | D5, Q80                     |
+| Operator group                                                                        | Reader                                                                                       | The Cloud Shell network profile                                                                      | Always                   | `operator` (`operator_network_profile_reader`)                         | D17, Q80                    |
+| Operator group                                                                        | Reader                                                                                       | The Cloud Shell relay `tayzu-<environment>-shell-relay`                                              | Always                   | `operator` (`operator_relay_reader`)                                   | D17, Q80                    |
+| Operator group                                                                        | Storage Account Key Operator Service Role                                                    | The Cloud Shell storage account `tayzu<environment>shell`                                            | Always                   | `operator` (`operator_storage_key_operator`)                           | D17; Q78, Q80               |
+| Azure Container Instance service principal (`container_instance_principal_object_id`) | Network Contributor                                                                          | The VNET                                                                                             | Always                   | `operator` (`container_instance_vnet_network_contributor`)             | D17, Q79                    |
+| Azure Container Instance service principal                                            | Network Contributor                                                                          | The Cloud Shell network profile                                                                      | Always                   | `operator` (`container_instance_network_profile_network_contributor`)  | D17, Q79                    |
+| Azure Container Instance service principal                                            | Contributor                                                                                  | The Cloud Shell relay                                                                                | Always                   | `operator` (`container_instance_relay_contributor`)                    | D17, Q79                    |
+
+The four custom role definitions of the IaC:
+
+| Role                            | Actions (no data actions)                                                                                                                                  | Assignable at                   | Gate                     | Module       |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ------------------------ | ------------ |
+| `Tayzu ACS Email Sender`        | `Microsoft.Communication/CommunicationServices/Read`, `Microsoft.Communication/CommunicationServices/Write`, `Microsoft.Communication/EmailServices/write` | The ACS resource                | Always                   | `email`      |
+| `Tayzu Maintenance Job Starter` | `Microsoft.App/jobs/read`, `Microsoft.App/jobs/start/action`                                                                                               | The three maintenance jobs      | `workload_secrets_ready` | `containers` |
+| `Tayzu Release`                 | `Microsoft.App/containerApps/read`, `Microsoft.App/containerApps/write`, `Microsoft.App/jobs/read`, `Microsoft.App/jobs/write`                             | The two apps and the seven jobs | `workload_secrets_ready` | `containers` |
+| `Tayzu Migration Starter`       | `Microsoft.App/jobs/read`, `Microsoft.App/jobs/start/action`, `Microsoft.App/jobs/executions/read`                                                         | `tayzu-migrate`                 | `workload_secrets_ready` | `containers` |
+
+No workload identity holds Owner, Contributor, User Access Administrator or a
+role-assignment role (policy `TAYZU_ID_003`), and no human holds a role in the
+IaC except through the operator group. The operator group is also the
+PostgreSQL server's only Entra administrator (Q72), a database role rather
+than an Azure role assignment, held only while its PIM assignment is active.
 
 ## Change procedure
 
