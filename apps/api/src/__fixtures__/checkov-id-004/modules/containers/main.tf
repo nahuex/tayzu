@@ -13,6 +13,7 @@ variable "maintenance_identity_principal_id" {
 
 locals {
   job_names = {
+    "tayzu-migrate"                 = "tayzu-migrate"
     "tayzu-backfill-user-blueprint" = "tayzu-backfill-user-blueprint"
     "tayzu-reconcile-users"         = "tayzu-reconcile-users"
     "tayzu-cancel-org-deletion"     = "tayzu-cancel-org-deletion"
@@ -59,6 +60,24 @@ resource "azurerm_role_assignment" "maintenance" {
   role_definition_id = azurerm_role_definition.maintenance[0].role_definition_resource_id
   principal_id       = var.maintenance_identity_principal_id
   principal_type     = "ServicePrincipal"
+}
+
+# Passes: the migration starter role (task 7.5, Q91), gated, at the migration
+# job only.
+resource "azurerm_role_definition" "migration_starter" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  name              = "Tayzu Migration Starter"
+  scope             = azurerm_container_app_job.this["tayzu-migrate"].id
+  assignable_scopes = [azurerm_container_app_job.this["tayzu-migrate"].id]
+
+  permissions {
+    actions = [
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/start/action",
+      "Microsoft.App/jobs/executions/read",
+    ]
+  }
 }
 
 # Fails: the same, gated, with the executions read the maintenance workflow

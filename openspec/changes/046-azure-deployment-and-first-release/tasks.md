@@ -403,7 +403,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       `apps/api/src/identity-maintenance-workflow.test.ts` (extended) cover "The maintenance
       identity starts only its three jobs": the custom role's actions and its three job scopes, and the
       job names equal to the ones the workflow starts.
-- [ ] 7.5 The release identity (design D5, Q46). Verify: `apps/api/src/infra-identities.test.ts`
+- [x] 7.5 The release identity (design D5, Q46). Verify: `apps/api/src/infra-identities.test.ts`
       covers policy `TAYZU_ID_005` (the release identity's principal variable holds only `AcrPush` on
       the registry and a custom release role, assignable only at the container apps and jobs, whose
       actions are reading and writing apps and jobs) and that no assignment in the root targets the

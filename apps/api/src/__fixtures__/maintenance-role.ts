@@ -24,6 +24,11 @@
  * - the instances of the definition, its assignments and the jobs, evaluated with
  *   `workload_secrets_ready` on and off.
  *
+ * No other role definition may start a job, except `Tayzu Migration Starter` (task 7.5,
+ * Resolved decision Q91) when its `assignable_scopes` are exactly the `tayzu-migrate` job of its
+ * own module and no start-covering action is a wildcard; its exact actions and assignment are
+ * read by `release-role.ts`.
+ *
  * Nothing here guesses: what it cannot read or evaluate is reported as a finding naming the
  * resource and the reason.
  */
@@ -47,6 +52,15 @@ export const MAINTENANCE_ACTIONS: readonly string[] = [
   'Microsoft.App/jobs/read',
   'Microsoft.App/jobs/start/action',
 ];
+
+/**
+ * Q91: the only other role that may start a job, assignable only at the migration job (the
+ * release identity starts it and waits for its execution, D9).
+ */
+export const MIGRATION_STARTER_ROLE_NAME = 'Tayzu Migration Starter';
+
+/** Q91, D6: the one job the migration starter role may start. */
+export const MIGRATION_JOB = 'tayzu-migrate';
 
 /** Q76: the required, uncommitted root variable of the maintenance identity's principal. */
 export const MAINTENANCE_VARIABLE = 'maintenance_identity_principal_id';
@@ -210,6 +224,39 @@ function evaluateJob(
   return value;
 }
 
+/**
+ * Why the migration starter role may not start a job (Q91), or undefined: it may only when
+ * none of its start-covering actions is a wildcard and its `assignable_scopes` are exactly one
+ * `<JOB_TYPE>.<name>[<job>].id` of its own module whose job is `tayzu-migrate`.
+ */
+function migrationStarterFinding(
+  block: HclBlock,
+  module: HclModule,
+  actions: readonly string[],
+): string | undefined {
+  const wildcard = actions.find(
+    (action) => action.includes('*') && actionCovers(action, JOB_START),
+  );
+  if (wildcard !== undefined) {
+    return `is the migration starter role, but its action ${wildcard} starts jobs through a wildcard`;
+  }
+  const refused = `is the migration starter role, but its assignable scopes are not exactly ${JOB_TYPE}.<name>["${MIGRATION_JOB}"].id`;
+  const scopes = attribute(block.body, 'assignable_scopes');
+  if (scopes?.expression.kind !== 'tuple' || scopes.expression.items.length !== 1) return refused;
+  const reference = jobReference(scopes.expression.items[0]);
+  if (
+    reference === undefined ||
+    !resourcesOf(module, JOB_TYPE).some((job) => job.labels[1] === reference[0])
+  ) {
+    return refused;
+  }
+  try {
+    return evaluateJob(reference[1], module, new Map()) === MIGRATION_JOB ? undefined : refused;
+  } catch (error) {
+    return `is the migration starter role, but its scope's job cannot be evaluated: ${messageOf(error)}`;
+  }
+}
+
 /** The maintenance role, its assignments and its principal, read from the tree. */
 export function readMaintenanceRole(tree: InfraTree): MaintenanceRoleReading {
   const findings: string[] = [];
@@ -228,9 +275,14 @@ export function readMaintenanceRole(tree: InfraTree): MaintenanceRoleReading {
       if (actions === undefined) {
         findings.push(`${located(source, block)}: its actions are not static`);
       } else if (actions.some((action) => actionCovers(action, JOB_START))) {
-        findings.push(
-          `${located(source, block)} is not the maintenance role, but an action starts a job`,
-        );
+        if (name !== MIGRATION_STARTER_ROLE_NAME) {
+          findings.push(
+            `${located(source, block)} is not the maintenance role, but an action starts a job`,
+          );
+        } else {
+          const finding = migrationStarterFinding(block, module, actions);
+          if (finding !== undefined) findings.push(`${located(source, block)} ${finding}`);
+        }
       }
     }
   }

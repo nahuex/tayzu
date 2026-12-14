@@ -124,6 +124,17 @@ import {
   MAINTENANCE_VARIABLE,
   readMaintenanceRole,
 } from './__fixtures__/maintenance-role.js';
+import {
+  MIGRATION_JOB,
+  MIGRATION_STARTER_ACTIONS,
+  MIGRATION_STARTER_ROLE_NAME,
+  PUSH_ROLE,
+  readPipelinePrincipals,
+  readReleaseRole,
+  RELEASE_ACTIONS,
+  RELEASE_ROLE_NAME,
+  RELEASE_VARIABLE,
+} from './__fixtures__/release-role.js';
 
 const POLICIES = [
   { id: 'TAYZU_ID_001', about: 'every container app and job has one user-assigned identity' },
@@ -2232,9 +2243,11 @@ resource "azurerm_role_assignment" "collector_ingestion" {
  *   definition named `Tayzu Maintenance Job Starter` holds exactly the two actions (D5's
  *   spelling), no wildcard, no data action, and its `assignable_scopes` are exactly three
  *   references `azurerm_container_app_job.<name>["<job>"].id` to the three jobs; no other role
- *   definition holds `Microsoft.App/jobs/start/action` or a wildcard that could cover it. Zero
- *   failed checks in each environment, the gate off and on, and the policy evaluates and passes
- *   the maintenance role in both; self-tests over `__fixtures__/checkov-id-004/`.
+ *   definition holds `Microsoft.App/jobs/start/action` or a wildcard that could cover it, except
+ *   `Tayzu Migration Starter` (task 7.5, Q91) when its `assignable_scopes` are exactly the
+ *   `tayzu-migrate` job and no wildcard covers a start. Zero failed checks in each environment,
+ *   the gate off and on, and the policy evaluates and passes the maintenance role in both;
+ *   self-tests over `__fixtures__/checkov-id-004/`.
  * - What Checkov cannot see, read from the HCL (`__fixtures__/maintenance-role.ts`):
  *   - exactly one role definition with that name under `infra/`, declared in
  *     `infra/modules/containers`, the module that declares the jobs;
@@ -2246,7 +2259,8 @@ resource "azurerm_role_assignment" "collector_ingestion" {
  *     `principal_type = "ServicePrincipal"` with the principal the root variable
  *     `maintenance_identity_principal_id`;
  *   - that principal holds no other role assignment anywhere under `infra/`, and no other
- *     role definition can start a job.
+ *     role definition can start a job, except the migration starter role at the migration job
+ *     only (Q91).
  *
  * ## The shape the implementation needs (for the implementer)
  *
@@ -2324,6 +2338,14 @@ const ID_004_PASSES: readonly SelfTestCase[] = [
     resource: `module.containers.${ROLE_DEFINITION}.maintenance`,
     why: 'the real shape: in the module of the jobs, gated as they are',
   },
+  {
+    resource: `${ROLE_DEFINITION}.migration_starter`,
+    why: 'the migration starter role (Q91), assignable only at the migration job',
+  },
+  {
+    resource: `module.containers.${ROLE_DEFINITION}.migration_starter`,
+    why: 'the migration starter role (Q91) in the module of the jobs, gated as they are',
+  },
 ];
 
 const ID_004_FAILS: readonly SelfTestCase[] = [
@@ -2374,6 +2396,30 @@ const ID_004_FAILS: readonly SelfTestCase[] = [
   {
     resource: `module.containers.${ROLE_DEFINITION}.gated_executions_read`,
     why: 'the gated real shape with an extra action',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_starter_other_job`,
+    why: 'the migration starter role (Q91) assignable at the purge job instead',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_starter_two_jobs`,
+    why: 'the migration starter role (Q91) assignable at the purge job too',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_starter_resource_group`,
+    why: 'the migration starter role (Q91) assignable at the resource group',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_starter_built_id`,
+    why: 'the migration starter role (Q91) at a job id built from a resource group id',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_starter_wildcard`,
+    why: 'the migration starter role (Q91) with Microsoft.App/jobs/*',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.release_starter`,
+    why: 'a third role that starts a job, even at the migration job',
   },
 ];
 
@@ -2894,5 +2940,1494 @@ resource "azurerm_role_assignment" "maintenance_acr_push" {
         /\.\/modules\/email: azurerm_role_definition\.acs_email_sender is not the maintenance role, but an action starts a job/,
       );
     }
+  });
+
+  /** CONTAINERS with the migration job and a migration starter role (Q91) of `scopes`/`actions`. */
+  function withMigrationStarter(scopes: string, actions: string): string {
+    return `${replaced(
+      CONTAINERS,
+      '    "tayzu-purge"                   = "tayzu-purge"\n',
+      '    "tayzu-purge"                   = "tayzu-purge"\n    "tayzu-migrate"                 = "tayzu-migrate"\n',
+    )}
+resource "azurerm_role_definition" "migration_starter" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  name              = "Tayzu Migration Starter"
+  scope             = azurerm_container_app_job.this["tayzu-migrate"].id
+  assignable_scopes = ${scopes}
+
+  permissions {
+    actions = ${actions}
+  }
+}
+`;
+  }
+
+  const MIGRATION_ACTIONS =
+    '["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action", "Microsoft.App/jobs/executions/read"]';
+
+  it('the reading accepts the migration starter role (Q91) that starts only the migration job', () => {
+    expect(
+      readMaintenanceRole(
+        tree({
+          containers: withMigrationStarter(
+            '[azurerm_container_app_job.this["tayzu-migrate"].id]',
+            MIGRATION_ACTIONS,
+          ),
+        }),
+      ).findings,
+    ).toEqual([]);
+  });
+
+  it.each([
+    {
+      why: 'at another job',
+      scopes: '[azurerm_container_app_job.this["tayzu-purge"].id]',
+      actions: MIGRATION_ACTIONS,
+      finding: /is the migration starter role, but its assignable scopes are not exactly/,
+    },
+    {
+      why: 'at the migration job and another job',
+      scopes:
+        '[azurerm_container_app_job.this["tayzu-migrate"].id, azurerm_container_app_job.this["tayzu-purge"].id]',
+      actions: MIGRATION_ACTIONS,
+      finding: /is the migration starter role, but its assignable scopes are not exactly/,
+    },
+    {
+      why: 'at the resource group',
+      scopes: '[var.resource_group_id]',
+      actions: MIGRATION_ACTIONS,
+      finding: /is the migration starter role, but its assignable scopes are not exactly/,
+    },
+    {
+      why: 'with scopes from a variable',
+      scopes: 'var.migration_scopes',
+      actions: MIGRATION_ACTIONS,
+      finding: /is the migration starter role, but its assignable scopes are not exactly/,
+    },
+    {
+      why: 'with a wildcard that starts jobs',
+      scopes: '[azurerm_container_app_job.this["tayzu-migrate"].id]',
+      actions: '["Microsoft.App/jobs/*"]',
+      finding:
+        /is the migration starter role, but its action Microsoft\.App\/jobs\/\* starts jobs through a wildcard/,
+    },
+  ])(
+    'the reading refuses the migration starter role (Q91) $why',
+    ({ scopes, actions, finding }) => {
+      expect(
+        readMaintenanceRole(
+          tree({ containers: withMigrationStarter(scopes, actions) }),
+        ).findings.join('\n'),
+      ).toMatch(finding);
+    },
+  );
+
+  it('the reading refuses a third role that starts only the migration job', () => {
+    expect(
+      readMaintenanceRole(
+        tree({
+          containers: withMigrationStarter(
+            '[azurerm_container_app_job.this["tayzu-migrate"].id]',
+            MIGRATION_ACTIONS,
+          ).replace(
+            'name              = "Tayzu Migration Starter"',
+            'name              = "Tayzu Release"',
+          ),
+        }),
+      ).findings.join('\n'),
+    ).toMatch(
+      /\.\/modules\/containers: azurerm_role_definition\.migration_starter is not the maintenance role, but an action starts a job/,
+    );
+  });
+});
+
+// =======================================================================================
+// `046` task 7.5 (design D5, D9; Q46, Q75, Q76): the release identity.
+// =======================================================================================
+
+/*
+ * D5: "the **release** identity (`AcrPush` and write on the environment's container apps and
+ * jobs only) to `environment:release-<env>`"; the IaC declares "the release identity's
+ * `AcrPush` [...], whose principal ids it reads from the required, uncommitted root variables
+ * `release_identity_principal_id` and `maintenance_identity_principal_id`" (Q76). Q46: "a
+ * separate release identity (`AcrPush` and write on the apps and jobs only) runs the image and
+ * `az containerapp update` steps". Q75: the apply identity's condition "still forbids any
+ * assignment to the plan and apply identities". D9: the release updates the migration job, then
+ * "the jobs' images, then the API".
+ *
+ * Spec requirement "Deployments go through the reviewed pipeline only"
+ * (`specs/platform-deployment/spec.md`): "Images MUST be pushed and rolled out by a separate
+ * release identity that can only push images and update the apps and jobs, always by digest;
+ * the identity that applies MUST NOT be able to grant roles to people or to the pipeline's own
+ * identities." Scenario "The approved plan is what is applied": "the release job updates every
+ * app and job by image digest with the release identity".
+ *
+ * Task 7.5 Verify: policy `TAYZU_ID_005` (the release identity's principal variable holds only
+ * `AcrPush` on the registry and a custom release role, assignable only at the container apps
+ * and jobs, whose actions are reading and writing apps and jobs) and that no assignment in the
+ * root targets the plan, apply or maintenance identities' principal variables.
+ *
+ * ## Contract (red phase: the root declares no release role)
+ *
+ * - Policy `TAYZU_ID_005` (`infra/__fixtures__/checkov/TAYZU_ID_005.yaml`): the role definition
+ *   named `Tayzu Release` holds exactly `Microsoft.App/containerApps/read`,
+ *   `Microsoft.App/containerApps/write`, `Microsoft.App/jobs/read` and
+ *   `Microsoft.App/jobs/write`, no wildcard, no data action, and its `assignable_scopes` are
+ *   exactly nine references: `azurerm_container_app.api[0].id`,
+ *   `azurerm_container_app.otel_collector[0].id` and
+ *   `azurerm_container_app_job.<name>["<job>"].id` for the seven jobs of
+ *   `infra/workloads.json`; no other role definition holds `containerApps/write`,
+ *   `jobs/write` or a wildcard that could cover either. Zero failed checks in each
+ *   environment, the gate off and on, and the policy evaluates and passes the release role in
+ *   both. Q91: the role definition named `Tayzu Migration Starter` holds exactly
+ *   `Microsoft.App/jobs/read`, `Microsoft.App/jobs/start/action` and
+ *   `Microsoft.App/jobs/executions/read`, no wildcard, no data action, and its
+ *   `assignable_scopes` are exactly one reference, `azurerm_container_app_job.<name>["tayzu-migrate"].id`;
+ *   `TAYZU_ID_004` passes it too, and zero failed `TAYZU_ID_004` checks remain. Self-tests over
+ *   `__fixtures__/checkov-id-005/`.
+ * - What Checkov cannot see, read from the HCL (`__fixtures__/release-role.ts`):
+ *   - exactly one role definition with that name under `infra/`, declared in
+ *     `infra/modules/containers`, the module that declares the apps and the jobs;
+ *   - it is created only with `workload_secrets_ready` on (one instance on, none off), as the
+ *     apps and jobs are;
+ *   - its scopes are exactly the two apps and the seven jobs, every app and job of the
+ *     manifest, each one the containers module creates;
+ *   - its assignments make exactly nine instances with the gate on, one per app and job, none
+ *     with the gate off; each is `principal_type = "ServicePrincipal"` with the principal the
+ *     root variable `release_identity_principal_id`;
+ *   - the migration starter role (Q91) likewise: exactly one definition, in the containers
+ *     module, one instance with the gate on and none off, its scope exactly `tayzu-migrate`,
+ *     and exactly one assignment, at that job, gated, `ServicePrincipal`, to the root variable
+ *     `release_identity_principal_id`;
+ *   - that principal holds no other role assignment anywhere under `infra/` but its one
+ *     `AcrPush` on the registry (task 5.5), the release role's nine and the migration starter
+ *     role's one, and no other role definition writes an app or a job;
+ *   - the root's pipeline principal variables are only `maintenance_identity_principal_id`
+ *     (Q76: the plan and apply identities have none), no role assignment declared in the root
+ *     module itself (`infra/*.tf`) has a principal that reaches it, directly or through a
+ *     local, and no assignment anywhere under `infra/` reaches a plan or apply principal
+ *     variable (Q75).
+ *
+ * ## The shape the implementation needs (for the implementer)
+ *
+ * Why the containers module, as for the maintenance role (task 7.4): Checkov renders the role's
+ * scopes only when the apps and the jobs are resources of the same module and the scopes list
+ * them one by one. Ids built at the root from `data.azurerm_resource_group.environment.id` and
+ * passed in as a module variable stay unrendered, and a `for` expression over the jobs is not
+ * rendered either. Referencing the app and job resources also makes Terraform create the role
+ * and its assignments after them, and again when one is replaced; the identities module
+ * cannot wait for them, because the containers module already reads its outputs (a cycle).
+ *
+ * - Root: the `module "containers"` call passes
+ *   `release_identity_principal_id = var.release_identity_principal_id`. No
+ *   `azurerm_role_assignment` in `infra/*.tf`.
+ * - `infra/modules/containers`: a variable `release_identity_principal_id`, and
+ *   - `resource "azurerm_role_definition" "<name>"` with
+ *     `count = var.workload_secrets_ready ? 1 : 0`, `name = "Tayzu Release"`, a `scope` of the
+ *     implementer's choice (for example the API app's id),
+ *     `assignable_scopes = [azurerm_container_app.api[0].id,
+ *     azurerm_container_app.otel_collector[0].id, azurerm_container_app_job.this["tayzu-migrate"].id,
+ *     ... one per job of the manifest ...]` (listed one by one), and one `permissions` block with
+ *     `actions = ["Microsoft.App/containerApps/read", "Microsoft.App/containerApps/write",
+ *     "Microsoft.App/jobs/read", "Microsoft.App/jobs/write"]`;
+ *   - `azurerm_role_assignment`s of that role, in the gate forms `TAYZU_APP_006` renders: one
+ *     per app with `count = var.workload_secrets_ready ? 1 : 0` and
+ *     `scope = azurerm_container_app.<label>[0].id`, and one for the jobs with
+ *     `for_each = var.workload_secrets_ready ? local.job_names : {}` and
+ *     `scope = azurerm_container_app_job.this[each.key].id`; each with
+ *     `role_definition_id = azurerm_role_definition.<name>[0].role_definition_resource_id`,
+ *     `principal_id = var.release_identity_principal_id` and
+ *     `principal_type = "ServicePrincipal"`;
+ *   - Q91: `resource "azurerm_role_definition" "<name2>"` with
+ *     `count = var.workload_secrets_ready ? 1 : 0`, `name = "Tayzu Migration Starter"`,
+ *     `assignable_scopes = [azurerm_container_app_job.this["tayzu-migrate"].id]` and one
+ *     `permissions` block with `actions = ["Microsoft.App/jobs/read",
+ *     "Microsoft.App/jobs/start/action", "Microsoft.App/jobs/executions/read"]`, and one
+ *     `azurerm_role_assignment` with `count = var.workload_secrets_ready ? 1 : 0`,
+ *     `scope = azurerm_container_app_job.this["tayzu-migrate"].id`,
+ *     `role_definition_id = azurerm_role_definition.<name2>[0].role_definition_resource_id`,
+ *     `principal_id = var.release_identity_principal_id` and
+ *     `principal_type = "ServicePrincipal"`.
+ * - The identities module keeps the release principal's one `AcrPush` (task 5.5) and gives it
+ *   no other role.
+ */
+
+const ID_005 = 'TAYZU_ID_005';
+const ID_005_FIXTURE = join(FIXTURES_ROOT, 'checkov-id-005');
+
+/**
+ * D5, D9: the apps and the jobs the release updates, every app and job of
+ * `infra/workloads.json`, sorted.
+ */
+const RELEASE_TARGETS: readonly string[] = [
+  'tayzu-api',
+  'tayzu-backfill-user-blueprint',
+  'tayzu-cancel-org-deletion',
+  'tayzu-migrate',
+  'tayzu-otel-collector',
+  'tayzu-purge',
+  'tayzu-purge-warning',
+  'tayzu-rate-limit-prune',
+  'tayzu-reconcile-users',
+];
+
+const id005RealRuns = new Map<string, CheckovReport>();
+const id005FixtureRuns = new Map<Gate, CheckovReport>();
+
+/** A policy's outcome in the 7.5 run of an environment, which runs both TAYZU_ID_004 and 005. */
+function id005RealRun(
+  environment: string,
+  gate: Gate,
+  policy: typeof ID_004 | typeof ID_005 = ID_005,
+): CheckovPolicyOutcome {
+  const report = id005RealRuns.get(runKey(environment, gate));
+  if (report === undefined) throw new Error(`no ${ID_005} run for ${environment}, gate ${gate}`);
+  return outcomeOf(report, policy);
+}
+
+function id005FixtureRun(gate: Gate): CheckovPolicyOutcome {
+  const report = id005FixtureRuns.get(gate);
+  if (report === undefined) throw new Error(`no ${ID_005} run of its fixture, gate ${gate}`);
+  return outcomeOf(report, ID_005);
+}
+
+/** The manifest's apps and jobs, sorted. */
+function manifestTargets(): string[] {
+  const manifest = readJsonObject(WORKLOADS_PATH);
+  const { apps, jobs } = manifest;
+  if (!isRecord(apps) || !isRecord(jobs)) {
+    throw new Error(`${WORKLOADS_PATH}: apps or jobs is not an object`);
+  }
+  return [...Object.keys(apps), ...Object.keys(jobs)].sort();
+}
+
+const ID_005_PASSES: readonly SelfTestCase[] = [
+  {
+    resource: `${ROLE_DEFINITION}.release`,
+    why: 'the four actions, assignable at the two apps and the seven jobs listed one by one',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.release_reordered`,
+    why: 'the same in another order, defined at the resource group, with a not_action',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.maintenance_like`,
+    why: 'another role that reads and starts jobs but never writes one',
+  },
+  { resource: `${ROLE_DEFINITION}.email_like`, why: 'another role outside Microsoft.App' },
+  {
+    resource: `module.containers.${ROLE_DEFINITION}.release`,
+    why: 'the expected shape: in the module of the apps and jobs, gated as they are',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_starter`,
+    why: 'the migration starter role (Q91): job read, start and execution read, at the migration job only',
+  },
+  {
+    resource: `module.containers.${ROLE_DEFINITION}.migration_starter`,
+    why: 'the migration starter role (Q91) in the module of the jobs, gated as they are',
+  },
+];
+
+const ID_005_FAILS: readonly SelfTestCase[] = [
+  { resource: `${ROLE_DEFINITION}.job_start`, why: 'Microsoft.App/jobs/start/action' },
+  { resource: `${ROLE_DEFINITION}.app_delete`, why: 'Microsoft.App/containerApps/delete' },
+  {
+    resource: `${ROLE_DEFINITION}.role_assignment_write`,
+    why: 'Microsoft.Authorization/roleAssignments/write in a second block',
+  },
+  { resource: `${ROLE_DEFINITION}.apps_wildcard`, why: 'Microsoft.App/containerApps/*' },
+  { resource: `${ROLE_DEFINITION}.star`, why: 'the four actions and *' },
+  { resource: `${ROLE_DEFINITION}.data_action`, why: 'a data action' },
+  { resource: `${ROLE_DEFINITION}.read_only`, why: 'no write action' },
+  { resource: `${ROLE_DEFINITION}.no_job_write`, why: 'no Microsoft.App/jobs/write' },
+  {
+    resource: `${ROLE_DEFINITION}.lowercase_actions`,
+    why: 'the actions not spelled as Microsoft spells them',
+  },
+  { resource: `${ROLE_DEFINITION}.no_collector`, why: 'not assignable at the collector app' },
+  {
+    resource: `${ROLE_DEFINITION}.other_app_for_collector`,
+    why: 'assignable at another app instead of the collector',
+  },
+  { resource: `${ROLE_DEFINITION}.no_migrate`, why: 'not assignable at the migration job' },
+  {
+    resource: `${ROLE_DEFINITION}.purge_twice`,
+    why: 'the purge job twice instead of the warning job',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.resource_group_too`,
+    why: 'assignable at the resource group too',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.resource_group_scope`,
+    why: 'assignable at the resource group only',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.built_ids`,
+    why: 'app and job ids built from a resource group id, which Checkov cannot tie to them',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.for_expression_scopes`,
+    why: 'the job scopes as a for expression, which Checkov does not render',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.other_app_writer`,
+    why: 'another role with Microsoft.App/containerApps/write',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.other_job_writer`,
+    why: 'another role with Microsoft.App/jobs/write',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.other_writer_lowercase`,
+    why: 'another role that writes apps, in lower case',
+  },
+  { resource: `${ROLE_DEFINITION}.other_app_wildcard`, why: 'another role with Microsoft.App/*' },
+  {
+    resource: `${ROLE_DEFINITION}.other_apps_wildcard`,
+    why: 'another role with Microsoft.App/containerApps/*',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.other_jobs_wildcard`,
+    why: 'another role with Microsoft.App/jobs/*',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.other_write_wildcard`,
+    why: 'another role with Microsoft.App/*/write',
+  },
+  { resource: `${ROLE_DEFINITION}.other_star`, why: 'another role with *' },
+  {
+    resource: `module.containers.${ROLE_DEFINITION}.gated_job_start`,
+    why: 'the gated expected shape with a job start',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_no_executions_read`,
+    why: 'the migration starter role (Q91) without the execution read',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_job_write`,
+    why: 'the migration starter role (Q91) with Microsoft.App/jobs/write',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_wildcard`,
+    why: 'the migration starter role (Q91) with Microsoft.App/jobs/*',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_data_action`,
+    why: 'the migration starter role (Q91) with a data action',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_lowercase`,
+    why: 'the migration starter role (Q91), its actions not spelled as Microsoft spells them',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_other_job`,
+    why: 'the migration starter role (Q91) assignable at the purge job instead',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_two_jobs`,
+    why: 'the migration starter role (Q91) assignable at the purge job too',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_api_app`,
+    why: 'the migration starter role (Q91) assignable at the API app',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_resource_group`,
+    why: 'the migration starter role (Q91) assignable at the resource group',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.migration_built_id`,
+    why: 'the migration starter role (Q91) at a job id built from a resource group id',
+  },
+];
+
+describe('infra: the release identity only pushes images and updates the apps and jobs (046 D5, D9, Q46; spec requirement "Deployments go through the reviewed pipeline only")', () => {
+  beforeAll(async () => {
+    const real = ENVIRONMENTS.flatMap(({ environment, path }) =>
+      GATES.map(async (gate) => {
+        id005RealRuns.set(
+          runKey(environment, gate),
+          await runCheckov({
+            checks: [ID_005, ID_004],
+            varFile: writeGateVarFile(path, scratch, `${environment}-id-005`, gate),
+          }),
+        );
+      }),
+    );
+    const fixtures = GATES.map(async (gate) => {
+      id005FixtureRuns.set(
+        gate,
+        await runCheckov({
+          checks: [ID_005],
+          varFile: writeGateVarFile(
+            join(ID_005_FIXTURE, 'fixture.tfvars.json'),
+            scratch,
+            `fixture-${ID_005}`,
+            gate,
+          ),
+          directory: ID_005_FIXTURE,
+        }),
+      );
+    });
+    await Promise.all([...real, ...fixtures]);
+  }, CHECKOV_TIMEOUT_MS);
+
+  it(`${ID_005} is a policy registered under infra/__fixtures__/checkov`, () => {
+    expect(
+      [...registeredPolicyIds()],
+      `no policy with id ${ID_005} in ${CHECKOV_EXTERNAL_CHECKS_DIR}`,
+    ).toContain(ID_005);
+  });
+
+  it.each(environmentGates)(
+    `$environment, gate $gate: zero failed ${ID_005} checks (the release role only reads and writes the apps and jobs, at them only; no other role writes an app or a job)`,
+    ({ environment, gate }) => {
+      const outcome = id005RealRun(environment, gate);
+      expect(outcome.failed.map(describeResult), `resources failing ${ID_005}`).toEqual([]);
+    },
+  );
+
+  it.each(environmentGates)(
+    `$environment, gate $gate: ${ID_005} evaluates and passes the release role of module.containers`,
+    ({ environment, gate }) => {
+      const reading = readReleaseRole(loadInfraTree());
+      expect(
+        reading.checkovAddress,
+        `no role definition named "${RELEASE_ROLE_NAME}" under infra/`,
+      ).toBeDefined();
+      const outcome = id005RealRun(environment, gate);
+      expect(resources(outcome.passed), `${ID_005} passes the release role`).toContain(
+        reading.checkovAddress,
+      );
+      expect(resources(outcome.failed)).not.toContain(reading.checkovAddress);
+    },
+  );
+
+  it(`exactly one role definition named "${RELEASE_ROLE_NAME}" exists under infra/, in the containers module that declares the apps and the jobs`, () => {
+    const reading = readReleaseRole(loadInfraTree());
+    expect(reading.definitions, 'the release role definitions').toHaveLength(1);
+    expect(reading.source, `declared in ${CONTAINERS_SOURCE}`).toBe(CONTAINERS_SOURCE);
+  });
+
+  it('its actions are exactly reading and writing container apps and jobs: no start, no delete, no role assignment, no wildcard, no data action', () => {
+    const reading = readReleaseRole(loadInfraTree());
+    expect(reading.actions, 'the release role actions').toEqual([...RELEASE_ACTIONS].sort());
+    expect(
+      reading.findings.filter((finding) => finding.includes('data actions')),
+      'the release role data actions',
+    ).toEqual([]);
+  });
+
+  it('no other role definition under infra/ writes an app or a job', () => {
+    const reading = readReleaseRole(loadInfraTree());
+    expect(
+      reading.findings.filter((finding) => finding.includes('is not the release role')),
+    ).toEqual([]);
+  });
+
+  it("the role is assignable only at the container apps and jobs: exactly the manifest's two apps and seven jobs, each one the containers module creates", () => {
+    expect(manifestTargets(), 'the apps and jobs of infra/workloads.json').toEqual(RELEASE_TARGETS);
+    const reading = readReleaseRole(loadInfraTree());
+    expect(reading.scopeTargets, 'the apps and jobs of its assignable scopes').toEqual(
+      RELEASE_TARGETS,
+    );
+    for (const target of RELEASE_TARGETS) {
+      expect(reading.createdTargets, `the containers module creates ${target}`).toContain(target);
+    }
+  });
+
+  it('the role and its assignments follow workload_secrets_ready, as the apps and jobs do (N10)', () => {
+    const reading = readReleaseRole(loadInfraTree());
+    expect(reading.definitionInstances, 'the role definition instances').toEqual({
+      on: 1,
+      off: 0,
+    });
+    expect(reading.assignments.length, 'the release role assignments').toBeGreaterThan(0);
+    expect(reading.assignedTargetsWithGateOff, 'assignments created with the gate off').toEqual([]);
+  });
+
+  it('it is assigned once per app and job, exactly nine, to the release principal as a ServicePrincipal', () => {
+    const reading = readReleaseRole(loadInfraTree());
+    expect(reading.assignments.length, 'the release role assignments').toBeGreaterThan(0);
+    expect(reading.assignedTargets, 'the app or job of each assignment instance, gate on').toEqual(
+      RELEASE_TARGETS,
+    );
+    expect(reading.findings, 'the release role, its assignments and its principal').toEqual([]);
+  });
+
+  it.each(environmentGates)(
+    `$environment, gate $gate: ${ID_005} evaluates and passes the migration starter role of module.containers (Q91)`,
+    ({ environment, gate }) => {
+      const reading = readReleaseRole(loadInfraTree()).migration;
+      expect(
+        reading.checkovAddress,
+        `no role definition named "${MIGRATION_STARTER_ROLE_NAME}" under infra/`,
+      ).toBeDefined();
+      const outcome = id005RealRun(environment, gate);
+      expect(resources(outcome.passed), `${ID_005} passes the migration starter role`).toContain(
+        reading.checkovAddress,
+      );
+      expect(resources(outcome.failed)).not.toContain(reading.checkovAddress);
+    },
+  );
+
+  it.each(environmentGates)(
+    `$environment, gate $gate: ${ID_004} evaluates and passes the migration starter role, the one other role that starts a job (Q91)`,
+    ({ environment, gate }) => {
+      const reading = readReleaseRole(loadInfraTree()).migration;
+      expect(
+        reading.checkovAddress,
+        `no role definition named "${MIGRATION_STARTER_ROLE_NAME}" under infra/`,
+      ).toBeDefined();
+      const outcome = id005RealRun(environment, gate, ID_004);
+      expect(outcome.failed.map(describeResult), `resources failing ${ID_004}`).toEqual([]);
+      expect(resources(outcome.passed), `${ID_004} passes the migration starter role`).toContain(
+        reading.checkovAddress,
+      );
+    },
+  );
+
+  it(`exactly one role definition named "${MIGRATION_STARTER_ROLE_NAME}" exists under infra/, in the containers module (Q91)`, () => {
+    const reading = readReleaseRole(loadInfraTree()).migration;
+    expect(reading.definitions, 'the migration starter role definitions').toHaveLength(1);
+    expect(reading.source, `declared in ${CONTAINERS_SOURCE}`).toBe(CONTAINERS_SOURCE);
+  });
+
+  it('the migration starter role holds exactly job read, job start and execution read, and no data action (Q91)', () => {
+    const reading = readReleaseRole(loadInfraTree()).migration;
+    expect(reading.actions, 'the migration starter role actions').toEqual(
+      [...MIGRATION_STARTER_ACTIONS].sort(),
+    );
+    expect(
+      reading.findings.filter((finding) => finding.includes('data actions')),
+      'the migration starter role data actions',
+    ).toEqual([]);
+  });
+
+  it(`the migration starter role is assignable only at ${MIGRATION_JOB}, a job the containers module creates (Q91)`, () => {
+    const reading = readReleaseRole(loadInfraTree()).migration;
+    expect(reading.scopeTargets, 'the jobs of its assignable scopes').toEqual([MIGRATION_JOB]);
+    expect(reading.createdTargets, `the containers module creates ${MIGRATION_JOB}`).toContain(
+      MIGRATION_JOB,
+    );
+  });
+
+  it('the migration starter role and its assignment follow workload_secrets_ready (Q91, N10)', () => {
+    const reading = readReleaseRole(loadInfraTree()).migration;
+    expect(reading.definitionInstances, 'the role definition instances').toEqual({
+      on: 1,
+      off: 0,
+    });
+    expect(reading.assignments.length, 'the migration starter role assignments').toBeGreaterThan(0);
+    expect(reading.assignedTargetsWithGateOff, 'assignments created with the gate off').toEqual([]);
+  });
+
+  it(`the migration starter role is assigned exactly once, at ${MIGRATION_JOB}, to the release principal as a ServicePrincipal (Q91)`, () => {
+    const reading = readReleaseRole(loadInfraTree()).migration;
+    expect(reading.assignments, 'the migration starter role assignments').toHaveLength(1);
+    expect(reading.assignedTargets, 'the job of each assignment instance, gate on').toEqual([
+      MIGRATION_JOB,
+    ]);
+    expect(reading.findings, 'the migration starter role and its assignment').toEqual([]);
+  });
+
+  it(`the release principal (root variable ${RELEASE_VARIABLE}) holds exactly ${PUSH_ROLE} on the registry, the release role and the migration starter role`, () => {
+    const reading = readReleaseRole(loadInfraTree());
+    expect(reading.pushAssignments, `the release principal's ${PUSH_ROLE}`).toEqual([
+      `${IDENTITIES_SOURCE}: ${ROLE_ASSIGNMENT}.acr_push`,
+    ]);
+    expect(reading.assignments.length, 'the release role assignments').toBeGreaterThan(0);
+    expect(reading.migration.assignments, 'the migration starter role assignments').toHaveLength(1);
+    expect(
+      [...reading.releasePrincipalAssignments].sort(),
+      'the assignments to the release principal',
+    ).toEqual(
+      [...reading.pushAssignments, ...reading.assignments, ...reading.migration.assignments].sort(),
+    );
+    expect(reading.findings.filter((finding) => finding.includes('release principal'))).toEqual([]);
+  });
+
+  it.each(GATES.flatMap((gate) => ID_005_PASSES.map((testCase) => ({ gate, ...testCase }))))(
+    `${ID_005} self-test, gate $gate, passes $resource: $why`,
+    ({ gate, resource }) => {
+      const outcome = id005FixtureRun(gate);
+      expect(resources(outcome.passed)).toContain(resource);
+      expect(resources(outcome.failed)).not.toContain(resource);
+    },
+  );
+
+  it.each(GATES.flatMap((gate) => ID_005_FAILS.map((testCase) => ({ gate, ...testCase }))))(
+    `${ID_005} self-test, gate $gate, fails $resource: $why`,
+    ({ gate, resource }) => {
+      const outcome = id005FixtureRun(gate);
+      expect(resources(outcome.failed)).toContain(resource);
+      expect(resources(outcome.passed)).not.toContain(resource);
+    },
+  );
+});
+
+describe("infra: no assignment in the root targets the plan, apply or maintenance identities' principal variables (046 D5, Q75, Q76)", () => {
+  it(`the root's pipeline principal variables are only ${MAINTENANCE_VARIABLE}: the plan and apply identities have none (Q76)`, () => {
+    expect(readPipelinePrincipals(loadInfraTree()).variables).toEqual([MAINTENANCE_VARIABLE]);
+  });
+
+  it('no role assignment declared in infra/*.tf reaches them, and no assignment under infra/ reaches a plan or apply principal (Q75)', () => {
+    const reading = readPipelinePrincipals(loadInfraTree());
+    expect(reading.findings, 'assignments to the pipeline identities').toEqual([]);
+  });
+});
+
+describe('infra: the HCL readings of the release role and the pipeline principals are not vacuous (self-tests)', () => {
+  const ROOT = `
+variable "release_identity_principal_id" {
+  type = string
+}
+
+variable "maintenance_identity_principal_id" {
+  type = string
+}
+
+variable "operator_group_object_id" {
+  type = string
+}
+
+module "containers" {
+  source = "./modules/containers"
+
+  workload_secrets_ready            = var.workload_secrets_ready
+  release_identity_principal_id     = var.release_identity_principal_id
+  maintenance_identity_principal_id = var.maintenance_identity_principal_id
+}
+
+module "identities" {
+  source = "./modules/identities"
+
+  release_identity_principal_id     = var.release_identity_principal_id
+  maintenance_identity_principal_id = var.maintenance_identity_principal_id
+}
+
+module "email" {
+  source = "./modules/email"
+
+  operator_group_object_id = var.operator_group_object_id
+}
+`;
+
+  const CONTAINERS = `
+locals {
+  job_names = {
+    "tayzu-migrate" = "tayzu-migrate"
+    "tayzu-purge"   = "tayzu-purge"
+  }
+}
+
+resource "azurerm_container_app" "api" {
+  count = var.workload_secrets_ready ? 1 : 0
+  name  = "tayzu-api"
+}
+
+resource "azurerm_container_app" "otel_collector" {
+  count = var.workload_secrets_ready ? 1 : 0
+  name  = "tayzu-otel-collector"
+}
+
+resource "azurerm_container_app_job" "this" {
+  for_each = var.workload_secrets_ready ? local.job_names : {}
+  name     = each.key
+}
+
+resource "azurerm_role_definition" "release" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  name  = "Tayzu Release"
+  scope = azurerm_container_app.api[0].id
+  assignable_scopes = [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.otel_collector[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+  ]
+
+  permissions {
+    actions = ["Microsoft.App/containerApps/read", "Microsoft.App/containerApps/write", "Microsoft.App/jobs/read", "Microsoft.App/jobs/write"]
+  }
+}
+
+resource "azurerm_role_assignment" "release_api" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  scope              = azurerm_container_app.api[0].id
+  role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id
+  principal_id       = var.release_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "release_otel_collector" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  scope              = azurerm_container_app.otel_collector[0].id
+  role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id
+  principal_id       = var.release_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "release_jobs" {
+  for_each = var.workload_secrets_ready ? local.job_names : {}
+
+  scope              = azurerm_container_app_job.this[each.key].id
+  role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id
+  principal_id       = var.release_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+resource "azurerm_role_definition" "migration_starter" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  name              = "Tayzu Migration Starter"
+  scope             = azurerm_container_app_job.this["tayzu-migrate"].id
+  assignable_scopes = [azurerm_container_app_job.this["tayzu-migrate"].id]
+
+  permissions {
+    actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action", "Microsoft.App/jobs/executions/read"]
+  }
+}
+
+resource "azurerm_role_assignment" "migration_starter" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  scope              = azurerm_container_app_job.this["tayzu-migrate"].id
+  role_definition_id = azurerm_role_definition.migration_starter[0].role_definition_resource_id
+  principal_id       = var.release_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "maintenance_job_starter" {
+  for_each = var.workload_secrets_ready ? local.job_names : {}
+
+  scope                = azurerm_container_app_job.this[each.key].id
+  role_definition_name = "Tayzu Maintenance Job Starter"
+  principal_id         = var.maintenance_identity_principal_id
+  principal_type       = "ServicePrincipal"
+}
+`;
+
+  const IDENTITIES = `
+resource "azurerm_container_registry" "this" {
+  name = "registry"
+}
+
+resource "azurerm_role_assignment" "acr_push" {
+  scope                = azurerm_container_registry.this.id
+  role_definition_name = "AcrPush"
+  principal_id         = var.release_identity_principal_id
+  principal_type       = "ServicePrincipal"
+}
+`;
+
+  const EMAIL = `
+resource "azurerm_role_definition" "acs_email_sender" {
+  name  = "Tayzu ACS Email Sender"
+  scope = "acs"
+  permissions {
+    actions = ["Microsoft.Communication/CommunicationServices/Read"]
+  }
+}
+
+resource "azurerm_role_assignment" "operator_sender" {
+  scope              = "acs"
+  role_definition_id = azurerm_role_definition.acs_email_sender.role_definition_resource_id
+  principal_id       = var.operator_group_object_id
+  principal_type     = "Group"
+}
+`;
+
+  const SELF_TEST_TARGETS = ['tayzu-api', 'tayzu-migrate', 'tayzu-otel-collector', 'tayzu-purge'];
+
+  function tree(
+    changes: {
+      readonly root?: string;
+      readonly containers?: string;
+      readonly identities?: string;
+      readonly email?: string;
+    } = {},
+  ): InfraTree {
+    return treeFromText(changes.root ?? ROOT, {
+      './modules/containers': changes.containers ?? CONTAINERS,
+      './modules/identities': changes.identities ?? IDENTITIES,
+      './modules/email': changes.email ?? EMAIL,
+    });
+  }
+
+  function replaced(text: string, from: string, to: string): string {
+    if (!text.includes(from)) throw new Error(`the self-test text has no ${from}`);
+    return text.replace(from, to);
+  }
+
+  const DEFINITION_ACTIONS =
+    'actions = ["Microsoft.App/containerApps/read", "Microsoft.App/containerApps/write", "Microsoft.App/jobs/read", "Microsoft.App/jobs/write"]';
+  const SCOPES = `assignable_scopes = [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.otel_collector[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+  ]`;
+  const JOBS_FOR_EACH = `resource "azurerm_role_assignment" "release_jobs" {
+  for_each = var.workload_secrets_ready ? local.job_names : {}`;
+  const JOBS_PRINCIPAL = `  scope              = azurerm_container_app_job.this[each.key].id
+  role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id
+  principal_id       = var.release_identity_principal_id`;
+
+  it('the release reading accepts the expected shape: one role in the containers module, four scopes, four gated assignments, one AcrPush', () => {
+    const reading = readReleaseRole(tree());
+    expect(reading.findings).toEqual([]);
+    expect(reading.definitions).toEqual([`${CONTAINERS_SOURCE}: ${ROLE_DEFINITION}.release`]);
+    expect(reading.source).toBe(CONTAINERS_SOURCE);
+    expect(reading.checkovAddress).toBe(`module.containers.${ROLE_DEFINITION}.release`);
+    expect(reading.actions).toEqual([...RELEASE_ACTIONS].sort());
+    expect(reading.scopeTargets).toEqual(SELF_TEST_TARGETS);
+    expect(reading.createdTargets).toEqual(SELF_TEST_TARGETS);
+    expect(reading.definitionInstances).toEqual({ on: 1, off: 0 });
+    expect(reading.assignments).toEqual([
+      `${CONTAINERS_SOURCE}: ${ROLE_ASSIGNMENT}.release_api`,
+      `${CONTAINERS_SOURCE}: ${ROLE_ASSIGNMENT}.release_otel_collector`,
+      `${CONTAINERS_SOURCE}: ${ROLE_ASSIGNMENT}.release_jobs`,
+    ]);
+    expect(reading.assignedTargets).toEqual(SELF_TEST_TARGETS);
+    expect(reading.assignedTargetsWithGateOff).toEqual([]);
+    expect(reading.pushAssignments).toEqual([`${IDENTITIES_SOURCE}: ${ROLE_ASSIGNMENT}.acr_push`]);
+    expect(reading.migration.findings).toEqual([]);
+    expect(reading.migration.definitions).toEqual([
+      `${CONTAINERS_SOURCE}: ${ROLE_DEFINITION}.migration_starter`,
+    ]);
+    expect(reading.migration.checkovAddress).toBe(
+      `module.containers.${ROLE_DEFINITION}.migration_starter`,
+    );
+    expect(reading.migration.actions).toEqual([...MIGRATION_STARTER_ACTIONS].sort());
+    expect(reading.migration.scopeTargets).toEqual([MIGRATION_JOB]);
+    expect(reading.migration.definitionInstances).toEqual({ on: 1, off: 0 });
+    expect(reading.migration.assignments).toEqual([
+      `${CONTAINERS_SOURCE}: ${ROLE_ASSIGNMENT}.migration_starter`,
+    ]);
+    expect(reading.migration.assignedTargets).toEqual([MIGRATION_JOB]);
+    expect(reading.migration.assignedTargetsWithGateOff).toEqual([]);
+    expect([...reading.releasePrincipalAssignments].sort()).toEqual(
+      [...reading.pushAssignments, ...reading.assignments, ...reading.migration.assignments].sort(),
+    );
+  });
+
+  it('the release reading finds no role, and two roles', () => {
+    expect(
+      readReleaseRole(
+        tree({
+          containers: replaced(CONTAINERS, 'name  = "Tayzu Release"', 'name  = "Tayzu Deployer"'),
+        }),
+      ).findings.join('\n'),
+    ).toMatch(/0 role definitions named "Tayzu Release"/);
+    expect(
+      readReleaseRole(
+        tree({
+          email: `${EMAIL}
+resource "azurerm_role_definition" "second" {
+  name  = "Tayzu Release"
+  scope = "rg"
+  permissions {
+    actions = ["Microsoft.App/jobs/read"]
+  }
+}
+`,
+        }),
+      ).findings.join('\n'),
+    ).toMatch(/2 role definitions named "Tayzu Release"/);
+  });
+
+  it.each([
+    {
+      why: 'a job start',
+      containers: replaced(
+        CONTAINERS,
+        DEFINITION_ACTIONS,
+        'actions = ["Microsoft.App/containerApps/read", "Microsoft.App/containerApps/write", "Microsoft.App/jobs/read", "Microsoft.App/jobs/write", "Microsoft.App/jobs/start/action"]',
+      ),
+      finding: /its actions are \[.*jobs\/start\/action.*\], not exactly/,
+    },
+    {
+      why: 'no job write',
+      containers: replaced(
+        CONTAINERS,
+        DEFINITION_ACTIONS,
+        'actions = ["Microsoft.App/containerApps/read", "Microsoft.App/containerApps/write", "Microsoft.App/jobs/read"]',
+      ),
+      finding: /its actions are \[.*\], not exactly/,
+    },
+    {
+      why: 'a wildcard action',
+      containers: replaced(
+        CONTAINERS,
+        DEFINITION_ACTIONS,
+        'actions = ["Microsoft.App/containerApps/*", "Microsoft.App/jobs/*"]',
+      ),
+      finding:
+        /its actions are \[Microsoft\.App\/containerApps\/\*, Microsoft\.App\/jobs\/\*\], not exactly/,
+    },
+    {
+      why: 'a data action',
+      containers: replaced(
+        CONTAINERS,
+        DEFINITION_ACTIONS,
+        `${DEFINITION_ACTIONS}\n    data_actions = ["Microsoft.App/containerApps/exec/action"]`,
+      ),
+      finding: /it holds data actions/,
+    },
+    {
+      why: 'actions built from a local',
+      containers: replaced(CONTAINERS, DEFINITION_ACTIONS, 'actions = local.release_actions'),
+      finding: /its actions are not static/,
+    },
+    {
+      why: 'scopes as a for expression',
+      containers: replaced(
+        CONTAINERS,
+        SCOPES,
+        'assignable_scopes = [for job in keys(local.job_names) : azurerm_container_app_job.this[job].id]',
+      ),
+      finding: /assignable_scopes = \[for job in .*\] is not a list of/,
+    },
+    {
+      why: 'a scope that is the resource group',
+      containers: replaced(
+        CONTAINERS,
+        '    azurerm_container_app_job.this["tayzu-purge"].id,\n  ]',
+        '    azurerm_container_app_job.this["tayzu-purge"].id,\n    var.resource_group_id,\n  ]',
+      ),
+      finding: /an assignable scope is not azurerm_container_app\.<label>\[0\]\.id or/,
+    },
+    {
+      why: 'an assignment to a workload identity',
+      containers: replaced(
+        CONTAINERS,
+        JOBS_PRINCIPAL,
+        JOBS_PRINCIPAL.replace(
+          'var.release_identity_principal_id',
+          'var.workload_identities["migrate"].principal_id',
+        ),
+      ),
+      finding:
+        /release_jobs: principal_id = var\.workload_identities\["migrate"\]\.principal_id is not the root variable release_identity_principal_id/,
+    },
+    {
+      why: 'an assignment without principal_type',
+      containers: replaced(
+        CONTAINERS,
+        `${JOBS_PRINCIPAL}\n  principal_type     = "ServicePrincipal"\n`,
+        `${JOBS_PRINCIPAL}\n`,
+      ),
+      finding: /release_jobs: principal_type = \(none\), not "ServicePrincipal"/,
+    },
+    {
+      why: 'an assignment scoped to the resource group',
+      containers: replaced(
+        CONTAINERS,
+        'scope              = azurerm_container_app_job.this[each.key].id',
+        'scope              = var.resource_group_id',
+      ),
+      finding: /release_jobs: scope = var\.resource_group_id is not azurerm_container_app\.<label>/,
+    },
+    {
+      why: 'an assignment scoped to an id from each.value',
+      containers: replaced(
+        CONTAINERS,
+        'scope              = azurerm_container_app_job.this[each.key].id',
+        'scope              = each.value',
+      ),
+      finding: /release_jobs: scope = each\.value is not azurerm_container_app\.<label>/,
+    },
+    {
+      why: 'an assignment whose for_each the gate does not drive',
+      containers: replaced(
+        CONTAINERS,
+        JOBS_FOR_EACH,
+        JOBS_FOR_EACH.replace('var.workload_secrets_ready', 'var.purge_job_enabled'),
+      ),
+      finding: /release_jobs: cannot evaluate its instances: .*purge_job_enabled/,
+    },
+    {
+      why: 'an assignment that names the role by name',
+      containers: replaced(
+        CONTAINERS,
+        `  scope              = azurerm_container_app.api[0].id
+  role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id`,
+        `  scope                = azurerm_container_app.api[0].id
+  role_definition_name = "Tayzu Release"`,
+      ),
+      finding: /release_api names the role by name/,
+    },
+  ])('the release reading refuses $why', ({ containers, finding }) => {
+    expect(readReleaseRole(tree({ containers })).findings.join('\n')).toMatch(finding);
+  });
+
+  it('the release reading refuses the role in a module without the apps and jobs (the identities module, with root-built ids)', () => {
+    const reading = readReleaseRole(
+      tree({
+        containers: replaced(
+          CONTAINERS,
+          CONTAINERS.slice(
+            CONTAINERS.indexOf('resource "azurerm_role_definition"'),
+            CONTAINERS.indexOf('resource "azurerm_role_assignment" "maintenance_job_starter"'),
+          ),
+          '',
+        ),
+        identities: `${IDENTITIES}
+resource "azurerm_role_definition" "release" {
+  name              = "Tayzu Release"
+  scope             = var.resource_group_id
+  assignable_scopes = values(var.release_target_ids)
+
+  permissions {
+    actions = ["Microsoft.App/containerApps/read", "Microsoft.App/containerApps/write", "Microsoft.App/jobs/read", "Microsoft.App/jobs/write"]
+  }
+}
+
+resource "azurerm_role_assignment" "release" {
+  for_each = var.workload_secrets_ready ? var.release_target_ids : {}
+
+  scope              = each.value
+  role_definition_id = azurerm_role_definition.release.role_definition_resource_id
+  principal_id       = var.release_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
+`,
+      }),
+    );
+    const findings = reading.findings.join('\n');
+    expect(reading.source).toBe(IDENTITIES_SOURCE);
+    expect(findings).toMatch(/is not declared in the module that declares the apps and the jobs/);
+    expect(findings).toMatch(/assignable_scopes = values\(var\.release_target_ids\) is not a list/);
+    expect(findings).toMatch(/scope = each\.value is not azurerm_container_app\.<label>/);
+  });
+
+  it('the release reading reports a missing app in the scopes and in the assignments, so the comparison with every app and job fails', () => {
+    const reading = readReleaseRole(
+      tree({
+        containers: replaced(
+          replaced(CONTAINERS, '    azurerm_container_app.otel_collector[0].id,\n', ''),
+          CONTAINERS.slice(
+            CONTAINERS.indexOf('resource "azurerm_role_assignment" "release_otel_collector"'),
+            CONTAINERS.indexOf('resource "azurerm_role_assignment" "release_jobs"'),
+          ),
+          '',
+        ),
+      }),
+    );
+    expect(reading.findings).toEqual([]);
+    expect(reading.scopeTargets).toEqual(['tayzu-api', 'tayzu-migrate', 'tayzu-purge']);
+    expect(reading.assignedTargets).toEqual(['tayzu-api', 'tayzu-migrate', 'tayzu-purge']);
+    expect(reading.createdTargets).toEqual(SELF_TEST_TARGETS);
+  });
+
+  it('the release reading reports ungated definitions and assignments, so the gate comparison fails', () => {
+    const reading = readReleaseRole(
+      tree({
+        containers: replaced(
+          replaced(
+            CONTAINERS,
+            `resource "azurerm_role_definition" "release" {
+  count = var.workload_secrets_ready ? 1 : 0
+`,
+            `resource "azurerm_role_definition" "release" {
+`,
+          ),
+          JOBS_FOR_EACH,
+          JOBS_FOR_EACH.replace(
+            'var.workload_secrets_ready ? local.job_names : {}',
+            'local.job_names',
+          ),
+        ),
+      }),
+    );
+    expect(reading.definitionInstances).toEqual({ on: 1, off: 1 });
+    expect(reading.assignedTargetsWithGateOff).toEqual(['tayzu-migrate', 'tayzu-purge']);
+  });
+
+  it('the release reading refuses another role for the release principal: in the root, in a module, or through a local', () => {
+    expect(
+      readReleaseRole(
+        tree({
+          root: `${ROOT}
+resource "azurerm_role_assignment" "release_reader" {
+  scope                = "rg"
+  role_definition_name = "Reader"
+  principal_id         = var.release_identity_principal_id
+}
+`,
+        }),
+      ).findings.join('\n'),
+    ).toMatch(
+      /infra \(root\): azurerm_role_assignment\.release_reader gives the release principal a role other than AcrPush, the release role and the migration starter role/,
+    );
+    expect(
+      readReleaseRole(
+        tree({
+          identities: `${IDENTITIES}
+resource "azurerm_role_assignment" "release_contributor" {
+  scope                = var.resource_group_id
+  role_definition_name = "Contributor"
+  principal_id         = var.release_identity_principal_id
+}
+`,
+        }),
+      ).findings.join('\n'),
+    ).toMatch(
+      /\.\/modules\/identities: azurerm_role_assignment\.release_contributor gives the release principal a role other than AcrPush/,
+    );
+    expect(
+      readReleaseRole(
+        tree({
+          identities: `${IDENTITIES}
+locals {
+  pipeline = var.release_identity_principal_id
+}
+
+resource "azurerm_role_assignment" "release_pull" {
+  scope                = azurerm_container_registry.this.id
+  role_definition_name = "AcrPull"
+  principal_id         = local.pipeline
+}
+`,
+        }),
+      ).findings.join('\n'),
+    ).toMatch(
+      /\.\/modules\/identities: azurerm_role_assignment\.release_pull gives the release principal a role other than AcrPush/,
+    );
+  });
+
+  it('the release reading refuses a second AcrPush, and an AcrPush that is not on the registry', () => {
+    expect(
+      readReleaseRole(
+        tree({
+          identities: `${IDENTITIES}
+resource "azurerm_role_assignment" "acr_push_again" {
+  scope                = azurerm_container_registry.this.id
+  role_definition_name = "AcrPush"
+  principal_id         = var.release_identity_principal_id
+  principal_type       = "ServicePrincipal"
+}
+`,
+        }),
+      ).findings.join('\n'),
+    ).toMatch(/the release principal holds 2 AcrPush assignments, not exactly one/);
+    expect(
+      readReleaseRole(
+        tree({
+          identities: replaced(
+            IDENTITIES,
+            'scope                = azurerm_container_registry.this.id',
+            'scope                = var.resource_group_id',
+          ),
+        }),
+      ).findings.join('\n'),
+    ).toMatch(/acr_push: the release principal's AcrPush scope = var\.resource_group_id is not/);
+  });
+
+  it('the release reading refuses another role definition that writes an app or a job, even through a wildcard', () => {
+    for (const action of [
+      'Microsoft.App/containerApps/write',
+      'microsoft.app/jobs/write',
+      'Microsoft.App/*',
+      'Microsoft.App/*/write',
+      'Microsoft.App/jobs/*',
+      '*',
+    ]) {
+      expect(
+        readReleaseRole(
+          tree({
+            email: replaced(
+              EMAIL,
+              '"Microsoft.Communication/CommunicationServices/Read"',
+              `"${action}"`,
+            ),
+          }),
+        ).findings.join('\n'),
+        action,
+      ).toMatch(
+        /\.\/modules\/email: azurerm_role_definition\.acs_email_sender is not the release role, but an action writes an app or a job/,
+      );
+    }
+  });
+
+  const MIGRATION_ACTIONS_LINE =
+    'actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action", "Microsoft.App/jobs/executions/read"]';
+  const MIGRATION_SCOPES =
+    'assignable_scopes = [azurerm_container_app_job.this["tayzu-migrate"].id]';
+  const MIGRATION_ASSIGNMENT_SCOPE = `  scope              = azurerm_container_app_job.this["tayzu-migrate"].id
+  role_definition_id = azurerm_role_definition.migration_starter[0].role_definition_resource_id`;
+
+  it('the release reading finds no migration starter role, and two (Q91)', () => {
+    expect(
+      readReleaseRole(
+        tree({
+          containers: replaced(
+            CONTAINERS,
+            'name              = "Tayzu Migration Starter"',
+            'name              = "Tayzu Migrator"',
+          ),
+        }),
+      ).migration.findings.join('\n'),
+    ).toMatch(/0 role definitions named "Tayzu Migration Starter"/);
+    expect(
+      readReleaseRole(
+        tree({
+          email: `${EMAIL}
+resource "azurerm_role_definition" "second_migration_starter" {
+  name  = "Tayzu Migration Starter"
+  scope = "rg"
+  permissions {
+    actions = ["Microsoft.App/jobs/read"]
+  }
+}
+`,
+        }),
+      ).migration.findings.join('\n'),
+    ).toMatch(/2 role definitions named "Tayzu Migration Starter"/);
+  });
+
+  it.each([
+    {
+      why: 'without the execution read',
+      containers: replaced(
+        CONTAINERS,
+        MIGRATION_ACTIONS_LINE,
+        'actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action"]',
+      ),
+      finding: /migration_starter: its actions are \[.*\], not exactly/,
+    },
+    {
+      why: 'with a job write',
+      containers: replaced(
+        CONTAINERS,
+        MIGRATION_ACTIONS_LINE,
+        'actions = ["Microsoft.App/jobs/read", "Microsoft.App/jobs/start/action", "Microsoft.App/jobs/executions/read", "Microsoft.App/jobs/write"]',
+      ),
+      finding: /migration_starter: its actions are \[.*jobs\/write.*\], not exactly/,
+    },
+    {
+      why: 'with a wildcard',
+      containers: replaced(
+        CONTAINERS,
+        MIGRATION_ACTIONS_LINE,
+        'actions = ["Microsoft.App/jobs/*"]',
+      ),
+      finding: /migration_starter: its actions are \[Microsoft\.App\/jobs\/\*\], not exactly/,
+    },
+    {
+      why: 'with a data action',
+      containers: replaced(
+        CONTAINERS,
+        MIGRATION_ACTIONS_LINE,
+        `${MIGRATION_ACTIONS_LINE}\n    data_actions = ["Microsoft.App/containerApps/exec/action"]`,
+      ),
+      finding: /migration_starter: it holds data actions/,
+    },
+    {
+      why: 'assignable at a scope that is not a job of the module',
+      containers: replaced(
+        CONTAINERS,
+        MIGRATION_SCOPES,
+        'assignable_scopes = [var.resource_group_id]',
+      ),
+      finding: /migration_starter: an assignable scope is not/,
+    },
+    {
+      why: 'assigned to a workload identity',
+      containers: replaced(
+        CONTAINERS,
+        `${MIGRATION_ASSIGNMENT_SCOPE}\n  principal_id       = var.release_identity_principal_id`,
+        `${MIGRATION_ASSIGNMENT_SCOPE}\n  principal_id       = var.workload_identities["migrate"].principal_id`,
+      ),
+      finding:
+        /migration_starter: principal_id = var\.workload_identities\["migrate"\]\.principal_id is not the root variable release_identity_principal_id/,
+    },
+    {
+      why: 'assigned by name',
+      containers: replaced(
+        CONTAINERS,
+        MIGRATION_ASSIGNMENT_SCOPE,
+        `  scope                = azurerm_container_app_job.this["tayzu-migrate"].id
+  role_definition_name = "Tayzu Migration Starter"`,
+      ),
+      finding: /migration_starter names the role by name/,
+    },
+  ])(
+    'the release reading refuses the migration starter role (Q91) $why',
+    ({ containers, finding }) => {
+      expect(readReleaseRole(tree({ containers })).migration.findings.join('\n')).toMatch(finding);
+    },
+  );
+
+  it('the release reading reports the migration starter role at another job, assigned twice and ungated, so the comparisons fail (Q91)', () => {
+    const elsewhere = readReleaseRole(
+      tree({
+        containers: replaced(
+          replaced(
+            CONTAINERS,
+            MIGRATION_SCOPES,
+            'assignable_scopes = [azurerm_container_app_job.this["tayzu-purge"].id]',
+          ),
+          MIGRATION_ASSIGNMENT_SCOPE,
+          MIGRATION_ASSIGNMENT_SCOPE.replace('"tayzu-migrate"', '"tayzu-purge"'),
+        ),
+      }),
+    ).migration;
+    expect(elsewhere.findings).toEqual([]);
+    expect(elsewhere.scopeTargets).toEqual(['tayzu-purge']);
+    expect(elsewhere.assignedTargets).toEqual(['tayzu-purge']);
+
+    const twice = readReleaseRole(
+      tree({
+        containers: replaced(
+          CONTAINERS,
+          `resource "azurerm_role_assignment" "migration_starter" {
+  count = var.workload_secrets_ready ? 1 : 0
+`,
+          `resource "azurerm_role_assignment" "migration_starter" {
+  count = var.workload_secrets_ready ? 2 : 0
+`,
+        ),
+      }),
+    ).migration;
+    expect(twice.assignedTargets).toEqual([MIGRATION_JOB, MIGRATION_JOB]);
+
+    const ungated = readReleaseRole(
+      tree({
+        containers: replaced(
+          replaced(
+            CONTAINERS,
+            `resource "azurerm_role_definition" "migration_starter" {
+  count = var.workload_secrets_ready ? 1 : 0
+`,
+            `resource "azurerm_role_definition" "migration_starter" {
+`,
+          ),
+          `resource "azurerm_role_assignment" "migration_starter" {
+  count = var.workload_secrets_ready ? 1 : 0
+`,
+          `resource "azurerm_role_assignment" "migration_starter" {
+  count = 1
+`,
+        ),
+      }),
+    ).migration;
+    expect(ungated.definitionInstances).toEqual({ on: 1, off: 1 });
+    expect(ungated.assignedTargetsWithGateOff).toEqual([MIGRATION_JOB]);
+  });
+
+  it("the pipeline reading accepts the expected shape: the maintenance variable, no root assignment, the maintenance role's assignments in a module", () => {
+    const reading = readPipelinePrincipals(tree());
+    expect(reading.variables).toEqual([MAINTENANCE_VARIABLE]);
+    expect(reading.rootAssignments).toEqual([]);
+    expect(reading.findings).toEqual([]);
+  });
+
+  it('the pipeline reading refuses a root assignment to the maintenance principal, directly or through a local', () => {
+    expect(
+      readPipelinePrincipals(
+        tree({
+          root: `${ROOT}
+resource "azurerm_role_assignment" "maintenance_reader" {
+  scope                = "rg"
+  role_definition_name = "Reader"
+  principal_id         = var.maintenance_identity_principal_id
+}
+`,
+        }),
+      ).findings.join('\n'),
+    ).toMatch(
+      /infra \(root\): azurerm_role_assignment\.maintenance_reader targets the maintenance identity's principal variable maintenance_identity_principal_id/,
+    );
+    expect(
+      readPipelinePrincipals(
+        tree({
+          root: `${ROOT}
+locals {
+  principals = [var.operator_group_object_id, var.maintenance_identity_principal_id]
+}
+
+resource "azurerm_role_assignment" "readers" {
+  count                = 2
+  scope                = "rg"
+  role_definition_name = "Reader"
+  principal_id         = local.principals[count.index]
+}
+`,
+        }),
+      ).findings.join('\n'),
+    ).toMatch(
+      /infra \(root\): azurerm_role_assignment\.readers targets the maintenance identity's/,
+    );
+  });
+
+  it('the pipeline reading finds a plan or apply principal variable, and refuses any assignment to it, in the root or in a module (Q75)', () => {
+    const root = `${ROOT}
+variable "plan_identity_principal_id" {
+  type = string
+}
+
+variable "apply_identity_object_id" {
+  type = string
+}
+
+resource "azurerm_role_assignment" "plan_reader" {
+  scope                = "rg"
+  role_definition_name = "Reader"
+  principal_id         = var.plan_identity_principal_id
+}
+`;
+    const reading = readPipelinePrincipals(
+      tree({
+        root: replaced(
+          root,
+          '  operator_group_object_id = var.operator_group_object_id\n',
+          '  operator_group_object_id = var.operator_group_object_id\n  deployer_id              = var.apply_identity_object_id\n',
+        ),
+        email: `${EMAIL}
+resource "azurerm_role_assignment" "deployer" {
+  scope                = "acs"
+  role_definition_name = "Reader"
+  principal_id         = var.deployer_id
+}
+`,
+      }),
+    );
+    expect(reading.variables).toEqual([
+      'apply_identity_object_id',
+      MAINTENANCE_VARIABLE,
+      'plan_identity_principal_id',
+    ]);
+    expect(reading.rootAssignments).toEqual([`infra (root): ${ROLE_ASSIGNMENT}.plan_reader`]);
+    const findings = reading.findings.join('\n');
+    expect(findings).toMatch(
+      /infra \(root\): azurerm_role_assignment\.plan_reader targets the plan identity's principal variable plan_identity_principal_id/,
+    );
+    expect(findings).toMatch(
+      /\.\/modules\/email: azurerm_role_assignment\.deployer targets the apply identity's principal variable apply_identity_object_id, which the IaC never assigns/,
+    );
+  });
+
+  it('the pipeline reading leaves the release and operator principals alone', () => {
+    const reading = readPipelinePrincipals(
+      tree({
+        root: `${ROOT}
+resource "azurerm_role_assignment" "operator_reader" {
+  scope                = "rg"
+  role_definition_name = "Reader"
+  principal_id         = var.operator_group_object_id
+}
+`,
+      }),
+    );
+    expect(reading.variables).not.toContain(RELEASE_VARIABLE);
+    expect(reading.findings).toEqual([]);
   });
 });

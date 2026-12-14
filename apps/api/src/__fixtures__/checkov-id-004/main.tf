@@ -26,6 +26,7 @@ module "containers" {
 locals {
   resource_group_id = "/subscriptions/sub/resourceGroups/rg"
   jobs = toset([
+    "tayzu-migrate",
     "tayzu-backfill-user-blueprint",
     "tayzu-reconcile-users",
     "tayzu-cancel-org-deletion",
@@ -106,6 +107,22 @@ resource "azurerm_role_definition" "email_like" {
 
   permissions {
     actions = ["Microsoft.Communication/CommunicationServices/Read"]
+  }
+}
+
+# The migration starter role (task 7.5, Q91): the release identity starts the
+# migration job and waits for its execution; assignable only at that job.
+resource "azurerm_role_definition" "migration_starter" {
+  name              = "Tayzu Migration Starter"
+  scope             = azurerm_container_app_job.this["tayzu-migrate"].id
+  assignable_scopes = [azurerm_container_app_job.this["tayzu-migrate"].id]
+
+  permissions {
+    actions = [
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/start/action",
+      "Microsoft.App/jobs/executions/read",
+    ]
   }
 }
 
@@ -374,5 +391,93 @@ resource "azurerm_role_definition" "other_star" {
 
   permissions {
     actions = ["*"]
+  }
+}
+
+# ---------------------------------------------------------------------------
+# Failing definitions: the migration starter role (task 7.5, Q91) anywhere but
+# the migration job, and a third role that starts a job.
+# ---------------------------------------------------------------------------
+
+resource "azurerm_role_definition" "migration_starter_other_job" {
+  name              = "Tayzu Migration Starter"
+  scope             = local.resource_group_id
+  assignable_scopes = [azurerm_container_app_job.this["tayzu-purge"].id]
+
+  permissions {
+    actions = [
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/start/action",
+      "Microsoft.App/jobs/executions/read",
+    ]
+  }
+}
+
+resource "azurerm_role_definition" "migration_starter_two_jobs" {
+  name  = "Tayzu Migration Starter"
+  scope = local.resource_group_id
+  assignable_scopes = [
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+  ]
+
+  permissions {
+    actions = [
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/start/action",
+      "Microsoft.App/jobs/executions/read",
+    ]
+  }
+}
+
+resource "azurerm_role_definition" "migration_starter_resource_group" {
+  name              = "Tayzu Migration Starter"
+  scope             = local.resource_group_id
+  assignable_scopes = [local.resource_group_id]
+
+  permissions {
+    actions = [
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/start/action",
+      "Microsoft.App/jobs/executions/read",
+    ]
+  }
+}
+
+resource "azurerm_role_definition" "migration_starter_built_id" {
+  name              = "Tayzu Migration Starter"
+  scope             = local.resource_group_id
+  assignable_scopes = ["${local.resource_group_id}/providers/Microsoft.App/jobs/tayzu-migrate"]
+
+  permissions {
+    actions = [
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/start/action",
+      "Microsoft.App/jobs/executions/read",
+    ]
+  }
+}
+
+resource "azurerm_role_definition" "migration_starter_wildcard" {
+  name              = "Tayzu Migration Starter"
+  scope             = local.resource_group_id
+  assignable_scopes = [azurerm_container_app_job.this["tayzu-migrate"].id]
+
+  permissions {
+    actions = ["Microsoft.App/jobs/*"]
+  }
+}
+
+resource "azurerm_role_definition" "release_starter" {
+  name              = "Tayzu Release"
+  scope             = local.resource_group_id
+  assignable_scopes = [azurerm_container_app_job.this["tayzu-migrate"].id]
+
+  permissions {
+    actions = [
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/write",
+      "Microsoft.App/jobs/start/action",
+    ]
   }
 }

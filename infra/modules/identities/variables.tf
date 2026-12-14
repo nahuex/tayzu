@@ -14,7 +14,7 @@ variable "registry_name" {
 }
 
 variable "release_identity_principal_id" {
-  description = "Principal id of the pipeline's federated release identity, created in the bootstrap: the one principal with AcrPush on the registry (design D5; Q46, Q75, Q76)."
+  description = "Principal id of the pipeline's federated release identity, created in the bootstrap: the one principal with AcrPush on the registry, its only role in this module; its release and migration starter roles are the containers module's (design D5, D9; Q46, Q75, Q76, Q91)."
   type        = string
 }
 

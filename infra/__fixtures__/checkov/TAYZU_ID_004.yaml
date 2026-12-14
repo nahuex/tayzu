@@ -25,9 +25,15 @@
 #         built from a resource group id passed in by the root, stay
 #         unrendered and fail here. Its `scope` (where the definition is
 #         created) is left open;
+#   - named "Tayzu Migration Starter" (task 7.5, Q91: the release identity
+#     starts the migration job and waits for its execution, D9): it may start
+#     a job only when its assignable scopes are exactly one reference to the
+#     job `tayzu-migrate` of an azurerm_container_app_job of the same module,
+#     and it holds no wildcard action that could cover a start. Its exact
+#     actions are TAYZU_ID_005's;
 #   - any other name: no `Microsoft.App/jobs/start/action` (any case) and no
 #     wildcard action that could cover it (`*`, `Microsoft.App/*`,
-#     `Microsoft.App/jobs/*`, `Microsoft.App/*/action`, ...), so no second
+#     `Microsoft.App/jobs/*`, `Microsoft.App/*/action`, ...), so no third
 #     role starts a job.
 #
 # What a YAML check cannot see, asserted by
@@ -45,7 +51,7 @@
 # quotes and brackets around a job's key with `[^A-Za-z0-9_.-]+`.
 metadata:
   id: 'TAYZU_ID_004'
-  name: 'The Tayzu Maintenance Job Starter role holds only job read and start and is assignable only at the three maintenance jobs'
+  name: 'The Tayzu Maintenance Job Starter role holds only job read and start and is assignable only at the three maintenance jobs; only it and the Tayzu Migration Starter role, at the migration job only, start a job'
   category: 'IAM'
 definition:
   and:
@@ -73,6 +79,30 @@ definition:
                 - 'azurerm_role_definition'
               attribute: "permissions[*].actions[?(@ =~ '(?i)^[ ]*(microsoft[.]app/(jobs/(start/)?)?)?[^/]*[*]')]"
               operator: 'jsonpath_not_exists'
+        # The migration starter role (Q91): a start only at the migration job.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: 'name'
+              operator: 'equals'
+              value: 'Tayzu Migration Starter'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "permissions[*].actions[?(@ =~ '(?i)^[ ]*(microsoft[.]app/(jobs/(start/)?)?)?[^/]*[*]')]"
+              operator: 'jsonpath_not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: 'assignable_scopes'
+              operator: 'length_equals'
+              value: 1
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app_job[.][A-Za-z0-9_-]+[^A-Za-z0-9_.-]+tayzu-migrate[^A-Za-z0-9_.-]+[.]id$')]"
+              operator: 'jsonpath_exists'
         # The maintenance role.
         - and:
             - cond_type: 'attribute'

@@ -117,3 +117,8 @@ variable "maintenance_identity_principal_id" {
   description = "Principal id of the maintenance workflow's federated identity, created in the bootstrap: the only principal of the job-start role, assigned at the three maintenance jobs (design D5, C4 item 4; Q75, Q76)."
   type        = string
 }
+
+variable "release_identity_principal_id" {
+  description = "Principal id of the pipeline's federated release identity, created in the bootstrap: the one principal of the release role, assigned at the two apps and the seven jobs, and of the migration starter role, assigned at tayzu-migrate; its AcrPush is the identities module's (design D5, D9; Q46, Q76, Q91)."
+  type        = string
+}

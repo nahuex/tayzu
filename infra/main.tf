@@ -99,6 +99,12 @@ module "containers" {
   # (design D5, C4 item 4; Q75, Q76).
   maintenance_identity_principal_id = var.maintenance_identity_principal_id
 
+  # The pipeline's federated release identity: the containers module gives it
+  # the release role at the apps and jobs and the migration starter role at
+  # tayzu-migrate; its AcrPush stays the identities module's (design D5, D9;
+  # Q46, Q76, Q91).
+  release_identity_principal_id = var.release_identity_principal_id
+
   # The API's replica ceiling, per environment (design D1, D6; Q33).
   api_max_replicas = var.api_max_replicas
 }

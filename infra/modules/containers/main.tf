@@ -525,3 +525,106 @@ resource "azurerm_role_assignment" "maintenance_job_starter" {
   principal_id       = var.maintenance_identity_principal_id
   principal_type     = "ServicePrincipal"
 }
+
+# ---- The release identity (design D5, D9; Q46, Q75, Q76, Q91; policies
+# TAYZU_ID_004 and TAYZU_ID_005) ----
+
+# The pipeline's federated release identity pushes images (its one AcrPush,
+# the identities module's) and updates the apps and jobs by digest, nothing
+# more (design D5, D9; Q46). Its roles and their assignments live here, beside
+# the apps and the jobs, for the maintenance role's reasons: Checkov renders
+# each scope, and Terraform creates them after the apps and jobs, and again
+# when one is replaced. They are created once workload_secrets_ready is on, as
+# the apps and jobs are (design D5, N10), in the gate forms Checkov renders
+# (policy TAYZU_APP_006).
+
+# Reads and writes the two apps and the seven jobs of infra/workloads.json,
+# listed one by one: Checkov does not render a for expression (TAYZU_ID_005).
+# No start, no delete, no data action.
+resource "azurerm_role_definition" "release" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  name        = "Tayzu Release"
+  description = "Reads and updates the Tayzu container apps and jobs, nothing else (046 design D5, D9; Q46)."
+  scope       = azurerm_container_app.api[0].id
+  assignable_scopes = [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.otel_collector[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+    azurerm_container_app_job.this["tayzu-purge-warning"].id,
+    azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+  ]
+
+  permissions {
+    actions = [
+      "Microsoft.App/containerApps/read",
+      "Microsoft.App/containerApps/write",
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/write",
+    ]
+  }
+}
+
+# One assignment per app and per job, to the release principal only (design
+# D5; Q75, Q76).
+resource "azurerm_role_assignment" "release_api" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  scope              = azurerm_container_app.api[0].id
+  role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id
+  principal_id       = var.release_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "release_otel_collector" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  scope              = azurerm_container_app.otel_collector[0].id
+  role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id
+  principal_id       = var.release_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "release_jobs" {
+  for_each = var.workload_secrets_ready ? local.job_names : {}
+
+  scope              = azurerm_container_app_job.this[each.key].id
+  role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id
+  principal_id       = var.release_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+# The release starts the migration job and waits for its execution before it
+# updates the other jobs and the API (design D9, Q91): job read, start and
+# execution read, assignable at tayzu-migrate only. With the maintenance role,
+# the only roles that start a job (TAYZU_ID_004). No data action.
+resource "azurerm_role_definition" "migration_starter" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  name              = "Tayzu Migration Starter"
+  description       = "Reads and starts the Tayzu migration job and reads its executions, nothing else (046 design D9, Q91)."
+  scope             = azurerm_container_app_job.this["tayzu-migrate"].id
+  assignable_scopes = [azurerm_container_app_job.this["tayzu-migrate"].id]
+
+  permissions {
+    actions = [
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/start/action",
+      "Microsoft.App/jobs/executions/read",
+    ]
+  }
+}
+
+# Its one assignment, at the migration job, to the release principal (Q91).
+resource "azurerm_role_assignment" "migration_starter" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  scope              = azurerm_container_app_job.this["tayzu-migrate"].id
+  role_definition_id = azurerm_role_definition.migration_starter[0].role_definition_resource_id
+  principal_id       = var.release_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
