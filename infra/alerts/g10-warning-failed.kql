@@ -1,0 +1,6 @@
+// Gate G10 (design D11, Sev 1): any catalog.security.org_deletion_warning_failed, a pre-purge
+// warning that could not be delivered, so a tenant may be purged without its last notice.
+// Read from AppTraces by Properties["event.name"] (Q95); only the count leaves the query.
+AppTraces
+| where tostring(Properties["event.name"]) == "catalog.security.org_deletion_warning_failed"
+| summarize WarningFailures = count()

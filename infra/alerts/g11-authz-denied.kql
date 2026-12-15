@@ -1,0 +1,6 @@
+// Gate G11 (design D11, Q98; Sev 2): the volume of catalog.security.authz_denied above the
+// environment's threshold in the window, a principal probing what it may not do. Read from
+// AppTraces by Properties["event.name"] (Q95); only the count leaves the query.
+AppTraces
+| where tostring(Properties["event.name"]) == "catalog.security.authz_denied"
+| summarize Denials = count()

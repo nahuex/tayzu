@@ -1,0 +1,6 @@
+// Gate G11 (design D11, Q98; Sev 2): the volume of auth.security.login_failed above the
+// environment's threshold in the window, credential stuffing or a broken client. Read from
+// AppTraces by Properties["event.name"] (Q95); only the count leaves the query.
+AppTraces
+| where tostring(Properties["event.name"]) == "auth.security.login_failed"
+| summarize LoginFailures = count()

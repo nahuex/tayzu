@@ -1,0 +1,9 @@
+// Gate H2 (design D11, Sev 1): any failed execution of the purge job, tayzu-purge. A failed
+// purge leaves a tenant past its deletion date with its data still in place. The execution
+// status is the platform's, read from the Container Apps environment's system log by the job's
+// name (task 8.6 pins the reason values; 049 runs the query against the real table). Only the
+// count leaves the query.
+ContainerAppSystemLogs
+| where JobName == "tayzu-purge"
+| where Reason in ("BackoffLimitExceeded", "DeadlineExceeded")
+| summarize FailedExecutions = count()

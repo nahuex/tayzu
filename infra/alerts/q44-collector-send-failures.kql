@@ -1,0 +1,12 @@
+// Gate Q44 (design D11, Q56; Sev 1): any failed export by the collector in the window
+// (PT15M, evaluated every PT5M): otelcol_exporter_send_failed_spans,
+// otelcol_exporter_send_failed_log_records or otelcol_exporter_send_failed_metric_points.
+// Each name is listed exactly (the allowlist holds no prefix). The collector exports its own
+// metrics through its metrics pipeline, so they land in AppMetrics by name. The result is a
+// count per metric name.
+AppMetrics
+| where Name in (
+    "otelcol_exporter_send_failed_spans",
+    "otelcol_exporter_send_failed_log_records",
+    "otelcol_exporter_send_failed_metric_points")
+| summarize SendFailures = sum(Sum) by Name

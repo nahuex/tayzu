@@ -51,6 +51,37 @@
  *   the alert and the name) and `__fixtures__/alerts-declared/` (declared and allowlisted
  *   names pass). Gate coverage, severities per gate, the job rules and the action group are
  *   tasks 8.5 to 8.8.
+ *
+ * ## `046` task 8.5: "Every alerting gate has an alert" (design D11, D19; Q32, Q44, Q56, Q95 to Q98)
+ *
+ * Spec scenario: "WHEN the alert definitions are compared with the list of alerting gates
+ * THEN each gate has at least one alert with a severity and the action group, and the
+ * policy-violation alert is a trend alert". The gate list is the table "Alert rules (D11)" of
+ * the design's "Observability contract", listed row by row in `__fixtures__/alert-gates.ts`
+ * (`GATE_ROWS`, 27 rows, never parsed from `design.md`), with the manifest fields task 8.5 adds
+ * (`action_group`; `frequency` and `window` on metric alerts too; the optional
+ * `query_time_range_override`) and the coverage rule.
+ *
+ * - Every gate (G7 to G13, H2, the prune `048-Q41`, N16, D8, Q44, Platform) has an alert, and
+ *   every alert has a severity, a frequency and a window the provider accepts (the window not
+ *   shorter), the action group `environment`, and a gate of the table.
+ * - Every row is covered by alerts of its gate and severity whose signals and queries name
+ *   the row's declared names (and attribute values), in the row's window when it names one
+ *   ("in 15 min": `PT15M`; "in 5 min": `PT5M`). The job rows (G10 orphan-marker check job,
+ *   G10 warning job, H2) and the collector rows (Q44) are held at "an alert of the gate and
+ *   severity" here (the job rows: one that names the job): tasks 8.6 and 8.7 pin them.
+ * - The CSP rule (D8, Q97) is a trend: every D8 alert is severity 3, its query holds a 2-day
+ *   baseline (`ago(2d)` or `ago(48h)`) and its query time range override is `P2D`. The
+ *   orphan-marker rule (G10, Q96) is a Sev 1 "any" on `catalog.security.org_deletion_orphan_marker`,
+ *   which the daily check of D19 emits.
+ * - The two-day limit (Q96, Q97): no query holds a timespan literal beyond two days, every
+ *   `ago(...)` argument is one literal, within the rule's query time range.
+ * - G13 (Q98): the query groups by the actor attribute and returns only a count, so no actor id
+ *   reaches the alert's dimensions or its email.
+ * - Q95: a query reads a log event in `AppTraces` by `Properties["event.name"]`, and a metric in
+ *   `AppMetrics`.
+ *
+ * Textual checks throughout: no Kusto parser runs offline (D11).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -58,6 +89,27 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import {
+  ACTION_GROUP,
+  ACTOR_ATTRIBUTE,
+  alertField,
+  BASELINE_2D,
+  CSP_QUERY_TIME_RANGE,
+  GATE_IDS,
+  GATE_ROWS,
+  ORPHAN_CHECK_JOB,
+  ORPHAN_MARKER_EVENT,
+  actorGroupingProblems,
+  alertSettingsProblems,
+  durationSeconds,
+  lookbackProblems,
+  queryTimeRange,
+  signalTableProblems,
+  stripKql,
+  timespanSeconds,
+  uncoveredRequirements,
+  type GateRow,
+} from './__fixtures__/alert-gates.js';
 import {
   CONTRACT_MODULES,
   MANIFEST_FILE,
@@ -69,6 +121,7 @@ import {
   telemetryNamesIn,
   undeclaredTelemetryNames,
   type AlertDefinition,
+  type AlertsDirectory,
 } from './__fixtures__/alerts-manifest.js';
 import { INFRA_DIR, REPO_ROOT } from './__fixtures__/checkov-runner.js';
 import { loadInfraTree, scenarios, type Scenario } from './__fixtures__/email-infra.js';
@@ -579,5 +632,645 @@ describe('infra: the alert name checker is not vacuous (self-test, 046 task 8.4)
       'alert "g7-context-rejections": query file g7-context-rejections.kql does not exist',
       'orphan.kql: no alert references it',
     ]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// 046 task 8.5: Every alerting gate has an alert (design D11; Q32, Q44, Q56, Q95).
+// ---------------------------------------------------------------------------------------
+
+/**
+ * The gate list of task 8.5's Verify clause, as the manifest writes it: "G7 to G13, H2, the
+ * prune, N16, the purge failures, D8, Q44 and platform health" (the purge failures are the
+ * G10 row "G10 purge failures").
+ */
+const TASK_GATES = [
+  'G7',
+  'G8',
+  'G9',
+  'G10',
+  'G11',
+  'G12',
+  'G13',
+  'H2',
+  '048-Q41',
+  'N16',
+  'D8',
+  'Q44',
+  'Platform',
+] as const;
+
+function alertsOfGate(gate: string): AlertDefinition[] {
+  return realAlerts().alerts.filter((alert) => alert.gate === gate);
+}
+
+function queryOf(alert: AlertDefinition, directory: AlertsDirectory): string {
+  return alert.kind === 'scheduled_query' ? (directory.queries.get(alert.query) ?? '') : '';
+}
+
+describe('infra: Every alerting gate has an alert (046 D11, Q32, task 8.5)', () => {
+  it.each(TASK_GATES)(
+    'gate %s has at least one alert with a severity, a frequency, a window and the action group',
+    (gate) => {
+      const alerts = alertsOfGate(gate);
+      expect(
+        alerts.map(({ name }) => name),
+        `alerts of gate ${gate} in infra/alerts/alerts.json (the D11 table)`,
+      ).not.toHaveLength(0);
+      expect(
+        alerts.flatMap((alert) => alertSettingsProblems(alert)),
+        `settings of the alerts of gate ${gate}`,
+      ).toEqual([]);
+    },
+  );
+
+  it('every alert has a severity, an accepted frequency and window (the window not shorter), the action group and a gate of the D11 table', () => {
+    const { alerts } = realAlerts();
+    expect(alerts.map(({ name }) => name)).not.toHaveLength(0);
+    expect(
+      alerts.flatMap((alert) => alertSettingsProblems(alert)),
+      'alert settings in infra/alerts/alerts.json',
+    ).toEqual([]);
+  });
+
+  it.each(GATE_ROWS.map((row) => [row.id, row] as const))(
+    'row "%s" of the D11 table is covered by alerts of its gate and severity',
+    (_id, row: GateRow) => {
+      expect(
+        uncoveredRequirements(row, realAlerts()),
+        `requirements of row "${row.id}" (gate ${row.gate}, Sev ${String(row.severity)}, ${row.condition}${row.window === undefined ? '' : `, window ${row.window}`}) that no alert meets`,
+      ).toEqual([]);
+    },
+  );
+
+  it('the CSP rule (D8) is a trend alert: severity 3, a scheduled query against the 2-day baseline with a P2D query time range (Q97)', () => {
+    const directory = realAlerts();
+    const alerts = directory.alerts.filter((alert) => alert.gate === 'D8');
+    expect(
+      alerts.map(({ name }) => name),
+      'alerts of gate D8',
+    ).not.toHaveLength(0);
+    for (const alert of alerts) {
+      expect(alert.severity, `severity of ${alert.name} (3 = trend)`).toBe(3);
+      expect(alert.kind, `kind of ${alert.name}`).toBe('scheduled_query');
+      const text = queryOf(alert, directory);
+      expect(telemetryNamesIn(text), `names in the query of ${alert.name}`).toContain(
+        'tayzu.web.csp_violations',
+      );
+      expect(text, `the 2-day baseline of ${alert.name} (ago(2d) or ago(48h))`).toMatch(
+        BASELINE_2D,
+      );
+      expect(
+        alertField(alert, 'query_time_range_override'),
+        `query_time_range_override of ${alert.name} (Q97)`,
+      ).toBe(CSP_QUERY_TIME_RANGE);
+    }
+  });
+
+  it('the orphan-marker rule (G10) is a Sev 1 "any" on catalog.security.org_deletion_orphan_marker, the event of the D19 check (Q96)', () => {
+    const directory = realAlerts();
+    const orphan = directory.alerts.filter(
+      (alert) =>
+        alert.gate === 'G10' &&
+        alert.severity === 1 &&
+        alert.kind === 'scheduled_query' &&
+        alert.signals.includes(ORPHAN_MARKER_EVENT) &&
+        telemetryNamesIn(queryOf(alert, directory)).includes(ORPHAN_MARKER_EVENT),
+    );
+    expect(
+      orphan.map(({ name }) => name),
+      `a Sev 1 G10 query on ${ORPHAN_MARKER_EVENT}`,
+    ).not.toHaveLength(0);
+  });
+
+  it('no alert query looks back beyond two days or beyond its rule query time range (Q96, Q97)', () => {
+    const directory = realAlerts();
+    expect(
+      directory.alerts.flatMap((alert) =>
+        alert.kind === 'scheduled_query'
+          ? lookbackProblems(alert.name, queryOf(alert, directory), queryTimeRange(alert))
+          : [],
+      ),
+      'lookbacks in infra/alerts/*.kql',
+    ).toEqual([]);
+  });
+
+  it('the G13 rule groups by actor and returns only a count, so no actor id reaches the alert (Q98)', () => {
+    const directory = realAlerts();
+    const alerts = directory.alerts.filter((alert) => alert.gate === 'G13');
+    expect(
+      alerts.map(({ name }) => name),
+      'alerts of gate G13',
+    ).not.toHaveLength(0);
+    expect(
+      alerts.flatMap((alert) =>
+        alert.kind === 'scheduled_query'
+          ? actorGroupingProblems(alert.name, queryOf(alert, directory), ACTOR_ATTRIBUTE)
+          : [`alert "${alert.name}": G13 is a scheduled query`],
+      ),
+    ).toEqual([]);
+  });
+
+  it('queries read log events from AppTraces by Properties["event.name"] and metrics from AppMetrics (Q95)', () => {
+    expect(signalTableProblems(realAlerts())).toEqual([]);
+  });
+});
+
+describe('infra: the gate coverage check is not vacuous (self-test, 046 task 8.5)', () => {
+  const scratch = (
+    alerts: readonly object[],
+    queries: Readonly<Record<string, string>> = {},
+  ): AlertsDirectory => {
+    const parsed = parseAlertsManifest(JSON.stringify({ alerts }));
+    expect(parsed.problems, 'the scratch manifest is well formed').toEqual([]);
+    return {
+      alerts: parsed.alerts,
+      problems: parsed.problems,
+      kqlFiles: Object.keys(queries).sort(),
+      queries: new Map(Object.entries(queries)),
+    };
+  };
+  const rowOf = (id: string): GateRow => {
+    const row = GATE_ROWS.find((candidate) => candidate.id === id);
+    if (row === undefined) throw new Error(`no row "${id}" in GATE_ROWS`);
+    return row;
+  };
+  const query = (name: string, gate: string, severity: number, signals: readonly string[]) => ({
+    name,
+    gate,
+    severity,
+    kind: 'scheduled_query',
+    query: `${name}.kql`,
+    frequency: 'PT5M',
+    window: 'PT15M',
+    action_group: ACTION_GROUP,
+    signals,
+  });
+  const metricAlert = (name: string, namespace: string, metricName: string) => ({
+    name,
+    gate: 'Platform',
+    severity: 2,
+    kind: 'metric',
+    metric_namespace: namespace,
+    metric_name: metricName,
+    frequency: 'PT5M',
+    window: 'PT15M',
+    action_group: ACTION_GROUP,
+    signals: [],
+  });
+  const RESERVED = 'catalog.security.reserved_identifier_denied';
+  const RESERVED_KQL = `AppTraces\n| where tostring(Properties["event.name"]) == "${RESERVED}"\n| summarize Denials = count()`;
+
+  it('the rows cover every gate of the task, each row has a requirement, and row ids are unique', () => {
+    expect([...GATE_IDS].sort()).toEqual([...TASK_GATES].sort());
+    expect([...new Set(GATE_ROWS.map(({ gate }) => gate))].sort()).toEqual([...TASK_GATES].sort());
+    expect(new Set(GATE_ROWS.map(({ id }) => id)).size).toBe(GATE_ROWS.length);
+    expect(GATE_ROWS.filter(({ requirements }) => requirements.length === 0)).toEqual([]);
+    expect(GATE_ROWS.map(({ id }) => id)).toContain('G10 purge failures');
+    expect(GATE_ROWS, 'the 27 rows of "Alert rules (D11)"').toHaveLength(27);
+  });
+
+  it('every name a row requires is declared by a contract module, and every metric a row requires is allowlisted', () => {
+    const declared = contractVocabulary().declared;
+    const options = GATE_ROWS.flatMap(({ requirements }) =>
+      requirements.flatMap(({ anyOf }) => anyOf),
+    );
+    const undeclared = options.flatMap((option) =>
+      option.kind === 'signals' ? option.names.filter((name) => !declared.has(name)) : [],
+    );
+    expect(undeclared, 'row names no contract module declares').toEqual([]);
+    const unlisted = options.flatMap((option) =>
+      option.kind === 'metric'
+        ? option.names.filter(
+            (name) =>
+              !TELEMETRY_ALLOWLIST.some(
+                (entry) => entry.name === name && entry.namespace === option.namespace,
+              ),
+          )
+        : [],
+    );
+    expect(unlisted, 'row metrics the allowlist does not list').toEqual([]);
+  });
+
+  it('an empty manifest leaves every requirement of every row uncovered', () => {
+    const empty = scratch([]);
+    for (const row of GATE_ROWS) {
+      expect(uncoveredRequirements(row, empty), row.id).toEqual(
+        row.requirements.map(({ label }) => label),
+      );
+    }
+  });
+
+  it('a row is covered only by its gate, its severity and its window', () => {
+    const row = rowOf('G7 reserved identifier denied');
+    const kql = { 'a.kql': RESERVED_KQL };
+    expect(uncoveredRequirements(row, scratch([query('a', 'G7', 2, [RESERVED])], kql))).toEqual([]);
+    expect(
+      uncoveredRequirements(row, scratch([query('a', 'G8', 2, [RESERVED])], kql)),
+    ).toHaveLength(1);
+    expect(
+      uncoveredRequirements(row, scratch([query('a', 'G7', 1, [RESERVED])], kql)),
+    ).toHaveLength(1);
+    expect(
+      uncoveredRequirements(
+        row,
+        scratch([{ ...query('a', 'G7', 2, [RESERVED]), window: 'PT30M' }], kql),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('a signal counts only when both the signals and the query name it', () => {
+    const row = rowOf('G7 reserved identifier denied');
+    expect(
+      uncoveredRequirements(
+        row,
+        scratch([query('a', 'G7', 2, [RESERVED])], { 'a.kql': 'AppTraces | take 1' }),
+      ),
+    ).toHaveLength(1);
+    expect(
+      uncoveredRequirements(row, scratch([query('a', 'G7', 2, [])], { 'a.kql': RESERVED_KQL })),
+    ).toHaveLength(1);
+  });
+
+  it('a row with several names needs every name, from one alert or several', () => {
+    const row = rowOf('G12 internal errors');
+    const errors = query('a', 'G12', 1, ['identity.internal_error']);
+    const authz = query('b', 'G12', 1, ['tayzu.authz.errors']);
+    const queries = {
+      'a.kql': 'AppTraces | where Properties["event.name"] == "identity.internal_error"',
+      'b.kql': 'AppMetrics | where Name == "tayzu.authz.errors"',
+    };
+    const fiveMinutes = { window: 'PT5M' };
+    expect(uncoveredRequirements(row, scratch([{ ...errors, ...fiveMinutes }], queries))).toEqual([
+      'tayzu.authz.errors',
+    ]);
+    expect(
+      uncoveredRequirements(
+        row,
+        scratch(
+          [
+            { ...errors, ...fiveMinutes },
+            { ...authz, ...fiveMinutes },
+          ],
+          queries,
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it('an attribute value of a row must be a quoted literal of the query', () => {
+    const row = rowOf('G8 invitation consume conflict');
+    const names = [
+      'catalog.security.invitation_acceptance_denied',
+      'tayzu.identity.invitation.denial_reason',
+    ];
+    const base = `AppTraces\n| where Properties["event.name"] == "${names[0] ?? ''}"\n| where tostring(Properties["${names[1] ?? ''}"]) == `;
+    expect(
+      uncoveredRequirements(
+        row,
+        scratch([query('a', 'G8', 2, names)], { 'a.kql': `${base}"consume_conflict"` }),
+      ),
+    ).toEqual([]);
+    expect(
+      uncoveredRequirements(
+        row,
+        scratch([query('a', 'G8', 2, names)], { 'a.kql': `${base}"expired"` }),
+      ),
+    ).toHaveLength(1);
+  });
+
+  it('either name of an "A / B" row is enough', () => {
+    const row = rowOf('G10 warning failed');
+    const names = [
+      'tayzu.identity.org_deletion_warnings',
+      'tayzu.identity.org_deletion_warning.outcome',
+    ];
+    const kql = `AppMetrics\n| where Name == "${names[0] ?? ''}" and tostring(Properties["${names[1] ?? ''}"]) == "failed"`;
+    expect(
+      uncoveredRequirements(row, scratch([query('a', 'G10', 1, names)], { 'a.kql': kql })),
+    ).toEqual([]);
+  });
+
+  it('the orphan-marker row is an "any" on the D19 event, at Sev 1 (Q96)', () => {
+    const row = rowOf('G10 orphan marker');
+    const kql = `AppTraces\n| where tostring(Properties["event.name"]) == "${ORPHAN_MARKER_EVENT}"\n| summarize Orphans = count()`;
+    expect(
+      uncoveredRequirements(
+        row,
+        scratch([query('a', 'G10', 1, [ORPHAN_MARKER_EVENT])], { 'a.kql': kql }),
+      ),
+    ).toEqual([]);
+    expect(
+      uncoveredRequirements(
+        row,
+        scratch([query('a', 'G10', 2, [ORPHAN_MARKER_EVENT])], { 'a.kql': kql }),
+      ),
+    ).toHaveLength(1);
+    expect(
+      uncoveredRequirements(
+        row,
+        scratch([query('a', 'G10', 1, ['catalog.audit.org_deletion_marker_seen'])], {
+          'a.kql':
+            'AppTraces\n| where tostring(Properties["event.name"]) == "catalog.audit.org_deletion_marker_seen"',
+        }),
+      ),
+      'the old marker_seen join does not cover the row',
+    ).toHaveLength(1);
+  });
+
+  it.each([
+    { text: 'ago(2d)', matches: true },
+    { text: 'ago( 48h )', matches: true },
+    { text: 'ago(7d)', matches: false },
+    { text: 'ago(12d)', matches: false },
+  ])('the 2-day baseline rule reads $text as $matches', ({ text, matches }) => {
+    expect(BASELINE_2D.test(text)).toBe(matches);
+  });
+
+  it.each([
+    { literal: '15m', seconds: 900 },
+    { literal: '26h', seconds: 93_600 },
+    { literal: '2d', seconds: 172_800 },
+    { literal: '1.5hours', seconds: 5_400 },
+    { literal: '3days', seconds: 259_200 },
+    { literal: '30sec', seconds: 30 },
+    { literal: 'lookback', seconds: null },
+    { literal: '2 d', seconds: null },
+  ])('reads the timespan $literal as $seconds seconds', ({ literal, seconds }) => {
+    expect(timespanSeconds(literal)).toBe(seconds);
+  });
+
+  it('strips comments and string literals before reading timespans', () => {
+    expect(stripKql('AppTraces // ago(15d)\n| where Message == "15d"')).toBe(
+      'AppTraces \n| where Message == ""',
+    );
+    expect(stripKql("T | where x == 'a\\'b' | where y == @\"c\\\"", true)).toBe(
+      "T | where x == 'a\\'b' | where y == @\"c\\\"",
+    );
+  });
+
+  it.each([
+    { label: 'ago(15d)', text: 'AppTraces | where TimeGenerated > ago(15d)', problem: '15d' },
+    { label: 'ago(3days)', text: 'AppTraces | where TimeGenerated > ago(3days)', problem: '3days' },
+    { label: 'now() - 15d', text: 'AppTraces | where TimeGenerated > now() - 15d', problem: '15d' },
+    {
+      label: 'a let-bound lookback',
+      text: 'let lookback = 15d;\nAppTraces | where TimeGenerated > ago(lookback)',
+      problem: '15d',
+    },
+    {
+      label: 'ago of a name',
+      text: 'let lookback = 1h;\nAppTraces | where TimeGenerated > ago(lookback)',
+      problem: 'ago(lookback) is not a single timespan literal',
+    },
+    {
+      label: 'ago beyond the rule time range',
+      text: 'AppTraces | where TimeGenerated > ago(1h)',
+      problem: "beyond the rule's query time range",
+    },
+  ])('refuses a query with $label', ({ text, problem }) => {
+    const problems = lookbackProblems('a', text, 900);
+    expect(
+      problems.some((line) => line.includes(problem) && line.includes('alert "a"')),
+      problems.join('\n'),
+    ).toBe(true);
+  });
+
+  it('passes lookbacks within two days and within the rule time range, and ignores comments and strings', () => {
+    const csp = [
+      '// a spike over the previous two days (Q97); not ago(7d)',
+      'let current = AppMetrics | where TimeGenerated > ago(1h) | where Name == "15d";',
+      'AppMetrics | where TimeGenerated between (ago(2d) .. ago(1h)) | summarize by bin(TimeGenerated, 1h)',
+    ].join('\n');
+    expect(lookbackProblems('a', csp, 172_800)).toEqual([]);
+    expect(lookbackProblems('a', 'AppTraces | where TimeGenerated > ago(26h)', 172_800)).toEqual(
+      [],
+    );
+    expect(lookbackProblems('a', RESERVED_KQL, 900)).toEqual([]);
+  });
+
+  it('reads the query time range from the override, else the window', () => {
+    const [plain, overridden] = scratch([
+      query('a', 'D8', 3, []),
+      { ...query('b', 'D8', 3, []), query_time_range_override: 'P2D' },
+    ]).alerts;
+    expect(plain && queryTimeRange(plain)).toBe(900);
+    expect(overridden && queryTimeRange(overridden)).toBe(172_800);
+  });
+
+  it('reads the actor attribute from the auth contract', () => {
+    expect(ACTOR_ATTRIBUTE).toBe('tayzu.actor.id');
+  });
+
+  const ACTOR_KQL = (last: string): string =>
+    [
+      '// G13: repeated rejected switches for one actor in the window (Q98)',
+      'AppTraces',
+      '| where tostring(Properties["event.name"]) == "auth.security.active_organization_rejected"',
+      `| summarize Rejections = count() by Actor = tostring(Properties["${ACTOR_ATTRIBUTE}"])`,
+      '| where Rejections >= 5',
+      last,
+    ].join('\n');
+
+  it.each([
+    { label: 'a count of actors', last: '| summarize Actors = count()' },
+    { label: 'a distinct count', last: '| summarize Actors = dcount(Actor)' },
+    { label: 'the count operator', last: '| count' },
+  ])('passes a G13 query that ends with $label', ({ last }) => {
+    expect(actorGroupingProblems('a', ACTOR_KQL(last), ACTOR_ATTRIBUTE)).toEqual([]);
+  });
+
+  it.each([
+    { label: 'returns the actor rows', text: ACTOR_KQL(''), problem: 'not a count' },
+    {
+      label: 'groups the result by actor',
+      text: ACTOR_KQL('| summarize count() by Actor'),
+      problem: 'not a count',
+    },
+    {
+      label: 'collects the actor ids',
+      text: ACTOR_KQL('| summarize Actors = make_set(Actor)'),
+      problem: 'not a count',
+    },
+    {
+      label: 'projects the actor',
+      text: ACTOR_KQL('| project Actor'),
+      problem: 'not a count',
+    },
+    {
+      label: 'never groups by actor',
+      text: 'AppTraces\n| where tostring(Properties["event.name"]) == "auth.security.active_organization_rejected"\n| summarize Rejections = count()',
+      problem: `no summarize groups by ${ACTOR_ATTRIBUTE}`,
+    },
+    {
+      label: 'names the actor only in a comment',
+      text: `// by ${ACTOR_ATTRIBUTE}\nAppTraces\n| summarize Rejections = count()`,
+      problem: `no summarize groups by ${ACTOR_ATTRIBUTE}`,
+    },
+  ])('refuses a G13 query that $label', ({ text, problem }) => {
+    const problems = actorGroupingProblems('a', text, ACTOR_ATTRIBUTE);
+    expect(
+      problems.some((line) => line.includes(problem) && line.includes('alert "a"')),
+      problems.join('\n'),
+    ).toBe(true);
+  });
+
+  it('platform health needs each resource metric in its namespace, compared case-insensitively', () => {
+    const row = rowOf('Platform health');
+    const all = scratch(
+      [
+        metricAlert('a', 'Microsoft.App/containerApps', 'RestartCount'),
+        query('b', 'Platform', 2, []),
+        metricAlert('c', 'microsoft.dbforpostgresql/flexibleservers', 'cpu_percent'),
+        metricAlert('d', 'Microsoft.DBforPostgreSQL/flexibleServers', 'storage_percent'),
+        metricAlert('e', 'Microsoft.DBforPostgreSQL/flexibleServers', 'connections_failed'),
+        metricAlert('f', 'Microsoft.KeyVault/vaults', 'Availability'),
+        metricAlert('g', 'Microsoft.KeyVault/vaults', 'ServiceApiResult'),
+        metricAlert('h', 'Microsoft.Cdn/profiles', 'OriginHealthPercentage'),
+      ],
+      { 'b.kql': 'ContainerAppSystemLogs\n| where Reason == "RevisionProvisioning"' },
+    );
+    expect(uncoveredRequirements(row, all)).toEqual([]);
+    const wrongNamespace = scratch([metricAlert('a', 'Microsoft.KeyVault/vaults', 'RestartCount')]);
+    expect(uncoveredRequirements(row, wrongNamespace)).toContain('API revision restarts');
+  });
+
+  it('the job rows need an alert that names the job; the collector rows an alert of the gate and severity', () => {
+    const job = rowOf('G10 warning job');
+    const execution = {
+      ...metricAlert('a', 'Microsoft.App/jobs', 'Executions'),
+      gate: 'G10',
+      severity: 1,
+    };
+    expect(uncoveredRequirements(job, scratch([execution]))).toHaveLength(1);
+    expect(
+      uncoveredRequirements(job, scratch([{ ...execution, job: 'tayzu-purge-warning' }])),
+    ).toEqual([]);
+    const check = rowOf('G10 orphan-marker check job');
+    expect(
+      uncoveredRequirements(check, scratch([{ ...execution, job: 'tayzu-purge-warning' }])),
+      'the warning job does not cover the check job',
+    ).toHaveLength(1);
+    expect(
+      uncoveredRequirements(check, scratch([{ ...execution, job: ORPHAN_CHECK_JOB }])),
+    ).toEqual([]);
+    const queue = rowOf('Q44 collector queue');
+    const collector = {
+      ...metricAlert('b', 'Microsoft.App/containerApps', 'Replicas'),
+      gate: 'Q44',
+      severity: 1,
+    };
+    expect(uncoveredRequirements(queue, scratch([collector]))).toHaveLength(1);
+    expect(uncoveredRequirements(queue, scratch([{ ...collector, severity: 2 }]))).toEqual([]);
+  });
+
+  it.each([
+    { value: 'PT5M', seconds: 300 },
+    { value: 'PT15M', seconds: 900 },
+    { value: 'PT1H', seconds: 3_600 },
+    { value: 'P1D', seconds: 86_400 },
+    { value: 'P2D', seconds: 172_800 },
+    { value: 'PT', seconds: null },
+    { value: '15m', seconds: null },
+    { value: 15, seconds: null },
+  ])('reads $value as $seconds seconds', ({ value, seconds }) => {
+    expect(durationSeconds(value)).toBe(seconds);
+  });
+
+  it('passes alerts with every setting', () => {
+    const [scheduled, platform] = scratch([
+      query('a', 'G7', 2, [RESERVED]),
+      metricAlert('b', 'Microsoft.KeyVault/vaults', 'Availability'),
+    ]).alerts;
+    expect(scheduled && alertSettingsProblems(scheduled)).toEqual([]);
+    expect(platform && alertSettingsProblems(platform)).toEqual([]);
+  });
+
+  it.each([
+    { label: 'no action group', change: { action_group: undefined }, problem: 'action_group' },
+    { label: 'another action group', change: { action_group: 'owner' }, problem: 'action_group' },
+    { label: 'a gate outside the table', change: { gate: 'G99' }, problem: 'gate "G99"' },
+    { label: 'no frequency', change: { frequency: undefined }, problem: 'frequency must be' },
+    { label: 'no window', change: { window: undefined }, problem: 'window must be' },
+    {
+      label: 'a window shorter than the frequency',
+      change: { frequency: 'PT15M', window: 'PT5M' },
+      problem: 'shorter than frequency',
+    },
+    {
+      label: 'a frequency metric alerts do not accept',
+      change: { frequency: 'PT10M' },
+      problem: 'frequency PT10M is not accepted',
+    },
+    {
+      label: 'a window metric alerts do not accept',
+      change: { window: 'P2D' },
+      problem: 'window P2D is not accepted',
+    },
+  ])('reports a metric alert with $label', ({ change, problem }) => {
+    const [alert] = scratch([
+      { ...metricAlert('a', 'Microsoft.KeyVault/vaults', 'Availability'), ...change },
+    ]).alerts;
+    const problems = alert === undefined ? [] : alertSettingsProblems(alert);
+    expect(
+      problems.some((line) => line.includes(problem) && line.includes('alert "a"')),
+      problems.join('\n'),
+    ).toBe(true);
+  });
+
+  it('reports a scheduled query with a window the provider does not accept', () => {
+    const [alert] = scratch([{ ...query('a', 'G7', 2, [RESERVED]), window: 'P15D' }]).alerts;
+    const problems = alert === undefined ? [] : alertSettingsProblems(alert);
+    expect(problems.join('\n')).toContain('window P15D is not accepted');
+  });
+
+  it.each([
+    { override: 'P2D', problem: null },
+    { override: 'PT15M', problem: null },
+    { override: 'P15D', problem: 'query_time_range_override P15D is not accepted' },
+    { override: 'PT5M', problem: 'query_time_range_override PT5M is shorter than window' },
+    { override: '2d', problem: 'query_time_range_override 2d is not accepted' },
+  ])('checks a query_time_range_override of $override', ({ override, problem }) => {
+    const [alert] = scratch([
+      { ...query('a', 'D8', 3, []), query_time_range_override: override },
+    ]).alerts;
+    const problems = alert === undefined ? ['no alert'] : alertSettingsProblems(alert);
+    if (problem === null) expect(problems).toEqual([]);
+    else expect(problems.join('\n')).toContain(problem);
+  });
+
+  it('refuses a query_time_range_override on a metric alert', () => {
+    const [alert] = scratch([
+      {
+        ...metricAlert('a', 'Microsoft.KeyVault/vaults', 'Availability'),
+        query_time_range_override: 'P1D',
+      },
+    ]).alerts;
+    const problems = alert === undefined ? [] : alertSettingsProblems(alert);
+    expect(problems.join('\n')).toContain(
+      'query_time_range_override is for scheduled queries only',
+    );
+  });
+
+  it('reports a log event read outside AppTraces or without Properties["event.name"] (Q95), and a metric read outside AppMetrics', () => {
+    const directory = scratch(
+      [
+        query('a', 'G7', 2, [RESERVED]),
+        query('b', 'G7', 2, [RESERVED]),
+        query('c', 'G7', 2, ['tayzu.catalog.context.rejections']),
+        query('d', 'G7', 2, [RESERVED]),
+      ],
+      {
+        'a.kql': `AppMetrics | where Name == "${RESERVED}"`,
+        'b.kql': `AppTraces | where Message == "${RESERVED}"`,
+        'c.kql': 'AppTraces | where Name == "tayzu.catalog.context.rejections"',
+        'd.kql': RESERVED_KQL,
+      },
+    );
+    const problems = signalTableProblems(directory);
+    expect(problems.filter((line) => line.includes('alert "a"'))).toHaveLength(1);
+    expect(problems.filter((line) => line.includes('alert "b"'))).toHaveLength(1);
+    expect(problems.filter((line) => line.includes('alert "c"'))).toHaveLength(1);
+    expect(problems.filter((line) => line.includes('alert "d"'))).toEqual([]);
   });
 });

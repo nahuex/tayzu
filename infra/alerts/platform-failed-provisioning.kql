@@ -1,0 +1,7 @@
+// Gate Platform (design D11, Sev 2): a Container Apps revision that failed to provision, read
+// from the Container Apps environment's system log (049 runs the query against the real
+// table). Matching the platform's own message is a filter only; no log text leaves the query,
+// which returns one count per app.
+ContainerAppSystemLogs
+| where Log has "Failed to provision revision"
+| summarize FailedProvisioning = count() by ContainerAppName

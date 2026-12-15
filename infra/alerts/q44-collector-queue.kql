@@ -1,0 +1,12 @@
+// Gate Q44 (design D11, Q56; Sev 2): the collector's sending queue,
+// otelcol_exporter_queue_size, above the threshold share of otelcol_exporter_queue_capacity
+// for the whole window (PT15M, evaluated every PT5M): the smallest size in the window against
+// the capacity, as a percentage. A queue that stays full is about to drop telemetry. Only the
+// percentage leaves the query.
+AppMetrics
+| where Name in ("otelcol_exporter_queue_size", "otelcol_exporter_queue_capacity")
+| summarize
+    QueueSize = minif(Sum, Name == "otelcol_exporter_queue_size"),
+    Capacity = maxif(Sum, Name == "otelcol_exporter_queue_capacity")
+| where Capacity > 0
+| project QueueFillPercent = 100.0 * QueueSize / Capacity

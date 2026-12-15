@@ -1,0 +1,8 @@
+// Gate Q41 of 048 (design D11 and D12, Sev 2): no auth.rate_limit.prune_completed in 26
+// hours. The prune job, tayzu-rate-limit-prune, runs daily; 26 hours leaves two hours of
+// slack. Read from AppTraces by Properties["event.name"] (Q95). The rule fires when the count
+// is below one. Only the count leaves the query.
+AppTraces
+| where TimeGenerated > ago(26h)
+| where tostring(Properties["event.name"]) == "auth.rate_limit.prune_completed"
+| summarize CompletedRuns = count()

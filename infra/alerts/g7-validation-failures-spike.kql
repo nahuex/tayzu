@@ -1,0 +1,14 @@
+// Gate G7 (design D11, Sev 3, trend): tayzu.catalog.validation.failures spiking over its 24 h
+// baseline. Validation failures are tenant mistakes as often as probes, so only a spike is
+// worth a look, and never a page. The rule evaluates the last hour (PT1H) and reads one day
+// (query time range P1D): the last hour against the hourly mean of the 23 hours before it.
+// The query returns one count, 1 when the last hour is at least 10 failures and three times
+// the baseline, else 0. No attribute value leaves the query.
+AppMetrics
+| where TimeGenerated > ago(1d)
+| where Name == "tayzu.catalog.validation.failures"
+| summarize
+    Recent = sumif(Sum, TimeGenerated > ago(1h)),
+    Baseline = sumif(Sum, TimeGenerated <= ago(1h)) / 23.0
+| where Recent >= 10 and Recent > 3.0 * Baseline
+| count

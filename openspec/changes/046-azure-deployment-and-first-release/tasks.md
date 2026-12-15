@@ -449,7 +449,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       telemetry name in `infra/alerts/alerts.json` and the `.kql` files is declared by a contract
       module (imported, not copied) or is in the listed allowlist of `otelcol_*` and Azure platform
       metrics, and a scratch query with an undeclared name fails, naming the alert and the name.
-- [ ] 8.5 Every alerting gate has an alert (design D11, Q32). Verify:
+- [x] 8.5 Every alerting gate has an alert (design D11, Q32). Verify:
       `apps/api/src/infra-alerts.test.ts` covers "Every alerting gate has an alert" against the gate
       list of the design's alert table (G7 to G13, H2, the prune, N16, the purge failures, D8, Q44 and
       platform health), each with a severity, a frequency, a window and the action group, the CSP rule

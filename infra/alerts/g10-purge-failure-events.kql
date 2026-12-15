@@ -1,0 +1,13 @@
+// Gate G10 (design D11, Sev 1): any of the organization-deletion failures,
+// catalog.security.org_deletion_failed, catalog.security.org_deletion_notice_failed and
+// catalog.security.org_deletion_cancel_refused. Each leaves a deletion stuck or a tenant
+// uninformed. Read from AppTraces by Properties["event.name"] (Q95); the result is a count per
+// event name, a declared name and never tenant data. The metric twin is
+// g10-purge-failed-deletions.
+AppTraces
+| extend EventName = tostring(Properties["event.name"])
+| where EventName in (
+    "catalog.security.org_deletion_failed",
+    "catalog.security.org_deletion_notice_failed",
+    "catalog.security.org_deletion_cancel_refused")
+| summarize Failures = count() by EventName

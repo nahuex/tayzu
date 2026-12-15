@@ -1,0 +1,7 @@
+// Gate G12 (design D11, Sev 1): any tayzu.authz.errors in the window (PT5M, evaluated every
+// PT5M). An authorization check that could not reach a decision fails closed, so users are
+// refused until it is fixed. The counter reaches AppMetrics by its name; the query returns one
+// number.
+AppMetrics
+| where Name == "tayzu.authz.errors"
+| summarize AuthzErrors = sum(Sum)

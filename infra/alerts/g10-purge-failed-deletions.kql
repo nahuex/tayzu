@@ -1,0 +1,7 @@
+// Gate G10 (design D11, Sev 1): any tayzu.identity.org_deletions point whose
+// tayzu.identity.org_deletion.outcome is "failed". The counter reaches AppMetrics by its name;
+// the query sums its failed points and returns one number. No other attribute is read.
+AppMetrics
+| where Name == "tayzu.identity.org_deletions"
+| where tostring(Properties["tayzu.identity.org_deletion.outcome"]) == "failed"
+| summarize FailedDeletions = sum(Sum)

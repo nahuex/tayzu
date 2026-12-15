@@ -1,0 +1,8 @@
+// Gate G7 (design D11, Sev 2): the rate of tayzu.catalog.context.rejections above the
+// environment's threshold in the window (PT15M, evaluated every PT5M). A burst of operations
+// refused for a missing or invalid host-supplied context is a same-day review, not a page. The
+// counter reaches AppMetrics by its name; the query sums its points and returns one number,
+// which the rule compares with the manifest's threshold. No attribute value leaves the query.
+AppMetrics
+| where Name == "tayzu.catalog.context.rejections"
+| summarize Rejections = sum(Sum)

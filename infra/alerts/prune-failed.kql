@@ -1,0 +1,6 @@
+// Gate Q41 of 048 (design D11 and D12, Sev 2): any auth.rate_limit.prune_failed, a run of the
+// prune job, tayzu-rate-limit-prune, that failed. Read from AppTraces by
+// Properties["event.name"] (Q95); only the count leaves the query.
+AppTraces
+| where tostring(Properties["event.name"]) == "auth.rate_limit.prune_failed"
+| summarize FailedRuns = count()
