@@ -148,6 +148,11 @@ import { main as cancelOrgDeletionMain } from '../scripts/cancel-org-deletion.js
 import { runPurge } from '../scripts/purge-job.js';
 import { runPurgeWarning } from '../scripts/purge-warning-job.js';
 import { runPruneRateLimit } from '../scripts/prune-rate-limit-job.js';
+import {
+  runOrphanMarkerCheck,
+  type OrphanMarkerQueryClient,
+} from '../scripts/orphan-marker-check-job.js';
+import { createFakeQueryClient, MARKER_SEEN_EVENT } from './__fixtures__/log-analytics-query.js';
 import type { Telemetry } from './telemetry.js';
 import type * as MachineCredentialsModule from '@tayzu/auth/machine-credentials';
 import { TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
@@ -1660,6 +1665,140 @@ describe('otel-smoke-check, 046: the rate-limit prune job completes, is capped a
 });
 
 /**
+ * `046` task 10a.6's drive, brought forward by Resolved decision Q99 (design D19, Q96, and
+ * "Observability contract"): task 10a.1 declares the orphan-marker check's names in
+ * `packages/auth/src/telemetry/identity-contract.ts`, so the 043 checks below require every one
+ * of them to be captured with its declared attributes, unit and level. This drive runs the check
+ * (`runOrphanMarkerCheck` of `../scripts/orphan-marker-check-job.js`) twice through the shared
+ * in-process fake query client (`./__fixtures__/log-analytics-query.js`), one run per declared
+ * outcome of `tayzu.identity.orphan_marker_check.outcome`:
+ *
+ * - `completed`: the marker answer holds a tenant with no deletion request (twice, so the
+ *   deduplication is exercised) and a tenant with one, so exactly one
+ *   `catalog.security.org_deletion_orphan_marker` (ERROR, `tayzu.tenant.id`) is emitted, for
+ *   the orphan tenant only;
+ * - `failed`: the marker answer carries a forbidden `__proto__` own key (as `response.json()`
+ *   yields it from a hostile body), so the span `identity.organization.orphan_marker_check`
+ *   gets its conditional `error.type` `query_failed`, the counter records `failed`, no event is
+ *   emitted, and the run rejects (the entry point's non-zero exit). Neither the forbidden key's
+ *   marker text nor the failed run's tenant reaches any signal or the rejection.
+ *
+ * The check has no database access; the `telemetry` seam is `harnessTelemetry`, whose `shutdown`
+ * only flushes the shared in-memory harness.
+ */
+const ORPHAN_CHECK_SPAN = 'identity.organization.orphan_marker_check';
+const ORPHAN_CHECK_RUNS = 'tayzu.identity.orphan_marker_checks';
+const ORPHAN_CHECK_OUTCOME = 'tayzu.identity.orphan_marker_check.outcome';
+const ORPHAN_MARKER_EVENT = 'catalog.security.org_deletion_orphan_marker';
+const ORPHAN_CHECK_HOSTILE_MARKER = 'orphan-check-smoke-hostile-answer-0f3c9a';
+/** `SpanKind.INTERNAL`, compared as a number. */
+const ORPHAN_CHECK_SPAN_KIND_INTERNAL: number = 0;
+
+describe('otel-smoke-check, 046: the orphan-marker check completes with an orphan and fails on a hostile answer (tasks 10a.1 and 10a.6, Q99)', () => {
+  let harness: TelemetryTestHarness;
+
+  beforeAll(() => {
+    harness = registeredHarness();
+  });
+
+  /** `body` with a forbidden `__proto__` own key at its root, as `JSON.parse` keeps it. */
+  function withForbiddenKey(body: unknown): unknown {
+    const text = JSON.stringify(body);
+    return JSON.parse(
+      `{"__proto__":{"note":${JSON.stringify(ORPHAN_CHECK_HOSTILE_MARKER)}},${text.slice(1)}`,
+    ) as unknown;
+  }
+
+  it('one completed run that reports the orphan tenant once and one failed run with error.type query_failed, each with its span and outcome, and no hostile text in any signal', async () => {
+    const spansBefore = spansNamed(harness, ORPHAN_CHECK_SPAN).length;
+    const eventsBefore = logRecords(harness, ORPHAN_MARKER_EVENT).length;
+
+    const orphanTenant = `org-${randomUUID()}`;
+    const requestedTenant = `org-${randomUUID()}`;
+    const failedTenant = `org-${randomUUID()}`;
+
+    // completed: the orphan tenant has a marker and no request; the requested tenant has both.
+    const completedClient = createFakeQueryClient({
+      markerSeen: [orphanTenant, requestedTenant, orphanTenant],
+      deletionRequested: [requestedTenant],
+    });
+    await runOrphanMarkerCheck({
+      queryClient: completedClient,
+      telemetry: harnessTelemetry(harness),
+    });
+    expect(completedClient.calls, 'the completed run sends its two queries').toHaveLength(2);
+
+    // failed: the marker answer carries a forbidden key; the run rejects.
+    const hostileSource = createFakeQueryClient({
+      markerSeen: [failedTenant],
+      deletionRequested: [],
+    });
+    const hostileClient: OrphanMarkerQueryClient = {
+      async query(kql, timespan) {
+        const body = await hostileSource.query(kql, timespan);
+        return kql.includes(MARKER_SEEN_EVENT) ? withForbiddenKey(body) : body;
+      },
+    };
+    const failure = await runOrphanMarkerCheck({
+      queryClient: hostileClient,
+      telemetry: harnessTelemetry(harness),
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure, 'the failed run rejects').toBeInstanceOf(Error);
+    expect(inspect(failure), 'the rejection carries no hostile text').not.toContain(
+      ORPHAN_CHECK_HOSTILE_MARKER,
+    );
+    expect(inspect(failure), 'the rejection carries no tenant of the answer').not.toContain(
+      failedTenant,
+    );
+
+    await harness.forceFlush();
+    const spans = spansNamed(harness, ORPHAN_CHECK_SPAN).slice(spansBefore);
+    expect(spans, `one ${ORPHAN_CHECK_SPAN} span per run`).toHaveLength(2);
+    for (const span of spans) {
+      expect(span.instrumentationScope.name, 'the identity tracer').toBe('@tayzu/auth');
+      expect(span.kind, `${ORPHAN_CHECK_SPAN} is INTERNAL`).toBe(ORPHAN_CHECK_SPAN_KIND_INTERNAL);
+    }
+    const failedSpans = spans.filter((span) => isPruneErrorStatus(span.status.code));
+    expect(failedSpans, 'the failed run’s span ends with ERROR').toHaveLength(1);
+    expect(failedSpans[0]?.attributes, 'error.type query_failed only, on failure').toEqual({
+      'error.type': 'query_failed',
+    });
+    expect(
+      failedSpans[0]?.events.filter((event) => event.name === 'exception'),
+      'an expected failure records no exception event',
+    ).toEqual([]);
+    for (const span of spans.filter((entry) => !isPruneErrorStatus(entry.status.code))) {
+      expect(span.attributes, 'the completed run’s span carries no attribute').toEqual({});
+    }
+
+    expect(
+      metricValues(harness, ORPHAN_CHECK_RUNS, ORPHAN_CHECK_OUTCOME),
+      'the run counter covers completed and failed',
+    ).toEqual(new Set(['completed', 'failed']));
+
+    const events = logRecords(harness, ORPHAN_MARKER_EVENT).slice(eventsBefore);
+    expect(events, 'one orphan event, for the orphan tenant only, deduplicated').toHaveLength(1);
+    expect(events[0]?.severityNumber, `${ORPHAN_MARKER_EVENT} is ERROR`).toBe(
+      SEVERITY_NUMBER.ERROR,
+    );
+    expect(events[0]?.attributes, `${ORPHAN_MARKER_EVENT} carries the tenant id only`).toEqual({
+      'tayzu.tenant.id': orphanTenant,
+    });
+
+    const corpus = exportedCorpus(harness);
+    expect(
+      leaks(corpus, ORPHAN_CHECK_HOSTILE_MARKER),
+      'the hostile answer’s text reaches no signal',
+    ).toEqual([]);
+    expect(leaks(corpus, requestedTenant), 'a tenant with a request reaches no signal').toEqual([]);
+    expect(leaks(corpus, failedTenant), 'the failed run’s tenant reaches no signal').toEqual([]);
+  }, 60_000);
+});
+
+/**
  * `signal:attribute` pairs whose attribute may be absent on the wrong-secret failure of a
  * token exchange (the credential kind is unknowable there) but must be present on at
  * least one signal of that name (the success and revoked-credential paths know it).
@@ -2818,6 +2957,8 @@ const IDENTITY_METRIC_UNITS: Readonly<Record<string, string>> = {
   'tayzu.web.csp_violations': '{report}',
   // 048 (design D14 and "Observability contract", Metrics: "Counter, `{marker}`").
   'tayzu.identity.org_deletion_warnings': '{marker}',
+  // 046 (design D19, Q96, and "Observability contract", Metrics: "Counter, `{run}`").
+  'tayzu.identity.orphan_marker_checks': '{run}',
 };
 
 /** Span attributes the design lists as conditional (its Spans table). */

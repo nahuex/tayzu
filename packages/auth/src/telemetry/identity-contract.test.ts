@@ -1101,15 +1101,180 @@ describe('the identity contract declares the failed-warning error.type of the pu
     expect(contract.IDENTITY_ATTRIBUTE_VALUES[ERROR_TYPE]).toEqual(['authz_unavailable']);
   });
 
+  // 046 task 10a.1 (design D19, Q96): `identity.organization.orphan_marker_check` is the second
+  // span with a span-scoped set (`query_failed`; the 10a.1 describe below pins it), so it is
+  // excluded here by name (a superseded pin). Every other span still declares none.
   it('no other identity span declares a span-scoped value set', () => {
+    const scoped = new Set([PURGE_WARNING_SPAN, 'identity.organization.orphan_marker_check']);
     const others = spans.filter(
-      (span) => span.name !== PURGE_WARNING_SPAN && Object.keys(span.values ?? {}).length > 0,
+      (span) => !scoped.has(span.name) && Object.keys(span.values ?? {}).length > 0,
     );
     expect(others.map((span) => span.name)).toEqual([]);
     expect(
       EXPECTED_SPANS.filter(
-        (span) => span.name !== PURGE_WARNING_SPAN && Object.keys(span.values ?? {}).length > 0,
+        (span) => !scoped.has(span.name) && Object.keys(span.values ?? {}).length > 0,
       ).map((span) => span.name),
     ).toEqual([]);
+  });
+});
+
+/*
+ * Task 10a.1 of openspec/changes/046-azure-deployment-and-first-release (design D19, Resolved
+ * decision Q96, "Observability contract"): "Declare the check's names before the code ...: the
+ * span `identity.organization.orphan_marker_check` (conditional `error.type`, value
+ * `query_failed`), the counter `tayzu.identity.orphan_marker_checks` with
+ * `tayzu.identity.orphan_marker_check.outcome` (`completed`, `failed`) and the event
+ * `catalog.security.org_deletion_orphan_marker` (ERROR, `tayzu.tenant.id`) in
+ * `packages/auth/src/telemetry/identity-contract.ts`. Verify: the identity contract tests ...
+ * cover the three names with their expected fixture, the event is in `SAMPLING_EXEMPT_SIGNALS`,
+ * and `pnpm otel-smoke-check` stays green."
+ *
+ * Design tables ("Observability contract"):
+ * - Spans: "`identity.organization.orphan_marker_check` | one per check run, `INTERNAL`, the
+ *   identity tracer (D19, Q96) | none | `error.type` (`query_failed`) on failure".
+ * - Metrics: "`tayzu.identity.orphan_marker_checks` | Counter, `{run}` |
+ *   `tayzu.identity.orphan_marker_check.outcome` (`completed`|`failed`) | Orphan-marker check
+ *   runs (D19, Q96)".
+ * - Log events: "`catalog.security.org_deletion_orphan_marker` | ERROR | `tayzu.tenant.id` | A
+ *   deletion marker the warning job saw has no `catalog.audit.org_deletion_requested` for the
+ *   tenant in the last 15 days (D19, Q96); the alert".
+ * - D19, "Untrusted response": "no response text, workspace id or token reaches a signal or an
+ *   error".
+ * - "Sampling exemption": "... with every `auth.security.*`, `catalog.audit.*`,
+ *   `catalog.security.*` event and `identity.internal_error`".
+ *
+ * ## Production symbols expected (`./identity-contract.js`)
+ *
+ * - `IDENTITY_SPANS` gains, exactly once, `{ name: 'identity.organization.orphan_marker_check',
+ *   attributes: [], conditional: ['error.type'], values: { 'error.type': ['query_failed'] } }`
+ *   (the span-scoped set of 048 Q39, as for `identity.organization.purge_warning`).
+ * - `IDENTITY_METRICS` gains, exactly once, `{ name: 'tayzu.identity.orphan_marker_checks',
+ *   attributes: ['tayzu.identity.orphan_marker_check.outcome'] }`.
+ * - `IDENTITY_LOG_EVENTS` gains, exactly once, `{ name:
+ *   'catalog.security.org_deletion_orphan_marker', severity: 'ERROR', attributes:
+ *   ['tayzu.tenant.id'] }`, with no `forms` and no `conditional`.
+ * - `IDENTITY_ATTRIBUTE_VALUES` gains `'tayzu.identity.orphan_marker_check.outcome':
+ *   ['completed', 'failed']`; its contract-wide `error.type` stays `['authz_unavailable']`.
+ *
+ * ## Unit and sampling exemption
+ *
+ * The declaration shapes have no unit or span-kind field (tasks 8.1 and 12.3): the `{run}` unit
+ * is the instrument's (`identity-telemetry.ts`'s `METRIC_UNITS`) and `otel-smoke-check` asserts
+ * it through its own `IDENTITY_METRIC_UNITS`. The identity contract has no
+ * `SAMPLING_EXEMPT_SIGNALS` of its own, and `@tayzu/auth`'s (derived from `contract.ts`'s
+ * `LOG_EVENTS`) may hold no `catalog.*` name (the 13.3 case above): an identity event is exempt by
+ * being declared in `IDENTITY_LOG_EVENTS` under an exempt prefix, which is how
+ * `otel-collector.int.test.ts` selects the names it sends ("Security and audit signals pass
+ * unchanged"). That is what the sampling-exemption case below pins.
+ *
+ * ## Why this fails right now
+ *
+ * None of the three names or the outcome set is declared (assertion failures). The 043 cases
+ * above compare the whole span, metric and log-event lists, every span's conditional attributes
+ * and value sets, and every value set with the extended fixture, so they fail for the same reason.
+ */
+const ORPHAN_CHECK_SPAN = 'identity.organization.orphan_marker_check';
+const ORPHAN_CHECKS_COUNTER = 'tayzu.identity.orphan_marker_checks';
+const ORPHAN_CHECK_OUTCOME = 'tayzu.identity.orphan_marker_check.outcome';
+const ORPHAN_MARKER_EVENT = 'catalog.security.org_deletion_orphan_marker';
+
+describe('the identity contract declares the 046 orphan-marker check names (task 10a.1, D19, Q96)', () => {
+  const ERROR_TYPE = 'error.type';
+  const contract = identityContract as unknown as {
+    IDENTITY_SPANS: readonly Declared[];
+    IDENTITY_METRICS: readonly Declared[];
+    IDENTITY_LOG_EVENTS: readonly Declared[];
+    IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[]>>;
+  };
+  const spans = asDeclared(contract.IDENTITY_SPANS);
+  const metrics = asDeclared(contract.IDENTITY_METRICS);
+  const events = asDeclared(contract.IDENTITY_LOG_EVENTS);
+
+  it('the fixture states the design rows of the span, the counter and the event', () => {
+    const span = EXPECTED_SPANS.find((entry) => entry.name === ORPHAN_CHECK_SPAN);
+    expect(span, `fixture has ${ORPHAN_CHECK_SPAN}`).toBeDefined();
+    expect(span?.attributes).toEqual([]);
+    expect(span?.conditional).toEqual([ERROR_TYPE]);
+    expect(span?.values).toEqual({ [ERROR_TYPE]: ['query_failed'] });
+
+    const metric = EXPECTED_METRICS.find((entry) => entry.name === ORPHAN_CHECKS_COUNTER);
+    expect(metric, `fixture has ${ORPHAN_CHECKS_COUNTER}`).toBeDefined();
+    expect(metric?.attributes).toEqual([ORPHAN_CHECK_OUTCOME]);
+    expect(EXPECTED_ATTRIBUTE_VALUES[ORPHAN_CHECK_OUTCOME]).toEqual(['completed', 'failed']);
+
+    const event = EXPECTED_LOG_EVENTS.find((entry) => entry.name === ORPHAN_MARKER_EVENT);
+    expect(event, `fixture has ${ORPHAN_MARKER_EVENT}`).toBeDefined();
+    expect(event?.severity).toBe('ERROR');
+    expect(event?.attributes).toEqual([TENANT_ID]);
+    expect(event?.forms).toBeUndefined();
+    expect(event?.conditional).toBeUndefined();
+  });
+
+  it('declares identity.organization.orphan_marker_check once, with no required attribute and error.type as its only conditional one', () => {
+    expect(spans.filter((span) => span.name === ORPHAN_CHECK_SPAN)).toHaveLength(1);
+    const declared = byName(spans, ORPHAN_CHECK_SPAN);
+    expect(declared, `${ORPHAN_CHECK_SPAN} is declared`).toBeDefined();
+    expect(declared?.attributes).toEqual([]);
+    expect(declared?.conditional).toEqual([ERROR_TYPE]);
+  });
+
+  it('declares query_failed as the only error.type of identity.organization.orphan_marker_check', () => {
+    const declared = byName(spans, ORPHAN_CHECK_SPAN);
+    expect(declared?.values, `${ORPHAN_CHECK_SPAN} declares its span-scoped value set`).toEqual({
+      [ERROR_TYPE]: ['query_failed'],
+    });
+    expect(declared?.values?.[ERROR_TYPE] ?? []).not.toContain('internal');
+    expect(declared?.values?.[ERROR_TYPE] ?? []).not.toContain('warning_failed');
+  });
+
+  it('keeps authz_unavailable as the only contract-wide error.type, not widened by query_failed', () => {
+    expect(EXPECTED_ATTRIBUTE_VALUES[ERROR_TYPE]).toEqual(['authz_unavailable']);
+    expect(contract.IDENTITY_ATTRIBUTE_VALUES[ERROR_TYPE]).toEqual(['authz_unavailable']);
+  });
+
+  it('declares tayzu.identity.orphan_marker_checks once, with only its outcome attribute', () => {
+    expect(metrics.filter((metric) => metric.name === ORPHAN_CHECKS_COUNTER)).toHaveLength(1);
+    const declared = byName(metrics, ORPHAN_CHECKS_COUNTER);
+    expect(declared, `${ORPHAN_CHECKS_COUNTER} is declared`).toBeDefined();
+    expect(declared?.attributes).toEqual([ORPHAN_CHECK_OUTCOME]);
+  });
+
+  it('declares completed and failed as the only outcomes of a check run', () => {
+    const values = contract.IDENTITY_ATTRIBUTE_VALUES[ORPHAN_CHECK_OUTCOME];
+    expect(values, `${ORPHAN_CHECK_OUTCOME} value set is declared`).toBeDefined();
+    expect(sorted(values)).toEqual(['completed', 'failed']);
+  });
+
+  it('declares catalog.security.org_deletion_orphan_marker once, at ERROR, with only the tenant id', () => {
+    expect(events.filter((event) => event.name === ORPHAN_MARKER_EVENT)).toHaveLength(1);
+    const declared = byName(events, ORPHAN_MARKER_EVENT);
+    expect(declared, `${ORPHAN_MARKER_EVENT} is declared`).toBeDefined();
+    expect(declared?.severity).toBe('ERROR');
+    expect(declared?.attributes).toEqual([TENANT_ID]);
+    expect(declared?.forms).toBeUndefined();
+    expect(declared?.conditional ?? []).toEqual([]);
+  });
+
+  it('the orphan-marker event is sampling-exempt: an identity event under the catalog.security prefix', () => {
+    expect(ORPHAN_MARKER_EVENT.startsWith('catalog.security.')).toBe(true);
+    expect(events.map((event) => event.name)).toContain(ORPHAN_MARKER_EVENT);
+  });
+
+  it('carries no response text, workspace id, token, query or other free text on any check signal', () => {
+    const event = byName(events, ORPHAN_MARKER_EVENT);
+    const keys = [
+      ...(byName(spans, ORPHAN_CHECK_SPAN)?.attributes ?? []),
+      ...(byName(spans, ORPHAN_CHECK_SPAN)?.conditional ?? []),
+      ...(byName(metrics, ORPHAN_CHECKS_COUNTER)?.attributes ?? []),
+      ...(event?.attributes ?? []),
+      ...Object.values(event?.forms ?? {}).flat(),
+      ...(event?.conditional ?? []),
+    ];
+    expect(sorted(keys)).toEqual(sorted([ERROR_TYPE, ORPHAN_CHECK_OUTCOME, TENANT_ID]));
+    for (const key of keys) {
+      expect(key).not.toMatch(
+        /workspace|token|query\b|kql|response|body|message|stack|exception|url|actor|user/,
+      );
+    }
   });
 });

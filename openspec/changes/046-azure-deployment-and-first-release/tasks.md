@@ -580,7 +580,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
 
 ## 10a. The orphan-marker check (Q96)
 
-- [ ] 10a.1 Declare the check's names before the code (design D19, Observability contract): the span
+- [x] 10a.1 Declare the check's names before the code (design D19, Observability contract): the span
       `identity.organization.orphan_marker_check` (conditional `error.type`, value `query_failed`), the
       counter `tayzu.identity.orphan_marker_checks` with `tayzu.identity.orphan_marker_check.outcome`
       (`completed`, `failed`) and the event `catalog.security.org_deletion_orphan_marker` (ERROR,
@@ -591,13 +591,13 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       and `pnpm otel-smoke-check` stays green. (Q99: committed together with tasks 10a.2 and 10a.3,
       with the `otel-smoke-check` drive of task 10a.6 brought forward, as Q83 did for 10.1.) Task
       8.5's G10 row reads the event once it exists.
-- [ ] 10a.2 Orphans are reported (design D19). Verify: `apps/api/src/orphan-marker-check-job.test.ts`
+- [x] 10a.2 Orphans are reported (design D19). Verify: `apps/api/src/orphan-marker-check-job.test.ts`
       covers "An orphan deletion marker is detected" with an in-process fake query client: one event
       per tenant whose marker has no request, deduplicated, none for a tenant with a request, the
       `completed` outcome, and the two fixed query texts (the two event names read by
       `Properties["event.name"]` from `AppTraces`, `ago(26h)` and `ago(15d)`, timespan `P16D`, no
       interpolated value).
-- [ ] 10a.3 The response is untrusted and failures are contained (design D19). Verify: the same file
+- [x] 10a.3 The response is untrusted and failures are contained (design D19). Verify: the same file
       covers null-prototype parsing with `__proto__`, `constructor` and `prototype` refused at every
       depth, the 10 000-row cap and the tenant-id format checked before any event, a non-2xx answer,
       a timeout and an invalid body each recording `failed` with `error.type` `query_failed` and a
