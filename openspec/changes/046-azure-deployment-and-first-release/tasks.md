@@ -434,7 +434,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       the key vault each send their required categories, named by task 1.2, to the workspace in
       resource-specific tables wherever the resource offers them, Front Door to `AzureDiagnostics`
       (Q56), and the environment with `logs_destination = "azure-monitor"`).
-- [ ] 8.3 The Activity Log export (design D10, D16, Q45). Verify:
+- [x] 8.3 The Activity Log export (design D10, D16, Q45). Verify:
       `apps/api/src/infra-subscription.test.ts` covers "The control plane is logged" with policy
       `TAYZU_SUB_002` (a subscription diagnostic setting with the Administrative, Security, Policy and
       Alert categories to the workspace, counted on `activity_log_export_enabled`).

@@ -45,7 +45,9 @@ module "network" {
 # workspace with this local, and the root builds the workspace's id from it
 # in the edge, containers, database and vault module calls, which each send
 # their target's logs there through a diagnostic setting (design D10; Q45,
-# Q56; policy TAYZU_MON_003). The id is built in each call, not in a local,
+# Q56; policy TAYZU_MON_003), and in the subscription module call, whose
+# diagnostic setting sends the Activity Log there (design D10, D16; Q45;
+# policy TAYZU_SUB_002). The id is built in each call, not in a local,
 # for the same Checkov rendering reason as the vault's id.
 locals {
   vault_name                = "tayzu-${var.environment}-kv"
@@ -205,6 +207,26 @@ module "monitoring" {
   resource_group_id         = data.azurerm_resource_group.environment.id
   workspace_name            = local.workspace_name
   application_insights_name = local.application_insights_name
+}
+
+# The subscription-level resources, the only ones outside the environment's
+# resource group (design D16): the Activity Log export of the Administrative,
+# Security, Policy and Alert categories to the workspace, behind
+# var.activity_log_export_enabled (design D10; Q35, Q45; policy
+# TAYZU_SUB_002).
+module "subscription" {
+  source = "./modules/subscription"
+
+  environment                 = var.environment
+  activity_log_export_enabled = var.activity_log_export_enabled
+
+  # The workspace the Activity Log's diagnostic setting sends to, built from
+  # local.workspace_name (design D10; Q45), for the same Checkov rendering
+  # reason as the other modules' workspace ids.
+  log_analytics_workspace_id = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.OperationalInsights/workspaces/${local.workspace_name}"
+
+  # The diagnostic setting waits for the workspace on the first apply.
+  depends_on = [module.monitoring]
 }
 
 # The registry, the workloads' managed identities, every role assignment on
