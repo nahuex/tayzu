@@ -438,7 +438,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       `apps/api/src/infra-subscription.test.ts` covers "The control plane is logged" with policy
       `TAYZU_SUB_002` (a subscription diagnostic setting with the Administrative, Security, Policy and
       Alert categories to the workspace, counted on `activity_log_export_enabled`).
-- [ ] 8.4 Alerts reference declared names only (design D11). Verify:
+- [x] 8.4 Alerts reference declared names only (design D11). Verify:
       `apps/api/src/infra-alerts.test.ts` covers "An alert on an undeclared name is refused": every
       telemetry name in `infra/alerts/alerts.json` and the `.kql` files is declared by a contract
       module (imported, not copied) or is in the listed allowlist of `otelcol_*` and Azure platform

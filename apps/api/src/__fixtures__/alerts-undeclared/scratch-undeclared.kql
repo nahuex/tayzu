@@ -1,0 +1,4 @@
+// Self-test fixture (046 task 8.4): one undeclared name beside a declared one.
+AppMetrics
+| where Name in ("tayzu.catalog.context.rejections", "tayzu.catalog.not_declared")
+| summarize count() by bin(TimeGenerated, 5m)

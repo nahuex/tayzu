@@ -1,0 +1,3 @@
+// Self-test fixture (046 task 8.4): Q56, no processor-refused self-metric is documented.
+AppMetrics
+| where Name == "otelcol_processor_refused_spans"

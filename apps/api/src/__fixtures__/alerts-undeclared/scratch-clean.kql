@@ -1,0 +1,3 @@
+// Self-test fixture (046 task 8.4): a clean query; its alert's signals hold the undeclared name.
+AppTraces
+| where Properties["event.name"] == "catalog.security.sso_link_shed"

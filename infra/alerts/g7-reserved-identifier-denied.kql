@@ -1,0 +1,8 @@
+// Gate G7 (design D11, Sev 2): any catalog.security.reserved_identifier_denied in the window
+// (PT15M, evaluated every PT5M) fires. The catalog emits it as a WARN log record whose OTLP
+// event name is the exact name; the collector's azure_monitor exporter writes log records to
+// AppTraces with the record's attributes in Properties. The alert fires when the count is
+// above zero. Only the count leaves the query: no attribute value is projected.
+AppTraces
+| where tostring(Properties["event.name"]) == "catalog.security.reserved_identifier_denied"
+| summarize Denials = count()

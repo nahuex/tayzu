@@ -1,0 +1,16 @@
+{
+  "alerts": [
+    {
+      "name": "g7-reserved-identifier-denied",
+      "gate": "G7",
+      "severity": 2,
+      "kind": "scheduled_query",
+      "query": "g7-reserved-identifier-denied.kql",
+      "frequency": "PT5M",
+      "window": "PT15M",
+      "operator": "GreaterThan",
+      "threshold": 0,
+      "signals": ["catalog.security.reserved_identifier_denied"]
+    }
+  ]
+}
