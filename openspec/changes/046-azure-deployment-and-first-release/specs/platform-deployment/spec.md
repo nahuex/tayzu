@@ -271,7 +271,7 @@ digest.
 #### Scenario: Security and audit signals pass unchanged
 
 - **WHEN** the collector receives every declared security and audit event, the identity internal-error event and the T5b counters
-- **THEN** each is exported once, unchanged
+- **THEN** each is exported once, unchanged except that a log record's event name is also copied into the attribute `event.name`
 
 ### Requirement: Security and audit logs are retained for 24 months
 

@@ -225,6 +225,12 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       production file with the overlay and the pinned image, carrying `service.name` equal to the
       `OTEL_SERVICE_NAME` the test sets (not `otelcol-contrib`) and `deployment.environment.name` from
       `OTEL_RESOURCE_ATTRIBUTES`.
+- [ ] 3.5b The event name reaches Application Insights (design D8, Q95). Verify:
+      `apps/api/src/otel-collector.int.test.ts` covers, with the production file, the overlay and the
+      pinned image, every log record of task 3.3 exported with the attribute `event.name` equal to its
+      event name and every other attribute unchanged, a record without an event name exported with no
+      `event.name` attribute, and spans and metrics without one; the task 3.3 assertions expect exactly
+      that one added attribute. `docs/adr/0030-telemetry-path-through-a-collector.md` lists the rule.
 - [x] 3.6 _(setup)_ Run the `observability-auditor` over group 3;
       `docs/adr/0030-telemetry-path-through-a-collector.md` (Context, Decision with the processing
       rules, the deny-by-default error-text rule of Q43 and the delivery settings of Q44; Alternatives:
