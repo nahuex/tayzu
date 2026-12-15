@@ -105,6 +105,38 @@
  * documented, so they are not pinned here: a `049` step runs each query against the real
  * table.
  *
+ * ## `046` task 8.7: "A collector outage is detected" (design D6, D8, D11; Q44, Q56, Q68, Q100)
+ *
+ * Verify: "severity 1 rules on the collector app not running or restarting and on its send
+ * failures (`otelcol_exporter_send_failed_*`), a severity 2 rule on
+ * `otelcol_exporter_queue_size`, no rule on an `otelcol_processor_refused_*` name (Q56), and a
+ * severity 1 absence rule on the API's `service.name` over 15 minutes while its revision runs,
+ * which reads the Application Insights tables, not the collector's self-metrics". The rules
+ * and their shapes are in `__fixtures__/collector-alerts.ts` (`COLLECTOR_RULES`,
+ * `collectorRuleProblems`, `processorRefusedProblems`):
+ *
+ * - the collector app and the API app are `tayzu-otel-collector` and `tayzu-api` of
+ *   `infra/workloads.json`, each with the `service.name` of its `OTEL_SERVICE_NAME`, read from
+ *   the manifest, never copied;
+ * - not running and restarting: two Sev 1 metric alerts on `Microsoft.App/containerApps`
+ *   `Replicas` (fires on zero) and `RestartCount` (fires on any), each scoped to the collector
+ *   app by its manifest name, each with a window of at most 15 minutes (Risks: "page within 15
+ *   minutes");
+ * - send failures: Sev 1, `AppMetrics`, each of the three
+ *   `otelcol_exporter_send_failed_{spans,log_records,metric_points}` (D8), summed as deltas
+ *   (Q100), any in 15 minutes;
+ * - the queue: Sev 2, `AppMetrics`, `otelcol_exporter_queue_size` against
+ *   `otelcol_exporter_queue_capacity`, above a threshold above zero, over 15 minutes;
+ * - no `otelcol_processor_refused_*` in the manifest, any query or the allowlist (Q56);
+ * - API telemetry absent: Sev 1, over 15 minutes, `AppMetrics` and a traces table
+ *   (`AppRequests`, `AppDependencies` or `AppTraces`), the API's `service.name` matched exactly
+ *   (`AppRoleName` or `Properties["service.name"]`), no `otelcol_*` name and no collector
+ *   name, firing on zero. How "while its revision runs" is expressed is not pinned: the design
+ *   does not say (reported as an open question by the task 8.7 red phase).
+ *
+ * Task 8.5 already delivered these alerts, so the tests over the real manifest pass on their
+ * first run; their red phase is by mutation (Q84), and the self-tests below pin each refusal.
+ *
  * Textual checks throughout: no Kusto parser runs offline (D11).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -148,6 +180,21 @@ import {
   type AlertsDirectory,
 } from './__fixtures__/alerts-manifest.js';
 import { INFRA_DIR, REPO_ROOT } from './__fixtures__/checkov-runner.js';
+import {
+  API_APP,
+  COLLECTOR_APP,
+  COLLECTOR_RULES,
+  QUEUE_CAPACITY_METRIC,
+  QUEUE_SIZE_METRIC,
+  SEND_FAILED_METRICS,
+  collectorRuleProblems,
+  collectorTargets,
+  parseWorkloadApps,
+  processorRefusedProblems,
+  readWorkloadApps,
+  type CollectorRule,
+  type CollectorTargets,
+} from './__fixtures__/collector-alerts.js';
 import { loadInfraTree, scenarios, type Scenario } from './__fixtures__/email-infra.js';
 import {
   JOB_RULES,
@@ -1761,6 +1808,504 @@ describe('infra: the job-run alert check is not vacuous (self-test, 046 task 8.6
   it.each(MUTATIONS)('reports $label', ({ rule, mutate, problem }) => {
     const scratch = mutate(compliant());
     const problems = jobRuleProblems(ruleOf(rule), directoryOf(scratch), scratch.jobs);
+    expect(
+      problems.some((line) => line.includes(problem)),
+      `expected a problem containing ${JSON.stringify(problem)}, got:\n${problems.join('\n')}`,
+    ).toBe(true);
+  });
+});
+
+describe('infra: A collector outage is detected (046 D11, Q44, Q56, task 8.7)', () => {
+  it('infra/workloads.json names the collector app and the API app, each with its OTEL_SERVICE_NAME', () => {
+    const targets = collectorTargets(readWorkloadApps());
+    expect(targets.collectorApp).toBe(COLLECTOR_APP);
+    expect(targets.apiApp).toBe(API_APP);
+    expect(targets.apiService, "the API's service.name").not.toBe(targets.collectorService);
+  });
+
+  it.each(COLLECTOR_RULES.map((rule) => [rule.id, rule] as const))(
+    'rule "%s" has an alert of gate Q44 and its severity',
+    (_id, rule: CollectorRule) => {
+      expect(
+        collectorRuleProblems(rule, realAlerts(), collectorTargets(readWorkloadApps())),
+        `rule "${rule.id}" (gate ${rule.gate}, Sev ${String(rule.severity)})`,
+      ).toEqual([]);
+    },
+  );
+
+  it('no rule in infra/alerts/alerts.json or any .kql names an otelcol_processor_refused_* metric (Q56)', () => {
+    const directory = realAlerts();
+    expect(
+      processorRefusedProblems(readFileSync(MANIFEST_PATH, 'utf8'), directory.queries),
+    ).toEqual([]);
+    expect(
+      TELEMETRY_ALLOWLIST.map(({ name }) => name).filter((name) =>
+        /otelcol_processor_refused/i.test(name),
+      ),
+      'allowlisted otelcol_processor_refused_* names',
+    ).toEqual([]);
+  });
+});
+
+describe('infra: the collector loss check is not vacuous (self-test, 046 task 8.7)', () => {
+  /** Names that differ from the real ones: the check reads them from the targets. */
+  const TARGETS: CollectorTargets = {
+    collectorApp: 'app-collector',
+    collectorService: 'svc-collector',
+    apiApp: 'app-api',
+    apiService: 'svc-api',
+  };
+
+  type Scratch = { alerts: Record<string, unknown>[]; queries: Record<string, string> };
+
+  const manifestOf = ({ alerts }: Scratch): string => JSON.stringify({ alerts });
+  const directoryOf = (scratch: Scratch): AlertsDirectory => {
+    const parsed = parseAlertsManifest(manifestOf(scratch));
+    expect(parsed.problems, 'the scratch manifest is well formed').toEqual([]);
+    return {
+      alerts: parsed.alerts,
+      problems: parsed.problems,
+      kqlFiles: Object.keys(scratch.queries).sort(),
+      queries: new Map(Object.entries(scratch.queries)),
+    };
+  };
+
+  const metricAlert = (
+    name: string,
+    metric: string,
+    operator: string,
+    threshold: number,
+    window: string,
+  ) => ({
+    name,
+    gate: 'Q44',
+    severity: 1,
+    kind: 'metric',
+    metric_namespace: 'Microsoft.App/containerApps',
+    metric_name: metric,
+    resource: 'app-collector',
+    frequency: 'PT1M',
+    window,
+    aggregation: metric === 'Replicas' ? 'Maximum' : 'Total',
+    operator,
+    threshold,
+    action_group: ACTION_GROUP,
+    signals: [],
+  });
+  const queryAlert = (
+    name: string,
+    severity: number,
+    operator: string,
+    threshold: number,
+    signals: readonly string[],
+  ) => ({
+    name,
+    gate: 'Q44',
+    severity,
+    kind: 'scheduled_query',
+    query: `${name}.kql`,
+    frequency: 'PT5M',
+    window: 'PT15M',
+    operator,
+    threshold,
+    action_group: ACTION_GROUP,
+    signals,
+  });
+
+  const SEND_KQL = `// send failures\nAppMetrics\n| where Name in (${SEND_FAILED_METRICS.map((name) => `"${name}"`).join(', ')})\n| summarize SendFailures = sum(Sum) by Name`;
+  const QUEUE_KQL = `AppMetrics\n| where Name in ("${QUEUE_SIZE_METRIC}", "${QUEUE_CAPACITY_METRIC}")\n| summarize QueueSize = minif(Sum, Name == "${QUEUE_SIZE_METRIC}"), Capacity = maxif(Sum, Name == "${QUEUE_CAPACITY_METRIC}")\n| where Capacity > 0\n| project QueueFillPercent = 100.0 * QueueSize / Capacity`;
+  const ABSENT_KQL = `union AppRequests, AppTraces, AppMetrics\n| where AppRoleName == "svc-api"\n| summarize ApiSignals = count()`;
+
+  /** A manifest that meets every rule. */
+  const compliant = (): Scratch => ({
+    alerts: [
+      metricAlert('c-down', 'Replicas', 'LessThan', 1, 'PT5M'),
+      metricAlert('c-restarts', 'RestartCount', 'GreaterThan', 0, 'PT15M'),
+      {
+        ...metricAlert('api-restarts', 'RestartCount', 'GreaterThan', 3, 'PT15M'),
+        gate: 'Platform',
+        severity: 2,
+        resource: 'app-api',
+      },
+      queryAlert('c-send', 1, 'GreaterThan', 0, SEND_FAILED_METRICS),
+      queryAlert('c-queue', 2, 'GreaterThan', 80, [QUEUE_SIZE_METRIC, QUEUE_CAPACITY_METRIC]),
+      queryAlert('api-absent', 1, 'LessThan', 1, []),
+    ],
+    queries: {
+      'c-send.kql': SEND_KQL,
+      'c-queue.kql': QUEUE_KQL,
+      'api-absent.kql': ABSENT_KQL,
+    },
+  });
+
+  const withAlert = (scratch: Scratch, name: string, change: Record<string, unknown>): Scratch => ({
+    ...scratch,
+    alerts: scratch.alerts.map((alert) => (alert.name === name ? { ...alert, ...change } : alert)),
+  });
+  const withQuery = (scratch: Scratch, file: string, text: string): Scratch => ({
+    ...scratch,
+    queries: { ...scratch.queries, [file]: text },
+  });
+  const ruleOf = (prefix: string): CollectorRule => {
+    const rule = COLLECTOR_RULES.find(({ id }) => id.startsWith(prefix));
+    if (rule === undefined) throw new Error(`no rule "${prefix}" in COLLECTOR_RULES`);
+    return rule;
+  };
+
+  it('the rules are the five of the Verify clause, Sev 1 except the queue (Sev 2), all of gate Q44', () => {
+    expect(COLLECTOR_RULES.map(({ check }) => check.kind)).toEqual([
+      'app-metric',
+      'app-metric',
+      'send-failures',
+      'queue',
+      'api-absence',
+    ]);
+    expect(COLLECTOR_RULES.map(({ gate, severity }) => `${gate}/${String(severity)}`)).toEqual([
+      'Q44/1',
+      'Q44/1',
+      'Q44/1',
+      'Q44/2',
+      'Q44/1',
+    ]);
+    expect(new Set(COLLECTOR_RULES.map(({ id }) => id)).size).toBe(COLLECTOR_RULES.length);
+  });
+
+  it('names the three send-failure metrics of D8 and the queue size and capacity, each allowlisted', () => {
+    expect([...SEND_FAILED_METRICS]).toEqual([
+      'otelcol_exporter_send_failed_spans',
+      'otelcol_exporter_send_failed_log_records',
+      'otelcol_exporter_send_failed_metric_points',
+    ]);
+    expect(QUEUE_SIZE_METRIC).toBe('otelcol_exporter_queue_size');
+    expect(QUEUE_CAPACITY_METRIC).toBe('otelcol_exporter_queue_capacity');
+    const allowlisted = new Set(TELEMETRY_ALLOWLIST.map(({ name }) => name));
+    expect(
+      [...SEND_FAILED_METRICS, QUEUE_SIZE_METRIC, QUEUE_CAPACITY_METRIC].filter(
+        (name) => !allowlisted.has(name),
+      ),
+    ).toEqual([]);
+  });
+
+  it('reads each app and its OTEL_SERVICE_NAME from a workloads.json text, and refuses __proto__, constructor and prototype at any depth', () => {
+    const apps = parseWorkloadApps(
+      JSON.stringify({
+        jobs: {},
+        apps: {
+          'app-api': { env: [{ name: 'OTEL_SERVICE_NAME', value: 'svc-api' }] },
+          'app-collector': { env: [{ name: 'OTEL_SERVICE_NAME', value: 'svc-collector' }] },
+          'app-bare': { env: [] },
+        },
+      }),
+    );
+    expect([...apps]).toEqual([
+      ['app-api', 'svc-api'],
+      ['app-collector', 'svc-collector'],
+      ['app-bare', undefined],
+    ]);
+    expect(collectorTargets(apps, 'app-collector', 'app-api')).toEqual(TARGETS);
+    expect(() => collectorTargets(apps, 'app-missing', 'app-api')).toThrow('no app app-missing');
+    expect(() => collectorTargets(apps, 'app-collector', 'app-bare')).toThrow(
+      'sets no OTEL_SERVICE_NAME',
+    );
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      expect(() => parseWorkloadApps(`{"apps":{"a":{"env":[{"${key}":{}}]}}}`)).toThrow(key);
+    }
+    expect(() => parseWorkloadApps('{"jobs":{}}')).toThrow('no apps object');
+  });
+
+  it('passes a manifest that meets every rule and names no processor refusal', () => {
+    const scratch = compliant();
+    const directory = directoryOf(scratch);
+    expect(
+      COLLECTOR_RULES.flatMap((rule) => collectorRuleProblems(rule, directory, TARGETS)),
+    ).toEqual([]);
+    expect(processorRefusedProblems(manifestOf(scratch), directory.queries)).toEqual([]);
+  });
+
+  it('reports an otelcol_processor_refused_* name in the manifest or a query, but not in a comment (Q56)', () => {
+    const scratch = withQuery(
+      withAlert(compliant(), 'c-send', {
+        signals: [...SEND_FAILED_METRICS, 'otelcol_processor_refused_spans'],
+      }),
+      'c-queue.kql',
+      `// otelcol_processor_refused_log_records is not documented\nAppMetrics\n| where Name == "otelcol_processor_refused_metric_points"\n| count`,
+    );
+    expect(processorRefusedProblems(manifestOf(scratch), directoryOf(scratch).queries)).toEqual([
+      'alerts.json names otelcol_processor_refused_spans, which is not documented (Q56)',
+      'c-queue.kql names otelcol_processor_refused_metric_points, which is not documented (Q56)',
+    ]);
+  });
+
+  const MUTATIONS: readonly {
+    readonly label: string;
+    readonly rule: string;
+    readonly mutate: (scratch: Scratch) => Scratch;
+    readonly problem: string;
+  }[] = [
+    {
+      label: 'no Replicas alert',
+      rule: 'collector app not running',
+      mutate: (s) => ({ ...s, alerts: s.alerts.filter(({ name }) => name !== 'c-down') }),
+      problem: 'no metric alert on Replicas',
+    },
+    {
+      label: 'a Sev 2 not-running alert',
+      rule: 'collector app not running',
+      mutate: (s) => withAlert(s, 'c-down', { severity: 2 }),
+      problem: 'severity 2, expected 1',
+    },
+    {
+      label: 'a not-running alert scoped to the API app',
+      rule: 'collector app not running',
+      mutate: (s) => withAlert(s, 'c-down', { resource: 'app-api' }),
+      problem: 'is not the collector app "app-collector"',
+    },
+    {
+      label: 'a not-running alert that fires on two replicas',
+      rule: 'collector app not running',
+      mutate: (s) => withAlert(s, 'c-down', { threshold: 2 }),
+      problem: 'operator LessThan with threshold 2',
+    },
+    {
+      label: 'a not-running alert in another namespace',
+      rule: 'collector app not running',
+      mutate: (s) => withAlert(s, 'c-down', { metric_namespace: 'Microsoft.App/jobs' }),
+      problem: 'does not read Microsoft.App/containerApps Replicas',
+    },
+    {
+      label: 'a not-running alert with a one-hour window',
+      rule: 'collector app not running',
+      mutate: (s) => withAlert(s, 'c-down', { window: 'PT1H' }),
+      problem: 'the window is longer than PT15M',
+    },
+    {
+      label: 'the collector restart alert removed (only the API one left)',
+      rule: 'collector app restarting',
+      mutate: (s) => ({ ...s, alerts: s.alerts.filter(({ name }) => name !== 'c-restarts') }),
+      problem: 'is not the collector app "app-collector"',
+    },
+    {
+      label: 'a restart alert that tolerates three restarts',
+      rule: 'collector app restarting',
+      mutate: (s) => withAlert(s, 'c-restarts', { threshold: 3 }),
+      problem: 'operator GreaterThan with threshold 3',
+    },
+    {
+      label: 'a restart alert on gate Platform',
+      rule: 'collector app restarting',
+      mutate: (s) => withAlert(s, 'c-restarts', { gate: 'Platform' }),
+      problem: 'gate Platform, expected Q44',
+    },
+    {
+      label: 'no send-failure alert',
+      rule: 'collector send failures',
+      mutate: (s) => ({
+        alerts: s.alerts.filter(({ name }) => name !== 'c-send'),
+        queries: Object.fromEntries(
+          Object.entries(s.queries).filter(([file]) => file !== 'c-send.kql'),
+        ),
+      }),
+      problem: 'no alert names an otelcol_exporter_send_failed_* metric',
+    },
+    {
+      label: 'a send-failure query without the log records',
+      rule: 'collector send failures',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'c-send.kql',
+          SEND_KQL.replace('"otelcol_exporter_send_failed_log_records", ', ''),
+        ),
+      problem: 'does not name "otelcol_exporter_send_failed_log_records"',
+    },
+    {
+      label: 'a send-failure name only in a comment',
+      rule: 'collector send failures',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'c-send.kql',
+          `// "otelcol_exporter_send_failed_spans"\n${SEND_KQL.replace('"otelcol_exporter_send_failed_spans", ', '')}`,
+        ),
+      problem: 'does not name "otelcol_exporter_send_failed_spans"',
+    },
+    {
+      label: 'a send-failure name missing from signals',
+      rule: 'collector send failures',
+      mutate: (s) => withAlert(s, 'c-send', { signals: SEND_FAILED_METRICS.slice(0, 2) }),
+      problem: 'signals do not list otelcol_exporter_send_failed_metric_points',
+    },
+    {
+      label: 'a send-failure query reading the latest cumulative value',
+      rule: 'collector send failures',
+      mutate: (s) => withQuery(s, 'c-send.kql', SEND_KQL.replace('sum(Sum)', 'max(Sum)')),
+      problem: 'sum(Sum), Q100',
+    },
+    {
+      label: 'a send-failure query outside AppMetrics',
+      rule: 'collector send failures',
+      mutate: (s) => withQuery(s, 'c-send.kql', SEND_KQL.replace('AppMetrics', 'AppTraces')),
+      problem: 'does not read AppMetrics',
+    },
+    {
+      label: 'a Sev 2 send-failure alert',
+      rule: 'collector send failures',
+      mutate: (s) => withAlert(s, 'c-send', { severity: 2 }),
+      problem: 'severity 2, expected 1',
+    },
+    {
+      label: 'a send-failure alert over one hour',
+      rule: 'collector send failures',
+      mutate: (s) => withAlert(s, 'c-send', { window: 'PT1H' }),
+      problem: 'is not PT15M',
+    },
+    {
+      label: 'a send-failure alert that tolerates five failures',
+      rule: 'collector send failures',
+      mutate: (s) => withAlert(s, 'c-send', { threshold: 5 }),
+      problem: 'operator GreaterThan with threshold 5',
+    },
+    {
+      label: 'a Sev 1 queue alert',
+      rule: 'collector queue',
+      mutate: (s) => withAlert(s, 'c-queue', { severity: 1 }),
+      problem: 'severity 1, expected 2',
+    },
+    {
+      label: 'a queue query not read against the capacity',
+      rule: 'collector queue',
+      mutate: (s) =>
+        withAlert(
+          withQuery(
+            s,
+            'c-queue.kql',
+            `AppMetrics\n| where Name == "${QUEUE_SIZE_METRIC}"\n| summarize QueueSize = min(Sum)`,
+          ),
+          'c-queue',
+          { signals: [QUEUE_SIZE_METRIC] },
+        ),
+      problem: `does not name "${QUEUE_CAPACITY_METRIC}"`,
+    },
+    {
+      label: 'a queue alert below its threshold',
+      rule: 'collector queue',
+      mutate: (s) => withAlert(s, 'c-queue', { operator: 'LessThan' }),
+      problem: 'is not GreaterThan or GreaterThanOrEqual',
+    },
+    {
+      label: 'a queue alert on any queued item',
+      rule: 'collector queue',
+      mutate: (s) => withAlert(s, 'c-queue', { threshold: 0 }),
+      problem: 'threshold 0 is not a number above zero',
+    },
+    {
+      label: 'a queue alert with a P1D query time range',
+      rule: 'collector queue',
+      mutate: (s) => withAlert(s, 'c-queue', { query_time_range_override: 'P1D' }),
+      problem: 'is not PT15M',
+    },
+    {
+      label: 'no absence alert on the API',
+      rule: 'API telemetry absent',
+      mutate: (s) => withQuery(s, 'api-absent.kql', ABSENT_KQL.replace('"svc-api"', '"svc-web"')),
+      problem: 'no scheduled query of gate Q44 names the API\'s service.name "svc-api"',
+    },
+    {
+      label: 'an absence query on the API app name instead of its service.name',
+      rule: 'API telemetry absent',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'api-absent.kql',
+          `${ABSENT_KQL.replace('"svc-api"', '"app-api"')}\n// "svc-api"`,
+        ),
+      problem: 'no scheduled query of gate Q44 names the API\'s service.name "svc-api"',
+    },
+    {
+      label: 'an absence query by a prefix match',
+      rule: 'API telemetry absent',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'api-absent.kql',
+          ABSENT_KQL.replace('AppRoleName == "svc-api"', 'AppRoleName startswith "svc-api"'),
+        ),
+      problem: `does not match the API's service.name "svc-api" exactly`,
+    },
+    {
+      label: "an absence query on the collector's self-metrics",
+      rule: 'API telemetry absent',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'api-absent.kql',
+          `AppMetrics\n| where AppRoleName == "svc-api" or Name == "otelcol_exporter_send_failed_spans"\n| summarize ApiSignals = count()`,
+        ),
+      problem: "depends on the collector's own telemetry",
+    },
+    {
+      label: "an absence query that reads the collector's service.name",
+      rule: 'API telemetry absent',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'api-absent.kql',
+          ABSENT_KQL.replace(
+            'AppRoleName == "svc-api"',
+            'AppRoleName in ("svc-api") or AppRoleName == "svc-collector"',
+          ),
+        ),
+      problem: "depends on the collector's own telemetry",
+    },
+    {
+      label: 'an otelcol_* name in the absence signals',
+      rule: 'API telemetry absent',
+      mutate: (s) => withAlert(s, 'api-absent', { signals: ['otelcol_exporter_queue_size'] }),
+      problem: "depends on the collector's own telemetry",
+    },
+    {
+      label: 'an absence query without the metrics table',
+      rule: 'API telemetry absent',
+      mutate: (s) =>
+        withQuery(s, 'api-absent.kql', ABSENT_KQL.replace('AppTraces, AppMetrics', 'AppTraces')),
+      problem: 'does not read AppMetrics (the metrics table)',
+    },
+    {
+      label: 'an absence query on the metrics table only',
+      rule: 'API telemetry absent',
+      mutate: (s) =>
+        withQuery(s, 'api-absent.kql', ABSENT_KQL.replace('AppRequests, AppTraces, ', '')),
+      problem: 'reads none of AppRequests, AppDependencies, AppTraces (the traces table)',
+    },
+    {
+      label: 'an absence alert over one hour',
+      rule: 'API telemetry absent',
+      mutate: (s) => withAlert(s, 'api-absent', { window: 'PT1H' }),
+      problem: 'is not PT15M',
+    },
+    {
+      label: 'an absence alert that fires on presence',
+      rule: 'API telemetry absent',
+      mutate: (s) => withAlert(s, 'api-absent', { operator: 'GreaterThan', threshold: 0 }),
+      problem: 'does not fire when the count is zero',
+    },
+    {
+      label: 'a Sev 2 absence alert',
+      rule: 'API telemetry absent',
+      mutate: (s) => withAlert(s, 'api-absent', { severity: 2 }),
+      problem: 'severity 2, expected 1',
+    },
+    {
+      label: 'an absence alert as a metric alert',
+      rule: 'API telemetry absent',
+      mutate: (s) =>
+        withAlert(s, 'api-absent', { kind: 'metric', metric_namespace: 'x', metric_name: 'y' }),
+      problem: 'no scheduled query of gate Q44',
+    },
+  ];
+
+  it.each(MUTATIONS)('reports $label', ({ rule, mutate, problem }) => {
+    const problems = collectorRuleProblems(ruleOf(rule), directoryOf(mutate(compliant())), TARGETS);
     expect(
       problems.some((line) => line.includes(problem)),
       `expected a problem containing ${JSON.stringify(problem)}, got:\n${problems.join('\n')}`,

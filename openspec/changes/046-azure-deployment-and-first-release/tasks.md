@@ -467,7 +467,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       failed-execution rule, the orphan-marker check job's missed-run (26 hours) and failed-execution
       rules (D19, Q96), and the prune job's missed-run, failed-run and `capped` rules, each reading
       the job by its manifest name.
-- [ ] 8.7 Collector loss alerts (design D11, Q44). Verify: `apps/api/src/infra-alerts.test.ts` covers
+- [x] 8.7 Collector loss alerts (design D11, Q44). Verify: `apps/api/src/infra-alerts.test.ts` covers
       "A collector outage is detected": severity 1 rules on the collector app not running or
       restarting and on its send failures (`otelcol_exporter_send_failed_*`), a severity 2 rule on
       `otelcol_exporter_queue_size`, no rule on an `otelcol_processor_refused_*` name (Q56), and a
