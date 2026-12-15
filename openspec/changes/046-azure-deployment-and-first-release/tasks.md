@@ -584,10 +584,13 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       `identity.organization.orphan_marker_check` (conditional `error.type`, value `query_failed`), the
       counter `tayzu.identity.orphan_marker_checks` with `tayzu.identity.orphan_marker_check.outcome`
       (`completed`, `failed`) and the event `catalog.security.org_deletion_orphan_marker` (ERROR,
-      `tayzu.tenant.id`) in `packages/auth/src/telemetry/identity-contract.ts`. Verify: the identity
-      contract tests and `apps/api/scripts/check-identity-contract.ts` cover the three names with
-      their expected fixture, the event is in `SAMPLING_EXEMPT_SIGNALS`, and `pnpm otel-smoke-check`
-      stays green. Task 8.5's G10 row reads the event once it exists.
+      `tayzu.tenant.id`) in `packages/auth/src/telemetry/identity-contract.ts`. Verify:
+      `packages/auth/src/telemetry/identity-contract.test.ts` covers the three names against its
+      expected fixture, the event is sampling-exempt by its `catalog.security.` prefix (the identity
+      contract has no `SAMPLING_EXEMPT_SIGNALS` list, and `contract.ts` holds no `catalog.*` name),
+      and `pnpm otel-smoke-check` stays green. (Q99: committed together with tasks 10a.2 and 10a.3,
+      with the `otel-smoke-check` drive of task 10a.6 brought forward, as Q83 did for 10.1.) Task
+      8.5's G10 row reads the event once it exists.
 - [ ] 10a.2 Orphans are reported (design D19). Verify: `apps/api/src/orphan-marker-check-job.test.ts`
       covers "An orphan deletion marker is detected" with an in-process fake query client: one event
       per tenant whose marker has no request, deduplicated, none for a tenant with a request, the
