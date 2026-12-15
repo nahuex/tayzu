@@ -174,3 +174,60 @@ describe('Collector delivery settings in the production file (046 task 3.5, desi
     ).toBeGreaterThan(0);
   });
 });
+
+/**
+ * Task 3.5b (design D8, Resolved decision Q95), the part read from the production file. D8's
+ * pipelines: "**logs**: `memory_limiter` → `transform` (Q95: copy each record's OTLP event name,
+ * when not empty, into the attribute `event.name` ...) → `batch`, with no filter and no
+ * sampler" and "**metrics**: `memory_limiter` → `batch`". Q95: "the collector's logs pipeline
+ * gains a `transform` processor that copies the event name, when not empty, into the attribute
+ * `event.name` (OTTL `log.event_name`)". The behavior itself (the copy, the empty case, spans
+ * and metrics untouched) runs on the pinned image in `otel-collector.int.test.ts`.
+ *
+ * Key names relied on (contrib v0.165.0): a `transform` processor's component id is `transform`
+ * or `transform/<name>`; its log statements live under `log_statements`.
+ */
+describe('The logs pipeline copies the event name (046 task 3.5b, design D8, Q95)', () => {
+  /** A component id of type `transform`. */
+  const TRANSFORM_ID = /^transform(\/[^/\s]+)?$/;
+
+  function pipelineProcessors(root: YamlNode, pipeline: string): string[] {
+    return listOf(child(child(child(child(root, 'service'), 'pipelines'), pipeline), 'processors'));
+  }
+
+  /** Every scalar under a node (inline values and block scalars), depth first. */
+  function scalarsOf(node: YamlNode | undefined): string[] {
+    if (node === undefined) return [];
+    const own = [node.value, node.block ?? ''].filter((s) => s !== '');
+    return [...own, ...node.children.flatMap(scalarsOf)];
+  }
+
+  it('the logs pipeline runs memory_limiter, a transform processor and batch, in that order', () => {
+    const processors = pipelineProcessors(production(), 'logs');
+    expect(processors, 'service.pipelines.logs.processors').toHaveLength(3);
+    const [first, transform, last] = processors;
+    expect(first, 'first logs processor').toBe('memory_limiter');
+    expect(transform, 'second logs processor').toMatch(TRANSFORM_ID);
+    expect(last, 'last logs processor').toBe('batch');
+  });
+
+  it('the logs transform processor is defined with log statements that read log.event_name and write the event.name attribute', () => {
+    const root = production();
+    const transform = pipelineProcessors(root, 'logs').find((id) => TRANSFORM_ID.test(id));
+    expect(transform, 'a transform processor in the logs pipeline').toBeDefined();
+    const processor = child(child(root, 'processors'), transform ?? '');
+    expect(processor, `processors.${String(transform)}`).toBeDefined();
+    const statements = scalarsOf(child(processor, 'log_statements')).join('\n');
+    expect(statements, `processors.${String(transform)}.log_statements`).toContain(
+      'log.event_name',
+    );
+    expect(statements, `processors.${String(transform)}.log_statements`).toContain('"event.name"');
+  });
+
+  it('the metrics pipeline stays memory_limiter and batch: nothing adds event.name to a metric', () => {
+    expect(
+      pipelineProcessors(production(), 'metrics'),
+      'service.pipelines.metrics.processors',
+    ).toEqual(['memory_limiter', 'batch']);
+  });
+});

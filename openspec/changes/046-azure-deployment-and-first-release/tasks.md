@@ -225,7 +225,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       production file with the overlay and the pinned image, carrying `service.name` equal to the
       `OTEL_SERVICE_NAME` the test sets (not `otelcol-contrib`) and `deployment.environment.name` from
       `OTEL_RESOURCE_ATTRIBUTES`.
-- [ ] 3.5b The event name reaches Application Insights (design D8, Q95). Verify:
+- [x] 3.5b The event name reaches Application Insights (design D8, Q95). Verify:
       `apps/api/src/otel-collector.int.test.ts` covers, with the production file, the overlay and the
       pinned image, every log record of task 3.3 exported with the attribute `event.name` equal to its
       event name and every other attribute unchanged, a record without an event name exported with no

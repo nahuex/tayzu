@@ -1,7 +1,8 @@
 /**
  * The platform's telemetry collector (change 046, design D8 and D15; Resolved decisions Q43,
  * Q44 and Q56; Q43 amends `048` Q40). Group 3 of `tasks.md`; this file starts with task 3.1,
- * and tasks 3.2 to 3.5 add their `describe` blocks below, reusing the harness.
+ * and tasks 3.2 to 3.5 add their `describe` blocks below, reusing the harness (3.5a nests in
+ * 3.5's block, 3.5b in 3.3's).
  *
  * Task 3.1: "`apps/api/src/otel-collector.int.test.ts` starts the pinned collector image with
  * `config/otel-collector/config.yaml` and the file-exporter overlay
@@ -868,11 +869,16 @@ describe('Client addresses and URL queries are removed (046 task 3.2, design D8,
  *
  * - WHEN the collector receives every declared security and audit event, the identity
  *   internal-error event and the T5b counters
- * - THEN each is exported once, unchanged
+ * - THEN each is exported once, unchanged except that a log record's event name is also copied
+ *   into the attribute `event.name`
  *
  * The Observability contract's "Collector processing rules" row is "No sampling, no drop | logs,
  * metrics, every span not matched above | exported unchanged (G2)"; D8 adds "the test of D15
- * fails if a future processor drops an exempt name".
+ * fails if a future processor drops an exempt name". Its row "Event name (Q95) | every log
+ * record with a non-empty event name | the event name copied into the attribute `event.name`
+ * ...; every other field and attribute unchanged" is the one change allowed (task 3.5b): each
+ * log record's exported attributes are exactly the sent ones plus `event.name`, and the
+ * counters' attributes are exactly the sent ones.
  *
  * ## Where the names come from (never listed here)
  *
@@ -923,6 +929,11 @@ describe('Security and audit signals pass unchanged (046 task 3.3, design D8, G2
     'auth.rate_limit.prune',
   ] as const;
   const IDENTITY_INTERNAL_ERROR = 'identity.internal_error';
+  /**
+   * Q95: the attribute the collector copies a log record's OTLP event name into, read by the
+   * alert queries as `Properties["event.name"]` (contract row "Event name (Q95)").
+   */
+  const EVENT_NAME_ATTRIBUTE = 'event.name';
   /** D12: the prune job's two counters (group 10). */
   const PRUNE_COUNTER_PREFIX = 'tayzu.auth.rate_limit.prune';
 
@@ -1309,7 +1320,8 @@ describe('Security and audit signals pass unchanged (046 task 3.3, design D8, G2
     );
 
     // THEN each log record is exported exactly once, unchanged: event name, severity, body,
-    // logger and every attribute with its value, and no attribute added.
+    // logger and every attribute with its value, and exactly one attribute added: the event
+    // name copied into `event.name` (Q95, task 3.5b).
     for (const { event, form, body, attributes } of sentRecords) {
       const label = `${event.name} (${form})`;
       const matches = exported.logRecords.filter((r) => r.record.body?.stringValue === body);
@@ -1321,7 +1333,10 @@ describe('Security and audit signals pass unchanged (046 task 3.3, design D8, G2
         SEVERITY_NUMBERS[event.severity],
       );
       expect(only?.record.severityText, `severity text of ${label}`).toBe(event.severity);
-      expect(attributeMap(only?.record.attributes), `attributes of ${label}`).toEqual(attributes);
+      expect(attributeMap(only?.record.attributes), `attributes of ${label}`).toEqual({
+        ...attributes,
+        [EVENT_NAME_ATTRIBUTE]: event.name,
+      });
     }
     // AND nothing else was exported for this run (no record duplicated or invented).
     expect(exported.logRecords).toHaveLength(sentRecords.length);
@@ -1344,6 +1359,297 @@ describe('Security and audit signals pass unchanged (046 task 3.3, design D8, G2
     }
     expect(exported.points).toHaveLength(sentPoints.length);
   }, 60_000);
+
+  // -------------------------------------------------------------------------
+  // Task 3.5b: the event name reaches Application Insights (D8, Q95).
+  // -------------------------------------------------------------------------
+
+  /**
+   * Task 3.5b: "`apps/api/src/otel-collector.int.test.ts` covers, with the production file, the
+   * overlay and the pinned image, every log record of task 3.3 exported with the attribute
+   * `event.name` equal to its event name and every other attribute unchanged, a record without
+   * an event name exported with no `event.name` attribute, and spans and metrics without one;
+   * the task 3.3 assertions expect exactly that one added attribute."
+   *
+   * Design D8, logs pipeline: "`memory_limiter` → `transform` (Q95: copy each record's OTLP event
+   * name, when not empty, into the attribute `event.name`, because the `azure_monitor` exporter
+   * writes only the record's attributes to `AppTraces.Properties` and drops the event name) →
+   * `batch`". The contract row "Event name (Q95)" applies to "every log record with a non-empty
+   * event name" and leaves "every other field and attribute unchanged". The traces and metrics
+   * pipelines gain nothing (D8: metrics stay `memory_limiter` → `batch`).
+   *
+   * The records are emitted as the services emit them, `logger.emit({ eventName })`, which sets
+   * the OTLP record's top-level event name and no attribute. This block shares the 3.3 block's
+   * collector (the production file with the overlay, on the pinned image) and its readers.
+   */
+  describe('The event name reaches Application Insights (046 task 3.5b, design D8, Q95)', () => {
+    /** How often each key appears in an exported attribute list (duplicates included). */
+    function keyCount(attributes: readonly JsonKeyValue[] | undefined, key: string): number {
+      return (attributes ?? []).filter((a) => a.key === key).length;
+    }
+
+    /** The exported attributes as a plain map, without `event.name`. */
+    function withoutEventName(
+      attributes: readonly JsonKeyValue[] | undefined,
+    ): Record<string, unknown> {
+      return attributeMap((attributes ?? []).filter((a) => a.key !== EVENT_NAME_ATTRIBUTE));
+    }
+
+    it('every log record of task 3.3 is exported with the attribute event.name equal to its event name, every other attribute unchanged', async () => {
+      if (collector === undefined) throw new Error('collector not started');
+      const running = collector;
+      const runId = randomUUID();
+      const serviceName = `tayzu-otel-collector-test-${runId}`;
+      const events = declaredExemptLogEvents();
+      expect(events.length, 'declared security and audit events').toBeGreaterThan(0);
+
+      // The records of task 3.3: one per event and form, every declared attribute, a run-unique
+      // body.
+      const sentRecords = events.flatMap((event) =>
+        [...event.forms.entries()].map(([form, keys]) => ({
+          event,
+          form,
+          body: `collector-test event-name ${event.name} ${form} ${runId}`,
+          attributes: Object.fromEntries(keys.map((key) => [key, syntheticValue(key)])),
+        })),
+      );
+
+      // WHEN the collector receives them, each emitted with its OTLP event name only.
+      await sendLogRecords(running, serviceName, (provider) => {
+        for (const { event, body, attributes } of sentRecords) {
+          expect(
+            attributes,
+            `${event.name} is sent without an event.name attribute`,
+          ).not.toHaveProperty([EVENT_NAME_ATTRIBUTE]);
+          provider.getLogger(event.scope).emit({
+            eventName: event.name,
+            severityNumber: SEVERITY_NUMBERS[event.severity],
+            severityText: event.severity,
+            body,
+            attributes,
+          });
+        }
+      });
+
+      const logRecords = await waitForExport(
+        running,
+        (records) =>
+          exportedLogRecords(records).filter(
+            (r) => stringAttribute(r.resource, 'service.name') === serviceName,
+          ),
+        (selected) => selected.length >= sentRecords.length,
+      );
+
+      for (const { event, form, body, attributes } of sentRecords) {
+        const label = `${event.name} (${form})`;
+        const matches = logRecords.filter((r) => r.record.body?.stringValue === body);
+        expect(matches, `log record ${label} exported once`).toHaveLength(1);
+        const [only] = matches;
+
+        // THEN it carries the attribute event.name, once, equal to its event name ...
+        expect(
+          keyCount(only?.record.attributes, EVENT_NAME_ATTRIBUTE),
+          `${EVENT_NAME_ATTRIBUTE} attributes of ${label}`,
+        ).toBe(1);
+        expect(
+          stringAttribute(only?.record.attributes, EVENT_NAME_ATTRIBUTE),
+          `${EVENT_NAME_ATTRIBUTE} of ${label}`,
+        ).toBe(event.name);
+
+        // ... AND every other attribute is unchanged, with nothing else added ...
+        expect(withoutEventName(only?.record.attributes), `other attributes of ${label}`).toEqual(
+          attributes,
+        );
+
+        // ... AND every other field is unchanged: the event name itself, logger, severity, body.
+        expect(only?.record.eventName, `event name of ${label}`).toBe(event.name);
+        expect(only?.scope, `logger of ${label}`).toBe(event.scope);
+        expect(Number(only?.record.severityNumber), `severity number of ${label}`).toBe(
+          SEVERITY_NUMBERS[event.severity],
+        );
+        expect(only?.record.severityText, `severity text of ${label}`).toBe(event.severity);
+
+        // The copy is a record attribute, not a resource attribute.
+        expect(
+          only?.resource.map((a) => a.key),
+          `resource attributes of ${label}`,
+        ).not.toContain(EVENT_NAME_ATTRIBUTE);
+      }
+      expect(logRecords).toHaveLength(sentRecords.length);
+    }, 60_000);
+
+    it('a log record with any other non-empty event name also carries it in event.name (contract row "Event name (Q95)": every log record with a non-empty event name)', async () => {
+      if (collector === undefined) throw new Error('collector not started');
+      const running = collector;
+      const runId = randomUUID();
+      const serviceName = `tayzu-otel-collector-test-${runId}`;
+      const eventName = 'collector_test.ordinary_event';
+      const body = `collector-test event-name ordinary ${runId}`;
+      const attributes = { 'collector_test.kind': 'ordinary' };
+
+      await sendLogRecords(running, serviceName, (provider) => {
+        provider.getLogger('@tayzu/api').emit({
+          eventName,
+          severityNumber: SEVERITY_NUMBERS.INFO,
+          severityText: 'INFO',
+          body,
+          attributes,
+        });
+      });
+
+      const logRecords = await waitForExport(
+        running,
+        (records) => exportedLogRecords(records).filter((r) => r.record.body?.stringValue === body),
+        (selected) => selected.length > 0,
+      );
+      expect(logRecords, 'the record exported once').toHaveLength(1);
+      const [only] = logRecords;
+      expect(only?.record.eventName).toBe(eventName);
+      expect(attributeMap(only?.record.attributes)).toEqual({
+        ...attributes,
+        [EVENT_NAME_ATTRIBUTE]: eventName,
+      });
+    }, 60_000);
+
+    it('a log record without an event name is exported with no event.name attribute', async () => {
+      if (collector === undefined) throw new Error('collector not started');
+      const running = collector;
+      const runId = randomUUID();
+      const serviceName = `tayzu-otel-collector-test-${runId}`;
+      // GIVEN records with no event name: one that never sets it, and one that sets it empty
+      // (OTLP does not tell an empty name from an absent one; Q95 copies "when not empty").
+      const cases = [
+        { label: 'no event name', eventName: undefined },
+        { label: 'an empty event name', eventName: '' },
+      ].map(({ label, eventName }) => ({
+        label,
+        eventName,
+        body: `collector-test event-name none ${label} ${runId}`,
+        attributes: {
+          'collector_test.kind': 'unnamed',
+          'collector_test.run': runId,
+        },
+      }));
+
+      // WHEN the collector receives them ...
+      await sendLogRecords(running, serviceName, (provider) => {
+        const logger = provider.getLogger('@tayzu/api');
+        for (const { eventName, body, attributes } of cases) {
+          logger.emit({
+            ...(eventName === undefined ? {} : { eventName }),
+            severityNumber: SEVERITY_NUMBERS.INFO,
+            severityText: 'INFO',
+            body,
+            attributes,
+          });
+        }
+      });
+
+      const bodies = cases.map((c) => c.body);
+      const logRecords = await waitForExport(
+        running,
+        (records) =>
+          exportedLogRecords(records).filter((r) =>
+            bodies.includes(r.record.body?.stringValue ?? ''),
+          ),
+        (selected) => bodies.every((b) => selected.some((r) => r.record.body?.stringValue === b)),
+      );
+
+      for (const { label, body, attributes } of cases) {
+        const matches = logRecords.filter((r) => r.record.body?.stringValue === body);
+        expect(matches, `the record with ${label} exported once`).toHaveLength(1);
+        const [only] = matches;
+        // THEN it has no event.name attribute (not even an empty one) ...
+        expect(
+          (only?.record.attributes ?? []).map((a) => a.key),
+          `attribute keys of the record with ${label}`,
+        ).not.toContain(EVENT_NAME_ATTRIBUTE);
+        // ... AND it is otherwise unchanged: its attributes, and still no event name.
+        expect(
+          attributeMap(only?.record.attributes),
+          `attributes of the record with ${label}`,
+        ).toEqual(attributes);
+        expect(only?.record.eventName ?? '', `event name of the record with ${label}`).toBe('');
+      }
+    }, 60_000);
+
+    it('spans and metrics are exported with no event.name attribute they did not have', async () => {
+      if (collector === undefined) throw new Error('collector not started');
+      const running = collector;
+      const runId = randomUUID();
+      const serviceName = `tayzu-otel-collector-test-${runId}`;
+      const spanAttributes = { 'collector_test.kind': 'span', 'collector_test.run': runId };
+      // A span event whose name looks like a security event name: it is still a span event.
+      const spanEventName = 'auth.security.collector_test';
+      const spanEventAttributes = { 'collector_test.kind': 'span-event' };
+      const scopes = ['@tayzu/catalog', 'better-auth'] as const;
+      const spanName = (scope: string): string =>
+        `collector-test event-name span ${scope} ${runId}`;
+      const metricName = `collector_test.event_name.counter`;
+      const pointAttributes = { 'collector_test.kind': 'metric', 'collector_test.run': runId };
+
+      // WHEN the collector receives spans of a platform tracer and of a third-party scope, each
+      // with a named span event, and a counter data point ...
+      await sendSpans(running, (provider) => {
+        for (const scope of scopes) {
+          const span = provider
+            .getTracer(scope)
+            .startSpan(spanName(scope), { attributes: spanAttributes });
+          span.addEvent(spanEventName, spanEventAttributes);
+          span.end();
+        }
+      });
+      await sendCounters(running, serviceName, (provider) => {
+        provider.getMeter('@tayzu/catalog').createCounter(metricName).add(5, pointAttributes);
+      });
+
+      const names = scopes.map(spanName);
+      const exported = await waitForExport(
+        running,
+        (records) => ({
+          spans: exportedSpans(records).filter((s) => names.includes(s.span.name ?? '')),
+          points: exportedDataPoints(records).filter(
+            (p) => stringAttribute(p.resource, 'service.name') === serviceName,
+          ),
+        }),
+        (selected) =>
+          names.every((name) => selected.spans.some((s) => s.span.name === name)) &&
+          selected.points.length > 0,
+      );
+
+      // THEN each span keeps exactly its attributes, and its span event exactly its own ...
+      for (const scope of scopes) {
+        const matches = exported.spans.filter((s) => s.span.name === spanName(scope));
+        expect(matches, `span of ${scope} exported once`).toHaveLength(1);
+        const [only] = matches;
+        expect(attributeMap(only?.span.attributes), `attributes of the span of ${scope}`).toEqual(
+          spanAttributes,
+        );
+        const spanEvents = (only?.span.events ?? []).filter((e) => e.name === spanEventName);
+        expect(spanEvents, `span event of ${scope}`).toHaveLength(1);
+        expect(
+          attributeMap(spanEvents[0]?.attributes),
+          `attributes of the span event of ${scope}`,
+        ).toEqual(spanEventAttributes);
+        expect(
+          only?.resource.map((a) => a.key),
+          `resource attributes of the span of ${scope}`,
+        ).not.toContain(EVENT_NAME_ATTRIBUTE);
+      }
+
+      // ... AND the counter's data point keeps exactly its attributes.
+      expect(exported.points, 'the counter data point exported once').toHaveLength(1);
+      const [point] = exported.points;
+      expect(point?.metric.name).toBe(metricName);
+      expect(attributeMap(point?.point.attributes), 'attributes of the counter').toEqual(
+        pointAttributes,
+      );
+      expect(
+        point?.resource.map((a) => a.key),
+        'resource attributes of the counter',
+      ).not.toContain(EVENT_NAME_ATTRIBUTE);
+    }, 60_000);
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-08
-- **Change**: [`046-azure-deployment-and-first-release`](../../openspec/changes/046-azure-deployment-and-first-release/design.md) (design D6, D8, D10 and D11; Resolved decisions Q9, Q26, Q43, Q44, Q56, Q65, Q66, Q67 and Q68; amends `048` Q40)
+- **Change**: [`046-azure-deployment-and-first-release`](../../openspec/changes/046-azure-deployment-and-first-release/design.md) (design D6, D8, D10 and D11; Resolved decisions Q9, Q26, Q43, Q44, Q56, Q65, Q66, Q67, Q68 and Q95; amends `048` Q40)
 
 ## Context
 
@@ -59,8 +59,8 @@ workspace through diagnostic settings (D10).
 ### Processing rules
 
 The traces pipeline is `memory_limiter` → `transform` → `filter` →
-`attributes` → `batch`. The logs and metrics pipelines are `memory_limiter`
-→ `batch`.
+`attributes` → `batch`. The logs pipeline is `memory_limiter` → `transform`
+→ `batch`. The metrics pipeline is `memory_limiter` → `batch`.
 
 1. **Error text, deny by default (Q43, amends `048` Q40).**
    - A `transform` statement sets the status message to empty on every span
@@ -88,13 +88,25 @@ The traces pipeline is `memory_limiter` → `transform` → `filter` →
 3. **No sampling, no drop (G2).** There is no sampler and no processor that
    drops a span, a log record or a metric. Logs and metrics, and therefore
    every security and audit event and the T5b counters, are exported
-   unchanged. `service.name` and `deployment.environment.name` come from each
+   unchanged, except for the one attribute that rule 5 adds to a log record. `service.name` and `deployment.environment.name` come from each
    workload's `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` (D6); the
    collector does not rewrite them.
 4. **Span events (Q66).** The `azure_monitor` exporter's `spaneventsenabled`
    defaults to `false`, which would drop every span event, including the
    `exception` events of `@tayzu/*` spans. It is set to `true`. Third-party
    `exception` events are already removed by rule 1 before the exporter.
+5. **Event name (Q95).** The services emit each event with
+   `logger.emit({ eventName })`, which sets the OTLP log record's top-level
+   event name, not an attribute. The `azure_monitor` exporter writes only a
+   record's attributes to `AppTraces.Properties` and drops the event name, so
+   no alert could find an event by name. A `transform` processor in the logs
+   pipeline copies the event name, when it is not empty, into the attribute
+   `event.name`:
+   `set(log.attributes["event.name"], log.event_name) where log.event_name != nil and log.event_name != ""`.
+   The alert queries read `Properties["event.name"]`. A record without an
+   event name gets no `event.name` attribute, every other field and attribute
+   passes unchanged, and spans and metrics are not touched. It uses
+   `error_mode: propagate`, like the rule 1 processors.
 
 ### Export and delivery (Q44, Q56)
 
@@ -213,6 +225,11 @@ extension or the AAD proxy sidecar.
   and `attributes` components are beta, and the `filter` processor is alpha.
   Their configuration can still change between releases, and the tests of
   group 3 run every bump against the production file.
+- **Alerts find events by name (Q95).** Every log record with a non-empty
+  event name leaves the collector with that name also in the attribute
+  `event.name`, and the alert queries depend on it. No application code or
+  contract changes; removing the rule would silence every alert that matches
+  an event by name.
 - **Tests use the production file.** `apps/api/src/otel-collector.int.test.ts`
   runs the pinned image with `config/otel-collector/config.yaml` and an
   overlay that replaces only the exporters, the started extensions and the

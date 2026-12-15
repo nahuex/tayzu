@@ -7,8 +7,9 @@
 # - Every app and job sends OTLP/HTTP here; the collector app is reached only on
 #   the environment-internal ingress (D6, D8), never from outside the VNET.
 # - Pipelines (D8): traces run memory_limiter, transform, filter, attributes and
-#   batch; logs and metrics run memory_limiter and batch. There is no sampler and
-#   nothing drops a signal ("No sampling, no drop", G2).
+#   batch; logs run memory_limiter, transform and batch; metrics run
+#   memory_limiter and batch. There is no sampler and nothing drops a signal
+#   ("No sampling, no drop", G2).
 # - Error text (Q43, amends 048 Q40), deny by default: every span whose
 #   instrumentation scope name does not start with `@tayzu/` (better-auth,
 #   @opentelemetry/instrumentation-pg, and any instrumentation added later) loses
@@ -25,6 +26,10 @@
 #   here with persistent storage on the `file_storage` extension (Q44 as amended
 #   by Q56). It exports span events (`spaneventsenabled`, Q66); third-party
 #   `exception` events are already dropped by the Q43 filter above.
+# - Event name (D8, Q95): the exporter writes only a log record's attributes to
+#   `AppTraces.Properties` and drops its OTLP event name, so the logs pipeline
+#   copies a non-empty event name into the attribute `event.name`, which the
+#   alert queries read as `Properties["event.name"]`. Nothing else changes.
 # - Authentication (Q65): Application Insights has local authentication
 #   disabled, so the exporter authenticates through the contrib `azure_auth`
 #   extension with the collector's user-assigned managed identity
@@ -104,6 +109,17 @@ processors:
       - key: net.sock.peer.addr
         action: delete
 
+  # D8, Q95: copy each log record's OTLP event name, when not empty, into the
+  # attribute `event.name`, because the `azure_monitor` exporter writes only
+  # attributes to `AppTraces.Properties` and the alert queries read
+  # `Properties["event.name"]`. A record without an event name, and every other
+  # field and attribute, pass unchanged. `error_mode: propagate`, as for the Q43
+  # processors above.
+  transform/event_name:
+    error_mode: propagate
+    log_statements:
+      - 'set(log.attributes["event.name"], log.event_name) where log.event_name != nil and log.event_name != ""'
+
   batch:
 
 exporters:
@@ -170,6 +186,7 @@ service:
         - otlp
       processors:
         - memory_limiter
+        - transform/event_name
         - batch
       exporters:
         - azure_monitor
