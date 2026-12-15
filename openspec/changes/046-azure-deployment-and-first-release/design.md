@@ -591,7 +591,11 @@
     empty, into the attribute `event.name`, because the `azure_monitor` exporter writes only the
     record's attributes to `AppTraces.Properties` and drops the event name) → `batch`, with no
     filter and no sampler.
-  - **metrics**: `memory_limiter` → `batch`, with no filter and no sampler.
+  - **metrics**: `memory_limiter` → `batch`, with no filter and no sampler. Counters and
+    histograms arrive with delta temporality (Q100): the workloads' OTLP metric exporter prefers
+    delta, and so does the collector's reader of its own metrics, because the `azure_monitor`
+    exporter writes each point's value to `AppMetrics` as it comes and the alert queries sum
+    the points of a window.
   - No sampler at all in `046`: G2 holds by construction, and the test of D15 fails if a future
     processor drops an exempt name.
 - **Exporter**: the contrib `azure_monitor` exporter (renamed from `azuremonitor`, beta and
@@ -962,6 +966,7 @@ collector samples and drops no metric (D8), which the collector test asserts; wi
 | Strip error text (Q43) | every span whose scope name does not start with `@tayzu/` | status message emptied, `error.type` kept; `exception` span events dropped (amends `048` Q40) |
 | Delete addresses and queries | every span | `client.address`, `url.query`, `http.client_ip`, `net.sock.peer.addr` deleted (G1) |
 | No sampling, no drop | logs, metrics, every span not matched above | exported unchanged (G2) |
+| Delta temporality (Q100) | counters and histograms of every workload and of the collector's own metrics | exported as deltas at the source (`temporalityPreference: delta` in `apps/api/src/telemetry.ts`, `temporality_preference: delta` on the collector's self-metrics reader); the collector converts nothing; up-down counters and gauges stay as they are |
 | Event name (Q95) | every log record with a non-empty event name | the event name copied into the attribute `event.name`, which the alert queries read as `Properties["event.name"]`; every other field and attribute unchanged |
 | Resource attributes | every signal | `service.name` and `deployment.environment.name` from the workload (D6) |
 | Delivery (Q44, Q56) | the exporter | `sending_queue` enabled explicitly with persistent `file_storage` (the `azure_monitor` exporter has no `retry_on_failure`); self-metrics exported |
@@ -1351,6 +1356,7 @@ recommended option except Q53's region. A later answer becomes a row from Q58 on
 | Q97 | The CSP trend baseline (found in task 8.5) | The same two-day limit applies to the D8 trend rule. Decision: the baseline is the previous two days (`ago(2d)` with a `P2D` query time range override), and the rule stays Sev 3 and trend only. _Alternative_: a metric alert with dynamic thresholds on the custom metric (rejected: depends on the exporter publishing it as an Azure metric, not confirmed). Answered by the human in chat on 2026-12-15, recommended option. |
 | Q98 | Readings of the alert table (task 8.5) | The G11 row is covered by alerts on its three named denials (`auth.security.login_failed`, `auth.security.rate_limited`, `catalog.security.authz_denied`); an "A / B" signal is read as alternatives; the G13 rule groups by actor in the query and returns only the number of actors over the threshold, so no actor id reaches the alert's dimensions or its email; the prune row's gate id is `048-Q41`; every manifest alert carries `"action_group": "environment"`, which task 8.8 maps to the environment's one action group. **Orchestrator choice, open to Checkpoint 2.** |
 | Q99 | Declaring the orphan-check names before the job emits them (found in task 10a.1) | `otel-smoke-check` requires every declared identity name to be emitted, so 10a.1 alone would leave it red. Decision, the Q83 precedent: 10a.1 is implemented first and committed together with 10a.2 and 10a.3, with 10a.6's smoke drive (a completed run that finds an orphan and a failed run, through the fake query client) brought forward into that commit; a later test already green when written is proven red by mutation (Q84). The 10a.1 Verify clause is reworded: `check-identity-contract.ts` checks only the identity OpenAPI document, and the event is sampling-exempt by its `catalog.security.` prefix. **Orchestrator choice following Q83, open to Checkpoint 2.** |
+| Q100 | Cumulative metrics in `AppMetrics` (found in task 8.5) | The OpenTelemetry SDK exports counters and histograms as cumulative totals by default, and the `azure_monitor` exporter (0.165.0, `metric_to_envelopes.go`) writes each point's value unchanged, so every alert that sums a counter over a window would fire on every evaluation after the first increment. Decision: delta temporality at the source: the workloads' OTLP metric exporter in `apps/api/src/telemetry.ts` prefers delta, and the collector's periodic reader of its own metrics sets `temporality_preference: delta`; stateless, so a collector restart loses no increment (G2) (D8). _Alternatives_: the collector's `cumulativetodelta` processor (rejected: stateful per replica, beta, and it drops the first point of each existing series after a restart); queries that compute increases (rejected: fragile KQL that cannot be tested offline). Answered by the human in chat on 2026-12-15, recommended option. |
 
 ## Open Questions
 

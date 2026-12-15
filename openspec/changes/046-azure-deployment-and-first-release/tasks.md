@@ -231,6 +231,14 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       event name and every other attribute unchanged, a record without an event name exported with no
       `event.name` attribute, and spans and metrics without one; the task 3.3 assertions expect exactly
       that one added attribute. `docs/adr/0030-telemetry-path-through-a-collector.md` lists the rule.
+- [ ] 3.5c Counters and histograms arrive as deltas (design D8, Q100). Verify:
+      `apps/api/src/telemetry.test.ts` (or the file that already tests `startTelemetry`) covers the
+      OTLP metric exporter selecting delta temporality for counters and histograms and cumulative for
+      up-down counters; `apps/api/src/otel-collector-config.test.ts` covers the self-metrics reader's
+      `temporality_preference: delta` read from the production file; and
+      `apps/api/src/otel-collector.int.test.ts` covers the collector's `otelcol_exporter_send_failed_*`
+      sums reaching the overlay's output with delta temporality. `docs/adr/0030-telemetry-path-through-a-collector.md`
+      lists the rule.
 - [x] 3.6 _(setup)_ Run the `observability-auditor` over group 3;
       `docs/adr/0030-telemetry-path-through-a-collector.md` (Context, Decision with the processing
       rules, the deny-by-default error-text rule of Q43 and the delivery settings of Q44; Alternatives:
