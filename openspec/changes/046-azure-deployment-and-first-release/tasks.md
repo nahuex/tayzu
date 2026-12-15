@@ -231,7 +231,7 @@ quotes refer to `specs/<capability>/spec.md` of this change.
       event name and every other attribute unchanged, a record without an event name exported with no
       `event.name` attribute, and spans and metrics without one; the task 3.3 assertions expect exactly
       that one added attribute. `docs/adr/0030-telemetry-path-through-a-collector.md` lists the rule.
-- [ ] 3.5c Counters and histograms arrive as deltas (design D8, Q100). Verify:
+- [x] 3.5c Counters and histograms arrive as deltas (design D8, Q100). Verify:
       `apps/api/src/telemetry.test.ts` (or the file that already tests `startTelemetry`) covers the
       OTLP metric exporter selecting delta temporality for counters and histograms and cumulative for
       up-down counters; `apps/api/src/otel-collector-config.test.ts` covers the self-metrics reader's

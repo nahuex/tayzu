@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-08
-- **Change**: [`046-azure-deployment-and-first-release`](../../openspec/changes/046-azure-deployment-and-first-release/design.md) (design D6, D8, D10 and D11; Resolved decisions Q9, Q26, Q43, Q44, Q56, Q65, Q66, Q67, Q68 and Q95; amends `048` Q40)
+- **Change**: [`046-azure-deployment-and-first-release`](../../openspec/changes/046-azure-deployment-and-first-release/design.md) (design D6, D8, D10 and D11; Resolved decisions Q9, Q26, Q43, Q44, Q56, Q65, Q66, Q67, Q68, Q95 and Q100; amends `048` Q40)
 
 ## Context
 
@@ -107,6 +107,17 @@ The traces pipeline is `memory_limiter` → `transform` → `filter` →
    event name gets no `event.name` attribute, every other field and attribute
    passes unchanged, and spans and metrics are not touched. It uses
    `error_mode: propagate`, like the rule 1 processors.
+6. **Delta temporality (Q100).** The `azure_monitor` exporter writes each
+   metric point's value unchanged to `AppMetrics`, and the alert queries sum
+   the points of a window. With the SDK's default cumulative temporality,
+   every alert that sums a counter would fire on every evaluation after the
+   first increment. Counters and histograms are therefore exported as deltas
+   at the source: the workloads' OTLP metric exporter in
+   `apps/api/src/telemetry.ts` sets `temporalityPreference` to delta, and the
+   collector's periodic reader of its own metrics sets
+   `temporality_preference: delta`. The collector converts nothing (there is
+   no `cumulativetodelta` processor), and up-down counters and gauges stay as
+   they are.
 
 ### Export and delivery (Q44, Q56)
 
@@ -125,7 +136,8 @@ The traces pipeline is `memory_limiter` → `transform` → `filter` →
   asked for both).
 - **Self-telemetry.** The collector's own metrics, at level `normal`, are read
   by a periodic reader of `service::telemetry::metrics::readers` and sent over
-  OTLP/HTTP to the collector's own receiver (`localhost:4318`). They then go
+  OTLP/HTTP, with delta temporality (rule 6, Q100), to the collector's own
+  receiver (`localhost:4318`). They then go
   through the metrics pipeline to Azure Monitor, where D11 alerts on
   `otelcol_exporter_send_failed_{spans,log_records,metric_points}` (Sev 1) and
   on `otelcol_exporter_queue_size` against `otelcol_exporter_queue_capacity`
@@ -230,6 +242,12 @@ extension or the AAD proxy sidecar.
   `event.name`, and the alert queries depend on it. No application code or
   contract changes; removing the rule would silence every alert that matches
   an event by name.
+- **Metrics are deltas at the source (Q100).** Every counter and histogram
+  point in `AppMetrics` is the increment of one export interval, so a window
+  query sums them directly. Delta export is stateless: a workload or collector
+  restart loses no increment and needs no per-replica state, unlike the
+  rejected `cumulativetodelta` processor. A new host that exports metrics must
+  prefer delta too, or its counters would be summed as running totals.
 - **Tests use the production file.** `apps/api/src/otel-collector.int.test.ts`
   runs the pinned image with `config/otel-collector/config.yaml` and an
   overlay that replaces only the exporters, the started extensions and the

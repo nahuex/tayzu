@@ -72,7 +72,10 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
-import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
+import {
+  AggregationTemporalityPreference,
+  OTLPMetricExporter,
+} from '@opentelemetry/exporter-metrics-otlp-http';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { api, logs, metrics, resources, tracing } from '@opentelemetry/sdk-node';
 import { Pool } from 'pg';
@@ -1213,17 +1216,23 @@ describe('Security and audit signals pass unchanged (046 task 3.3, design D8, G2
   /**
    * Records the counters and exports them once: the periodic reader's interval never fires, and
    * `shutdown` collects and exports exactly once (calling `forceFlush` too would export twice).
+   * `temporalityPreference` is the sender's exporter option (task 3.5c); left out, the SDK's
+   * default applies.
    */
   async function sendCounters(
     running: Collector,
     serviceName: string,
     use: (provider: metrics.MeterProvider) => void,
+    temporalityPreference?: AggregationTemporalityPreference,
   ): Promise<void> {
     const provider = new metrics.MeterProvider({
       resource: resources.resourceFromAttributes({ 'service.name': serviceName }),
       readers: [
         new metrics.PeriodicExportingMetricReader({
-          exporter: new OTLPMetricExporter({ url: `${running.endpoint}/v1/metrics` }),
+          exporter: new OTLPMetricExporter({
+            url: `${running.endpoint}/v1/metrics`,
+            ...(temporalityPreference === undefined ? {} : { temporalityPreference }),
+          }),
           exportIntervalMillis: 3_600_000,
           exportTimeoutMillis: 10_000,
         }),
@@ -1648,6 +1657,110 @@ describe('Security and audit signals pass unchanged (046 task 3.3, design D8, G2
         point?.resource.map((a) => a.key),
         'resource attributes of the counter',
       ).not.toContain(EVENT_NAME_ATTRIBUTE);
+    }, 60_000);
+  });
+
+  // -------------------------------------------------------------------------
+  // Task 3.5c: counters keep the temporality they were sent with (D8, Q100).
+  // -------------------------------------------------------------------------
+
+  /**
+   * Task 3.5c (design D8, Resolved decision Q100). The contract row "Delta temporality (Q100)":
+   * counters and histograms are "exported as deltas at the source ...; the collector converts
+   * nothing". Q100 rejects the collector's `cumulativetodelta` processor, so a counter leaves the
+   * collector with the temporality its sender gave it. This block sends the task 3.3 counters
+   * (the T5b and prune counters the contract modules declare) twice, once as deltas, as the
+   * workloads send them after Q100, and once as cumulative totals, each under its own
+   * `service.name`, and checks each export against what was sent.
+   *
+   * ## Why this may pass on arrival
+   *
+   * The metrics pipeline is `memory_limiter` → `batch` (D8) and converts nothing today, so this
+   * is a guard: it fails if a later change adds a conversion to the pipeline.
+   */
+  describe('Counters keep the temporality they were sent with (046 task 3.5c, design D8, Q100)', () => {
+    /** OTLP `AggregationTemporality` in the file exporter's JSON (a number or the enum name). */
+    function temporalityOf(value: number | string | undefined): string {
+      if (value === 1 || value === '1' || value === 'AGGREGATION_TEMPORALITY_DELTA') return 'delta';
+      if (value === 2 || value === '2' || value === 'AGGREGATION_TEMPORALITY_CUMULATIVE') {
+        return 'cumulative';
+      }
+      return `unknown (${String(value)})`;
+    }
+
+    it('the task 3.3 counters are exported with the temporality they were sent with, delta and cumulative alike: the collector converts nothing', async () => {
+      if (collector === undefined) throw new Error('collector not started');
+      const running = collector;
+      const runId = randomUUID();
+      const counters = declaredExemptCounters();
+      const sent = [
+        { temporality: 'delta', preference: AggregationTemporalityPreference.DELTA },
+        { temporality: 'cumulative', preference: AggregationTemporalityPreference.CUMULATIVE },
+      ].map(({ temporality, preference }) => ({
+        temporality,
+        preference,
+        serviceName: `tayzu-otel-collector-test-${temporality}-${runId}`,
+        points: counters.map((counter, index) => ({
+          counter,
+          value: index + 3,
+          attributes: Object.fromEntries(
+            counter.attributes.map((key) => [key, syntheticValue(key, counter.name)]),
+          ),
+        })),
+      }));
+
+      // WHEN the collector receives the task 3.3 counters as deltas, and again as cumulative
+      // totals ...
+      for (const { serviceName, preference, points } of sent) {
+        await sendCounters(
+          running,
+          serviceName,
+          (provider) => {
+            for (const { counter, value, attributes } of points) {
+              provider
+                .getMeter(counter.scope)
+                .createCounter(counter.name, { unit: counter.unit })
+                .add(value, attributes);
+            }
+          },
+          preference,
+        );
+      }
+
+      const serviceNames = sent.map((s) => s.serviceName);
+      const exported = await waitForExport(
+        running,
+        (records) =>
+          exportedDataPoints(records).filter((p) =>
+            serviceNames.includes(stringAttribute(p.resource, 'service.name') ?? ''),
+          ),
+        (selected) => selected.length >= sent.reduce((n, s) => n + s.points.length, 0),
+      );
+
+      // THEN each counter is exported once per sender, a monotonic sum with its value unchanged,
+      // AND with the temporality its sender used.
+      for (const { temporality, serviceName, points } of sent) {
+        const ofSender = exported.filter(
+          (p) => stringAttribute(p.resource, 'service.name') === serviceName,
+        );
+        for (const { counter, value } of points) {
+          const label = `${counter.name} sent as ${temporality}`;
+          const matches = ofSender.filter((p) => p.metric.name === counter.name);
+          expect(matches, `${label} exported once`).toHaveLength(1);
+          const [only] = matches;
+          expect(only?.metric.sum?.isMonotonic, `${label} is a monotonic sum`).toBe(true);
+          expect(Number(only?.point.asDouble ?? only?.point.asInt), `value of ${label}`).toBe(
+            value,
+          );
+          expect(
+            temporalityOf(only?.metric.sum?.aggregationTemporality),
+            `temporality of ${label}`,
+          ).toBe(temporality);
+        }
+        expect(ofSender, `points exported for the ${temporality} sender`).toHaveLength(
+          points.length,
+        );
+      }
     }, 60_000);
   });
 });
@@ -2629,6 +2742,237 @@ describe('Delivery settings and self-metrics (046 task 3.5, design D8, Q44, Q56)
             stringAttribute(resource, 'deployment.environment.name'),
             `deployment.environment.name, ${label}`,
           ).toBe(environmentName);
+        }
+      } finally {
+        collector.stop();
+      }
+    }, 180_000);
+  });
+
+  // -------------------------------------------------------------------------
+  // Task 3.5c: the collector's own counters arrive as deltas (D8, Q100).
+  // -------------------------------------------------------------------------
+
+  /**
+   * Task 3.5c: "Counters and histograms arrive as deltas (design D8, Q100). Verify: ...
+   * `apps/api/src/otel-collector.int.test.ts` covers the collector's
+   * `otelcol_exporter_send_failed_*` sums reaching the overlay's output with delta temporality."
+   *
+   * D8, metrics pipeline: "Counters and histograms arrive with delta temporality (Q100): ... the
+   * collector's reader of its own metrics [prefers delta], because the `azure_monitor` exporter
+   * writes each point's value to `AppMetrics` as it comes and the alert queries sum the points of
+   * a window". The contract row "Delta temporality (Q100)": "`temporality_preference: delta` on
+   * the collector's self-metrics reader; the collector converts nothing; up-down counters and
+   * gauges stay as they are".
+   *
+   * ## The reader
+   *
+   * The collector merges `--config` files and a later list replaces an earlier one, so the
+   * overlay's `service.telemetry.metrics.readers` replaces the production reader whole. To run
+   * the production reader's settings, the generated overlay copies the production file's
+   * periodic reader's `exporter` block line for line (as `productionSendingQueue` copies the
+   * queue), so its `temporality_preference` is the production file's; the overlay adds only a
+   * one-second `interval` (the production reader keeps the SDK's 60 s default). The failing
+   * stand-in exporter is the task 3.5 self-metrics test's.
+   *
+   * ## Why this fails right now
+   *
+   * The production reader sets no `temporality_preference`, so the collector exports its own
+   * monotonic sums as cumulative totals (`aggregationTemporality` 2,
+   * `AGGREGATION_TEMPORALITY_CUMULATIVE`), not as deltas (1). Checked on the pinned image: with
+   * `temporality_preference: delta` on that reader, `otelcol_exporter_send_failed_*` and every
+   * other monotonic `otelcol_*` sum export with 1, and the non-monotonic sums
+   * (`otelcol_exporter_in_flight_requests`, ...) stay at 2.
+   */
+  describe("The collector's own counters arrive as deltas (046 task 3.5c, design D8, Q100)", () => {
+    /** The production file's first periodic OTLP reader's `exporter` block, re-indented. */
+    function productionSelfMetricsExporter(indent: string): string[] {
+      requireProductionConfig();
+      const text = readFileSync(PRODUCTION_CONFIG, 'utf8');
+      const readers =
+        child(child(child(child(parseYaml(text), 'service'), 'telemetry'), 'metrics'), 'readers')
+          ?.children ?? [];
+      const exporter = readers
+        .map((reader) => child(child(reader, 'periodic'), 'exporter'))
+        .find((node) =>
+          (node?.children ?? []).some((c) =>
+            ['otlp', 'otlp_http', 'otlp_grpc'].includes(c.key ?? ''),
+          ),
+        );
+      if (exporter === undefined) {
+        throw new Error(
+          'service.telemetry.metrics.readers has no periodic OTLP reader in config/otel-collector/config.yaml',
+        );
+      }
+      const lines = text.split(/\r?\n/);
+      const first = lines[exporter.line] ?? '';
+      const base = indentOf(first);
+      const block = [first];
+      for (let i = exporter.line + 1; i < lines.length; i += 1) {
+        const line = lines[i] ?? '';
+        if (isSkippable(line)) continue;
+        if (indentOf(line) <= base) break;
+        block.push(line);
+      }
+      return block.map((line) => `${indent}${line.slice(base)}`);
+    }
+
+    interface SelfMetricSum {
+      readonly name: string;
+      readonly exporter: string | undefined;
+      readonly isMonotonic: boolean | undefined;
+      readonly temporality: string;
+    }
+
+    /** OTLP `AggregationTemporality` in the file exporter's JSON (a number or the enum name). */
+    function temporalityOf(value: number | string | undefined): string {
+      if (value === 1 || value === '1' || value === 'AGGREGATION_TEMPORALITY_DELTA') return 'delta';
+      if (value === 2 || value === '2' || value === 'AGGREGATION_TEMPORALITY_CUMULATIVE') {
+        return 'cumulative';
+      }
+      return `unknown (${String(value)})`;
+    }
+
+    /** Every data point of every exported `otelcol_*` sum, with its sum's temporality. */
+    function selfMetricSums(records: readonly Record<string, unknown>[]): SelfMetricSum[] {
+      const out: SelfMetricSum[] = [];
+      for (const record of records) {
+        const resourceMetrics = record['resourceMetrics'] as
+          | {
+              scopeMetrics?: {
+                metrics?: {
+                  name?: string;
+                  sum?: {
+                    dataPoints?: JsonNumberPoint[];
+                    isMonotonic?: boolean;
+                    aggregationTemporality?: number | string;
+                  };
+                }[];
+              }[];
+            }[]
+          | undefined;
+        for (const rm of resourceMetrics ?? []) {
+          for (const sm of rm.scopeMetrics ?? []) {
+            for (const metric of sm.metrics ?? []) {
+              const name = metric.name ?? '';
+              if (!name.startsWith('otelcol_') || metric.sum === undefined) continue;
+              for (const point of metric.sum.dataPoints ?? []) {
+                out.push({
+                  name,
+                  exporter: stringAttribute(point.attributes, 'exporter'),
+                  isMonotonic: metric.sum.isMonotonic,
+                  temporality: temporalityOf(metric.sum.aggregationTemporality),
+                });
+              }
+            }
+          }
+        }
+      }
+      return out;
+    }
+
+    it("the collector's otelcol_exporter_send_failed_* sums reach the overlay's output with delta temporality (Q100)", async () => {
+      const exporter = 'otlp_http/failing';
+      const overlay = writeOverlay('self-metrics-delta', [
+        'exporters:',
+        `  ${exporter}:`,
+        // Nothing listens on this port inside the container: every send fails at once.
+        '    endpoint: http://127.0.0.1:1',
+        '    retry_on_failure:',
+        '      enabled: false',
+        ...productionSendingQueue('    '),
+        'service:',
+        '  telemetry:',
+        '    metrics:',
+        '      readers:',
+        '        - periodic:',
+        '            interval: 1000',
+        ...productionSelfMetricsExporter('            '),
+        '  pipelines:',
+        '    traces:',
+        '      exporters:',
+        `        - ${exporter}`,
+        '    logs:',
+        '      exporters:',
+        `        - ${exporter}`,
+        '    metrics:',
+        '      exporters:',
+        '        - file',
+        `        - ${exporter}`,
+      ]);
+      // GIVEN the pinned collector running the production file, its self-metrics reader's
+      // exporter settings and the overlay, with a failing exporter ...
+      const collector = await startCollector({ extraConfigs: [overlay] });
+      try {
+        const runId = randomUUID();
+        // WHEN spans and log records are sent while that exporter fails (metric points reach it
+        // through the collector's own metrics) ...
+        await sendSpans(collector, (provider) => {
+          provider.getTracer(PLATFORM_SCOPE).startSpan(`collector-test delta ${runId}`).end();
+        });
+        const logs = await fetch(`${collector.endpoint}/v1/logs`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            resourceLogs: [
+              {
+                resource: {
+                  attributes: [
+                    { key: 'service.name', value: { stringValue: 'tayzu-otel-collector-test' } },
+                  ],
+                },
+                scopeLogs: [
+                  {
+                    scope: { name: PLATFORM_SCOPE },
+                    logRecords: [
+                      {
+                        timeUnixNano: `${String(Date.now())}000000`,
+                        body: { stringValue: `collector-test delta ${runId}` },
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+        });
+        await logs.arrayBuffer();
+        expect(logs.ok, 'the collector accepted the log record').toBe(true);
+
+        const SEND_FAILED = [
+          'otelcol_exporter_send_failed_spans',
+          'otelcol_exporter_send_failed_log_records',
+          'otelcol_exporter_send_failed_metric_points',
+        ] as const;
+        const ofExporter = (sums: readonly SelfMetricSum[], metric: string): SelfMetricSum[] =>
+          sums.filter((s) => s.name === metric && s.exporter === exporter);
+
+        const sums = await waitForExport(
+          collector,
+          selfMetricSums,
+          (selected) => SEND_FAILED.every((metric) => ofExporter(selected, metric).length > 0),
+          45_000,
+        );
+
+        // THEN each send_failed sum of the failing exporter reaches the output ...
+        for (const metric of SEND_FAILED) {
+          const points = ofExporter(sums, metric);
+          expect(
+            points.length,
+            `${metric} of ${exporter} in the output\n${containerLogs(collector.containerName)}`,
+          ).toBeGreaterThan(0);
+          // ... as a monotonic sum, with delta temporality in every export.
+          for (const point of points) {
+            expect(point.isMonotonic, `${metric} is a monotonic sum`).toBe(true);
+            expect(point.temporality, `temporality of ${metric}`).toBe('delta');
+          }
+        }
+
+        // AND the collector's up-down counters stay as they are: cumulative.
+        const upDown = sums.filter((s) => s.isMonotonic !== true);
+        expect(upDown.length, 'non-monotonic otelcol_* sums in the output').toBeGreaterThan(0);
+        for (const point of upDown) {
+          expect(point.temporality, `temporality of ${point.name}`).toBe('cumulative');
         }
       } finally {
         collector.stop();

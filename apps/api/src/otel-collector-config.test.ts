@@ -231,3 +231,45 @@ describe('The logs pipeline copies the event name (046 task 3.5b, design D8, Q95
     ).toEqual(['memory_limiter', 'batch']);
   });
 });
+
+/**
+ * Task 3.5c (design D8, Resolved decision Q100), the part read from the production file:
+ * "`apps/api/src/otel-collector-config.test.ts` covers the self-metrics reader's
+ * `temporality_preference: delta` read from the production file".
+ *
+ * The contract row "Delta temporality (Q100)": "counters and histograms of every workload and of
+ * the collector's own metrics | exported as deltas at the source (... `temporality_preference:
+ * delta` on the collector's self-metrics reader); the collector converts nothing". The behavior
+ * itself (the collector's `otelcol_exporter_send_failed_*` sums exported as deltas) runs on the
+ * pinned image in `otel-collector.int.test.ts`.
+ *
+ * Key names relied on (contrib v0.165.0, checked on the pinned image): a periodic reader's OTLP
+ * exporter under `service.telemetry.metrics.readers[].periodic.exporter.<otlp>` accepts
+ * `temporality_preference: delta`, and with it the collector exports its monotonic sums and
+ * histograms with `AGGREGATION_TEMPORALITY_DELTA` and its up-down counters as cumulative.
+ */
+describe("The collector's self-metrics reader prefers delta temporality (046 task 3.5c, design D8, Q100)", () => {
+  const OTLP_EXPORTER_KEYS = ['otlp', 'otlp_http', 'otlp_grpc'] as const;
+
+  it('every periodic OTLP reader of service.telemetry.metrics sets temporality_preference: delta', () => {
+    const metrics = child(child(child(production(), 'service'), 'telemetry'), 'metrics');
+    const readers = child(metrics, 'readers')?.children ?? [];
+    const otlpExporters = readers.flatMap((reader) => {
+      const exporter = child(child(reader, 'periodic'), 'exporter');
+      return OTLP_EXPORTER_KEYS.flatMap((key) => {
+        const node = child(exporter, key);
+        return node === undefined ? [] : [{ key, node }];
+      });
+    });
+    expect(
+      otlpExporters.length,
+      'periodic readers with an OTLP exporter in service.telemetry.metrics.readers',
+    ).toBeGreaterThan(0);
+    for (const { key, node } of otlpExporters) {
+      expect(
+        textOf(child(node, 'temporality_preference')),
+        `service.telemetry.metrics.readers[].periodic.exporter.${key}.temporality_preference`,
+      ).toBe('delta');
+    }
+  });
+});

@@ -4,11 +4,19 @@
  * endpoint is set (outside test, startup fails without one unless
  * `TAYZU_TELEMETRY_DISABLED=true`, Q41). HTTP instrumentation records no bodies or headers, and the
  * pg instrumentation never records bind values.
+ *
+ * The OTLP metric exporter prefers delta temporality (change 046, design D8, Resolved decision
+ * Q100): the collector's `azure_monitor` exporter writes each point's value unchanged to
+ * `AppMetrics`, and the alert queries sum the points of a window, so counters and histograms must
+ * arrive as deltas, not as cumulative totals. Up-down counters and gauges stay as they are.
  */
 import { createRequire } from 'node:module';
 
 import { OTLPLogExporter } from '@opentelemetry/exporter-logs-otlp-http';
-import { OTLPMetricExporter } from '@opentelemetry/exporter-metrics-otlp-http';
+import {
+  AggregationTemporalityPreference,
+  OTLPMetricExporter,
+} from '@opentelemetry/exporter-metrics-otlp-http';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
 import { HttpInstrumentation } from '@opentelemetry/instrumentation-http';
 import { PgInstrumentation } from '@opentelemetry/instrumentation-pg';
@@ -165,7 +173,11 @@ export function startTelemetry(env: Env): Telemetry | undefined {
   const sdk = new NodeSDK({
     traceExporter: queryFreeExporter(new OTLPTraceExporter({ url: signalUrl(env, 'traces') })),
     metricReader: new metrics.PeriodicExportingMetricReader({
-      exporter: new OTLPMetricExporter({ url: signalUrl(env, 'metrics') }),
+      // Delta for counters and histograms, cumulative for up-down counters (D8, Q100).
+      exporter: new OTLPMetricExporter({
+        url: signalUrl(env, 'metrics'),
+        temporalityPreference: AggregationTemporalityPreference.DELTA,
+      }),
     }),
     logRecordProcessors: [
       new logs.BatchLogRecordProcessor({

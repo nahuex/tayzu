@@ -41,6 +41,12 @@
 #   exported by a periodic OTLP reader to the collector's own OTLP receiver, so
 #   they go through the `metrics` pipeline to Azure Monitor, where D11 alerts on
 #   them.
+# - Delta temporality (D8, Q100): the exporter writes each metric point's value
+#   unchanged to `AppMetrics` and the alert queries sum the points of a window,
+#   so counters and histograms arrive as deltas at the source: the workloads'
+#   OTLP metric exporter prefers delta, and so does the self-metrics reader
+#   below (`temporality_preference: delta`). The collector converts nothing (no
+#   `cumulativetodelta` processor); up-down counters and gauges stay as they are.
 #
 # apps/api/src/otel-collector.int.test.ts runs this file with the overlay
 # apps/api/src/__fixtures__/otel-collector-overlay.yaml, which replaces the
@@ -161,6 +167,9 @@ service:
               otlp:
                 protocol: http/protobuf
                 endpoint: http://localhost:4318
+                # Q100: monotonic sums and histograms as deltas; up-down
+                # counters and gauges stay cumulative.
+                temporality_preference: delta
   pipelines:
     traces:
       receivers:
