@@ -621,8 +621,11 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       covers policy `TAYZU_ID_006`: the custom role `Tayzu Orphan Marker Reader` with exactly the three
       actions of D19 and no data action, assignable only at the workspace, its id from `uuidv5` with
       the key `orphan-marker-reader`, assigned only to the check job's identity and gated like the
-      other workload assignments; `TAYZU_ID_003` stays green; `docs/security/secrets.md` lists the role
-      in the apply identity's condition and in the role-assignment table.
+      other workload assignments; `TAYZU_ID_003` stays green; the identities module declares the
+      `orphan-marker-check` workload identity, which holds `AcrPull` on the registry like every
+      workload, and the release role's assignable scopes and assignments cover the new job
+      (`TAYZU_ID_005`, D9); `docs/security/secrets.md` lists the role in the apply identity's
+      condition and in the role-assignment table. (Q101: committed together with task 10a.4.)
 - [ ] 10a.6 _(setup)_ Run the `observability-auditor` over group 10a; `otel-smoke-check` drives one
       check run against the fake query client; `docs/security/attack-surfaces.md` records the job's
       outbound call to `api.loganalytics.azure.com`. Verify: the auditor reports no undeclared or
