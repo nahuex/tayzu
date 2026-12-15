@@ -1,7 +1,7 @@
 // Gate G10 (design D11 and D19, Q96; Sev 1): any failed execution of the orphan-marker check
 // job, tayzu-orphan-marker-check. The job exits non-zero when a query fails, so a failed
 // execution means a day without the check. The execution status is the platform's, read from
-// the Container Apps environment's system log by the job's name (task 8.6 pins the reason
+// the Container Apps environment's system log by the job's name (Azure documents no reason
 // values; 049 runs the query against the real table). Only the count leaves the query.
 ContainerAppSystemLogs
 | where JobName == "tayzu-orphan-marker-check"

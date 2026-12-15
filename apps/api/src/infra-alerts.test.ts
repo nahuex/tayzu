@@ -81,6 +81,30 @@
  * - Q95: a query reads a log event in `AppTraces` by `Properties["event.name"]`, and a metric in
  *   `AppMetrics`.
  *
+ * ## `046` task 8.6: job-run alerts (design D11, D12, D19, G10, H2, N16; Q96, Q97, Q100)
+ *
+ * Verify: "the warning job's missed-run (26 hours) and failed-execution rules, the purge job's
+ * failed-execution rule, the orphan-marker check job's missed-run (26 hours) and
+ * failed-execution rules (D19, Q96), and the prune job's missed-run, failed-run and `capped`
+ * rules, each reading the job by its manifest name". The rules and their shapes are in
+ * `__fixtures__/job-alerts.ts` (`JOB_RULES`, `jobRuleProblems`):
+ *
+ * - each job is found in `infra/workloads.json` by its package script (D6, D19), never by a
+ *   copied name, and every job-run alert carries `"job"`, that name; every `"job"` of the
+ *   manifest is a job of `workloads.json`;
+ * - the platform rules (warning, purge, orphan-marker check; Sev 1) read
+ *   `ContainerAppSystemLogs` by an exact `JobName` match and a status filter; the missed-run
+ *   ones fire on zero, look back `ago(26h)` and have a `P2D` time range (Q96, Q97);
+ * - the prune rules (Sev 2): no `auth.rate_limit.prune_completed` in 26 hours and any
+ *   `auth.rate_limit.prune_failed` (gate `048-Q41`), read from `AppTraces` by
+ *   `Properties["event.name"]` (Q95); and `tayzu.auth.rate_limit.prune_runs` with outcome
+ *   `capped` (N16) summed as a delta counter (Q100).
+ *
+ * The orphan-marker check job joins `workloads.json` in task 10a.4, so its two rules and the
+ * `"job"` cross-check stay red until then. The `Reason` values of a job execution are not
+ * documented, so they are not pinned here: a `049` step runs each query against the real
+ * table.
+ *
  * Textual checks throughout: no Kusto parser runs offline (D11).
  */
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -125,6 +149,19 @@ import {
 } from './__fixtures__/alerts-manifest.js';
 import { INFRA_DIR, REPO_ROOT } from './__fixtures__/checkov-runner.js';
 import { loadInfraTree, scenarios, type Scenario } from './__fixtures__/email-infra.js';
+import {
+  JOB_RULES,
+  JOB_SCRIPTS,
+  PRUNE_COMPLETED,
+  PRUNE_FAILED,
+  PRUNE_RUNS,
+  jobNameOf,
+  jobReferenceProblems,
+  jobRuleProblems,
+  parseWorkloadJobs,
+  readWorkloadJobs,
+  type JobRule,
+} from './__fixtures__/job-alerts.js';
 import { kqlTables, markdownKqlBlocks } from './__fixtures__/kql-tables.js';
 import { REQUIRED_TABLES, retainedTableNames } from './__fixtures__/monitoring-infra.js';
 
@@ -1272,5 +1309,461 @@ describe('infra: the gate coverage check is not vacuous (self-test, 046 task 8.5
     expect(problems.filter((line) => line.includes('alert "b"'))).toHaveLength(1);
     expect(problems.filter((line) => line.includes('alert "c"'))).toHaveLength(1);
     expect(problems.filter((line) => line.includes('alert "d"'))).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// 046 task 8.6: job-run alerts (design D11, D12, D19, G10, H2, N16; Q96, Q97, Q100).
+// ---------------------------------------------------------------------------------------
+
+describe('infra: Job-run alerts (046 D11, G10, H2, N16, task 8.6)', () => {
+  it.each(Object.entries(JOB_SCRIPTS))(
+    'infra/workloads.json names the %s job by its package script',
+    (_key, script) => {
+      expect(
+        jobNameOf(readWorkloadJobs(), script),
+        `the one job of infra/workloads.json whose script is "${script}" (D6, D19)`,
+      ).toBeDefined();
+    },
+  );
+
+  it('every "job" of an alert is a job of infra/workloads.json', () => {
+    expect(jobReferenceProblems(realAlerts(), readWorkloadJobs())).toEqual([]);
+  });
+
+  it.each(JOB_RULES.map((rule) => [rule.id, rule] as const))(
+    'rule "%s" has an alert of its gate and severity on the job by its manifest name',
+    (_id, rule: JobRule) => {
+      expect(
+        jobRuleProblems(rule, realAlerts(), readWorkloadJobs()),
+        `rule "${rule.id}" (gate ${rule.gate}, Sev ${String(rule.severity)})`,
+      ).toEqual([]);
+    },
+  );
+});
+
+describe('infra: the job-run alert check is not vacuous (self-test, 046 task 8.6)', () => {
+  /** Job names that differ from the real ones: the check reads them from the jobs map. */
+  const JOBS: ReadonlyMap<string, string> = new Map([
+    ['job-purge', JOB_SCRIPTS.purge],
+    ['job-purge-warning', JOB_SCRIPTS.warning],
+    ['job-check', JOB_SCRIPTS.orphanCheck],
+    ['job-prune', JOB_SCRIPTS.prune],
+    ['job-migrate', 'db:migrate'],
+  ]);
+
+  type Scratch = {
+    alerts: Record<string, unknown>[];
+    queries: Record<string, string>;
+    jobs: ReadonlyMap<string, string>;
+  };
+
+  const directoryOf = ({ alerts, queries }: Scratch): AlertsDirectory => {
+    const parsed = parseAlertsManifest(JSON.stringify({ alerts }));
+    expect(parsed.problems, 'the scratch manifest is well formed').toEqual([]);
+    return {
+      alerts: parsed.alerts,
+      problems: parsed.problems,
+      kqlFiles: Object.keys(queries).sort(),
+      queries: new Map(Object.entries(queries)),
+    };
+  };
+
+  const scheduled = (
+    name: string,
+    gate: string,
+    severity: number,
+    job: string,
+    missedRun: boolean,
+    signals: readonly string[] = [],
+  ) => ({
+    name,
+    gate,
+    severity,
+    kind: 'scheduled_query',
+    query: `${name}.kql`,
+    frequency: missedRun ? 'PT1H' : 'PT5M',
+    window: missedRun ? 'P2D' : 'PT15M',
+    operator: missedRun ? 'LessThan' : 'GreaterThan',
+    threshold: missedRun ? 1 : 0,
+    job,
+    action_group: ACTION_GROUP,
+    signals,
+  });
+
+  const executionMissedRun = (job: string): string =>
+    `ContainerAppSystemLogs\n| where TimeGenerated > ago(26h)\n| where JobName == "${job}"\n| where Reason == "Completed"\n| summarize Succeeded = count()`;
+  const executionFailed = (job: string): string =>
+    `ContainerAppSystemLogs\n| where JobName == "${job}"\n| where Reason in ("Failed")\n| summarize Failed = count()`;
+  const eventQuery = (event: string, missedRun: boolean): string =>
+    `AppTraces\n${missedRun ? '| where TimeGenerated > ago(26h)\n' : ''}| where tostring(Properties["event.name"]) == "${event}"\n| summarize Runs = count()`;
+  const CAPPED_KQL = `AppMetrics\n| where Name == "${PRUNE_RUNS.metric}"\n| where tostring(Properties["${PRUNE_RUNS.attribute}"]) == "${PRUNE_RUNS.value}"\n| summarize Capped = sum(Sum)`;
+
+  /** A manifest that meets every rule, the purge job's through a metric alert. */
+  const compliant = (): Scratch => ({
+    alerts: [
+      scheduled('w-missed', 'G10', 1, 'job-purge-warning', true),
+      scheduled('w-failed', 'G10', 1, 'job-purge-warning', false),
+      {
+        name: 'p-failed',
+        gate: 'H2',
+        severity: 1,
+        kind: 'metric',
+        metric_namespace: 'Microsoft.App/jobs',
+        metric_name: 'Executions',
+        resource: 'job-purge',
+        dimensions: [{ name: 'state', operator: 'Include', values: ['Failed'] }],
+        frequency: 'PT5M',
+        window: 'PT15M',
+        aggregation: 'Total',
+        operator: 'GreaterThan',
+        threshold: 0,
+        job: 'job-purge',
+        action_group: ACTION_GROUP,
+        signals: [],
+      },
+      scheduled('c-missed', 'G10', 1, 'job-check', true),
+      scheduled('c-failed', 'G10', 1, 'job-check', false),
+      scheduled('r-missed', '048-Q41', 2, 'job-prune', true, [PRUNE_COMPLETED]),
+      scheduled('r-failed', '048-Q41', 2, 'job-prune', false, [PRUNE_FAILED]),
+      scheduled('r-capped', 'N16', 2, 'job-prune', false, [
+        PRUNE_RUNS.metric,
+        PRUNE_RUNS.attribute,
+      ]),
+    ],
+    queries: {
+      'w-missed.kql': executionMissedRun('job-purge-warning'),
+      'w-failed.kql': executionFailed('job-purge-warning'),
+      'c-missed.kql': executionMissedRun('job-check'),
+      'c-failed.kql': executionFailed('job-check'),
+      'r-missed.kql': eventQuery(PRUNE_COMPLETED, true),
+      'r-failed.kql': eventQuery(PRUNE_FAILED, false),
+      'r-capped.kql': CAPPED_KQL,
+    },
+    jobs: JOBS,
+  });
+
+  const withAlert = (scratch: Scratch, name: string, change: Record<string, unknown>): Scratch => ({
+    ...scratch,
+    alerts: scratch.alerts.map((alert) => (alert.name === name ? { ...alert, ...change } : alert)),
+  });
+  const withQuery = (scratch: Scratch, file: string, text: string): Scratch => ({
+    ...scratch,
+    queries: { ...scratch.queries, [file]: text },
+  });
+  const ruleOf = (prefix: string): JobRule => {
+    const rule = JOB_RULES.find(({ id }) => id.startsWith(prefix));
+    if (rule === undefined) throw new Error(`no rule "${prefix}" in JOB_RULES`);
+    return rule;
+  };
+
+  it('the rules are the eight of the Verify clause, Sev 1 except the prune rules (Sev 2)', () => {
+    expect(JOB_RULES.map(({ job, check }) => `${job} ${check.kind}`)).toEqual([
+      'warning execution-missed-run',
+      'warning execution-failed',
+      'purge execution-failed',
+      'orphanCheck execution-missed-run',
+      'orphanCheck execution-failed',
+      'prune event-missed-run',
+      'prune event-any',
+      'prune metric-any',
+    ]);
+    expect(JOB_RULES.map(({ gate, severity }) => `${gate}/${String(severity)}`)).toEqual([
+      'G10/1',
+      'G10/1',
+      'H2/1',
+      'G10/1',
+      'G10/1',
+      '048-Q41/2',
+      '048-Q41/2',
+      'N16/2',
+    ]);
+    expect(new Set(JOB_RULES.map(({ id }) => id)).size).toBe(JOB_RULES.length);
+  });
+
+  it('reads the job names from the jobs map, by package script, and refuses an ambiguous script', () => {
+    expect(jobNameOf(JOBS, JOB_SCRIPTS.purge)).toBe('job-purge');
+    expect(jobNameOf(JOBS, JOB_SCRIPTS.warning)).toBe('job-purge-warning');
+    expect(jobNameOf(JOBS, 'identity:unknown')).toBeUndefined();
+    const twice = new Map([...JOBS, ['job-purge-2', JOB_SCRIPTS.purge]]);
+    expect(jobNameOf(twice, JOB_SCRIPTS.purge)).toBeUndefined();
+  });
+
+  it('parses the jobs of a workloads.json text and refuses __proto__, constructor and prototype at any depth', () => {
+    const jobs = parseWorkloadJobs(
+      JSON.stringify({ jobs: { a: { script: 'x:y' }, b: {} }, apps: {} }),
+    );
+    expect([...jobs]).toEqual([
+      ['a', 'x:y'],
+      ['b', ''],
+    ]);
+    for (const key of ['__proto__', 'constructor', 'prototype']) {
+      expect(() =>
+        parseWorkloadJobs(`{"jobs":{"a":{"script":"x:y","env":[{"${key}":{}}]}}}`),
+      ).toThrow(key);
+    }
+    expect(() => parseWorkloadJobs('{"apps":{}}')).toThrow('no jobs object');
+  });
+
+  it('passes a manifest that meets every rule, the purge job through a metric alert', () => {
+    const scratch = compliant();
+    const directory = directoryOf(scratch);
+    expect(JOB_RULES.flatMap((rule) => jobRuleProblems(rule, directory, scratch.jobs))).toEqual([]);
+    expect(jobReferenceProblems(directory, scratch.jobs)).toEqual([]);
+  });
+
+  it('reports a "job" that is not a job of the jobs map, naming the alert', () => {
+    const scratch = withAlert(compliant(), 'w-failed', { job: 'tayzu-unknown' });
+    expect(jobReferenceProblems(directoryOf(scratch), scratch.jobs)).toEqual([
+      'alert "w-failed": "job" "tayzu-unknown" is not a job of infra/workloads.json',
+    ]);
+  });
+
+  const MUTATIONS: readonly {
+    readonly label: string;
+    readonly rule: string;
+    readonly mutate: (scratch: Scratch) => Scratch;
+    readonly problem: string;
+  }[] = [
+    {
+      label: 'the orphan-marker check job missing from workloads.json (until task 10a.4)',
+      rule: 'orphan-marker check job: missed run',
+      mutate: (s) => ({
+        ...s,
+        jobs: new Map([...s.jobs].filter(([name]) => name !== 'job-check')),
+      }),
+      problem: `no single job whose script is "${JOB_SCRIPTS.orphanCheck}"`,
+    },
+    {
+      label: 'a missed run over 24 hours',
+      rule: 'warning job: missed run',
+      mutate: (s) =>
+        withQuery(s, 'w-missed.kql', executionMissedRun('job-purge-warning').replace('26h', '24h')),
+      problem: 'does not filter TimeGenerated > ago(26h)',
+    },
+    {
+      label: 'ago(26h) only in a comment',
+      rule: 'warning job: missed run',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'w-missed.kql',
+          `// TimeGenerated > ago(26h)\n${executionMissedRun('job-purge-warning').replace('| where TimeGenerated > ago(26h)\n', '')}`,
+        ),
+      problem: 'does not filter TimeGenerated > ago(26h)',
+    },
+    {
+      label: 'a missed run with a P1D window',
+      rule: 'orphan-marker check job: missed run',
+      mutate: (s) => withAlert(s, 'c-missed', { window: 'P1D' }),
+      problem: 'is not P2D',
+    },
+    {
+      label: 'a missed run with a GreaterThan operator',
+      rule: 'warning job: missed run',
+      mutate: (s) => withAlert(s, 'w-missed', { operator: 'GreaterThan', threshold: 0 }),
+      problem: 'no alert with "job": "job-purge-warning" and a LessThan operator',
+    },
+    {
+      label: 'a missed run that fires on one success',
+      rule: 'warning job: missed run',
+      mutate: (s) => withAlert(s, 'w-missed', { threshold: 2 }),
+      problem: 'operator LessThan with threshold 2',
+    },
+    {
+      label: 'an alert without "job"',
+      rule: 'orphan-marker check job: failed',
+      mutate: (s) => withAlert(s, 'c-failed', { job: undefined }),
+      problem: 'no alert with "job": "job-check" and a GreaterThan operator',
+    },
+    {
+      label: 'a prefix match on the job name',
+      rule: 'warning job: failed',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'w-failed.kql',
+          executionFailed('job-purge-warning').replace(
+            'JobName == "job-purge-warning"',
+            'JobName startswith "job-purge"',
+          ),
+        ),
+      problem: 'does not match JobName exactly to "job-purge-warning"',
+    },
+    {
+      label: 'another job quoted in the query',
+      rule: 'orphan-marker check job: failed',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'c-failed.kql',
+          executionFailed('job-check').replace(
+            'JobName == "job-check"',
+            'JobName in ("job-check", "job-purge")',
+          ),
+        ),
+      problem: 'quotes another job of infra/workloads.json (job-purge)',
+    },
+    {
+      label: 'no execution status filter',
+      rule: 'warning job: failed',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'w-failed.kql',
+          executionFailed('job-purge-warning').replace('| where Reason in ("Failed")\n', ''),
+        ),
+      problem: 'filters no execution status',
+    },
+    {
+      label: 'the legacy ContainerAppSystemLogs_CL table',
+      rule: 'warning job: failed',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'w-failed.kql',
+          executionFailed('job-purge-warning').replace(
+            'ContainerAppSystemLogs',
+            'ContainerAppSystemLogs_CL',
+          ),
+        ),
+      problem: 'does not read ContainerAppSystemLogs',
+    },
+    {
+      label: 'a lookback beyond two days',
+      rule: 'warning job: failed',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'w-failed.kql',
+          `ContainerAppSystemLogs\n| where TimeGenerated > ago(15d)\n${executionFailed('job-purge-warning').replace('ContainerAppSystemLogs\n', '')}`,
+        ),
+      problem: 'beyond the two days',
+    },
+    {
+      label: 'a Sev 2 failed execution',
+      rule: 'warning job: failed',
+      mutate: (s) => withAlert(s, 'w-failed', { severity: 2 }),
+      problem: 'severity 2, expected 1',
+    },
+    {
+      label: 'the purge rule on gate G10',
+      rule: 'purge job: failed',
+      mutate: (s) => withAlert(s, 'p-failed', { gate: 'G10' }),
+      problem: 'gate G10, expected H2',
+    },
+    {
+      label: 'a job metric alert scoped to another job',
+      rule: 'purge job: failed',
+      mutate: (s) => withAlert(s, 'p-failed', { resource: 'job-purge-warning' }),
+      problem: 'not scoped to the job "job-purge"',
+    },
+    {
+      label: 'a job metric alert without a state filter',
+      rule: 'purge job: failed',
+      mutate: (s) => withAlert(s, 'p-failed', { dimensions: [] }),
+      problem: 'no state dimension filter',
+    },
+    {
+      label: 'a job metric alert on another metric',
+      rule: 'purge job: failed',
+      mutate: (s) => withAlert(s, 'p-failed', { metric_name: 'RestartCount' }),
+      problem: 'reads Microsoft.App/jobs Executions',
+    },
+    {
+      label: 'a missed run as a metric alert',
+      rule: 'warning job: missed run',
+      mutate: (s) => ({
+        ...s,
+        alerts: s.alerts.map((alert) =>
+          alert.name === 'w-missed'
+            ? {
+                ...(s.alerts.find(({ name }) => name === 'p-failed') ?? {}),
+                name: 'w-missed',
+                gate: 'G10',
+                resource: 'job-purge-warning',
+                job: 'job-purge-warning',
+                operator: 'LessThan',
+                threshold: 1,
+              }
+            : alert,
+        ),
+        queries: Object.fromEntries(
+          Object.entries(s.queries).filter(([file]) => file !== 'w-missed.kql'),
+        ),
+      }),
+      problem: 'this rule is a scheduled query',
+    },
+    {
+      label: 'the prune missed run on the failed event',
+      rule: 'prune job: missed run',
+      mutate: (s) => withQuery(s, 'r-missed.kql', eventQuery(PRUNE_FAILED, true)),
+      problem: `does not name ${PRUNE_COMPLETED}`,
+    },
+    {
+      label: 'the prune missed run over 25 hours',
+      rule: 'prune job: missed run',
+      mutate: (s) =>
+        withQuery(s, 'r-missed.kql', eventQuery(PRUNE_COMPLETED, true).replace('26h', '25h')),
+      problem: 'does not filter TimeGenerated > ago(26h)',
+    },
+    {
+      label: 'the prune failed event read from Message',
+      rule: 'prune job: failed run',
+      mutate: (s) =>
+        withQuery(s, 'r-failed.kql', `AppTraces\n| where Message == "${PRUNE_FAILED}"\n| count`),
+      problem: 'Properties["event.name"]',
+    },
+    {
+      label: 'the prune failed event missing from signals',
+      rule: 'prune job: failed run',
+      mutate: (s) => withAlert(s, 'r-failed', { signals: [] }),
+      problem: `signals do not list ${PRUNE_FAILED}`,
+    },
+    {
+      label: 'a Sev 1 prune rule',
+      rule: 'prune job: failed run',
+      mutate: (s) => withAlert(s, 'r-failed', { severity: 1 }),
+      problem: 'severity 1, expected 2',
+    },
+    {
+      label: 'the capped rule on gate 048-Q41',
+      rule: 'prune job: capped run',
+      mutate: (s) => withAlert(s, 'r-capped', { gate: '048-Q41' }),
+      problem: 'gate 048-Q41, expected N16',
+    },
+    {
+      label: 'the capped rule reading the latest cumulative value',
+      rule: 'prune job: capped run',
+      mutate: (s) => withQuery(s, 'r-capped.kql', CAPPED_KQL.replace('sum(Sum)', 'max(Sum)')),
+      problem: 'sum(Sum), Q100',
+    },
+    {
+      label: 'the capped rule on the completed outcome',
+      rule: 'prune job: capped run',
+      mutate: (s) =>
+        withQuery(s, 'r-capped.kql', CAPPED_KQL.replace(`"${PRUNE_RUNS.value}"`, '"completed"')),
+      problem: `does not hold "${PRUNE_RUNS.value}"`,
+    },
+    {
+      label: 'the capped rule without its outcome attribute',
+      rule: 'prune job: capped run',
+      mutate: (s) =>
+        withQuery(
+          s,
+          'r-capped.kql',
+          CAPPED_KQL.replace(`Properties["${PRUNE_RUNS.attribute}"]`, 'Properties["outcome"]'),
+        ),
+      problem: `does not read Properties["${PRUNE_RUNS.attribute}"]`,
+    },
+  ];
+
+  it.each(MUTATIONS)('reports $label', ({ rule, mutate, problem }) => {
+    const scratch = mutate(compliant());
+    const problems = jobRuleProblems(ruleOf(rule), directoryOf(scratch), scratch.jobs);
+    expect(
+      problems.some((line) => line.includes(problem)),
+      `expected a problem containing ${JSON.stringify(problem)}, got:\n${problems.join('\n')}`,
+    ).toBe(true);
   });
 });

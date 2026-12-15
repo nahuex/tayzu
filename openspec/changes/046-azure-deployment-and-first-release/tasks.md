@@ -462,7 +462,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       list of the design's alert table (G7 to G13, H2, the prune, N16, the purge failures, D8, Q44 and
       platform health), each with a severity, a frequency, a window and the action group, the CSP rule
       a baseline trend, and the orphan-marker rule joining the two audit events over 15 days.
-- [ ] 8.6 Job-run alerts (design D11, G10, N16). Verify: `apps/api/src/infra-alerts.test.ts` covers
+- [x] 8.6 Job-run alerts (design D11, G10, N16). Verify: `apps/api/src/infra-alerts.test.ts` covers
       the warning job's missed-run (26 hours) and failed-execution rules, the purge job's
       failed-execution rule, the orphan-marker check job's missed-run (26 hours) and failed-execution
       rules (D19, Q96), and the prune job's missed-run, failed-run and `capped` rules, each reading
