@@ -362,8 +362,9 @@ locals {
 
   job_values = {
     for name, job in local.jobs : name => merge(local.platform_values, {
-      client_id         = var.workload_identities[job.identity].client_id
-      purge_job_enabled = var.purge_job_enabled
+      client_id                 = var.workload_identities[job.identity].client_id
+      purge_job_enabled         = var.purge_job_enabled
+      orphan_check_workspace_id = var.orphan_check_workspace_id
     })
   }
 
@@ -389,10 +390,10 @@ locals {
 
 # Created once the secrets are set (design D5, N10; policy TAYZU_APP_006).
 # Each job's trigger and its Cerbos sidecar come from its manifest entry
-# (design D1, D6; Q87; policy TAYZU_APP_004): a daily schedule for the
-# warning and prune jobs, a manual trigger for the others, and the purge
-# job's schedule only once purge_job_enabled is on; the sidecar only for the
-# backfill and reconcile jobs.
+# (design D1, D6, D19; Q87; policy TAYZU_APP_004): a daily schedule for the
+# warning and prune jobs and the orphan-marker check, a manual trigger for the
+# others, and the purge job's schedule only once purge_job_enabled is on; the
+# sidecar only for the backfill and reconcile jobs.
 resource "azurerm_container_app_job" "this" {
   for_each = var.workload_secrets_ready ? local.job_names : {}
 
@@ -564,7 +565,7 @@ resource "azurerm_role_assignment" "maintenance_job_starter" {
 # the apps and jobs are (design D5, N10), in the gate forms Checkov renders
 # (policy TAYZU_APP_006).
 
-# Reads and writes the two apps and the seven jobs of infra/workloads.json,
+# Reads and writes the two apps and the eight jobs of infra/workloads.json,
 # listed one by one: Checkov does not render a for expression (TAYZU_ID_005).
 # No start, no delete, no data action.
 resource "azurerm_role_definition" "release" {
@@ -588,6 +589,7 @@ resource "azurerm_role_definition" "release" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {

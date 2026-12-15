@@ -610,14 +610,14 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       depth, the 10 000-row cap and the tenant-id format checked before any event, a non-2xx answer,
       a timeout and an invalid body each recording `failed` with `error.type` `query_failed` and a
       non-zero exit, and no response text, workspace id or token in any signal or error.
-- [ ] 10a.4 _(setup)_ Configuration and entry point (design D19): `script-config.ts` declares only
+- [x] 10a.4 _(setup)_ Configuration and entry point (design D19): `script-config.ts` declares only
       `ORPHAN_CHECK_WORKSPACE_ID` for `orphan-marker-check-job`; the package script
       `identity:orphan-marker-check` and a `main` whose entry point refuses to start without
       telemetry; the token from `@azure/identity`'s managed identity credential for
       `https://api.loganalytics.azure.com/.default`; `scripts-smoke.test.ts` loads it; the daily job
       `tayzu-orphan-marker-check` joins `infra/workloads.json`. Verify: `script-config.test.ts` covers
       the script reading only its own variable, and `image-smoke-script.test.ts` stays green.
-- [ ] 10a.5 The check's identity and role (design D19, Q93). Verify: `apps/api/src/infra-identities.test.ts`
+- [x] 10a.5 The check's identity and role (design D19, Q93). Verify: `apps/api/src/infra-identities.test.ts`
       covers policy `TAYZU_ID_006`: the custom role `Tayzu Orphan Marker Reader` with exactly the three
       actions of D19 and no data action, assignable only at the workspace, its id from `uuidv5` with
       the key `orphan-marker-reader`, assigned only to the check job's identity and gated like the

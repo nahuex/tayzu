@@ -119,11 +119,16 @@ variable "maintenance_identity_principal_id" {
 }
 
 variable "release_identity_principal_id" {
-  description = "Principal id of the pipeline's federated release identity, created in the bootstrap: the one principal of the release role, assigned at the two apps and the seven jobs, and of the migration starter role, assigned at tayzu-migrate; its AcrPush is the identities module's (design D5, D9; Q46, Q76, Q91)."
+  description = "Principal id of the pipeline's federated release identity, created in the bootstrap: the one principal of the release role, assigned at the two apps and the eight jobs, and of the migration starter role, assigned at tayzu-migrate; its AcrPush is the identities module's (design D5, D9; Q46, Q76, Q91)."
   type        = string
 }
 
 variable "log_analytics_workspace_id" {
   description = "The environment's Log Analytics workspace, built by the root from local.workspace_name, where the Container Apps environment's diagnostic setting sends its console and system logs; the environment itself never names it (design D10; Q41, Q45; policy TAYZU_MON_003)."
+  type        = string
+}
+
+variable "orphan_check_workspace_id" {
+  description = "The environment's Log Analytics workspace customer id (its workspace_id, not its resource id), the orphan-marker check's ORPHAN_CHECK_WORKSPACE_ID; the root passes the monitoring module's workspace_customer_id output (design D19; Q96, Q101)."
   type        = string
 }

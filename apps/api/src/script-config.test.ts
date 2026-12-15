@@ -48,6 +48,12 @@ function declaredReads(reads: ReadonlySet<string>): string[] {
   return [...reads].filter((name) => name !== RETIRED_ACS).sort();
 }
 
+/**
+ * `046` task 10a.4: a sample Log Analytics workspace customer id (`ORPHAN_CHECK_WORKSPACE_ID`), a
+ * GUID, so that every script can start beside the orphan-marker check's variable.
+ */
+const SAMPLE_WORKSPACE_ID = 'a1b2c3d4-0000-4000-8000-00000000f00d';
+
 function without(name: keyof typeof FULL_ENV): Record<string, string> {
   return Object.fromEntries(Object.entries(FULL_ENV).filter(([key]) => key !== name));
 }
@@ -391,6 +397,8 @@ describe('the scripts read BETTER_AUTH_SECRETS (048 task 4.4, design D4)', () =>
     EMAIL_PROVIDER: 'none',
     // 046 task 10.4: the rate-limit prune job's own variable.
     RATE_LIMIT_PRUNE_DATABASE_URL: 'postgres://rate-limit-prune@localhost:5432/prune-db',
+    // 046 task 10a.4: the orphan-marker check's own variable.
+    ORPHAN_CHECK_WORKSPACE_ID: SAMPLE_WORKSPACE_ID,
   } as const;
 
   const OTHER_SCRIPTS = (Object.keys(SCRIPT_VARIABLES) as (keyof typeof SCRIPT_VARIABLES)[]).filter(
@@ -454,6 +462,7 @@ describe('the scripts read BETTER_AUTH_SECRETS (048 task 4.4, design D4)', () =>
           'cancel-org-deletion',
           'purge-warning-job',
           'prune-rate-limit-job',
+          'orphan-marker-check-job',
         ]),
       );
     });
@@ -570,6 +579,8 @@ describe('the scripts refuse the retired ACS connection string (048 task 11.4, d
     ACS_ENDPOINT: 'https://scripts.example.test/',
     // 046 task 10.4: the rate-limit prune job's own variable.
     RATE_LIMIT_PRUNE_DATABASE_URL: 'postgres://rate-limit-prune@localhost:5432/prune-db',
+    // 046 task 10a.4: the orphan-marker check's own variable.
+    ORPHAN_CHECK_WORKSPACE_ID: SAMPLE_WORKSPACE_ID,
   } as const;
 
   const SCRIPTS = Object.keys(SCRIPT_VARIABLES) as (keyof typeof SCRIPT_VARIABLES)[];
@@ -594,6 +605,7 @@ describe('the scripts refuse the retired ACS connection string (048 task 11.4, d
         'cancel-org-deletion',
         'purge-warning-job',
         'prune-rate-limit-job',
+        'orphan-marker-check-job',
       ]),
     );
     expect(SCRIPT_VARIABLES['recover-admin-mfa'] as readonly string[]).toContain('ACS_ENDPOINT');
@@ -744,6 +756,8 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
     REVERSAL_DATABASE_URL: 'postgres://reversal@localhost:5432/reversal-db',
     // 046 task 10.4: the rate-limit prune job's own variable.
     RATE_LIMIT_PRUNE_DATABASE_URL: 'postgres://rate-limit-prune@localhost:5432/prune-db',
+    // 046 task 10a.4: the orphan-marker check's own variable.
+    ORPHAN_CHECK_WORKSPACE_ID: SAMPLE_WORKSPACE_ID,
     TAYZU_TELEMETRY_DISABLED: 'false',
     OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector.example.test:4318',
     NODE_ENV: 'production',
@@ -1047,6 +1061,8 @@ describe('prune-rate-limit-job script configuration (046 task 10.4, design D12, 
     PURGE_WARNING_DATABASE_URL: 'postgres://purge-warning@localhost:5432/purge-warning-db',
     IDENTITY_TOKEN_HMAC_SECRET: 'prune-block-identity-hmac-secret-0123456789',
     EMAIL_PROVIDER: 'none',
+    // 046 task 10a.4: the orphan-marker check's own variable.
+    ORPHAN_CHECK_WORKSPACE_ID: SAMPLE_WORKSPACE_ID,
     TAYZU_TELEMETRY_DISABLED: 'false',
     OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector.example.test:4318',
     NODE_ENV: 'production',
@@ -1199,6 +1215,277 @@ describe('prune-rate-limit-job script configuration (046 task 10.4, design D12, 
         loadScriptConfig(PRUNE_SCRIPT, {
           [PRUNE_VARIABLE]: PRUNE_URL,
           ACS_CONNECTION_STRING: `endpoint=https://prune.example.test/;accesskey=${accessKey}`,
+        }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toBe('ACS_CONNECTION_STRING is retired and must not be set.');
+      expect(message).not.toContain(accessKey);
+      expectNoValue(message);
+    });
+  });
+});
+
+/**
+ * `046` task 10a.4 (design D19 "The orphan-marker check", the Job bullet; Resolved decision Q96):
+ * "**Job**: `apps/api/scripts/orphan-marker-check-job.ts`, package script
+ * `identity:orphan-marker-check`, daily ACA job `tayzu-orphan-marker-check` in
+ * `infra/workloads.json`. It has no database access. Its entry point refuses to start without
+ * telemetry, as the warning job's does. In `script-config.ts` it declares only
+ * `ORPHAN_CHECK_WORKSPACE_ID`, the workspace's customer id, which is configuration, not a
+ * secret."
+ *
+ * Choice this block makes, where the design leaves the form open: the workspace's customer id is
+ * a GUID (Azure's `customerId` of a Log Analytics workspace), so, like `TAYZU_OPERATOR_ID`, the
+ * loader checks its format and refuses anything else with a fixed message that names the
+ * variable and never the value (it is placed in the query URL's path, D19). Upper-case hex is
+ * left open.
+ *
+ * Production behaviour assumed: `SCRIPT_VARIABLES['orphan-marker-check-job']` is exactly
+ * `['ORPHAN_CHECK_WORKSPACE_ID']`, read by no other script; the variable is required (a blank
+ * value counts as missing) and must be a dashed lower-case GUID. Every refusal is a
+ * `FixedMessageError`: `ORPHAN_CHECK_WORKSPACE_ID is required.` or a message starting with
+ * `ORPHAN_CHECK_WORKSPACE_ID is malformed`. The managed identity's `AZURE_CLIENT_ID` is a platform
+ * identity variable every job receives (task 6.1), read by the entry point, not declared here;
+ * the telemetry refusal lives in the entry point too (`scripts-smoke.test.ts`).
+ */
+describe('orphan-marker-check-job script configuration (046 task 10a.4, design D19, Q96)', () => {
+  const ORPHAN_SCRIPT = 'orphan-marker-check-job';
+  /** The script as the loader names it; widened so that this block compiles before it is declared. */
+  const ORPHAN_SCRIPT_NAME = ORPHAN_SCRIPT as string as keyof typeof SCRIPT_VARIABLES;
+  const ORPHAN_VARIABLE = 'ORPHAN_CHECK_WORKSPACE_ID';
+  const WORKSPACE_ID = 'c0ffee00-1234-4abc-8def-0123456789ab';
+  /** Every other script's variables, valid, the identity and telemetry variables and a window. */
+  const OTHER_ENV = {
+    ...FULL_ENV,
+    PURGE_DATABASE_URL: 'postgres://purge@localhost:5432/purge-db',
+    REVERSAL_DATABASE_URL: 'postgres://reversal@localhost:5432/reversal-db',
+    PURGE_WARNING_DATABASE_URL: 'postgres://purge-warning@localhost:5432/purge-warning-db',
+    IDENTITY_TOKEN_HMAC_SECRET: 'orphan-block-identity-hmac-secret-0123456789',
+    EMAIL_PROVIDER: 'none',
+    RATE_LIMIT_PRUNE_DATABASE_URL: 'postgres://rate-limit-prune@localhost:5432/prune-db',
+    AZURE_CLIENT_ID: '00000000-0000-4000-8000-0000000c11d0',
+    TAYZU_TELEMETRY_DISABLED: 'false',
+    OTEL_EXPORTER_OTLP_ENDPOINT: 'http://collector.example.test:4318',
+    NODE_ENV: 'production',
+    RATE_LIMIT_WINDOW_SECONDS: '60',
+  } as const;
+
+  const SCRIPTS = Object.keys(SCRIPT_VARIABLES) as (keyof typeof SCRIPT_VARIABLES)[];
+
+  /** The orphan-marker check's declaration; empty while it has none. */
+  function declaredByOrphan(): readonly string[] {
+    return (
+      (SCRIPT_VARIABLES as Readonly<Record<string, readonly string[] | undefined>>)[
+        ORPHAN_SCRIPT
+      ] ?? []
+    );
+  }
+
+  /** `loadScriptConfig` for the orphan-marker check, once the script is declared. */
+  function loadOrphan(env: Readonly<Record<string, string | undefined>>) {
+    expect(SCRIPTS, 'SCRIPT_VARIABLES declares orphan-marker-check-job').toContain(ORPHAN_SCRIPT);
+    return loadScriptConfig(ORPHAN_SCRIPT_NAME, env);
+  }
+
+  function errorOf(run: () => unknown): unknown {
+    try {
+      run();
+    } catch (error) {
+      return error;
+    }
+    return undefined;
+  }
+
+  /** The enumerated words (`none`, `false`, `production`) and the small number may be named. */
+  const ENUMERATED = new Set([
+    'EMAIL_PROVIDER',
+    'TAYZU_TELEMETRY_DISABLED',
+    'NODE_ENV',
+    'RATE_LIMIT_WINDOW_SECONDS',
+  ]);
+
+  function expectNoValue(message: string, extra: readonly string[] = []): void {
+    const values = [
+      ...Object.entries({ ...OTHER_ENV, [ORPHAN_VARIABLE]: WORKSPACE_ID })
+        .filter(([name]) => !ENUMERATED.has(name))
+        .map(([, value]) => value),
+      ...extra,
+    ].filter((value) => value.trim() !== '');
+    for (const [index, value] of values.entries()) {
+      expect(message.includes(value), `the message must not hold value #${String(index)}`).toBe(
+        false,
+      );
+    }
+  }
+
+  describe('the job declares only its own variable', () => {
+    it('declares exactly ORPHAN_CHECK_WORKSPACE_ID', () => {
+      expect(SCRIPTS).toContain(ORPHAN_SCRIPT);
+      expect([...declaredByOrphan()]).toEqual([ORPHAN_VARIABLE]);
+    });
+
+    it('declares no database URL, signing key, email variable, operator id, identity or telemetry variable: it has no database access', () => {
+      const declared = declaredByOrphan();
+      expect(declared.length, 'the script is declared').toBeGreaterThan(0);
+      for (const name of [
+        'DATABASE_URL',
+        'AUTH_DATABASE_URL',
+        'PURGE_DATABASE_URL',
+        'REVERSAL_DATABASE_URL',
+        'PURGE_WARNING_DATABASE_URL',
+        'RATE_LIMIT_PRUNE_DATABASE_URL',
+        'MIGRATION_DATABASE_URL',
+        'BETTER_AUTH_SECRETS',
+        'BETTER_AUTH_SECRET',
+        'IDENTITY_TOKEN_HMAC_SECRET',
+        'CERBOS_ADDRESS',
+        'TAYZU_OPERATOR_ID',
+        'EMAIL_PROVIDER',
+        'ACS_ENDPOINT',
+        'ACS_CONNECTION_STRING',
+        'AZURE_CLIENT_ID',
+        'TAYZU_TELEMETRY_DISABLED',
+        'OTEL_EXPORTER_OTLP_ENDPOINT',
+      ]) {
+        expect(declared, name).not.toContain(name);
+      }
+      expect(
+        declared.filter((name) => name.endsWith('_DATABASE_URL') || name === 'DATABASE_URL'),
+        'no database URL of any role',
+      ).toEqual([]);
+    });
+
+    it('ORPHAN_CHECK_WORKSPACE_ID is declared by the orphan-marker check alone', () => {
+      expect(SCRIPTS).toContain(ORPHAN_SCRIPT);
+      for (const script of SCRIPTS) {
+        const declared = SCRIPT_VARIABLES[script] as readonly string[];
+        expect(declared.includes(ORPHAN_VARIABLE), script).toBe(script === ORPHAN_SCRIPT_NAME);
+      }
+    });
+  });
+
+  describe('the job reads only its own variable', () => {
+    it('reads ORPHAN_CHECK_WORKSPACE_ID and nothing else, beside every other script variable, the identity and telemetry variables and a window', () => {
+      const { env, reads } = recordingEnv({ ...OTHER_ENV, [ORPHAN_VARIABLE]: WORKSPACE_ID });
+      loadOrphan(env);
+      expect(declaredReads(reads)).toEqual([ORPHAN_VARIABLE]);
+    });
+
+    it('returns exactly its own variable, unchanged, when every variable is set', () => {
+      const config: Record<string, string | undefined> = loadOrphan({
+        ...OTHER_ENV,
+        [ORPHAN_VARIABLE]: WORKSPACE_ID,
+      });
+      expect(config).toEqual({ [ORPHAN_VARIABLE]: WORKSPACE_ID });
+    });
+
+    it('succeeds with only its own variable set', () => {
+      expect(
+        loadOrphan({
+          [ORPHAN_VARIABLE]: WORKSPACE_ID,
+        }),
+      ).toEqual({ [ORPHAN_VARIABLE]: WORKSPACE_ID });
+    });
+
+    it('no other script reads ORPHAN_CHECK_WORKSPACE_ID', () => {
+      expect(SCRIPTS).toContain(ORPHAN_SCRIPT);
+      for (const script of SCRIPTS.filter((name) => name !== ORPHAN_SCRIPT_NAME)) {
+        const { env, reads } = recordingEnv({ ...OTHER_ENV, [ORPHAN_VARIABLE]: WORKSPACE_ID });
+        const config: Record<string, string | undefined> = loadScriptConfig(script, env);
+        expect(reads.has(ORPHAN_VARIABLE), script).toBe(false);
+        expect(Object.values(config), script).not.toContain(WORKSPACE_ID);
+      }
+    });
+
+    it('a missing ORPHAN_CHECK_WORKSPACE_ID fails only the orphan-marker check', () => {
+      expect(() => loadOrphan({ ...OTHER_ENV })).toThrow('ORPHAN_CHECK_WORKSPACE_ID is required');
+      for (const script of SCRIPTS.filter((name) => name !== ORPHAN_SCRIPT_NAME)) {
+        expect(() => loadScriptConfig(script, { ...OTHER_ENV }), script).not.toThrow();
+      }
+    });
+  });
+
+  describe('a missing, blank or malformed ORPHAN_CHECK_WORKSPACE_ID is refused, naming the variable and never a value', () => {
+    it('refuses a missing value with the fixed message, beside every other variable', () => {
+      const error = errorOf(() => loadOrphan({ ...OTHER_ENV }));
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toBe('ORPHAN_CHECK_WORKSPACE_ID is required.');
+      expectNoValue(message);
+    });
+
+    it('refuses an empty environment with the same fixed message', () => {
+      const error = errorOf(() => loadOrphan({}));
+      expect(error).toBeInstanceOf(FixedMessageError);
+      expect((error as Error).message).toBe('ORPHAN_CHECK_WORKSPACE_ID is required.');
+    });
+
+    it.each(['', '   ', '\t\n'])('a blank value (%j) counts as missing', (blank) => {
+      const error = errorOf(() =>
+        loadOrphan({
+          ...OTHER_ENV,
+          [ORPHAN_VARIABLE]: blank,
+        }),
+      );
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toBe('ORPHAN_CHECK_WORKSPACE_ID is required.');
+      expectNoValue(message);
+    });
+
+    it.each([
+      { label: 'a word', value: 'tayzu-production-log' },
+      { label: 'a GUID without dashes', value: 'c0ffee0012344abc8def0123456789ab' },
+      { label: 'a braced GUID', value: `{${WORKSPACE_ID}}` },
+      { label: 'a GUID one digit short', value: WORKSPACE_ID.slice(0, -1) },
+      { label: 'a GUID one digit long', value: `${WORKSPACE_ID}0` },
+      { label: 'a non-hex digit', value: `${WORKSPACE_ID.slice(0, -1)}g` },
+      { label: 'a GUID with a path after it', value: `${WORKSPACE_ID}/query?timespan=P1D` },
+      { label: 'a path before a GUID', value: `../${WORKSPACE_ID}` },
+      { label: 'a GUID with surrounding space', value: ` ${WORKSPACE_ID} ` },
+      { label: 'a GUID with a line break', value: `${WORKSPACE_ID}\nX-Injected: 1` },
+      {
+        label: 'a resource id',
+        value:
+          '/subscriptions/0000/resourceGroups/tayzu-sandbox/providers/Microsoft.OperationalInsights/workspaces/tayzu-sandbox-log',
+      },
+    ])('refuses $label: not a GUID, with a fixed message that holds no value', ({ value }) => {
+      const error = errorOf(() =>
+        loadOrphan({
+          ...OTHER_ENV,
+          [ORPHAN_VARIABLE]: value,
+        }),
+      );
+      expect(error, 'a malformed workspace id is refused').toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message.startsWith('ORPHAN_CHECK_WORKSPACE_ID is malformed'), message).toBe(true);
+      expectNoValue(message, [value, value.trim()]);
+      expect(message, 'not even the GUID part of the value').not.toContain(WORKSPACE_ID);
+      expect(message, 'no part of the value').not.toMatch(/c0ffee|tayzu-|subscriptions|query/);
+    });
+
+    it('accepts a dashed lower-case GUID, as Azure reports a workspace customer id', () => {
+      for (const id of [
+        WORKSPACE_ID,
+        SAMPLE_WORKSPACE_ID,
+        '00000000-0000-0000-0000-000000000000',
+      ]) {
+        expect(
+          loadOrphan({
+            [ORPHAN_VARIABLE]: id,
+          }),
+          id,
+        ).toEqual({ [ORPHAN_VARIABLE]: id });
+      }
+    });
+
+    it('refuses a set ACS_CONNECTION_STRING with the fixed message that never holds the value (048 D13)', () => {
+      const accessKey = 'orphan-acs-access-key-value-0123456789';
+      const error = errorOf(() =>
+        loadOrphan({
+          [ORPHAN_VARIABLE]: WORKSPACE_ID,
+          ACS_CONNECTION_STRING: `endpoint=https://orphan.example.test/;accesskey=${accessKey}`,
         }),
       );
       expect(error).toBeInstanceOf(FixedMessageError);

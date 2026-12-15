@@ -547,25 +547,30 @@ a Secret-class variable is set as a plain value or left to the job's start,
 or when a reference carries anything besides `name` and `keyVaultSecret`. The
 values are set out of band in `049`.
 
-| Workload (Container Apps)       | Kind | Identity           | Variable                                | Key Vault secret                        |
-| ------------------------------- | ---- | ------------------ | --------------------------------------- | --------------------------------------- |
-| `tayzu-api`                     | App  | `api`              | `DATABASE_URL`                          | `database-url`                          |
-|                                 |      |                    | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
-|                                 |      |                    | `BETTER_AUTH_SECRETS`                   | `better-auth-secrets`                   |
-|                                 |      |                    | `VISMA_CONNECT_CLIENT_SECRET`           | `visma-connect-client-secret`           |
-|                                 |      |                    | `IDENTITY_TOKEN_HMAC_SECRET`            | `identity-token-hmac-secret`            |
-| `tayzu-otel-collector`          | App  | `otel-collector`   | `APPLICATIONINSIGHTS_CONNECTION_STRING` | `applicationinsights-connection-string` |
-| `tayzu-migrate`                 | Job  | `migrate`          | `MIGRATION_DATABASE_URL`                | `migration-database-url`                |
-| `tayzu-backfill-user-blueprint` | Job  | `backfill`         | `DATABASE_URL`                          | `database-url`                          |
-|                                 |      |                    | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
-| `tayzu-reconcile-users`         | Job  | `reconcile`        | `DATABASE_URL`                          | `database-url`                          |
-|                                 |      |                    | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
-| `tayzu-cancel-org-deletion`     | Job  | `reversal`         | `REVERSAL_DATABASE_URL`                 | `reversal-database-url`                 |
-| `tayzu-purge`                   | Job  | `purge`            | `PURGE_DATABASE_URL`                    | `purge-database-url`                    |
-| `tayzu-purge-warning`           | Job  | `purge-warning`    | `PURGE_WARNING_DATABASE_URL`            | `purge-warning-database-url`            |
-|                                 |      |                    | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
-|                                 |      |                    | `IDENTITY_TOKEN_HMAC_SECRET`            | `identity-token-hmac-secret`            |
-| `tayzu-rate-limit-prune`        | Job  | `rate-limit-prune` | `RATE_LIMIT_PRUNE_DATABASE_URL`         | `rate-limit-prune-database-url`         |
+| Workload (Container Apps)       | Kind | Identity              | Variable                                | Key Vault secret                        |
+| ------------------------------- | ---- | --------------------- | --------------------------------------- | --------------------------------------- |
+| `tayzu-api`                     | App  | `api`                 | `DATABASE_URL`                          | `database-url`                          |
+|                                 |      |                       | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
+|                                 |      |                       | `BETTER_AUTH_SECRETS`                   | `better-auth-secrets`                   |
+|                                 |      |                       | `VISMA_CONNECT_CLIENT_SECRET`           | `visma-connect-client-secret`           |
+|                                 |      |                       | `IDENTITY_TOKEN_HMAC_SECRET`            | `identity-token-hmac-secret`            |
+| `tayzu-otel-collector`          | App  | `otel-collector`      | `APPLICATIONINSIGHTS_CONNECTION_STRING` | `applicationinsights-connection-string` |
+| `tayzu-migrate`                 | Job  | `migrate`             | `MIGRATION_DATABASE_URL`                | `migration-database-url`                |
+| `tayzu-backfill-user-blueprint` | Job  | `backfill`            | `DATABASE_URL`                          | `database-url`                          |
+|                                 |      |                       | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
+| `tayzu-reconcile-users`         | Job  | `reconcile`           | `DATABASE_URL`                          | `database-url`                          |
+|                                 |      |                       | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
+| `tayzu-cancel-org-deletion`     | Job  | `reversal`            | `REVERSAL_DATABASE_URL`                 | `reversal-database-url`                 |
+| `tayzu-purge`                   | Job  | `purge`               | `PURGE_DATABASE_URL`                    | `purge-database-url`                    |
+| `tayzu-purge-warning`           | Job  | `purge-warning`       | `PURGE_WARNING_DATABASE_URL`            | `purge-warning-database-url`            |
+|                                 |      |                       | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
+|                                 |      |                       | `IDENTITY_TOKEN_HMAC_SECRET`            | `identity-token-hmac-secret`            |
+| `tayzu-rate-limit-prune`        | Job  | `rate-limit-prune`    | `RATE_LIMIT_PRUNE_DATABASE_URL`         | `rate-limit-prune-database-url`         |
+| `tayzu-orphan-marker-check`     | Job  | `orphan-marker-check` | None                                    | None                                    |
+
+The orphan-marker check reads no secret: its identity queries the Log
+Analytics workspace through the `Tayzu Orphan Marker Reader` role (`046`
+design D19; see [Azure role assignments](#azure-role-assignments)).
 
 Two of these secrets are not in the [Inventory](#inventory), because
 `apps/api` does not read them:
@@ -678,7 +683,7 @@ sets once that person is named (Q49).
   `Microsoft.Authorization/roleDefinitions/read`, `/write` and `/delete`
   (Q92), because Contributor excludes `Microsoft.Authorization/*/Write` and
   Role Based Access Control Administrator writes only assignments, so without
-  it the apply could not create the four custom roles of the IaC. Its
+  it the apply could not create the five custom roles of the IaC. Its
   bootstrap rights also cover the subscription-level resources of D16 (the
   Defender for Cloud plans, the Activity Log diagnostic setting and the
   budget); the design names no role for them, so the bootstrap records the
@@ -723,6 +728,11 @@ create or delete a role assignment only when all of these hold:
   `Tayzu Release` and `Tayzu Migration Starter` (Q75, Q91);
 - the maintenance identity receives only `Tayzu Maintenance Job Starter`
   (Q75);
+- the role is named by its fixed id (Q93), so the bootstrap lists the ids of
+  the five custom roles, `Tayzu ACS Email Sender`,
+  `Tayzu Maintenance Job Starter`, `Tayzu Release`, `Tayzu Migration Starter`
+  and `Tayzu Orphan Marker Reader` (D19), next to the built-in roles; see
+  [Azure role assignments](#azure-role-assignments) for how to compute them;
 - the tenant's Azure Container Instance service principal
   (`container_instance_principal_object_id`) receives only its three
   assignments of D17: Network Contributor on the VNET and on the network
@@ -783,11 +793,12 @@ N22).
   that the role is enough for the REST/SDK send path.
 - **The apply identity could widen a custom role definition (Q92).** Its
   role-definition role lets it change the actions of `Tayzu ACS Email Sender`,
-  `Tayzu Maintenance Job Starter`, `Tayzu Release` or
-  `Tayzu Migration Starter`. Its condition still caps which roles it assigns
-  and to whom. The definitions stay in the IaC, under drift detection and
-  their policies (`TAYZU_ACS_001`, `TAYZU_ID_004`, `TAYZU_ID_005`), and `049`
-  checks the bootstrap role.
+  `Tayzu Maintenance Job Starter`, `Tayzu Release`,
+  `Tayzu Migration Starter` or `Tayzu Orphan Marker Reader`. Its condition
+  still caps which roles it assigns and to whom. The definitions stay in the
+  IaC, under drift detection and their policies (`TAYZU_ACS_001`,
+  `TAYZU_ID_004`, `TAYZU_ID_005`, `TAYZU_ID_006`), and `049` checks the
+  bootstrap role.
 
 ## Azure role assignments
 
@@ -795,7 +806,7 @@ Every Azure role assignment of an environment, from the bootstrap and from the
 IaC. "Gate" is when the assignment exists: by hand in the bootstrap, on every
 `apply` (Always), or only once the per-environment variable
 `workload_secrets_ready` is true (N10), after `049` has set the secret values.
-With the gate on, the IaC creates 50 assignments: the 17 "Always" ones and 33
+With the gate on, the IaC creates 53 assignments: the 18 "Always" ones and 35
 behind the gate.
 
 | Principal                                                                             | Role                                                                                         | Scope                                                                                                | Gate                     | Module                                                                 | Design                      |
@@ -809,15 +820,16 @@ behind the gate.
 | Apply identity                                                                        | Write on blobs (the design names no role)                                                    | Its environment's state container                                                                    | Bootstrap                | By hand                                                                | D2, N6                      |
 | Apply identity                                                                        | Key Vault Crypto User, or a custom role with `keys/encrypt/action` and `keys/decrypt/action` | Its environment's state key in the bootstrap key vault                                               | Bootstrap                | By hand                                                                | D2, Q30                     |
 | Apply identity                                                                        | The rights over the subscription-level resources (the design names no role)                  | The subscription                                                                                     | Bootstrap                | By hand                                                                | D16                         |
-| Each of the nine workload identities (`tayzu-<workload>-id`)                          | AcrPull                                                                                      | The registry `tayzu<environment>acr`                                                                 | Always                   | `identities` (`acr_pull`)                                              | D5, Q39                     |
+| Each of the ten workload identities (`tayzu-<workload>-id`)                           | AcrPull                                                                                      | The registry `tayzu<environment>acr`                                                                 | Always                   | `identities` (`acr_pull`)                                              | D5, Q39                     |
 | Release identity (`release_identity_principal_id`)                                    | AcrPush                                                                                      | The registry                                                                                         | Always                   | `identities` (`acr_push`)                                              | D5; Q39, Q46, Q75, Q76      |
 | A workload identity, once per identity and secret of `infra/workloads.json` (17)      | Key Vault Secrets User                                                                       | One secret of `tayzu-<environment>-kv`                                                               | `workload_secrets_ready` | `identities` (`secret_read`)                                           | D4, D5, D8; N10             |
 | The `otel-collector` identity                                                         | Monitoring Metrics Publisher                                                                 | The Application Insights component `tayzu-<environment>-appi`                                        | Always                   | `identities` (`collector_ingestion`)                                   | D5, Q65                     |
 | Maintenance identity (`maintenance_identity_principal_id`)                            | `Tayzu Maintenance Job Starter`                                                              | Each of `tayzu-backfill-user-blueprint`, `tayzu-reconcile-users` and `tayzu-cancel-org-deletion` (3) | `workload_secrets_ready` | `containers` (`maintenance_job_starter`)                               | D5, C4; Q75, Q76            |
-| Release identity                                                                      | `Tayzu Release`                                                                              | `tayzu-api`, `tayzu-otel-collector` and each of the seven jobs (9)                                   | `workload_secrets_ready` | `containers` (`release_api`, `release_otel_collector`, `release_jobs`) | D5, D9; Q46, Q91            |
+| Release identity                                                                      | `Tayzu Release`                                                                              | `tayzu-api`, `tayzu-otel-collector` and each of the eight jobs (10)                                  | `workload_secrets_ready` | `containers` (`release_api`, `release_otel_collector`, `release_jobs`) | D5, D9; Q46, Q91            |
 | Release identity                                                                      | `Tayzu Migration Starter`                                                                    | `tayzu-migrate`                                                                                      | `workload_secrets_ready` | `containers` (`migration_starter`)                                     | D9, Q91                     |
 | The `api` and `purge-warning` identities (2)                                          | `Tayzu ACS Email Sender`                                                                     | The ACS resource `tayzu-<environment>-acs`                                                           | `workload_secrets_ready` | `email` (`acs_email_sender`)                                           | D5, Q55                     |
 | Operator group (`operator_group_object_id`)                                           | `Tayzu ACS Email Sender`                                                                     | The ACS resource                                                                                     | `workload_secrets_ready` | `email` (`operator_acs_email_sender`)                                  | D5, Q80                     |
+| The `orphan-marker-check` identity                                                    | `Tayzu Orphan Marker Reader`                                                                 | The Log Analytics workspace `tayzu-<environment>-log`                                                | `workload_secrets_ready` | `monitoring` (`orphan_marker_reader`)                                  | D19; Q93, Q96, Q101         |
 | Operator group                                                                        | Reader                                                                                       | The Cloud Shell network profile                                                                      | Always                   | `operator` (`operator_network_profile_reader`)                         | D17, Q80                    |
 | Operator group                                                                        | Reader                                                                                       | The Cloud Shell relay `tayzu-<environment>-shell-relay`                                              | Always                   | `operator` (`operator_relay_reader`)                                   | D17, Q80                    |
 | Operator group                                                                        | Storage Account Key Operator Service Role                                                    | The Cloud Shell storage account `tayzu<environment>shell`                                            | Always                   | `operator` (`operator_storage_key_operator`)                           | D17; Q78, Q80               |
@@ -825,23 +837,24 @@ behind the gate.
 | Azure Container Instance service principal                                            | Network Contributor                                                                          | The Cloud Shell network profile                                                                      | Always                   | `operator` (`container_instance_network_profile_network_contributor`)  | D17, Q79                    |
 | Azure Container Instance service principal                                            | Contributor                                                                                  | The Cloud Shell relay                                                                                | Always                   | `operator` (`container_instance_relay_contributor`)                    | D17, Q79                    |
 
-The four custom role definitions of the IaC:
+The five custom role definitions of the IaC:
 
-| Role                            | Actions (no data actions)                                                                                                                                  | Assignable at                   | Gate                     | Module       |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ------------------------ | ------------ |
-| `Tayzu ACS Email Sender`        | `Microsoft.Communication/CommunicationServices/Read`, `Microsoft.Communication/CommunicationServices/Write`, `Microsoft.Communication/EmailServices/write` | The ACS resource                | Always                   | `email`      |
-| `Tayzu Maintenance Job Starter` | `Microsoft.App/jobs/read`, `Microsoft.App/jobs/start/action`                                                                                               | The three maintenance jobs      | `workload_secrets_ready` | `containers` |
-| `Tayzu Release`                 | `Microsoft.App/containerApps/read`, `Microsoft.App/containerApps/write`, `Microsoft.App/jobs/read`, `Microsoft.App/jobs/write`                             | The two apps and the seven jobs | `workload_secrets_ready` | `containers` |
-| `Tayzu Migration Starter`       | `Microsoft.App/jobs/read`, `Microsoft.App/jobs/start/action`, `Microsoft.App/jobs/executions/read`                                                         | `tayzu-migrate`                 | `workload_secrets_ready` | `containers` |
+| Role                            | Actions (no data actions)                                                                                                                                               | Assignable at                   | Gate                     | Module       |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ------------------------ | ------------ |
+| `Tayzu ACS Email Sender`        | `Microsoft.Communication/CommunicationServices/Read`, `Microsoft.Communication/CommunicationServices/Write`, `Microsoft.Communication/EmailServices/write`              | The ACS resource                | Always                   | `email`      |
+| `Tayzu Maintenance Job Starter` | `Microsoft.App/jobs/read`, `Microsoft.App/jobs/start/action`                                                                                                            | The three maintenance jobs      | `workload_secrets_ready` | `containers` |
+| `Tayzu Release`                 | `Microsoft.App/containerApps/read`, `Microsoft.App/containerApps/write`, `Microsoft.App/jobs/read`, `Microsoft.App/jobs/write`                                          | The two apps and the eight jobs | `workload_secrets_ready` | `containers` |
+| `Tayzu Migration Starter`       | `Microsoft.App/jobs/read`, `Microsoft.App/jobs/start/action`, `Microsoft.App/jobs/executions/read`                                                                      | `tayzu-migrate`                 | `workload_secrets_ready` | `containers` |
+| `Tayzu Orphan Marker Reader`    | `Microsoft.OperationalInsights/workspaces/read`, `Microsoft.OperationalInsights/workspaces/query/read`, `Microsoft.OperationalInsights/workspaces/query/AppTraces/read` | The Log Analytics workspace     | Always                   | `monitoring` |
 
 Each custom role definition has a fixed id (Q93), so the bootstrap can name it
 in the apply identity's condition before the first apply, and a recreated
 definition keeps it. The id is
 `uuidv5("url", "https://tayzu.dev/<environment>/role/<key>")`, with the keys
-`acs-email-sender`, `maintenance-job-starter`, `release` and
-`migration-starter`, and `<environment>` as `sandbox` or `production`. To
-compute one for the condition, run `tofu console` in `infra/` and evaluate the
-same expression, for example
+`acs-email-sender`, `maintenance-job-starter`, `release`, `migration-starter`
+and `orphan-marker-reader` (D19), and `<environment>` as `sandbox` or
+`production`. To compute one for the condition, run `tofu console` in
+`infra/` and evaluate the same expression, for example
 `uuidv5("url", "https://tayzu.dev/production/role/release")`.
 `apps/api/src/infra-identities.test.ts` pins the derivation.
 

@@ -139,6 +139,24 @@
           "keyVaultSecret": "rate-limit-prune-database-url"
         }
       ]
+    },
+    "tayzu-orphan-marker-check": {
+      "script": "identity:orphan-marker-check",
+      "command": ["--import", "tsx", "scripts/orphan-marker-check-job.ts"],
+      "identity": "orphan-marker-check",
+      "sidecar": false,
+      "schedule": { "cron": "0 3 * * *" },
+      "env": [
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-orphan-marker-check" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" },
+        { "name": "ORPHAN_CHECK_WORKSPACE_ID", "value": "${orphan_check_workspace_id}" }
+      ],
+      "secrets": []
     }
   },
   "apps": {

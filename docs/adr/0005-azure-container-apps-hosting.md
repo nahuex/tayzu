@@ -35,9 +35,9 @@ The workloads `046` has to host are small and few: one application,
 `apps/api`, which serves the API and the web app on one origin
 ([ADR-0025](0025-same-origin-web-hosting.md)) with a Cerbos sidecar; the
 OpenTelemetry Collector ([ADR-0030](0030-telemetry-path-through-a-collector.md));
-and seven short-lived scripts that run as jobs: the migrations, two operator
-maintenance jobs, the org-deletion reversal, the purge, the pre-purge warning
-and the rate-limit prune. Tayzu is developed mostly by Claude Code under human
+and eight short-lived scripts that run as jobs: the migrations, two operator
+maintenance jobs, the org-deletion reversal, the purge, the pre-purge warning,
+the rate-limit prune and the orphan-marker check (D19, Q96). Tayzu is developed mostly by Claude Code under human
 review, without a team that operates clusters.
 
 ## Decision
@@ -62,7 +62,7 @@ Tayzu runs on **Azure Container Apps**, one environment per Azure environment
      `GET /healthz`; an ingress reachable only from the VNET;
    - `tayzu-otel-collector`: exactly one replica (Q44), with an ingress
      reachable only from the Container Apps and Cloud Shell subnets (Q67).
-3. **Seven jobs** (D6, Q87), from `infra/workloads.json`, each with its own
+3. **Eight jobs** (D6, Q87, Q96), from `infra/workloads.json`, each with its own
    identity and only the variables its script declares:
 
    | Job                             | Trigger                                                                                        | Cerbos sidecar |
@@ -74,11 +74,12 @@ Tayzu runs on **Azure Container Apps**, one environment per Azure environment
    | `tayzu-purge`                   | Manual, started by nothing, until `purge_job_enabled` is true; then a daily schedule (H2, Q87) | No             |
    | `tayzu-purge-warning`           | Daily schedule                                                                                 | No             |
    | `tayzu-rate-limit-prune`        | Daily schedule                                                                                 | No             |
+   | `tayzu-orphan-marker-check`     | Daily schedule (D19, Q96)                                                                      | No             |
 
 4. **One user-assigned managed identity per workload** (D5): `api`,
    `otel-collector`, `migrate`, `backfill`, `reconcile`, `reversal`, `purge`,
-   `purge-warning` and `rate-limit-prune`, named `tayzu-<workload>-id`. Each
-   pulls images with `AcrPull` and reads only the Key Vault secrets it
+   `purge-warning`, `rate-limit-prune` and `orphan-marker-check`, named
+   `tayzu-<workload>-id`. Each pulls images with `AcrPull` and reads only the Key Vault secrets it
    declares, through versionless Key Vault references and an assignment
    scoped to each secret. No workload identity holds a broad role.
 5. **Azure Container Registry Standard** (D5, Q39), `tayzu<environment>acr`,
@@ -94,7 +95,7 @@ Tayzu runs on **Azure Container Apps**, one environment per Azure environment
    cannot reach the private database.
 7. **Separate pipeline identities** (D5, D9; Q46, Q91): the release identity
    holds only `AcrPush`, the custom `Tayzu Release` role (read and write on
-   the two apps and seven jobs) and `Tayzu Migration Starter` (start
+   the two apps and eight jobs) and `Tayzu Migration Starter` (start
    `tayzu-migrate` and read its executions); the maintenance identity holds
    only `Tayzu Maintenance Job Starter` on the three maintenance jobs. The
    bootstrap and every role assignment are recorded in
@@ -113,11 +114,11 @@ are assessed now, against what `046` needs.
 - **Azure Kubernetes Service.** It offers every hosting shape Tayzu could
   need, but Tayzu would operate the cluster: node pools, upgrades, an ingress
   controller and the cluster's own access control, for one application, one
-  collector and seven jobs, with no team that runs clusters. Rejected for
+  collector and eight jobs, with no team that runs clusters. Rejected for
   now, as `project.md` says; a revisit starts from the same container
   images.
 - **Azure App Service (Web App for Containers).** It hosts the API, but its
-  background jobs run inside an app and share its identity, so the seven jobs
+  background jobs run inside an app and share its identity, so the eight jobs
   could not each hold only their own identity and secrets without a second
   service. Rejected.
 - **Azure Container Instances.** A container group per workload, with no
@@ -127,7 +128,7 @@ are assessed now, against what `046` needs.
 
 ## Consequences
 
-- **Jobs scale to zero.** The seven jobs cost nothing between runs, and each
+- **Jobs scale to zero.** The eight jobs cost nothing between runs, and each
   holds only its own identity and secrets. A sidecar in a job raises the
   question whether the execution completes while the sidecar keeps running
   (A7), so the collector is a central app rather than a sidecar per workload

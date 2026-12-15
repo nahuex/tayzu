@@ -34,6 +34,7 @@ locals {
     "tayzu-purge",
     "tayzu-purge-warning",
     "tayzu-rate-limit-prune",
+    "tayzu-orphan-marker-check",
   ])
 }
 
@@ -92,6 +93,7 @@ resource "azurerm_role_definition" "release" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -111,6 +113,7 @@ resource "azurerm_role_definition" "release_reordered" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
@@ -192,6 +195,7 @@ resource "azurerm_role_definition" "job_start" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -218,6 +222,7 @@ resource "azurerm_role_definition" "app_delete" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -244,6 +249,7 @@ resource "azurerm_role_definition" "role_assignment_write" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -273,6 +279,7 @@ resource "azurerm_role_definition" "apps_wildcard" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -293,6 +300,7 @@ resource "azurerm_role_definition" "star" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -319,6 +327,7 @@ resource "azurerm_role_definition" "data_action" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -345,6 +354,7 @@ resource "azurerm_role_definition" "read_only" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -365,6 +375,7 @@ resource "azurerm_role_definition" "no_job_write" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -389,6 +400,7 @@ resource "azurerm_role_definition" "lowercase_actions" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -417,6 +429,7 @@ resource "azurerm_role_definition" "no_collector" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -442,6 +455,7 @@ resource "azurerm_role_definition" "other_app_for_collector" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -460,6 +474,34 @@ resource "azurerm_role_definition" "no_migrate" {
   assignable_scopes = [
     azurerm_container_app.api[0].id,
     azurerm_container_app.otel_collector[0].id,
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+    azurerm_container_app_job.this["tayzu-purge-warning"].id,
+    azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
+  ]
+
+  permissions {
+    actions = [
+      "Microsoft.App/containerApps/read",
+      "Microsoft.App/containerApps/write",
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/write",
+    ]
+  }
+}
+
+# The nine scopes of task 7.5, without the orphan-marker check's job, which
+# the release updates too (design D9, D19; Q101).
+resource "azurerm_role_definition" "no_orphan_marker_check" {
+  name  = "Tayzu Release"
+  scope = local.resource_group_id
+  assignable_scopes = [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.otel_collector[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
     azurerm_container_app_job.this["tayzu-reconcile-users"].id,
     azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
@@ -491,6 +533,7 @@ resource "azurerm_role_definition" "purge_twice" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -516,6 +559,7 @@ resource "azurerm_role_definition" "resource_group_too" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
     local.resource_group_id,
   ]
 
@@ -557,6 +601,7 @@ resource "azurerm_role_definition" "built_ids" {
     "${local.resource_group_id}/providers/Microsoft.App/jobs/tayzu-purge",
     "${local.resource_group_id}/providers/Microsoft.App/jobs/tayzu-purge-warning",
     "${local.resource_group_id}/providers/Microsoft.App/jobs/tayzu-rate-limit-prune",
+    "${local.resource_group_id}/providers/Microsoft.App/jobs/tayzu-orphan-marker-check",
   ]
 
   permissions {

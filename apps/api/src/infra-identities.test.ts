@@ -47,8 +47,9 @@
  *     are exactly the manifest's (each app's and job's `identity` with each `keyVaultSecret`
  *     it declares), no more, no fewer, none twice; with the gate off, none.
  * - One identity per workload: the identities module's `azurerm_user_assigned_identity`
- *   instances are D5's nine, named `tayzu-<workload>-id`; the manifest's apps and jobs name
- *   exactly those nine, one each; each app and job of the containers module runs under the
+ *   instances are D5's nine and, since task 10a.5 (design D19, Q101), the orphan-marker
+ *   check's `orphan-marker-check`, each named `tayzu-<workload>-id`; the manifest's apps and
+ *   jobs name exactly those ten, one each; each app and job of the containers module runs under the
  *   identity its manifest entry names, pulls with it, and reads through it exactly the Key
  *   Vault secrets that entry declares.
  * - Self-tests over `__fixtures__/checkov-id-00{1,2}/` and `__fixtures__/identities-pairs/`
@@ -146,9 +147,18 @@ import {
 } from './__fixtures__/release-role.js';
 import {
   loadInfraTree as loadInfraTreeAt,
+  scenarios,
   SENDER_ROLE_NAME,
   type InfraTree as EmailInfraTree,
 } from './__fixtures__/email-infra.js';
+import {
+  ORPHAN_CHECK_WORKLOAD,
+  ORPHAN_ROLE_ACTIONS,
+  ORPHAN_ROLE_KEY,
+  ORPHAN_ROLE_NAME,
+  readOrphanMarkerRole,
+  type OrphanRoleReading,
+} from './__fixtures__/orphan-marker-role.js';
 import {
   ENVIRONMENT_VARIABLE,
   readRoleDefinitionIds,
@@ -177,7 +187,10 @@ const SECRETS_USER_ROLE = 'Key Vault Secrets User';
 /** The built-in Key Vault Secrets User role's id. */
 const SECRETS_USER_ROLE_ID = '4633458b-17de-408a-b874-0445c86b69e6';
 
-/** D5: "One user-assigned managed identity per workload". */
+/**
+ * D5: "One user-assigned managed identity per workload", and D19: "a user-assigned identity
+ * for the job", the orphan-marker check's (task 10a.5, Q101).
+ */
 const WORKLOADS: readonly string[] = [
   'api',
   'otel-collector',
@@ -188,6 +201,7 @@ const WORKLOADS: readonly string[] = [
   'purge',
   'purge-warning',
   'rate-limit-prune',
+  'orphan-marker-check',
 ];
 
 /** D5, N10: the per-environment gate of the apps, the jobs and the secret-scoped reads. */
@@ -3093,10 +3107,11 @@ resource "azurerm_role_definition" "migration_starter" {
  *   named `Tayzu Release` holds exactly `Microsoft.App/containerApps/read`,
  *   `Microsoft.App/containerApps/write`, `Microsoft.App/jobs/read` and
  *   `Microsoft.App/jobs/write`, no wildcard, no data action, and its `assignable_scopes` are
- *   exactly nine references: `azurerm_container_app.api[0].id`,
+ *   exactly ten references: `azurerm_container_app.api[0].id`,
  *   `azurerm_container_app.otel_collector[0].id` and
- *   `azurerm_container_app_job.<name>["<job>"].id` for the seven jobs of
- *   `infra/workloads.json`; no other role definition holds `containerApps/write`,
+ *   `azurerm_container_app_job.<name>["<job>"].id` for the eight jobs of
+ *   `infra/workloads.json` (task 10a.5 adds `tayzu-orphan-marker-check`, design D9, D19;
+ *   Q101); no other role definition holds `containerApps/write`,
  *   `jobs/write` or a wildcard that could cover either. Zero failed checks in each
  *   environment, the gate off and on, and the policy evaluates and passes the release role in
  *   both. Q91: the role definition named `Tayzu Migration Starter` holds exactly
@@ -3110,9 +3125,9 @@ resource "azurerm_role_definition" "migration_starter" {
  *     `infra/modules/containers`, the module that declares the apps and the jobs;
  *   - it is created only with `workload_secrets_ready` on (one instance on, none off), as the
  *     apps and jobs are;
- *   - its scopes are exactly the two apps and the seven jobs, every app and job of the
+ *   - its scopes are exactly the two apps and the eight jobs, every app and job of the
  *     manifest, each one the containers module creates;
- *   - its assignments make exactly nine instances with the gate on, one per app and job, none
+ *   - its assignments make exactly ten instances with the gate on, one per app and job, none
  *     with the gate off; each is `principal_type = "ServicePrincipal"` with the principal the
  *     root variable `release_identity_principal_id`;
  *   - the migration starter role (Q91) likewise: exactly one definition, in the containers
@@ -3120,7 +3135,7 @@ resource "azurerm_role_definition" "migration_starter" {
  *     and exactly one assignment, at that job, gated, `ServicePrincipal`, to the root variable
  *     `release_identity_principal_id`;
  *   - that principal holds no other role assignment anywhere under `infra/` but its one
- *     `AcrPush` on the registry (task 5.5), the release role's nine and the migration starter
+ *     `AcrPush` on the registry (task 5.5), the release role's ten and the migration starter
  *     role's one, and no other role definition writes an app or a job;
  *   - the root's pipeline principal variables are only `maintenance_identity_principal_id`
  *     (Q76: the plan and apply identities have none), no role assignment declared in the root
@@ -3177,13 +3192,14 @@ const ID_005_FIXTURE = join(FIXTURES_ROOT, 'checkov-id-005');
 
 /**
  * D5, D9: the apps and the jobs the release updates, every app and job of
- * `infra/workloads.json`, sorted.
+ * `infra/workloads.json`, sorted; task 10a.5 adds the orphan-marker check's job (D19, Q101).
  */
 const RELEASE_TARGETS: readonly string[] = [
   'tayzu-api',
   'tayzu-backfill-user-blueprint',
   'tayzu-cancel-org-deletion',
   'tayzu-migrate',
+  'tayzu-orphan-marker-check',
   'tayzu-otel-collector',
   'tayzu-purge',
   'tayzu-purge-warning',
@@ -3224,7 +3240,7 @@ function manifestTargets(): string[] {
 const ID_005_PASSES: readonly SelfTestCase[] = [
   {
     resource: `${ROLE_DEFINITION}.release`,
-    why: 'the four actions, assignable at the two apps and the seven jobs listed one by one',
+    why: 'the four actions, assignable at the two apps and the eight jobs listed one by one',
   },
   {
     resource: `${ROLE_DEFINITION}.release_reordered`,
@@ -3271,6 +3287,10 @@ const ID_005_FAILS: readonly SelfTestCase[] = [
     why: 'assignable at another app instead of the collector',
   },
   { resource: `${ROLE_DEFINITION}.no_migrate`, why: 'not assignable at the migration job' },
+  {
+    resource: `${ROLE_DEFINITION}.no_orphan_marker_check`,
+    why: "not assignable at the orphan-marker check's job (D19, Q101)",
+  },
   {
     resource: `${ROLE_DEFINITION}.purge_twice`,
     why: 'the purge job twice instead of the warning job',
@@ -3447,7 +3467,7 @@ describe('infra: the release identity only pushes images and updates the apps an
     ).toEqual([]);
   });
 
-  it("the role is assignable only at the container apps and jobs: exactly the manifest's two apps and seven jobs, each one the containers module creates", () => {
+  it("the role is assignable only at the container apps and jobs: exactly the manifest's two apps and eight jobs, each one the containers module creates", () => {
     expect(manifestTargets(), 'the apps and jobs of infra/workloads.json').toEqual(RELEASE_TARGETS);
     const reading = readReleaseRole(loadInfraTree());
     expect(reading.scopeTargets, 'the apps and jobs of its assignable scopes').toEqual(
@@ -3468,7 +3488,7 @@ describe('infra: the release identity only pushes images and updates the apps an
     expect(reading.assignedTargetsWithGateOff, 'assignments created with the gate off').toEqual([]);
   });
 
-  it('it is assigned once per app and job, exactly nine, to the release principal as a ServicePrincipal', () => {
+  it('it is assigned once per app and job, exactly ten, to the release principal as a ServicePrincipal', () => {
     const reading = readReleaseRole(loadInfraTree());
     expect(reading.assignments.length, 'the release role assignments').toBeGreaterThan(0);
     expect(reading.assignedTargets, 'the app or job of each assignment instance, gate on').toEqual(
@@ -4465,15 +4485,16 @@ resource "azurerm_role_assignment" "operator_reader" {
  *
  * ## Contract (red phase: no role definition sets role_definition_id)
  *
- * - Every `azurerm_role_definition` under `infra/` is one of the four custom roles, and each
- *   sets `role_definition_id`.
+ * - Every `azurerm_role_definition` under `infra/` is one of the five custom roles (task 10a.5
+ *   adds D19's `Tayzu Orphan Marker Reader`), and each sets `role_definition_id`.
  * - In both environments' variables files, with the gate off and on (and for any public host
  *   name), it evaluates to exactly `uuidv5("url", "https://tayzu.dev/<environment>/role/<key>")`,
  *   a lowercase RFC 4122 UUID string, with the role keys pinned in `Q93_ROLE_KEYS`:
- *   `acs-email-sender`, `maintenance-job-starter`, `release`, `migration-starter`. The expected
+ *   `acs-email-sender`, `maintenance-job-starter`, `release`, `migration-starter` and (D19)
+ *   `orphan-marker-reader`. The expected
  *   value is computed here with `node:crypto` (RFC 4122 section 4.3, SHA-1, the URL namespace),
  *   checked against OpenTofu's published `uuidv5("url", ...)` example.
- * - The four ids are distinct within an environment and differ between sandbox and
+ * - The five ids are distinct within an environment and differ between sandbox and
  *   production; each is one id per environment, whether the gate is off or on.
  * - Read statically (`__fixtures__/role-definition-ids.ts`): the id reaches no resource, data
  *   source, module output, `each`, `count` or `path`, calls no non-deterministic function
@@ -4496,6 +4517,11 @@ resource "azurerm_role_assignment" "operator_reader" {
  *   by the root's `module "email"` call as `var.environment` (not a resource group or another
  *   data source's attribute), and `role_definition_id = uuidv5("url",
  *   "https://tayzu.dev/${var.<that variable>}/role/acs-email-sender")`.
+ * - Task 10a.5 (D19): in the module that declares the Log Analytics workspace, the orphan
+ *   marker reader's `role_definition_id = uuidv5("url",
+ *   "https://tayzu.dev/${<the environment's name, from the root's var.environment>}/role/orphan-marker-reader")`.
+ *   The scratch-copy self-tests rewrite the ids of the containers and email modules only, so
+ *   that role keeps its own id there and must already be compliant.
  */
 
 /** RFC 4122 Appendix C: the name space id for URLs (OpenTofu's `"url"`). */
@@ -4507,6 +4533,7 @@ const Q93_ROLE_KEYS: ReadonlyMap<string, string> = new Map([
   [MAINTENANCE_ROLE_NAME, 'maintenance-job-starter'],
   [RELEASE_ROLE_NAME, 'release'],
   [MIGRATION_STARTER_ROLE_NAME, 'migration-starter'],
+  [ORPHAN_ROLE_NAME, ORPHAN_ROLE_KEY],
 ]);
 const Q93_ROLES: readonly string[] = [...Q93_ROLE_KEYS.keys()].sort();
 const Q93_ENVIRONMENTS: readonly string[] = ['production', 'sandbox'];
@@ -4620,7 +4647,7 @@ function idsByGate(reading: RoleDefinitionIdReading, gate: boolean): Record<stri
 }
 
 describe('infra: every custom role has a deterministic id, derived from the environment and the role only (046 Q93)', () => {
-  it('every role definition under infra/ is one of the four custom roles, and each sets role_definition_id', () => {
+  it('every role definition under infra/ is one of the five custom roles, and each sets role_definition_id', () => {
     const reading = realRoleIds();
     expect(
       reading.definitions.map(({ name }) => name ?? '<no literal name>').sort(),
@@ -4674,7 +4701,7 @@ describe('infra: every custom role has a deterministic id, derived from the envi
     expect(idsByGate(reading, false), 'the ids with the gate off').toEqual(expected);
   });
 
-  it('the four ids are distinct within an environment, and each differs between sandbox and production', () => {
+  it('the five ids are distinct within an environment, and each differs between sandbox and production', () => {
     const reading = realRoleIds();
     for (const environment of Q93_ENVIRONMENTS) {
       const ids = Q93_ROLES.map(
@@ -4686,7 +4713,9 @@ describe('infra: every custom role has a deterministic id, derived from the envi
         ids.filter((id) => id !== undefined),
         `an id for each role in ${environment}`,
       ).toHaveLength(Q93_ROLES.length);
-      expect(new Set(ids).size, `four distinct ids in ${environment}`).toBe(Q93_ROLES.length);
+      expect(new Set(ids).size, `${String(Q93_ROLES.length)} distinct ids in ${environment}`).toBe(
+        Q93_ROLES.length,
+      );
     }
     for (const role of Q93_ROLES) {
       const sandbox = reading.values.filter((v) => v.role === role && v.environment === 'sandbox');
@@ -4805,7 +4834,11 @@ describe('infra: hcl-eval evaluates uuidv5 as OpenTofu does (self-tests, 046 Q93
 });
 
 describe("infra: the HCL reading of the custom roles' ids is not vacuous (self-tests on a scratch copy of infra/, 046 Q93)", () => {
-  /** The email module has no environment variable today: the scratch copy adds its own. */
+  /**
+   * The email module has no environment variable today: the scratch copy adds its own. The
+   * orphan marker reader (D19) lives in the workspace's module, which the copy does not
+   * rewrite: it keeps its own id.
+   */
   const SCRATCH_EMAIL_VARIABLE = 'scratch_environment';
   const ENVIRONMENT_REFERENCE: ReadonlyMap<string, string> = new Map([
     [SENDER_ROLE_NAME, `var.${SCRATCH_EMAIL_VARIABLE}`],
@@ -4952,12 +4985,12 @@ describe("infra: the HCL reading of the custom roles' ids is not vacuous (self-t
     return roleIdProblems(readRoleDefinitionIds(tree)).join('\n');
   }
 
-  it('accepts the compliant copy: four ids, each Q93 derivation, in every scenario', () => {
+  it('accepts the compliant copy: five ids, each Q93 derivation, in every scenario', () => {
     const reading = readRoleDefinitionIds(scratchTree());
     expect(roleIdProblems(reading)).toEqual([]);
     expect(reading.definitions.map(({ name }) => name).sort()).toEqual(Q93_ROLES);
     expect(reading.definitions.every(({ hasId }) => hasId)).toBe(true);
-    // 2 environments x 2 sample hosts x the gate off and on, for each of the four roles.
+    // 2 environments x 2 sample hosts x the gate off and on, for each of the five roles.
     expect(reading.values).toHaveLength(Q93_ROLES.length * Q93_ENVIRONMENTS.length * 2 * 2);
   });
 
@@ -5041,5 +5074,665 @@ describe("infra: the HCL reading of the custom roles' ids is not vacuous (self-t
     expect(problems).toMatch(
       /Tayzu Migration Starter and Tayzu Release share the id \S+ \(production, /,
     );
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// 046 task 10a.5: the orphan-marker check's identity and role (design D19; Q93, Q96, Q101).
+// ---------------------------------------------------------------------------------------
+
+/**
+ * `046` design D19, "Identity and role": "a user-assigned identity for the job, holding the
+ * custom role `Tayzu Orphan Marker Reader` (`Microsoft.OperationalInsights/workspaces/read`,
+ * `Microsoft.OperationalInsights/workspaces/query/read` and
+ * `Microsoft.OperationalInsights/workspaces/query/AppTraces/read`, assignable only at the
+ * workspace, id `uuidv5("url", "https://tayzu.dev/<environment>/role/orphan-marker-reader")` as
+ * Q93 requires), so it reads `AppTraces` and no other table. The apply identity's condition
+ * lists the new role id (`secrets.md`, Q93)."
+ *
+ * Task 10a.5 Verify: policy `TAYZU_ID_006`: the custom role `Tayzu Orphan Marker Reader` with
+ * exactly the three actions of D19 and no data action, assignable only at the workspace, its
+ * id from `uuidv5` with the key `orphan-marker-reader`, assigned only to the check job's
+ * identity and gated like the other workload assignments; `TAYZU_ID_003` stays green; the
+ * identities module declares the `orphan-marker-check` workload identity, which holds `AcrPull`
+ * on the registry like every workload, and the release role's assignable scopes and
+ * assignments cover the new job (`TAYZU_ID_005`, D9). Q101: committed together with task 10a.4,
+ * which added the job `tayzu-orphan-marker-check` (identity `orphan-marker-check`) to
+ * `infra/workloads.json`.
+ *
+ * ## Contract (red phase: no orphan marker reader role, no orphan-marker-check identity)
+ *
+ * - Policy `TAYZU_ID_006` (`infra/__fixtures__/checkov/TAYZU_ID_006.yaml`), grading role
+ *   definitions only:
+ *   - named `Tayzu Orphan Marker Reader`: its permissions hold exactly the three actions,
+ *     spelled as D19 spells them, and nothing else, in any permissions block (no other table,
+ *     no `search/action`, no `sharedKeys/action`), no wildcard and no data action
+ *     (`not_actions` only take away, so they are left open); its `assignable_scopes` are
+ *     exactly one reference, `azurerm_log_analytics_workspace.<name>.id` (never the
+ *     workspace's customer id `workspace_id`, the resource group, a second workspace, or an
+ *     id built from a resource group id, which Checkov cannot tie to the workspace); its
+ *     `scope` is left open;
+ *   - any other name: no action under `Microsoft.OperationalInsights/workspaces/query/` (any
+ *     case) and no wildcard that could cover one (`*`, `Microsoft.OperationalInsights/*`,
+ *     `.../workspaces/query/*`, ...), so no second role reads a Log Analytics query.
+ *   Zero failed checks in each environment, the gate off and on, and the policy evaluates and
+ *   passes the role in both; self-tests over `__fixtures__/checkov-id-006/`.
+ * - What Checkov cannot see, read from the HCL (`__fixtures__/orphan-marker-role.ts`):
+ *   - exactly one role definition with that name under `infra/`, in the module that declares
+ *     the Log Analytics workspace (Checkov renders `assignable_scopes` only for a workspace of
+ *     the same module, as for the ACS sender role, `TAYZU_ACS_001`);
+ *   - its actions are exactly the three, it holds no data action, and its
+ *     `assignable_scopes` are exactly `[azurerm_log_analytics_workspace.<name>.id]` of its
+ *     module; no other role definition under `infra/` reads a Log Analytics query;
+ *   - its assignments are in its module, name it by `role_definition_id`, are scoped to that
+ *     workspace reference and declare `principal_type = "ServicePrincipal"`; in each
+ *     environment and for each sample host, with `workload_secrets_ready` on they make
+ *     exactly one instance, whose principal is the `orphan-marker-check` workload identity's
+ *     (`module.identities.workload_identities["orphan-marker-check"].principal_id`, through
+ *     the root's module argument), and with it off none, as the other workload role
+ *     assignments (the email sender role's) are gated (N10);
+ *   - its id is Q93's derivation with the key `orphan-marker-reader` (the Q93 tests above,
+ *     whose role keys now include it, and one test here).
+ * - `TAYZU_ID_003`: its Checkov runs above stay at zero failed checks; here, the HCL
+ *   broad-role reading reaches the role's assignment (its principal is a workload identity)
+ *   and finds the role narrow.
+ * - The identity: `WORKLOADS` (task 7.1) and `infra-registry.test.ts` include
+ *   `orphan-marker-check`; here, the identities module's identity and `acr_pull` instances
+ *   include it.
+ * - The release role (task 7.5): `RELEASE_TARGETS` and the `checkov-id-005` fixtures include
+ *   `tayzu-orphan-marker-check`; a release role without it fails `TAYZU_ID_005`.
+ *
+ * ## The shape the implementation needs (for the implementer)
+ *
+ * - `infra/modules/identities`: `orphan-marker-check` in `local.workloads` (its identity
+ *   `tayzu-orphan-marker-check-id` and its `acr_pull` follow from it).
+ * - The module that declares `azurerm_log_analytics_workspace` (`infra/modules/monitoring`):
+ *   - a string variable carrying the environment's name, set by the root from
+ *     `var.environment`; a variable `workload_secrets_ready`, set from
+ *     `var.workload_secrets_ready`; a variable for the check identity's principal id, set by
+ *     the root to `module.identities.workload_identities["orphan-marker-check"].principal_id`;
+ *   - `resource "azurerm_role_definition" "<name>"` with
+ *     `role_definition_id = uuidv5("url", "https://tayzu.dev/${var.<environment>}/role/orphan-marker-reader")`,
+ *     `name = "Tayzu Orphan Marker Reader"`, `assignable_scopes =
+ *     [azurerm_log_analytics_workspace.this.id]` and one `permissions` block with the three
+ *     actions (whether the definition itself is gated is left open);
+ *   - one `azurerm_role_assignment` with `count = var.workload_secrets_ready ? 1 : 0`,
+ *     `scope = azurerm_log_analytics_workspace.this.id`,
+ *     `role_definition_id = azurerm_role_definition.<name>.role_definition_resource_id`
+ *     (`[0]` if gated), `principal_id = var.<that principal variable>` and
+ *     `principal_type = "ServicePrincipal"`.
+ * - `docs/security/secrets.md` lists the role in the apply identity's condition and in the
+ *   role-assignment and custom-role tables (no test reads those tables; the orchestrator
+ *   checks them).
+ */
+
+const ID_006 = 'TAYZU_ID_006';
+const ID_006_FIXTURE = join(FIXTURES_ROOT, 'checkov-id-006');
+const ORPHAN_CHECK_JOB = 'tayzu-orphan-marker-check';
+
+const id006RealRuns = new Map<string, CheckovReport>();
+const id006FixtureRuns = new Map<Gate, CheckovReport>();
+
+function id006RealRun(environment: string, gate: Gate): CheckovPolicyOutcome {
+  const report = id006RealRuns.get(runKey(environment, gate));
+  if (report === undefined) throw new Error(`no ${ID_006} run for ${environment}, gate ${gate}`);
+  return outcomeOf(report, ID_006);
+}
+
+function id006FixtureRun(gate: Gate): CheckovPolicyOutcome {
+  const report = id006FixtureRuns.get(gate);
+  if (report === undefined) throw new Error(`no ${ID_006} run of its fixture, gate ${gate}`);
+  return outcomeOf(report, ID_006);
+}
+
+let orphanReading: OrphanRoleReading | undefined;
+
+function realOrphanRole(): OrphanRoleReading {
+  orphanReading ??= readOrphanMarkerRole(loadInfraTree());
+  return orphanReading;
+}
+
+const ID_006_PASSES: readonly SelfTestCase[] = [
+  {
+    resource: `${ROLE_DEFINITION}.reader`,
+    why: 'the three actions, defined and assignable at the workspace',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.reader_reordered`,
+    why: 'the same in another order, defined at the resource group, with a not_action',
+  },
+  { resource: `${ROLE_DEFINITION}.release_like`, why: 'another role outside Log Analytics' },
+  { resource: `${ROLE_DEFINITION}.email_like`, why: 'another role outside Log Analytics' },
+  {
+    resource: `module.monitoring.${ROLE_DEFINITION}.orphan_marker_reader`,
+    why: 'the expected shape: in the module of the workspace, its id the Q93 derivation',
+  },
+];
+
+const ID_006_FAILS: readonly SelfTestCase[] = [
+  { resource: `${ROLE_DEFINITION}.extra_table`, why: 'a second table, AzureDiagnostics' },
+  {
+    resource: `${ROLE_DEFINITION}.extra_action_second_block`,
+    why: 'workspaces/search/action in a second block',
+  },
+  { resource: `${ROLE_DEFINITION}.shared_keys`, why: "the workspace's shared keys" },
+  {
+    resource: `${ROLE_DEFINITION}.tables_wildcard`,
+    why: 'every table through workspaces/query/*/read instead of AppTraces',
+  },
+  { resource: `${ROLE_DEFINITION}.star`, why: 'the three actions and *' },
+  { resource: `${ROLE_DEFINITION}.data_action`, why: 'a data action' },
+  { resource: `${ROLE_DEFINITION}.no_apptraces`, why: 'no AppTraces read' },
+  { resource: `${ROLE_DEFINITION}.no_query_read`, why: 'no workspaces/query/read' },
+  { resource: `${ROLE_DEFINITION}.no_workspace_read`, why: 'no workspaces/read' },
+  {
+    resource: `${ROLE_DEFINITION}.lowercase_actions`,
+    why: 'the actions not spelled as D19 spells them',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.resource_group_scope`,
+    why: 'assignable at the resource group only',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.resource_group_too`,
+    why: 'assignable at the resource group too',
+  },
+  { resource: `${ROLE_DEFINITION}.two_workspaces`, why: 'assignable at a second workspace too' },
+  {
+    resource: `${ROLE_DEFINITION}.customer_id_scope`,
+    why: "assignable at the workspace's customer id, which is not a resource id",
+  },
+  {
+    resource: `${ROLE_DEFINITION}.built_workspace_id`,
+    why: 'a workspace id built from a resource group id, which Checkov cannot tie to it',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.other_query_reader`,
+    why: 'another role with the three actions',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.other_query_lowercase`,
+    why: 'another role that reads a query, in lower case',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.other_insights_wildcard`,
+    why: 'another role with Microsoft.OperationalInsights/*',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.other_query_wildcard`,
+    why: 'another role with Microsoft.OperationalInsights/workspaces/query/*',
+  },
+  { resource: `${ROLE_DEFINITION}.other_star`, why: 'another role with *' },
+  {
+    resource: `module.monitoring.${ROLE_DEFINITION}.gated_extra_table`,
+    why: 'the gated expected shape with a second table',
+  },
+];
+
+describe('infra: the orphan-marker check reads AppTraces only, through its own identity (046 D19, Q93, Q101; task 10a.5)', () => {
+  beforeAll(async () => {
+    const real = ENVIRONMENTS.flatMap(({ environment, path }) =>
+      GATES.map(async (gate) => {
+        id006RealRuns.set(
+          runKey(environment, gate),
+          await runCheckov({
+            checks: [ID_006],
+            varFile: writeGateVarFile(path, scratch, `${environment}-id-006`, gate),
+          }),
+        );
+      }),
+    );
+    const fixtures = GATES.map(async (gate) => {
+      id006FixtureRuns.set(
+        gate,
+        await runCheckov({
+          checks: [ID_006],
+          varFile: writeGateVarFile(
+            join(ID_006_FIXTURE, 'fixture.tfvars.json'),
+            scratch,
+            `fixture-${ID_006}`,
+            gate,
+          ),
+          directory: ID_006_FIXTURE,
+        }),
+      );
+    });
+    await Promise.all([...real, ...fixtures]);
+  }, CHECKOV_TIMEOUT_MS);
+
+  it(`${ID_006} is a policy registered under infra/__fixtures__/checkov`, () => {
+    expect(
+      [...registeredPolicyIds()],
+      `no policy with id ${ID_006} in ${CHECKOV_EXTERNAL_CHECKS_DIR}`,
+    ).toContain(ID_006);
+  });
+
+  it.each(environmentGates)(
+    `$environment, gate $gate: zero failed ${ID_006} checks (the orphan marker reader holds only the three D19 actions, at the workspace only; no other role reads a Log Analytics query)`,
+    ({ environment, gate }) => {
+      const outcome = id006RealRun(environment, gate);
+      expect(outcome.failed.map(describeResult), `resources failing ${ID_006}`).toEqual([]);
+    },
+  );
+
+  it.each(environmentGates)(
+    `$environment, gate $gate: ${ID_006} evaluates and passes the orphan marker reader role`,
+    ({ environment, gate }) => {
+      const reading = realOrphanRole();
+      expect(
+        reading.checkovAddress,
+        `no role definition named "${ORPHAN_ROLE_NAME}" under infra/`,
+      ).toBeDefined();
+      const outcome = id006RealRun(environment, gate);
+      expect(resources(outcome.passed), `${ID_006} passes the orphan marker reader`).toContain(
+        reading.checkovAddress,
+      );
+      expect(resources(outcome.failed)).not.toContain(reading.checkovAddress);
+    },
+  );
+
+  it(`exactly one role definition named "${ORPHAN_ROLE_NAME}" exists under infra/, in the module that declares the Log Analytics workspace`, () => {
+    const reading = realOrphanRole();
+    expect(reading.workspaceSources, 'the modules that declare a workspace').toHaveLength(1);
+    expect(reading.definitions, 'the orphan marker reader role definitions').toHaveLength(1);
+    expect(reading.source, 'declared beside the workspace').toBe(reading.workspaceSources[0]);
+  });
+
+  it('its actions are exactly the three of D19, and it holds no data action', () => {
+    const reading = realOrphanRole();
+    expect(reading.actions, 'the orphan marker reader actions').toEqual(
+      [...ORPHAN_ROLE_ACTIONS].sort(),
+    );
+    expect(reading.dataActions, 'the orphan marker reader data actions').toEqual([]);
+    expect(
+      reading.findings.filter((finding) => finding.includes('data actions')),
+      'the orphan marker reader data actions',
+    ).toEqual([]);
+  });
+
+  it('it is assignable only at the workspace: exactly [azurerm_log_analytics_workspace.<name>.id] of its own module', () => {
+    const reading = realOrphanRole();
+    expect(reading.workspaceScope, "the workspace of the role's module").toBeDefined();
+    expect(reading.assignableScopes, 'its assignable scopes').toEqual([reading.workspaceScope]);
+    expect(reading.findings.filter((finding) => finding.includes('assignable_scopes'))).toEqual([]);
+  });
+
+  it(`its id is uuidv5("url", "https://tayzu.dev/<environment>/role/${ORPHAN_ROLE_KEY}") in both environments, the gate off and on (Q93)`, () => {
+    const values = realRoleIds().values.filter(({ role }) => role === ORPHAN_ROLE_NAME);
+    expect(
+      [
+        ...new Set(values.map(({ environment, gate }) => `${environment} gate ${String(gate)}`)),
+      ].sort(),
+      'the scenarios the id is evaluated in',
+    ).toEqual(
+      Q93_ENVIRONMENTS.flatMap((environment) =>
+        [false, true].map((gate) => `${environment} gate ${String(gate)}`),
+      ).sort(),
+    );
+    for (const value of values) {
+      expect(value.id, scenarioLabel(value)).toBe(
+        expectedRoleId(value.environment, ORPHAN_ROLE_KEY),
+      );
+    }
+  });
+
+  it('no other role definition under infra/ reads a Log Analytics query', () => {
+    const reading = realOrphanRole();
+    expect(
+      reading.findings.filter((finding) => finding.includes('is not the orphan marker reader')),
+    ).toEqual([]);
+  });
+
+  it(`with workload_secrets_ready on, it is assigned exactly once, at the workspace, to the ${ORPHAN_CHECK_WORKLOAD} identity as a ServicePrincipal, in every environment`, () => {
+    const reading = realOrphanRole();
+    expect(reading.assignments.length, 'the orphan marker reader assignments').toBeGreaterThan(0);
+    const gateOn = reading.assignees.filter(({ gate }) => gate);
+    expect(gateOn.length, 'the scenarios with the gate on').toBeGreaterThan(0);
+    for (const { scenario, assignees } of gateOn) {
+      expect(assignees, `the identities holding the role (${scenario})`).toEqual([
+        ORPHAN_CHECK_WORKLOAD,
+      ]);
+    }
+    expect(
+      reading.findings.filter((finding) =>
+        /principal|its scope|not declared in the module of the role|names the role by name/.test(
+          finding,
+        ),
+      ),
+      'the orphan marker reader assignments',
+    ).toEqual([]);
+  });
+
+  it('with workload_secrets_ready off, it is assigned to no one, as the other workload role assignments are gated (N10)', () => {
+    const reading = realOrphanRole();
+    expect(reading.assignments.length, 'the orphan marker reader assignments').toBeGreaterThan(0);
+    const gateOff = reading.assignees.filter(({ gate }) => !gate);
+    expect(gateOff.length, 'the scenarios with the gate off').toBeGreaterThan(0);
+    for (const { scenario, assignees } of gateOff) {
+      expect(assignees, `the identities holding the role (${scenario})`).toEqual([]);
+    }
+    expect(reading.findings.filter((finding) => finding.includes('cannot evaluate'))).toEqual([]);
+  });
+
+  it('the reading of the orphan marker reader and its assignments reports nothing', () => {
+    expect(realOrphanRole().findings).toEqual([]);
+  });
+
+  it(`the identities module declares the ${ORPHAN_CHECK_WORKLOAD} workload identity, which holds AcrPull on the registry like every workload`, () => {
+    const module = loadModule(IDENTITIES_DIR);
+    const keysOf = (type: string, label: string): string[] => {
+      const block = resourcesOf(module, type).find((found) => found.labels[1] === label);
+      if (block === undefined) return [];
+      return instancesOf(block, module, true).map((bindings) => {
+        const each = bindings.get('each');
+        const key = each instanceof Map ? each.get('key') : undefined;
+        return typeof key === 'string' ? key : '<not keyed>';
+      });
+    };
+    const identities = keysOf(IDENTITY_TYPE, 'workload');
+    const pulls = keysOf(ROLE_ASSIGNMENT, 'acr_pull');
+    expect(identities, 'the workload identities').toContain(ORPHAN_CHECK_WORKLOAD);
+    expect(pulls, 'the AcrPull assignments, one per workload identity').toEqual(identities);
+    const manifest = readManifest(WORKLOADS_PATH);
+    expect(
+      manifest.find((entry) => entry.name === ORPHAN_CHECK_JOB)?.identity,
+      `the identity of ${ORPHAN_CHECK_JOB} in infra/workloads.json`,
+    ).toBe(ORPHAN_CHECK_WORKLOAD);
+  });
+
+  it(`${ID_003} stays green: the broad-role reading reaches the orphan marker reader's assignment, a workload identity's, and finds the role narrow`, () => {
+    const orphan = realOrphanRole();
+    expect(orphan.assignments.length, 'the orphan marker reader assignments').toBeGreaterThan(0);
+    const reading = readBroadRoles(loadInfraTree(), readBuiltInRoles());
+    expect(reading.workloadReachable, 'the assignments that may reach a workload identity').toEqual(
+      expect.arrayContaining([...orphan.assignments]),
+    );
+    expect(
+      reading.findings,
+      'role assignments that may give a workload a broad or unreadable role',
+    ).toEqual([]);
+  });
+
+  it.each(GATES.flatMap((gate) => ID_006_PASSES.map((testCase) => ({ gate, ...testCase }))))(
+    `${ID_006} self-test, gate $gate, passes $resource: $why`,
+    ({ gate, resource }) => {
+      const outcome = id006FixtureRun(gate);
+      expect(resources(outcome.passed)).toContain(resource);
+      expect(resources(outcome.failed)).not.toContain(resource);
+    },
+  );
+
+  it.each(GATES.flatMap((gate) => ID_006_FAILS.map((testCase) => ({ gate, ...testCase }))))(
+    `${ID_006} self-test, gate $gate, fails $resource: $why`,
+    ({ gate, resource }) => {
+      const outcome = id006FixtureRun(gate);
+      expect(resources(outcome.failed)).toContain(resource);
+      expect(resources(outcome.passed)).not.toContain(resource);
+    },
+  );
+});
+
+describe('infra: the HCL reading of the orphan marker reader is not vacuous (self-tests)', () => {
+  const ROOT = `
+module "identities" {
+  source = "./modules/identities"
+}
+
+module "monitoring" {
+  source = "./modules/monitoring"
+
+  environment               = var.environment
+  workload_secrets_ready    = var.workload_secrets_ready
+  orphan_check_principal_id = module.identities.workload_identities["orphan-marker-check"].principal_id
+}
+`;
+
+  const IDENTITIES = `
+locals {
+  workloads = toset(["api", "orphan-marker-check"])
+}
+
+resource "azurerm_user_assigned_identity" "workload" {
+  for_each = local.workloads
+  name     = "tayzu-\${each.key}-id"
+}
+
+output "workload_identities" {
+  value = {
+    for workload, identity in azurerm_user_assigned_identity.workload : workload => {
+      principal_id = identity.principal_id
+    }
+  }
+}
+`;
+
+  const ACTIONS = `[
+      "Microsoft.OperationalInsights/workspaces/read",
+      "Microsoft.OperationalInsights/workspaces/query/read",
+      "Microsoft.OperationalInsights/workspaces/query/AppTraces/read",
+    ]`;
+
+  const DEFINITION = `
+resource "azurerm_role_definition" "orphan_marker_reader" {
+  role_definition_id = uuidv5("url", "https://tayzu.dev/\${var.environment}/role/orphan-marker-reader")
+
+  name              = "Tayzu Orphan Marker Reader"
+  scope             = azurerm_log_analytics_workspace.this.id
+  assignable_scopes = [azurerm_log_analytics_workspace.this.id]
+
+  permissions {
+    actions = ${ACTIONS}
+  }
+}
+`;
+
+  const ASSIGNMENT = `
+resource "azurerm_role_assignment" "orphan_marker_reader" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  scope              = azurerm_log_analytics_workspace.this.id
+  role_definition_id = azurerm_role_definition.orphan_marker_reader.role_definition_resource_id
+  principal_id       = var.orphan_check_principal_id
+  principal_type     = "ServicePrincipal"
+}
+`;
+
+  const WORKSPACE = `
+resource "azurerm_log_analytics_workspace" "this" {
+  name = "tayzu-\${var.environment}-log"
+}
+`;
+
+  const MONITORING = `${WORKSPACE}${DEFINITION}${ASSIGNMENT}`;
+
+  const ENVS = [
+    { environment: 'sandbox', values: { environment: 'sandbox' } },
+    { environment: 'production', values: { environment: 'production' } },
+  ];
+
+  function read(
+    monitoring: string,
+    root: string = ROOT,
+    identities: string = IDENTITIES,
+  ): OrphanRoleReading {
+    const tree = treeFromText(root, {
+      './modules/identities': identities,
+      './modules/monitoring': monitoring,
+    });
+    return readOrphanMarkerRole(tree, scenarios(tree, ENVS));
+  }
+
+  function holders(reading: OrphanRoleReading, gate: boolean): string[][] {
+    return reading.assignees
+      .filter((found) => found.gate === gate)
+      .map((found) => [...found.assignees]);
+  }
+
+  it('accepts the expected shape: one role beside the workspace, one gated assignment to the check identity', () => {
+    const reading = read(MONITORING);
+    expect(reading.findings).toEqual([]);
+    expect(reading.source).toBe('./modules/monitoring');
+    expect(reading.checkovAddress).toBe(
+      'module.monitoring.azurerm_role_definition.orphan_marker_reader',
+    );
+    expect(reading.actions).toEqual([...ORPHAN_ROLE_ACTIONS].sort());
+    expect(reading.assignableScopes).toEqual(['azurerm_log_analytics_workspace.this.id']);
+    expect(reading.assignments).toEqual([
+      './modules/monitoring: azurerm_role_assignment.orphan_marker_reader',
+    ]);
+    // 2 environments x 2 sample hosts.
+    expect(holders(reading, true)).toEqual(
+      Array.from({ length: 4 }, () => [ORPHAN_CHECK_WORKLOAD]),
+    );
+    expect(holders(reading, false)).toEqual(Array.from({ length: 4 }, () => []));
+  });
+
+  it('finds no role, and two roles', () => {
+    expect(read(WORKSPACE).findings.join('\n')).toMatch(
+      /0 role definitions named "Tayzu Orphan Marker Reader" under infra\/, not exactly one/,
+    );
+    const twice = DEFINITION.replace('"orphan_marker_reader" {', '"second" {');
+    expect(read(`${MONITORING}${twice}`).findings.join('\n')).toMatch(
+      /2 role definitions named "Tayzu Orphan Marker Reader"/,
+    );
+  });
+
+  it('refuses the role in a module without the workspace (the identities module, with a root-built scope)', () => {
+    const identities = `${IDENTITIES}
+variable "log_analytics_workspace_id" {
+  type = string
+}
+${DEFINITION.replaceAll('azurerm_log_analytics_workspace.this.id', 'var.log_analytics_workspace_id')}`;
+    const reading = read(WORKSPACE, ROOT, identities);
+    expect(reading.findings.join('\n')).toMatch(
+      /\.\/modules\/identities: azurerm_role_definition\.orphan_marker_reader is not declared in the module that declares the Log Analytics workspace/,
+    );
+  });
+
+  it('refuses another action, a missing action and a data action', () => {
+    const extra = MONITORING.replace(
+      '"Microsoft.OperationalInsights/workspaces/query/AppTraces/read",',
+      '"Microsoft.OperationalInsights/workspaces/query/AppTraces/read",\n      "Microsoft.OperationalInsights/workspaces/query/AzureDiagnostics/read",',
+    );
+    expect(read(extra).findings.join('\n')).toMatch(
+      /: its actions are \[.*AzureDiagnostics.*\], not exactly/,
+    );
+    const missing = MONITORING.replace(
+      '"Microsoft.OperationalInsights/workspaces/query/AppTraces/read",',
+      '',
+    );
+    expect(read(missing).findings.join('\n')).toMatch(/: its actions are \[.*\], not exactly/);
+    const data = MONITORING.replace(
+      `actions = ${ACTIONS}`,
+      `actions = ${ACTIONS}\n    data_actions = ["Microsoft.OperationalInsights/workspaces/tables/data/read"]`,
+    );
+    const reading = read(data);
+    expect(reading.findings.join('\n')).toMatch(/: it holds data actions/);
+    expect(reading.dataActions).toEqual([
+      'Microsoft.OperationalInsights/workspaces/tables/data/read',
+    ]);
+  });
+
+  it("refuses a scope other than the module's workspace: the resource group, a second scope, the customer id", () => {
+    for (const scopes of [
+      '[var.resource_group_id]',
+      '[azurerm_log_analytics_workspace.this.id, var.resource_group_id]',
+      '[azurerm_log_analytics_workspace.this.workspace_id]',
+    ]) {
+      const monitoring = MONITORING.replace(
+        'assignable_scopes = [azurerm_log_analytics_workspace.this.id]',
+        `assignable_scopes = ${scopes}`,
+      );
+      expect(read(monitoring).findings.join('\n'), scopes).toMatch(
+        /: its assignable_scopes are \[.*\], not exactly \[azurerm_log_analytics_workspace\.this\.id\]/,
+      );
+    }
+  });
+
+  it("reports an assignment to another workload's identity", () => {
+    const root = ROOT.replace(
+      'workload_identities["orphan-marker-check"]',
+      'workload_identities["api"]',
+    );
+    expect(holders(read(MONITORING, root), true)).toEqual(Array.from({ length: 4 }, () => ['api']));
+  });
+
+  it('reports an ungated assignment, so the gate comparison fails', () => {
+    const ungated = MONITORING.replace('  count = var.workload_secrets_ready ? 1 : 0\n', '');
+    expect(holders(read(ungated), false)).toEqual(
+      Array.from({ length: 4 }, () => [ORPHAN_CHECK_WORKLOAD]),
+    );
+  });
+
+  it('reports an assignment that names the role by name, is scoped elsewhere, or is not a ServicePrincipal', () => {
+    const byName = MONITORING.replace(
+      'role_definition_id = azurerm_role_definition.orphan_marker_reader.role_definition_resource_id',
+      'role_definition_name = "Tayzu Orphan Marker Reader"',
+    );
+    expect(read(byName).findings.join('\n')).toMatch(/names the role by name/);
+    const elsewhere = MONITORING.replace(
+      'scope              = azurerm_log_analytics_workspace.this.id',
+      'scope              = var.resource_group_id',
+    );
+    expect(read(elsewhere).findings.join('\n')).toMatch(
+      /azurerm_role_assignment\.orphan_marker_reader: its scope = var\.resource_group_id is not azurerm_log_analytics_workspace\.this\.id/,
+    );
+    const group = MONITORING.replace('"ServicePrincipal"', '"Group"');
+    expect(read(group).findings.join('\n')).toMatch(
+      /principal_type = Group, not "ServicePrincipal"/,
+    );
+  });
+
+  it("reports an assignment outside the role's module, and one whose principal is not a workload identity", () => {
+    const root = `${ROOT}
+resource "azurerm_role_assignment" "root_reader" {
+  scope                = "workspace"
+  role_definition_name = "Tayzu Orphan Marker Reader"
+  principal_id         = var.operator_group_object_id
+  principal_type       = "ServicePrincipal"
+}
+`;
+    const findings = read(MONITORING, root).findings.join('\n');
+    expect(findings).toMatch(
+      /infra \(root\): azurerm_role_assignment\.root_reader is not declared in the module of the role/,
+    );
+    expect(findings).toMatch(/root_reader \(.*\): its principal is not a workload identity/);
+  });
+
+  it('refuses another role definition that reads a Log Analytics query, even through a wildcard', () => {
+    for (const action of [
+      'Microsoft.OperationalInsights/workspaces/query/read',
+      'microsoft.operationalinsights/workspaces/query/AppTraces/read',
+      'Microsoft.OperationalInsights/workspaces/query/*',
+      'Microsoft.OperationalInsights/*',
+      '*',
+    ]) {
+      const other = `
+resource "azurerm_role_definition" "log_reader" {
+  name              = "Tayzu Log Reader"
+  scope             = azurerm_log_analytics_workspace.this.id
+  assignable_scopes = [azurerm_log_analytics_workspace.this.id]
+
+  permissions {
+    actions = ["${action}"]
+  }
+}
+`;
+      expect(read(`${MONITORING}${other}`).findings.join('\n'), action).toMatch(
+        /azurerm_role_definition\.log_reader is not the orphan marker reader, but an action reads a Log Analytics query/,
+      );
+    }
+    const unrelated = `
+resource "azurerm_role_definition" "job_starter" {
+  name              = "Tayzu Job Starter"
+  scope             = "rg"
+  assignable_scopes = ["rg"]
+
+  permissions {
+    actions = ["Microsoft.App/jobs/read", "Microsoft.OperationalInsights/workspaces/read"]
+  }
+}
+`;
+    expect(read(`${MONITORING}${unrelated}`).findings).toEqual([]);
   });
 });

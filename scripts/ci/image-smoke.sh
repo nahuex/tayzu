@@ -510,6 +510,7 @@ expected_job_error() {
     tayzu-purge) echo "purge-job failed: purge-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
     tayzu-purge-warning) echo "purge-warning-job failed: purge-warning-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
     tayzu-rate-limit-prune) echo "prune-rate-limit-job failed: prune-rate-limit-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
+    tayzu-orphan-marker-check) echo "orphan-marker-check-job failed: orphan-marker-check-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
     *) fail "infra/workloads.json has the job $1, which has no expected configuration error here" ;;
   esac
 }

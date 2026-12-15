@@ -91,8 +91,9 @@
  * "WHEN each job's command is run in the image without its configuration THEN the job starts
  * and stops with its own fixed configuration error, proving its entry point resolves." Task
  * 2.5 adds: the script runs each command of `infra/workloads.json`, and its command list
- * equals the manifest's; the manifest holds the six jobs whose scripts exist (Q63), and task
- * 10.4 adds `tayzu-rate-limit-prune`. The checks:
+ * equals the manifest's; the manifest holds the six jobs whose scripts exist (Q63), task
+ * 10.4 adds `tayzu-rate-limit-prune`, and task 10a.4 adds `tayzu-orphan-marker-check`
+ * (design D19, Q96). The checks:
  *
  * - **The manifest**: `infra/workloads.json` has a `jobs` object keyed by the D6 job name;
  *   each job has `script` (its package script, of `@tayzu/api` or `@tayzu/db`) and `command`
@@ -957,7 +958,11 @@ function checkDockerMissingFailsInCi(text: string): string[] {
 const WORKLOADS_PATH = join(repoRoot, 'infra', 'workloads.json');
 const DOCKERFILE_PATH = join(repoRoot, 'Dockerfile');
 
-/** The jobs of design D6's table, each with the package script it runs. */
+/**
+ * The jobs of design D6's table, each with the package script it runs, and the daily
+ * orphan-marker check of D19 (task 10a.4, Q96): "package script `identity:orphan-marker-check`,
+ * daily ACA job `tayzu-orphan-marker-check` in `infra/workloads.json`".
+ */
 const D6_JOBS: readonly { name: string; script: string }[] = [
   { name: 'tayzu-migrate', script: 'db:migrate' },
   { name: 'tayzu-backfill-user-blueprint', script: 'identity:backfill-user-blueprint' },
@@ -966,6 +971,7 @@ const D6_JOBS: readonly { name: string; script: string }[] = [
   { name: 'tayzu-purge', script: 'identity:purge' },
   { name: 'tayzu-purge-warning', script: 'identity:purge-warning' },
   { name: 'tayzu-rate-limit-prune', script: 'auth:prune-rate-limit' },
+  { name: 'tayzu-orphan-marker-check', script: 'identity:orphan-marker-check' },
 ];
 
 /** The packages whose scripts a job runs: the deployed `@tayzu/api` and `@tayzu/db`. */
@@ -1456,10 +1462,11 @@ describe('image-smoke.sh: The image serves the API and the web app (046 task 2.4
 });
 
 describe('image-smoke.sh: Every job command starts from the image (046 task 2.5, design D1, D6, D7, Q63)', () => {
-  it('infra/workloads.json holds exactly the D6 jobs, every one with its package script (the seven of D6 once task 10.4 adds tayzu-rate-limit-prune, Q63), each naming its D6 package script', () => {
+  it('infra/workloads.json holds exactly the D6 jobs, every one with its package script (the seven of D6 once task 10.4 adds tayzu-rate-limit-prune, Q63, and the orphan-marker check of D19 once task 10a.4 adds it), each naming its D6 package script', () => {
     const jobs = manifestJobs();
     const waiting = D6_JOBS.filter((job) => !scriptExists(job.script)).map((job) => job.name);
-    // Q63: task 10.4 adds tayzu-rate-limit-prune's script, so no D6 job may wait for its script.
+    // Q63: task 10.4 adds tayzu-rate-limit-prune's script, and task 10a.4 the orphan-marker
+    // check's, so no job may wait for its script.
     expect(waiting).toEqual([]);
     const expected = expectedManifestJobs();
     expect(expected.length).toBe(D6_JOBS.length);

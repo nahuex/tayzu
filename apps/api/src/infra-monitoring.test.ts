@@ -931,7 +931,10 @@ resource "azurerm_log_analytics_workspace_table" "unknown" {
 // built in the call, not in a local), and declares one `azurerm_monitor_diagnostic_setting`
 // with `target_resource_id = <its target>.id` and one `enabled_log { category = "..." }`
 // per category. The environment gains `logs_destination = "azure-monitor"`. No module
-// reads a `module.monitoring` output.
+// reads a `module.monitoring` output for a diagnostic setting; the one output a module reads
+// is `workspace_customer_id`, the workspace's customer id that the containers module puts
+// in the orphan-marker check's `ORPHAN_CHECK_WORKSPACE_ID` (task 10a.4, design D19; Q96,
+// Q101), an environment variable's value, not an invariant a policy checks.
 // =======================================================================================
 
 const MON_003 = 'TAYZU_MON_003';

@@ -22,6 +22,7 @@
     "identity:purge-warning": "tsx scripts/purge-warning-job.ts",
     "identity:cancel-org-deletion": "tsx scripts/cancel-org-deletion.ts",
     "auth:prune-rate-limit": "tsx scripts/prune-rate-limit-job.ts",
+    "identity:orphan-marker-check": "tsx scripts/orphan-marker-check-job.ts",
     "contract:generate": "tsx scripts/generate-identity-contract.ts",
     "contract:check": "tsx scripts/check-identity-contract.ts"
   },

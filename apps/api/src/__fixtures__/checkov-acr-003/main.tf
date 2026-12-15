@@ -9,7 +9,7 @@ variable "release_identity_principal_id" {
   type = string
 }
 
-# The layout of the real root, with the nine D5 workloads.
+# The layout of the real root, with the ten workloads of D5 and D19.
 module "identities" {
   source                        = "./modules/identities"
   release_identity_principal_id = var.release_identity_principal_id

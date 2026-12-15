@@ -1,0 +1,121 @@
+# TAYZU_ID_006 (046 task 10a.5, design D19; Q93, Q96, Q101): the orphan-marker
+# check reads AppTraces and no other table. D19: "a user-assigned identity for
+# the job, holding the custom role `Tayzu Orphan Marker Reader`
+# (`Microsoft.OperationalInsights/workspaces/read`,
+# `Microsoft.OperationalInsights/workspaces/query/read` and
+# `Microsoft.OperationalInsights/workspaces/query/AppTraces/read`, assignable
+# only at the workspace, id `uuidv5("url",
+# "https://tayzu.dev/<environment>/role/orphan-marker-reader")` as Q93
+# requires), so it reads `AppTraces` and no other table."
+#
+# azurerm 5.14.0, azurerm_role_definition:
+#   - named "Tayzu Orphan Marker Reader":
+#       - its permissions hold exactly the three actions, spelled as D19
+#         spells them, and nothing else: no other action, in any permissions
+#         block (no other table, no `workspaces/search/action`, no
+#         `workspaces/sharedKeys/action`), no wildcard and no data action
+#         (not_actions only take away, so they are left open);
+#       - its assignable scopes are exactly one reference to a workspace of
+#         the same module, `azurerm_log_analytics_workspace.<name>.id`: never
+#         the workspace's customer id (`workspace_id`, not a resource id), the
+#         resource group, a second workspace, or an id built from a resource
+#         group id, which Checkov cannot tie to the workspace. The role is
+#         defined in the module that declares the workspace because Checkov
+#         makes no connection across modules and leaves a root-built id
+#         unrendered (as for TAYZU_ACS_001). Its `scope` (where the definition
+#         is created) is left open;
+#   - any other name: no action under
+#     `Microsoft.OperationalInsights/workspaces/query/` (any case) and no
+#     wildcard action that could cover one (`*`,
+#     `Microsoft.OperationalInsights/*`,
+#     `Microsoft.OperationalInsights/workspaces/*`, ...), so no second role
+#     reads a Log Analytics query.
+#
+# What a YAML check cannot see, asserted by
+# apps/api/src/infra-identities.test.ts (an HCL reading,
+# apps/api/src/__fixtures__/orphan-marker-role.ts): that the role exists once
+# (the policy passes one definition with that name on the real tree), in the
+# module that declares the workspace; that its id is Q93's derivation with the
+# key `orphan-marker-reader`; and that its assignments, in that module, scoped
+# to that workspace, of type ServicePrincipal, reach only the
+# `orphan-marker-check` workload identity, once with workload_secrets_ready on
+# and never with it off.
+#
+# Only role definitions are graded (the `filter` condition). The jsonpath
+# regular expressions use character classes (`[.]`, `[*]`) instead of
+# backslash escapes, which Checkov's jsonpath parser mangles, and avoid `|`.
+metadata:
+  id: 'TAYZU_ID_006'
+  name: 'The Tayzu Orphan Marker Reader role only reads the workspace and its AppTraces table and is assignable only at the workspace; no other role reads a Log Analytics query'
+  category: 'IAM'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_role_definition'
+    - or:
+        # Another role: it cannot read a Log Analytics query, not even through
+        # a wildcard.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: 'name'
+              operator: 'not_equals'
+              value: 'Tayzu Orphan Marker Reader'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "permissions[*].actions[?(@ =~ '(?i)^[ ]*microsoft[.]operationalinsights/workspaces/query/')]"
+              operator: 'jsonpath_not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "permissions[*].actions[?(@ =~ '(?i)^[ ]*(microsoft[.]operationalinsights/(workspaces/)?)?[^/]*[*]')]"
+              operator: 'jsonpath_not_exists'
+        # The orphan marker reader.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: 'name'
+              operator: 'equals'
+              value: 'Tayzu Orphan Marker Reader'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "permissions[*].actions[?(@ == 'Microsoft.OperationalInsights/workspaces/read')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "permissions[*].actions[?(@ == 'Microsoft.OperationalInsights/workspaces/query/read')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "permissions[*].actions[?(@ == 'Microsoft.OperationalInsights/workspaces/query/AppTraces/read')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "permissions[*].actions[?(@ != 'Microsoft.OperationalInsights/workspaces/read' & @ != 'Microsoft.OperationalInsights/workspaces/query/read' & @ != 'Microsoft.OperationalInsights/workspaces/query/AppTraces/read')]"
+              operator: 'jsonpath_not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: 'permissions[*].data_actions[*]'
+              operator: 'jsonpath_not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: 'assignable_scopes'
+              operator: 'length_equals'
+              value: 1
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "assignable_scopes[?(@ =~ '^azurerm_log_analytics_workspace[.][A-Za-z0-9_-]+[.]id$')]"
+              operator: 'jsonpath_exists'

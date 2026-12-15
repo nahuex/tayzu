@@ -7,7 +7,8 @@
 # TAYZU_ID_002, TAYZU_ID_003). Every invariant-bearing argument is a
 # literal or a plain variable, so that the static checks see it (design D2).
 
-# D5: "One user-assigned managed identity per workload".
+# D5: "One user-assigned managed identity per workload"; D19 adds the
+# orphan-marker check's (Q101).
 locals {
   workloads = toset([
     "api",
@@ -19,6 +20,7 @@ locals {
     "purge",
     "purge-warning",
     "rate-limit-prune",
+    "orphan-marker-check",
   ])
 
   # D5: "Key Vault Secrets User scoped to each secret it declares". One read

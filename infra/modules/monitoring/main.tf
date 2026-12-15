@@ -1,11 +1,12 @@
 # The `monitoring` module of design D1 (046): the environment's Log Analytics
-# workspace, the retention of its security tables and the workspace-based
-# Application Insights component (design D2, D8, D10; Q38, Q41, Q45, Q56,
-# Q65). They are in one module because Checkov makes no connection across
-# modules (policies TAYZU_MON_001 and TAYZU_MON_002). Every invariant-bearing
-# argument is a literal or a plain variable, so that the static checks see it
-# (design D2). The workspace's CanNotDelete lock is set by the bootstrap,
-# outside the IaC (D4, Q94).
+# workspace, the retention of its security tables, the workspace-based
+# Application Insights component and the orphan-marker check's Tayzu Orphan
+# Marker Reader role with its assignment (design D2, D8, D10, D19; Q38, Q41,
+# Q45, Q56, Q65, Q93, Q96, Q101). They are in one module because Checkov
+# makes no connection across modules (policies TAYZU_MON_001, TAYZU_MON_002
+# and TAYZU_ID_006). Every invariant-bearing argument is a literal or a plain
+# variable, so that the static checks see it (design D2). The workspace's
+# CanNotDelete lock is set by the bootstrap, outside the IaC (D4, Q94).
 
 # ---- The workspace (D10, Q41; policy TAYZU_MON_002) ----
 
@@ -75,4 +76,43 @@ resource "azapi_resource" "application_insights" {
       DisableLocalAuth    = true
     }
   }
+}
+
+# ---- The Tayzu Orphan Marker Reader role and its assignment (D19; Q93, Q96,
+# Q101; policy TAYZU_ID_006) ----
+
+# The orphan-marker check reads AppTraces and no other table: the workspace
+# read, the query read and the AppTraces read, no data action. Defined and
+# assignable at the one workspace only, here beside it, because Checkov makes
+# no connection across modules (as for TAYZU_ACS_001).
+resource "azurerm_role_definition" "orphan_marker_reader" {
+  # Deterministic (046 Q93): the bootstrap's role-assignment condition names
+  # this id before the first apply, and a recreation keeps it. Unique per
+  # environment and role.
+  role_definition_id = uuidv5("url", "https://tayzu.dev/${var.environment}/role/orphan-marker-reader")
+
+  name              = "Tayzu Orphan Marker Reader"
+  description       = "Queries the AppTraces table of the one Tayzu Log Analytics workspace, nothing else (046 design D19, Q96)."
+  scope             = azurerm_log_analytics_workspace.this.id
+  assignable_scopes = [azurerm_log_analytics_workspace.this.id]
+
+  permissions {
+    actions = [
+      "Microsoft.OperationalInsights/workspaces/read",
+      "Microsoft.OperationalInsights/workspaces/query/read",
+      "Microsoft.OperationalInsights/workspaces/query/AppTraces/read",
+    ]
+  }
+}
+
+# Its one assignment, at the workspace, to the check job's identity, created
+# once workload_secrets_ready is on, with the job (design D5, N10), in the one
+# gate form Checkov renders (policy TAYZU_APP_006).
+resource "azurerm_role_assignment" "orphan_marker_reader" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  scope              = azurerm_log_analytics_workspace.this.id
+  role_definition_id = azurerm_role_definition.orphan_marker_reader.role_definition_resource_id
+  principal_id       = var.orphan_check_principal_id
+  principal_type     = "ServicePrincipal"
 }

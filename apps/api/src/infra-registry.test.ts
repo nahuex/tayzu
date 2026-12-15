@@ -6,7 +6,8 @@
  * one push assignment); pull only through the workloads' managed identities (`AcrPull`)." The
  * workloads are D5's nine, "`api`, `otel-collector`, `migrate`, `backfill`, `reconcile`,
  * `reversal`, `purge`, `purge-warning`, `rate-limit-prune`", each with "`AcrPull` on the
- * registry". The IaC declares "the release identity's `AcrPush` [...], whose principal ids it
+ * registry", and since task 10a.5 (design D19, Q101) the orphan-marker check's
+ * `orphan-marker-check`, which holds `AcrPull` like every workload. The IaC declares "the release identity's `AcrPush` [...], whose principal ids it
  * reads from the required, uncommitted root variables `release_identity_principal_id` and
  * `maintenance_identity_principal_id`, set in `049` as `TF_VAR_*`" (Q76). Q77: the registry
  * "stays Standard and carries the seven inline skips, each with its reason".
@@ -38,7 +39,7 @@
  *     `anonymous_pull_enabled = false`, `public_network_access_enabled = true` (Q39), its
  *     name `tayzu${var.environment}acr` passed from the root, its location the root region
  *     (`TAYZU_NET_006` of `infra-network.test.ts` covers the location of every resource);
- *   - `azurerm_user_assigned_identity.workload`, `for_each` over the nine D5 names, each
+ *   - `azurerm_user_assigned_identity.workload`, `for_each` over the ten workload names, each
  *     named `tayzu-<name>-id`;
  *   - `azurerm_role_assignment.acr_pull`, `for_each` over the same names, `AcrPull`, scope
  *     `azurerm_container_registry.this.id`, principal
@@ -57,8 +58,8 @@
  * - Not vacuous: `TAYZU_ACR_001` evaluates exactly the one registry; `TAYZU_ACR_002`
  *   evaluates exactly one `AcrPush` assignment, `acr_push` ("its one push assignment": YAML
  *   cannot count, so this file counts the `AcrPush` assignments the policy evaluates);
- *   `TAYZU_ACR_003` passes exactly the nine `acr_pull` instances, each naming its identity's
- *   `principal_id`, and the assignments scoped to the registry are exactly those nine and
+ *   `TAYZU_ACR_003` passes exactly the ten `acr_pull` instances, each naming its identity's
+ *   `principal_id`, and the assignments scoped to the registry are exactly those ten and
  *   `acr_push`.
  * - "From a variable", which a value check cannot see (an unset variable renders as unknown,
  *   and Checkov reports nothing for a condition on it): each environment is scanned again
@@ -142,7 +143,10 @@ const BUILT_IN_IDS: readonly string[] = REGISTRY_SKIPS.map(({ id }) => id);
 /** The skips of task 5.1 on the database server (D4, Q7, Q70). */
 const DATABASE_SKIPS: readonly string[] = ['CKV_AZURE_136', 'CKV2_AZURE_57'];
 
-/** D5: "One user-assigned managed identity per workload". */
+/**
+ * D5: "One user-assigned managed identity per workload", and D19's orphan-marker check, whose
+ * identity holds `AcrPull` like every workload (task 10a.5, Q101).
+ */
 const WORKLOADS: readonly string[] = [
   'api',
   'otel-collector',
@@ -153,6 +157,7 @@ const WORKLOADS: readonly string[] = [
   'purge',
   'purge-warning',
   'rate-limit-prune',
+  'orphan-marker-check',
 ];
 
 const REGISTRY = `module.identities.${REGISTRY_TYPE}.this`;
@@ -808,7 +813,7 @@ describe('infra: pull only by the workload identities, and no other role on the 
   );
 
   it.each(environmentNames)(
-    '%s: the role assignments on the registry are exactly the nine AcrPull and the one AcrPush',
+    '%s: the role assignments on the registry are exactly the ten AcrPull and the one AcrPush',
     (environment) => {
       const outcome = outcomeOf(envRuns(environment).real, 'TAYZU_ACR_003');
       expect(
@@ -1134,7 +1139,7 @@ describe('infra: the registry policies are not vacuous (self-tests over __fixtur
     expect(text).toContain(`value: '${SENTINEL_REGISTRY_NAME}'`);
   });
 
-  it('the name probe allows exactly the nine D5 workloads', () => {
+  it('the name probe allows exactly the ten workloads of D5 and D19', () => {
     const text = readFileSync(join(NAME_CHECKS_DIR, `${NAME_PROBE}.yaml`), 'utf8');
     expect(text).toContain(`id: '${NAME_PROBE}'`);
     const alternation = /\^tayzu-\(([^)]*)\)-id\$/.exec(text)?.[1] ?? '';

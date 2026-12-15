@@ -22,13 +22,14 @@
 #         block (no start, no delete, no role-assignment action), no wildcard
 #         and no data action (not_actions only take away, so they are left
 #         open);
-#       - its assignable scopes are exactly nine references: the two apps
+#       - its assignable scopes are exactly ten references: the two apps
 #         `azurerm_container_app.api` and `azurerm_container_app.otel_collector`
 #         (`azurerm_container_app.<label>[0].id` or `.<label>.id`) and the
-#         seven jobs of infra/workloads.json, `tayzu-migrate`,
+#         eight jobs of infra/workloads.json, `tayzu-migrate`,
 #         `tayzu-backfill-user-blueprint`, `tayzu-reconcile-users`,
-#         `tayzu-cancel-org-deletion`, `tayzu-purge`, `tayzu-purge-warning`
-#         and `tayzu-rate-limit-prune`, of an azurerm_container_app_job of the
+#         `tayzu-cancel-org-deletion`, `tayzu-purge`, `tayzu-purge-warning`,
+#         `tayzu-rate-limit-prune` and `tayzu-orphan-marker-check` (task 10a.5,
+#         design D9, D19; Q101), of an azurerm_container_app_job of the
 #         same module (`azurerm_container_app_job.<name>["<job>"].id`).
 #         Checkov renders such a list only when the apps and the jobs are
 #         declared in the role's module and listed one by one: a `for`
@@ -201,7 +202,7 @@ definition:
                 - 'azurerm_role_definition'
               attribute: 'assignable_scopes'
               operator: 'length_equals'
-              value: 9
+              value: 10
             - cond_type: 'attribute'
               resource_types:
                 - 'azurerm_role_definition'
@@ -246,4 +247,9 @@ definition:
               resource_types:
                 - 'azurerm_role_definition'
               attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app_job[.][A-Za-z0-9_-]+[^A-Za-z0-9_.-]+tayzu-rate-limit-prune[^A-Za-z0-9_.-]+[.]id$')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app_job[.][A-Za-z0-9_-]+[^A-Za-z0-9_.-]+tayzu-orphan-marker-check[^A-Za-z0-9_.-]+[.]id$')]"
               operator: 'jsonpath_exists'

@@ -153,7 +153,10 @@ const EXECUTION_VARIABLES_EXPECTED: readonly string[] = ['TAYZU_OPERATOR_ID', 'T
 const MIGRATION_VARIABLE = 'MIGRATION_DATABASE_URL';
 const MIGRATION_STEM = 'run-migrations';
 
-/** The jobs of D6's table, each with the file stem its package script runs. */
+/**
+ * The jobs of D6's table, each with the file stem its package script runs, and the daily
+ * orphan-marker check of D19 (task 10a.4, Q96).
+ */
 const D6_JOB_STEMS: Readonly<Record<string, string>> = {
   'tayzu-migrate': MIGRATION_STEM,
   'tayzu-backfill-user-blueprint': 'backfill-user-blueprint',
@@ -162,6 +165,7 @@ const D6_JOB_STEMS: Readonly<Record<string, string>> = {
   'tayzu-purge': 'purge-job',
   'tayzu-purge-warning': 'purge-warning-job',
   'tayzu-rate-limit-prune': 'prune-rate-limit-job',
+  'tayzu-orphan-marker-check': 'orphan-marker-check-job',
 };
 
 interface PackageManifest {
@@ -2373,7 +2377,11 @@ describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3
  * that missing export only); and the job resource has a static manual trigger and one container.
  */
 
-/** D6's table: the trigger of each job, who starts a manual one, and its Cerbos sidecar. */
+/**
+ * D6's table: the trigger of each job, who starts a manual one, and its Cerbos sidecar; and the
+ * orphan-marker check of D19 (task 10a.4, Q96), a "daily ACA job" with "no database access" and
+ * no sidecar.
+ */
 const D6_JOB_DESIGN: Readonly<
   Record<
     string,
@@ -2391,12 +2399,14 @@ const D6_JOB_DESIGN: Readonly<
   'tayzu-purge': { trigger: 'disabled', sidecar: false },
   'tayzu-purge-warning': { trigger: 'daily', sidecar: false },
   'tayzu-rate-limit-prune': { trigger: 'daily', sidecar: false },
+  'tayzu-orphan-marker-check': { trigger: 'daily', sidecar: false },
 };
 
 const MIGRATION_JOB = 'tayzu-migrate';
 const PURGE_JOB = 'tayzu-purge';
 const WARNING_JOB = 'tayzu-purge-warning';
 const PRUNE_JOB = 'tayzu-rate-limit-prune';
+const ORPHAN_CHECK_JOB = 'tayzu-orphan-marker-check';
 const BACKFILL_JOB = 'tayzu-backfill-user-blueprint';
 const REVERSAL_JOB = 'tayzu-cancel-org-deletion';
 
@@ -2515,7 +2525,7 @@ function containerJobs(): HclBlock[] {
 }
 
 describe("infra/workloads.json: Sidecars and schedules follow each job's design (046 task 6.5, design D1, D5, D6; N10)", () => {
-  it('the manifest holds exactly the seven jobs of D6, each with a boolean sidecar', () => {
+  it('the manifest holds exactly the seven jobs of D6 and the orphan-marker check of D19, each with a boolean sidecar', () => {
     const jobs = manifestJobRecords();
     expect(sorted(Object.keys(jobs))).toEqual(sorted(Object.keys(D6_JOB_DESIGN)));
     for (const [name, job] of Object.entries(jobs)) {
@@ -2574,10 +2584,10 @@ describe("infra/workloads.json: Sidecars and schedules follow each job's design 
     }
   });
 
-  it('the warning and prune jobs are scheduled daily, always on (no switch)', () => {
+  it('the warning and prune jobs and the orphan-marker check are scheduled daily, always on (no switch)', () => {
     const jobs = manifestJobRecords();
     const daily = jobNamesWith((design) => design.trigger === 'daily');
-    expect(daily).toEqual(sorted([WARNING_JOB, PRUNE_JOB]));
+    expect(daily).toEqual(sorted([WARNING_JOB, PRUNE_JOB, ORPHAN_CHECK_JOB]));
     for (const name of daily) {
       const schedule = scheduleOf(jobs[name]);
       expect(schedule, `${name}: schedule is an object`).toBeDefined();
@@ -3902,5 +3912,257 @@ describe('infra/workloads.json: The email role is narrow: its assignees are exac
       SAMPLE_ENVIRONMENTS,
     );
     expect(assigneeProblems(twice, expected).join('\n')).toMatch(/assigned more than once: api/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 10a.4: the orphan-marker check joins the manifest.
+// ---------------------------------------------------------------------------
+
+/*
+ * ## Task 10a.4: the orphan-marker check's job (design D19, Resolved decision Q96)
+ *
+ * D19: "**Job**: `apps/api/scripts/orphan-marker-check-job.ts`, package script
+ * `identity:orphan-marker-check`, daily ACA job `tayzu-orphan-marker-check` in
+ * `infra/workloads.json`. It has no database access. [...] In `script-config.ts` it declares only
+ * `ORPHAN_CHECK_WORKSPACE_ID`, the workspace's customer id, which is configuration, not a
+ * secret", and "**Identity and role**: a user-assigned identity for the job". D6 "Runtime
+ * configuration" and D1 (the manifest holds every job's command, plain variables, Key Vault secret
+ * names, schedule and sidecar) apply to it as to every job.
+ *
+ * What the blocks above already pin once the job is in `D6_JOB_STEMS` and `D6_JOB_DESIGN`: the
+ * package script mapped to the `orphan-marker-check-job` stem of `@tayzu/api` (6.1), exactly its
+ * declaration plus the telemetry and identity variables (6.1), no Secret-class variable outside
+ * `secrets` (6.2), every OTLP endpoint the collector's (6.6), no sidecar and no `CERBOS_ADDRESS`
+ * (6.5), a daily `cron` with no switch (6.5) and `JOB_DESIGN` of `workloads-check.ts` (6.5);
+ * `image-smoke-script.test.ts` pins its command and its fixed configuration error in the image.
+ *
+ * ### Contract (red phase)
+ *
+ * - **The entry**: `jobs["tayzu-orphan-marker-check"]` with `script`
+ *   `identity:orphan-marker-check` and `command` `["--import", "tsx",
+ *   "scripts/orphan-marker-check-job.ts"]`; `sidecar` `false`; no `secrets` (absent or empty: no
+ *   database secret, no secret at all) and no `startEnv`; `env` exactly
+ *   `ORPHAN_CHECK_WORKSPACE_ID` and the four platform variables.
+ * - **Its own identity**: `identity` names one workload identity (lower-case words joined by
+ *   `-`) that no other app or job of the manifest uses. The name (`orphan-marker-check`
+ *   recommended) and its declaration in `infra/modules/identities` are task 10a.5's.
+ * - **The schedule**: daily, later in the UTC day than `tayzu-purge-warning`'s, whose markers it
+ *   reads (D19: the warning job emits `catalog.audit.org_deletion_marker_seen`). How much later
+ *   is left open.
+ * - **The workspace id**: `ORPHAN_CHECK_WORKSPACE_ID` is one sole placeholder, never a literal
+ *   GUID. The jobs' values map (`templatestring(env.value.value, local.<map>[each.key])`) maps it
+ *   exactly once, from exactly one `infra/modules/containers` input, declared `type = string`;
+ *   the root's `module "containers"` sets that input to the environment workspace's customer id,
+ *   its `workspace_id` attribute (azurerm's name for the customer id; `id` is the resource id,
+ *   which the query API does not take), read either
+ *   - from a root `data "azurerm_log_analytics_workspace"` whose `name` is
+ *     `local.workspace_name` and whose `resource_group_name` is
+ *     `data.azurerm_resource_group.environment.name` (recommended: the root's comments record
+ *     that no module reads a `module.monitoring` output, for Checkov's rendering), or
+ *   - from a `module.monitoring` output whose value is the monitoring module's
+ *     `azurerm_log_analytics_workspace` resource's `workspace_id`.
+ *   Never a literal, a root variable set by an environment file, or the resource id. Checkov
+ *   renders neither a data source nor a decoded manifest, so this manifest test is the guard
+ *   (D2: "values the HCL derives from the JSON manifests [...] are asserted by the manifest
+ *   tests instead").
+ *
+ * ### Why this fails right now
+ *
+ * `infra/workloads.json` has no `tayzu-orphan-marker-check` job and `@tayzu/api` no
+ * `identity:orphan-marker-check` script, so every case fails on the missing entry; no values map
+ * resolves a workspace id.
+ */
+
+const ORPHAN_CHECK_SCRIPT = 'identity:orphan-marker-check';
+const ORPHAN_CHECK_COMMAND = ['--import', 'tsx', 'scripts/orphan-marker-check-job.ts'];
+const ORPHAN_CHECK_VARIABLE = 'ORPHAN_CHECK_WORKSPACE_ID';
+const MONITORING_DIR = 'modules/monitoring';
+const WORKSPACE_DATA_SOURCE = 'azurerm_log_analytics_workspace';
+
+/** The orphan-marker check's manifest entry; fails the case when it is missing. */
+function orphanCheckEntry(): Record<string, unknown> {
+  const entry = manifestJobRecords()[ORPHAN_CHECK_JOB];
+  expect(entry, `infra/workloads.json holds the job ${ORPHAN_CHECK_JOB} (D19)`).toBeDefined();
+  return entry ?? {};
+}
+
+function orphanCheckWorkload(): Workload | undefined {
+  const workload = manifestWorkloads().find(
+    (candidate) => candidate.kind === 'job' && candidate.name === ORPHAN_CHECK_JOB,
+  );
+  expect(workload, `infra/workloads.json holds the job ${ORPHAN_CHECK_JOB} (D19)`).toBeDefined();
+  return workload;
+}
+
+/** A daily cron's time of day in minutes, or undefined when it is not `<minute> <hour> * * *`. */
+function dailyMinuteOfDay(cron: unknown): number | undefined {
+  const match = typeof cron === 'string' ? DAILY_CRON.exec(cron) : null;
+  if (match === null) return undefined;
+  return Number(match[2]) * 60 + Number(match[1]);
+}
+
+/** A GUID written out anywhere in a text. */
+const GUID_LITERAL =
+  /\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b/;
+
+describe('infra/workloads.json: the orphan-marker check joins the manifest (046 task 10a.4, design D19; Q96)', () => {
+  it('the job runs its D19 package script from the image: identity:orphan-marker-check, scripts/orphan-marker-check-job.ts', () => {
+    const entry = orphanCheckEntry();
+    expect(entry['script'], `${ORPHAN_CHECK_JOB}: script`).toBe(ORPHAN_CHECK_SCRIPT);
+    expect(entry['command'], `${ORPHAN_CHECK_JOB}: command`).toEqual(ORPHAN_CHECK_COMMAND);
+  });
+
+  it('it has no database access: no sidecar, no Key Vault secret, no start variable, and exactly ORPHAN_CHECK_WORKSPACE_ID beside the telemetry and identity variables', () => {
+    const entry = orphanCheckEntry();
+    expect(entry['sidecar'], `${ORPHAN_CHECK_JOB}: no sidecar`).toBe(false);
+    const workload = orphanCheckWorkload();
+    expect(names(workload?.secrets ?? []), `${ORPHAN_CHECK_JOB}: no secret at all`).toEqual([]);
+    expect(workload?.startEnv ?? [], `${ORPHAN_CHECK_JOB}: no start variable`).toEqual([]);
+    const received = names(workload?.env ?? []);
+    expect(sorted(received), `${ORPHAN_CHECK_JOB}: its plain variables`).toEqual(
+      sorted([ORPHAN_CHECK_VARIABLE, ...PLATFORM_VARIABLES]),
+    );
+    expect(received.length, `${ORPHAN_CHECK_JOB}: each variable once`).toBe(new Set(received).size);
+    expect(
+      received.filter((name) => /DATABASE_URL$/.test(name)),
+      `${ORPHAN_CHECK_JOB}: no database URL`,
+    ).toEqual([]);
+  });
+
+  it('it runs under its own identity: a workload identity no other app or job of the manifest uses', () => {
+    const workloads = manifestWorkloads();
+    const identity = orphanCheckWorkload()?.identity;
+    expect(typeof identity, `${ORPHAN_CHECK_JOB}: identity is a string`).toBe('string');
+    expect(identity, `${ORPHAN_CHECK_JOB}: identity names a workload identity`).toMatch(
+      /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/,
+    );
+    const sharing = workloads
+      .filter((workload) => workload.name !== ORPHAN_CHECK_JOB && workload.identity === identity)
+      .map((workload) => workload.name);
+    expect(sharing, `${ORPHAN_CHECK_JOB}: no other workload runs under its identity`).toEqual([]);
+  });
+
+  it('it is scheduled daily, always on, later in the UTC day than the warning job whose markers it reads', () => {
+    const jobs = manifestJobRecords();
+    const schedule = scheduleOf(orphanCheckEntry());
+    expect(schedule, `${ORPHAN_CHECK_JOB}: schedule is an object`).toBeDefined();
+    expect(Object.keys(schedule ?? {}), `${ORPHAN_CHECK_JOB}: schedule has only cron`).toEqual([
+      'cron',
+    ]);
+    const check = dailyMinuteOfDay(schedule?.['cron']);
+    const warning = dailyMinuteOfDay(scheduleOf(jobs[WARNING_JOB])?.['cron']);
+    expect(check, `${ORPHAN_CHECK_JOB}: the cron is daily, <minute> <hour> * * *`).toBeDefined();
+    expect(warning, `${WARNING_JOB}: the cron is daily`).toBeDefined();
+    expect(
+      (check ?? -1) > (warning ?? Number.MAX_SAFE_INTEGER),
+      `${ORPHAN_CHECK_JOB} runs after ${WARNING_JOB} in the UTC day`,
+    ).toBe(true);
+  });
+
+  it('ORPHAN_CHECK_WORKSPACE_ID is one placeholder, never a literal workspace id', () => {
+    const value = jobEnvValues(orphanCheckEntry()).get(ORPHAN_CHECK_VARIABLE);
+    expect(value, `${ORPHAN_CHECK_JOB}: ${ORPHAN_CHECK_VARIABLE} is set once, in env`).toHaveLength(
+      1,
+    );
+    const text = typeof value?.[0] === 'string' ? value[0] : undefined;
+    expect(
+      solePlaceholder(text),
+      `${ORPHAN_CHECK_JOB}: ${ORPHAN_CHECK_VARIABLE} is exactly one placeholder`,
+    ).toBeDefined();
+    expect(
+      GUID_LITERAL.test(JSON.stringify(orphanCheckEntry())),
+      `${ORPHAN_CHECK_JOB}: no GUID is written in its entry`,
+    ).toBe(false);
+  });
+
+  it("the jobs' values map resolves that placeholder to the environment workspace's customer id: one containers input, which the root sets from the workspace's workspace_id, never a literal, a variable or the resource id", () => {
+    const value = jobEnvValues(orphanCheckEntry()).get(ORPHAN_CHECK_VARIABLE)?.[0];
+    const placeholderName = solePlaceholder(typeof value === 'string' ? value : undefined);
+    expect(placeholderName, `${ORPHAN_CHECK_VARIABLE} is one placeholder`).toBeDefined();
+    const name = placeholderName ?? '<none>';
+
+    // The jobs' values map maps it exactly once, from one containers input of type string.
+    const containers = moduleBlocks(CONTAINERS_DIR);
+    const job = containerJobs()[0];
+    expect(job, 'infra declares the Container Apps jobs').toBeDefined();
+    const map = job === undefined ? undefined : jobValuesMap(job);
+    expect(
+      map,
+      "the jobs' env is resolved with templatestring(..., local.<map>[each.key])",
+    ).toBeDefined();
+    const reachable = expandLocals(`local.${map ?? '<none>'}`, moduleLocals(containers));
+    const mappings = [
+      ...reachable.matchAll(new RegExp(`^\\s*${name}\\s*=(?![=>])\\s*(.*\\S)\\s*$`, 'gm')),
+    ].map((match) => match[1] ?? '');
+    expect(mappings, `local.${map ?? ''} maps ${name} exactly once`).toHaveLength(1);
+    const mapping = mappings[0] ?? '';
+    const inputs = distinctVars(mapping);
+    expect(inputs, `the mapping of ${name} reads exactly one containers input`).toHaveLength(1);
+    const input = inputs[0] ?? '<none>';
+    const variable = blockOf(containers, 'variable', input);
+    expect(variable, `infra/modules/containers declares variable "${input}"`).toBeDefined();
+    expect(assignments(variable?.body ?? '').get('type'), `variable "${input}" is a string`).toBe(
+      'string',
+    );
+    expect(GUID_LITERAL.test(mapping), `the mapping of ${name} holds no literal GUID`).toBe(false);
+
+    // The root sets that input from the workspace's customer id.
+    const root = moduleBlocks('');
+    const containersCall = blockOf(root, 'module', 'containers');
+    expect(containersCall, 'the root declares module "containers"').toBeDefined();
+    const rootExpression = assignments(containersCall?.body ?? '')
+      .get(input)
+      ?.replace(/\s+/g, '');
+    expect(rootExpression, `the root's module "containers" sets ${input}`).toBeDefined();
+    const expression = rootExpression ?? '';
+
+    const fromData = /^data\.azurerm_log_analytics_workspace\.([\w-]+)\.workspace_id$/.exec(
+      expression,
+    );
+    const fromMonitoring = /^module\.monitoring\.([\w-]+)$/.exec(expression);
+    expect(
+      fromData !== null || fromMonitoring !== null,
+      `${input} is the workspace_id of a root data "${WORKSPACE_DATA_SOURCE}" or a module.monitoring output, not ${expression}`,
+    ).toBe(true);
+
+    if (fromData !== null) {
+      const data = blockOf(root, 'data', WORKSPACE_DATA_SOURCE, fromData[1] ?? '');
+      expect(
+        data,
+        `the root declares data "${WORKSPACE_DATA_SOURCE}" "${fromData[1] ?? ''}"`,
+      ).toBeDefined();
+      const values = assignments(data?.body ?? '');
+      expect(values.get('name'), 'the data source reads the workspace by its name').toBe(
+        'local.workspace_name',
+      );
+      expect(
+        values.get('resource_group_name')?.replace(/\s+/g, ''),
+        "the data source reads it in the environment's resource group",
+      ).toBe('data.azurerm_resource_group.environment.name');
+    }
+
+    if (fromMonitoring !== null) {
+      const monitoring = moduleBlocks(MONITORING_DIR);
+      const output = blockOf(monitoring, 'output', fromMonitoring[1] ?? '');
+      expect(
+        output,
+        `infra/modules/monitoring declares output "${fromMonitoring[1] ?? ''}"`,
+      ).toBeDefined();
+      const outputValue = assignments(output?.body ?? '')
+        .get('value')
+        ?.replace(/\s+/g, '');
+      const resource = /^azurerm_log_analytics_workspace\.([\w-]+)\.workspace_id$/.exec(
+        outputValue ?? '',
+      );
+      expect(
+        resource,
+        "the output is the monitoring workspace's workspace_id (its customer id)",
+      ).not.toBeNull();
+      expect(
+        blockOf(monitoring, 'resource', WORKSPACE_DATA_SOURCE, resource?.[1] ?? ''),
+        'the output reads the workspace resource of the monitoring module',
+      ).toBeDefined();
+    }
   });
 });

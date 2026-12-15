@@ -3,12 +3,19 @@
  * decision Q96): it asks the Log Analytics workspace for the tenants whose deletion marker the
  * warning job saw in the last 26 hours and for the tenants with a deletion request in the last 15
  * days, and emits one `catalog.security.org_deletion_orphan_marker` per tenant in the first set
- * and not in the second. It has no database access and opens no listener.
+ * and not in the second. It has no database access and opens no listener. Started by the
+ * `identity:orphan-marker-check` package script through `main`; like the warning job's, its entry
+ * point refuses to start without telemetry.
  */
+import { realpathSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { ManagedIdentityCredential, type TokenCredential } from '@azure/identity';
 import { emitIdentityEvent, recordIdentityMetric, withIdentitySpan } from '@tayzu/auth';
 
-import type { Telemetry } from '../src/telemetry.js';
-import { runScript } from './run-script.js';
+import { hasOtlpEndpoint, type Telemetry } from '../src/telemetry.js';
+import { runScript, type RunScriptOptions } from './run-script.js';
+import { FixedMessageError, loadScriptConfig } from './script-config.js';
 
 const ORPHAN_MARKER_EVENT = 'catalog.security.org_deletion_orphan_marker';
 const CHECK_SPAN = 'identity.organization.orphan_marker_check';
@@ -51,6 +58,7 @@ export interface OrphanMarkerQueryClient {
 
 export interface RunOrphanMarkerCheckOptions {
   readonly queryClient: OrphanMarkerQueryClient;
+  readonly env?: RunScriptOptions['env'];
   /** Forwarded to `runScript` (its final flush). */
   readonly telemetry?: Telemetry;
 }
@@ -237,7 +245,100 @@ export async function runOrphanMarkerCheck(options: RunOrphanMarkerCheckOptions)
         recordIdentityMetric(CHECKS_METRIC, 1, { [CHECK_OUTCOME]: 'completed' });
         return true;
       }),
-    { telemetry: options.telemetry },
+    { env: options.env, telemetry: options.telemetry },
   );
   if (!completed) throw queryFailed();
+}
+
+/** The one scope the job's token is asked for (D19). */
+const LOG_ANALYTICS_SCOPE = 'https://api.loganalytics.azure.com/.default';
+
+/**
+ * The client's timeout: below the query API's own three-minute default and far below the job's
+ * replica timeout, yet long enough that a slow but healthy 16-day query is not a failed run.
+ */
+const QUERY_TIMEOUT_MS = 120_000;
+
+/** Thrown by `getToken` when the credential gives no token; the client replaces it anyway. */
+const NO_TOKEN_MESSAGE = 'orphan-marker-check-job: the managed identity gave no token';
+
+/**
+ * The job's user-assigned identity, named by `AZURE_CLIENT_ID` (a platform identity variable
+ * every job receives), else the system-assigned one, as `src/email-sender.ts` builds the API's.
+ */
+function managedIdentityCredential(
+  env: Readonly<Record<string, string | undefined>>,
+): TokenCredential {
+  const clientId = env['AZURE_CLIENT_ID'];
+  return clientId === undefined || clientId === ''
+    ? new ManagedIdentityCredential()
+    : new ManagedIdentityCredential({ clientId });
+}
+
+export interface OrphanMarkerCheckJobOptions {
+  /** Defaults to `process.env`. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  /** Replaces `startTelemetry(env)`; a test seam. */
+  readonly telemetry?: Telemetry;
+}
+
+/**
+ * The entry point: one check run against the workspace of `ORPHAN_CHECK_WORKSPACE_ID`, with a
+ * token of the job's managed identity for the Log Analytics query API.
+ *
+ * The guard ignores `NODE_ENV` (`045` Q178, `046` D19): it refuses to start, before any
+ * configuration, credential, query or signal, with `TAYZU_TELEMETRY_DISABLED=true` or without an
+ * OTLP endpoint. `fetch` is read from the global scope when `main` runs, not at import.
+ */
+export async function main(options: OrphanMarkerCheckJobOptions = {}): Promise<void> {
+  const env = options.env ?? process.env;
+  if (env['TAYZU_TELEMETRY_DISABLED'] === 'true') {
+    throw new FixedMessageError(
+      'orphan-marker-check-job refuses to run with TAYZU_TELEMETRY_DISABLED=true.',
+    );
+  }
+  if (!hasOtlpEndpoint(env)) {
+    throw new FixedMessageError(
+      'orphan-marker-check-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT).',
+    );
+  }
+  const config = loadScriptConfig('orphan-marker-check-job', env);
+  const credential = managedIdentityCredential(env);
+  const queryClient = createLogAnalyticsQueryClient({
+    workspaceId: config.ORPHAN_CHECK_WORKSPACE_ID,
+    getToken: async () => {
+      const accessToken = await credential.getToken(LOG_ANALYTICS_SCOPE);
+      if (accessToken === null) throw new Error(NO_TOKEN_MESSAGE);
+      return accessToken.token;
+    },
+    fetch: globalThis.fetch,
+    timeoutMs: QUERY_TIMEOUT_MS,
+  });
+  await runOrphanMarkerCheck({ queryClient, env, telemetry: options.telemetry });
+}
+
+const GENERIC_FAILURE_MESSAGE =
+  'the orphan-marker check failed; check the workspace query, the identity and the environment.';
+
+function isEntryPoint(): boolean {
+  const entry = process.argv[1];
+  if (entry === undefined) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
+  main().then(
+    () => undefined,
+    (error: unknown) => {
+      // Only a fixed text: a credential or network error can quote the workspace id or a token.
+      process.stderr.write(
+        `orphan-marker-check-job failed: ${error instanceof FixedMessageError ? error.message : GENERIC_FAILURE_MESSAGE}\n`,
+      );
+      process.exitCode = 1;
+    },
+  );
 }

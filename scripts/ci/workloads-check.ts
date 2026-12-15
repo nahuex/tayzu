@@ -553,6 +553,7 @@ export interface JobDesign {
  * job has a daily `cron` and no switch; the `disabled` job (the purge job,
  * H2, Q87) has its `cron` and an `enabled` switch that is one placeholder,
  * resolved by the IaC from a per-environment variable that defaults to false.
+ * The daily orphan-marker check of D19 (Q96) joins them, with no sidecar.
  */
 export const JOB_DESIGN: Readonly<Record<string, JobDesign>> = Object.freeze({
   'tayzu-migrate': { trigger: 'manual', sidecar: false },
@@ -562,6 +563,7 @@ export const JOB_DESIGN: Readonly<Record<string, JobDesign>> = Object.freeze({
   'tayzu-purge': { trigger: 'disabled', sidecar: false },
   'tayzu-purge-warning': { trigger: 'daily', sidecar: false },
   'tayzu-rate-limit-prune': { trigger: 'daily', sidecar: false },
+  'tayzu-orphan-marker-check': { trigger: 'daily', sidecar: false },
 });
 
 /** The sidecar's loopback gRPC listener (`config/cerbos.production.yaml`; D7, Q50). */

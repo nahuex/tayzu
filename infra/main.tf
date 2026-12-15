@@ -122,6 +122,11 @@ module "containers" {
   # local.workspace_name (design D10; Q41, Q45; policy TAYZU_MON_003).
   log_analytics_workspace_id = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.OperationalInsights/workspaces/${local.workspace_name}"
 
+  # The orphan-marker check's ORPHAN_CHECK_WORKSPACE_ID: the workspace's
+  # customer id, not its resource id, the one module.monitoring output a
+  # module reads (see module "monitoring" below; design D19; Q96, Q101).
+  orphan_check_workspace_id = module.monitoring.workspace_customer_id
+
   # The diagnostic setting waits for the workspace on the first apply.
   depends_on = [module.monitoring]
 }
@@ -194,8 +199,16 @@ module "vault" {
 # export (design D2, D8, D10; Q38, Q41, Q45, Q56, Q65; policies TAYZU_MON_001,
 # TAYZU_MON_002 and TAYZU_NET_006). The component is named by
 # local.application_insights_name, from which the identities module builds
-# its id; no other module reads a module.monitoring output, for the Checkov
-# rendering reason of the locals above. The workspace is named by
+# its id. The module also defines the Tayzu Orphan Marker Reader role at the
+# workspace and assigns it to the orphan-marker check's identity, behind
+# workload_secrets_ready (design D19; Q93, Q96, Q101; policy TAYZU_ID_006).
+# No other module reads a module.monitoring output, for the Checkov
+# rendering reason of the locals above, with one exception: the containers
+# module reads workspace_customer_id, the workspace's customer id, for the
+# orphan-marker check's ORPHAN_CHECK_WORKSPACE_ID (design D19; Q96, Q101). It
+# is an environment variable's value, not an invariant a policy checks, and a
+# root data "azurerm_log_analytics_workspace" would put the workspace's shared
+# keys in the state (Q41). The workspace is named by
 # local.workspace_name, from which the root builds the workspace id it hands
 # the edge, containers, database and vault modules, whose diagnostic settings
 # live beside their targets (task 8.2, design D10; policy TAYZU_MON_003).
@@ -207,6 +220,9 @@ module "monitoring" {
   resource_group_id         = data.azurerm_resource_group.environment.id
   workspace_name            = local.workspace_name
   application_insights_name = local.application_insights_name
+  environment               = var.environment
+  workload_secrets_ready    = var.workload_secrets_ready
+  orphan_check_principal_id = module.identities.workload_identities["orphan-marker-check"].principal_id
 }
 
 # The subscription-level resources, the only ones outside the environment's

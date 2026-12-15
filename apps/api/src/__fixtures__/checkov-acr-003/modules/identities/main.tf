@@ -19,6 +19,7 @@ locals {
     "purge",
     "purge-warning",
     "rate-limit-prune",
+    "orphan-marker-check",
   ])
 }
 

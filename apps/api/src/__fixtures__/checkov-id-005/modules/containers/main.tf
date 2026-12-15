@@ -20,6 +20,7 @@ locals {
     "tayzu-purge"                   = "tayzu-purge"
     "tayzu-purge-warning"           = "tayzu-purge-warning"
     "tayzu-rate-limit-prune"        = "tayzu-rate-limit-prune"
+    "tayzu-orphan-marker-check"     = "tayzu-orphan-marker-check"
   }
 }
 
@@ -67,6 +68,7 @@ resource "azurerm_role_definition" "release" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
@@ -149,6 +151,7 @@ resource "azurerm_role_definition" "gated_job_start" {
     azurerm_container_app_job.this["tayzu-purge"].id,
     azurerm_container_app_job.this["tayzu-purge-warning"].id,
     azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
   ]
 
   permissions {
