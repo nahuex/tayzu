@@ -456,7 +456,8 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       a baseline trend, and the orphan-marker rule joining the two audit events over 15 days.
 - [ ] 8.6 Job-run alerts (design D11, G10, N16). Verify: `apps/api/src/infra-alerts.test.ts` covers
       the warning job's missed-run (26 hours) and failed-execution rules, the purge job's
-      failed-execution rule, and the prune job's missed-run, failed-run and `capped` rules, each reading
+      failed-execution rule, the orphan-marker check job's missed-run (26 hours) and failed-execution
+      rules (D19, Q96), and the prune job's missed-run, failed-run and `capped` rules, each reading
       the job by its manifest name.
 - [ ] 8.7 Collector loss alerts (design D11, Q44). Verify: `apps/api/src/infra-alerts.test.ts` covers
       "A collector outage is detected": severity 1 rules on the collector app not running or
@@ -576,6 +577,45 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       `RATE_LIMIT_PRUNE_DATABASE_URL` (owner, rotation, its own job identity);
       `docs/catalog/auth-and-rbac.md` lists the new names. Verify: the auditor reports no undeclared or
       missing name, `pnpm otel-smoke-check` is green, and `pnpm lint` passes.
+
+## 10a. The orphan-marker check (Q96)
+
+- [ ] 10a.1 Declare the check's names before the code (design D19, Observability contract): the span
+      `identity.organization.orphan_marker_check` (conditional `error.type`, value `query_failed`), the
+      counter `tayzu.identity.orphan_marker_checks` with `tayzu.identity.orphan_marker_check.outcome`
+      (`completed`, `failed`) and the event `catalog.security.org_deletion_orphan_marker` (ERROR,
+      `tayzu.tenant.id`) in `packages/auth/src/telemetry/identity-contract.ts`. Verify: the identity
+      contract tests and `apps/api/scripts/check-identity-contract.ts` cover the three names with
+      their expected fixture, the event is in `SAMPLING_EXEMPT_SIGNALS`, and `pnpm otel-smoke-check`
+      stays green. Task 8.5's G10 row reads the event once it exists.
+- [ ] 10a.2 Orphans are reported (design D19). Verify: `apps/api/src/orphan-marker-check-job.test.ts`
+      covers "An orphan deletion marker is detected" with an in-process fake query client: one event
+      per tenant whose marker has no request, deduplicated, none for a tenant with a request, the
+      `completed` outcome, and the two fixed query texts (the two event names read by
+      `Properties["event.name"]` from `AppTraces`, `ago(26h)` and `ago(15d)`, timespan `P16D`, no
+      interpolated value).
+- [ ] 10a.3 The response is untrusted and failures are contained (design D19). Verify: the same file
+      covers null-prototype parsing with `__proto__`, `constructor` and `prototype` refused at every
+      depth, the 10 000-row cap and the tenant-id format checked before any event, a non-2xx answer,
+      a timeout and an invalid body each recording `failed` with `error.type` `query_failed` and a
+      non-zero exit, and no response text, workspace id or token in any signal or error.
+- [ ] 10a.4 _(setup)_ Configuration and entry point (design D19): `script-config.ts` declares only
+      `ORPHAN_CHECK_WORKSPACE_ID` for `orphan-marker-check-job`; the package script
+      `identity:orphan-marker-check` and a `main` whose entry point refuses to start without
+      telemetry; the token from `@azure/identity`'s managed identity credential for
+      `https://api.loganalytics.azure.com/.default`; `scripts-smoke.test.ts` loads it; the daily job
+      `tayzu-orphan-marker-check` joins `infra/workloads.json`. Verify: `script-config.test.ts` covers
+      the script reading only its own variable, and `image-smoke-script.test.ts` stays green.
+- [ ] 10a.5 The check's identity and role (design D19, Q93). Verify: `apps/api/src/infra-identities.test.ts`
+      covers policy `TAYZU_ID_006`: the custom role `Tayzu Orphan Marker Reader` with exactly the three
+      actions of D19 and no data action, assignable only at the workspace, its id from `uuidv5` with
+      the key `orphan-marker-reader`, assigned only to the check job's identity and gated like the
+      other workload assignments; `TAYZU_ID_003` stays green; `docs/security/secrets.md` lists the role
+      in the apply identity's condition and in the role-assignment table.
+- [ ] 10a.6 _(setup)_ Run the `observability-auditor` over group 10a; `otel-smoke-check` drives one
+      check run against the fake query client; `docs/security/attack-surfaces.md` records the job's
+      outbound call to `api.loganalytics.azure.com`. Verify: the auditor reports no undeclared or
+      missing name, and `pnpm lint` passes.
 
 ## 11. DAST of the identity document (I2)
 

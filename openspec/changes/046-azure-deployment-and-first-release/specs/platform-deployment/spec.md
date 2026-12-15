@@ -325,6 +325,11 @@ come from the environment's deployment configuration, never from the repository.
 - **WHEN** the alert definitions are compared with the list of alerting gates
 - **THEN** each gate has at least one alert with a severity and the action group, and the policy-violation alert is a trend alert
 
+#### Scenario: An orphan deletion marker is detected
+
+- **WHEN** the warning job reports a deletion marker for a tenant with no deletion request recorded in the workspace in the last 15 days
+- **THEN** the daily orphan-marker check emits a security event for that tenant, a severity 1 alert fires on it, and the check's own missed or failed runs are alerted
+
 #### Scenario: A collector outage is detected
 
 - **WHEN** the alert definitions are checked

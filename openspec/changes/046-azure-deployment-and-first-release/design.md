@@ -871,9 +871,54 @@ _(setup)_ task adds deny rules to `.claude/settings.json` so that the Claude har
 `tofu apply`, `tofu destroy`, `az login`, and `gh api` calls on `pending_deployments` or
 environment approvals. The human approved this explicitly in chat on 2026-12-04.
 
+### D19. The orphan-marker check (Q96)
+
+Azure log search alerts scan at most two days of data, even when the query says `ago(15d)`, and
+`window_duration` and `query_time_range_override` stop at `P2D`
+(<https://learn.microsoft.com/en-us/azure/azure-monitor/alerts/alerts-create-log-alert-rule>,
+"Override query time range"). The warning job emits `catalog.audit.org_deletion_marker_seen` 24 to
+48 hours before the purge, up to 13 days after `catalog.audit.org_deletion_requested`, so an alert
+rule cannot join the two, and a two-day join would page on every legitimate deletion. A daily job
+does the join instead:
+
+- **Job**: `apps/api/scripts/orphan-marker-check-job.ts`, package script
+  `identity:orphan-marker-check`, daily ACA job `tayzu-orphan-marker-check` in `infra/workloads.json`.
+  It has no database access. Its entry point refuses to start without telemetry, as the warning
+  job's does. In `script-config.ts` it declares only `ORPHAN_CHECK_WORKSPACE_ID`, the workspace's
+  customer id, which is configuration, not a secret.
+- **Queries**: two fixed KQL texts, with no input interpolated, sent to the Log Analytics query API
+  (`https://api.loganalytics.azure.com/v1/workspaces/<id>/query`, timespan `P16D`) with a token for
+  `https://api.loganalytics.azure.com/.default` from `@azure/identity`'s managed identity credential
+  (already a dependency; no new one). The first lists the distinct tenant ids of
+  `catalog.audit.org_deletion_marker_seen` in `AppTraces` over the last 26 hours, the second those
+  of `catalog.audit.org_deletion_requested` over the last 15 days, both by
+  `Properties["event.name"]` (Q95). The job subtracts the second set from the first in code, so the
+  rule is unit-tested offline; 15 days covers the longest legitimate gap (13 days) plus the 26-hour
+  overlap of a daily run.
+- **Output**: one `catalog.security.org_deletion_orphan_marker` (ERROR, `tayzu.tenant.id`) per orphan
+  tenant, the run counter with its outcome, and one span. A failed query records `failed` and the
+  job exits non-zero.
+- **Untrusted response**: the body is parsed into null-prototype objects, `__proto__`,
+  `constructor` and `prototype` are rejected at every depth, the row count is capped at 10 000 and
+  every tenant id is checked against the tenant-id format before any event is emitted; no response
+  text, workspace id or token reaches a signal or an error.
+- **Identity and role**: a user-assigned identity for the job, holding the custom role
+  `Tayzu Orphan Marker Reader` (`Microsoft.OperationalInsights/workspaces/read`,
+  `Microsoft.OperationalInsights/workspaces/query/read` and
+  `Microsoft.OperationalInsights/workspaces/query/AppTraces/read`, assignable only at the workspace,
+  id `uuidv5("url", "https://tayzu.dev/<environment>/role/orphan-marker-reader")` as Q93 requires),
+  so it reads `AppTraces` and no other table. The apply identity's condition lists the new role id
+  (`secrets.md`, Q93). `049` checks that the role runs the query and is refused on another table.
+- **Alerts** (D11): the event, any, Sev 1; the job's missed run (no succeeded execution in 26 hours)
+  and any failed execution, Sev 1, from the platform job execution status.
+- **Residual**: an `org_deletion_requested` event lost on its way to the workspace (a collector
+  outage longer than its queue) makes a legitimate deletion look orphaned; the page is then a false
+  positive that the operator resolves from the database (Risks).
+
 ## Observability contract
 
-Names follow `001`'s rules. New Tayzu names exist only for the prune job (D12); everything else uses
+Names follow `001`'s rules. New Tayzu names exist only for the prune job (D12) and the orphan-marker check (D19, Q96; declared in
+`packages/auth/src/telemetry/identity-contract.ts`); everything else uses
 names already declared, the collector's own `otelcol_*` metrics, or Azure platform metrics.
 
 ### Spans
@@ -881,6 +926,7 @@ names already declared, the collector's own `otelcol_*` metrics, or Azure platfo
 | Span name | When | Required attributes | Conditional attributes |
 | --- | --- | --- | --- |
 | `auth.rate_limit.prune` | one per job run, `INTERNAL`, tracer `@tayzu/auth` | none | `error.type` (`internal`) on failure |
+| `identity.organization.orphan_marker_check` | one per check run, `INTERNAL`, the identity tracer (D19, Q96) | none | `error.type` (`query_failed`) on failure |
 
 ### Metrics
 
@@ -888,6 +934,7 @@ names already declared, the collector's own `otelcol_*` metrics, or Azure platfo
 | --- | --- | --- | --- |
 | `tayzu.auth.rate_limit.pruned` | Counter, `{record}` | none | Records deleted by the prune job |
 | `tayzu.auth.rate_limit.prune_runs` | Counter, `{run}` | `tayzu.auth.rate_limit.prune.outcome` (`completed`\|`capped`\|`failed`) | Prune runs, for the missed-run, capped-run and failed-run alerts |
+| `tayzu.identity.orphan_marker_checks` | Counter, `{run}` | `tayzu.identity.orphan_marker_check.outcome` (`completed`\|`failed`) | Orphan-marker check runs (D19, Q96) |
 
 ### Log events
 
@@ -895,6 +942,7 @@ names already declared, the collector's own `otelcol_*` metrics, or Azure platfo
 | --- | --- | --- | --- |
 | `auth.rate_limit.prune_completed` | INFO | none | A run finished; its absence for 26 hours is an alert |
 | `auth.rate_limit.prune_failed` | ERROR | `error.type` (`internal`) | A run failed; the alert |
+| `catalog.security.org_deletion_orphan_marker` | ERROR | `tayzu.tenant.id` | A deletion marker the warning job saw has no `catalog.audit.org_deletion_requested` for the tenant in the last 15 days (D19, Q96); the alert |
 
 Declared in `packages/auth/src/telemetry/contract.ts` and its mirror
 `packages/authz/src/telemetry/contract.ts` (the mirror test's predicate,
@@ -936,7 +984,8 @@ action group. "Volume" thresholds are per-environment variables with orchestrato
 | G9 (`044`) | `catalog.security.recovery_email_suppressed` by reason (`recipient_cap`, `ip_cap`, `global_cap`, `provider_failure`, `dependency_failure`) | per reason volume; `provider_failure` and `dependency_failure` any | 2 |
 | G9 | `catalog.security.password_reset_denied` by reason (`attempts_exhausted`, `consume_conflict`, `factor_state_inconsistent`) | per reason volume; `factor_state_inconsistent` any | 2 |
 | G9 | `catalog.audit.mfa_reset` | any (break-glass review) | 2 |
-| G10 (`045`, `048`) | `catalog.audit.org_deletion_marker_seen` with no `catalog.audit.org_deletion_requested` for the tenant in the last 15 days | any orphan marker | 1 |
+| G10 (`045`, `048`) | `catalog.security.org_deletion_orphan_marker`, emitted by the daily check of D19 for a `catalog.audit.org_deletion_marker_seen` with no `catalog.audit.org_deletion_requested` for the tenant in the last 15 days (Q96) | any orphan marker | 1 |
+| G10 (Q96) | orphan-marker check job: no succeeded execution in 26 h; any failed execution | platform job execution status | 1 |
 | G10 | `catalog.security.org_deletion_warning_failed` / `tayzu.identity.org_deletion_warnings{outcome=failed}` | any | 1 |
 | G10 | warning job: no succeeded execution in 26 h; any failed execution | platform job execution status | 1 |
 | G10 (`045`, recommended) | `catalog.security.org_deletion_failed`, `org_deletion_notice_failed`, `org_deletion_cancel_refused`, `tayzu.identity.org_deletions{outcome=failed}` | any | 1 |
@@ -946,7 +995,7 @@ action group. "Volume" thresholds are per-environment variables with orchestrato
 | G11 (`044`) | `auth.security.login_failed`, `auth.security.rate_limited`, `catalog.security.authz_denied` and the other `auth.security.*` / `catalog.security.*` denials | volume per name | 2 |
 | G12 | `identity.internal_error`, `tayzu.authz.errors` | any in 5 min | 1 |
 | G13 | `auth.security.active_organization_rejected` | repeated for one actor in 15 min | 2 |
-| D8 | `tayzu.web.csp_violations` by `tayzu.web.csp.directive` | trend only, spike over the 7-day baseline (spoofable, ADR-0026) | 3 |
+| D8 | `tayzu.web.csp_violations` by `tayzu.web.csp.directive` | trend only, spike over the 2-day baseline, the longest a log search alert scans (Q97; spoofable, ADR-0026) | 3 |
 | Q44 | collector app not running or restarting | platform replica and restart metrics | 1 |
 | Q44 | no telemetry from the API's `service.name` for 15 min while its revision runs | absence over the traces and metrics tables | 1 |
 | Q44, Q56 | `otelcol_exporter_send_failed_*` | any in 15 min | 1 |
@@ -1071,6 +1120,10 @@ evidence:
 
 ## Risks / Trade-offs
 
+- [Log search alerts scan at most two days (Q96, Q97)] → The orphan-marker join runs in a daily job
+  (D19) instead of an alert rule, and the CSP trend compares against two days, not seven. A
+  deletion request whose event never reached the workspace makes a legitimate deletion look
+  orphaned; the Sev 1 page is then resolved by the operator from the database.
 - [`CREATEROLE` on Flexible Server] → On PostgreSQL 16 and later a `CREATEROLE` role administers
   only the roles it created, and the server administrator is not a superuser. If `tayzu_migrator`
   creates the runtime roles, only it can set their passwords, so the rotation runbook names it;
@@ -1294,6 +1347,9 @@ recommended option except Q53's region. A later answer becomes a row from Q58 on
 | Q93 | How the apply condition names the custom roles (found in task 7.6) | The apply identity's Role Based Access Control Administrator condition is written by hand in the bootstrap and must name by id every role this root may assign, but the four custom role definitions (`Tayzu ACS Email Sender`, `Tayzu Maintenance Job Starter`, `Tayzu Release`, `Tayzu Migration Starter`) got random ids, three of them exist only with the gate on, and a recreated definition would change its id. Decision: every `azurerm_role_definition` sets a deterministic `role_definition_id`, `uuidv5("url", "https://tayzu.dev/<environment>/role/<role key>")` or an equivalent stable derivation from the environment and the role, so the bootstrap can write the condition before the first apply and a recreation keeps the id; a test pins the derivation and the ids' uniqueness across roles and environments, and `secrets.md` lists how to compute them. Amends D5 and Q75. Answered by the human in chat on 2026-12-15, recommended option. |
 | Q94 | The resource-group delete lock against replacements (found in task 7.6) | Q69's `CanNotDelete` lock on each environment's resource group is inherited by every resource in it, so the apply identity could neither delete nor replace any resource, a job, an app or a role assignment included. Decision: the environment's resource group carries no lock; the `CanNotDelete` locks stay on the data-bearing resources of N24 (the Log Analytics workspace, the environment's Key Vault and the PostgreSQL server) and on the bootstrap's state storage account and key vault, which live outside the environment's resource group. The group itself stays undeletable by the pipeline because the apply identity has no right to delete resource groups. Amends Q69. Answered by the human in chat on 2026-12-15, recommended option. |
 | Q95 | Where a log event's name lands in Application Insights (found in task 8.4) | The services emit each event with `logger.emit({ eventName })`, which sets the OTLP log record's top-level event name, not an attribute, and the `azure_monitor` exporter (0.165.0, `log_to_envelope.go`) writes a record to `AppTraces` with only its attributes in `Properties`, so no alert could find an event by name. Decision: the collector's logs pipeline gains a `transform` processor that copies the event name, when not empty, into the attribute `event.name` (OTTL `log.event_name`); the alert queries read `Properties["event.name"]`; no application code or contract changes. The "Security and audit signals pass unchanged" scenario now allows that one added attribute. _Alternatives_: each service also sets an `event.name` attribute (rejected: every package and the four contracts change, and the name is duplicated in code); the exporter's custom events with `microsoft.custom_event.name` (rejected: the application changes anyway and events split between `AppEvents` and `AppTraces`). Answered by the human in chat on 2026-12-15, recommended option. |
+| Q96 | The orphan-marker alert cannot look back 15 days (found in task 8.5) | Azure log search alerts scan at most two days, so the G10 rule joining `catalog.audit.org_deletion_marker_seen` against `catalog.audit.org_deletion_requested` over 15 days cannot run as an alert, and a two-day join would page Sev 1 on every legitimate deletion. Decision: a daily job queries the workspace over 15 days, emits `catalog.security.org_deletion_orphan_marker` per orphan tenant and is alerted on that event, any, Sev 1, and on its own missed and failed runs (D19, group 10a). _Alternatives_: drop the row to a `049` manual step and a ticket (rejected: no automatic detection until later); keep a two-day query (rejected: false pages). Answered by the human in chat on 2026-12-15, recommended option. |
+| Q97 | The CSP trend baseline (found in task 8.5) | The same two-day limit applies to the D8 trend rule. Decision: the baseline is the previous two days (`ago(2d)` with a `P2D` query time range override), and the rule stays Sev 3 and trend only. _Alternative_: a metric alert with dynamic thresholds on the custom metric (rejected: depends on the exporter publishing it as an Azure metric, not confirmed). Answered by the human in chat on 2026-12-15, recommended option. |
+| Q98 | Readings of the alert table (task 8.5) | The G11 row is covered by alerts on its three named denials (`auth.security.login_failed`, `auth.security.rate_limited`, `catalog.security.authz_denied`); an "A / B" signal is read as alternatives; the G13 rule groups by actor in the query and returns only the number of actors over the threshold, so no actor id reaches the alert's dimensions or its email; the prune row's gate id is `048-Q41`; every manifest alert carries `"action_group": "environment"`, which task 8.8 maps to the environment's one action group. **Orchestrator choice, open to Checkpoint 2.** |
 
 ## Open Questions
 
