@@ -420,7 +420,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
 
 ## 8. Monitoring, retention, alerts and budget
 
-- [ ] 8.1 Retention of the security tables (design D10, Q38, Q41, Q45). Verify:
+- [x] 8.1 Retention of the security tables (design D10, Q38, Q41, Q45). Verify:
       `apps/api/src/infra-monitoring.test.ts` covers "Retention is set on every security table" with
       policies `TAYZU_MON_001` (each table of task 1.2, `AzureActivity`, `AzureDiagnostics` for Front
       Door's logs (Q56) and the PostgreSQL log table included, at 365 days interactive and 730

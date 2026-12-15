@@ -149,6 +149,25 @@ module "vault" {
   virtual_network_id         = module.network.virtual_network_id
 }
 
+# The Log Analytics workspace, 365 days with local authentication off, its
+# security tables at 365 days interactive and 730 in total from
+# infra/retention.json, and the workspace-based Application Insights
+# component through azapi with local authentication off and no key-bearing
+# export (design D2, D8, D10; Q38, Q41, Q45, Q56, Q65; policies TAYZU_MON_001,
+# TAYZU_MON_002 and TAYZU_NET_006). The component is named by
+# local.application_insights_name, from which the identities module builds
+# its id; no other module reads a module.monitoring output, for the Checkov
+# rendering reason of the locals above.
+module "monitoring" {
+  source = "./modules/monitoring"
+
+  location                  = var.region
+  resource_group_name       = data.azurerm_resource_group.environment.name
+  resource_group_id         = data.azurerm_resource_group.environment.id
+  workspace_name            = "tayzu-${var.environment}-log"
+  application_insights_name = local.application_insights_name
+}
+
 # The registry, the workloads' managed identities, every role assignment on
 # the registry and the workloads' secret-scoped vault reads (design D5; Q39,
 # Q46, Q75, Q76, Q77; N10) and the collector's Monitoring Metrics Publisher
