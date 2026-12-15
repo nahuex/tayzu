@@ -99,19 +99,29 @@ import {
 } from './__fixtures__/email-infra.js';
 import { attribute, toPlain, type HclValue } from './__fixtures__/hcl-eval.js';
 import {
+  DEDICATED,
+  DIAGNOSTIC_TARGETS,
+  ENVIRONMENT_LOGS_DESTINATION,
   IDENTITIES_SOURCE,
   INTERACTIVE_DAYS,
   keepsRetention,
   keyBearingExports,
+  landingTables,
   MONITORING_SOURCE,
+  readDiagnostics,
   readMonitoring,
   readRetentionTables,
   REQUIRED_TABLES,
   RETENTION_FILE_READ,
   RETENTION_PATH,
   retainedTableNames,
+  SHARED_DIAGNOSTICS_TABLE,
   TOTAL_DAYS,
+  WORKSPACE_NAME_LOCAL,
+  workspaceResourceId,
   type ComponentReading,
+  type DiagnosticSettingReading,
+  type DiagnosticTarget,
 } from './__fixtures__/monitoring-infra.js';
 
 const MON_001 = 'TAYZU_MON_001';
@@ -861,5 +871,628 @@ resource "azurerm_log_analytics_workspace_table" "unknown" {
     { value: new Map([['all', '@']]), keys: ['@'] },
   ])('keyBearingExports($value) is $keys', ({ value, keys }) => {
     expect(keyBearingExports(value)).toEqual(keys);
+  });
+});
+
+// =======================================================================================
+// `046` task 8.2 (design D10; Resolved decisions Q41, Q45, Q56): the spec scenario
+// "Platform resources send their logs" (`specs/platform-deployment/spec.md`): "**WHEN** an
+// environment's IaC is statically checked **THEN** Front Door, the Container Apps
+// environment, the database server and the key vault each send their required categories
+// to the workspace, in resource-specific tables wherever the resource offers them and
+// otherwise in the shared diagnostics table, and the database logs connections and
+// disconnections".
+//
+// ## Contract (red phase: no diagnostic setting exists and the environment has no
+// `logs_destination`)
+//
+// - `TAYZU_MON_003` (YAML under `infra/__fixtures__/checkov`): the Container Apps
+//   environment has `logs_destination = "azure-monitor"` and no
+//   `log_analytics_workspace_id` (Q41); every `azurerm_monitor_diagnostic_setting` connected
+//   to a Front Door profile, a Container Apps environment, a PostgreSQL flexible server or a
+//   key vault sets `log_analytics_workspace_id`, names its categories (no
+//   `category_group`), includes the target's required categories, and is `Dedicated`, or
+//   for Front Door unset or `AzureDiagnostics` (Q56). Zero failed checks per environment;
+//   the run passes the environment and each of the four settings the reading finds.
+// - The HCL reading (`readDiagnostics` in `__fixtures__/monitoring-infra.ts`), per
+//   environment and scenario: no finding; each target type declared once, with one
+//   instance; exactly one setting, with one instance, references it
+//   (`target_resource_id = <type>.<name>.id`) from the target's own module; that setting
+//   names the required categories in static `enabled_log` blocks, no `category_group`, no
+//   `dynamic "enabled_log"`; its destination type is the target's; its
+//   `log_analytics_workspace_id` is the monitoring module's workspace id,
+//   `<resource group id>/providers/Microsoft.OperationalInsights/workspaces/<name>`, with
+//   the name `tayzu-<env>-log` from the root's `local.workspace_name`; every table its
+//   categories land in is in `infra/retention.json` and kept at 365/730; and the server that
+//   sends its logs has `log_connections` and `log_disconnections` on.
+// - Self-tests: the policy over `__fixtures__/checkov-mon-003/`; the reading over inline
+//   trees.
+//
+// ## The placement (task 8.2) and the shape the implementation needs
+//
+// Checkov 3.4.6 connects resources only within one module, and leaves a resource out of
+// both results when a checked attribute holds an id the root builds from
+// `data.azurerm_resource_group.environment` (it does not render data sources). Measured
+// on a scratch copy of `infra/`:
+// - (a) each setting in its target's module, the workspace id built by the root: the
+//   policy connects each setting to its target and grades all four plus the environment;
+//   every other TAYZU_* policy keeps its results (TAYZU_NET_006 also passes the new
+//   settings). Chosen.
+// - (b) every setting in the monitoring module, the target ids built by the root: the
+//   policy connects the workspace, but a check on the root-built `target_resource_id` is
+//   unrendered, so it cannot tell which categories a setting owes. Rejected.
+//
+// So: the root adds `workspace_name = "tayzu-${var.environment}-log"` to its locals and
+// passes `workspace_name = local.workspace_name` to `module "monitoring"`; each of the
+// edge, containers, database and vault modules takes the workspace id as a variable, which
+// the root sets in each module call to `"${data.azurerm_resource_group.environment.id}/
+// providers/Microsoft.OperationalInsights/workspaces/${local.workspace_name}"` (as it sets
+// `key_vault_id`; the reading's evaluator gives a root local no `data.*`, so the id is
+// built in the call, not in a local), and declares one `azurerm_monitor_diagnostic_setting`
+// with `target_resource_id = <its target>.id` and one `enabled_log { category = "..." }`
+// per category. The environment gains `logs_destination = "azure-monitor"`. No module
+// reads a `module.monitoring` output.
+// =======================================================================================
+
+const MON_003 = 'TAYZU_MON_003';
+const DIAGNOSTIC_SETTING = 'azurerm_monitor_diagnostic_setting';
+const CONTAINER_ENVIRONMENT = 'azurerm_container_app_environment';
+const MON_003_FIXTURE = fileURLToPath(new URL('./__fixtures__/checkov-mon-003/', import.meta.url));
+
+const mon003Runs = new Map<string, CheckovReport>();
+let mon003FixtureRun: CheckovReport | undefined;
+
+beforeAll(async () => {
+  const environmentRuns = ENVIRONMENTS.map(async ({ environment, path }) => {
+    mon003Runs.set(environment, await runCheckov({ checks: [MON_003], varFile: path }));
+  });
+  const selfTest = (async () => {
+    mon003FixtureRun = await runCheckov({
+      checks: [MON_003],
+      varFile: join(MON_003_FIXTURE, 'fixture.tfvars.json'),
+      directory: MON_003_FIXTURE,
+    });
+  })();
+  await Promise.all([...environmentRuns, selfTest]);
+}, CHECKOV_TIMEOUT_MS);
+
+function mon003Outcome(environment: string): CheckovPolicyOutcome {
+  const report = mon003Runs.get(environment);
+  if (report === undefined) throw new Error(`no ${MON_003} run for ${environment}`);
+  return outcomeOf(report, MON_003);
+}
+
+function mon003Fixture(): CheckovPolicyOutcome {
+  if (mon003FixtureRun === undefined) throw new Error(`no Checkov run of the ${MON_003} fixture`);
+  return outcomeOf(mon003FixtureRun, MON_003);
+}
+
+/** The one setting that references `target` from the target's module, or a failure. */
+function settingsOf(
+  environment: string,
+  scenario: Scenario,
+  target: DiagnosticTarget,
+): DiagnosticSettingReading[] {
+  const reading = readDiagnostics(TREE, scenario);
+  expect(reading.findings, `findings of the diagnostics reading (${environment})`).toEqual([]);
+  const targets = reading.targets.filter((found) => found.type === target.type);
+  expect(
+    targets.map((found) => ({
+      source: found.source,
+      label: found.label,
+      instances: found.instances,
+    })),
+    `the ${target.type} resources of ${environment} (${target.what}: exactly one, one instance)`,
+  ).toHaveLength(1);
+  const [only] = targets;
+  expect(only?.instances, `the instances of ${target.what}`).toBe(1);
+  return reading.settings.filter(
+    (setting) =>
+      only !== undefined &&
+      setting.source === only.source &&
+      setting.targetReference === only.reference,
+  );
+}
+
+function onlySetting(
+  environment: string,
+  scenario: Scenario,
+  target: DiagnosticTarget,
+): DiagnosticSettingReading {
+  const found = settingsOf(environment, scenario, target);
+  expect(
+    found.map((setting) => setting.address),
+    `the diagnostic settings of ${target.what} in ${environment} (gate ` +
+      `${scenario.gate ? 'on' : 'off'}): exactly one, in the target's module, with ` +
+      `target_resource_id = ${target.type}.<name>.id`,
+  ).toHaveLength(1);
+  const [setting] = found;
+  if (setting === undefined) throw new Error('unreachable');
+  return setting;
+}
+
+const targetCases = environmentNames.flatMap((environment) =>
+  DIAGNOSTIC_TARGETS.map((target) => ({ environment, what: target.what, target })),
+);
+
+describe('infra: Platform resources send their logs (046 D10, Q41, Q45, Q56; TAYZU_MON_003)', () => {
+  it('TAYZU_MON_003 is a policy registered under infra/__fixtures__/checkov', () => {
+    expect(
+      [...registeredPolicyIds()],
+      `no policy with id ${MON_003} in ${CHECKOV_EXTERNAL_CHECKS_DIR}`,
+    ).toContain(MON_003);
+  });
+
+  it.each(environmentNames)(
+    '%s: zero failed TAYZU_MON_003 checks with the environment variables file',
+    (environment) => {
+      expect(
+        mon003Outcome(environment).failed.map(describeResult),
+        `resources failing ${MON_003}`,
+      ).toEqual([]);
+    },
+  );
+
+  it.each(environmentNames)(
+    '%s: TAYZU_MON_003 passes the Container Apps environment and the setting of each of the four targets',
+    (environment) => {
+      const outcome = mon003Outcome(environment);
+      const passed = resources(outcome.passed);
+      expect(
+        ofType(outcome.passed, CONTAINER_ENVIRONMENT).map(describeResult),
+        `${MON_003} passed Container Apps environments (exactly one)`,
+      ).toHaveLength(1);
+      const scenario = firstScenario(environment);
+      for (const target of DIAGNOSTIC_TARGETS) {
+        const setting = onlySetting(environment, scenario, target);
+        expect(
+          passed,
+          `${MON_003} did not pass ${target.what}'s setting ${setting.address} (passed: ` +
+            `${
+              ofType(outcome.passed, DIAGNOSTIC_SETTING)
+                .map((r) => r.resource)
+                .join(', ') || 'none'
+            })`,
+        ).toContain(setting.address);
+      }
+    },
+  );
+
+  it.each(environmentNames)(
+    '%s: the Container Apps environment sends its logs to azure-monitor, with no workspace of its own (Q41)',
+    (environment) => {
+      for (const scenario of environmentScenarios(environment)) {
+        const reading = readDiagnostics(TREE, scenario);
+        expect(reading.findings, `findings (${environment})`).toEqual([]);
+        expect(
+          reading.environments.map((found) => ({
+            instances: found.instances,
+            logsDestination: found.logsDestination,
+            declaresWorkspaceId: found.declaresWorkspaceId,
+          })),
+          `the Container Apps environments of ${environment}`,
+        ).toEqual([
+          {
+            instances: 1,
+            logsDestination: ENVIRONMENT_LOGS_DESTINATION,
+            declaresWorkspaceId: false,
+          },
+        ]);
+      }
+    },
+  );
+
+  it.each(targetCases)(
+    '$environment: $what has exactly one diagnostic setting, in its own module',
+    ({ environment, target }) => {
+      for (const scenario of environmentScenarios(environment)) {
+        expect(onlySetting(environment, scenario, target).instances, 'its instances').toBe(1);
+      }
+    },
+  );
+
+  it.each(targetCases)(
+    '$environment: $what sends its required categories, each named in an enabled_log block',
+    ({ environment, target }) => {
+      for (const scenario of environmentScenarios(environment)) {
+        const setting = onlySetting(environment, scenario, target);
+        for (const category of target.categories) {
+          expect(setting.categories, `${setting.address}: enabled_log categories`).toContain(
+            category,
+          );
+        }
+        expect(
+          setting.categoryGroups,
+          `${setting.address}: category_group (name the categories)`,
+        ).toEqual([]);
+        expect(
+          setting.dynamicLogBlocks,
+          `${setting.address}: dynamic "enabled_log" blocks (write each category literally)`,
+        ).toBe(0);
+      }
+    },
+  );
+
+  it.each(targetCases)(
+    '$environment: $what writes to resource-specific tables where it offers them, otherwise to AzureDiagnostics (Q56)',
+    ({ environment, target }) => {
+      for (const scenario of environmentScenarios(environment)) {
+        const setting = onlySetting(environment, scenario, target);
+        const allowed =
+          target.destination === DEDICATED
+            ? [DEDICATED]
+            : [undefined, null, SHARED_DIAGNOSTICS_TABLE];
+        expect(
+          allowed,
+          `${setting.address}: log_analytics_destination_type = ${show(setting.destinationType)}`,
+        ).toContain(setting.destinationType);
+      }
+    },
+  );
+
+  it.each(targetCases)(
+    "$environment: $what sends to the monitoring module's workspace",
+    ({ environment, target }) => {
+      for (const scenario of environmentScenarios(environment)) {
+        const monitoring = readMonitoring(TREE, scenario);
+        const workspaces = monitoring.workspaces.filter(
+          (found) => found.source === MONITORING_SOURCE,
+        );
+        expect(workspaces, `the workspaces of ${MONITORING_SOURCE}`).toHaveLength(1);
+        const [workspace] = workspaces;
+        const group = resourceGroupOf(scenario);
+        expect(workspace?.resourceGroupName, "the workspace's resource group").toBe(group.name);
+        const setting = onlySetting(environment, scenario, target);
+        expect(setting.workspaceId, `${setting.address}: log_analytics_workspace_id`).toBe(
+          workspaceResourceId(group.id, show(workspace?.name)),
+        );
+      }
+    },
+  );
+
+  it.each(environmentNames)(
+    '%s: the workspace is named tayzu-<env>-log by the root local the workspace ids are built from',
+    (environment) => {
+      const scenario = firstScenario(environment);
+      const local = TREE.root.locals.get(WORKSPACE_NAME_LOCAL.slice('local.'.length));
+      expect(local, `the root's ${WORKSPACE_NAME_LOCAL}`).toBeDefined();
+      if (local === undefined) return;
+      expect(evaluateInRoot(TREE, local, scenario), WORKSPACE_NAME_LOCAL).toBe(
+        `tayzu-${environment}-log`,
+      );
+      const call = moduleCall(TREE, MONITORING_SOURCE);
+      expect(
+        dotted(call === undefined ? undefined : attribute(call.body, 'workspace_name')?.expression),
+        'the root\'s module "monitoring" argument workspace_name',
+      ).toBe(WORKSPACE_NAME_LOCAL);
+      const workspaces = readMonitoring(TREE, scenario).workspaces;
+      expect(
+        workspaces.map((found) => found.name),
+        `the workspace names of ${environment}`,
+      ).toEqual([`tayzu-${environment}-log`]);
+    },
+  );
+
+  it.each(targetCases)(
+    '$environment: every table $what sends to is in infra/retention.json and kept at 365/730',
+    ({ environment, target }) => {
+      const listed = jsonWords(readJsonFile(RETENTION_PATH));
+      for (const scenario of environmentScenarios(environment)) {
+        const setting = onlySetting(environment, scenario, target);
+        const tables = landingTables(setting);
+        expect(tables, `${setting.address}: the tables it sends to`).not.toHaveLength(0);
+        expect(
+          tables.filter((table) => !listed.has(table)),
+          `${setting.address}: tables infra/retention.json does not name`,
+        ).toEqual([]);
+        const retained = retainedTableNames(TREE, scenario);
+        expect(
+          tables.filter((table) => !retained.has(table)),
+          `${setting.address}: tables not kept at 365/730`,
+        ).toEqual([]);
+      }
+    },
+  );
+
+  it.each(environmentNames)(
+    '%s: the database server that sends its logs logs connections and disconnections (D4)',
+    (environment) => {
+      const target = DIAGNOSTIC_TARGETS.find(
+        (found) => found.type === 'azurerm_postgresql_flexible_server',
+      );
+      if (target === undefined) throw new Error('no database target');
+      for (const scenario of environmentScenarios(environment)) {
+        const setting = onlySetting(environment, scenario, target);
+        const configurations = readDiagnostics(TREE, scenario).databaseConfigurations.filter(
+          (found) =>
+            found.source === setting.source && found.serverReference === setting.targetReference,
+        );
+        for (const name of ['log_connections', 'log_disconnections']) {
+          expect(
+            configurations
+              .filter((found) => found.name === name)
+              .map((found) => show(found.value).toLowerCase()),
+            `the ${name} configuration of ${show(setting.targetReference)}`,
+          ).toEqual(['on']);
+        }
+      }
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------------------
+// TAYZU_MON_003 self-test.
+// ---------------------------------------------------------------------------------------
+
+const MON_003_PASSES: readonly SelfTestCase[] = [
+  {
+    resource: `${CONTAINER_ENVIRONMENT}.compliant`,
+    why: 'azure-monitor, no workspace on the environment',
+  },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.frontdoor_compliant`,
+    why: "Front Door's three categories, destination type unset",
+  },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.frontdoor_azure_diagnostics`,
+    why: 'the same with AzureDiagnostics declared and a metric',
+  },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.environment_compliant`,
+    why: "the environment's two categories, Dedicated",
+  },
+  { resource: `${DIAGNOSTIC_SETTING}.server_compliant`, why: 'PostgreSQLLogs, Dedicated' },
+  { resource: `${DIAGNOSTIC_SETTING}.vault_compliant`, why: 'AuditEvent, Dedicated' },
+  {
+    resource: `module.platform.${DIAGNOSTIC_SETTING}.vault`,
+    why: 'a vault setting in its module, the workspace id from the caller',
+  },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.other_target`,
+    why: 'a setting on another resource (out of scope)',
+  },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.subscription`,
+    why: "the subscription's Activity Log (TAYZU_SUB_002's)",
+  },
+];
+
+const MON_003_FAILS: readonly SelfTestCase[] = [
+  {
+    resource: `${CONTAINER_ENVIRONMENT}.log_analytics`,
+    why: 'log-analytics, through the shared key (Q41)',
+  },
+  { resource: `${CONTAINER_ENVIRONMENT}.streamed_only`, why: 'no logs destination' },
+  { resource: `${DIAGNOSTIC_SETTING}.frontdoor_no_waf`, why: 'Front Door without the WAF log' },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.frontdoor_dedicated`,
+    why: 'Front Door Dedicated: no resource-specific table (Q56)',
+  },
+  { resource: `${DIAGNOSTIC_SETTING}.frontdoor_category_group`, why: 'the allLogs group' },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.frontdoor_no_workspace`,
+    why: 'to a storage account, not a workspace',
+  },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.environment_no_system_logs`,
+    why: 'the environment without ContainerAppSystemLogs',
+  },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.environment_azure_diagnostics`,
+    why: 'the environment to AzureDiagnostics',
+  },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.server_no_server_logs`,
+    why: 'the server without PostgreSQLLogs',
+  },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.server_azure_diagnostics`,
+    why: 'the server to AzureDiagnostics, though PGSQLServerLogs exists',
+  },
+  { resource: `${DIAGNOSTIC_SETTING}.vault_no_audit`, why: 'the vault without AuditEvent' },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.vault_category_group`,
+    why: 'the vault with a category group',
+  },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.vault_azure_diagnostics`,
+    why: 'the vault to AzureDiagnostics, though AZKVAuditLogs exists',
+  },
+  {
+    resource: `${DIAGNOSTIC_SETTING}.vault_wrong_categories`,
+    why: "Front Door's categories on the vault",
+  },
+];
+
+describe('infra: TAYZU_MON_003 is not vacuous (self-test over __fixtures__/checkov-mon-003)', () => {
+  it.each(MON_003_PASSES)('passes $resource: $why', ({ resource }) => {
+    const outcome = mon003Fixture();
+    expect(resources(outcome.passed)).toContain(resource);
+    expect(resources(outcome.failed)).not.toContain(resource);
+  });
+
+  it.each(MON_003_FAILS)('fails $resource: $why', ({ resource }) => {
+    const outcome = mon003Fixture();
+    expect(resources(outcome.failed)).toContain(resource);
+    expect(resources(outcome.passed)).not.toContain(resource);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// The diagnostics reading's self-test, over inline trees.
+// ---------------------------------------------------------------------------------------
+
+const DIAGNOSTICS_ROOT = `
+variable "environment" {
+  type = string
+}
+locals {
+  workspace_name = "tayzu-\${var.environment}-log"
+}
+data "azurerm_resource_group" "environment" {
+  name = "tayzu-\${var.environment}"
+}
+module "vault" {
+  source                     = "./modules/vault"
+  log_analytics_workspace_id = "\${data.azurerm_resource_group.environment.id}/providers/Microsoft.OperationalInsights/workspaces/\${local.workspace_name}"
+}
+`;
+
+function inlineVault(setting: string): InfraTree {
+  return treeFromText(DIAGNOSTICS_ROOT, {
+    './modules/vault': `
+variable "log_analytics_workspace_id" {
+  type = string
+}
+resource "azurerm_key_vault" "this" {
+  name = "kv"
+}
+${setting}
+`,
+  });
+}
+
+describe('infra: the diagnostics reading is not vacuous (self-test over inline trees)', () => {
+  it('reads a setting: its target in its module, the root-built workspace id, its categories', () => {
+    const tree = inlineVault(`
+resource "azurerm_monitor_diagnostic_setting" "vault" {
+  name                           = "tayzu-logs"
+  target_resource_id             = azurerm_key_vault.this.id
+  log_analytics_workspace_id     = var.log_analytics_workspace_id
+  log_analytics_destination_type = "Dedicated"
+  enabled_log {
+    category = "AuditEvent"
+  }
+  enabled_log {
+    category = "AzurePolicyEvaluationDetails"
+  }
+  enabled_metric {
+    category = "AllMetrics"
+  }
+}`);
+    const reading = readDiagnostics(tree, INLINE_SCENARIO);
+    expect(reading.findings).toEqual([]);
+    expect(
+      reading.targets.map((found) => [found.type, found.source, found.reference, found.instances]),
+    ).toEqual([['azurerm_key_vault', './modules/vault', 'azurerm_key_vault.this.id', 1]]);
+    expect(reading.settings).toEqual([
+      {
+        source: './modules/vault',
+        label: 'vault',
+        address: 'module.vault.azurerm_monitor_diagnostic_setting.vault',
+        instances: 1,
+        targetReference: 'azurerm_key_vault.this.id',
+        targetType: 'azurerm_key_vault',
+        workspaceId: workspaceResourceId(resourceGroupOf(INLINE_SCENARIO).id, 'tayzu-sandbox-log'),
+        destinationType: 'Dedicated',
+        categories: ['AuditEvent', 'AzurePolicyEvaluationDetails'],
+        categoryGroups: [],
+        dynamicLogBlocks: 0,
+      },
+    ]);
+    const [setting] = reading.settings;
+    if (setting === undefined) throw new Error('unreachable');
+    expect(landingTables(setting)).toEqual(['AZKVAuditLogs', 'AZKVPolicyEvaluationDetailsLogs']);
+  });
+
+  it('reads category groups, dynamic blocks and an unset destination type (AzureDiagnostics)', () => {
+    const tree = inlineVault(`
+resource "azurerm_monitor_diagnostic_setting" "vault" {
+  name                       = "tayzu-logs"
+  target_resource_id         = azurerm_key_vault.this.id
+  log_analytics_workspace_id = var.log_analytics_workspace_id
+  enabled_log {
+    category_group = "allLogs"
+  }
+  enabled_log {
+    category = "AuditEvent"
+  }
+  dynamic "enabled_log" {
+    for_each = toset(["AzurePolicyEvaluationDetails"])
+    content {
+      category = enabled_log.value
+    }
+  }
+}`);
+    const [setting] = readDiagnostics(tree, INLINE_SCENARIO).settings;
+    expect(setting?.categoryGroups).toEqual(['allLogs']);
+    expect(setting?.categories).toEqual(['AuditEvent']);
+    expect(setting?.dynamicLogBlocks).toBe(1);
+    expect(setting?.destinationType).toBeUndefined();
+    if (setting === undefined) throw new Error('unreachable');
+    expect(landingTables(setting)).toEqual([SHARED_DIAGNOSTICS_TABLE]);
+  });
+
+  it('names no table for a Dedicated category it does not know, so no retention list holds it', () => {
+    const tree = inlineVault(`
+resource "azurerm_monitor_diagnostic_setting" "vault" {
+  name                           = "tayzu-logs"
+  target_resource_id             = azurerm_key_vault.this.id
+  log_analytics_workspace_id     = var.log_analytics_workspace_id
+  log_analytics_destination_type = "Dedicated"
+  enabled_log {
+    category = "NotACategory"
+  }
+}`);
+    const [setting] = readDiagnostics(tree, INLINE_SCENARIO).settings;
+    if (setting === undefined) throw new Error('no setting read');
+    expect(landingTables(setting)).toEqual(['<no recorded table for NotACategory>']);
+  });
+
+  it('leaves the target type unknown for a literal id or a resource of another module', () => {
+    const tree = inlineVault(`
+resource "azurerm_monitor_diagnostic_setting" "literal" {
+  name                       = "literal"
+  target_resource_id         = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.KeyVault/vaults/kv"
+  log_analytics_workspace_id = var.log_analytics_workspace_id
+}
+resource "azurerm_monitor_diagnostic_setting" "elsewhere" {
+  name                       = "elsewhere"
+  target_resource_id         = azurerm_key_vault.not_here.id
+  log_analytics_workspace_id = var.log_analytics_workspace_id
+}`);
+    expect(
+      readDiagnostics(tree, INLINE_SCENARIO).settings.map((found) => [
+        found.label,
+        found.targetType,
+      ]),
+    ).toEqual([
+      ['literal', undefined],
+      ['elsewhere', undefined],
+    ]);
+  });
+
+  it('finds no setting for a target whose setting is missing', () => {
+    const tree = inlineVault('');
+    const reading = readDiagnostics(tree, INLINE_SCENARIO);
+    expect(reading.findings).toEqual([]);
+    expect(reading.settings).toEqual([]);
+    expect(reading.targets.map((found) => found.reference)).toEqual(['azurerm_key_vault.this.id']);
+  });
+
+  it('reads the environment: its logs destination and whether it names a workspace', () => {
+    const tree = treeFromText(DIAGNOSTICS_ROOT, {
+      './modules/vault': `
+resource "azurerm_container_app_environment" "good" {
+  name             = "a"
+  logs_destination = "azure-monitor"
+}
+resource "azurerm_container_app_environment" "keyed" {
+  name                       = "b"
+  logs_destination           = "log-analytics"
+  log_analytics_workspace_id = "x"
+}
+`,
+    });
+    expect(
+      readDiagnostics(tree, INLINE_SCENARIO).environments.map((found) => [
+        found.label,
+        found.logsDestination,
+        found.declaresWorkspaceId,
+      ]),
+    ).toEqual([
+      ['good', 'azure-monitor', false],
+      ['keyed', 'log-analytics', true],
+    ]);
   });
 });

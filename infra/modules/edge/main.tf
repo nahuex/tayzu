@@ -3,7 +3,9 @@
 # endpoint, the WAF policy, the custom domain with its managed certificate,
 # and the Azure DNS zone with the domain's records. The custom domain, the
 # endpoint, the zone and the records are in this one module because Checkov
-# connects resources only within a module (policy TAYZU_EDGE_005).
+# connects resources only within a module (policy TAYZU_EDGE_005). Front
+# Door's diagnostic setting sits beside the profile for the same reason
+# (design D10; policy TAYZU_MON_003).
 #
 # The zone is the public host name itself: the human delegates it from the
 # Visma-owned parent zone in 049 (design D3), so the custom domain is the
@@ -15,6 +17,27 @@ resource "azurerm_cdn_frontdoor_profile" "this" {
   name                = "tayzu-edge"
   resource_group_name = var.resource_group_name
   sku_name            = "Premium_AzureFrontDoor"
+}
+
+# Front Door's access, health-probe and WAF logs to the environment's
+# workspace (design D10; Q45; policy TAYZU_MON_003). Front Door Premium has no
+# resource-specific table, so log_analytics_destination_type stays unset and
+# the three categories land in AzureDiagnostics, kept at 365/730 days (Q56).
+# Each category is named, never a category group, so the policy sees it.
+resource "azurerm_monitor_diagnostic_setting" "this" {
+  name                       = "tayzu-logs"
+  target_resource_id         = azurerm_cdn_frontdoor_profile.this.id
+  log_analytics_workspace_id = var.log_analytics_workspace_id
+
+  enabled_log {
+    category = "FrontDoorAccessLog"
+  }
+  enabled_log {
+    category = "FrontDoorHealthProbeLog"
+  }
+  enabled_log {
+    category = "FrontDoorWebApplicationFirewallLog"
+  }
 }
 
 # The one endpoint. Its `*.azurefd.net` default domain serves nothing: the

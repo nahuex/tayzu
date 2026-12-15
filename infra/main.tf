@@ -40,10 +40,18 @@ module "network" {
 # names the component with this same local, and the identities module builds
 # the component's id from it, for the same reason as the vault's id (design
 # D5, Q65).
+#
+# The Log Analytics workspace's name: the monitoring module names the
+# workspace with this local, and the root builds the workspace's id from it
+# in the edge, containers, database and vault module calls, which each send
+# their target's logs there through a diagnostic setting (design D10; Q45,
+# Q56; policy TAYZU_MON_003). The id is built in each call, not in a local,
+# for the same Checkov rendering reason as the vault's id.
 locals {
   vault_name                = "tayzu-${var.environment}-kv"
   vault_uri                 = "https://${local.vault_name}.vault.azure.net/"
   application_insights_name = "tayzu-${var.environment}-appi"
+  workspace_name            = "tayzu-${var.environment}-log"
 }
 
 # The email setup's names (design D5, D6; N25): the ACS resource, the email
@@ -107,6 +115,13 @@ module "containers" {
 
   # The API's replica ceiling, per environment (design D1, D6; Q33).
   api_max_replicas = var.api_max_replicas
+
+  # The workspace the environment's diagnostic setting sends to, built from
+  # local.workspace_name (design D10; Q41, Q45; policy TAYZU_MON_003).
+  log_analytics_workspace_id = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.OperationalInsights/workspaces/${local.workspace_name}"
+
+  # The diagnostic setting waits for the workspace on the first apply.
+  depends_on = [module.monitoring]
 }
 
 # Front Door Premium, the WAF, the custom domain and its DNS zone: the
@@ -121,6 +136,13 @@ module "edge" {
   public_host_name            = var.public_host_name
   global_rate_limit_threshold = var.waf_global_rate_limit_threshold
   assets_rate_limit_threshold = var.waf_assets_rate_limit_threshold
+
+  # The workspace Front Door's diagnostic setting sends to, built from
+  # local.workspace_name (design D10; Q45, Q56; policy TAYZU_MON_003).
+  log_analytics_workspace_id = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.OperationalInsights/workspaces/${local.workspace_name}"
+
+  # The diagnostic setting waits for the workspace on the first apply.
+  depends_on = [module.monitoring]
 }
 
 # The PostgreSQL Flexible Server, its parameters and its Entra administrator
@@ -136,6 +158,13 @@ module "database" {
   high_availability_enabled = var.database_high_availability_enabled
   operator_group_object_id  = var.operator_group_object_id
   administrator_password    = var.database_administrator_password
+
+  # The workspace the server's diagnostic setting sends to, built from
+  # local.workspace_name (design D4, D10; Q45; policy TAYZU_MON_003).
+  log_analytics_workspace_id = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.OperationalInsights/workspaces/${local.workspace_name}"
+
+  # The diagnostic setting waits for the workspace on the first apply.
+  depends_on = [module.monitoring]
 }
 
 # The Key Vault, its private endpoint and its private DNS zone (design D4; Q8).
@@ -147,6 +176,13 @@ module "vault" {
   vault_name                 = local.vault_name
   private_endpoint_subnet_id = module.network.private_endpoints_subnet_id
   virtual_network_id         = module.network.virtual_network_id
+
+  # The workspace the vault's diagnostic setting sends to, built from
+  # local.workspace_name (design D10; Q45; policy TAYZU_MON_003).
+  log_analytics_workspace_id = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.OperationalInsights/workspaces/${local.workspace_name}"
+
+  # The diagnostic setting waits for the workspace on the first apply.
+  depends_on = [module.monitoring]
 }
 
 # The Log Analytics workspace, 365 days with local authentication off, its
@@ -157,14 +193,17 @@ module "vault" {
 # TAYZU_MON_002 and TAYZU_NET_006). The component is named by
 # local.application_insights_name, from which the identities module builds
 # its id; no other module reads a module.monitoring output, for the Checkov
-# rendering reason of the locals above.
+# rendering reason of the locals above. The workspace is named by
+# local.workspace_name, from which the root builds the workspace id it hands
+# the edge, containers, database and vault modules, whose diagnostic settings
+# live beside their targets (task 8.2, design D10; policy TAYZU_MON_003).
 module "monitoring" {
   source = "./modules/monitoring"
 
   location                  = var.region
   resource_group_name       = data.azurerm_resource_group.environment.name
   resource_group_id         = data.azurerm_resource_group.environment.id
-  workspace_name            = "tayzu-${var.environment}-log"
+  workspace_name            = local.workspace_name
   application_insights_name = local.application_insights_name
 }
 

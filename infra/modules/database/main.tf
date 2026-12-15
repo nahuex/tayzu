@@ -2,9 +2,10 @@
 # Flexible Server, its server parameters and its Entra administrator (design
 # D4; Q7, Q41, Q45, Q53, Q72). The server, its configurations and its
 # administrator are in one module because Checkov makes no connection across
-# modules (policies TAYZU_DB_002, TAYZU_DB_004 and TAYZU_DB_006). Every
-# invariant-bearing argument is a literal or a plain variable, so that the
-# static checks see it (design D2).
+# modules (policies TAYZU_DB_002, TAYZU_DB_004 and TAYZU_DB_006), and the
+# server's diagnostic setting is here for the same reason (design D10;
+# policy TAYZU_MON_003). Every invariant-bearing argument is a literal or a
+# plain variable, so that the static checks see it (design D2).
 
 data "azurerm_client_config" "current" {}
 
@@ -103,6 +104,22 @@ resource "azurerm_postgresql_flexible_server_configuration" "log_disconnections"
   name      = "log_disconnections"
   server_id = azurerm_postgresql_flexible_server.this.id
   value     = "on"
+}
+
+# The server's logs, the connection logging above included (D4), to the
+# environment's workspace (design D10; Q45; policy TAYZU_MON_003).
+# PostgreSQLLogs has the resource-specific table PGSQLServerLogs, so the
+# setting is Dedicated, and that table is kept at 365/730 days (Q56 keeps
+# AzureDiagnostics for Front Door only).
+resource "azurerm_monitor_diagnostic_setting" "server" {
+  name                           = "tayzu-logs"
+  target_resource_id             = azurerm_postgresql_flexible_server.this.id
+  log_analytics_workspace_id     = var.log_analytics_workspace_id
+  log_analytics_destination_type = "Dedicated"
+
+  enabled_log {
+    category = "PostgreSQLLogs"
+  }
 }
 
 # The PIM operator group, the server's only Entra administrator (design D4,

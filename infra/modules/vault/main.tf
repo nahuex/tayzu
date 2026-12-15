@@ -1,10 +1,11 @@
 # The `vault` module of design D1 (046): the environment's Key Vault, its
 # private endpoint and the private DNS zone of the endpoint, linked to the
 # VNET (design D4; Q8). The four are in one module because Checkov makes no
-# connection across modules (policy TAYZU_NET_005). Every invariant-bearing
-# argument is a literal or a plain variable, so that the static checks see it
-# (design D2). No secret is created here: the secrets' values are set out of
-# band in `049` (design D4).
+# connection across modules (policy TAYZU_NET_005); the vault's diagnostic
+# setting is here too, for the same reason (design D10; policy
+# TAYZU_MON_003). Every invariant-bearing argument is a literal or a plain
+# variable, so that the static checks see it (design D2). No secret is
+# created here: the secrets' values are set out of band in `049` (design D4).
 
 data "azurerm_client_config" "current" {}
 
@@ -29,6 +30,20 @@ resource "azurerm_key_vault" "this" {
   network_acls {
     default_action = "Deny"
     bypass         = "None"
+  }
+}
+
+# The vault's audit log to the environment's workspace, in its
+# resource-specific table AZKVAuditLogs, kept at 365/730 days (design D10;
+# Q45, Q56; policy TAYZU_MON_003).
+resource "azurerm_monitor_diagnostic_setting" "vault" {
+  name                           = "tayzu-logs"
+  target_resource_id             = azurerm_key_vault.this.id
+  log_analytics_workspace_id     = var.log_analytics_workspace_id
+  log_analytics_destination_type = "Dedicated"
+
+  enabled_log {
+    category = "AuditEvent"
   }
 }
 

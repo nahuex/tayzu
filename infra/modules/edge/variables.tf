@@ -32,3 +32,8 @@ variable "assets_rate_limit_threshold" {
   description = "Requests per minute per address that the rate-limit rule of the hashed assets and root build files allows (design D3, Q34)."
   type        = number
 }
+
+variable "log_analytics_workspace_id" {
+  description = "The environment's Log Analytics workspace, built by the root from local.workspace_name, where Front Door's diagnostic setting sends its access, health-probe and WAF logs (design D10; Q45, Q56; policy TAYZU_MON_003)."
+  type        = string
+}

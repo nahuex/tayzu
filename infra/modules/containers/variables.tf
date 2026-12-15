@@ -122,3 +122,8 @@ variable "release_identity_principal_id" {
   description = "Principal id of the pipeline's federated release identity, created in the bootstrap: the one principal of the release role, assigned at the two apps and the seven jobs, and of the migration starter role, assigned at tayzu-migrate; its AcrPush is the identities module's (design D5, D9; Q46, Q76, Q91)."
   type        = string
 }
+
+variable "log_analytics_workspace_id" {
+  description = "The environment's Log Analytics workspace, built by the root from local.workspace_name, where the Container Apps environment's diagnostic setting sends its console and system logs; the environment itself never names it (design D10; Q41, Q45; policy TAYZU_MON_003)."
+  type        = string
+}

@@ -22,3 +22,8 @@ variable "virtual_network_id" {
   description = "The network module's VNET, which the vault's private DNS zone links to (design D4; policy TAYZU_NET_005)."
   type        = string
 }
+
+variable "log_analytics_workspace_id" {
+  description = "The environment's Log Analytics workspace, built by the root from local.workspace_name, where the vault's diagnostic setting sends its audit log (design D10; Q45; policy TAYZU_MON_003)."
+  type        = string
+}

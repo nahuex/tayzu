@@ -45,3 +45,8 @@ variable "administrator_password" {
   ephemeral   = true
   sensitive   = true
 }
+
+variable "log_analytics_workspace_id" {
+  description = "The environment's Log Analytics workspace, built by the root from local.workspace_name, where the server's diagnostic setting sends its server logs, connections and disconnections included (design D4, D10; Q45; policy TAYZU_MON_003)."
+  type        = string
+}

@@ -7,8 +7,10 @@
 # checks.
 
 # Internal, in the VNET, with no public endpoint: Front Door reaches it only
-# through Private Link (design D3, Q25; policy TAYZU_NET_003). Its logs and
-# their diagnostic setting are task 8.2's (design D10).
+# through Private Link (design D3, Q25; policy TAYZU_NET_003). Its logs go to
+# azure-monitor, that is through the diagnostic setting below, with no
+# workspace of its own: log-analytics would wire the workspace through its
+# shared key (design D10, Q41; policy TAYZU_MON_003).
 resource "azurerm_container_app_environment" "this" {
   name                           = "tayzu-environment"
   location                       = var.location
@@ -16,10 +18,29 @@ resource "azurerm_container_app_environment" "this" {
   infrastructure_subnet_id       = var.infrastructure_subnet_id
   internal_load_balancer_enabled = true
   public_network_access          = "Disabled"
+  logs_destination               = "azure-monitor"
 
   workload_profile {
     name                  = "Consumption"
     workload_profile_type = "Consumption"
+  }
+}
+
+# The environment's console logs (every container's stdout, the Cerbos
+# decision log included) and system logs to the environment's workspace, in
+# their resource-specific tables, kept at 365/730 days (design D10; Q45, Q56;
+# policy TAYZU_MON_003). Each category is named, never a category group.
+resource "azurerm_monitor_diagnostic_setting" "environment" {
+  name                           = "tayzu-logs"
+  target_resource_id             = azurerm_container_app_environment.this.id
+  log_analytics_workspace_id     = var.log_analytics_workspace_id
+  log_analytics_destination_type = "Dedicated"
+
+  enabled_log {
+    category = "ContainerAppConsoleLogs"
+  }
+  enabled_log {
+    category = "ContainerAppSystemLogs"
   }
 }
 

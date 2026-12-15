@@ -428,7 +428,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       Application Insights resource); and
       `apps/api/src/infra-alerts.test.ts` covers that every table named in `infra/alerts/*.kql` or in
       `docs/security/incident-log-export.md` is in the retention list the HCL reads.
-- [ ] 8.2 Diagnostic categories (design D10, Q45). Verify: `apps/api/src/infra-monitoring.test.ts`
+- [x] 8.2 Diagnostic categories (design D10, Q45). Verify: `apps/api/src/infra-monitoring.test.ts`
       covers "Platform resources send their logs" with policy `TAYZU_MON_003` (a connection-graph
       check that Front Door, the Container Apps environment's log destination, the database server and
       the key vault each send their required categories, named by task 1.2, to the workspace in
