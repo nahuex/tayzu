@@ -593,7 +593,8 @@ state storage controls (N6).
 
 - **One resource group per environment** (Q69), `tayzu-<environment>`, in the
   environment's region, with the pipeline identities' role assignments below
-  and a `CanNotDelete` lock. The root reads it as a data source
+  and **no** lock (Q94: a lock on the group would be inherited by every
+  resource and block every replacement by apply). The root reads it as a data source
   (`infra/main.tf`) and never creates or deletes it; the apply identity has no
   right to create a resource group.
 - **The state storage account** (D2, N6). The `azurerm` backend
@@ -638,11 +639,13 @@ needs the second human's approval for that reason (Q42).
 ### Delete locks
 
 The human sets every `CanNotDelete` lock; the apply identity cannot remove
-one.
+one. The environment's resource group has none (Q94, amending Q69): a lock is
+inherited by every resource below it, so it would stop apply from replacing a
+job, an app or a role assignment. The data-bearing resources keep their own
+locks, and the apply identity cannot delete a resource group.
 
 | Resource                                                | Lock           | Source  |
 | ------------------------------------------------------- | -------------- | ------- |
-| Each environment's resource group                       | `CanNotDelete` | Q69     |
 | The state storage account                               | `CanNotDelete` | D2, N6  |
 | The bootstrap key vault                                 | `CanNotDelete` | D2      |
 | Each environment's Log Analytics workspace              | `CanNotDelete` | D4, N24 |
