@@ -501,6 +501,11 @@ locals {
 resource "azurerm_role_definition" "maintenance_job_starter" {
   count = var.workload_secrets_ready ? 1 : 0
 
+  # Deterministic (046 Q93): the bootstrap's role-assignment condition names
+  # this id before the first apply, and a recreation keeps it. Unique per
+  # environment and role.
+  role_definition_id = uuidv5("url", "https://tayzu.dev/${var.environment}/role/maintenance-job-starter")
+
   name        = "Tayzu Maintenance Job Starter"
   description = "Reads and starts the three Tayzu maintenance jobs, nothing else (046 design D5, C4 item 4)."
   scope       = azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id
@@ -543,6 +548,11 @@ resource "azurerm_role_assignment" "maintenance_job_starter" {
 # No start, no delete, no data action.
 resource "azurerm_role_definition" "release" {
   count = var.workload_secrets_ready ? 1 : 0
+
+  # Deterministic (046 Q93): the bootstrap's role-assignment condition names
+  # this id before the first apply, and a recreation keeps it. Unique per
+  # environment and role.
+  role_definition_id = uuidv5("url", "https://tayzu.dev/${var.environment}/role/release")
 
   name        = "Tayzu Release"
   description = "Reads and updates the Tayzu container apps and jobs, nothing else (046 design D5, D9; Q46)."
@@ -604,6 +614,11 @@ resource "azurerm_role_assignment" "release_jobs" {
 # the only roles that start a job (TAYZU_ID_004). No data action.
 resource "azurerm_role_definition" "migration_starter" {
   count = var.workload_secrets_ready ? 1 : 0
+
+  # Deterministic (046 Q93): the bootstrap's role-assignment condition names
+  # this id before the first apply, and a recreation keeps it. Unique per
+  # environment and role.
+  role_definition_id = uuidv5("url", "https://tayzu.dev/${var.environment}/role/migration-starter")
 
   name              = "Tayzu Migration Starter"
   description       = "Reads and starts the Tayzu migration job and reads its executions, nothing else (046 design D9, Q91)."

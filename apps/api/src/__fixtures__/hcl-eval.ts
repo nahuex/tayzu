@@ -12,12 +12,14 @@
  * `path.module`, `each.*` and for-expression bindings, attribute and index access, for
  * expressions (with `if` and `...` grouping), conditionals, `==`, `!=`, `&&`, `||`, `!`, and
  * the functions `jsondecode`, `file`, `merge`, `flatten`, `concat`, `toset`, `tolist`,
- * `tomap`, `keys`, `values`, `distinct`, `length`, `contains` and `lookup`. Anything else
- * throws with its name, never guesses: a rule built on it then fails with that message.
+ * `tomap`, `keys`, `values`, `distinct`, `length`, `contains`, `lookup` and `uuidv5` (046
+ * Q93). Anything else throws with its name, never guesses: a rule built on it then fails
+ * with that message.
  *
  * Objects are `Map`s (iterated in lexical key order, as Terraform does), so a manifest key
  * such as `__proto__` is plain data.
  */
+import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
@@ -828,8 +830,57 @@ function iterate(collection: HclValue, what: string): [HclValue, HclValue][] {
   throw new Error(`hcl-eval: ${what} iterates a ${typeName(collection)}`);
 }
 
+/**
+ * The namespace keywords of OpenTofu's `uuidv5`, the name-based namespace ids of RFC 4122
+ * Appendix C (RFC 9562 section 6.6).
+ */
+const UUIDV5_NAMESPACES: ReadonlyMap<string, string> = new Map([
+  ['dns', '6ba7b810-9dad-11d1-80b4-00c04fd430c8'],
+  ['url', '6ba7b811-9dad-11d1-80b4-00c04fd430c8'],
+  ['oid', '6ba7b812-9dad-11d1-80b4-00c04fd430c8'],
+  ['x500', '6ba7b814-9dad-11d1-80b4-00c04fd430c8'],
+]);
+
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * OpenTofu's `uuidv5(namespace, name)`: RFC 4122 section 4.3 with SHA-1, the namespace a
+ * keyword (`dns`, `url`, `oid`, `x500`) or a UUID in its usual string form, the name's UTF-8
+ * bytes, the result in lowercase.
+ */
+function uuidv5(namespace: string, name: string): string {
+  const id = UUIDV5_NAMESPACES.get(namespace) ?? namespace;
+  if (!UUID_TEXT.test(id)) {
+    throw new Error(`hcl-eval: uuidv5 namespace ${namespace} is neither a keyword nor a UUID`);
+  }
+  const hash = createHash('sha1')
+    .update(Buffer.from(id.replaceAll('-', ''), 'hex'))
+    .update(Buffer.from(name, 'utf8'))
+    .digest();
+  const bytes = hash.subarray(0, 16);
+  bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x50;
+  bytes[8] = ((bytes[8] ?? 0) & 0x3f) | 0x80;
+  const hex = bytes.toString('hex');
+  return [
+    hex.slice(0, 8),
+    hex.slice(8, 12),
+    hex.slice(12, 16),
+    hex.slice(16, 20),
+    hex.slice(20, 32),
+  ].join('-');
+}
+
 function callFunction(name: string, args: HclValue[]): HclValue {
   switch (name) {
+    case 'uuidv5': {
+      if (args.length !== 2) {
+        throw new Error(`hcl-eval: uuidv5 takes 2 arguments, not ${String(args.length)}`);
+      }
+      return uuidv5(
+        asString(args[0] ?? null, 'uuidv5 namespace'),
+        asString(args[1] ?? null, 'uuidv5 name'),
+      );
+    }
     case 'jsondecode':
       return fromJson(JSON.parse(asString(args[0] ?? null, 'jsondecode argument')) as unknown);
     case 'file': {

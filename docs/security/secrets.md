@@ -834,6 +834,17 @@ The four custom role definitions of the IaC:
 | `Tayzu Release`                 | `Microsoft.App/containerApps/read`, `Microsoft.App/containerApps/write`, `Microsoft.App/jobs/read`, `Microsoft.App/jobs/write`                             | The two apps and the seven jobs | `workload_secrets_ready` | `containers` |
 | `Tayzu Migration Starter`       | `Microsoft.App/jobs/read`, `Microsoft.App/jobs/start/action`, `Microsoft.App/jobs/executions/read`                                                         | `tayzu-migrate`                 | `workload_secrets_ready` | `containers` |
 
+Each custom role definition has a fixed id (Q93), so the bootstrap can name it
+in the apply identity's condition before the first apply, and a recreated
+definition keeps it. The id is
+`uuidv5("url", "https://tayzu.dev/<environment>/role/<key>")`, with the keys
+`acs-email-sender`, `maintenance-job-starter`, `release` and
+`migration-starter`, and `<environment>` as `sandbox` or `production`. To
+compute one for the condition, run `tofu console` in `infra/` and evaluate the
+same expression, for example
+`uuidv5("url", "https://tayzu.dev/production/role/release")`.
+`apps/api/src/infra-identities.test.ts` pins the derivation.
+
 No workload identity holds Owner, Contributor, User Access Administrator or a
 role-assignment role (policy `TAYZU_ID_003`), and no human holds a role in the
 IaC except through the operator group. The operator group is also the

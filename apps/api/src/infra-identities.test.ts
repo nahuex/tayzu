@@ -79,7 +79,16 @@
  *   call in `infra/*.tf` passes an argument built from `local.vault_name` or an output of
  *   `module.vault`.
  */
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import {
+  cpSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -135,6 +144,16 @@ import {
   RELEASE_ROLE_NAME,
   RELEASE_VARIABLE,
 } from './__fixtures__/release-role.js';
+import {
+  loadInfraTree as loadInfraTreeAt,
+  SENDER_ROLE_NAME,
+  type InfraTree as EmailInfraTree,
+} from './__fixtures__/email-infra.js';
+import {
+  ENVIRONMENT_VARIABLE,
+  readRoleDefinitionIds,
+  type RoleDefinitionIdReading,
+} from './__fixtures__/role-definition-ids.js';
 
 const POLICIES = [
   { id: 'TAYZU_ID_001', about: 'every container app and job has one user-assigned identity' },
@@ -4429,5 +4448,598 @@ resource "azurerm_role_assignment" "operator_reader" {
     );
     expect(reading.variables).not.toContain(RELEASE_VARIABLE);
     expect(reading.findings).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// 046 Resolved decision Q93: the custom roles' deterministic ids.
+// ---------------------------------------------------------------------------------------
+
+/**
+ * `046` Resolved decision Q93 (amends D5 and Q75): "every `azurerm_role_definition` sets a
+ * deterministic `role_definition_id`, `uuidv5("url",
+ * "https://tayzu.dev/<environment>/role/<role key>")` or an equivalent stable derivation from
+ * the environment and the role, so the bootstrap can write the condition before the first
+ * apply and a recreation keeps the id; a test pins the derivation and the ids' uniqueness
+ * across roles and environments".
+ *
+ * ## Contract (red phase: no role definition sets role_definition_id)
+ *
+ * - Every `azurerm_role_definition` under `infra/` is one of the four custom roles, and each
+ *   sets `role_definition_id`.
+ * - In both environments' variables files, with the gate off and on (and for any public host
+ *   name), it evaluates to exactly `uuidv5("url", "https://tayzu.dev/<environment>/role/<key>")`,
+ *   a lowercase RFC 4122 UUID string, with the role keys pinned in `Q93_ROLE_KEYS`:
+ *   `acs-email-sender`, `maintenance-job-starter`, `release`, `migration-starter`. The expected
+ *   value is computed here with `node:crypto` (RFC 4122 section 4.3, SHA-1, the URL namespace),
+ *   checked against OpenTofu's published `uuidv5("url", ...)` example.
+ * - The four ids are distinct within an environment and differ between sandbox and
+ *   production; each is one id per environment, whether the gate is off or on.
+ * - Read statically (`__fixtures__/role-definition-ids.ts`): the id reaches no resource, data
+ *   source, module output, `each`, `count` or `path`, calls no non-deterministic function
+ *   (`uuid`, `timestamp`, `plantimestamp`, `bcrypt`), and its only root variable, through
+ *   the module's locals and the root's `module` argument, is `var.environment`.
+ * - Self-tests on a scratch copy of `infra/` (never `infra/` itself): the compliant shape
+ *   passes, and a missing id, `uuid()`, a literal GUID shared by the environments, an id built
+ *   from a resource attribute (in the module, or in the root's argument), an id that changes
+ *   with the gate, and one role key reused for two roles are each refused.
+ * - `hcl-eval.ts` evaluates `uuidv5` as OpenTofu documents it: the keywords `dns`, `url`,
+ *   `oid`, `x500` or a namespace UUID, checked against RFC 9562 Appendix A.4 and OpenTofu's
+ *   examples.
+ *
+ * ## The shape the implementation needs (for the implementer)
+ *
+ * - In `infra/modules/containers/main.tf`, in each of the three gated definitions:
+ *   `role_definition_id = uuidv5("url", "https://tayzu.dev/${var.environment}/role/<key>")`,
+ *   the keys `maintenance-job-starter`, `release` and `migration-starter`.
+ * - In `infra/modules/email`: a new string variable carrying the environment's name, passed
+ *   by the root's `module "email"` call as `var.environment` (not a resource group or another
+ *   data source's attribute), and `role_definition_id = uuidv5("url",
+ *   "https://tayzu.dev/${var.<that variable>}/role/acs-email-sender")`.
+ */
+
+/** RFC 4122 Appendix C: the name space id for URLs (OpenTofu's `"url"`). */
+const URL_NAMESPACE = '6ba7b811-9dad-11d1-80b4-00c04fd430c8';
+const LOWERCASE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+/** Q93: the role key of each custom role, pinned. */
+const Q93_ROLE_KEYS: ReadonlyMap<string, string> = new Map([
+  [SENDER_ROLE_NAME, 'acs-email-sender'],
+  [MAINTENANCE_ROLE_NAME, 'maintenance-job-starter'],
+  [RELEASE_ROLE_NAME, 'release'],
+  [MIGRATION_STARTER_ROLE_NAME, 'migration-starter'],
+]);
+const Q93_ROLES: readonly string[] = [...Q93_ROLE_KEYS.keys()].sort();
+const Q93_ENVIRONMENTS: readonly string[] = ['production', 'sandbox'];
+
+/** RFC 4122 section 4.3, version 5 (SHA-1), written apart from `hcl-eval.ts` on purpose. */
+function rfc4122v5(namespace: string, name: string): string {
+  const digest = createHash('sha1')
+    .update(Buffer.from(namespace.split('-').join(''), 'hex'))
+    .update(name, 'utf8')
+    .digest('hex');
+  const timeHigh = `5${digest.slice(13, 16)}`;
+  const clockHigh = ((Number.parseInt(digest.slice(16, 18), 16) & 0x3f) | 0x80)
+    .toString(16)
+    .padStart(2, '0');
+  return [
+    digest.slice(0, 8),
+    digest.slice(8, 12),
+    timeHigh,
+    `${clockHigh}${digest.slice(18, 20)}`,
+    digest.slice(20, 32),
+  ].join('-');
+}
+
+function roleIdUrl(environment: string, key: string): string {
+  return `https://tayzu.dev/${environment}/role/${key}`;
+}
+
+function expectedRoleId(environment: string, key: string): string {
+  return rfc4122v5(URL_NAMESPACE, roleIdUrl(environment, key));
+}
+
+function scenarioLabel(value: { environment: string; host: string; gate: boolean }): string {
+  return `${value.environment}, host ${value.host}, gate ${value.gate ? 'on' : 'off'}`;
+}
+
+/** The reading's findings, and what Q93 says the values must be. */
+function roleIdProblems(reading: RoleDefinitionIdReading): string[] {
+  const problems = [...reading.findings];
+  const byScenario = new Map<string, Map<string, Set<string>>>();
+  const byRole = new Map<string, Map<string, Set<string>>>();
+  for (const value of reading.values) {
+    const label = scenarioLabel(value);
+    if (!LOWERCASE_UUID.test(value.id)) {
+      problems.push(`${value.role} (${label}): ${value.id} is not a lowercase RFC 4122 UUID`);
+    }
+    const key = Q93_ROLE_KEYS.get(value.role);
+    if (key === undefined) {
+      problems.push(`${value.role} has no Q93 role key`);
+    } else if (value.id !== expectedRoleId(value.environment, key)) {
+      problems.push(
+        `${value.role} (${label}): ${value.id} is not uuidv5("url", "${roleIdUrl(value.environment, key)}")`,
+      );
+    }
+    const ids = byScenario.get(label) ?? new Map<string, Set<string>>();
+    byScenario.set(label, ids);
+    const roles = ids.get(value.id) ?? new Set<string>();
+    ids.set(value.id, roles);
+    roles.add(value.role);
+    const environments = byRole.get(value.role) ?? new Map<string, Set<string>>();
+    byRole.set(value.role, environments);
+    const roleIds = environments.get(value.environment) ?? new Set<string>();
+    environments.set(value.environment, roleIds);
+    roleIds.add(value.id);
+  }
+  for (const [label, ids] of byScenario) {
+    for (const [id, roles] of ids) {
+      if (roles.size > 1) {
+        problems.push(`${[...roles].sort().join(' and ')} share the id ${id} (${label})`);
+      }
+    }
+  }
+  for (const [role, environments] of byRole) {
+    for (const [environment, ids] of environments) {
+      if (ids.size > 1) {
+        problems.push(
+          `${role} has ${String(ids.size)} ids in ${environment}: it changes with the gate or the host`,
+        );
+      }
+      for (const [other, otherIds] of environments) {
+        if (other <= environment) continue;
+        const shared = [...ids].filter((id) => otherIds.has(id));
+        if (shared.length > 0) {
+          problems.push(
+            `${role} has the same id in ${environment} and ${other}: ${shared.join(', ')}`,
+          );
+        }
+      }
+    }
+  }
+  return problems;
+}
+
+let q93Reading: RoleDefinitionIdReading | undefined;
+
+function realRoleIds(): RoleDefinitionIdReading {
+  q93Reading ??= readRoleDefinitionIds(loadInfraTree());
+  return q93Reading;
+}
+
+/** One id per (role, environment) with the gate on and the gate off, from the reading. */
+function idsByGate(reading: RoleDefinitionIdReading, gate: boolean): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const value of reading.values) {
+    if (value.gate !== gate) continue;
+    const label = `${value.environment} ${value.role}`;
+    const ids = out[label] ?? [];
+    if (!ids.includes(value.id)) ids.push(value.id);
+    out[label] = ids;
+  }
+  return out;
+}
+
+describe('infra: every custom role has a deterministic id, derived from the environment and the role only (046 Q93)', () => {
+  it('every role definition under infra/ is one of the four custom roles, and each sets role_definition_id', () => {
+    const reading = realRoleIds();
+    expect(
+      reading.definitions.map(({ name }) => name ?? '<no literal name>').sort(),
+      'the role definitions under infra/',
+    ).toEqual(Q93_ROLES);
+    expect(
+      reading.definitions
+        .filter(({ hasId }) => !hasId)
+        .map(({ where, name }) => `${where} (${String(name)})`),
+      'role definitions without a role_definition_id',
+    ).toEqual([]);
+  });
+
+  it('in both environments, with the gate off and on, each id evaluates to a lowercase RFC 4122 UUID string', () => {
+    const reading = realRoleIds();
+    expect(
+      reading.findings.filter((finding) => /cannot be evaluated|is not a string/.test(finding)),
+    ).toEqual([]);
+    const evaluated = [
+      ...new Set(
+        reading.values.map(
+          ({ role, environment, gate }) => `${environment} ${role} gate ${String(gate)}`,
+        ),
+      ),
+    ].sort();
+    expect(evaluated, 'an id for each role, environment and gate').toEqual(
+      Q93_ENVIRONMENTS.flatMap((environment) =>
+        Q93_ROLES.flatMap((role) =>
+          [false, true].map((gate) => `${environment} ${role} gate ${String(gate)}`),
+        ),
+      ).sort(),
+    );
+    expect(
+      reading.values
+        .filter(({ id }) => !LOWERCASE_UUID.test(id))
+        .map((value) => `${value.role} (${scenarioLabel(value)}): ${value.id}`),
+    ).toEqual([]);
+  });
+
+  it('each id is exactly uuidv5("url", "https://tayzu.dev/<environment>/role/<role key>"), the role keys pinned', () => {
+    const reading = realRoleIds();
+    const expected: Record<string, string[]> = {};
+    for (const environment of Q93_ENVIRONMENTS) {
+      for (const role of Q93_ROLES) {
+        expected[`${environment} ${role}`] = [
+          expectedRoleId(environment, Q93_ROLE_KEYS.get(role) ?? '<no key>'),
+        ];
+      }
+    }
+    expect(idsByGate(reading, true), 'the ids with the gate on').toEqual(expected);
+    expect(idsByGate(reading, false), 'the ids with the gate off').toEqual(expected);
+  });
+
+  it('the four ids are distinct within an environment, and each differs between sandbox and production', () => {
+    const reading = realRoleIds();
+    for (const environment of Q93_ENVIRONMENTS) {
+      const ids = Q93_ROLES.map(
+        (role) =>
+          reading.values.find((value) => value.environment === environment && value.role === role)
+            ?.id,
+      );
+      expect(
+        ids.filter((id) => id !== undefined),
+        `an id for each role in ${environment}`,
+      ).toHaveLength(Q93_ROLES.length);
+      expect(new Set(ids).size, `four distinct ids in ${environment}`).toBe(Q93_ROLES.length);
+    }
+    for (const role of Q93_ROLES) {
+      const sandbox = reading.values.filter((v) => v.role === role && v.environment === 'sandbox');
+      const production = reading.values.filter(
+        (v) => v.role === role && v.environment === 'production',
+      );
+      expect(sandbox.length, `${role} has an id in sandbox`).toBeGreaterThan(0);
+      expect(production.length, `${role} has an id in production`).toBeGreaterThan(0);
+      const productionIds = new Set(production.map(({ id }) => id));
+      expect(
+        sandbox.filter(({ id }) => productionIds.has(id)).map(({ id }) => id),
+        `${role}: sandbox and production share no id`,
+      ).toEqual([]);
+    }
+  });
+
+  it('the id is the same with the gate off and on, for any host: it depends on nothing but the environment and the role key', () => {
+    const reading = realRoleIds();
+    for (const environment of Q93_ENVIRONMENTS) {
+      for (const role of Q93_ROLES) {
+        const values = reading.values.filter(
+          (value) => value.environment === environment && value.role === role,
+        );
+        expect(
+          values.map(({ gate }) => gate).sort(),
+          `${role} in ${environment} is evaluated with the gate off and on`,
+        ).toEqual(expect.arrayContaining([false, true]));
+        expect(
+          [...new Set(values.map(({ id }) => id))],
+          `${role} in ${environment}: one id whatever the gate and the host`,
+        ).toHaveLength(1);
+      }
+    }
+    expect(
+      reading.definitions.map(({ name, rootVariables }) => ({ name, rootVariables })),
+      'the root variables each id reaches',
+    ).toEqual(
+      expect.arrayContaining(
+        Q93_ROLES.map((name) => ({ name, rootVariables: [ENVIRONMENT_VARIABLE] })),
+      ),
+    );
+    expect(
+      reading.findings.filter((finding) =>
+        /references|depends on|does not depend|not deterministic|does not pass/.test(finding),
+      ),
+    ).toEqual([]);
+  });
+
+  it('the reading of the ids under infra/ reports nothing', () => {
+    expect(roleIdProblems(realRoleIds())).toEqual([]);
+  });
+});
+
+describe('infra: hcl-eval evaluates uuidv5 as OpenTofu does (self-tests, 046 Q93)', () => {
+  const inline: HclModule = { dir: '/inline', blocks: [], locals: new Map() };
+  const evaluateText = (text: string): HclValue =>
+    evaluate(parseExpression(text), { module: inline, variables: {} });
+
+  it('matches the RFC 9562 Appendix A.4 test vector (DNS namespace, www.example.com)', () => {
+    expect(evaluateText('uuidv5("dns", "www.example.com")')).toBe(
+      '2ed6657d-e927-568b-95e1-2665a8aea6a2',
+    );
+  });
+
+  it("matches OpenTofu's documented examples for the url, oid and x500 keywords", () => {
+    expect(evaluateText('uuidv5("url", "https://www.opentofu.org/")')).toBe(
+      'ace93eea-1a2c-5eed-b41b-718be15d2e50',
+    );
+    expect(evaluateText('uuidv5("oid", "1.3.6.1.4")')).toBe('af9d40a5-7a36-5c07-b23a-851cd99fbfa5');
+    expect(evaluateText('uuidv5("x500", "CN=Example,C=GB")')).toBe(
+      '84e09961-4aa4-57f8-95b7-03edb1073253',
+    );
+  });
+
+  it('accepts a namespace UUID, in either case, as its keyword', () => {
+    const name = 'https://tayzu.dev/sandbox/role/release';
+    const byKeyword = evaluateText(`uuidv5("url", "${name}")`);
+    expect(evaluateText(`uuidv5("${URL_NAMESPACE}", "${name}")`)).toBe(byKeyword);
+    expect(evaluateText(`uuidv5("${URL_NAMESPACE.toUpperCase()}", "${name}")`)).toBe(byKeyword);
+  });
+
+  it('evaluates a template name and answers in lowercase', () => {
+    const value = evaluate(
+      parseExpression('uuidv5("url", "https://tayzu.dev/${var.environment}/role/release")'),
+      {
+        module: inline,
+        variables: { environment: 'production' },
+      },
+    );
+    expect(value).toBe(expectedRoleId('production', 'release'));
+    expect(value).toMatch(LOWERCASE_UUID);
+  });
+
+  it("the test's own RFC 4122 computation matches OpenTofu's published url example and hcl-eval", () => {
+    expect(rfc4122v5(URL_NAMESPACE, 'https://www.opentofu.org/')).toBe(
+      'ace93eea-1a2c-5eed-b41b-718be15d2e50',
+    );
+    for (const environment of Q93_ENVIRONMENTS) {
+      for (const key of Q93_ROLE_KEYS.values()) {
+        expect(evaluateText(`uuidv5("url", "${roleIdUrl(environment, key)}")`)).toBe(
+          expectedRoleId(environment, key),
+        );
+      }
+    }
+  });
+
+  it('refuses an unknown namespace keyword and a wrong number of arguments', () => {
+    expect(() => evaluateText('uuidv5("urn", "x")')).toThrow(/uuidv5 namespace urn/);
+    expect(() => evaluateText('uuidv5("not-a-uuid-at-all", "x")')).toThrow(/uuidv5 namespace/);
+    expect(() => evaluateText('uuidv5("url")')).toThrow(/uuidv5 takes 2 arguments/);
+  });
+
+  it('still refuses uuid(), which is not deterministic', () => {
+    expect(() => evaluateText('uuid()')).toThrow(/the function uuid is not supported/);
+  });
+});
+
+describe("infra: the HCL reading of the custom roles' ids is not vacuous (self-tests on a scratch copy of infra/, 046 Q93)", () => {
+  /** The email module has no environment variable today: the scratch copy adds its own. */
+  const SCRATCH_EMAIL_VARIABLE = 'scratch_environment';
+  const ENVIRONMENT_REFERENCE: ReadonlyMap<string, string> = new Map([
+    [SENDER_ROLE_NAME, `var.${SCRATCH_EMAIL_VARIABLE}`],
+    [MAINTENANCE_ROLE_NAME, 'var.environment'],
+    [RELEASE_ROLE_NAME, 'var.environment'],
+    [MIGRATION_STARTER_ROLE_NAME, 'var.environment'],
+  ]);
+  const ROLE_DEFINITION_HEADER = /resource\s+"azurerm_role_definition"\s+"[^"]+"\s*\{/g;
+
+  let parent = '';
+  beforeAll(() => {
+    parent = mkdtempSync(join(tmpdir(), 'tayzu-q93-'));
+  });
+  afterAll(() => {
+    if (parent !== '') rmSync(parent, { recursive: true, force: true });
+  });
+
+  /** The index after a string starting at `start` (its opening quote). */
+  function stringEnd(text: string, start: number): number {
+    let depth = 0;
+    let i = start + 1;
+    while (i < text.length) {
+      const char = text[i];
+      if (char === '\\') i += 2;
+      else if (char === '$' && text[i + 1] === '{') {
+        depth += 1;
+        i += 2;
+      } else if (char === '}' && depth > 0) {
+        depth -= 1;
+        i += 1;
+      } else if (char === '"' && depth === 0) return i + 1;
+      else i += 1;
+    }
+    throw new Error('unterminated string in the scratch copy');
+  }
+
+  /** The index after the bracket that closes the one at `open`. */
+  function closingBracket(text: string, open: number): number {
+    let depth = 0;
+    let i = open;
+    while (i < text.length) {
+      const char = text[i] ?? '';
+      if (char === '"') {
+        i = stringEnd(text, i);
+        continue;
+      }
+      if (char === '#') {
+        while (i < text.length && text[i] !== '\n') i += 1;
+        continue;
+      }
+      if ('([{'.includes(char)) depth += 1;
+      else if (')]}'.includes(char)) {
+        depth -= 1;
+        if (depth === 0) return i + 1;
+      }
+      i += 1;
+    }
+    throw new Error('unbalanced brackets in the scratch copy');
+  }
+
+  /** A block body without its top-level `role_definition_id`, however many lines it takes. */
+  function withoutRoleDefinitionId(body: string): string {
+    const match = /^ {2}role_definition_id\s*=/m.exec(body);
+    if (match === null) return body;
+    let i = match.index + match[0].length;
+    while (i < body.length && body[i] !== '\n') {
+      const char = body[i] ?? '';
+      if (char === '"') i = stringEnd(body, i);
+      else if ('([{'.includes(char)) i = closingBracket(body, i);
+      else i += 1;
+    }
+    return withoutRoleDefinitionId(body.slice(0, match.index) + body.slice(i + 1));
+  }
+
+  /** Each role definition of a `.tf` text, its id replaced by `ids[name]` (none if null). */
+  function rewriteDefinitions(text: string, ids: ReadonlyMap<string, string | null>): string {
+    let out = '';
+    let last = 0;
+    for (const header of text.matchAll(ROLE_DEFINITION_HEADER)) {
+      const open = header.index + header[0].length - 1;
+      const close = closingBracket(text, open);
+      const body = withoutRoleDefinitionId(text.slice(open + 1, close - 1));
+      const name = /^\s*name\s*=\s*"([^"]+)"/m.exec(body)?.[1];
+      if (name === undefined || !ids.has(name)) {
+        throw new Error(
+          `the scratch copy has a role definition the self-tests do not know: ${String(name)}`,
+        );
+      }
+      const id = ids.get(name) ?? null;
+      const line = id === null ? '' : `  role_definition_id = ${id}\n`;
+      out += `${text.slice(last, open + 1)}\n${line}${body.replace(/^\n/, '')}}`;
+      last = close;
+    }
+    return out + text.slice(last);
+  }
+
+  function compliantId(role: string): string {
+    const reference = ENVIRONMENT_REFERENCE.get(role) ?? '<no reference>';
+    const key = Q93_ROLE_KEYS.get(role) ?? '<no key>';
+    return `uuidv5("url", "https://tayzu.dev/\${${reference}}/role/${key}")`;
+  }
+
+  /**
+   * A scratch copy of `infra/` with each role definition's id set as Q93 says, then
+   * `overrides[role]` (an HCL expression, or null for no id), and the root edited by `root`.
+   */
+  function scratchTree(
+    overrides: Readonly<Record<string, string | null>> = {},
+    root: (text: string) => string = (text) => text,
+  ): EmailInfraTree {
+    const dir = mkdtempSync(join(parent, 'infra-'));
+    cpSync(INFRA_DIR, dir, { recursive: true });
+    const ids = new Map<string, string | null>(
+      Q93_ROLES.map((role) => [
+        role,
+        Object.hasOwn(overrides, role) ? (overrides[role] ?? null) : compliantId(role),
+      ]),
+    );
+    for (const module of ['containers', 'email']) {
+      const moduleDir = join(dir, 'modules', module);
+      for (const file of readdirSync(moduleDir).filter((name) => name.endsWith('.tf'))) {
+        const path = join(moduleDir, file);
+        const text = readFileSync(path, 'utf8');
+        const rewritten = rewriteDefinitions(text, ids);
+        if (rewritten !== text) writeFileSync(path, rewritten);
+      }
+    }
+    writeFileSync(
+      join(dir, 'modules', 'email', 'scratch-q93.tf'),
+      `variable "${SCRATCH_EMAIL_VARIABLE}" {\n  type = string\n}\n`,
+    );
+    const mainPath = join(dir, 'main.tf');
+    const main = readFileSync(mainPath, 'utf8');
+    const anchor = '  source = "./modules/email"\n';
+    if (!main.includes(anchor)) throw new Error('the scratch root has no module "email" call');
+    writeFileSync(
+      mainPath,
+      root(main.replace(anchor, `${anchor}\n  ${SCRATCH_EMAIL_VARIABLE} = var.environment\n`)),
+    );
+    return loadInfraTreeAt(dir);
+  }
+
+  function problemsOf(tree: EmailInfraTree): string {
+    return roleIdProblems(readRoleDefinitionIds(tree)).join('\n');
+  }
+
+  it('accepts the compliant copy: four ids, each Q93 derivation, in every scenario', () => {
+    const reading = readRoleDefinitionIds(scratchTree());
+    expect(roleIdProblems(reading)).toEqual([]);
+    expect(reading.definitions.map(({ name }) => name).sort()).toEqual(Q93_ROLES);
+    expect(reading.definitions.every(({ hasId }) => hasId)).toBe(true);
+    // 2 environments x 2 sample hosts x the gate off and on, for each of the four roles.
+    expect(reading.values).toHaveLength(Q93_ROLES.length * Q93_ENVIRONMENTS.length * 2 * 2);
+  });
+
+  it('refuses a role definition without role_definition_id', () => {
+    expect(problemsOf(scratchTree({ [RELEASE_ROLE_NAME]: null }))).toMatch(
+      /azurerm_role_definition\.release \(Tayzu Release\) has no role_definition_id/,
+    );
+  });
+
+  it('refuses uuid(), which changes on every plan', () => {
+    const problems = problemsOf(scratchTree({ [MAINTENANCE_ROLE_NAME]: 'uuid()' }));
+    expect(problems).toMatch(
+      /\(Tayzu Maintenance Job Starter\): role_definition_id calls uuid\(\), which is not deterministic/,
+    );
+    expect(problems).toMatch(
+      /\(Tayzu Maintenance Job Starter\): role_definition_id does not depend on var\.environment/,
+    );
+  });
+
+  it('refuses a literal GUID that every environment shares', () => {
+    // Computed, not written down: no GUID literal in the source (gitleaks).
+    const shared = rfc4122v5(URL_NAMESPACE, 'https://tayzu.dev/shared/role/release');
+    const problems = problemsOf(scratchTree({ [RELEASE_ROLE_NAME]: `"${shared}"` }));
+    expect(problems).toMatch(
+      /\(Tayzu Release\): role_definition_id does not depend on var\.environment, so every environment shares it/,
+    );
+    expect(problems).toMatch(/Tayzu Release has the same id in production and sandbox/);
+  });
+
+  it('refuses an id built from a resource attribute, in the module or in the root argument', () => {
+    const inModule = problemsOf(
+      scratchTree({
+        [MIGRATION_STARTER_ROLE_NAME]:
+          'uuidv5("url", azurerm_container_app_job.this["tayzu-migrate"].id)',
+      }),
+    );
+    expect(inModule).toMatch(
+      /\(Tayzu Migration Starter\): role_definition_id references azurerm_container_app_job\.this, not only the environment and the role/,
+    );
+    const inRoot = problemsOf(
+      scratchTree({}, (text) =>
+        text.replace(
+          `  ${SCRATCH_EMAIL_VARIABLE} = var.environment\n`,
+          `  ${SCRATCH_EMAIL_VARIABLE} = data.azurerm_resource_group.environment.name\n`,
+        ),
+      ),
+    );
+    expect(inRoot).toMatch(
+      /\(Tayzu ACS Email Sender\): role_definition_id references data\.azurerm_resource_group \(the root's scratch_environment argument\)/,
+    );
+    expect(inRoot).toMatch(
+      /Tayzu ACS Email Sender \(production, .*\): .* is not uuidv5\("url", "https:\/\/tayzu\.dev\/production\/role\/acs-email-sender"\)/,
+    );
+  });
+
+  it('refuses an id that changes with the gate', () => {
+    const problems = problemsOf(
+      scratchTree({
+        [RELEASE_ROLE_NAME]:
+          'uuidv5("url", "https://tayzu.dev/${var.environment}/role/release-${var.workload_secrets_ready}")',
+      }),
+    );
+    expect(problems).toMatch(
+      /\(Tayzu Release\): role_definition_id depends on var\.workload_secrets_ready, not only the environment and the role/,
+    );
+    expect(problems).toMatch(
+      /Tayzu Release has 2 ids in sandbox: it changes with the gate or the host/,
+    );
+  });
+
+  it('refuses one role key reused for two roles', () => {
+    const problems = problemsOf(
+      scratchTree({
+        [MIGRATION_STARTER_ROLE_NAME]:
+          'uuidv5("url", "https://tayzu.dev/${var.environment}/role/release")',
+      }),
+    );
+    expect(problems).toMatch(
+      /Tayzu Migration Starter and Tayzu Release share the id \S+ \(sandbox, /,
+    );
+    expect(problems).toMatch(
+      /Tayzu Migration Starter and Tayzu Release share the id \S+ \(production, /,
+    );
   });
 });

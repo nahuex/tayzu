@@ -200,6 +200,7 @@ module "operator" {
 module "email" {
   source = "./modules/email"
 
+  environment                = var.environment
   resource_group_id          = data.azurerm_resource_group.environment.id
   resource_group_name        = data.azurerm_resource_group.environment.name
   communication_service_name = local.communication_service_name

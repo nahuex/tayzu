@@ -1,3 +1,8 @@
+variable "environment" {
+  description = "The environment's name, sandbox or production: the role definition id's derivation (design D1, Q93)."
+  type        = string
+}
+
 variable "resource_group_id" {
   description = "The id of the environment's resource group, the parent of the ACS resource and the email service (design D5; Q41, Q69)."
   type        = string

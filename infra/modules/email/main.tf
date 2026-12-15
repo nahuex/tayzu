@@ -90,6 +90,11 @@ resource "azapi_resource" "sender" {
 # resource only. The residual, that CommunicationServices/Write can change
 # the ACS resource itself, is in the design's Risks and secrets.md.
 resource "azurerm_role_definition" "acs_email_sender" {
+  # Deterministic (046 Q93): the bootstrap's role-assignment condition names
+  # this id before the first apply, and a recreation keeps it. Unique per
+  # environment and role.
+  role_definition_id = uuidv5("url", "https://tayzu.dev/${var.environment}/role/acs-email-sender")
+
   name              = "Tayzu ACS Email Sender"
   description       = "Sends email through the one Tayzu ACS resource with an Entra token (046 design D5, Q55)."
   scope             = azapi_resource.communication.id
