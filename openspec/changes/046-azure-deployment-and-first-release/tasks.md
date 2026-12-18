@@ -626,7 +626,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       workload, and the release role's assignable scopes and assignments cover the new job
       (`TAYZU_ID_005`, D9); `docs/security/secrets.md` lists the role in the apply identity's
       condition and in the role-assignment table. (Q101: committed together with task 10a.4.)
-- [ ] 10a.6 _(setup)_ Run the `observability-auditor` over group 10a; `otel-smoke-check` drives one
+- [x] 10a.6 _(setup)_ Run the `observability-auditor` over group 10a; `otel-smoke-check` drives one
       check run against the fake query client; `docs/security/attack-surfaces.md` records the job's
       outbound call to `api.loganalytics.azure.com`. Verify: the auditor reports no undeclared or
       missing name, and `pnpm lint` passes.
