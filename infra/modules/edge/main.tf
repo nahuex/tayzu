@@ -95,21 +95,21 @@ resource "azurerm_cdn_frontdoor_origin_group" "api" {
   load_balancing {}
 }
 
-locals {
-  # The API app's ingress host name: its fixed name (Q70) under the
-  # environment's default domain, known before the app exists (N10).
-  api_host_name = "tayzu-api.${var.environment_default_domain}"
-}
-
 # The API app, reached through Private Link to the internal environment only
 # (design D3, Q25; policy TAYZU_EDGE_002), over HTTPS with the certificate
 # name checked and a fixed host header, so a spoofed Host cannot reach
 # another app (N7; policy TAYZU_EDGE_006). The connection is approved in 049.
+# The host name and the host header are the API app's ingress host: its fixed
+# name (Q70) under the environment's default domain, known before the app
+# exists (N10). The template is written in both arguments rather than in a
+# module local: once the alerts module gates its rules on
+# workload_secrets_ready (Q104), Checkov 3.4.6 leaves such a local unrendered
+# and TAYZU_EDGE_006 could no longer read the origin.
 resource "azurerm_cdn_frontdoor_origin" "api" {
   name                           = "api"
   cdn_frontdoor_origin_group_id  = azurerm_cdn_frontdoor_origin_group.api.id
-  host_name                      = local.api_host_name
-  origin_host_header             = local.api_host_name
+  host_name                      = "tayzu-api.${var.environment_default_domain}"
+  origin_host_header             = "tayzu-api.${var.environment_default_domain}"
   certificate_name_check_enabled = true
 
   private_link {

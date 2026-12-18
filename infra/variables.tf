@@ -169,3 +169,21 @@ variable "database_administrator_password" {
   sensitive   = true
   default     = null
 }
+
+variable "alert_owner_email" {
+  description = "The platform owner's notification address, one of the action group's two email receivers (design D1, D11; Q13, N5). Never committed: supplied in 049 as TF_VAR_alert_owner_email."
+  type        = string
+  sensitive   = true
+}
+
+variable "alert_gsoc_email" {
+  description = "The Visma GSOC channel's notification address, the action group's other email receiver (design D1, D11; Q13, N5). Never committed: supplied in 049 as TF_VAR_alert_gsoc_email."
+  type        = string
+  sensitive   = true
+}
+
+variable "monthly_budget_amount" {
+  description = "The subscription's monthly consumption budget, in the billing currency, whose 50, 80 and 100 % actual and 100 % forecast notifications go to the action group (design D1, D11; Q11, N5). Never committed: supplied in 049 as TF_VAR_monthly_budget_amount."
+  type        = number
+  sensitive   = true
+}

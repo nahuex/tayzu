@@ -57,10 +57,10 @@
  * its value assertion to this file: the WAF thresholds' values (4.5, D3, Q34), the HA
  * variable on in production only (5.2, D4, Q7, Q53), the API replica ceilings 3 and 2
  * (6.4, D6, Q33), "Addresses are not committed" with the `sensitive = true` text rule
- * (8.8, N5) and `defender_plans_enabled` per environment (8.9, D16, Q35).
+ * (8.8, N5; at the end of this file) and `defender_plans_enabled` per environment (8.9, D16, Q35).
  */
 import { readdirSync, readFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
@@ -525,5 +525,218 @@ describe('infra/environments: the API replica ceilings (046 D1, D6, Q33)', () =>
 
   it('the replica ceiling key and values are not flagged as uncommitted inputs', () => {
     expect(uncommittedInputFindings({ [REPLICA_CEILING_VARIABLE]: 3 })).toEqual([]);
+  });
+});
+
+/**
+ * `046` task 8.8 (design D1, D11; Resolved decisions Q11, Q13; N5): "Addresses are not
+ * committed" (`specs/platform-deployment/spec.md`):
+ *
+ * - **WHEN** the repository's IaC files are read
+ * - **THEN** no notification address or budget amount is committed, and both are declared as
+ *   required inputs
+ *
+ * D1: "Values that must not be committed (the public host name, the notification addresses,
+ * the budget amounts, the Visma Connect client id) are required variables with no default,
+ * supplied in `049` as GitHub environment variables (`TF_VAR_*`); the address and budget
+ * variables are `sensitive = true` (N5)." D11: "One action group per environment emailing the
+ * owner and the Visma GSOC channel, both addresses supplied as sensitive variables (never
+ * committed) [...]; the amount is a sensitive variable supplied in `049` (Q11)."
+ *
+ * A text rule over the root's `infra/*.tf`, with no HCL parser:
+ *
+ * - the address variables are the root `variable` blocks whose snake_case name has the word
+ *   `email`, `emails`, `address` or `addresses`; one of them has the word `owner` and another
+ *   the word `gsoc` (D11: the owner and the Visma GSOC channel);
+ * - the budget variables are those whose name has the word `budget` or `amount`; there is at
+ *   least one;
+ * - each of them has `sensitive = true` and no `default` in its block, and no environment
+ *   file sets it;
+ * - no `.tf`, `.json`, `.kql` or `.hcl` file under `infra/` (its `__fixtures__` and
+ *   `.terraform` aside) holds a string shaped like an email address.
+ *
+ * That the action group's receivers and the budget's amount read exactly these variables is
+ * `infra-monitoring.test.ts` (`TAYZU_MON_005`, `TAYZU_MON_006` and their HCL readings). Today
+ * the root declares none of them, so the declaration tests fail; the email-shape scan already
+ * passes (red by mutation, Q84).
+ */
+interface RootVariableText {
+  readonly name: string;
+  /** The block's text between its braces. */
+  readonly body: string;
+}
+
+/** Every root `variable "<name>" { ... }` block of a `.tf` text, by brace matching. */
+function variableBlocks(text: string): RootVariableText[] {
+  const blocks: RootVariableText[] = [];
+  for (const match of text.matchAll(/^\s*variable\s+"([A-Za-z_][A-Za-z0-9_-]*)"\s*\{/gm)) {
+    const start = match.index + match[0].length;
+    let depth = 1;
+    let end = start;
+    while (end < text.length && depth > 0) {
+      const char = text.charAt(end);
+      if (char === '{') depth += 1;
+      if (char === '}') depth -= 1;
+      end += 1;
+    }
+    blocks.push({ name: match[1] ?? '', body: text.slice(start, end - 1) });
+  }
+  return blocks;
+}
+
+function rootVariableBlocks(): RootVariableText[] {
+  return readdirSync(INFRA_DIR)
+    .filter((file) => file.endsWith('.tf'))
+    .sort()
+    .flatMap((file) => variableBlocks(readFileSync(join(INFRA_DIR, file), 'utf8')));
+}
+
+function nameWords(name: string): string[] {
+  return name.toLowerCase().split(/[_-]+/);
+}
+
+const ADDRESS_WORDS = /^(email|emails|address|addresses)$/;
+const BUDGET_WORDS = /^(budget|budgets|amount|amounts)$/;
+
+function isAddressVariable(name: string): boolean {
+  return nameWords(name).some((word) => ADDRESS_WORDS.test(word));
+}
+
+function isBudgetVariable(name: string): boolean {
+  return nameWords(name).some((word) => BUDGET_WORDS.test(word));
+}
+
+/** What the text rule refuses in one variable block, one line each. */
+function uncommittedVariableFindings(block: RootVariableText): string[] {
+  const findings: string[] = [];
+  const body = block.body
+    .split('\n')
+    .map((line) => line.replace(/#.*$/, '').replace(/\/\/.*$/, ''))
+    .join('\n');
+  if (!/^\s*sensitive\s*=\s*true\s*$/m.test(body)) {
+    findings.push(`variable "${block.name}": no sensitive = true (N5)`);
+  }
+  if (/^\s*default\s*=/m.test(body)) {
+    findings.push(`variable "${block.name}": has a default (D1: required, no default)`);
+  }
+  return findings;
+}
+
+const EMAIL_SHAPE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/;
+const SCANNED_EXTENSIONS = /\.(?:tf|json|kql|hcl)$/;
+
+/** Every file under `dir` that the email-shape scan reads. */
+function scannedInfraFiles(dir: string = INFRA_DIR): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      return entry.name === '__fixtures__' || entry.name === '.terraform'
+        ? []
+        : scannedInfraFiles(path);
+    }
+    return SCANNED_EXTENSIONS.test(entry.name) ? [path] : [];
+  });
+}
+
+/** The lines of a text holding an email-shaped string, as `<line>` numbers (never the value). */
+function emailShapedLines(text: string): number[] {
+  return text.split('\n').flatMap((line, index) => (EMAIL_SHAPE.test(line) ? [index + 1] : []));
+}
+
+describe('infra/environments: Addresses are not committed (046 D1, D11, Q11, Q13, N5)', () => {
+  it('the root declares an address variable for the owner and one for the GSOC channel', () => {
+    const addresses = rootVariableBlocks()
+      .map((block) => block.name)
+      .filter(isAddressVariable);
+    expect(
+      addresses.filter((name) => nameWords(name).includes('owner')),
+      `address variables naming the owner (address variables: ${addresses.join(', ') || 'none'})`,
+    ).not.toHaveLength(0);
+    expect(
+      addresses.filter((name) => nameWords(name).includes('gsoc')),
+      `address variables naming the GSOC channel (address variables: ${addresses.join(', ') || 'none'})`,
+    ).not.toHaveLength(0);
+  });
+
+  it('the root declares a budget amount variable', () => {
+    expect(
+      rootVariableBlocks()
+        .map((block) => block.name)
+        .filter(isBudgetVariable),
+    ).not.toHaveLength(0);
+  });
+
+  it('every address and budget variable is sensitive = true and required, with no default (N5)', () => {
+    const blocks = rootVariableBlocks().filter(
+      (block) => isAddressVariable(block.name) || isBudgetVariable(block.name),
+    );
+    expect(blocks, 'address and budget variables').not.toHaveLength(0);
+    expect(blocks.flatMap(uncommittedVariableFindings)).toEqual([]);
+  });
+
+  it.each(ENVIRONMENTS)('%s: sets no address or budget variable', (environment) => {
+    const keys = keysOf(readEnvironment(environment));
+    expect(
+      keys.filter((key) => isAddressVariable(key) || isBudgetVariable(key)),
+      'address or budget keys',
+    ).toEqual([]);
+  });
+
+  it('no IaC file under infra/ holds an email address', () => {
+    const files = scannedInfraFiles();
+    expect(files, 'the files scanned').not.toHaveLength(0);
+    const found = files.flatMap((path) =>
+      emailShapedLines(readFileSync(path, 'utf8')).map(
+        (line) => `${relative(repoRoot, path)}:${String(line)}`,
+      ),
+    );
+    expect(found, 'lines holding an email-shaped string (the value is not printed)').toEqual([]);
+  });
+});
+
+describe('infra/environments: the address rule is not vacuous', () => {
+  it('reads each root variable block, nested braces included', () => {
+    expect(
+      variableBlocks(
+        'variable "a_email" {\n  type = string\n  validation {\n    condition = true\n  }\n}\nvariable "b" {}\n',
+      ).map((block) => block.name),
+    ).toEqual(['a_email', 'b']);
+  });
+
+  it('recognises address and budget variables by their words', () => {
+    expect(isAddressVariable('alert_owner_email')).toBe(true);
+    expect(isAddressVariable('gsoc_notification_address')).toBe(true);
+    expect(isBudgetVariable('monthly_budget_amount')).toBe(true);
+    expect(isAddressVariable('public_host_name')).toBe(false);
+    expect(isBudgetVariable('api_max_replicas')).toBe(false);
+  });
+
+  it('refuses a variable that is not sensitive, or that has a default', () => {
+    expect(
+      uncommittedVariableFindings({ name: 'x_email', body: '\n  type = string\n' }).join('\n'),
+    ).toMatch(/no sensitive = true/);
+    expect(
+      uncommittedVariableFindings({
+        name: 'x_email',
+        body: '\n  type = string\n  # sensitive = true\n',
+      }).join('\n'),
+    ).toMatch(/no sensitive = true/);
+    expect(
+      uncommittedVariableFindings({
+        name: 'x_amount',
+        body: '\n  type = number\n  sensitive = true\n  default = 100\n',
+      }).join('\n'),
+    ).toMatch(/has a default/);
+    expect(
+      uncommittedVariableFindings({
+        name: 'x_amount',
+        body: '\n  type      = number\n  sensitive = true\n',
+      }),
+    ).toEqual([]);
+  });
+
+  it('finds an email-shaped string, and not an interpolated sender address', () => {
+    expect(emailShapedLines('a = 1\nb = "owner@example.com"\n')).toEqual([2]);
+    expect(emailShapedLines('x = "${local.user}@${local.domain}"\n')).toEqual([]);
   });
 });

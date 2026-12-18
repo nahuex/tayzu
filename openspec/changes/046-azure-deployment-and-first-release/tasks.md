@@ -473,7 +473,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       `otelcol_exporter_queue_size`, no rule on an `otelcol_processor_refused_*` name (Q56), and a
       severity 1 absence rule on the API's `service.name` over 15 minutes while its revision runs, which
       reads the Application Insights tables, not the collector's self-metrics.
-- [ ] 8.8 The action group and the budget (design D11, Q11, Q13, N5). Verify:
+- [x] 8.8 The action group and the budget (design D11, Q11, Q13, N5). Verify:
       `apps/api/src/infra-monitoring.test.ts` covers policies `TAYZU_MON_004` (every scheduled query
       and metric alert rule names the one action group), `TAYZU_MON_005` (the owner and GSOC email
       receivers from variables, no literal address) and `TAYZU_MON_006` (the monthly budget with 50, 80

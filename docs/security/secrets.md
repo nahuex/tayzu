@@ -711,6 +711,16 @@ root through required, uncommitted variables:
 No data source looks the identities up, so the plan identity needs no read on
 the bootstrap resource group (Q76).
 
+The alerting inputs are required, uncommitted variables too, declared
+`sensitive = true` so the plan masks them (D1, D11; N5). They are not
+secrets, but the repository must not hold an address or a cost figure:
+
+| Root variable           | Supplied as                                                                                | Used by                                                    | Decision |
+| ----------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------- | -------- |
+| `alert_owner_email`     | `TF_VAR_alert_owner_email`, a variable of the `plan-<env>` and `deploy-<env>` environments | The action group's owner receiver (`infra/modules/alerts`) | Q13      |
+| `alert_gsoc_email`      | `TF_VAR_alert_gsoc_email`, as the one above                                                | The action group's Visma GSOC receiver                     | Q13      |
+| `monthly_budget_amount` | `TF_VAR_monthly_budget_amount`, as the two above                                           | The subscription's monthly budget (`infra/modules/budget`) | Q11      |
+
 ### The apply identity's role-assignment condition
 
 The apply identity's Role Based Access Control Administrator assignment

@@ -1,0 +1,63 @@
+# TAYZU_MON_005 (046 task 8.8, design D1, D11; Resolved decision Q13; N5): the
+# action group emails the owner and the Visma GSOC channel, from variables,
+# with no literal address. D11: "One action group per environment emailing
+# the owner and the Visma GSOC channel, both addresses supplied as sensitive
+# variables (never committed)." D1: "Values that must not be committed (the
+# public host name, the notification addresses, the budget amounts, [...])
+# are required variables with no default, supplied in `049` as GitHub
+# environment variables (`TF_VAR_*`); the address and budget variables are
+# `sensitive = true` (N5)." Spec scenario "Addresses are not committed".
+#
+# azurerm 5.14.0, azurerm_monitor_action_group:
+#   - exactly two `email_receiver` blocks (the owner and the GSOC channel),
+#     written as static blocks;
+#   - no receiver's `email_address` holds `@` (no literal address, and no
+#     variable rendered from a committed default or variables file);
+#   - every receiver's `email_address` is a variable reference: Checkov
+#     renders a module variable fed by a root variable that has no value as
+#     the root's reference (`var.<root variable>`), measured on Checkov 3.4.6
+#     (task 8.8), so a literal, a local or a defaulted variable fails;
+#   - `enabled` unset or true.
+#
+# What a YAML check cannot see, asserted by
+# apps/api/src/infra-monitoring.test.ts (an HCL reading,
+# apps/api/src/__fixtures__/alerts-infra.ts) and
+# apps/api/src/infra-environments.test.ts ("Addresses are not committed"):
+# that the two receivers read two distinct root variables, each declared with
+# `sensitive = true` and no default, which no environment file sets.
+#
+# The jsonpath regular expressions use character classes (`[.]`) instead of
+# backslash escapes, which Checkov's jsonpath parser mangles, and avoid `|`.
+metadata:
+  id: 'TAYZU_MON_005'
+  name: 'The action group emails exactly two receivers, each address a variable, none a literal'
+  category: 'LOGGING'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_monitor_action_group'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_monitor_action_group'
+      attribute: 'enabled'
+      operator: 'not_equals'
+      value: false
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_monitor_action_group'
+      attribute: 'email_receiver'
+      operator: 'length_equals'
+      value: 2
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_monitor_action_group'
+      attribute: "email_receiver[?(@.email_address =~ '@')]"
+      operator: 'jsonpath_not_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_monitor_action_group'
+      attribute: "email_receiver[?(@.email_address =~ '^(?!var[.][A-Za-z_][A-Za-z0-9_-]*$)')]"
+      operator: 'jsonpath_not_exists'

@@ -49,11 +49,16 @@ module "network" {
 # diagnostic setting sends the Activity Log there (design D10, D16; Q45;
 # policy TAYZU_SUB_002). The id is built in each call, not in a local,
 # for the same Checkov rendering reason as the vault's id.
+#
+# The database server's name: the database module names the server with this
+# local, and the alerts module builds the database metric alerts' scope from
+# it (design D11).
 locals {
   vault_name                = "tayzu-${var.environment}-kv"
   vault_uri                 = "https://${local.vault_name}.vault.azure.net/"
   application_insights_name = "tayzu-${var.environment}-appi"
   workspace_name            = "tayzu-${var.environment}-log"
+  database_server_name      = "tayzu-${var.environment}-postgres"
 }
 
 # The email setup's names (design D5, D6; N25): the ACS resource, the email
@@ -159,7 +164,7 @@ module "database" {
 
   location                  = var.region
   resource_group_name       = data.azurerm_resource_group.environment.name
-  server_name               = "tayzu-${var.environment}-postgres"
+  server_name               = local.database_server_name
   delegated_subnet_id       = module.network.database_subnet_id
   virtual_network_id        = module.network.virtual_network_id
   high_availability_enabled = var.database_high_availability_enabled
@@ -313,4 +318,62 @@ module "email" {
   }
 
   depends_on = [module.edge]
+}
+
+# The action group's name: the alerts module names the group with this local,
+# and the root builds the group's id from it in the budget module call, for
+# the same Checkov rendering reason as the vault's id (design D11; Q11, Q13;
+# policy TAYZU_MON_006).
+locals {
+  action_group_name = "tayzu-${var.environment}-alerts"
+}
+
+# The environment's one action group, emailing the owner and the Visma GSOC
+# channel, and every alert rule of infra/alerts/alerts.json, each notifying
+# that group (design D11; Q13, Q32, Q44, Q98; policies TAYZU_MON_004 and
+# TAYZU_MON_005). A rule that reads an app or a job exists only with
+# workload_secrets_ready on (Q104, N10).
+module "alerts" {
+  source = "./modules/alerts"
+
+  environment            = var.environment
+  location               = var.region
+  resource_group_name    = data.azurerm_resource_group.environment.name
+  resource_group_id      = data.azurerm_resource_group.environment.id
+  action_group_name      = local.action_group_name
+  workload_secrets_ready = var.workload_secrets_ready
+
+  # The two receivers' addresses, never committed (design D1, N5).
+  owner_email = var.alert_owner_email
+  gsoc_email  = var.alert_gsoc_email
+
+  # The workspace the scheduled query rules read, built from
+  # local.workspace_name (design D10, D11).
+  log_analytics_workspace_id = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.OperationalInsights/workspaces/${local.workspace_name}"
+
+  # The metric alerts' targets that the manifest does not name, by namespace:
+  # names, not module outputs, for the same Checkov rendering reason as the
+  # vault's id. The Front Door profile's name is the edge module's.
+  metric_target_names = {
+    "Microsoft.DBforPostgreSQL/flexibleServers" = local.database_server_name
+    "Microsoft.KeyVault/vaults"                 = local.vault_name
+    "Microsoft.Cdn/profiles"                    = "tayzu-edge"
+  }
+
+  # The scheduled query rules wait for the workspace on the first apply.
+  depends_on = [module.monitoring]
+}
+
+# The subscription's monthly budget, notifying the action group at 50, 80 and
+# 100 % actual and 100 % forecast (design D11, D16; Q11; policy
+# TAYZU_MON_006). The amount is never committed (N5).
+module "budget" {
+  source = "./modules/budget"
+
+  environment     = var.environment
+  amount          = var.monthly_budget_amount
+  action_group_id = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.Insights/actionGroups/${local.action_group_name}"
+
+  # The budget's contact group exists before the budget on the first apply.
+  depends_on = [module.alerts]
 }

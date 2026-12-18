@@ -11,7 +11,8 @@
       "operator": "GreaterThan",
       "threshold": 50,
       "action_group": "environment",
-      "signals": ["tayzu.catalog.context.rejections"]
+      "signals": ["tayzu.catalog.context.rejections"],
+      "measure_column": "Rejections"
     },
     {
       "name": "g7-reserved-identifier-denied",
@@ -24,7 +25,8 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": ["catalog.security.reserved_identifier_denied"]
+      "signals": ["catalog.security.reserved_identifier_denied"],
+      "measure_column": "Denials"
     },
     {
       "name": "g7-validation-failures-spike",
@@ -38,7 +40,8 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": ["tayzu.catalog.validation.failures"]
+      "signals": ["tayzu.catalog.validation.failures"],
+      "measure_column": "Count"
     },
     {
       "name": "g7-server-errors",
@@ -51,7 +54,8 @@
       "operator": "GreaterThan",
       "threshold": 10,
       "action_group": "environment",
-      "signals": ["tayzu.catalog.operation.duration", "tayzu.catalog.outcome"]
+      "signals": ["tayzu.catalog.operation.duration", "tayzu.catalog.outcome"],
+      "measure_column": "ServerErrors"
     },
     {
       "name": "g8-identity-failures",
@@ -70,7 +74,9 @@
         "catalog.security.sso_link_marker_failed",
         "catalog.security.invitation_accept_compensation_failed",
         "catalog.security.accepting_session_revocation_failed"
-      ]
+      ],
+      "measure_column": "Failures",
+      "dimensions": ["EventName"]
     },
     {
       "name": "g8-principal-rejected",
@@ -83,7 +89,8 @@
       "operator": "GreaterThan",
       "threshold": 20,
       "action_group": "environment",
-      "signals": ["catalog.security.principal_rejected"]
+      "signals": ["catalog.security.principal_rejected"],
+      "measure_column": "Rejections"
     },
     {
       "name": "g8-invitation-consume-conflict",
@@ -99,7 +106,8 @@
       "signals": [
         "catalog.security.invitation_acceptance_denied",
         "tayzu.identity.invitation.denial_reason"
-      ]
+      ],
+      "measure_column": "Conflicts"
     },
     {
       "name": "g9-recovery-email-suppressed",
@@ -115,7 +123,9 @@
       "signals": [
         "catalog.security.recovery_email_suppressed",
         "tayzu.identity.recovery.suppression"
-      ]
+      ],
+      "measure_column": "Suppressions",
+      "dimensions": ["Reason"]
     },
     {
       "name": "g9-recovery-email-delivery-failed",
@@ -131,7 +141,9 @@
       "signals": [
         "catalog.security.recovery_email_suppressed",
         "tayzu.identity.recovery.suppression"
-      ]
+      ],
+      "measure_column": "Failures",
+      "dimensions": ["Reason"]
     },
     {
       "name": "g9-password-reset-denied",
@@ -144,7 +156,9 @@
       "operator": "GreaterThan",
       "threshold": 20,
       "action_group": "environment",
-      "signals": ["catalog.security.password_reset_denied", "tayzu.identity.reset.denial_reason"]
+      "signals": ["catalog.security.password_reset_denied", "tayzu.identity.reset.denial_reason"],
+      "measure_column": "Denials",
+      "dimensions": ["Reason"]
     },
     {
       "name": "g9-password-reset-factor-state",
@@ -157,7 +171,8 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": ["catalog.security.password_reset_denied", "tayzu.identity.reset.denial_reason"]
+      "signals": ["catalog.security.password_reset_denied", "tayzu.identity.reset.denial_reason"],
+      "measure_column": "Denials"
     },
     {
       "name": "g9-mfa-reset",
@@ -170,7 +185,8 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": ["catalog.audit.mfa_reset"]
+      "signals": ["catalog.audit.mfa_reset"],
+      "measure_column": "Resets"
     },
     {
       "name": "g10-orphan-marker",
@@ -183,7 +199,8 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": ["catalog.security.org_deletion_orphan_marker"]
+      "signals": ["catalog.security.org_deletion_orphan_marker"],
+      "measure_column": "OrphanMarkers"
     },
     {
       "name": "g10-orphan-marker-check-missed-run",
@@ -197,7 +214,9 @@
       "threshold": 1,
       "job": "tayzu-orphan-marker-check",
       "action_group": "environment",
-      "signals": []
+      "signals": [],
+      "measure_column": "SucceededExecutions",
+      "reads_workload": true
     },
     {
       "name": "g10-orphan-marker-check-failed",
@@ -211,7 +230,9 @@
       "threshold": 0,
       "job": "tayzu-orphan-marker-check",
       "action_group": "environment",
-      "signals": []
+      "signals": [],
+      "measure_column": "FailedExecutions",
+      "reads_workload": true
     },
     {
       "name": "g10-warning-failed",
@@ -224,7 +245,8 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": ["catalog.security.org_deletion_warning_failed"]
+      "signals": ["catalog.security.org_deletion_warning_failed"],
+      "measure_column": "WarningFailures"
     },
     {
       "name": "g10-warning-job-missed-run",
@@ -238,7 +260,9 @@
       "threshold": 1,
       "job": "tayzu-purge-warning",
       "action_group": "environment",
-      "signals": []
+      "signals": [],
+      "measure_column": "SucceededExecutions",
+      "reads_workload": true
     },
     {
       "name": "g10-warning-job-failed",
@@ -252,7 +276,9 @@
       "threshold": 0,
       "job": "tayzu-purge-warning",
       "action_group": "environment",
-      "signals": []
+      "signals": [],
+      "measure_column": "FailedExecutions",
+      "reads_workload": true
     },
     {
       "name": "g10-purge-failure-events",
@@ -269,7 +295,9 @@
         "catalog.security.org_deletion_failed",
         "catalog.security.org_deletion_notice_failed",
         "catalog.security.org_deletion_cancel_refused"
-      ]
+      ],
+      "measure_column": "Failures",
+      "dimensions": ["EventName"]
     },
     {
       "name": "g10-purge-failed-deletions",
@@ -282,7 +310,8 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": ["tayzu.identity.org_deletions", "tayzu.identity.org_deletion.outcome"]
+      "signals": ["tayzu.identity.org_deletions", "tayzu.identity.org_deletion.outcome"],
+      "measure_column": "FailedDeletions"
     },
     {
       "name": "h2-purge-job-failed",
@@ -296,7 +325,9 @@
       "threshold": 0,
       "job": "tayzu-purge",
       "action_group": "environment",
-      "signals": []
+      "signals": [],
+      "measure_column": "FailedExecutions",
+      "reads_workload": true
     },
     {
       "name": "prune-missed-run",
@@ -310,7 +341,9 @@
       "threshold": 1,
       "job": "tayzu-rate-limit-prune",
       "action_group": "environment",
-      "signals": ["auth.rate_limit.prune_completed"]
+      "signals": ["auth.rate_limit.prune_completed"],
+      "measure_column": "CompletedRuns",
+      "reads_workload": true
     },
     {
       "name": "prune-failed",
@@ -324,7 +357,9 @@
       "threshold": 0,
       "job": "tayzu-rate-limit-prune",
       "action_group": "environment",
-      "signals": ["auth.rate_limit.prune_failed"]
+      "signals": ["auth.rate_limit.prune_failed"],
+      "measure_column": "FailedRuns",
+      "reads_workload": true
     },
     {
       "name": "prune-capped",
@@ -338,7 +373,9 @@
       "threshold": 0,
       "job": "tayzu-rate-limit-prune",
       "action_group": "environment",
-      "signals": ["tayzu.auth.rate_limit.prune_runs", "tayzu.auth.rate_limit.prune.outcome"]
+      "signals": ["tayzu.auth.rate_limit.prune_runs", "tayzu.auth.rate_limit.prune.outcome"],
+      "measure_column": "CappedRuns",
+      "reads_workload": true
     },
     {
       "name": "g11-login-failed",
@@ -351,7 +388,8 @@
       "operator": "GreaterThan",
       "threshold": 100,
       "action_group": "environment",
-      "signals": ["auth.security.login_failed"]
+      "signals": ["auth.security.login_failed"],
+      "measure_column": "LoginFailures"
     },
     {
       "name": "g11-rate-limited",
@@ -364,7 +402,8 @@
       "operator": "GreaterThan",
       "threshold": 50,
       "action_group": "environment",
-      "signals": ["auth.security.rate_limited"]
+      "signals": ["auth.security.rate_limited"],
+      "measure_column": "RateLimited"
     },
     {
       "name": "g11-authz-denied",
@@ -377,7 +416,8 @@
       "operator": "GreaterThan",
       "threshold": 50,
       "action_group": "environment",
-      "signals": ["catalog.security.authz_denied"]
+      "signals": ["catalog.security.authz_denied"],
+      "measure_column": "Denials"
     },
     {
       "name": "g12-identity-internal-error",
@@ -390,7 +430,8 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": ["identity.internal_error"]
+      "signals": ["identity.internal_error"],
+      "measure_column": "InternalErrors"
     },
     {
       "name": "g12-authz-errors",
@@ -403,7 +444,8 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": ["tayzu.authz.errors"]
+      "signals": ["tayzu.authz.errors"],
+      "measure_column": "AuthzErrors"
     },
     {
       "name": "g13-active-organization-rejected",
@@ -416,7 +458,8 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": ["auth.security.active_organization_rejected", "tayzu.actor.id"]
+      "signals": ["auth.security.active_organization_rejected", "tayzu.actor.id"],
+      "measure_column": "Actors"
     },
     {
       "name": "d8-csp-violations-trend",
@@ -430,7 +473,9 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": ["tayzu.web.csp_violations", "tayzu.web.csp.directive"]
+      "signals": ["tayzu.web.csp_violations", "tayzu.web.csp.directive"],
+      "measure_column": "Violations",
+      "dimensions": ["Directive"]
     },
     {
       "name": "q44-collector-not-running",
@@ -446,7 +491,8 @@
       "operator": "LessThan",
       "threshold": 1,
       "action_group": "environment",
-      "signals": []
+      "signals": [],
+      "reads_workload": true
     },
     {
       "name": "q44-collector-restarts",
@@ -462,7 +508,8 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": []
+      "signals": [],
+      "reads_workload": true
     },
     {
       "name": "q44-api-telemetry-absent",
@@ -475,7 +522,9 @@
       "operator": "LessThan",
       "threshold": 1,
       "action_group": "environment",
-      "signals": []
+      "signals": [],
+      "measure_column": "ApiSignals",
+      "reads_workload": true
     },
     {
       "name": "q44-collector-send-failures",
@@ -492,7 +541,10 @@
         "otelcol_exporter_send_failed_spans",
         "otelcol_exporter_send_failed_log_records",
         "otelcol_exporter_send_failed_metric_points"
-      ]
+      ],
+      "measure_column": "SendFailures",
+      "dimensions": ["Name"],
+      "reads_workload": true
     },
     {
       "name": "q44-collector-queue",
@@ -505,7 +557,9 @@
       "operator": "GreaterThan",
       "threshold": 80,
       "action_group": "environment",
-      "signals": ["otelcol_exporter_queue_size", "otelcol_exporter_queue_capacity"]
+      "signals": ["otelcol_exporter_queue_size", "otelcol_exporter_queue_capacity"],
+      "measure_column": "QueueFillPercent",
+      "reads_workload": true
     },
     {
       "name": "platform-api-restarts",
@@ -521,7 +575,8 @@
       "operator": "GreaterThan",
       "threshold": 3,
       "action_group": "environment",
-      "signals": []
+      "signals": [],
+      "reads_workload": true
     },
     {
       "name": "platform-failed-provisioning",
@@ -534,7 +589,9 @@
       "operator": "GreaterThan",
       "threshold": 0,
       "action_group": "environment",
-      "signals": []
+      "signals": [],
+      "measure_column": "FailedProvisioning",
+      "dimensions": ["ContainerAppName"]
     },
     {
       "name": "platform-database-cpu",
