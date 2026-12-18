@@ -39,6 +39,9 @@
  *   and the vault, and `049` flips it after setting the secret values".
  * - `activity_log_export_enabled` is `true` in both. D10: the Activity Log export is
  *   "behind `activity_log_export_enabled` (default `true`, the Q35 pattern, ...)".
+ * - `defender_plans_enabled` is `true` in both (task 8.9). D16: the plans are "behind
+ *   `var.defender_plans_enabled` (default `true`)"; Q35: "on by default; `049` turns it off if
+ *   Visma's landing zone already manages it", so `049`, not `046`, changes a file's value.
  * - Neither holds a required-but-uncommitted input. D1: "Values that must not be committed
  *   (the public host name, the notification addresses, the budget amounts, the Visma
  *   Connect client id) are required variables with no default, supplied in `049` as GitHub
@@ -267,6 +270,12 @@ describe('infra/environments: both environments validate from the same root (046
     const record = readEnvironment(environment);
     expect(Object.keys(record)).toContain('activity_log_export_enabled');
     expect(record.activity_log_export_enabled).toBe(true);
+  });
+
+  it.each(ENVIRONMENTS)('%s: defender_plans_enabled is true (D16, Q35)', (environment) => {
+    const record = readEnvironment(environment);
+    expect(Object.keys(record)).toContain('defender_plans_enabled');
+    expect(record.defender_plans_enabled).toBe(true);
   });
 
   it.each(ENVIRONMENTS)(

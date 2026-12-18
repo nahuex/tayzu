@@ -36,3 +36,37 @@ resource "azurerm_monitor_diagnostic_setting" "activity_log" {
     category = "Alert"
   }
 }
+
+# The Defender for Cloud plans for Key Vault, open-source relational
+# databases, Resource Manager and storage, at subscription scope, behind
+# defender_plans_enabled (design D16; Q35; policy TAYZU_SUB_001). No sub-plan
+# is pinned: D16 names none. 049 sets the variable to false when Visma's
+# landing zone already manages Defender, or when both environments share one
+# subscription (the plans are subscription-wide, so only one root may own them).
+resource "azurerm_security_center_subscription_pricing" "key_vaults" {
+  count = var.defender_plans_enabled ? 1 : 0
+
+  tier          = "Standard"
+  resource_type = "KeyVaults"
+}
+
+resource "azurerm_security_center_subscription_pricing" "open_source_databases" {
+  count = var.defender_plans_enabled ? 1 : 0
+
+  tier          = "Standard"
+  resource_type = "OpenSourceRelationalDatabases"
+}
+
+resource "azurerm_security_center_subscription_pricing" "resource_manager" {
+  count = var.defender_plans_enabled ? 1 : 0
+
+  tier          = "Standard"
+  resource_type = "Arm"
+}
+
+resource "azurerm_security_center_subscription_pricing" "storage" {
+  count = var.defender_plans_enabled ? 1 : 0
+
+  tier          = "Standard"
+  resource_type = "StorageAccounts"
+}

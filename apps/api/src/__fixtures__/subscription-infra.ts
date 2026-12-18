@@ -4,6 +4,8 @@
  * what the pinned Checkov cannot (`TAYZU_SUB_002`): how many diagnostic settings target the
  * subscription and where, what `count` they are counted on and what the root feeds it, which
  * data block they target, and the workspace id and name each evaluates to per environment.
+ * Task 8.9 adds the Defender for Cloud plans (`TAYZU_SUB_001`): where each is declared, its
+ * `resource_type` and `tier`, and what `count` it is counted on.
  *
  * The tree is evaluated per scenario with `email-infra.ts` and `hcl-eval.ts` (the root's
  * variables from each environment file, `data.azurerm_resource_group.environment` bound to a
@@ -246,4 +248,94 @@ export function readSubscriptionSettings(
 /** A scenario with one root variable overridden (the export switched on or off). */
 export function withVariable(scenario: Scenario, name: string, value: HclValue): Scenario {
   return { ...scenario, variables: { ...scenario.variables, [name]: value } };
+}
+
+// ---------------------------------------------------------------------------------------
+// The Defender for Cloud plans (task 8.9; TAYZU_SUB_001's what-a-YAML-check-cannot-see).
+// ---------------------------------------------------------------------------------------
+
+/** D16, Q35: the root variable the plans are counted on. */
+export const DEFENDER_VARIABLE = 'defender_plans_enabled';
+
+/** azurerm 5.14.0's subscription-scoped Defender for Cloud plan. */
+export const DEFENDER_PRICING = 'azurerm_security_center_subscription_pricing';
+
+/**
+ * D16: "Defender for Cloud plans for Key Vault, open-source relational databases, Resource
+ * Manager and storage", as azurerm's `resource_type` names them. D16 names no sub-plan.
+ */
+export const DEFENDER_PLANS: readonly { readonly plan: string; readonly resourceType: string }[] = [
+  { plan: 'Key Vault', resourceType: 'KeyVaults' },
+  { plan: 'open-source relational databases', resourceType: 'OpenSourceRelationalDatabases' },
+  { plan: 'Resource Manager', resourceType: 'Arm' },
+  { plan: 'storage', resourceType: 'StorageAccounts' },
+];
+
+/** The tier that turns a plan on (`Free` is off). */
+export const DEFENDER_TIER_ON = 'Standard';
+
+export interface DefenderPlanReading {
+  readonly source: string;
+  readonly label: string;
+  /** Checkov's address of the resource, without an instance key. */
+  readonly address: string;
+  readonly instances: number;
+  readonly resourceType: HclValue | undefined;
+  /** Whether `resource_type` is written as a string literal (what the static checks see). */
+  readonly resourceTypeLiteral: boolean;
+  readonly tier: HclValue | undefined;
+  /** Whether `tier` is written as a string literal. */
+  readonly tierLiteral: boolean;
+  /** `count` as `var.<x> ? 1 : 0`, or undefined when there is no `count`. */
+  readonly count: CountReading | undefined;
+}
+
+export interface DefenderPlansReading {
+  /** Every `azurerm_security_center_subscription_pricing` of the tree. */
+  readonly plans: readonly DefenderPlanReading[];
+  /** What could not be evaluated, each naming the resource and the reason. */
+  readonly findings: readonly string[];
+}
+
+/** A quoted string with no interpolation (`"KeyVaults"`), which the static checks read as is. */
+function isStringLiteral(expr: Expr | undefined): boolean {
+  if (expr?.kind === 'literal') return typeof expr.value === 'string';
+  return expr?.kind === 'template' && expr.parts.every((part) => part.kind === 'literal');
+}
+
+/** Every Defender for Cloud plan of the tree, in a scenario. */
+export function readDefenderPlans(tree: InfraTree, scenario: Scenario): DefenderPlansReading {
+  const plans: DefenderPlanReading[] = [];
+  const findings: string[] = [];
+  for (const entry of resourcesOfType(tree, DEFENDER_PRICING)) {
+    const address = checkovAddress(tree, entry.source, entry.block);
+    try {
+      const variables = moduleVariables(tree, entry.source, scenario);
+      const bindings = entry.source === '' ? rootBindings(tree, scenario) : undefined;
+      const read = (expr: Expr | undefined): HclValue | undefined =>
+        expr === undefined
+          ? undefined
+          : evaluate(expr, {
+              module: entry.module,
+              variables,
+              ...(bindings === undefined ? {} : { bindings }),
+            });
+      const resourceType = attribute(entry.block.body, 'resource_type')?.expression;
+      const tier = attribute(entry.block.body, 'tier')?.expression;
+      plans.push({
+        source: entry.source,
+        label: entry.block.labels[1] ?? '',
+        address,
+        instances: instancesOf(entry.block, entry.module, variables).length,
+        resourceType: read(resourceType),
+        resourceTypeLiteral: isStringLiteral(resourceType),
+        tier: read(tier),
+        tierLiteral: isStringLiteral(tier),
+        count: readCount(tree, entry),
+      });
+    } catch (error) {
+      findings.push(`${address}: cannot be evaluated (${messageOf(error)})`);
+    }
+  }
+  return { plans, findings };
 }

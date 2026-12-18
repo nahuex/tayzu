@@ -34,6 +34,12 @@ variable "workload_secrets_ready" {
   default     = false
 }
 
+variable "defender_plans_enabled" {
+  description = "Turns on the Defender for Cloud plans for Key Vault, open-source relational databases, Resource Manager and storage at subscription scope; 049 sets it to false when Visma's landing zone already manages Defender or both environments share one subscription (design D16; Q35)."
+  type        = bool
+  default     = true
+}
+
 variable "activity_log_export_enabled" {
   description = "Exports the subscription Activity Log to the environment's workspace (design D10, Q35, Q45)."
   type        = bool

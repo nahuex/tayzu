@@ -480,7 +480,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       and 100 % actual and 100 % forecast notifications to the action group); and
       `apps/api/src/infra-environments.test.ts` covers "Addresses are not committed", with a text rule
       that the address and budget variables are `sensitive = true`.
-- [ ] 8.9 Defender for Cloud (design D16, Q35). Verify: `apps/api/src/infra-subscription.test.ts`
+- [x] 8.9 Defender for Cloud (design D16, Q35). Verify: `apps/api/src/infra-subscription.test.ts`
       covers policy `TAYZU_SUB_001` (the four plans, each counted on `defender_plans_enabled`) and
       `infra-environments.test.ts` asserting the variable's value per environment.
 

@@ -240,6 +240,7 @@ module "subscription" {
 
   environment                 = var.environment
   activity_log_export_enabled = var.activity_log_export_enabled
+  defender_plans_enabled      = var.defender_plans_enabled
 
   # The workspace the Activity Log's diagnostic setting sends to, built from
   # local.workspace_name (design D10; Q45), for the same Checkov rendering
