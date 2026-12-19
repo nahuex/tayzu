@@ -1,0 +1,6 @@
+// Gate G9 (design D11, Sev 2): any catalog.audit.mfa_reset. An MFA reset is a break-glass
+// action, so every one is reviewed the same day. Read from AppTraces by
+// Properties["event.name"] (Q95); only the count leaves the query.
+AppTraces
+| where tostring(Properties["event.name"]) == "catalog.audit.mfa_reset"
+| summarize Resets = count()

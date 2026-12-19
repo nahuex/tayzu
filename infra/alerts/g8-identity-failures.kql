@@ -1,0 +1,16 @@
+// Gate G8 (design D11, Sev 1): any of the identity failures that leave state half-done. Each
+// is a WARN or ERROR log record found in AppTraces by Properties["event.name"] (Q95):
+// catalog.security.sso_link_shed, catalog.security.credential_rotation_incomplete,
+// catalog.security.sso_link_marker_failed,
+// catalog.security.invitation_accept_compensation_failed and
+// catalog.security.accepting_session_revocation_failed. Any one in the window pages. The
+// result is a count per event name, a declared name and never tenant data.
+AppTraces
+| extend EventName = tostring(Properties["event.name"])
+| where EventName in (
+    "catalog.security.sso_link_shed",
+    "catalog.security.credential_rotation_incomplete",
+    "catalog.security.sso_link_marker_failed",
+    "catalog.security.invitation_accept_compensation_failed",
+    "catalog.security.accepting_session_revocation_failed")
+| summarize Failures = count() by EventName

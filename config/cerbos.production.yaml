@@ -1,14 +1,21 @@
-# Cerbos PDP configuration for production: the file that `046` mounts in the
-# Azure Container Apps deployment. Design D10 of
-# openspec/changes/archive/2026-11-30-048-production-hardening/design.md: identical to
+# Cerbos PDP configuration for production: the file that the Cerbos sidecar
+# image of `046` (config/cerbos/Dockerfile) copies in. Identical to
 # config/cerbos.yaml (disk storage over the Checkpoint-3-reviewed `policies/`
-# tree, no watch, fail-closed strict evaluation) except for the audit backend,
-# which writes the decision log to standard output through the `file` backend
-# so that the container's log stream carries it. packages/authz/src/config.test.ts
-# asserts that the two files differ only in the audit backend keys.
+# tree, no watch, fail-closed strict evaluation, usage telemetry off) except
+# for two things:
+# - the audit backend (design D10 of
+#   openspec/changes/archive/2026-11-30-048-production-hardening/design.md),
+#   which writes the decision log to standard output through the `file` backend
+#   so that the container's log stream carries it;
+# - the listen addresses (design D7 of
+#   openspec/changes/046-azure-deployment-and-first-release/design.md, Q50),
+#   which bind loopback only, because the engine is a sidecar reached only by
+#   the API in the same replica.
+# packages/authz/src/config.test.ts asserts that the two files differ only in
+# those keys.
 server:
-  httpListenAddr: ':3592'
-  grpcListenAddr: ':3593'
+  httpListenAddr: '127.0.0.1:3592'
+  grpcListenAddr: '127.0.0.1:3593'
 
 storage:
   driver: disk
@@ -18,6 +25,11 @@ storage:
 
 engine:
   strictEvaluation: true
+
+# 046 Q62: no anonymous usage telemetry to telemetry.cerbos.dev, so the engine
+# makes no outbound call.
+telemetry:
+  disabled: true
 
 audit:
   enabled: true

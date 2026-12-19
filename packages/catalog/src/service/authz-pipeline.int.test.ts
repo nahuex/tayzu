@@ -32,6 +32,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import { createCerbosClient } from '@tayzu/authz';
@@ -279,9 +280,29 @@ describe('catalog authorization stage (task 9.1)', () => {
  * pipeline must treat the Cerbos response as a deny when the action is not
  * `EFFECT_ALLOW`, whatever the reason.
  */
+/**
+ * The one Cerbos digest `.github/workflows/ci.yml` pins (046 design D7), read rather than
+ * written a second time here, so the scratch container runs the engine CI runs.
+ */
+function ciCerbosDigest(): string {
+  const workflow = readFileSync(
+    fileURLToPath(new URL('../../../../.github/workflows/ci.yml', import.meta.url)),
+    'utf8',
+  );
+  const digests = new Set(
+    [...workflow.matchAll(/ghcr\.io\/cerbos\/cerbos(?::[\w.-]+)?@(sha256:[0-9a-f]{64})/g)].map(
+      (match) => match[1] ?? '',
+    ),
+  );
+  const [digest, ...others] = [...digests];
+  if (digest === undefined || others.length > 0) {
+    throw new Error(`ci.yml pins ${String(digests.size)} Cerbos digests, expected exactly one`);
+  }
+  return digest;
+}
+
 describe('catalog authorization stage, evaluation errors (task 9.3)', () => {
-  const CERBOS_IMAGE =
-    'ghcr.io/cerbos/cerbos@sha256:4b9d3b58c4f11c1b8953bc798d8d086e64f276882253ab169625fddc7f432515';
+  const CERBOS_IMAGE = `ghcr.io/cerbos/cerbos@${ciCerbosDigest()}`;
   const HTTP_PORT = 13592;
   const GRPC_PORT = 13593;
   const containerName = `tayzu-cerbos-scratch-${randomUUID()}`;

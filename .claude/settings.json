@@ -8,6 +8,16 @@
       "Bash(git push origin claude/determined-cannon-7aom0j)",
       "Bash(git push -q origin claude/determined-cannon-7aom0j)",
       "Bash(curl -sS -X PUT -H \"Accept: application/vnd.github+json\" https://api.github.com/repos/nahuex/tayzu/pulls/8/merge:*)"
+    ],
+    "deny": [
+      "Bash(tofu apply:*)",
+      "Bash(tofu * apply*)",
+      "Bash(tofu destroy:*)",
+      "Bash(tofu * destroy*)",
+      "Bash(terraform apply:*)",
+      "Bash(terraform destroy:*)",
+      "Bash(az login:*)",
+      "Bash(gh api *pending_deployments*)"
     ]
   },
   "hooks": {

@@ -46,6 +46,13 @@ export const SPANS: readonly SpanContract[] = [
     requiredAttributes: [],
     conditionalAttributes: ['tayzu.auth.backchannel_logout.outcome'],
   },
+  // 046 design D12 (Q31, N16): one span per run of the `auth.rate_limit` prune job. No key,
+  // count per key, address, client id or SQL text; `error.type` only on failure.
+  {
+    name: 'auth.rate_limit.prune',
+    requiredAttributes: [],
+    conditionalAttributes: ['error.type'],
+  },
 ];
 
 export type MetricInstrumentType = 'counter' | 'histogram';
@@ -113,6 +120,20 @@ export const METRICS: readonly MetricContract[] = [
     instrumentType: 'counter',
     unit: '{check}',
     attributes: ['tayzu.auth.credential.kind', 'tayzu.auth.revocation.result'],
+  },
+  // 046 design D12 (Q31, N16): records deleted by the prune job, and its runs by outcome
+  // (the missed-run, capped-run and failed-run alerts).
+  {
+    name: 'tayzu.auth.rate_limit.pruned',
+    instrumentType: 'counter',
+    unit: '{record}',
+    attributes: [],
+  },
+  {
+    name: 'tayzu.auth.rate_limit.prune_runs',
+    instrumentType: 'counter',
+    unit: '{run}',
+    attributes: ['tayzu.auth.rate_limit.prune.outcome'],
   },
 ];
 
@@ -221,6 +242,18 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
     severity: 'WARN',
     attributes: [sharedAttributeKeys.actorId, 'tayzu.auth.set_active.outcome'],
   },
+  // 046 design D12 (Q31): the prune job's run outcome. A missing `prune_completed` for 26
+  // hours and any `prune_failed` are alerts. No tenant: the job runs across tenants.
+  {
+    name: 'auth.rate_limit.prune_completed',
+    severity: 'INFO',
+    attributes: [],
+  },
+  {
+    name: 'auth.rate_limit.prune_failed',
+    severity: 'ERROR',
+    attributes: ['error.type'],
+  },
 ];
 
 /**
@@ -240,7 +273,8 @@ export const ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[]>> = {
  * name then attribute key. `tayzu.auth.event` is shared by several counters
  * with different sets, so `ATTRIBUTE_VALUES` cannot say which counter a value
  * belongs to. 002's four session events, plus `set_active_rejected` (048
- * design D12). Mirrored in `@tayzu/authz`'s contract.
+ * design D12), and the prune job's run outcome (046 design D12, N16).
+ * Mirrored in `@tayzu/authz`'s contract.
  */
 export const METRIC_ATTRIBUTE_VALUES: Readonly<
   Record<string, Readonly<Record<string, readonly string[]>>>
@@ -254,11 +288,15 @@ export const METRIC_ATTRIBUTE_VALUES: Readonly<
       'set_active_rejected',
     ],
   },
+  'tayzu.auth.rate_limit.prune_runs': {
+    'tayzu.auth.rate_limit.prune.outcome': ['completed', 'capped', 'failed'],
+  },
 };
 
 /**
  * design.md, "Sampling exemption": every `auth.security.*` event is exempt
  * from sampling and from filter or drop rules in any downstream telemetry
- * pipeline, the same rule 001's own `catalog.security.*` events follow.
+ * pipeline, the same rule 001's own `catalog.security.*` events follow. The
+ * prune job's `auth.rate_limit.*` events are exempt too (046 design D12).
  */
 export const SAMPLING_EXEMPT_SIGNALS: readonly string[] = LOG_EVENTS.map((event) => event.name);

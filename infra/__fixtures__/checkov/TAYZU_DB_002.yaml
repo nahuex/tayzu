@@ -1,0 +1,43 @@
+# TAYZU_DB_002 (046 task 5.1, design D4; B4): the server requires TLS and
+# allows pg_trgm. D4: "`require_secure_transport = on`, `azure.extensions =
+# PG_TRGM` (B4)"; the requirement "The database server meets the platform's
+# data rules": "require TLS on every connection, allow the `pg_trgm`
+# extension". pg_trgm is the only extension the migrations create
+# (packages/db/migrations/0015_catalog_entity_search.sql), so the allow-list
+# is exactly PG_TRGM.
+#
+# azurerm 5.14.0 has no server argument for either: each is an
+# azurerm_postgresql_flexible_server_configuration resource (name, server_id,
+# value), declared with the server in infra/modules/database:
+#   - server_id is the id of an azurerm_postgresql_flexible_server the IaC
+#     declares (rendered `azurerm_postgresql_flexible_server.<name>.id`), never
+#     a literal id;
+#   - the configuration named `require_secure_transport` has value "on";
+#   - the configuration named `azure.extensions` has value "PG_TRGM" (the
+#     server parameter is case-insensitive, so "pg_trgm" too).
+# A configuration of any other name passes this policy. What a YAML check
+# cannot see, asserted by apps/api/src/infra-database.test.ts: that both
+# configurations exist (each environment's run passes one configuration named
+# `require_secure_transport` and one named `azure.extensions`), and that the
+# root declares exactly one server, so every configuration is the server's.
+metadata:
+  id: 'TAYZU_DB_002'
+  name: 'The PostgreSQL server requires secure transport and allows exactly the pg_trgm extension'
+  category: 'ENCRYPTION'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server_configuration'
+      attribute: "$[?(@.server_id =~ '^azurerm_postgresql_flexible_server\\.[A-Za-z0-9_-]+\\.id$')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server_configuration'
+      attribute: "$[?(@.name == 'require_secure_transport' & @.value != 'on' & @.value != 'ON')]"
+      operator: 'jsonpath_not_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server_configuration'
+      attribute: "$[?(@.name == 'azure.extensions' & @.value != 'PG_TRGM' & @.value != 'pg_trgm')]"
+      operator: 'jsonpath_not_exists'

@@ -3,8 +3,8 @@
  * kept apart from `./contract.ts`, whose test requires it to equal the authz
  * contract's `auth.*` subset exactly. 13.3 declared the four `002` Q42 names
  * here and 15.1 declares the rest, as design.md's Observability contract
- * states them; 044 (task 12.1), 045 (task 9.1), 003 (task 3.9) and 048
- * (tasks 8.1, 10.1 and 12.3) append theirs.
+ * states them; 044 (task 12.1), 045 (task 9.1), 003 (task 3.9), 048
+ * (tasks 8.1, 10.1 and 12.3) and 046 (task 10a.1) append theirs.
  * `catalog.security.authz_denied` and `tayzu.authz.decisions` are reused from
  * 001 / 002 and are not declared here.
  */
@@ -68,6 +68,7 @@ const CSP_DIRECTIVE = 'tayzu.web.csp.directive';
 const OPERATION = 'tayzu.catalog.operation';
 const ERROR_TYPE = 'error.type';
 const ORG_DELETION_WARNING_OUTCOME = 'tayzu.identity.org_deletion_warning.outcome';
+const ORPHAN_MARKER_CHECK_OUTCOME = 'tayzu.identity.orphan_marker_check.outcome';
 
 const STATUS_TAIL = [
   STATUS_TO,
@@ -119,6 +120,15 @@ export const IDENTITY_SPANS: readonly IdentitySpanDeclaration[] = [
     conditional: ['error.type'],
     values: { 'error.type': ['warning_failed'] },
   },
+  // 046 (design D19, Q96, and "Observability contract", Spans): the daily orphan-marker check,
+  // `INTERNAL`, one span per run. No required attribute (a run covers every tenant); `error.type`
+  // is set only on failure, and only to `query_failed`.
+  {
+    name: 'identity.organization.orphan_marker_check',
+    attributes: [],
+    conditional: ['error.type'],
+    values: { 'error.type': ['query_failed'] },
+  },
 ];
 
 export const IDENTITY_METRICS: readonly IdentityMetricDeclaration[] = [
@@ -158,6 +168,9 @@ export const IDENTITY_METRICS: readonly IdentityMetricDeclaration[] = [
   // 048 (design D14, "Observability contract"): a counter, unit `{marker}`, of pre-purge
   // warnings by outcome only. No tenant, recipient or provider error.
   { name: 'tayzu.identity.org_deletion_warnings', attributes: [ORG_DELETION_WARNING_OUTCOME] },
+  // 046 (design D19, Q96, "Observability contract"): a counter, unit `{run}`, of orphan-marker
+  // check runs by outcome only. No tenant, workspace id or query text.
+  { name: 'tayzu.identity.orphan_marker_checks', attributes: [ORPHAN_MARKER_CHECK_OUTCOME] },
 ];
 
 export const IDENTITY_LOG_EVENTS: readonly IdentityLogEventDeclaration[] = [
@@ -403,6 +416,14 @@ export const IDENTITY_LOG_EVENTS: readonly IdentityLogEventDeclaration[] = [
     severity: 'WARN',
     attributes: [TENANT],
   },
+  // 046 design D19 (Q96): a deletion marker the warning job saw has no
+  // `catalog.audit.org_deletion_requested` for the tenant in the last 15 days. One per orphan
+  // tenant, the Sev 1 alert's signal; the tenant id only.
+  {
+    name: 'catalog.security.org_deletion_orphan_marker',
+    severity: 'ERROR',
+    attributes: [TENANT],
+  },
 ];
 
 /**
@@ -599,4 +620,7 @@ export const IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
   [ERROR_TYPE]: ['authz_unavailable'],
   // 048 design D14: the outcome of one pre-purge warning.
   [ORG_DELETION_WARNING_OUTCOME]: ['dispatched', 'failed'],
+  // 046 design D19: the outcome of one orphan-marker check run. The span-scoped `query_failed`
+  // is in `identity.organization.orphan_marker_check`'s `values`, not under `error.type` here.
+  [ORPHAN_MARKER_CHECK_OUTCOME]: ['completed', 'failed'],
 };

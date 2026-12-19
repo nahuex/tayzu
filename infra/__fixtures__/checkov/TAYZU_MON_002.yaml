@@ -1,0 +1,166 @@
+# TAYZU_MON_002 (046 task 8.1, design D2, D8, D10; Resolved decisions Q41,
+# Q65): the workspace and the workspace-based Application Insights component.
+# D10: "One workspace per environment, default retention 365 days, local
+# (shared-key) authentication off (Q41)." D8: the collector exports "to a
+# workspace-based Application Insights resource". Q41: "Log Analytics local
+# authentication off; ACS and the Application Insights component through
+# `azapi` with no key-bearing exports"; task 1.2 (Context): `azurerm` 5.14.0
+# exports the Application Insights instrumentation key and connection string,
+# so the component is `Microsoft.Insights/components` through azapi with
+# `DisableLocalAuth = true`. Q65: ingestion uses Entra, so local
+# authentication stays off.
+#
+# The branches (azurerm 5.14.0, azapi 2.14.0):
+#   - An azapi_resource of another type (`type` not
+#     `Microsoft.Insights/components@<version>`): outside this policy, passes.
+#   - The workspace, every azurerm_log_analytics_workspace:
+#     retention_in_days = 365 and local_authentication_enabled = false (the
+#     5.14.0 name; 4.x's local_authentication_disabled alone fails), each
+#     declared.
+#   - The component, every azapi_resource of type
+#     `Microsoft.Insights/components@<version>`, declares in its body:
+#       - properties.DisableLocalAuth = true;
+#       - properties.WorkspaceResourceId the id of a declared workspace,
+#         rendered `azurerm_log_analytics_workspace.<name>.id` (so the
+#         component and the workspace share one module), never a literal id
+#         and never absent (a component with no workspace is classic);
+#       - properties.IngestionMode unset or "LogAnalytics";
+#     and its response_export_values, if any, name no key: no
+#     InstrumentationKey, no ConnectionString, no `*`, no bare `properties`
+#     and no `@` (each of which exports the keys).
+#   - Every azurerm_application_insights fails: no branch admits it (Q41).
+# The region of both is TAYZU_NET_006's.
+#
+# Checkov 3.4.6 treats a value that starts with `azurerm_` as unrendered, and
+# skips a resource whose condition reads one, so the workspace reference is
+# matched with a jsonpath filter over the resource, which sees the raw
+# reference; for the same reason `block_name_` cannot tell an azurerm resource
+# apart (it starts with `azurerm_`), and Checkov cannot query `resource_type`
+# in an attribute condition. The `filter` condition narrows the policy to the
+# three types, and the branches tell them apart by their arguments: only an
+# azapi_resource has `type`, only an azurerm_application_insights has
+# `application_type` (required by the provider). Every condition lists the
+# same three types, because a `resource_types` list narrows the whole policy.
+#
+# What a YAML check cannot see, asserted by
+# apps/api/src/infra-monitoring.test.ts through an HCL reading: that each
+# environment declares exactly one workspace and one component, both in the
+# monitoring module and in var.region; that the component's name is a module
+# variable the root sets from local.application_insights_name; that its
+# parent is the environment's resource group; that its WorkspaceResourceId is
+# the module's own workspace; that no key-bearing export hides in a map; and
+# that the identities module's application_insights_id is that component's
+# id.
+metadata:
+  id: 'TAYZU_MON_002'
+  name: 'The workspace keeps 365 days with local authentication off, and Application Insights is a workspace-based azapi component with local authentication off and no key exports'
+  category: 'LOGGING'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_log_analytics_workspace'
+        - 'azapi_resource'
+        - 'azurerm_application_insights'
+    - or:
+        # An azapi resource of another type: outside this policy.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_log_analytics_workspace'
+                - 'azapi_resource'
+                - 'azurerm_application_insights'
+              attribute: 'type'
+              operator: 'exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_log_analytics_workspace'
+                - 'azapi_resource'
+                - 'azurerm_application_insights'
+              attribute: 'type'
+              operator: 'not_regex_match'
+              value: '(?i)^Microsoft\.Insights/components@'
+        # The workspace (no azapi `type`, no Application Insights
+        # `application_type`).
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_log_analytics_workspace'
+                - 'azapi_resource'
+                - 'azurerm_application_insights'
+              attribute: 'type'
+              operator: 'not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_log_analytics_workspace'
+                - 'azapi_resource'
+                - 'azurerm_application_insights'
+              attribute: 'application_type'
+              operator: 'not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_log_analytics_workspace'
+                - 'azapi_resource'
+                - 'azurerm_application_insights'
+              attribute: 'retention_in_days'
+              operator: 'equals'
+              value: 365
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_log_analytics_workspace'
+                - 'azapi_resource'
+                - 'azurerm_application_insights'
+              attribute: 'local_authentication_enabled'
+              operator: 'equals'
+              value: false
+        # The Application Insights component.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_log_analytics_workspace'
+                - 'azapi_resource'
+                - 'azurerm_application_insights'
+              attribute: 'type'
+              operator: 'regex_match'
+              value: '(?i)^Microsoft\.Insights/components@'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_log_analytics_workspace'
+                - 'azapi_resource'
+                - 'azurerm_application_insights'
+              attribute: 'body.properties.DisableLocalAuth'
+              operator: 'equals'
+              value: true
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_log_analytics_workspace'
+                - 'azapi_resource'
+                - 'azurerm_application_insights'
+              attribute: "$[?(@.body.properties.WorkspaceResourceId =~ '^azurerm_log_analytics_workspace[.][A-Za-z0-9_-]+[.]id$')]"
+              operator: 'jsonpath_exists'
+            - or:
+                - cond_type: 'attribute'
+                  resource_types:
+                    - 'azurerm_log_analytics_workspace'
+                    - 'azapi_resource'
+                    - 'azurerm_application_insights'
+                  attribute: 'body.properties.IngestionMode'
+                  operator: 'not_exists'
+                - cond_type: 'attribute'
+                  resource_types:
+                    - 'azurerm_log_analytics_workspace'
+                    - 'azapi_resource'
+                    - 'azurerm_application_insights'
+                  attribute: 'body.properties.IngestionMode'
+                  operator: 'equals'
+                  value: 'LogAnalytics'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_log_analytics_workspace'
+                - 'azapi_resource'
+                - 'azurerm_application_insights'
+              attribute: 'response_export_values'
+              operator: 'not_regex_match'
+              value: '(?is).*(instrumentationkey|connectionstring|[*]|@|[''"]properties[''"]).*'

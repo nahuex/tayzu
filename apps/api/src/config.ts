@@ -8,6 +8,8 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
 import { isAbsolute, join } from 'node:path';
 
+import { RATE_LIMIT_PRUNE_AGE_SECONDS } from '@tayzu/auth';
+
 import { parseAuthSecrets, type AuthSecret } from './auth-secrets.js';
 import { TEST_TRUST_PROXY } from './trust-proxy.js';
 
@@ -183,6 +185,18 @@ function optionalPositiveInt(env: Env, name: string): number | undefined {
   return parsed;
 }
 
+/**
+ * A rate-limit or cap window in seconds, at most the prune age of `auth.rate_limit` (046 D12):
+ * a longer window would outlive the records it counts.
+ */
+function optionalWindowSeconds(env: Env, name: string): number | undefined {
+  const value = optionalPositiveInt(env, name);
+  if (value !== undefined && value > RATE_LIMIT_PRUNE_AGE_SECONDS) {
+    throw new Error(`${name} is malformed (at most the seven-day prune age is allowed).`);
+  }
+  return value;
+}
+
 /** A max/window pair; each variable only tunes its enabled default (Q39). */
 function limitWithDefaults(
   env: Env,
@@ -192,7 +206,7 @@ function limitWithDefaults(
 ): { max: number; windowSeconds: number } {
   return {
     max: optionalPositiveInt(env, maxName) ?? defaults.max,
-    windowSeconds: optionalPositiveInt(env, windowName) ?? defaults.windowSeconds,
+    windowSeconds: optionalWindowSeconds(env, windowName) ?? defaults.windowSeconds,
   };
 }
 

@@ -1,0 +1,85 @@
+# TAYZU_EDGE_003 (046 task 4.5, design D3; Q5, Q34): "WAF policy in
+# prevention mode with request_body_check on: the Microsoft default rule set
+# and the bot manager rule set at the versions task 1.2 records", attached to
+# the custom domain by the Front Door security policy (scenario "The edge
+# filters and limits traffic": "the Front Door security policy is in
+# prevention mode with managed rules [...] and body inspection").
+#
+# Task 1.2 (design Context, "WAF rule sets"): Microsoft_DefaultRuleSet 2.2
+# (OWASP CRS 3.3.4, action Block) and Microsoft_BotManagerRuleSet 1.1. If the
+# Front Door API rejects DRS 2.2, the fallback is 2.1, a 049 gate (Context,
+# "Not verified by task 1.2", item 4): that fallback is a reviewed change of
+# this policy and of the HCL together.
+#
+# Two branches, one per resource type (azurerm 5.14.0):
+#   - azurerm_cdn_frontdoor_firewall_policy:
+#       sku_name = "Premium_AzureFrontDoor" (managed rule sets need Premium);
+#       mode = "Prevention";
+#       request_body_check_enabled = true, declared (D2: invariant-bearing
+#       arguments are literals);
+#       not disabled (enabled = false);
+#       a managed_rule of type Microsoft_DefaultRuleSet, version "2.2",
+#       action "Block";
+#       a managed_rule of type Microsoft_BotManagerRuleSet, version "1.1".
+#       Task 1.2 names no action for the bot manager set, so none is required.
+#   - azurerm_cdn_frontdoor_security_policy: its firewall block names an
+#     azurerm_cdn_frontdoor_firewall_policy, its association matches "/*" and
+#     names an azurerm_cdn_frontdoor_custom_domain. References are checked as
+#     Checkov renders them (see TAYZU_EDGE_002).
+metadata:
+  id: 'TAYZU_EDGE_003'
+  name: 'The WAF policy is in prevention mode with body inspection and the managed and bot rule sets, and covers the custom domain'
+  category: 'NETWORKING'
+definition:
+  or:
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_firewall_policy'
+          attribute: 'sku_name'
+          operator: 'equals'
+          value: 'Premium_AzureFrontDoor'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_firewall_policy'
+          attribute: 'mode'
+          operator: 'equals'
+          value: 'Prevention'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_firewall_policy'
+          attribute: 'request_body_check_enabled'
+          operator: 'equals'
+          value: true
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_firewall_policy'
+          attribute: 'enabled'
+          operator: 'not_equals'
+          value: false
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_firewall_policy'
+          attribute: "managed_rule[?(@.type == 'Microsoft_DefaultRuleSet' & @.version == '2.2' & @.action == 'Block')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_firewall_policy'
+          attribute: "managed_rule[?(@.type == 'Microsoft_BotManagerRuleSet' & @.version == '1.1')]"
+          operator: 'jsonpath_exists'
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_security_policy'
+          attribute: "security_policies.firewall[?(@.cdn_frontdoor_firewall_policy_id =~ '^azurerm_cdn_frontdoor_firewall_policy\\.[A-Za-z0-9_-]+\\.id$')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_security_policy'
+          attribute: "security_policies.firewall.association.patterns_to_match[?(@ == '/*')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_security_policy'
+          attribute: "security_policies.firewall.association[?(@..cdn_frontdoor_domain_id =~ '^azurerm_cdn_frontdoor_custom_domain\\.[A-Za-z0-9_-]+\\.id$')]"
+          operator: 'jsonpath_exists'

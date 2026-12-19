@@ -56,15 +56,26 @@ function readConfig(path: string): Tree {
   return parseSimpleYaml(readFileSync(path, 'utf8'));
 }
 
-// The audit backend keys, the only keys allowed to differ between the local
-// and the production engine configuration (048 design D10).
-function withoutAuditBackend(config: Tree): Tree {
+function isTree(value: Tree[string] | undefined): value is Tree {
+  return value !== undefined && typeof value === 'object' && !Array.isArray(value);
+}
+
+// The only keys allowed to differ between the local and the production engine
+// configuration: the audit backend keys (048 design D10) and the server listen
+// addresses, which production binds to loopback while the local Docker setup
+// publishes the ports (046 design D7, Q50).
+function withoutAllowedDifferences(config: Tree): Tree {
   const copy = structuredClone(config);
   const audit = copy['audit'];
-  if (audit !== undefined && typeof audit === 'object' && !Array.isArray(audit)) {
+  if (isTree(audit)) {
     delete audit['backend'];
     delete audit['local'];
     delete audit['file'];
+  }
+  const server = copy['server'];
+  if (isTree(server)) {
+    delete server['httpListenAddr'];
+    delete server['grpcListenAddr'];
   }
   return copy;
 }
@@ -96,10 +107,35 @@ describe('Cerbos deployment config (config/cerbos.yaml)', () => {
 });
 
 describe('The production engine configuration exports the decision log', () => {
-  it('is equal to the local configuration except for the audit backend keys', () => {
+  it('is equal to the local configuration except for the audit backend keys and the listen addresses', () => {
     const local = readConfig(configPath);
     const production = readConfig(productionConfigPath);
-    expect(withoutAuditBackend(production)).toEqual(withoutAuditBackend(local));
+    expect(withoutAllowedDifferences(production)).toEqual(withoutAllowedDifferences(local));
+  });
+
+  it('binds the production engine to loopback only, on the HTTP and gRPC ports', () => {
+    const server = readConfig(productionConfigPath)['server'] as Tree | undefined;
+    expect(server).toBeDefined();
+    expect(server?.['httpListenAddr']).toBe('127.0.0.1:3592');
+    expect(server?.['grpcListenAddr']).toBe('127.0.0.1:3593');
+  });
+
+  it('keeps the local configuration on the listen addresses that the local Docker setup publishes', () => {
+    const server = readConfig(configPath)['server'] as Tree | undefined;
+    expect(server).toBeDefined();
+    expect(server?.['httpListenAddr']).toBe(':3592');
+    expect(server?.['grpcListenAddr']).toBe(':3593');
+  });
+
+  // 046 Q62: the engine sends anonymous usage telemetry to a third party unless
+  // it is disabled; both files disable it, which keeps their parity.
+  it.each([
+    ['local', configPath],
+    ['production', productionConfigPath],
+  ])('the %s configuration disables the engine usage telemetry', (_name, path) => {
+    const telemetry = readConfig(path)['telemetry'] as Tree | undefined;
+    expect(telemetry).toBeDefined();
+    expect(telemetry?.['disabled']).toBe(true);
   });
 
   it('writes the decision log to standard output through the file backend, with no local block', () => {

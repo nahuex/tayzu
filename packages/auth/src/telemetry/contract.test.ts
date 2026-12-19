@@ -47,7 +47,10 @@ const sorted = (values: readonly string[] | undefined): string[] => [...(values 
 
 const isAuthSpan = (name: string): boolean => name.startsWith('auth.');
 const isAuthMetric = (name: string): boolean => name.startsWith('tayzu.auth.');
-const isAuthLogEvent = (name: string): boolean => name.startsWith('auth.security.');
+// 046 task 10.1 (design D12, "Observability contract"): the mirrored log events are every
+// `auth.security.*` event plus the rate-limit prune job's `auth.rate_limit.*` events.
+const isAuthLogEvent = (name: string): boolean =>
+  name.startsWith('auth.security.') || name.startsWith('auth.rate_limit.');
 
 const authzAuthSpans = AUTHZ_SPANS.filter((span) => isAuthSpan(span.name));
 const authzAuthMetrics = AUTHZ_METRICS.filter((metric) => isAuthMetric(metric.name));
@@ -95,7 +98,7 @@ describe('auth telemetry/contract.ts agrees with authz telemetry/contract.ts and
       },
     );
 
-    it('declares exactly the auth.security.* log events authz declares', () => {
+    it('declares exactly the auth.security.* and auth.rate_limit.* log events authz declares', () => {
       expect(sorted(LOG_EVENTS.map((event) => event.name))).toEqual(
         sorted(authzAuthLogEvents.map((event) => event.name)),
       );
@@ -111,7 +114,7 @@ describe('auth telemetry/contract.ts agrees with authz telemetry/contract.ts and
       },
     );
 
-    it('exempts from sampling the same auth.security.* events in both contracts', () => {
+    it('exempts from sampling the same auth.security.* and auth.rate_limit.* events in both contracts', () => {
       expect(sorted(SAMPLING_EXEMPT_SIGNALS)).toEqual(
         sorted(AUTHZ_SAMPLING_EXEMPT.filter(isAuthLogEvent)),
       );
@@ -483,5 +486,215 @@ describe('a rejected tenant switch is declared in both auth contracts (048 task 
         expect(sorted(authzSets[key]), `${name} ${key}`).toEqual(sorted(values));
       }
     }
+  });
+});
+
+/**
+ * Task 10.1 of openspec/changes/046-azure-deployment-and-first-release (design D12 "Prune of
+ * `auth.rate_limit`", Resolved decisions Q31 and N16, "Observability contract"), transcribed
+ * verbatim:
+ *
+ * - Spans: "`auth.rate_limit.prune` | one per job run, `INTERNAL`, tracer `@tayzu/auth` | none |
+ *   `error.type` (`internal`) on failure".
+ * - Metrics: "`tayzu.auth.rate_limit.pruned` | Counter, `{record}` | none | Records deleted by
+ *   the prune job" and "`tayzu.auth.rate_limit.prune_runs` | Counter, `{run}` |
+ *   `tayzu.auth.rate_limit.prune.outcome` (`completed`\|`capped`\|`failed`) | Prune runs".
+ * - Log events: "`auth.rate_limit.prune_completed` | INFO | none" and
+ *   "`auth.rate_limit.prune_failed` | ERROR | `error.type` (`internal`)".
+ * - "Declared in `packages/auth/src/telemetry/contract.ts` and its mirror
+ *   `packages/authz/src/telemetry/contract.ts`." "**Forbidden**: any key, count per key,
+ *   address, client id or SQL text." "**Sampling exemption**: both events are exempt through
+ *   `SAMPLING_EXEMPT_SIGNALS`, which both modules derive from their `LOG_EVENTS`."
+ *
+ * The mirror predicate `isAuthLogEvent` at the top of this file is widened to
+ * `auth.rate_limit.*`, so the agreement block keeps the prune subset equal in both contracts.
+ *
+ * ## Production symbols expected (in both `./contract.js` and the authz mirror)
+ *
+ * - `SPANS` gains `{ name: 'auth.rate_limit.prune', requiredAttributes: [],
+ *   conditionalAttributes: ['error.type'] }`.
+ * - `METRICS` gains `{ name: 'tayzu.auth.rate_limit.pruned', instrumentType: 'counter', unit:
+ *   '{record}', attributes: [] }` and `{ name: 'tayzu.auth.rate_limit.prune_runs',
+ *   instrumentType: 'counter', unit: '{run}', attributes:
+ *   ['tayzu.auth.rate_limit.prune.outcome'] }`.
+ * - `METRIC_ATTRIBUTE_VALUES['tayzu.auth.rate_limit.prune_runs']` maps
+ *   `tayzu.auth.rate_limit.prune.outcome` to exactly `completed`, `capped`, `failed` (N16).
+ * - `LOG_EVENTS` gains `{ name: 'auth.rate_limit.prune_completed', severity: 'INFO',
+ *   attributes: [] }` and `{ name: 'auth.rate_limit.prune_failed', severity: 'ERROR',
+ *   attributes: ['error.type'] }`; `SAMPLING_EXEMPT_SIGNALS` follows from it.
+ *
+ * ## Why this fails right now
+ *
+ * None of these is declared (assertion failures).
+ */
+describe('the auth.rate_limit prune job telemetry is declared in both auth contracts (046 task 10.1, design D12, Q31, N16)', () => {
+  const PRUNE_SPAN = 'auth.rate_limit.prune';
+  const PRUNED = 'tayzu.auth.rate_limit.pruned';
+  const PRUNE_RUNS = 'tayzu.auth.rate_limit.prune_runs';
+  const PRUNE_OUTCOME = 'tayzu.auth.rate_limit.prune.outcome';
+  const PRUNE_COMPLETED = 'auth.rate_limit.prune_completed';
+  const PRUNE_FAILED = 'auth.rate_limit.prune_failed';
+  const ERROR_TYPE = 'error.type';
+  const EXPECTED_OUTCOMES = ['completed', 'capped', 'failed'];
+
+  type ValueSets = Readonly<Record<string, readonly string[]>>;
+  const metricAttributeValuesOf = (
+    module: Record<string, unknown>,
+  ): Readonly<Record<string, ValueSets>> | undefined =>
+    module['METRIC_ATTRIBUTE_VALUES'] as Readonly<Record<string, ValueSets>> | undefined;
+
+  const contracts = [
+    ['@tayzu/auth', contractModule, SPANS, METRICS, LOG_EVENTS, SAMPLING_EXEMPT_SIGNALS],
+    [
+      '@tayzu/authz',
+      authzContractModule,
+      AUTHZ_SPANS,
+      AUTHZ_METRICS,
+      AUTHZ_LOG_EVENTS,
+      AUTHZ_SAMPLING_EXEMPT,
+    ],
+  ] as const;
+
+  it('the prune span is on the @tayzu/auth tracer', () => {
+    expect(contractModule.INSTRUMENTATION_SCOPE_NAME).toBe('@tayzu/auth');
+  });
+
+  it.each(contracts)(
+    '%s declares the span auth.rate_limit.prune: no required attribute, error.type on failure only',
+    (_label, _module, spans) => {
+      expect(spans.filter((entry) => entry.name === PRUNE_SPAN)).toHaveLength(1);
+      const span = spans.find((entry) => entry.name === PRUNE_SPAN);
+      expect(span, `${PRUNE_SPAN} is declared`).toBeDefined();
+      expect(sorted(span?.requiredAttributes)).toEqual([]);
+      expect(sorted(span?.conditionalAttributes)).toEqual([ERROR_TYPE]);
+    },
+  );
+
+  it.each(contracts)(
+    '%s declares the counter tayzu.auth.rate_limit.pruned: counter, {record}, no attribute',
+    (_label, _module, _spans, metrics) => {
+      expect(metrics.filter((entry) => entry.name === PRUNED)).toHaveLength(1);
+      const metric = metrics.find((entry) => entry.name === PRUNED);
+      expect(metric, `${PRUNED} is declared`).toBeDefined();
+      expect(metric?.instrumentType).toBe('counter');
+      expect(metric?.unit).toBe('{record}');
+      expect(sorted(metric?.attributes)).toEqual([]);
+    },
+  );
+
+  it.each(contracts)(
+    '%s declares the counter tayzu.auth.rate_limit.prune_runs: counter, {run}, tayzu.auth.rate_limit.prune.outcome only',
+    (_label, _module, _spans, metrics) => {
+      expect(metrics.filter((entry) => entry.name === PRUNE_RUNS)).toHaveLength(1);
+      const metric = metrics.find((entry) => entry.name === PRUNE_RUNS);
+      expect(metric, `${PRUNE_RUNS} is declared`).toBeDefined();
+      expect(metric?.instrumentType).toBe('counter');
+      expect(metric?.unit).toBe('{run}');
+      expect(sorted(metric?.attributes)).toEqual([PRUNE_OUTCOME]);
+    },
+  );
+
+  it.each(contracts)(
+    '%s declares the tayzu.auth.rate_limit.prune.outcome value set of tayzu.auth.rate_limit.prune_runs: completed, capped and failed (N16)',
+    (label, module) => {
+      const byMetric = metricAttributeValuesOf(module);
+      expect(byMetric, `${label}'s METRIC_ATTRIBUTE_VALUES is exported`).toBeDefined();
+      expect(Object.keys(byMetric?.[PRUNE_RUNS] ?? {})).toEqual([PRUNE_OUTCOME]);
+      expect(sorted(byMetric?.[PRUNE_RUNS]?.[PRUNE_OUTCOME])).toEqual(sorted(EXPECTED_OUTCOMES));
+    },
+  );
+
+  it.each(contracts)(
+    '%s declares the log event auth.rate_limit.prune_completed: INFO, no attribute',
+    (_label, _module, _spans, _metrics, events) => {
+      expect(events.filter((entry) => entry.name === PRUNE_COMPLETED)).toHaveLength(1);
+      const event = events.find((entry) => entry.name === PRUNE_COMPLETED);
+      expect(event, `${PRUNE_COMPLETED} is declared`).toBeDefined();
+      expect(event?.severity).toBe('INFO');
+      expect(sorted(event?.attributes)).toEqual([]);
+    },
+  );
+
+  it.each(contracts)(
+    '%s declares the log event auth.rate_limit.prune_failed: ERROR, error.type only',
+    (_label, _module, _spans, _metrics, events) => {
+      expect(events.filter((entry) => entry.name === PRUNE_FAILED)).toHaveLength(1);
+      const event = events.find((entry) => entry.name === PRUNE_FAILED);
+      expect(event, `${PRUNE_FAILED} is declared`).toBeDefined();
+      expect(event?.severity).toBe('ERROR');
+      expect(sorted(event?.attributes)).toEqual([ERROR_TYPE]);
+    },
+  );
+
+  it.each(contracts)(
+    '%s exempts auth.rate_limit.prune_completed and auth.rate_limit.prune_failed from sampling',
+    (_label, _module, _spans, _metrics, _events, exempt) => {
+      expect(exempt).toContain(PRUNE_COMPLETED);
+      expect(exempt).toContain(PRUNE_FAILED);
+    },
+  );
+
+  it.each(contracts)(
+    '%s lets no prune signal carry a tenant, an actor, a key, an address, a client id or SQL text',
+    (_label, _module, spans, metrics, events) => {
+      const span = spans.find((entry) => entry.name === PRUNE_SPAN);
+      const keys = [
+        ...(span?.requiredAttributes ?? []),
+        ...(span?.conditionalAttributes ?? []),
+        ...metrics
+          .filter((entry) => entry.name === PRUNED || entry.name === PRUNE_RUNS)
+          .flatMap((entry) => entry.attributes),
+        ...events
+          .filter((entry) => entry.name === PRUNE_COMPLETED || entry.name === PRUNE_FAILED)
+          .flatMap((entry) => entry.attributes),
+      ];
+      expect(sorted(keys)).toEqual(sorted([ERROR_TYPE, PRUNE_OUTCOME, ERROR_TYPE]));
+      for (const key of keys) {
+        expect(key).not.toMatch(/tenant|actor|key|address|client|query|db\./);
+      }
+    },
+  );
+
+  it('both contracts declare the same prune subset: span, counters, outcome values and events', () => {
+    const pruneSpan = (spans: typeof SPANS | typeof AUTHZ_SPANS) =>
+      spans
+        .filter((entry) => entry.name.startsWith('auth.rate_limit.'))
+        .map((entry) => ({
+          name: entry.name,
+          required: sorted(entry.requiredAttributes),
+          conditional: sorted(entry.conditionalAttributes),
+        }));
+    const pruneMetrics = (metrics: typeof METRICS | typeof AUTHZ_METRICS) =>
+      metrics
+        .filter((entry) => entry.name === PRUNED || entry.name === PRUNE_RUNS)
+        .map((entry) => ({
+          name: entry.name,
+          instrumentType: entry.instrumentType,
+          unit: entry.unit,
+          attributes: sorted(entry.attributes),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+    const pruneEvents = (events: typeof LOG_EVENTS | typeof AUTHZ_LOG_EVENTS) =>
+      events
+        .filter((entry) => entry.name.startsWith('auth.rate_limit.'))
+        .map((entry) => ({
+          name: entry.name,
+          severity: entry.severity,
+          attributes: sorted(entry.attributes),
+        }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+    expect(pruneSpan(SPANS)).toHaveLength(1);
+    expect(pruneSpan(AUTHZ_SPANS)).toEqual(pruneSpan(SPANS));
+    expect(pruneMetrics(METRICS)).toHaveLength(2);
+    expect(pruneMetrics(AUTHZ_METRICS)).toEqual(pruneMetrics(METRICS));
+    expect(pruneEvents(LOG_EVENTS).map((entry) => entry.name)).toEqual([
+      PRUNE_COMPLETED,
+      PRUNE_FAILED,
+    ]);
+    expect(pruneEvents(AUTHZ_LOG_EVENTS)).toEqual(pruneEvents(LOG_EVENTS));
+    expect(
+      sorted(metricAttributeValuesOf(authzContractModule)?.[PRUNE_RUNS]?.[PRUNE_OUTCOME]),
+    ).toEqual(sorted(metricAttributeValuesOf(contractModule)?.[PRUNE_RUNS]?.[PRUNE_OUTCOME]));
   });
 });

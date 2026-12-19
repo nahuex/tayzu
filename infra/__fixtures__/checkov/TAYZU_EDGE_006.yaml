@@ -1,0 +1,104 @@
+# TAYZU_EDGE_006 (046 task 4.5, design D3; N7): "an HTTPS-only route with an
+# HTTP-to-HTTPS redirect, forwarding_protocol = HttpsOnly with the origin
+# certificate name check on, link_to_default_domain = false (the
+# *.azurefd.net default domain serves nothing), and a fixed
+# origin_host_header equal to the API app's host name, so a spoofed Host
+# cannot reach another app".
+#
+# Two branches, one per resource type (azurerm 5.14.0):
+#   - azurerm_cdn_frontdoor_route:
+#       supported_protocols holds Http and Https and https_redirect_enabled =
+#       true: plain HTTP is answered only with a redirect to HTTPS;
+#       forwarding_protocol = "HttpsOnly";
+#       link_to_default_domain = false, declared (the provider's default is
+#       true);
+#       not disabled;
+#       cdn_frontdoor_custom_domain_ids names an
+#       azurerm_cdn_frontdoor_custom_domain, as Checkov renders the reference
+#       (see TAYZU_EDGE_002).
+#   - azurerm_cdn_frontdoor_origin:
+#       certificate_name_check_enabled = true;
+#       host_name and origin_host_header are both the API app's host name,
+#       in one of the two forms Checkov renders for it:
+#         `tayzu-api.${azurerm_container_app_environment.<name>.default_domain}`,
+#         the app's ingress FQDN built from its fixed name (Q70) and the
+#         environment's default domain, which exists before the app does
+#         (workload_secrets_ready, N10); or
+#         `one(azurerm_container_app.api[*].ingress[0].fqdn)`, the ingress
+#         FQDN of the azurerm_container_app labelled `api`, which is created
+#         only once workload_secrets_ready is true. Never
+#         latest_revision_fqdn, which names one revision. A bare
+#         `azurerm_container_app.api[0]...` reference renders as a value
+#         Checkov calls variable dependent, so the check reports the origin
+#         as neither passed nor failed and the test's vacuity guard fails.
+#       Comparing two attributes is not a YAML check; requiring both to be
+#       the API app's host name makes them equal.
+#       Checkov reads a value holding `${...}` as variable dependent and a
+#       plain regex_match reports it as neither passed nor failed, so the
+#       expression is matched by a JSONPath filter on the resource itself,
+#       with character classes instead of backslash escapes.
+metadata:
+  id: 'TAYZU_EDGE_006'
+  name: "The route is HTTPS only with a redirect and no default domain, and the origin is HTTPS with a name check and the API app's host name"
+  category: 'NETWORKING'
+definition:
+  or:
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_route'
+          attribute: 'supported_protocols'
+          operator: 'contains'
+          value: 'Https'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_route'
+          attribute: 'supported_protocols'
+          operator: 'contains'
+          value: 'Http'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_route'
+          attribute: 'https_redirect_enabled'
+          operator: 'equals'
+          value: true
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_route'
+          attribute: 'forwarding_protocol'
+          operator: 'equals'
+          value: 'HttpsOnly'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_route'
+          attribute: 'link_to_default_domain'
+          operator: 'equals'
+          value: false
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_route'
+          attribute: 'enabled'
+          operator: 'not_equals'
+          value: false
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_route'
+          attribute: "cdn_frontdoor_custom_domain_ids[?(@ =~ '^azurerm_cdn_frontdoor_custom_domain\\.[A-Za-z0-9_-]+\\.id$')]"
+          operator: 'jsonpath_exists'
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_origin'
+          attribute: 'certificate_name_check_enabled'
+          operator: 'equals'
+          value: true
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_origin'
+          attribute: "$[?(@.host_name =~ '^(tayzu-api[.][$][{]azurerm_container_app_environment[.][A-Za-z0-9_-]+[.]default_domain[}]|one[(]azurerm_container_app[.]api[[][*][]][.]ingress[[]0[]][.]fqdn[)])$')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_cdn_frontdoor_origin'
+          attribute: "$[?(@.origin_host_header =~ '^(tayzu-api[.][$][{]azurerm_container_app_environment[.][A-Za-z0-9_-]+[.]default_domain[}]|one[(]azurerm_container_app[.]api[[][*][]][.]ingress[[]0[]][.]fqdn[)])$')]"
+          operator: 'jsonpath_exists'

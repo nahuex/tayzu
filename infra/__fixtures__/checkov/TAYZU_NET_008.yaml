@@ -1,0 +1,38 @@
+# TAYZU_NET_008 (046 task 4.4, design D6; N12): "peer-to-peer (mTLS)
+# encryption between apps on" in the Container Apps environment.
+#
+# The ARM property is properties.peerTrafficConfiguration.encryption.enabled
+# of Microsoft.App/managedEnvironments. azurerm 5.14.0 does not expose it: its
+# azurerm_container_app_environment has mutual_tls_enabled, which is
+# properties.peerAuthentication.mtls, a different setting. So, as D3 says ("If
+# azurerm lacks a property, azapi fills it", ADR-0027), an
+# azapi_update_resource of type Microsoft.App/managedEnvironments@<version>,
+# whose resource_id is the environment's id (same module, so that Checkov
+# connects them), sets body.properties.peerTrafficConfiguration.encryption
+# .enabled = true. Every azapi_update_resource connected to the environment
+# must set it: Checkov's connection checks hold only when every connected
+# resource matches, so an environment with none fails.
+metadata:
+  id: 'TAYZU_NET_008'
+  name: 'Peer-to-peer encryption is on in the Container Apps environment'
+  category: 'NETWORKING'
+definition:
+  and:
+    - cond_type: 'connection'
+      resource_types:
+        - 'azurerm_container_app_environment'
+      connected_resource_types:
+        - 'azapi_update_resource'
+      operator: 'exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azapi_update_resource'
+      attribute: 'type'
+      operator: 'starting_with'
+      value: 'Microsoft.App/managedEnvironments@'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azapi_update_resource'
+      attribute: 'body.properties.peerTrafficConfiguration.encryption.enabled'
+      operator: 'equals'
+      value: true

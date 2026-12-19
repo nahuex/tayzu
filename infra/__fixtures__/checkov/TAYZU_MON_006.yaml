@@ -1,0 +1,116 @@
+# TAYZU_MON_006 (046 task 8.8, design D11, D16; Resolved decision Q11; N5):
+# the monthly budget notifies the action group. D11: "A monthly consumption
+# budget per subscription with 50, 80 and 100 % actual and 100 % forecast
+# notifications to the action group; the amount is a sensitive variable
+# supplied in `049` (Q11)." D16: the budget is a subscription-level resource.
+# Spec requirement "Alerts watch the declared signals": "Each subscription
+# MUST have a monthly budget whose alerts reach the same action group."
+#
+# azurerm 5.14.0, azurerm_consumption_budget_subscription:
+#   - `time_grain` unset (the provider's default, Monthly) or `Monthly`;
+#   - a `notification` at 50, one at 80 and one at 100 with `threshold_type`
+#     unset (the provider's default) or `Actual`, and one at 100 with
+#     `threshold_type = "Forecasted"`, each with an operator `GreaterThan` or
+#     `GreaterThanOrEqualTo` and an action group id as its first contact
+#     group;
+#   - no notification names a second contact group, and none is disabled.
+#
+# How the action group is recognised (measured on Checkov 3.4.6, task 8.8):
+# the budget lives in infra/modules/budget, and the action group in
+# infra/modules/alerts; Checkov makes no connection across modules, so the
+# root builds the action group's id from the resource group's id and the
+# group's name (the root-built-id precedent of TAYZU_MON_003 and
+# TAYZU_SUB_002). Checkov renders it as
+# `${data.azurerm_resource_group.environment.id}/providers/Microsoft.Insights/actionGroups/<name>`,
+# and a jsonpath filter compares that text, so the policy checks that each
+# required notification's contact group is an action group id.
+#
+# What a YAML check cannot see, asserted by
+# apps/api/src/infra-monitoring.test.ts through an HCL reading of each
+# environment (apps/api/src/__fixtures__/alerts-infra.ts): that the tree
+# declares exactly one budget, in infra/modules/budget, for the current
+# subscription; that every notification's one contact group is the id of the
+# one action group of infra/modules/alerts; that its amount is a sensitive
+# root variable with no default; and that the environments' budgets have
+# distinct names.
+#
+# Only budgets are graded (the `filter` condition). The jsonpath regular
+# expressions use character classes (`[.]`) instead of backslash escapes,
+# which Checkov's jsonpath parser mangles, and avoid `|`; `!@.threshold_type`
+# matches a notification that leaves the type unset, and parses only as the
+# last term of a filter (measured, task 8.8).
+metadata:
+  id: 'TAYZU_MON_006'
+  name: 'The monthly budget notifies an action group at 50, 80 and 100 % actual and 100 % forecast'
+  category: 'GENERAL_SECURITY'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_consumption_budget_subscription'
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_consumption_budget_subscription'
+          attribute: 'time_grain'
+          operator: 'not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_consumption_budget_subscription'
+          attribute: 'time_grain'
+          operator: 'equals'
+          value: 'Monthly'
+    # 50 % actual: threshold_type Actual, or unset (the provider's default).
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_consumption_budget_subscription'
+          attribute: "notification[?(@.threshold == 50 & @.threshold_type == 'Actual' & @.operator =~ '^GreaterThan(OrEqualTo)?$' & @.contact_groups[0] =~ '(?i)/providers/microsoft[.]insights/actiongroups/[^/]+$')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_consumption_budget_subscription'
+          attribute: "notification[?(@.threshold == 50 & @.operator =~ '^GreaterThan(OrEqualTo)?$' & @.contact_groups[0] =~ '(?i)/providers/microsoft[.]insights/actiongroups/[^/]+$' & !@.threshold_type)]"
+          operator: 'jsonpath_exists'
+    # 80 % actual: threshold_type Actual, or unset (the provider's default).
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_consumption_budget_subscription'
+          attribute: "notification[?(@.threshold == 80 & @.threshold_type == 'Actual' & @.operator =~ '^GreaterThan(OrEqualTo)?$' & @.contact_groups[0] =~ '(?i)/providers/microsoft[.]insights/actiongroups/[^/]+$')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_consumption_budget_subscription'
+          attribute: "notification[?(@.threshold == 80 & @.operator =~ '^GreaterThan(OrEqualTo)?$' & @.contact_groups[0] =~ '(?i)/providers/microsoft[.]insights/actiongroups/[^/]+$' & !@.threshold_type)]"
+          operator: 'jsonpath_exists'
+    # 100 % actual: threshold_type Actual, or unset (the provider's default).
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_consumption_budget_subscription'
+          attribute: "notification[?(@.threshold == 100 & @.threshold_type == 'Actual' & @.operator =~ '^GreaterThan(OrEqualTo)?$' & @.contact_groups[0] =~ '(?i)/providers/microsoft[.]insights/actiongroups/[^/]+$')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_consumption_budget_subscription'
+          attribute: "notification[?(@.threshold == 100 & @.operator =~ '^GreaterThan(OrEqualTo)?$' & @.contact_groups[0] =~ '(?i)/providers/microsoft[.]insights/actiongroups/[^/]+$' & !@.threshold_type)]"
+          operator: 'jsonpath_exists'
+    # 100 % forecast.
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_consumption_budget_subscription'
+      attribute: "notification[?(@.threshold == 100 & @.threshold_type == 'Forecasted' & @.operator =~ '^GreaterThan(OrEqualTo)?$' & @.contact_groups[0] =~ '(?i)/providers/microsoft[.]insights/actiongroups/[^/]+$')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_consumption_budget_subscription'
+      attribute: 'notification[*].contact_groups[1]'
+      operator: 'jsonpath_not_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_consumption_budget_subscription'
+      attribute: 'notification[?(@.enabled == false)]'
+      operator: 'jsonpath_not_exists'

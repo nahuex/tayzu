@@ -1,0 +1,120 @@
+# TAYZU_ACS_003 (046 task 7.3, design D3, D5; N25): the sending domain's SPF,
+# DKIM and DMARC records are in the DNS zone, and DMARC asks receivers to
+# quarantine or reject what fails. SEC11 (N25): "SPF, DKIM and a DMARC policy
+# of `quarantine` or `reject` as code"; proposal: ACS "with Europe as the
+# data location, a dedicated email domain and engagement tracking off; its
+# DNS records in the IaC". The zone is D3's Azure DNS zone of the public host
+# name.
+#
+# azurerm 5.14.0, azurerm_dns_txt_record and azurerm_dns_cname_record:
+#   - a TXT record set named `_dmarc` or `_dmarc.<label...>` holds at least
+#     one value, and every value is a DMARC record whose first tag after the
+#     version is `p=quarantine` or `p=reject` (RFC 7489 6.3: `v=DMARC1;`
+#     then `p=`): never `p=none`, never a missing policy, never a second,
+#     different value; and no CNAME takes a `_dmarc` name (it would hand the
+#     policy to another zone);
+#   - every TXT value that is an SPF record (`v=spf1`, any case) authorizes
+#     ACS's senders, `include:spf.protection.outlook.com` (the value Azure
+#     Communication Services gives a custom domain), and ends with the hard
+#     fail ` -all`, so no other host may send as the domain (N25 is about
+#     phishing);
+#   - a CNAME named `selector1-azurecomm-prod-net._domainkey[.<label...>]`
+#     points at `selector1-azurecomm-prod-net._domainkey.azurecomm.net`, and
+#     one named `selector2-...` at `selector2-azurecomm-prod-net._domainkey.
+#     azurecomm.net` (the two DKIM keys ACS signs with), a trailing dot
+#     allowed; any other `selector<n>-azurecomm-prod-net` name fails.
+# Other records are outside this policy.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-email.test.ts:
+# that the SPF, both DKIM and the DMARC records exist, at the names of the one
+# sending domain (`<domain>`, `selector{1,2}-azurecomm-prod-net._domainkey.
+# <domain>` and `_dmarc.<domain>`), in the zone of the public host name, with
+# exactly one SPF value, and that this policy passes each of them.
+#
+# Only DNS records are graded (the `filter` condition), one branch per record
+# type. The jsonpath regular expressions use character classes (`[.]`, `[ ]`)
+# instead of backslash escapes, which Checkov's jsonpath parser mangles.
+metadata:
+  id: 'TAYZU_ACS_003'
+  name: "The email domain's SPF, DKIM and DMARC records are declared, SPF hard-fails and DMARC quarantines or rejects"
+  category: 'GENERAL_SECURITY'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_dns_txt_record'
+        - 'azurerm_dns_cname_record'
+    - or:
+        # TXT records: DMARC and SPF.
+        - and:
+            - or:
+                - cond_type: 'attribute'
+                  resource_types:
+                    - 'azurerm_dns_txt_record'
+                  attribute: 'name'
+                  operator: 'not_regex_match'
+                  value: '(?i)^_dmarc(\..+)?$'
+                - and:
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_txt_record'
+                      attribute: "record[?(@.value =~ '^v=DMARC1;[ ]*p=(quarantine|reject)[ ]*(;.*)?$')]"
+                      operator: 'jsonpath_exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_txt_record'
+                      attribute: "record[?(@.value =~ '^(?!v=DMARC1;[ ]*p=(quarantine|reject)[ ]*(;|$))')]"
+                      operator: 'jsonpath_not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_dns_txt_record'
+              attribute: "record[?(@.value =~ '(?i)^v=spf1(?!( .*)? include:spf[.]protection[.]outlook[.]com( |$))')]"
+              operator: 'jsonpath_not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_dns_txt_record'
+              attribute: "record[?(@.value =~ '(?i)^v=spf1(?!( .*)? -all$)')]"
+              operator: 'jsonpath_not_exists'
+        # CNAME records: DKIM, and no delegated DMARC.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_dns_cname_record'
+              attribute: 'name'
+              operator: 'not_regex_match'
+              value: '(?i)^_dmarc(\..+)?$'
+            - or:
+                - cond_type: 'attribute'
+                  resource_types:
+                    - 'azurerm_dns_cname_record'
+                  attribute: 'name'
+                  operator: 'not_regex_match'
+                  value: '(?i)^selector[0-9]+-azurecomm-prod-net\._domainkey(\..+)?$'
+                - and:
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_cname_record'
+                      attribute: 'name'
+                      operator: 'regex_match'
+                      value: '(?i)^selector1-azurecomm-prod-net\._domainkey(\..+)?$'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_cname_record'
+                      attribute: 'record'
+                      operator: 'regex_match'
+                      value: '^selector1-azurecomm-prod-net\._domainkey\.azurecomm\.net\.?$'
+                - and:
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_cname_record'
+                      attribute: 'name'
+                      operator: 'regex_match'
+                      value: '(?i)^selector2-azurecomm-prod-net\._domainkey(\..+)?$'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_cname_record'
+                      attribute: 'record'
+                      operator: 'regex_match'
+                      value: '^selector2-azurecomm-prod-net\._domainkey\.azurecomm\.net\.?$'

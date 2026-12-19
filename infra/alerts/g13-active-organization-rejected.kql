@@ -1,0 +1,10 @@
+// Gate G13 (design D11, Q98; Sev 2): auth.security.active_organization_rejected repeated for
+// one actor in the window (PT15M, evaluated every PT5M): one actor trying organization after
+// organization. The query groups by tayzu.actor.id, keeps the actors with at least 5
+// rejections, and returns only how many there are, so no actor id reaches the alert's
+// dimensions or its email (Q98). Read from AppTraces by Properties["event.name"] (Q95).
+AppTraces
+| where tostring(Properties["event.name"]) == "auth.security.active_organization_rejected"
+| summarize Rejections = count() by Actor = tostring(Properties["tayzu.actor.id"])
+| where Rejections >= 5
+| summarize Actors = count()

@@ -31,11 +31,25 @@ updates:
     cooldown:
       default-days: 14
 
-  # Reads compose.yaml (Cerbos) and scripts/ci/Dockerfile.images (postgres, ZAP).
+  # Reads compose.yaml (Cerbos), scripts/ci/Dockerfile.images (postgres, ZAP,
+  # and since 046 task 1.2 Checkov and the OTel Collector contrib image),
+  # config/cerbos/Dockerfile (the Cerbos sidecar image, 046 task 2.2) and
+  # config/otel-collector/Dockerfile (the collector image, 046 task 6.6).
   - package-ecosystem: docker
     directories:
       - /
       - /scripts/ci
+      - /config/cerbos
+      - /config/otel-collector
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 14
+
+  # The OpenTofu providers of infra/ (046 task 1.4): versions.tf and the
+  # committed .terraform.lock.hcl.
+  - package-ecosystem: terraform
+    directory: /infra
     schedule:
       interval: weekly
     cooldown:

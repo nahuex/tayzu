@@ -1,0 +1,3 @@
+// Self-test fixture (046 task 8.4): a prefix is not a name; the queries list exact names.
+AppMetrics
+| where Name startswith "otelcol_exporter_send_failed_"

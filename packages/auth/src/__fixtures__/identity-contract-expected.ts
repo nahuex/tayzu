@@ -1,7 +1,8 @@
 /**
  * The identity change's telemetry contract as design.md's "Observability
  * contract" tables state it (043, task 15.1; extended by 044 task 12.1,
- * 045 task 9.1, 003 tasks 3.9 and 3.11 and 048 tasks 8.1, 10.1, 12.3 and 12.8 (Q39)), written out once so that
+ * 045 task 9.1, 003 tasks 3.9 and 3.11, 048 tasks 8.1, 10.1, 12.3 and 12.8 (Q39) and 046 task
+ * 10a.1 (Q96)), written out once so that
  * `telemetry/identity-contract.test.ts` and `apps/api`'s
  * `otel-smoke-check.int.test.ts` assert the same thing. It is the spec side of
  * the comparison: nothing here is derived from `identity-contract.ts`.
@@ -25,8 +26,9 @@ export interface ExpectedSpan {
   /**
    * The closed value set of an attribute on this span only (048 Q39), for a key whose
    * contract-wide set in `EXPECTED_ATTRIBUTE_VALUES` belongs to another signal: `error.type` is
-   * `authz_unavailable` on `identity.internal_error` and `warning_failed` on
-   * `identity.organization.purge_warning`, so neither set may absorb the other.
+   * `authz_unavailable` on `identity.internal_error`, `warning_failed` on
+   * `identity.organization.purge_warning` and `query_failed` on
+   * `identity.organization.orphan_marker_check` (046 D19), so no set may absorb another.
    */
   readonly values?: Readonly<Record<string, readonly string[]>>;
 }
@@ -116,6 +118,16 @@ export const EXPECTED_SPANS: readonly ExpectedSpan[] = [
     conditional: ['error.type'],
     values: { 'error.type': ['warning_failed'] },
   },
+  // 046 (design D19, Q96, and "Observability contract", Spans): the daily orphan-marker check,
+  // one span per check run, `INTERNAL`, on the identity tracer. No required attribute (a run
+  // covers every tenant); `error.type` only on failure, and `query_failed` its only value on this
+  // span.
+  {
+    name: 'identity.organization.orphan_marker_check',
+    attributes: [],
+    conditional: ['error.type'],
+    values: { 'error.type': ['query_failed'] },
+  },
 ];
 
 export const EXPECTED_METRICS: readonly ExpectedMetric[] = [
@@ -171,6 +183,12 @@ export const EXPECTED_METRICS: readonly ExpectedMetric[] = [
   {
     name: 'tayzu.identity.org_deletion_warnings',
     attributes: ['tayzu.identity.org_deletion_warning.outcome'],
+  },
+  // 046 (design D19, Q96, "Observability contract", Metrics: "Counter, `{run}`"): orphan-marker
+  // check runs, by outcome only. No tenant, workspace id or query text.
+  {
+    name: 'tayzu.identity.orphan_marker_checks',
+    attributes: ['tayzu.identity.orphan_marker_check.outcome'],
   },
 ];
 
@@ -479,6 +497,15 @@ export const EXPECTED_LOG_EVENTS: readonly ExpectedLogEvent[] = [
     severity: 'WARN',
     attributes: [TENANT],
   },
+  // 046 (design D19, Q96, and "Observability contract", Log events): a deletion marker the warning
+  // job saw has no `catalog.audit.org_deletion_requested` for the tenant in the last 15 days; one
+  // per orphan tenant, the Sev 1 alert's signal. The tenant id only; sampling-exempt under the
+  // `catalog.security.` prefix like every event here.
+  {
+    name: 'catalog.security.org_deletion_orphan_marker',
+    severity: 'ERROR',
+    attributes: [TENANT],
+  },
 ];
 
 /**
@@ -684,4 +711,8 @@ export const EXPECTED_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
   'error.type': ['authz_unavailable'],
   // 048 design D14 and "Observability contract", Metrics: the outcome of one pre-purge warning.
   'tayzu.identity.org_deletion_warning.outcome': ['dispatched', 'failed'],
+  // 046 design D19 and "Observability contract", Metrics: the outcome of one orphan-marker check
+  // run. The span-scoped `query_failed` of `identity.organization.orphan_marker_check` is in that
+  // span's `values`, not under `error.type` here.
+  'tayzu.identity.orphan_marker_check.outcome': ['completed', 'failed'],
 };

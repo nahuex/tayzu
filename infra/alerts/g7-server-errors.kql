@@ -1,0 +1,9 @@
+// Gate G7 (design D11, Sev 2): catalog operations that ended in a server error, read from
+// tayzu.catalog.operation.duration with tayzu.catalog.outcome "server_error", above the
+// environment's threshold in the window (PT15M, evaluated every PT5M). Each histogram point
+// carries the number of operations it measured in ItemCount; the query returns one number.
+// No attribute value other than the outcome filter is read.
+AppMetrics
+| where Name == "tayzu.catalog.operation.duration"
+| where tostring(Properties["tayzu.catalog.outcome"]) == "server_error"
+| summarize ServerErrors = sum(ItemCount)

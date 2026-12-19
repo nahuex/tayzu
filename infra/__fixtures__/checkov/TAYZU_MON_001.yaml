@@ -1,0 +1,80 @@
+# TAYZU_MON_001 (046 task 8.1, design D10; Resolved decisions Q38, Q45, Q56):
+# every security table keeps 365 days interactive and 730 days in total. D10:
+# "The tables that hold security and audit logs, the decision log, ingress and
+# WAF logs, container logs and the Activity Log are declared with
+# `azurerm_log_analytics_workspace_table` from `infra/retention.json`, 365
+# days interactive and 730 days total (Q38: "archive to 24 months" read as 24
+# months in total)." Spec scenario "Retention is set on every security table":
+# "every table that holds security, audit, decision, ingress, container,
+# database connection or Activity Log records, and every table an alert or the
+# log-export runbook queries, has 365 days of interactive retention and 730
+# days of total retention".
+#
+# azurerm 5.14.0, azurerm_log_analytics_workspace_table (name, workspace_id,
+# plan, retention_in_days, total_retention_in_days); every one of them:
+#   - retention_in_days = 365 and total_retention_in_days = 730, each declared
+#     (an unset argument is the workspace's default, and fails);
+#   - plan unset or "Analytics" (the provider's default): a Basic-plan table
+#     cannot keep 365 interactive days (task 1.2, Context);
+#   - its workspace_id references an azurerm_log_analytics_workspace that the
+#     IaC declares (a connection, so the table and the workspace share one
+#     module: Checkov makes no connection across modules), never a literal id.
+#
+# Checkov 3.4.6 expands a for_each over a literal list or set, and evaluates
+# once, unexpanded, a for_each over names decoded from a JSON file; either way
+# literal retention arguments are graded. A retention argument read from the
+# decoded file (`each.value...`) is not rendered and fails, and one read from
+# a local that decodes the file is skipped. So the retention values are
+# literals in the HCL, and infra/retention.json names the tables.
+#
+# What a YAML check cannot see, asserted by
+# apps/api/src/infra-monitoring.test.ts and apps/api/src/infra-alerts.test.ts
+# through an HCL reading of each environment: which tables are declared (the
+# names of task 1.2 and D10, AzureActivity, AzureDiagnostics for Front Door
+# (Q56) and the PostgreSQL log table among them), that each name is declared
+# once, that the tables are read from infra/retention.json, and that every
+# table an alert query or the log-export runbook names is in that list.
+#
+# Only workspace tables are graded (the `filter` condition): without it,
+# Checkov's connection condition also grades the connected workspace.
+metadata:
+  id: 'TAYZU_MON_001'
+  name: 'Every Log Analytics table keeps 365 days interactive and 730 days in total, in a declared workspace'
+  category: 'LOGGING'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_log_analytics_workspace_table'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_log_analytics_workspace_table'
+      attribute: 'retention_in_days'
+      operator: 'equals'
+      value: 365
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_log_analytics_workspace_table'
+      attribute: 'total_retention_in_days'
+      operator: 'equals'
+      value: 730
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_log_analytics_workspace_table'
+          attribute: 'plan'
+          operator: 'not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_log_analytics_workspace_table'
+          attribute: 'plan'
+          operator: 'equals'
+          value: 'Analytics'
+    - cond_type: 'connection'
+      resource_types:
+        - 'azurerm_log_analytics_workspace_table'
+      connected_resource_types:
+        - 'azurerm_log_analytics_workspace'
+      operator: 'exists'

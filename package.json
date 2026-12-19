@@ -4,7 +4,7 @@
   "private": true,
   "description": "Tayzu, an Agentic SDLC Platform (IDP to ADP).",
   "type": "module",
-  "packageManager": "pnpm@10.33.0",
+  "packageManager": "pnpm@10.34.9+sha512.f49b5a8ea0fdedb44bb3c0c1d6575092a53c2950d95b7ad15df11f17974877a2de3a01c07e934e9b28ce716e51c09a94962c7306d09be2e1e4b18a8c8762fd32",
   "engines": {
     "node": ">=22.22.2",
     "pnpm": ">=10.0.0"
@@ -36,7 +36,7 @@
     "eslint-plugin-react-hooks": "7.1.1",
     "markdownlint-cli2": "^0.23.3",
     "prettier": "^3.9.9",
-    "tsx": "^4.23.15",
+    "tsx": "4.23.15",
     "turbo": "^2.11.4",
     "typescript": "~6.0.3",
     "typescript-eslint": "^8.70.1",

@@ -1,0 +1,33 @@
+# TAYZU_DB_003 (046 task 5.1, design D4; B5, Q7): 7-day backups and no
+# geo-redundant backup. D4: "`backup_retention_days = 7` (B5),
+# `geo_redundant_backup_enabled = false` (Q7, keeps
+# `docs/security/data-retention.md:263-271` true)"; Q7: "7-day backups; no
+# geo-redundant backup".
+#
+# azurerm 5.14.0, azurerm_postgresql_flexible_server:
+#   - backup_retention_days = 7, declared (the argument is optional and
+#     computed, so leaving it out is Azure's default, not a declaration);
+#   - geo_redundant_backup_enabled = false, declared (the provider's default
+#     is false today, but D4 names the value, and a default can change).
+# Both are literals, so that the check sees them (design D2). Checkov's
+# built-in CKV_AZURE_136 (geo-redundant backups enabled) contradicts Q7, so
+# the server needs a committed skip of it with its reason (design D2,
+# "committed skips, each with a reason").
+metadata:
+  id: 'TAYZU_DB_003'
+  name: 'The PostgreSQL server keeps backups 7 days and has geo-redundant backup off'
+  category: 'BACKUP_AND_RECOVERY'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      attribute: 'backup_retention_days'
+      operator: 'equals'
+      value: 7
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server'
+      attribute: 'geo_redundant_backup_enabled'
+      operator: 'equals'
+      value: false

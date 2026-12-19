@@ -18,7 +18,7 @@ if [ "$node_major" != "22" ]; then
   exit 1
 fi
 
-expected_pnpm="$(node -p "require('$PROJECT_DIR/package.json').packageManager.replace(/^pnpm@/, '')" 2>/dev/null || echo "")"
+expected_pnpm="$(node -p "require('$PROJECT_DIR/package.json').packageManager.replace(/^pnpm@/, '').replace(/[+].*$/, '')" 2>/dev/null || echo "")"
 actual_pnpm="$(pnpm --version 2>/dev/null || echo "")"
 if [ -z "$expected_pnpm" ] || [ -z "$actual_pnpm" ] || [ "$actual_pnpm" != "$expected_pnpm" ]; then
   echo "session-start: expected pnpm ${expected_pnpm:-<unreadable>} (from package.json's packageManager), found '${actual_pnpm:-not found}'." >&2

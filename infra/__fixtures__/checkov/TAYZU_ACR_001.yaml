@@ -1,0 +1,61 @@
+# TAYZU_ACR_001 (046 task 5.5, design D5; Q39, Q77): the registry accepts
+# only Entra tokens. D5: "**Registry** (Q39): Azure Container Registry
+# Standard with a public endpoint, because GitHub-hosted runners push to it;
+# admin user and anonymous pull off, so it accepts only Entra tokens." Risks:
+# "with admin user and anonymous pull off only Entra tokens are accepted: the
+# release identity can push, the workload identities can pull, nothing else
+# can."
+#
+# azurerm 5.14.0 (its provider schema), azurerm_container_registry:
+#   - admin_enabled = false, declared (the admin user is a shared username
+#     and password; the provider's default is false, but D5 names it, so it is
+#     not left to a default);
+#   - anonymous_pull_enabled = false, declared (the same; it would let anyone
+#     on the public endpoint pull);
+#   - no repository-scoped token and no scope map connected to the registry
+#     (azurerm_container_registry_token, azurerm_container_registry_scope_map):
+#     a token is a password credential, a third way in besides the admin user
+#     and anonymous pull, so with one D5's "accepts only Entra tokens" would
+#     not hold.
+# The public endpoint itself (Q39) and the Standard SKU are not this policy:
+# apps/api/src/infra-registry.test.ts asserts them on the real root with the
+# fixture probe TAYZU_ACR_901, with the registry's name from the environment.
+# Checkov's built-in checks that Standard with a public endpoint fails are
+# skipped inline on the registry, each with its reason (Q77).
+#
+# What a YAML check cannot see, asserted by infra-registry.test.ts: that the
+# root declares exactly one registry, so the policy is never vacuous.
+#
+# Only registries are graded (the `filter` condition): without it, Checkov's
+# connection conditions also grade the connected resources, and would fail
+# a compliant resource on the other end of an edge.
+metadata:
+  id: 'TAYZU_ACR_001'
+  name: 'The container registry has the admin user and anonymous pull off, and no token'
+  category: 'IAM'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_container_registry'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_registry'
+      attribute: 'admin_enabled'
+      operator: 'equals'
+      value: false
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_registry'
+      attribute: 'anonymous_pull_enabled'
+      operator: 'equals'
+      value: false
+    - cond_type: 'connection'
+      resource_types:
+        - 'azurerm_container_registry'
+      connected_resource_types:
+        - 'azurerm_container_registry_token'
+        - 'azurerm_container_registry_scope_map'
+      operator: 'not_exists'

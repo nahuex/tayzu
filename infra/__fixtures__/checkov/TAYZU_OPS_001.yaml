@@ -1,0 +1,68 @@
+# TAYZU_OPS_001 (046 task 5.6, design D17; Resolved decisions Q47, Q70): the
+# operator path has its own delegated subnet. D17: "Azure Cloud Shell with
+# VNET isolation is declared in the root: its container subnet (delegated to
+# container instances) [...]"; "an `azurerm_network_profile` on the Cloud
+# Shell subnet". The scenario "The operator path is isolated and restricted":
+# "the operator path has its own delegated subnet". Context "Cloud Shell VNET
+# isolation (Q47)": "a container subnet delegated to
+# `Microsoft.ContainerInstance/containerGroups`".
+#
+# Two branches, each for one kind of resource (azurerm 5.14.0):
+#   - azurerm_virtual_network: the inline subnet named `cloud-shell` (Q70's
+#     Cloud Shell container subnet, 10.20.4.0/24) is delegated to
+#     Microsoft.ContainerInstance/containerGroups and has exactly that one
+#     prefix; no other subnet of the VNET is delegated to container
+#     instances, so the subnet is the operator path's own.
+#   - azurerm_network_profile (the container network profile Cloud Shell's
+#     containers attach to): it has a container_network_interface with an
+#     ip_configuration whose subnet_id is the network module's Cloud Shell
+#     subnet, and no ip_configuration on any other subnet. The subnets are
+#     inline blocks of the VNET (Q70) and infra/modules/network reads their
+#     ids by name into `local.subnet_ids`; Checkov renders a reference
+#     through module inputs and outputs as the referenced expression, so the
+#     value is `local.subnet_ids["cloud-shell"]`. A literal subnet id, or
+#     another subnet, fails.
+# TAYZU_NET_002 ties the delegation to the 10.20.4.0/24 prefix of the
+# address plan; this policy ties it to the subnet the network profile uses.
+# The references are matched with a JSONPath filter on the resource itself,
+# which is evaluated on the rendered value: a plain attribute check reads a
+# reference as "variable dependent" and reports nothing.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-operator.test.ts:
+# that the root declares exactly one VNET and exactly one network profile,
+# both evaluated, so the policy is never vacuous.
+metadata:
+  id: 'TAYZU_OPS_001'
+  name: 'The Cloud Shell subnet is delegated to container instances and holds the network profile'
+  category: 'NETWORKING'
+definition:
+  or:
+    # The VNET: the Cloud Shell subnet, delegated to container instances.
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_virtual_network'
+          attribute: "subnet[?(@.name == 'cloud-shell' & @..service_delegation..name == 'Microsoft.ContainerInstance/containerGroups' & @.address_prefixes[0] == '10.20.4.0/24')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_virtual_network'
+          attribute: "subnet[?(@.name == 'cloud-shell')].address_prefixes[1]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_virtual_network'
+          attribute: "subnet[?(@.name != 'cloud-shell' & @..service_delegation..name == 'Microsoft.ContainerInstance/containerGroups')]"
+          operator: 'jsonpath_not_exists'
+    # The network profile: on the Cloud Shell subnet only.
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_network_profile'
+          attribute: 'container_network_interface[*].ip_configuration[?(@.subnet_id == ''local.subnet_ids["cloud-shell"]'')]'
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_network_profile'
+          attribute: 'container_network_interface[*].ip_configuration[?(@.subnet_id != ''local.subnet_ids["cloud-shell"]'')]'
+          operator: 'jsonpath_not_exists'

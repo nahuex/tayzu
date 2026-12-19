@@ -1,0 +1,305 @@
+# TAYZU_OPS_002 (046 task 5.6, design D17; Resolved decisions Q47, Q70, Q78,
+# Q81, Q82): Cloud Shell's relay is reached through a private endpoint, and
+# its storage account has public access off. D17: "its relay namespace
+# reached through a private endpoint, and its storage account with public
+# access off"; "[a relay] with a private endpoint (subresource `namespace`)
+# in the private-endpoint subnet [...]; the storage account declared through
+# `azapi` (`Microsoft.Storage/storageAccounts`, no `response_export_values`,
+# so its keys never reach the state, Q81) with public network access
+# disabled, default-deny network rules with no bypass, HTTPS only, TLS 1.2,
+# ZRS and shared key on (Cloud Shell mounts the share with the account key,
+# Q78), its file share and file-share soft delete, and a private endpoint
+# (subresource `file`)". Q81: "Checkov's built-in storage checks do not read
+# `azapi`, so policy `TAYZU_OPS_002` checks the body". Q82: the relay is
+# declared through `azapi` too (`Microsoft.Relay/namespaces`, Standard, no
+# `response_export_values`), because `azurerm_relay_namespace` stores the
+# namespace's keys and connection strings in the state.
+#
+# Checkov 3.4.6 reads an azapi_resource's `body` object as nested attributes
+# (`body.properties.publicNetworkAccess`), so the relay's and the storage
+# account's rules are value checks on the body. The branches (azurerm
+# 5.14.0, azapi 2.14.0):
+#   - Outside this policy, and passing: a private endpoint of another service
+#     (its private_service_connection targets no azapi_resource and names
+#     neither the `namespace` nor the `file` subresource; the vault's, task
+#     5.3), and an azapi_resource that is neither a relay
+#     (`Microsoft.Relay/namespaces@...`), a storage account
+#     (`Microsoft.Storage/storageAccounts@...`) nor a file service
+#     (`Microsoft.Storage/storageAccounts/fileServices@...`), such as the
+#     ACS resource, the Application Insights component or the file share.
+#   - The relay and its endpoint: every azapi_resource of type
+#     `Microsoft.Relay/namespaces@<version>` declares, in its body, sku name
+#     and tier Standard (private endpoints need it), has no
+#     response_export_values (Q82), and is connected to an
+#     azurerm_private_endpoint (the endpoint's private_connection_resource_id
+#     references it); every endpoint of the relay has:
+#       - subnet_id the network module's private-endpoint subnet, rendered
+#         `local.subnet_ids["private-endpoints"]` (10.20.3.0/24, whose NSG is
+#         TAYZU_NET_007);
+#       - private_service_connection.private_connection_resource_id the id of
+#         a declared azapi_resource (`azapi_resource.<name>.id`), never a
+#         literal id;
+#       - subresource_names exactly ["namespace"];
+#       - a private_dns_zone_group with the id of a declared
+#         azurerm_private_dns_zone.
+#   - The storage account and its endpoint: every azapi_resource of type
+#     `Microsoft.Storage/storageAccounts@<version>` declares, in its body,
+#     kind StorageV2, sku Standard_ZRS, publicNetworkAccess Disabled,
+#     supportsHttpsTrafficOnly true, minimumTlsVersion TLS1_2,
+#     allowBlobPublicAccess false, allowSharedKeyAccess true (Q78),
+#     networkAcls.defaultAction Deny and networkAcls.bypass None; it has no
+#     response_export_values (Q81); and it is connected to an
+#     azurerm_private_endpoint, and every endpoint of it has the
+#     private-endpoint subnet, the id of a declared azapi_resource as its
+#     target, subresource_names exactly ["file"] and a zone group with a
+#     declared zone.
+#   - The file service: every azapi_resource of type
+#     `Microsoft.Storage/storageAccounts/fileServices@<version>` is named
+#     `default`, has a declared azapi_resource as its parent and enables
+#     shareDeleteRetentionPolicy (file-share soft delete).
+# An endpoint that targets an azapi_resource or names `namespace` or `file`
+# passes only in the relay or the storage branch, so an endpoint of the
+# relay that names `file`, or of the storage account that names `namespace`,
+# fails. Every invariant-bearing value is declared: an argument left to the
+# provider's or Azure's default fails.
+#
+# Checkov's connection checks hold only when every connected resource
+# matches, so a relay or a storage account fails when any of its endpoints
+# fails, and an endpoint fails when the resource it targets fails. Checkov
+# makes no connection between resources of two child modules, so the relay,
+# the storage account and their endpoints share one module
+# (infra/modules/operator). TAYZU_NET_005 requires every private DNS zone to
+# be linked to the VNET; the secrets check (scripts/ci/infra-secrets-check.ts)
+# refuses azurerm_relay_namespace and azurerm_storage_account.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-operator.test.ts:
+# that the relay, the storage account, its file service, its share and both
+# endpoints exist; that the relay endpoint's zone group names the zone called
+# `privatelink.servicebus.windows.net` and the storage endpoint's the zone
+# called `privatelink.file.core.windows.net`, each linked to the VNET; that
+# the share's parent is the file service and the file service's the storage
+# account; and that the endpoints target the operator module's own relay and
+# storage account.
+metadata:
+  id: 'TAYZU_OPS_002'
+  name: "Cloud Shell's relay is reached through a private endpoint and its storage account has public access off"
+  category: 'NETWORKING'
+definition:
+  or:
+    # A private endpoint of another service: outside this policy.
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[?(@.private_connection_resource_id =~ '^azapi_resource\\.')]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[*].subresource_names[?(@ == 'namespace')]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[*].subresource_names[?(@ == 'file')]"
+          operator: 'jsonpath_not_exists'
+    # An azapi resource that is neither a relay, a storage account nor a file
+    # service: outside this policy.
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'type'
+          operator: 'not_starting_with'
+          value: 'Microsoft.Relay/namespaces@'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'type'
+          operator: 'not_starting_with'
+          value: 'Microsoft.Storage/storageAccounts@'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'type'
+          operator: 'not_starting_with'
+          value: 'Microsoft.Storage/storageAccounts/fileServices@'
+    # The relay (azapi, Q82) and its private endpoint.
+    - and:
+        - cond_type: 'connection'
+          resource_types:
+            - 'azapi_resource'
+          connected_resource_types:
+            - 'azurerm_private_endpoint'
+          operator: 'exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'type'
+          operator: 'starting_with'
+          value: 'Microsoft.Relay/namespaces@'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'body.sku.name'
+          operator: 'equals'
+          value: 'Standard'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'body.sku.tier'
+          operator: 'equals'
+          value: 'Standard'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'response_export_values'
+          operator: 'not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: '$[?(@.subnet_id == ''local.subnet_ids["private-endpoints"]'')]'
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[?(@.private_connection_resource_id =~ '^azapi_resource\\.[A-Za-z0-9_-]+\\.id$')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[*].subresource_names[?(@ == 'namespace')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[*].subresource_names[?(@ != 'namespace')]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_dns_zone_group[*].private_dns_zone_ids[?(@ =~ '^azurerm_private_dns_zone\\.[A-Za-z0-9_-]+\\.id$')]"
+          operator: 'jsonpath_exists'
+    # The storage account and its private endpoint.
+    - and:
+        - cond_type: 'connection'
+          resource_types:
+            - 'azapi_resource'
+          connected_resource_types:
+            - 'azurerm_private_endpoint'
+          operator: 'exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'type'
+          operator: 'starting_with'
+          value: 'Microsoft.Storage/storageAccounts@'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'body.kind'
+          operator: 'equals'
+          value: 'StorageV2'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'body.sku.name'
+          operator: 'equals'
+          value: 'Standard_ZRS'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'body.properties.publicNetworkAccess'
+          operator: 'equals'
+          value: 'Disabled'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'body.properties.supportsHttpsTrafficOnly'
+          operator: 'equals'
+          value: true
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'body.properties.minimumTlsVersion'
+          operator: 'equals'
+          value: 'TLS1_2'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'body.properties.allowBlobPublicAccess'
+          operator: 'equals'
+          value: false
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'body.properties.allowSharedKeyAccess'
+          operator: 'equals'
+          value: true
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'body.properties.networkAcls.defaultAction'
+          operator: 'equals'
+          value: 'Deny'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'body.properties.networkAcls.bypass'
+          operator: 'equals'
+          value: 'None'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'response_export_values'
+          operator: 'not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: '$[?(@.subnet_id == ''local.subnet_ids["private-endpoints"]'')]'
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[?(@.private_connection_resource_id =~ '^azapi_resource\\.[A-Za-z0-9_-]+\\.id$')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[*].subresource_names[?(@ == 'file')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_service_connection[*].subresource_names[?(@ != 'file')]"
+          operator: 'jsonpath_not_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_private_endpoint'
+          attribute: "private_dns_zone_group[*].private_dns_zone_ids[?(@ =~ '^azurerm_private_dns_zone\\.[A-Za-z0-9_-]+\\.id$')]"
+          operator: 'jsonpath_exists'
+    # The file service: share soft delete on.
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'type'
+          operator: 'starting_with'
+          value: 'Microsoft.Storage/storageAccounts/fileServices@'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'name'
+          operator: 'equals'
+          value: 'default'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: "$[?(@.parent_id =~ '^azapi_resource\\.[A-Za-z0-9_-]+\\.id$')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azapi_resource'
+          attribute: 'body.properties.shareDeleteRetentionPolicy.enabled'
+          operator: 'equals'
+          value: true

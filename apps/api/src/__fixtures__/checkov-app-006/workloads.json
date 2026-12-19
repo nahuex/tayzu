@@ -1,0 +1,12 @@
+{
+  "jobs": {
+    "tayzu-first": {
+      "identity": "first",
+      "secrets": [{ "name": "FIRST_DATABASE_URL", "keyVaultSecret": "first-database-url" }]
+    },
+    "tayzu-second": {
+      "identity": "second",
+      "secrets": [{ "name": "SECOND_DATABASE_URL", "keyVaultSecret": "second-database-url" }]
+    }
+  }
+}
