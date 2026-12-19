@@ -113,8 +113,8 @@
     (2026-11-11; the tag now points at a 2026-11-24 rebuild, under 14 days old;
     <https://github.com/docker-library/repo-info/commits/master/repos/node/remote/22.23.5-trixie-slim.md>,
     <https://nodejs.org/dist/index.json>); runtime
-    `gcr.io/distroless/nodejs22-debian13:nonroot@sha256:f991e86a080567b6ab7c3392e36f7a0a4f9300639e526b48ee81b92d523af62e`
-    (2026-11-22, moved by task 2.7 from `39c66687…` of 2026-11-12 for the libc6 fixes, Q64; Node v22.23.5, user 65532, entry point `/nodejs/bin/node`, no shell, npm or pnpm;
+    `gcr.io/distroless/nodejs22-debian13:nonroot@sha256:df9874dc88ade797f8d64afe03815591fc71eb3d8d4a86bf2bda04275b21dab1`
+    (2026-12-05, moved on 2026-12-19 from `f991e86a…` of 2026-11-22 for the libssl3t64 3.5.10 fix once 14 days old, which task 2.7 had moved from `39c66687…` of 2026-11-12 for the libc6 fixes, Q64; Node v22.23.5, user 65532, entry point `/nodejs/bin/node`, no shell, npm or pnpm;
     `nodejs22-debian12` is deprecated; <https://gcr.io/v2/distroless/nodejs22-debian13/tags/list>).
   - **Scanner (Q48)**: Grype 0.122.1, not Trivy, because Trivy was compromised in March 2026
     (GHSA-69fq-xp46-6x23, CVE-2026-33634;
