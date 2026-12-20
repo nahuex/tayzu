@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isRecord, safeCopy } from './safe-json.js';
 
 export interface ImageScanWaiver {
-  /** The advisory ID the Advisory cell starts with (GHSA-… or CVE-…). */
+  /** The advisory ID the Advisory cell starts with (GHSA-…, CVE-… or a Go GO-YYYY-N…). */
   advisory: string;
   /** The backticked package names of the Package cell. */
   packages: readonly string[];
@@ -42,10 +42,16 @@ const DEPENDENCIES_PATH = fileURLToPath(
 const WAIVER_SECTION = '## Audited waiver path for `pnpm audit`';
 const WAIVERS_TABLE = '### Waivers table';
 
-const ADVISORY_ID = /^(?:GHSA(?:-[0-9a-z]{4}){3}|CVE-\d{4}-\d{4,})\b/i;
+/** A GHSA id, a CVE id, or a Go vulnerability id (`GO-2026-7051`), at the start of the cell. */
+const ADVISORY_ID = /^(?:GHSA(?:-[0-9a-z]{4}){3}|CVE-\d{4}-\d{4,}|GO-\d{4}-\d{4,})\b/i;
 const ISO_DATE = /\b\d{4}-\d{2}-\d{2}\b/;
-/** A backticked span that is a package name (`picomatch`, `@scope/name`), not a path. */
-const PACKAGE_NAME = /^(?:@[\w.-]+\/)?[\w.+-]+$/;
+/**
+ * A backticked span that is a package name (`picomatch`, `@scope/name`) or a Go
+ * module path (`golang.org/x/net`), not a filesystem path: no spaces, no leading
+ * `/`, and no `.` or `..` segment, so `./foo` and `../foo` are refused.
+ */
+const PACKAGE_NAME =
+  /^(?:@[\w.-]+\/[\w.+-]+|(?!\.\.?(?:\/|$))[\w.+-]+(?:\/(?!\.\.?(?:\/|$))[\w.+-]+)*)$/;
 const BLOCKING_SEVERITIES: ReadonlySet<string> = new Set(['high', 'critical']);
 /** Checked before parsing; a Grype result of a whole image is a few megabytes. */
 const MAX_REPORT_BYTES = 128 * 1024 * 1024;

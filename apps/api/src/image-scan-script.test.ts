@@ -807,6 +807,117 @@ describe('image-scan-findings.ts: waivers only from the audited waiver table (de
   });
 });
 
+describe('image-scan-findings.ts: Go advisories and Go module paths in the waivers table (046 Q105)', () => {
+  // Grype reports the Cerbos sidecar's Go findings with Go vulnerability ids, on
+  // the Go module path (`golang.org/x/net`) or on `stdlib`.
+  const X_NET_HIGH = match({
+    id: 'GO-2026-7051',
+    severity: 'High',
+    state: 'fixed',
+    versions: ['0.64.0'],
+    name: 'golang.org/x/net',
+    version: 'v0.63.0',
+  });
+  const STDLIB_HIGH = match({
+    id: 'GO-2026-7037',
+    severity: 'High',
+    state: 'fixed',
+    versions: ['1.25.9'],
+    name: 'stdlib',
+    version: 'go1.25.8',
+  });
+  const X_NET_WAIVER_ROW =
+    '| GO-2026-7051 (high, Cerbos sidecar) | `golang.org/x/net` v0.63.0 | A fixture waiver. | `@owner` | 2027-01-31 | `046` |';
+  const STDLIB_WAIVER_ROW =
+    '| GO-2026-7037 (high, Cerbos sidecar) | `stdlib` go1.25.8 | A fixture waiver. | `@owner` | 2027-01-31 | `046` |';
+
+  it('parses a Go advisory id and a Go module path: GO-2026-7051 on golang.org/x/net', async () => {
+    const { parseWaivers } = await helper();
+
+    expect(parseWaivers(waiverDoc([X_NET_WAIVER_ROW]))).toEqual([
+      { advisory: 'GO-2026-7051', packages: ['golang.org/x/net'], expiry: '2027-01-31' },
+    ]);
+  });
+
+  it('the golang.org/x/net waiver waives its Grype finding before the expiry, and not after it', async () => {
+    const { assertNoBlockingFindings, blockingFindings, parseWaivers } = await helper();
+    const waivers = parseWaivers(waiverDoc([X_NET_WAIVER_ROW]));
+    const report = grypeReport([X_NET_HIGH]);
+
+    expect(blockingFindings(report, waivers, '2027-01-31')).toEqual([]);
+    expect(() => {
+      assertNoBlockingFindings(report, waivers, '2027-01-31');
+    }).not.toThrow();
+    expect(blockingFindings(report, waivers, '2027-02-01')).toEqual([
+      expect.objectContaining({ package: 'golang.org/x/net', advisory: 'GO-2026-7051' }),
+    ]);
+  });
+
+  it('parses GO-2026-7037 on stdlib', async () => {
+    const { parseWaivers } = await helper();
+
+    expect(parseWaivers(waiverDoc([STDLIB_WAIVER_ROW]))).toEqual([
+      { advisory: 'GO-2026-7037', packages: ['stdlib'], expiry: '2027-01-31' },
+    ]);
+  });
+
+  it('the stdlib waiver waives its Grype finding before the expiry, and not after it', async () => {
+    const { blockingFindings, parseWaivers } = await helper();
+    const waivers = parseWaivers(waiverDoc([STDLIB_WAIVER_ROW]));
+    const report = grypeReport([STDLIB_HIGH]);
+
+    expect(blockingFindings(report, waivers, '2027-01-31')).toEqual([]);
+    expect(blockingFindings(report, waivers, '2027-02-01')).toEqual([
+      expect.objectContaining({ package: 'stdlib', advisory: 'GO-2026-7037' }),
+    ]);
+  });
+
+  it('a Go waiver waives only its own advisory on its own package', async () => {
+    const { blockingFindings, parseWaivers } = await helper();
+    const waivers = parseWaivers(waiverDoc([X_NET_WAIVER_ROW]));
+
+    expect(blockingFindings(grypeReport([X_NET_HIGH, STDLIB_HIGH]), waivers, TODAY)).toEqual([
+      expect.objectContaining({ package: 'stdlib', advisory: 'GO-2026-7037' }),
+    ]);
+  });
+
+  it('still refuses a backticked path as a package name', async () => {
+    const { parseWaivers } = await helper();
+
+    for (const path of ['/usr/lib/x', './foo', '../foo']) {
+      const row = `| GO-2026-7051 (high) | \`${path}\` | A path. | \`@owner\` | 2027-01-31 | \`046\` |`;
+      expect(parseWaivers(waiverDoc([row])), path).toEqual([]);
+    }
+  });
+
+  it('still refuses a backticked span with spaces as a package name', async () => {
+    const { parseWaivers } = await helper();
+
+    for (const span of ['golang.org/x/net v0.63.0', 'lodash es']) {
+      const row = `| GO-2026-7051 (high) | \`${span}\` | Spaces. | \`@owner\` | 2027-01-31 | \`046\` |`;
+      expect(parseWaivers(waiverDoc([row])), span).toEqual([]);
+    }
+  });
+
+  it('still refuses an advisory id with no number, junk, and a GO id not shaped GO-YYYY-N+', async () => {
+    const { parseWaivers } = await helper();
+
+    for (const advisory of [
+      'GO-2026-',
+      'GO-',
+      'GO-2026',
+      'CVE-2026-',
+      'GHSA-',
+      'pending',
+      'none yet',
+      'GO-26-1',
+    ]) {
+      const row = `| ${advisory} (high) | \`stdlib\` | Junk. | \`@owner\` | 2027-01-31 | \`046\` |`;
+      expect(parseWaivers(waiverDoc([row])), advisory).toEqual([]);
+    }
+  });
+});
+
 // ---------------------------------------------------------------------------
 // The script, run offline.
 // ---------------------------------------------------------------------------
