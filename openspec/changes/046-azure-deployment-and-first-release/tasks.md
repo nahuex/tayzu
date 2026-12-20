@@ -516,7 +516,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       terminal state with a non-success failing the job, then the jobs' images, then the API revision,
       every `az containerapp` update naming an image by `@sha256:` digest, then a smoke request; the
       same sidecar image digest given to the API and to both sidecar jobs.
-- [ ] 9.6 _(setup)_ Docs: `docs/adr/0031-one-image-and-release-mechanics.md` (one image, `tsx` at
+- [x] 9.6 _(setup)_ Docs: `docs/adr/0031-one-image-and-release-mechanics.md` (one image, `tsx` at
       runtime, images outside OpenTofu, migrations as a job, the plan file applied exactly and the
       three pipeline identities; Alternatives: esbuild bundles, per-job images, OpenTofu-owned images)
       and the deployment section of `docs/security/secrets.md` with the GitHub settings checklist of
