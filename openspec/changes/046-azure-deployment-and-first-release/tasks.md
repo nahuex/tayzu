@@ -633,7 +633,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
 
 ## 11. DAST of the identity document (I2)
 
-- [ ] 11.1 Targeted operations hit the seeded user, and exclusions are only for the untargetable
+- [x] 11.1 Targeted operations hit the seeded user, and exclusions are only for the untargetable
       (design D13, N17). Verify: `apps/api/src/dast-openapi.test.ts` (new) covers "Targeted
       operations hit the seeded user" (every `{user}` path parameter of the converted identity
       document carries the seeded target user as its example) and an exclusion that matches no
@@ -642,11 +642,11 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       reason": every identity exclusion matches an operation of `openapi/identity.openapi.json`, has a
       reason and names an existing covering test file, and no operation that can be sent to the target
       user is excluded.
-- [ ] 11.2 The script scans both documents (design D13). Verify: `apps/api/src/dast-script.test.ts`
+- [x] 11.2 The script scans both documents (design D13). Verify: `apps/api/src/dast-script.test.ts`
       (extended) covers "Both documents are scanned" (the identity document converted with the
       exclusions and a second API scan over it, against a throwaway tenant of the local CI stack, the
       non-sending sender and the mount switch on) and "The identity scan sends no mail".
-- [ ] 11.3 The coverage check covers identity operations (design D13). Verify:
+- [x] 11.3 The coverage check covers identity operations (design D13). Verify:
       `apps/api/src/dast-coverage.test.ts` (extended) covers "An unlisted new operation fails the scan"
       (a scratch document with an extra operation fails, naming it) and a non-excluded identity
       operation with no 2xx failing; `scripts/ci/zap-seed.ts` seeds the target user, covered by

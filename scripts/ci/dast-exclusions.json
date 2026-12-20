@@ -1,9 +1,46 @@
 {
   "exclusions": [
     {
+      "document": "identity",
       "method": "DELETE",
       "path": "/v1/organization",
-      "reason": "Destructive: starts the deletion of the scanned organization. Covered by integration tests instead (045 design D6, SEC12)."
+      "reason": "Destructive: starts the deletion of the scanned organization (045 design D6, SEC12).",
+      "coveredBy": "apps/api/src/identity/org-deletion.int.test.ts"
+    },
+    {
+      "document": "identity",
+      "method": "DELETE",
+      "path": "/v1/service-accounts/{user}",
+      "reason": "Untargetable: the seeded target user is a human, and the scan seeds no service account to delete (046 Q110).",
+      "coveredBy": "apps/api/src/identity/service-accounts.int.test.ts"
+    },
+    {
+      "document": "identity",
+      "method": "POST",
+      "path": "/v1/credentials/{credential}/revoke",
+      "reason": "Untargetable: the seed creates no machine credential, so the scan has no credential id to send (046 Q110).",
+      "coveredBy": "apps/api/src/identity/credentials.int.test.ts"
+    },
+    {
+      "document": "identity",
+      "method": "POST",
+      "path": "/v1/credentials/{credential}/rotate",
+      "reason": "Untargetable: the seed creates no machine credential, so the scan has no credential id to send (046 Q110).",
+      "coveredBy": "apps/api/src/identity/credentials.int.test.ts"
+    },
+    {
+      "document": "identity",
+      "method": "POST",
+      "path": "/v1/users/invitations/{invitation}/cancel",
+      "reason": "Untargetable: the seed creates no invitation, so the scan has no invitation id to send (046 Q110).",
+      "coveredBy": "apps/api/src/invitations.int.test.ts"
+    },
+    {
+      "document": "identity",
+      "method": "POST",
+      "path": "/v1/users/invitations/{invitation}/resend",
+      "reason": "Untargetable: the seed creates no invitation, so the scan has no invitation id to send (046 Q110).",
+      "coveredBy": "apps/api/src/invitations.int.test.ts"
     }
   ]
 }

@@ -1,0 +1,39 @@
+{
+  "bodies": [
+    {
+      "method": "POST",
+      "path": "/v1/credentials",
+      "body": { "name": "zap-scan", "kind": "integration" }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/service-accounts",
+      "body": { "identifier": "svc-zap-scan", "role": "member" }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/users",
+      "body": { "email": "zap-created@example.test", "name": "ZAP Created", "role": "member" }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/users/invitations",
+      "body": { "email": "zap-invited@example.test", "role": "member" }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/users/{user}/mfa/reset",
+      "body": { "reason": "device_replaced" }
+    },
+    {
+      "method": "POST",
+      "path": "/v1/users/{user}/sso-account",
+      "body": { "subject": "zap-scan-subject" }
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/users/{user}/status",
+      "body": { "status": "Active" }
+    }
+  ]
+}

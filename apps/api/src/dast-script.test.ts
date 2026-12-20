@@ -468,9 +468,13 @@ function prepareZapFunction(): string {
 }
 
 interface DastExclusion {
+  /** 046 Q110: the base name of `openapi/<document>.openapi.json` the entry applies to. */
+  readonly document: string;
   readonly method: string;
   readonly path: string;
   readonly reason: string;
+  /** 046 Q110: the repo-relative path of the test file that covers the operation instead. */
+  readonly coveredBy: string;
 }
 
 /** The expected surface of `scripts/ci/dast-openapi.ts`. */
@@ -537,13 +541,21 @@ describe('dast.sh excludes destructive routes from the API scan (045 task 8.2)',
     expect(identity, 'the committed identity document').toBeDefined();
     expect(operationKeys(identity as OpenApiDocument)).toContain('DELETE /v1/organization');
 
+    // 046 Q110: each document is converted with its own entries only.
+    const entriesOf = (name: string): DastExclusion[] =>
+      exclusions.filter((entry) => `${entry.document}.openapi.json` === name);
     for (const [name, document] of documents) {
-      const filtered = excludeOperations(document, exclusions) as unknown as OpenApiDocument;
-      const expected = operationKeys(document).filter((key) => !excluded.has(key));
+      const own = entriesOf(name);
+      const ownKeys = new Set(own.map((entry) => `${entry.method} ${entry.path}`));
+      const filtered = excludeOperations(document, own) as unknown as OpenApiDocument;
+      const expected = operationKeys(document).filter((key) => !ownKeys.has(key));
 
       expect(operationKeys(filtered).sort(), name).toEqual(expected.sort());
     }
-    const filteredIdentity = excludeOperations(identity, exclusions) as unknown as OpenApiDocument;
+    const filteredIdentity = excludeOperations(
+      identity,
+      entriesOf('identity.openapi.json'),
+    ) as unknown as OpenApiDocument;
     expect(filteredIdentity.paths['/v1/organization']?.['delete']).toBeUndefined();
   });
 
@@ -561,7 +573,17 @@ describe('dast.sh excludes destructive routes from the API scan (045 task 8.2)',
     const scratch = join(mkdtempSync(join(tmpdir(), 'dast-exclusions-')), 'exclusions.json');
     writeFileSync(
       scratch,
-      JSON.stringify({ exclusions: [{ method: 'DELETE', path: '/v1/organization', reason: ' ' }] }),
+      JSON.stringify({
+        exclusions: [
+          {
+            document: 'identity',
+            method: 'DELETE',
+            path: '/v1/organization',
+            reason: ' ',
+            coveredBy: 'apps/api/src/dast-exclusions.test.ts',
+          },
+        ],
+      }),
     );
     expect(() => readDastExclusions(scratch)).toThrow();
   });
@@ -716,5 +738,179 @@ describe('dast.sh serves the web app to the ZAP baseline (003 task 4.7, design D
     const scanAt = job.indexOf('zaproxy/action-baseline@');
     expect(upAt).toBeGreaterThan(-1);
     expect(scanAt).toBeGreaterThan(upAt);
+  });
+});
+
+/**
+ * `046` task 11.2 (design D13; Resolved decision Q110, open to Checkpoint 2): `dast.sh`
+ * scans the identity document as well as the catalog document.
+ *
+ * - `prepare_zap` converts `openapi/identity.openapi.json` with `$EXCLUSIONS_FILE` into
+ *   `$ZAP_WORK/identity.openapi.json`, after it has read `ZAP_TARGET_USER_ID` (written by
+ *   the seed into its env file) and with it, so every `{user}` parameter is the seeded
+ *   target user (see `dast-openapi.test.ts` for the converter's contract).
+ * - `api_scan` runs a second `zap-api-scan.py` pass, `-t identity.openapi.json`, with the
+ *   same safe mode, origin, CSRF replacer and hook as the catalog pass, its own reports,
+ *   after a step-up refresh, and the coverage check then reads the message files of both
+ *   passes.
+ * - The identity pass runs against the one `up()` stack, whose sender is non-sending
+ *   (`EMAIL_PROVIDER=none`) and whose identity routes are mounted
+ *   (`MOUNT_IDENTITY_ROUTES=true`); nothing in the scan steps changes either.
+ */
+describe('dast.sh scans the identity document (046 task 11.2, design D13)', () => {
+  const codeLines = shellCodeLines(script);
+
+  /** The raw shell lines of the converter, each with its resolved form. */
+  function converterLines(): { raw: string; resolved: string }[] {
+    return codeLines.flatMap((line, at) =>
+      line.includes('scripts/ci/dast-openapi.ts')
+        ? [{ raw: line, resolved: resolveShellValue(codeLines, at, line) }]
+        : [],
+    );
+  }
+
+  /** The `zap-api-scan.py` invocations of `api_scan`, continuations joined. */
+  function apiScanRuns(): string[] {
+    return shellCodeLines(shellFunctionBody('api_scan')).filter((line) =>
+      line.includes('zap-api-scan.py'),
+    );
+  }
+
+  function runFor(document: string): string | undefined {
+    return apiScanRuns().find((line) =>
+      new RegExp(`zap-api-scan\\.py\\s+-t\\s+${document}\\.openapi\\.json(\\s|$)`).test(line),
+    );
+  }
+
+  it('Both documents are scanned: prepare_zap converts the identity document with the exclusions, for the seeded target user', () => {
+    const lines = converterLines();
+    const catalog = lines.find(({ resolved }) => resolved.includes('openapi/catalog.openapi.json'));
+    const identity = lines.find(({ resolved }) =>
+      resolved.includes('openapi/identity.openapi.json'),
+    );
+    expect(catalog, 'the catalog document is converted').toBeDefined();
+    expect(identity, 'the identity document is converted').toBeDefined();
+    const raw = identity?.raw ?? '';
+    expect(raw).toMatch(/\$\{?EXCLUSIONS_FILE\}?/);
+    expect(raw).toMatch(/\$\{?ZAP_WORK\}?\/identity\.openapi\.json/);
+
+    // The conversion runs in prepare_zap, after the seed's env file has been read
+    // (ZAP_TARGET_USER_ID among its keys), and passes the target user on.
+    const prepare = prepareZapFunction();
+    const firstLine = raw.trim().slice(0, 40);
+    const at = prepare.indexOf(firstLine);
+    expect(at, 'the identity conversion is in prepare_zap').toBeGreaterThan(-1);
+    const readLoopStart = prepare.indexOf('while IFS= read -r line');
+    const readLoopEnd = prepare.indexOf('done <"$env_file"');
+    expect(readLoopStart).toBeGreaterThan(-1);
+    expect(readLoopEnd).toBeGreaterThan(readLoopStart);
+    expect(prepare.slice(readLoopStart, readLoopEnd)).toMatch(/ZAP_TARGET_USER_ID/);
+    expect(readLoopEnd, 'the env file is read before the conversion').toBeLessThan(at);
+    expect(prepare.slice(0, at) + raw).toMatch(/ZAP_TARGET_USER_ID/);
+  });
+
+  it('Both documents are scanned: api_scan runs a second API scan over the identity document, like the catalog one', () => {
+    const catalog = runFor('catalog');
+    const identity = runFor('identity');
+    expect(catalog, 'the catalog API scan').toBeDefined();
+    expect(identity, 'the identity API scan').toBeDefined();
+
+    for (const flag of [
+      /\s-f openapi(\s|$)/,
+      /\s-S(\s|$)/,
+      /\s-O "?http:\/\/localhost:\$\{API_PORT\}"?(\s|$)/,
+      /\s-z "\$csrf"(\s|$)/,
+      /\s--hook \/zap\/wrk\/zap-api-hook\.py(\s|$)/,
+    ]) {
+      expect(identity ?? '', String(flag)).toMatch(flag);
+    }
+
+    // Each pass writes its own reports.
+    const reportOf = (line: string | undefined): string | undefined =>
+      /\s-J\s+(\S+)/.exec(line ?? '')?.[1];
+    expect(reportOf(identity)).toBeDefined();
+    expect(reportOf(identity)).not.toBe(reportOf(catalog));
+
+    // The high-risk identity operations run on a renewed step-up.
+    const body = shellFunctionBody('api_scan');
+    const refreshAt = body.indexOf('zap-seed.ts --refresh');
+    const identityAt = body.search(/zap-api-scan\.py\s+-t\s+identity\.openapi\.json/);
+    expect(refreshAt).toBeGreaterThan(-1);
+    expect(identityAt).toBeGreaterThan(refreshAt);
+  });
+
+  it('Both documents are scanned: the coverage check reads the message files of both passes', () => {
+    const body = shellFunctionBody('api_scan');
+    const lines = shellCodeLines(body);
+    const identityAt = lines.findIndex((line) =>
+      /zap-api-scan\.py\s+-t\s+identity\.openapi\.json/.test(line),
+    );
+    expect(identityAt).toBeGreaterThan(-1);
+
+    const coverageLines = lines
+      .map((line, at) => ({ line, at }))
+      .filter(({ line }) => line.includes('scripts/ci/dast-coverage.ts'));
+    expect(coverageLines.length).toBeGreaterThan(0);
+    const messageFiles = new Set(
+      coverageLines.flatMap(({ line }) =>
+        [...line.matchAll(/([A-Za-z0-9_.-]*messages[A-Za-z0-9_.-]*\.json)/g)].map(
+          (match) => match[1],
+        ),
+      ),
+    );
+    expect(messageFiles.size, [...messageFiles].join(', ')).toBeGreaterThanOrEqual(2);
+    // The check runs once the identity pass has written its messages.
+    expect(coverageLines.some(({ at }) => at > identityAt)).toBe(true);
+  });
+
+  it('The identity scan sends no mail: it runs against the up() stack with the non-sending sender and the mount switch on', () => {
+    expect(runFor('identity'), 'the identity API scan').toBeDefined();
+
+    // No scan step starts a second API or changes the sender or the mount switch.
+    for (const name of ['prepare_zap', 'run_zap', 'api_scan']) {
+      const body = shellFunctionBody(name);
+      expect(body, name).not.toMatch(/@tayzu\/api\s+start/);
+      expect(body, name).not.toMatch(/EMAIL_PROVIDER/);
+      expect(body, name).not.toMatch(/MOUNT_IDENTITY_ROUTES/);
+    }
+
+    // The up() stack: the non-sending sender and the identity routes mounted, everywhere.
+    const up = upFunction();
+    expect(up).toMatch(/^\s*export EMAIL_PROVIDER=["']?none["']?\s*$/m);
+    expect(up).toMatch(/^\s*export MOUNT_IDENTITY_ROUTES=["']?true["']?\s*$/m);
+    const providers = [...script.matchAll(/EMAIL_PROVIDER=["']?([^"'\s]*)/g)].map((m) => m[1]);
+    for (const value of providers) expect(value).toBe('none');
+    const mounts = [...script.matchAll(/MOUNT_IDENTITY_ROUTES=["']?([^"'\s]*)/g)].map((m) => m[1]);
+    for (const value of mounts) expect(value).toBe('true');
+
+    // The scan targets that stack: `all` brings it up first, on the port the scan uses.
+    expect(up).toMatch(/^\s*export PORT="\$API_PORT"\s*$/m);
+    const all = allCase();
+    const upAt = all.search(/^\s*up\s*$/m);
+    const apiScanAt = all.search(/^\s*api_scan\s*$/m);
+    expect(upAt).toBeGreaterThan(-1);
+    expect(apiScanAt).toBeGreaterThan(upAt);
+  });
+});
+
+/**
+ * `046` Resolved decision Q111 (amends D13 and Q110): `dast.sh` hands the converter the
+ * committed identity example bodies as its optional 4th argument, for the identity
+ * document only (see `dast-openapi-bodies.test.ts` for the converter's contract).
+ */
+describe('dast.sh passes the identity example bodies to the converter (046 Q111)', () => {
+  it('names the bodies file and passes it only to the identity conversion, after the output', () => {
+    expect(script).toMatch(/^IDENTITY_BODIES_FILE="scripts\/ci\/dast-identity-bodies\.json"$/m);
+    const lines = shellCodeLines(prepareZapFunction()).filter((line) =>
+      line.includes('scripts/ci/dast-openapi.ts'),
+    );
+    const identity = lines.filter((line) => line.includes('identity.openapi.json'));
+    const catalog = lines.filter((line) => line.includes('catalog.openapi.json'));
+    expect(identity).toHaveLength(1);
+    expect(catalog).toHaveLength(1);
+    expect(identity[0]).toMatch(
+      /"\$\{?ZAP_WORK\}?\/identity\.openapi\.json"\s+"\$\{?IDENTITY_BODIES_FILE\}?"\s*\)?\s*$/,
+    );
+    expect(catalog[0]).not.toMatch(/IDENTITY_BODIES_FILE|dast-identity-bodies/);
   });
 });

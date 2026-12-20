@@ -309,6 +309,9 @@ const SCHEMAS = {
   deleteOrganization: ORG_DELETION_INPUT_SCHEMA,
 } satisfies Record<string, InputSchema>;
 
+/** The input schemas, for the DAST example bodies test (046 Q111). */
+export { SCHEMAS as IDENTITY_INPUT_SCHEMAS };
+
 /**
  * Parses the detailed input of a request. oRPC's `detailed` structure also carries the
  * request `headers`; no procedure reads them (the session travels in the host context),
