@@ -657,7 +657,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
 
 ## 12. Runbooks, the release checklist and docs
 
-- [ ] 12.1 The release checklist and the rehearsal runbook (design D14, "Gates handed to `049`").
+- [x] 12.1 The release checklist and the rehearsal runbook (design D14, "Gates handed to `049`").
       Verify: `apps/api/src/release-checklist.test.ts` covers "Every Azure-only gate is in the
       checklist": `docs/release/first-release-checklist.md` and `docs/release/rehearsal-runbook.md`
       name each gate of the design's list once, each with an evidence field, an owner and an order;
