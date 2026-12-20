@@ -1125,6 +1125,7 @@ function digestViolations(text: string): string[] {
   };
   const appRepo = repoOf(/^(?:\.\/)?Dockerfile$/);
   const sidecarRepo = repoOf(/(?:^|\/)config\/cerbos\/Dockerfile$/);
+  const collectorRepo = repoOf(COLLECTOR_DOCKERFILE);
   for (const setting of settings) {
     const where = `the ${setting.container} image of ${setting.file}`;
     if (setting.ref === undefined) {
@@ -1137,7 +1138,13 @@ function digestViolations(text: string): string[] {
       continue;
     }
     const repo = shellNorm(ref[1] ?? '');
-    const expected = setting.container === SIDECAR_CONTAINER ? sidecarRepo : appRepo;
+    // Q114: the collector's container takes the collector image; the others keep theirs.
+    const expected =
+      setting.container === SIDECAR_CONTAINER
+        ? sidecarRepo
+        : setting.container === COLLECTOR_CONTAINER
+          ? collectorRepo
+          : appRepo;
     if (repo !== expected) violations.push(`${where} is from ${repo}, not ${String(expected)}`);
     const digest =
       ref[2] !== undefined
@@ -1307,6 +1314,249 @@ function digestFromPush(
     );
     return write !== null && !COMMIT_SHA.test(write[1] ?? '');
   });
+}
+
+// ---------------------------------------------------------------------------
+// Q114 (amends D7, D9): the release deploys the collector image too.
+// ---------------------------------------------------------------------------
+//
+// The release role is assigned on `tayzu-otel-collector`, and the collector app runs
+// the image of `config/otel-collector/Dockerfile`. Red phase: the release builds and
+// updates the API and sidecar images only. The rule: the push step that builds the
+// two other images also builds and pushes `<registry>/tayzu-otel-collector:<commit>`
+// and captures its digest through `RepoDigests`; the release generates the collector's
+// YAML with `az containerapp show --name tayzu-otel-collector --output yaml > <file>`,
+// sets the `otel-collector` container to `<registry>/tayzu-otel-collector@<digest>`
+// with `yq`, strips from it every field it strips from the API's YAML (secrets and the
+// read-only fields), and updates the app exactly once with `--yaml`, before the API.
+
+const COLLECTOR_APP = 'tayzu-otel-collector';
+const COLLECTOR_CONTAINER = 'otel-collector';
+const COLLECTOR_DOCKERFILE = /(?:^|\/)config\/otel-collector\/Dockerfile$/;
+const SECRETS_PATH = '.properties.configuration.secrets';
+
+/** A shell path with its quotes removed, normalized like `shellNorm`. */
+function pathNorm(value: string): string {
+  return shellNorm(value.replace(/["']/g, ''));
+}
+
+/** Whether the shell glob `pattern` (`*` within one path segment) names `file`. */
+function globCovers(pattern: string, file: string): boolean {
+  const source = pattern
+    .split('*')
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+    .join('[^/]*');
+  return new RegExp(`^${source}$`).test(file);
+}
+
+interface Strip {
+  paths: string[];
+  file: string;
+  position: number;
+}
+
+/** Every `yq -i '... del(<path>) ...' <file>` of the job, the loop variable of `<file>` expanded. */
+function strips(job: YamlNode): Strip[] {
+  const found: Strip[] = [];
+  stepsOf(job).forEach((step, stepIndex) => {
+    const text = joined(runOf(step));
+    for (const match of text.matchAll(
+      /\byq\s+(?:-i|--inplace)\s+'([^']*)'\s+("[^"]*"|'[^']*'|[^\s;|&]+)/g,
+    )) {
+      const paths = [...(match[1] ?? '').matchAll(/\bdel\(\s*([^)]+?)\s*\)/g)].map(
+        (m) => m[1] ?? '',
+      );
+      if (paths.length === 0) continue;
+      for (const file of expandLoop(text, match.index, unquote(match[2] ?? ''))) {
+        found.push({ paths, file: pathNorm(file), position: stepIndex * 1_000_000 + match.index });
+      }
+    }
+  });
+  return found;
+}
+
+/** The paths deleted from `file` after `after` and before `before`. */
+function strippedFrom(all: Strip[], file: string, after: number, before: number): Set<string> {
+  return new Set(
+    all
+      .filter((s) => s.position > after && s.position < before && globCovers(s.file, file))
+      .flatMap((s) => s.paths),
+  );
+}
+
+interface Show {
+  names: string[];
+  output: string | undefined;
+  file: string;
+  position: number;
+}
+
+/** Every `az containerapp show ... > <file>` of the job. */
+function shows(job: YamlNode): Show[] {
+  const found: Show[] = [];
+  stepsOf(job).forEach((step, stepIndex) => {
+    const text = joined(runOf(step));
+    for (const match of text.matchAll(
+      /\baz\s+containerapp\s+show\b([^\n;|&>]*)>\s*("[^"]*"|'[^']*'|[^\s;|&]+)/g,
+    )) {
+      const args = match[1] ?? '';
+      found.push({
+        names: resolveNames(text, match.index, argValue(args, ['--name', '-n'])),
+        output: argValue(args, ['--output', '-o']),
+        file: pathNorm(unquote(match[2] ?? '')),
+        position: stepIndex * 1_000_000 + match.index,
+      });
+    }
+  });
+  return found;
+}
+
+function collectorReleaseViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const release = single(root, 'release-');
+  if (typeof release === 'string') return [release];
+  const violations: string[] = [];
+  const steps = stepsOf(release);
+
+  // The image: built and pushed next to the two others, tagged with the commit.
+  const builds = dockerBuilds(release);
+  const collector = builds.filter((b) => COLLECTOR_DOCKERFILE.test(b.file));
+  const app = builds.find((b) => /^(?:\.\/)?Dockerfile$/.test(b.file));
+  if (collector.length !== 1) {
+    return [`the release builds the collector image ${String(collector.length)} times, not once`];
+  }
+  const build = collector[0] as DockerBuild;
+  const buildStep = Math.floor(build.position / 1_000_000);
+  if (!new RegExp(`/${COLLECTOR_APP}:`).test(build.tag) || !COMMIT_SHA.test(build.tag)) {
+    violations.push(
+      `the collector image is tagged ${build.tag}, not <registry>/${COLLECTOR_APP}:<commit>`,
+    );
+  }
+  const pushes = [
+    ...joined(runOf(steps[buildStep] as YamlNode)).matchAll(
+      /\bdocker\s+push\s+("[^"]*"|'[^']*'|\S+)/g,
+    ),
+  ].map((m) => unquote(m[1] ?? ''));
+  if (!build.push && !pushes.includes(build.tag)) {
+    violations.push('the push step does not push the collector image');
+  }
+  if (app !== undefined && Math.floor(app.position / 1_000_000) !== buildStep) {
+    violations.push('the collector image is not built in the step that builds the other images');
+  }
+
+  // The digest: captured through RepoDigests in the push step.
+  const pushText = joined(runOf(steps[buildStep] as YamlNode));
+  const inspected = [
+    ...pushText.matchAll(/(\w+)="?\$\(\s*docker\s+(?:image\s+)?inspect\b([^\n]*)\)/g),
+  ]
+    .filter((m) => /\bRepoDigests\b/.test(m[2] ?? '') && (m[2] ?? '').includes(build.tag))
+    .map((m) => m[1] ?? '');
+  if (inspected.length === 0) {
+    violations.push('the push step does not read the collector digest from RepoDigests');
+  }
+  const repo = shellNorm(build.tag.replace(/:[^/:]*$/, ''));
+
+  // The YAML: shown, given the image by digest, stripped, then used once before the API.
+  const calls = azCalls(release).filter((c) => c.kind === 'update');
+  const targets = calls.flatMap((c) =>
+    c.targets.filter((t) => t.name === COLLECTOR_APP).map((t) => ({ call: c, file: t.file })),
+  );
+  if (targets.length !== 1) {
+    violations.push(`${COLLECTOR_APP} is updated ${String(targets.length)} times, not once`);
+  }
+  for (const job of jobsOf(root)) {
+    for (const step of stepsOf(job)) {
+      for (const command of joined(runOf(step)).matchAll(/\baz\s+containerapp\b[^\n;|&]*/g)) {
+        if (command[0].includes(COLLECTOR_APP) && /\s(?:--image|-i)(?:=|\s|$)/.test(command[0])) {
+          violations.push(`job ${jobName(job)} updates ${COLLECTOR_APP} with --image`);
+        }
+      }
+    }
+  }
+  const target = targets[0];
+  if (target === undefined) return violations;
+  if (target.file === undefined) {
+    violations.push(`the update of ${COLLECTOR_APP} does not use --yaml`);
+    return violations;
+  }
+  const file = pathNorm(target.file);
+  const update = target.call.position;
+  const api = calls.find((c) => c.names.includes(API_APP));
+  if (api !== undefined && api.position <= update) {
+    violations.push(`${API_APP} is updated before ${COLLECTOR_APP}, which it sends telemetry to`);
+  }
+
+  const shown = shows(release).filter((s) => s.file === file && s.position < update);
+  const show = shown[shown.length - 1];
+  if (show === undefined || !show.names.includes(COLLECTOR_APP) || show.output !== 'yaml') {
+    violations.push(
+      `${file} is not written by az containerapp show --name ${COLLECTOR_APP} --output yaml`,
+    );
+  }
+  const from = show?.position ?? -1;
+
+  const settings = imageSettings(root, release).filter(
+    (s) => pathNorm(s.file) === file && s.position > from && s.position < update,
+  );
+  const own = settings.filter((s) => s.container === COLLECTOR_CONTAINER);
+  if (own.length === 0) {
+    violations.push(
+      `${COLLECTOR_APP} is not given an image for its ${COLLECTOR_CONTAINER} container`,
+    );
+  }
+  for (const s of settings.filter((x) => x.container !== COLLECTOR_CONTAINER)) {
+    violations.push(`${COLLECTOR_APP}'s YAML sets the image of a ${s.container} container`);
+  }
+  for (const s of own) {
+    const ref = DIGEST_REF.exec(s.ref ?? '');
+    if (ref === null) {
+      violations.push(`the collector image is ${String(s.ref)}, not <registry>/<repo>@<digest>`);
+      continue;
+    }
+    if (shellNorm(ref[1] ?? '') !== repo) {
+      violations.push(`the collector image is from ${shellNorm(ref[1] ?? '')}, not ${repo}`);
+    }
+    const digest =
+      ref[2] !== undefined
+        ? { name: ref[2], file: 'GITHUB_ENV', id: undefined }
+        : { name: ref[4] ?? '', file: 'GITHUB_OUTPUT', id: ref[3] };
+    const write = new RegExp(`\\b${digest.name}=([^\\n]*)>>\\s*"?\\$\\{?${digest.file}\\}?"?`).exec(
+      pushText,
+    );
+    const fromInspect =
+      write !== null && inspected.some((v) => new RegExp(`\\$\\{?${v}\\b`).test(write[1] ?? ''));
+    if (!digestFromPush(release, s.stepIndex, digest) || !fromInspect) {
+      violations.push(`the collector digest ${digest.name} is not the RepoDigests of its push`);
+    }
+  }
+
+  const all = strips(release);
+  const apiFile = api?.targets.find((t) => t.name === API_APP)?.file;
+  const apiShow =
+    apiFile === undefined
+      ? undefined
+      : shows(release)
+          .filter((s) => s.file === pathNorm(apiFile) && s.position < (api?.position ?? 0))
+          .pop();
+  const required = new Set([SECRETS_PATH]);
+  if (api !== undefined && apiFile !== undefined) {
+    for (const path of strippedFrom(
+      all,
+      pathNorm(apiFile),
+      apiShow?.position ?? -1,
+      api.position,
+    )) {
+      required.add(path);
+    }
+  }
+  const stripped = strippedFrom(all, file, from, update);
+  const missing = [...required].filter((path) => !stripped.has(path)).sort();
+  if (missing.length > 0) {
+    violations.push(
+      `${COLLECTOR_APP}'s YAML keeps ${missing.join(', ')}, which the update must not send`,
+    );
+  }
+  return violations;
 }
 
 // ---------------------------------------------------------------------------
@@ -2100,4 +2350,114 @@ describe('task 9.5 migrations first, then the release, by digest', () => {
       ],
     ],
   );
+});
+
+describe('Q114 the release deploys the collector image (amends D7, D9)', () => {
+  it("builds and pushes tayzu-otel-collector:<commit> from config/otel-collector/Dockerfile next to the two other images, reads its digest from RepoDigests, and updates tayzu-otel-collector once, before the API, with --yaml from a shown YAML that names it by digest and is stripped like the API's, never --image", () => {
+    expect(onRealFile(collectorReleaseViolations)).toEqual([]);
+  });
+
+  selfTest({ collectorRelease: collectorReleaseViolations }, [
+    [
+      'no collector build',
+      collectorReleaseViolations,
+      () =>
+        mutate([
+          '          docker build -f config/otel-collector/Dockerfile -t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .\n',
+          '',
+        ]),
+    ],
+    [
+      'a collector image not tagged by commit',
+      collectorReleaseViolations,
+      () =>
+        mutate([
+          '-t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .',
+          '-t "$REGISTRY/tayzu-otel-collector:latest" .',
+        ]),
+    ],
+    [
+      'a collector image not pushed',
+      collectorReleaseViolations,
+      () => mutate(['          docker push "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA"\n', '']),
+    ],
+    [
+      'a collector digest not from RepoDigests',
+      collectorReleaseViolations,
+      () =>
+        mutate([
+          `collector="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA")"`,
+          `collector="$(docker inspect --format '{{.Id}}' "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA")"`,
+        ]),
+    ],
+    [
+      'a collector image by tag',
+      collectorReleaseViolations,
+      () =>
+        mutate([
+          'export COLLECTOR_IMAGE="$REGISTRY/tayzu-otel-collector@${COLLECTOR_DIGEST}"',
+          'export COLLECTOR_IMAGE="$REGISTRY/tayzu-otel-collector:${GITHUB_SHA}"',
+        ]),
+    ],
+    [
+      'a collector YAML not shown from the collector app',
+      collectorReleaseViolations,
+      () =>
+        mutate([
+          'az containerapp show --name tayzu-otel-collector',
+          'az containerapp show --name tayzu-api',
+        ]),
+    ],
+    [
+      'a collector YAML that keeps the secrets and read-only fields',
+      collectorReleaseViolations,
+      () =>
+        mutate([
+          'for file in "$RUNNER_TEMP"/revisions/*.yaml; do',
+          'for file in "$RUNNER_TEMP"/revisions/tayzu-api.yaml; do',
+        ]),
+    ],
+    [
+      'a collector YAML stripped of fewer fields than the API',
+      collectorReleaseViolations,
+      () =>
+        mutate([
+          '            "$RUNNER_TEMP/revisions/tayzu-api.yaml"\n          az containerapp show --name tayzu-otel-collector',
+          '            "$RUNNER_TEMP/revisions/tayzu-api.yaml"\n          yq -i \'del(.properties.template.revisionSuffix)\' "$RUNNER_TEMP/revisions/tayzu-api.yaml"\n          az containerapp show --name tayzu-otel-collector',
+        ]),
+    ],
+    [
+      'the collector updated with --image',
+      collectorReleaseViolations,
+      () =>
+        mutate([
+          '--yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"',
+          '--container-name otel-collector --image "$REGISTRY/tayzu-otel-collector@${COLLECTOR_DIGEST}"',
+        ]),
+    ],
+    [
+      'the collector updated twice',
+      collectorReleaseViolations,
+      () =>
+        mutate([
+          '--yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"',
+          '--yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"\n          az containerapp update --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \\\n            --yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"',
+        ]),
+    ],
+    [
+      'the collector updated after the API',
+      collectorReleaseViolations,
+      () =>
+        mutate(
+          [
+            '          az containerapp update --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \\\n            --yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"\n',
+            '          true\n',
+          ],
+          [
+            '            --yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"\n\n      - name: Smoke',
+            '            --yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"\n          az containerapp update --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \\\n            --yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"\n\n      - name: Smoke',
+          ],
+        ),
+    ],
+  ]);
 });

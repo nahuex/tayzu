@@ -1821,3 +1821,329 @@ describe('the image rules of this file reject what they guard', () => {
     ]);
   });
 });
+
+// ===========================================================================
+// 046 Q114 (amends D7): the collector image is built, given an SBOM and scanned.
+// ===========================================================================
+//
+// D7 and Q48 require "an SBOM and a failing vulnerability scan per image", and the
+// release deploys a third image, `config/otel-collector/Dockerfile`. Red phase: the
+// image job and the image step of local.sh build only the API and sidecar images.
+//
+// The collector image is built either by a `docker build -f
+// config/otel-collector/Dockerfile -t <tag>` line of the job (or of local.sh's image
+// step), or by `image-smoke.sh` itself; exactly one of them builds it. Then `syft.sh`
+// scans that tag once (`<tag>` or `docker:<tag>`) after the build, the SBOM is uploaded,
+// and the one `image-scan.sh` call scans it. Nothing on that path has `if:`,
+// `continue-on-error` or a tolerated failure.
+
+const COLLECTOR_DOCKERFILE_PATH = 'config/otel-collector/Dockerfile';
+const COLLECTOR_DOCKERFILE = /(?:^|\/)config\/otel-collector\/Dockerfile$/;
+const COLLECTOR_PROBES = [COLLECTOR_DOCKERFILE_PATH, 'config/otel-collector/config.yaml'];
+
+/** The value of the first of `flags` in a word list (`-t x`, `-t=x`, `--tag x`). */
+function flagWord(words: readonly string[], flags: readonly string[]): string | undefined {
+  for (let i = 0; i < words.length; i += 1) {
+    const word = words[i] ?? '';
+    for (const flag of flags) {
+      if (word === flag) return words[i + 1];
+      if (word.startsWith(`${flag}=`)) return word.slice(flag.length + 1);
+    }
+  }
+  return undefined;
+}
+
+interface CollectorBuildLine {
+  /** The index of the line in `lines`. */
+  index: number;
+  tag: string;
+  line: string;
+}
+
+/** Every `docker [buildx] build` line of `lines` whose Dockerfile is the collector's. */
+function collectorBuildLines(
+  lines: readonly string[],
+  resolve: (word: string) => string,
+): CollectorBuildLine[] {
+  const found: CollectorBuildLine[] = [];
+  lines.forEach((line, index) => {
+    const words = shellWords(line.trim());
+    const at = words.findIndex(
+      (w, i) =>
+        w === 'docker' &&
+        (words[i + 1] === 'build' || (words[i + 1] === 'buildx' && words[i + 2] === 'build')),
+    );
+    if (at === -1) return;
+    const rest = words.slice(at);
+    const file = resolve(flagWord(rest, ['-f', '--file']) ?? '');
+    if (!COLLECTOR_DOCKERFILE.test(file)) return;
+    found.push({ index, tag: resolve(flagWord(rest, ['-t', '--tag']) ?? ''), line: line.trim() });
+  });
+  return found;
+}
+
+/** image-smoke.sh's assignments, its `SMOKE_*` inputs overridden by `overrides`. */
+function smokeVars(smokeText: string, overrides: ReadonlyMap<string, string>): Map<string, string> {
+  const vars = shellAssignments(smokeText);
+  for (const [key, value] of overrides) if (key.startsWith('SMOKE_')) vars.set(key, value);
+  return vars;
+}
+
+interface CiCollectorBuild {
+  tag: string;
+  stepIndex: number;
+  line: string;
+}
+
+/** The collector builds the job runs: its own docker build lines and image-smoke.sh's. */
+function ciCollectorBuilds(root: YamlNode, job: YamlNode, smokeText: string): CiCollectorBuild[] {
+  const builds: CiCollectorBuild[] = [];
+  stepsOf(job).forEach((step, stepIndex) => {
+    const env = stepEnv(root, job, step);
+    for (const b of collectorBuildLines(shellCodeLines(runOf(step)), (w) =>
+      expandCi(w, env, true),
+    )) {
+      builds.push({ tag: b.tag, stepIndex, line: b.line });
+    }
+    if (isImageSmoke(step)) {
+      const vars = smokeVars(smokeText, env);
+      for (const b of collectorBuildLines(shellCodeLines(smokeText), (w) => expandShell(w, vars))) {
+        builds.push({ tag: b.tag, stepIndex, line: `image-smoke.sh: ${b.line}` });
+      }
+    }
+  });
+  return builds;
+}
+
+/** The image job builds the collector image once, Syft scans it once, and image-scan.sh fails on it. */
+function ciCollectorViolations(root: YamlNode, job: YamlNode, smokeText: string): string[] {
+  const steps = stepsOf(job);
+  const builds = ciCollectorBuilds(root, job, smokeText);
+  if (builds.length !== 1) {
+    return [
+      `the image job builds ${COLLECTOR_DOCKERFILE_PATH} ${String(builds.length)} times, not once`,
+    ];
+  }
+  const build = builds[0] as CiCollectorBuild;
+  const violations: string[] = [];
+  if (build.tag === '') violations.push('the collector build names no -t tag');
+  const buildStep = steps[build.stepIndex] ?? parseYaml('');
+  if (child(buildStep, 'continue-on-error') !== undefined) {
+    violations.push('the step that builds the collector image has continue-on-error');
+  }
+  if (child(buildStep, 'if') !== undefined) {
+    violations.push('the step that builds the collector image has an if: condition');
+  }
+  if (TOLERATED_FAILURE.test(build.line)) {
+    violations.push(`the collector build tolerates a failure: ${build.line}`);
+  }
+
+  const syft = scriptCalls(root, job, SYFT_SCRIPT).filter((c) =>
+    isImageSource(c.args[1] ?? '', build.tag),
+  );
+  const call = syft[0];
+  if (syft.length !== 1 || call === undefined) {
+    violations.push(
+      `syft.sh scans the collector image (${build.tag}) ${String(syft.length)} times, not once`,
+    );
+    return violations;
+  }
+  if (!call.exact || call.args.length !== 2) {
+    violations.push(`the collector syft.sh line is not exactly bash ${SYFT_SCRIPT} <sbom> <image>`);
+  }
+  if (call.stepIndex <= build.stepIndex) {
+    violations.push('syft.sh scans the collector image before it is built');
+  }
+  const syftStep = steps[call.stepIndex] ?? parseYaml('');
+  if (child(syftStep, 'continue-on-error') !== undefined || child(syftStep, 'if') !== undefined) {
+    violations.push('the collector syft.sh step has continue-on-error or an if: condition');
+  }
+  const out = call.args[0] ?? '';
+  const uploaded = steps.some(
+    (step, index) =>
+      isUpload(step) && index > call.stepIndex && uploadPaths(root, job, step).includes(out),
+  );
+  if (!uploaded)
+    violations.push(`no actions/upload-artifact step uploads the collector SBOM ${out}`);
+
+  const scans = scriptCalls(root, job, IMAGE_SCAN_SCRIPT).filter(
+    (s) => s.stepIndex > call.stepIndex && s.args.includes(out),
+  );
+  if (scans.length === 0) violations.push(`image-scan.sh does not scan the collector SBOM ${out}`);
+  for (const scan of scans) {
+    const scanStep = steps[scan.stepIndex] ?? parseYaml('');
+    if (child(scanStep, 'continue-on-error') !== undefined) {
+      violations.push('the image-scan.sh step over the collector SBOM has continue-on-error');
+    }
+    if (child(scanStep, 'if') !== undefined) {
+      violations.push('the image-scan.sh step over the collector SBOM has an if: condition');
+    }
+  }
+  return violations;
+}
+
+/** local.sh's image step builds the collector image once, Syft scans it and image-scan.sh fails on it. */
+function localCollectorViolations(text: string, smokeText: string): string[] {
+  const steps = localSteps(text).filter((s) => s.lines.some((l) => l.includes('image-smoke.sh')));
+  const step = steps[0];
+  if (steps.length !== 1 || step === undefined) {
+    return [`local.sh has ${String(steps.length)} steps that run image-smoke.sh, not one`];
+  }
+  const vars = shellAssignments(text);
+  const last = step.lines.length - 1;
+  const builds = collectorBuildLines(step.lines, (w) => expandShell(w, vars)).map((b) => ({
+    ...b,
+    own: true,
+  }));
+  const smoke = localCalls(step.lines, 'image-smoke.sh', text)[0];
+  if (smoke !== undefined) {
+    const sv = smokeVars(smokeText, vars);
+    for (const b of collectorBuildLines(shellCodeLines(smokeText), (w) => expandShell(w, sv))) {
+      builds.push({ index: smoke.index, tag: b.tag, line: b.line, own: false });
+    }
+  }
+  if (builds.length !== 1) {
+    return [
+      `the image step of local.sh builds ${COLLECTOR_DOCKERFILE_PATH} ${String(builds.length)} times, not once`,
+    ];
+  }
+  const build = builds[0] as (typeof builds)[number];
+  const violations: string[] = [];
+  if (build.tag === '') violations.push('the collector build names no -t tag');
+  if (build.own && !/\|\|\s*return\b/.test(build.line)) {
+    violations.push('the collector build of local.sh is not followed by || return');
+  }
+  const syft = localCalls(step.lines, 'syft.sh', text).filter(
+    (c) => c.args.length === 2 && isImageSource(c.args[1] ?? '', build.tag),
+  );
+  const call = syft[0];
+  if (syft.length !== 1 || call === undefined) {
+    violations.push(
+      `syft.sh scans the collector image (${build.tag}) ${String(syft.length)} times, not once`,
+    );
+    return violations;
+  }
+  if (call.index <= build.index)
+    violations.push('syft.sh scans the collector image before it is built');
+  if (!propagates(call, last))
+    violations.push('the collector syft.sh call is not followed by || return');
+  const out = call.args[0] ?? '';
+  const scans = localCalls(step.lines, 'image-scan.sh', text).filter(
+    (s) => s.index > call.index && s.args.includes(out),
+  );
+  if (scans.length === 0) violations.push(`image-scan.sh does not scan the collector SBOM ${out}`);
+  return violations;
+}
+
+describe('046 Q114: the image job builds, SBOMs and scans the collector image (amends D7)', () => {
+  it(`CI builds ${COLLECTOR_DOCKERFILE_PATH} once in the image job, and a change to it runs the workflow`, () => {
+    const root = workflow();
+    const job = requireImageJob();
+
+    expect(triggerViolations(root, COLLECTOR_PROBES)).toEqual([]);
+    expect(ciCollectorBuilds(root, job, read(IMAGE_SMOKE_PATH)).map((b) => b.line)).toHaveLength(1);
+  });
+
+  it('CI records an SBOM of the collector image with syft.sh, uploads it, and image-scan.sh fails on it, with no if: or continue-on-error', () => {
+    const root = workflow();
+    const job = requireImageJob();
+
+    expect(ciCollectorViolations(root, job, read(IMAGE_SMOKE_PATH))).toEqual([]);
+  });
+
+  it('local.sh mirrors it: its image step builds the collector image, runs syft.sh over it and image-scan.sh over that SBOM', () => {
+    expect(localCollectorViolations(read(LOCAL_SH_PATH), read(IMAGE_SMOKE_PATH))).toEqual([]);
+  });
+});
+
+const COLLECTOR_IMAGE = 'tayzu-otel-collector:smoke';
+const COLLECTOR_SBOM = '"${{ runner.temp }}/sbom-collector.spdx.json"';
+const COLLECTOR_IMAGE_JOB = COMPLIANT_IMAGE.replace(
+  '      - run: |\n',
+  [
+    `      - run: docker build -f ${COLLECTOR_DOCKERFILE_PATH} -t ${COLLECTOR_IMAGE} .`,
+    `      - run: bash ${SYFT_SCRIPT} ${COLLECTOR_SBOM} docker:${COLLECTOR_IMAGE}`,
+    `      - uses: actions/upload-artifact@${UPLOAD_SHA}`,
+    '        with:',
+    '          name: sbom-collector',
+    '          path: ${{ runner.temp }}/sbom-collector.spdx.json',
+    '      - run: |',
+    '',
+  ].join('\n'),
+).replace(SCAN_RUN, `${SCAN_RUN} ${COLLECTOR_SBOM}`);
+
+const COLLECTOR_LOCAL = LOCAL_SKELETON.replace(
+  '  bash "$SCRIPT_DIR/image-scan.sh" "$SBOM_DIR/api.spdx.json" "${SBOM_DIR}/sidecar.spdx.json"',
+  [
+    `  docker build -f "$SCRIPT_DIR/../../${COLLECTOR_DOCKERFILE_PATH}" -t ${COLLECTOR_IMAGE} "$SCRIPT_DIR/../.." || return`,
+    `  bash "$SCRIPT_DIR/syft.sh" "$SBOM_DIR/collector.spdx.json" docker:${COLLECTOR_IMAGE} || return`,
+    '  bash "$SCRIPT_DIR/image-scan.sh" "$SBOM_DIR/api.spdx.json" "${SBOM_DIR}/sidecar.spdx.json" "$SBOM_DIR/collector.spdx.json"',
+  ].join('\n'),
+);
+
+describe('the Q114 collector rules reject what they guard', () => {
+  it('a compliant scratch job and local.sh pass, also with the build inside image-smoke.sh', () => {
+    const { root, job } = scratchImage(COLLECTOR_IMAGE_JOB);
+    expect(ciCollectorViolations(root, job, SMOKE_DEFAULTS)).toEqual([]);
+    expect(imageScanViolations(root, job)).toEqual([]);
+    expect(localCollectorViolations(COLLECTOR_LOCAL, SMOKE_DEFAULTS)).toEqual([]);
+
+    const smokeBuilds = [
+      SMOKE_DEFAULTS,
+      `COLLECTOR_IMAGE="\${SMOKE_COLLECTOR_IMAGE:-${COLLECTOR_IMAGE}}"`,
+      `docker build -f "$REPO_ROOT/${COLLECTOR_DOCKERFILE_PATH}" \\`,
+      '  -t "$COLLECTOR_IMAGE" "$REPO_ROOT"',
+    ].join('\n');
+    const viaSmoke = scratchImage(
+      COLLECTOR_IMAGE_JOB.replace(
+        `      - run: docker build -f ${COLLECTOR_DOCKERFILE_PATH} -t ${COLLECTOR_IMAGE} .\n`,
+        '',
+      ),
+    );
+    expect(ciCollectorViolations(viaSmoke.root, viaSmoke.job, smokeBuilds)).toEqual([]);
+  });
+
+  it('rejects no collector build, a build that may fail, no SBOM of it and a scan that skips it', () => {
+    const noBuild = scratchImage(COMPLIANT_IMAGE);
+    expect(ciCollectorViolations(noBuild.root, noBuild.job, SMOKE_DEFAULTS)).toEqual([
+      `the image job builds ${COLLECTOR_DOCKERFILE_PATH} 0 times, not once`,
+    ]);
+
+    const soft = scratchImage(
+      COLLECTOR_IMAGE_JOB.replace(
+        `      - run: docker build -f ${COLLECTOR_DOCKERFILE_PATH}`,
+        `      - continue-on-error: true\n        run: docker build -f ${COLLECTOR_DOCKERFILE_PATH}`,
+      ),
+    );
+    expect(ciCollectorViolations(soft.root, soft.job, SMOKE_DEFAULTS)).toEqual([
+      'the step that builds the collector image has continue-on-error',
+    ]);
+
+    const noSbom = scratchImage(COLLECTOR_IMAGE_JOB.replace(`docker:${COLLECTOR_IMAGE}`, 'dir:.'));
+    expect(ciCollectorViolations(noSbom.root, noSbom.job, SMOKE_DEFAULTS)).toEqual([
+      `syft.sh scans the collector image (${COLLECTOR_IMAGE}) 0 times, not once`,
+    ]);
+
+    const unscanned = scratchImage(
+      COLLECTOR_IMAGE_JOB.replace(`${SCAN_RUN} ${COLLECTOR_SBOM}`, SCAN_RUN),
+    );
+    expect(ciCollectorViolations(unscanned.root, unscanned.job, SMOKE_DEFAULTS)).toEqual([
+      'image-scan.sh does not scan the collector SBOM ${{ runner.temp }}/sbom-collector.spdx.json',
+    ]);
+
+    expect(localCollectorViolations(LOCAL_SKELETON, SMOKE_DEFAULTS)).toEqual([
+      `the image step of local.sh builds ${COLLECTOR_DOCKERFILE_PATH} 0 times, not once`,
+    ]);
+    expect(
+      localCollectorViolations(
+        COLLECTOR_LOCAL.replace(' "$SBOM_DIR/collector.spdx.json"\n', '\n').replace(
+          '"${SBOM_DIR}/sidecar.spdx.json" "$SBOM_DIR/collector.spdx.json"',
+          '"${SBOM_DIR}/sidecar.spdx.json"',
+        ),
+        SMOKE_DEFAULTS,
+      ),
+    ).toEqual([
+      'image-scan.sh does not scan the collector SBOM $HOME/.cache/tayzu-ci-tools/image-sbom/collector.spdx.json',
+    ]);
+  });
+});

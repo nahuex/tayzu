@@ -258,10 +258,21 @@ jobs:
           name: sbom-image-cerbos-sidecar-spdx
           path: ${{ runner.temp }}/sbom-sidecar.spdx.json
           if-no-files-found: error
-      - name: Vulnerability scan of both images (Grype)
+      - name: Build the OpenTelemetry Collector image
+        # 046 Q114: the third image the release deploys.
+        run: docker build -f config/otel-collector/Dockerfile -t tayzu-otel-collector:smoke .
+      - name: SBOM of the OpenTelemetry Collector image (Syft)
+        run: bash scripts/ci/syft.sh "${{ runner.temp }}/sbom-collector.spdx.json" docker:tayzu-otel-collector:smoke
+      - name: Upload the OpenTelemetry Collector image SBOM
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: sbom-image-otel-collector-spdx
+          path: ${{ runner.temp }}/sbom-collector.spdx.json
+          if-no-files-found: error
+      - name: Vulnerability scan of the three images (Grype)
         # Fails on a high or critical finding with a fixed version, unless the
         # audited waivers table of docs/security/dependencies.md names it.
-        run: bash scripts/ci/image-scan.sh "${{ runner.temp }}/sbom-api.spdx.json" "${{ runner.temp }}/sbom-sidecar.spdx.json"
+        run: bash scripts/ci/image-scan.sh "${{ runner.temp }}/sbom-api.spdx.json" "${{ runner.temp }}/sbom-sidecar.spdx.json" "${{ runner.temp }}/sbom-collector.spdx.json"
 
   dast-zap:
     name: DAST (OWASP ZAP baseline)

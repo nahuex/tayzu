@@ -62,8 +62,9 @@ e2e_suite() {
   bash "$SCRIPT_DIR/e2e.sh" all
 }
 
-# The image job of ci.yml (change 046, design D7): build and smoke-test both
-# images, an SBOM of each, then the vulnerability scan of those SBOMs. The
+# The image job of ci.yml (change 046, design D7, Q114): build and smoke-test
+# the API and sidecar images, build the collector image, an SBOM of each,
+# then the vulnerability scan of those SBOMs. The
 # SBOMs go outside the repo. A SKIP (77) or failure of any script ends the
 # step with that status.
 IMAGE_SBOM_DIR="${CI_TOOLS_CACHE:-$HOME/.cache/tayzu-ci-tools}/image-sbom"
@@ -71,7 +72,9 @@ image_job() {
   bash "$SCRIPT_DIR/image-smoke.sh" || return
   bash "$SCRIPT_DIR/syft.sh" "$IMAGE_SBOM_DIR/sbom-api.spdx.json" docker:tayzu-api:smoke || return
   bash "$SCRIPT_DIR/syft.sh" "$IMAGE_SBOM_DIR/sbom-sidecar.spdx.json" docker:tayzu-cerbos-sidecar:smoke || return
-  bash "$SCRIPT_DIR/image-scan.sh" "$IMAGE_SBOM_DIR/sbom-api.spdx.json" "$IMAGE_SBOM_DIR/sbom-sidecar.spdx.json"
+  docker build -f "$REPO_ROOT/config/otel-collector/Dockerfile" -t tayzu-otel-collector:smoke "$REPO_ROOT" || return
+  bash "$SCRIPT_DIR/syft.sh" "$IMAGE_SBOM_DIR/sbom-collector.spdx.json" docker:tayzu-otel-collector:smoke || return
+  bash "$SCRIPT_DIR/image-scan.sh" "$IMAGE_SBOM_DIR/sbom-api.spdx.json" "$IMAGE_SBOM_DIR/sbom-sidecar.spdx.json" "$IMAGE_SBOM_DIR/sbom-collector.spdx.json"
 }
 
 step "lint" pnpm lint

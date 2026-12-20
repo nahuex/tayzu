@@ -691,8 +691,9 @@ sets once that person is named (Q49).
   Defender for Cloud plans, the Activity Log diagnostic setting and the
   budget); the design names no role for them, so the bootstrap records the
   one it grants.
-- **Release** pushes both images and updates the migration job, the other
-  jobs and the API by `@sha256:` digest; it starts `tayzu-migrate` and waits
+- **Release** pushes the three images (application, Cerbos sidecar,
+  collector, Q114) and updates the migration job, the other jobs, the
+  collector and the API by `@sha256:` digest; it starts `tayzu-migrate` and waits
   for its execution (D9, Q91).
 - **Maintenance** is the federated identity of
   [OIDC federation of the maintenance workflow](#oidc-federation-of-the-maintenance-workflow).

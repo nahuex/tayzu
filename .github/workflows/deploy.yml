@@ -241,23 +241,27 @@ jobs:
 
       # The tag is the commit; every update below uses the digest the push
       # returned, never the tag (N3).
-      - name: Build and push both images, tagged by commit
+      - name: Build and push the three images, tagged by commit
         shell: bash
         run: |
           set -euo pipefail
           az acr login --name "${REGISTRY%%.*}"
           docker build -f Dockerfile -t "$REGISTRY/tayzu-api:$GITHUB_SHA" .
           docker build -f config/cerbos/Dockerfile -t "$REGISTRY/tayzu-cerbos:$GITHUB_SHA" .
+          docker build -f config/otel-collector/Dockerfile -t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .
           docker push "$REGISTRY/tayzu-api:$GITHUB_SHA"
           docker push "$REGISTRY/tayzu-cerbos:$GITHUB_SHA"
+          docker push "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA"
           app="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-api:$GITHUB_SHA")"
           sidecar="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-cerbos:$GITHUB_SHA")"
+          collector="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA")"
           echo "APP_DIGEST=${app#*@}" >> "$GITHUB_ENV"
           echo "SIDECAR_DIGEST=${sidecar#*@}" >> "$GITHUB_ENV"
+          echo "COLLECTOR_DIGEST=${collector#*@}" >> "$GITHUB_ENV"
 
       # Q109: one YAML per app and job, read from Azure and given both images by
       # digest, so that a single `--yaml` update makes one revision run both
-      # (J2). `yq` is the mikefarah v4 binary preinstalled on GitHub's Ubuntu
+      # (J2); the collector app's YAML gets its one image the same way (Q114). `yq` is the mikefarah v4 binary preinstalled on GitHub's Ubuntu
       # runners; nothing is installed for it.
       #
       # `show` returns the secrets without their values, so
@@ -271,6 +275,7 @@ jobs:
           set -euo pipefail
           export APP_IMAGE="$REGISTRY/tayzu-api@${APP_DIGEST}"
           export SIDECAR_IMAGE="$REGISTRY/tayzu-cerbos@${SIDECAR_DIGEST}"
+          export COLLECTOR_IMAGE="$REGISTRY/tayzu-otel-collector@${COLLECTOR_DIGEST}"
           mkdir -p "$RUNNER_TEMP/revisions"
           for job in tayzu-migrate tayzu-cancel-org-deletion tayzu-orphan-marker-check \
             tayzu-purge tayzu-purge-warning tayzu-rate-limit-prune; do
@@ -293,6 +298,10 @@ jobs:
             "$RUNNER_TEMP/revisions/tayzu-api.yaml"
           yq -i '(.properties.template.containers[] | select(.name == "cerbos")).image = strenv(SIDECAR_IMAGE)' \
             "$RUNNER_TEMP/revisions/tayzu-api.yaml"
+          az containerapp show --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \
+            --output yaml > "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
+          yq -i '(.properties.template.containers[] | select(.name == "otel-collector")).image = strenv(COLLECTOR_IMAGE)' \
+            "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
           for file in "$RUNNER_TEMP"/revisions/*.yaml; do
             yq -i 'del(.properties.configuration.secrets) |
               del(.id) | del(.type) | del(.systemData) | del(.resourceGroup) |
@@ -340,6 +349,14 @@ jobs:
             az containerapp job update --name "$job" --resource-group "$RESOURCE_GROUP" \
               --yaml "$RUNNER_TEMP/revisions/$job.yaml"
           done
+
+      # Q114: the collector moves first, so it runs before the new API sends to it.
+      - name: Update the collector revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          az containerapp update --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \
+            --yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
 
       - name: Update the API revision
         shell: bash

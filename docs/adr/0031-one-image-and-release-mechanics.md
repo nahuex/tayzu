@@ -44,8 +44,10 @@ The release has to answer four questions:
   pinned Cerbos digest with `policies/` and the production configuration
   copied in. It is built in the same pipeline run as the application image,
   so the API and every job sidecar run the policy bundle of the same commit.
-- **CI** builds both images, smoke-tests them, makes an SBOM of each with
-  Syft and scans it with Grype, failing on a high or critical finding that
+- **CI** builds both images and the collector image
+  ([ADR-0030](0030-telemetry-path-through-a-collector.md)), smoke-tests the
+  first two, makes an SBOM of each of the three with Syft and scans it with
+  Grype (Q114), failing on a high or critical finding that
   has a fix, with waivers only through the audited path of
   `docs/security/dependencies.md`.
 
@@ -62,7 +64,8 @@ Each app and job is updated **once** per release with
 from a YAML the workflow generates with both images named by digest, so one
 revision runs the application and its sidecar from the same commit (Q109).
 Two `--image` updates per target would leave a window where they come from
-different commits.
+different commits. The release also pushes the collector image and updates
+the collector app the same way, before the API (Q114).
 
 ### Migrations as a job (Q28, Q91)
 
