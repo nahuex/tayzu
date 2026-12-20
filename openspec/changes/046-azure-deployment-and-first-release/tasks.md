@@ -486,7 +486,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
 
 ## 9. The deployment workflow
 
-- [ ] 9.1 Triggers, permissions and pins (design D9; N5, b7, b8). Verify:
+- [x] 9.1 Triggers, permissions and pins (design D9; N5, b7, b8). Verify:
       `apps/api/src/deploy-workflow.test.ts` (on the shared workflow reader of task 1.4) covers
       `pull_request` on `infra/**` and `workflow_dispatch` with an environment choice, top-level
       `permissions: contents: read`, `id-token: write` only on jobs that log in, every `uses:` pinned by
@@ -495,21 +495,21 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       `docker build`, the identity client ids read from environment-scoped `vars.*` and never from
       secrets, a concurrency group per environment, and no `${{ inputs.* }}`, `github.event.*` or
       `github.head_ref` inside `run:`.
-- [ ] 9.2 The workflow is inert until enabled (design D9, Q29). Verify:
+- [x] 9.2 The workflow is inert until enabled (design D9, Q29). Verify:
       `apps/api/src/deploy-workflow.test.ts` covers "The workflow is inert until enabled": every job
       that logs in to Azure has `if:` requiring `vars.TAYZU_DEPLOY_ENABLED == 'true'`.
-- [ ] 9.3 Plans in a reviewed environment (design D9, Q29, Q42, Q46, N5). Verify:
+- [x] 9.3 Plans in a reviewed environment (design D9, Q29, Q42, Q46, N5). Verify:
       `apps/api/src/deploy-workflow.test.ts` covers the plan job: environment `plan-<env>`, the plan
       identity's client id from that environment, `tofu plan -out` with the environment's file, the job
       summary taken only from the masked `tofu plan` output (never `tofu show -json`), the encrypted
       plan file uploaded as a short-lived artifact on a dispatch and not on a pull request, and no
       `apply`.
-- [ ] 9.4 An apply waits for a human and applies the approved file (design D9, Q12, Q46). Verify:
+- [x] 9.4 An apply waits for a human and applies the approved file (design D9, Q12, Q46). Verify:
       `apps/api/src/deploy-workflow.test.ts` covers "An apply waits for a human" and "The approved plan
       is what is applied": the apply job runs only on the default branch, in environment
       `deploy-<env>`, needs the plan job, downloads its artifact and runs `tofu apply` on that file
       with no `tofu plan` of its own, and holds no stored cloud secret.
-- [ ] 9.5 Migrations first, then the release, by digest (design D9, J1, J2, Q46, N3). Verify:
+- [x] 9.5 Migrations first, then the release, by digest (design D9, J1, J2, Q46, N3). Verify:
       `apps/api/src/deploy-workflow.test.ts` covers "Migrations run before the release and stop it on
       failure": the release job in environment `release-<env>` with the release identity, both images
       built and pushed with the commit SHA, the migration job updated, started and awaited to a

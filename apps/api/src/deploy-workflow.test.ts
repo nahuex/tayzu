@@ -1,0 +1,2103 @@
+/**
+ * `046` tasks 9.1 to 9.5 (design D9; N3, N4, N5; J1, J2; Resolved decisions
+ * Q12, Q29, Q42, Q46, Q74, Q91, Q104, Q106, Q108 and Q109): the deployment
+ * workflow `.github/workflows/deploy.yml`.
+ *
+ * Q109: `az containerapp update --image` changes one container per call, so it
+ * would give the API and its Cerbos sidecar two revisions from different
+ * commits (J2). Each app and job is therefore updated exactly once, with
+ * `--yaml <file>`, from a YAML the release generates, and the digest rule reads
+ * the images from that generation: an `az containerapp [job] show --output
+ * yaml > <file>` followed by one
+ * `yq -i '(.properties.template.containers[] | select(.name == "<container>")).image = strenv(<VAR>)' <file>`
+ * per container, where `<VAR>` is exported in the step (or set inline before
+ * `yq`, or in an `env:`) as `<registry>/<repo>@${<DIGEST>}`, and `<DIGEST>` is
+ * written to `$GITHUB_ENV` (or `$GITHUB_OUTPUT`, read as
+ * `${{ steps.<id>.outputs.<DIGEST> }}`) by the step that pushes the images.
+ * A loop variable in a file path is expanded through its `for` loop, like
+ * `--name`. Two orchestrator choices go with Q109: a pull request plans the
+ * sandbox only (one approval, and production's state is never decrypted for
+ * unmerged code), and the plan artifact is kept 1 to 7 days.
+ *
+ * Q108: the five tasks verify parts of the same file, so one red phase writes
+ * their tests here, one `describe` per task, and one green phase writes the
+ * workflow. Like the other workflow text tests, this file lives in
+ * `apps/api/src` because `.github` is outside every package, and it reads the
+ * workflow with the shared reader of `__fixtures__/workflow-yaml.ts` (D15).
+ *
+ * The jobs are found by their GitHub environment, not by their keys: the plan
+ * job is the one job whose environment starts with `plan-`, the apply job
+ * `deploy-` and the release job `release-` (D9, N4). A job "logs in" when a
+ * step uses `azure/login`; a job "reaches Azure" when it logs in or runs `az`
+ * or `tofu`. Shell text is read after joining backslash continuations; a
+ * command's `--name "$x"` is resolved through the nearest `for x in ...; do`
+ * before it.
+ *
+ * Each rule returns its violations; none means it holds. The real file must
+ * have none. Every rule also runs against a compliant sketch of the workflow,
+ * `__fixtures__/deploy-workflow/deploy.yml`, and against mutated copies, so
+ * that no rule is vacuous (the `identity-maintenance-workflow.test.ts`
+ * precedent).
+ *
+ * ## Why this fails right now
+ *
+ * `.github/workflows/deploy.yml` does not exist, so every real-file case reports
+ * that one violation. The fixture cases exercise the rules, which live in this
+ * file, so they pass already.
+ */
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  PINNED_ACTION,
+  type YamlNode,
+  child,
+  jobsOf,
+  listOf,
+  normalizeExpression,
+  parseYaml,
+  runOf,
+  stepsOf,
+  textOf,
+  triggerNode,
+  unquote,
+  usesOf,
+  withOf,
+} from './__fixtures__/workflow-yaml.js';
+
+const REPO_ROOT = new URL('../../../', import.meta.url);
+const WORKFLOW_PATH = fileURLToPath(new URL('.github/workflows/deploy.yml', REPO_ROOT));
+const FIXTURE_PATH = fileURLToPath(
+  new URL('./__fixtures__/deploy-workflow/deploy.yml', import.meta.url),
+);
+const VARIABLES_PATH = fileURLToPath(new URL('infra/variables.tf', REPO_ROOT));
+const ENVIRONMENTS_DIR = fileURLToPath(new URL('infra/environments/', REPO_ROOT));
+const WORKLOADS_PATH = fileURLToPath(new URL('infra/workloads.json', REPO_ROOT));
+
+const MISSING = '.github/workflows/deploy.yml does not exist';
+
+type Rule = (text: string) => string[];
+
+/** The rule's violations on the real file, or the one missing-file violation. */
+function onRealFile(rule: Rule): string[] {
+  if (!existsSync(WORKFLOW_PATH)) return [MISSING];
+  return rule(readFileSync(WORKFLOW_PATH, 'utf8'));
+}
+
+const FIXTURE = readFileSync(FIXTURE_PATH, 'utf8');
+
+/** The fixture with each `[from, to]` replaced once; fails loudly if a `from` is absent. */
+function mutate(...pairs: [string, string][]): string {
+  let text = FIXTURE;
+  for (const [from, to] of pairs) {
+    if (!text.includes(from)) throw new Error(`fixture mutation target not found: ${from}`);
+    text = text.replace(from, to);
+  }
+  return text;
+}
+
+// ---------------------------------------------------------------------------
+// Repository inputs: the required root variables and the workloads manifest.
+// ---------------------------------------------------------------------------
+
+/**
+ * The root variables with no `default` that no `infra/environments/*.tfvars.json`
+ * sets: the values that are never committed and reach the plan as `TF_VAR_*`
+ * from the environment's variables (D1, D9; Q76, Q79, Q104, Q106).
+ */
+function uncommittedRootVariables(): string[] {
+  const text = readFileSync(VARIABLES_PATH, 'utf8');
+  const committed = new Set<string>();
+  for (const file of readdirSync(ENVIRONMENTS_DIR)) {
+    if (!file.endsWith('.tfvars.json')) continue;
+    const parsed: unknown = JSON.parse(readFileSync(`${ENVIRONMENTS_DIR}${file}`, 'utf8'));
+    if (typeof parsed === 'object' && parsed !== null) {
+      for (const key of Object.keys(parsed)) committed.add(key);
+    }
+  }
+  const names: string[] = [];
+  for (const match of text.matchAll(/^variable\s+"([^"]+)"\s*\{([\s\S]*?)^\}/gm)) {
+    const name = match[1] ?? '';
+    const body = match[2] ?? '';
+    if (!/^\s*default\s*=/m.test(body) && !committed.has(name)) names.push(name);
+  }
+  return names.sort();
+}
+
+const REQUIRED_ROOT_VARIABLES = uncommittedRootVariables();
+const PASSWORD_VARIABLE = 'database_administrator_password';
+const PASSWORD_SECRET = 'TF_VAR_DATABASE_ADMINISTRATOR_PASSWORD';
+
+interface ManifestJob {
+  name: string;
+  sidecar: boolean;
+}
+
+function manifestJobs(): ManifestJob[] {
+  const parsed = JSON.parse(readFileSync(WORKLOADS_PATH, 'utf8')) as {
+    jobs?: Record<string, { sidecar?: unknown }>;
+  };
+  return Object.entries(parsed.jobs ?? {}).map(([name, job]) => ({
+    name,
+    sidecar: job.sidecar === true,
+  }));
+}
+
+const MIGRATE_JOB = 'tayzu-migrate';
+const API_APP = 'tayzu-api';
+const SIDECAR_CONTAINER = 'cerbos';
+const JOBS = manifestJobs();
+
+// ---------------------------------------------------------------------------
+// Workflow helpers.
+// ---------------------------------------------------------------------------
+
+function environmentName(job: YamlNode): string {
+  const environment = child(job, 'environment');
+  if (environment === undefined) return '';
+  return environment.value !== '' ? environment.value : (child(environment, 'name')?.value ?? '');
+}
+
+/** Collapses whitespace, also inside `${{ }}`, so equal expressions compare equal. */
+function squash(value: string): string {
+  return value
+    .replace(/\$\{\{\s*/g, '${{ ')
+    .replace(/\s*\}\}/g, ' }}')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function jobsWithPrefix(root: YamlNode, prefix: string): YamlNode[] {
+  return jobsOf(root).filter((job) => environmentName(job).startsWith(prefix));
+}
+
+function suffixOf(job: YamlNode, prefix: string): string {
+  return squash(environmentName(job).slice(prefix.length));
+}
+
+function actionOf(step: YamlNode): string {
+  return usesOf(step).split('@')[0] ?? '';
+}
+
+function isLoginJob(job: YamlNode): boolean {
+  return stepsOf(job).some((step) => actionOf(step) === 'azure/login');
+}
+
+function reachesAzure(job: YamlNode): boolean {
+  return (
+    isLoginJob(job) || stepsOf(job).some((step) => /(?:^|[\s;&|(])(?:az|tofu)\s/m.test(runOf(step)))
+  );
+}
+
+function jobName(job: YamlNode): string {
+  return String(job.key);
+}
+
+/** The value of an `env` entry seen by a step: the step's, the job's, then the workflow's. */
+function envValue(
+  root: YamlNode,
+  job: YamlNode,
+  step: YamlNode | undefined,
+  name: string,
+): string | undefined {
+  for (const scope of [step, job, root]) {
+    const entry = child(child(scope, 'env'), name);
+    if (entry !== undefined) return entry.value;
+  }
+  return undefined;
+}
+
+/** Every `env` entry the job's steps can see: the workflow's, the job's and each step's. */
+function envEntries(root: YamlNode, job: YamlNode): YamlNode[] {
+  const scopes = [root, job, ...stepsOf(job)];
+  return scopes.flatMap((scope) => child(scope, 'env')?.children ?? []);
+}
+
+/** Shell text with backslash continuations joined into one line. */
+function joined(run: string): string {
+  return run.replace(/\\\r?\n\s*/g, ' ');
+}
+
+const VARS_REF = /^\$\{\{\s*vars\.[A-Za-z_][A-Za-z0-9_]*\s*\}\}$/;
+
+/** The condition text of a job's `if:`, normalized. */
+function jobCondition(job: YamlNode): string {
+  const node = child(job, 'if');
+  return node === undefined ? '' : normalizeExpression(node.value);
+}
+
+/** True when the condition is a conjunction that contains `term` and is never negated. */
+function requiresTerm(condition: string, term: RegExp): boolean {
+  if (/\|\|/.test(condition) || /!(?!=)/.test(condition)) return false;
+  return term.test(condition);
+}
+
+const ENABLED = /(?:vars\.TAYZU_DEPLOY_ENABLED == 'true'|'true' == vars\.TAYZU_DEPLOY_ENABLED)/;
+const MASTER = /(?:github\.ref == 'refs\/heads\/master'|'refs\/heads\/master' == github\.ref)/;
+const DISPATCH =
+  /(?:github\.event_name == 'workflow_dispatch'|'workflow_dispatch' == github\.event_name)/;
+
+/** The one job with the environment prefix, or a violation. */
+function single(root: YamlNode, prefix: string): YamlNode | string {
+  const found = jobsWithPrefix(root, prefix);
+  if (found.length !== 1) {
+    return `expected one job in a ${prefix}<env> environment, found ${String(found.length)}`;
+  }
+  const job = found[0];
+  if (job === undefined) return `no ${prefix}<env> job`;
+  if (suffixOf(job, prefix) === '') return `job ${jobName(job)} names no target environment`;
+  return job;
+}
+
+function argValue(args: string, flags: readonly string[]): string | undefined {
+  for (const flag of flags) {
+    const pattern = new RegExp(
+      `(?:^|\\s)${flag.replace(/-/g, '\\-')}(?:=|\\s+)("[^"]*"|'[^']*'|[^\\s"']+)`,
+    );
+    const match = pattern.exec(args);
+    if (match !== null) return unquote(match[1] ?? '');
+  }
+  return undefined;
+}
+
+/** The plan file name and its captured output file, read from the plan job. */
+interface PlanReading {
+  outFile: string | undefined;
+  varFile: string | undefined;
+  capture: string | undefined;
+  step: YamlNode | undefined;
+}
+
+const TOFU_PLAN = /\btofu\b(?:\s+-chdir=\S+)?\s+plan\b([^\n]*)/;
+
+function readPlan(job: YamlNode): PlanReading {
+  for (const step of stepsOf(job)) {
+    const match = TOFU_PLAN.exec(joined(runOf(step)));
+    if (match === null) continue;
+    const args = match[1] ?? '';
+    const capture = /(?:\|\s*tee\s+(?:-a\s+)?|>{1,2}\s*)("[^"]*"|'[^']*'|[^\s|;]+)/.exec(args);
+    const outArgs = args.split(/\||>/)[0] ?? '';
+    return {
+      outFile: argValue(outArgs, ['-out']),
+      varFile: argValue(outArgs, ['-var-file']),
+      capture: capture === null ? undefined : unquote(capture[1] ?? ''),
+      step,
+    };
+  }
+  return { outFile: undefined, varFile: undefined, capture: undefined, step: undefined };
+}
+
+function basename(path: string): string {
+  return (
+    path
+      .split('/')
+      .filter((part) => part !== '')
+      .pop() ?? ''
+  );
+}
+
+function uploadSteps(job: YamlNode): YamlNode[] {
+  return stepsOf(job).filter((step) => actionOf(step) === 'actions/upload-artifact');
+}
+
+/** An `az containerapp` call of the release, with its position in the job. */
+interface AzCall {
+  kind: 'job update' | 'job start' | 'execution show' | 'update';
+  names: string[];
+  container: string | undefined;
+  image: string | undefined;
+  /** Each target with its `--yaml` file, the loop variable expanded. */
+  targets: { name: string; file: string | undefined }[];
+  args: string;
+  position: number;
+  stepIndex: number;
+  jobKey: string;
+}
+
+/** A path with `${x}` written as `$x` and its whitespace collapsed. */
+function shellNorm(value: string): string {
+  return squash(value).replace(/\$\{(\w+)\}/g, '$$$1');
+}
+
+/** `raw` with the loop variable `variable` (from `$v` or `${v}`) replaced by `value`. */
+function substitute(raw: string, variable: string, value: string): string {
+  return raw.replace(new RegExp(`\\$\\{?${variable}\\}?(?!\\w)`, 'g'), value);
+}
+
+/** `raw` expanded once per value of the first loop variable it names. */
+function expandLoop(text: string, index: number, raw: string): string[] {
+  for (const match of raw.matchAll(/\$\{?(\w+)\}?/g)) {
+    const variable = match[1] ?? '';
+    const values = resolveNames(text, index, `$${variable}`);
+    if (values.length > 0) return values.map((value) => substitute(raw, variable, value));
+  }
+  return [raw];
+}
+
+const AZ_CALL =
+  /\baz\s+containerapp\s+(job\s+execution\s+show|job\s+update|job\s+start|update)\b([^\n;)|]*)/g;
+const FOR_LOOP = /\bfor\s+(\w+)\s+in\s+([^;\n]+?)\s*;\s*do\b/g;
+
+function resolveNames(text: string, index: number, raw: string | undefined): string[] {
+  if (raw === undefined) return [];
+  const variable = /^\$\{?(\w+)\}?$/.exec(raw);
+  if (variable === null) return [raw];
+  let names: string[] = [];
+  for (const loop of text.matchAll(FOR_LOOP)) {
+    if (loop.index > index) break;
+    if (loop[1] === variable[1]) names = (loop[2] ?? '').split(/\s+/).filter((n) => n !== '');
+  }
+  return names;
+}
+
+function azCalls(job: YamlNode): AzCall[] {
+  const calls: AzCall[] = [];
+  stepsOf(job).forEach((step, stepIndex) => {
+    const text = joined(runOf(step));
+    for (const match of text.matchAll(AZ_CALL)) {
+      const kind = (match[1] ?? '')
+        .replace(/\s+/g, ' ')
+        .replace('job execution show', 'execution show') as AzCall['kind'];
+      const args = match[2] ?? '';
+      const index = match.index;
+      const rawName = argValue(args, ['--name', '-n']);
+      const rawYaml = argValue(args, ['--yaml']);
+      const names = resolveNames(text, index, rawName);
+      const variable = /^\$\{?(\w+)\}?$/.exec(rawName ?? '')?.[1];
+      calls.push({
+        kind,
+        names,
+        container: argValue(args, ['--container-name']),
+        image: argValue(args, ['--image', '-i']),
+        targets: names.map((name) => ({
+          name,
+          file:
+            rawYaml === undefined
+              ? undefined
+              : shellNorm(variable === undefined ? rawYaml : substitute(rawYaml, variable, name)),
+        })),
+        args,
+        position: stepIndex * 1_000_000 + index,
+        stepIndex,
+        jobKey: jobName(job),
+      });
+    }
+  });
+  return calls;
+}
+
+function positionsOf(job: YamlNode, pattern: RegExp): number[] {
+  const found: number[] = [];
+  stepsOf(job).forEach((step, stepIndex) => {
+    const text = joined(runOf(step));
+    for (const match of text.matchAll(new RegExp(pattern.source, `${pattern.flags}g`))) {
+      found.push(stepIndex * 1_000_000 + match.index);
+    }
+  });
+  return found;
+}
+
+// ---------------------------------------------------------------------------
+// Task 9.1: triggers, permissions and pins (D9; N5, b7, b8).
+// ---------------------------------------------------------------------------
+
+function triggerViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const on = triggerNode(root);
+  if (on === undefined) return ['the workflow declares no `on:` block'];
+  const listed = listOf(on);
+  const names = listed.length > 0 ? listed : on.children.map((c) => String(c.key));
+  const violations: string[] = [];
+  for (const name of names) {
+    if (name !== 'pull_request' && name !== 'workflow_dispatch') {
+      violations.push(`trigger other than pull_request and workflow_dispatch: ${name}`);
+    }
+  }
+  const pullRequest = child(on, 'pull_request');
+  if (!listOf(child(pullRequest, 'paths')).includes('infra/**')) {
+    violations.push('pull_request does not trigger on infra/**');
+  }
+  const inputs = child(child(on, 'workflow_dispatch'), 'inputs')?.children ?? [];
+  const choice = inputs.find(
+    (input) =>
+      child(input, 'type')?.value === 'choice' &&
+      JSON.stringify([...listOf(child(input, 'options'))].sort()) ===
+        JSON.stringify(['production', 'sandbox']),
+  );
+  if (choice === undefined) {
+    violations.push('workflow_dispatch has no choice input of sandbox and production');
+  }
+  return violations;
+}
+
+function permissionViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const violations: string[] = [];
+  const top = child(root, 'permissions');
+  const topEntries = (top?.children ?? []).map((c) => `${String(c.key)}: ${c.value}`);
+  if (
+    top === undefined ||
+    top.value !== '' ||
+    JSON.stringify(topEntries) !== '["contents: read"]'
+  ) {
+    violations.push(
+      `top-level permissions are not exactly contents: read (${topEntries.join(', ')})`,
+    );
+  }
+  for (const job of jobsOf(root)) {
+    const own = child(job, 'permissions');
+    if (own !== undefined && own.value !== '') {
+      violations.push(`job ${jobName(job)} permissions are \`${own.value}\``);
+    }
+    let idToken = false;
+    for (const entry of own?.children ?? []) {
+      const scope = String(entry.key);
+      if (scope === 'id-token' && entry.value === 'write') idToken = true;
+      else if (entry.value !== 'read' && entry.value !== 'none') {
+        violations.push(`job ${jobName(job)} sets ${scope}: ${entry.value}`);
+      }
+    }
+    if (idToken && !isLoginJob(job)) {
+      violations.push(`job ${jobName(job)} has id-token: write but does not log in`);
+    }
+    if (!idToken && isLoginJob(job)) {
+      violations.push(`job ${jobName(job)} logs in without its own id-token: write`);
+    }
+  }
+  return violations;
+}
+
+function pinViolations(text: string): string[] {
+  const violations: string[] = [];
+  for (const job of jobsOf(parseYaml(text))) {
+    const reusable = child(job, 'uses');
+    if (reusable !== undefined && !PINNED_ACTION.test(reusable.value)) {
+      violations.push(`job ${jobName(job)} uses ${reusable.value}, not pinned by SHA`);
+    }
+    for (const step of stepsOf(job)) {
+      const uses = child(step, 'uses');
+      if (uses !== undefined && !PINNED_ACTION.test(uses.value)) {
+        violations.push(`job ${jobName(job)} uses ${uses.value}, not pinned by SHA`);
+      }
+    }
+  }
+  return violations;
+}
+
+function checkoutViolations(text: string): string[] {
+  const violations: string[] = [];
+  for (const job of jobsOf(parseYaml(text))) {
+    for (const step of stepsOf(job)) {
+      if (actionOf(step) !== 'actions/checkout') continue;
+      if (withOf(step, 'persist-credentials') !== 'false') {
+        violations.push(`job ${jobName(job)} checks out without persist-credentials: false`);
+      }
+    }
+  }
+  return violations;
+}
+
+/** Repository code run on the runner: a package manager, a runtime, or a script file. */
+const REPOSITORY_CODE = [
+  /(?:^|[\s;&|(`])(?:pnpm|npm|npx|yarn|corepack|node|tsx|bun|deno|python3?|pip3?)(?=\s|$)/m,
+  /(?:^|[;&|(`]\s*|\s)(?:bash|sh|zsh|source)\s+(?!-c\b)[^\s-]/m,
+  /(?:^|[;&|(`]\s*)\.\s+\S/m,
+  /(?:^|[\s;&|(`])\.{0,2}\/?(?:scripts|apps|packages|infra|config|\.github)\/\S+\.(?:sh|ts|js|mjs|cjs|py)\b/m,
+  /\bdocker\s+(?:run|compose|exec|create)\b/,
+];
+
+function oidcJobCodeViolations(text: string): string[] {
+  const violations: string[] = [];
+  for (const job of jobsOf(parseYaml(text))) {
+    if (!isLoginJob(job)) continue;
+    for (const step of stepsOf(job)) {
+      const uses = usesOf(step);
+      if (uses.startsWith('./')) {
+        violations.push(`job ${jobName(job)} holds an OIDC token and uses ${uses}`);
+      }
+      const run = joined(runOf(step));
+      if (REPOSITORY_CODE.some((pattern) => pattern.test(run))) {
+        violations.push(`job ${jobName(job)} holds an OIDC token and runs repository code`);
+      }
+      const shell = child(step, 'shell')?.value ?? '';
+      if (shell !== '' && shell !== 'bash' && shell !== 'sh') {
+        violations.push(`job ${jobName(job)} runs a step with shell \`${shell}\``);
+      }
+    }
+  }
+  return violations;
+}
+
+const OTHER_BUILDERS =
+  /\baz\s+acr\s+build\b|\bbuildah\b|\bpodman\b|\bkaniko\b|\bpack\s+build\b|\bdocker\s+(?:commit|import)\b/;
+
+function imageBuildViolations(text: string): string[] {
+  const violations: string[] = [];
+  for (const job of jobsOf(parseYaml(text))) {
+    for (const step of stepsOf(job)) {
+      if (/^docker\/build-push-action$|kaniko|buildah/i.test(actionOf(step))) {
+        violations.push(`job ${jobName(job)} builds an image with ${usesOf(step)}`);
+      }
+      if (OTHER_BUILDERS.test(joined(runOf(step)))) {
+        violations.push(`job ${jobName(job)} builds an image outside docker build`);
+      }
+    }
+  }
+  return violations;
+}
+
+function clientIdViolations(text: string): string[] {
+  const violations: string[] = [];
+  let logins = 0;
+  for (const job of jobsOf(parseYaml(text))) {
+    for (const step of stepsOf(job)) {
+      if (actionOf(step) !== 'azure/login') continue;
+      logins += 1;
+      if (environmentName(job) === '') {
+        violations.push(`job ${jobName(job)} logs in outside a GitHub environment`);
+      }
+      if (!VARS_REF.test(withOf(step, 'client-id'))) {
+        violations.push(
+          `job ${jobName(job)} reads its client id from \`${withOf(step, 'client-id')}\``,
+        );
+      }
+      for (const entry of child(step, 'with')?.children ?? []) {
+        if (/\bsecrets\b/.test(textOf(entry))) {
+          violations.push(`job ${jobName(job)} passes ${String(entry.key)} from secrets`);
+        }
+        if (entry.key === 'creds' || entry.key === 'client-secret') {
+          violations.push(`job ${jobName(job)} passes a stored cloud credential (${entry.key})`);
+        }
+      }
+    }
+  }
+  if (logins === 0) violations.push('no job logs in to Azure');
+  return violations;
+}
+
+function concurrencyViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const violations: string[] = [];
+  const environmentJobs = jobsOf(root).filter((job) => environmentName(job) !== '');
+  if (environmentJobs.length === 0) return ['no job runs in a GitHub environment'];
+  for (const job of environmentJobs) {
+    const concurrency = child(job, 'concurrency') ?? child(root, 'concurrency');
+    const group = squash(
+      concurrency === undefined
+        ? ''
+        : concurrency.value !== ''
+          ? concurrency.value
+          : (child(concurrency, 'group')?.value ?? ''),
+    );
+    const suffix = squash(environmentName(job).replace(/^[a-z]+-/, ''));
+    if (group === '' || !group.includes(suffix)) {
+      violations.push(`job ${jobName(job)} has no concurrency group for its environment ${suffix}`);
+    }
+  }
+  return violations;
+}
+
+const UNTRUSTED_EXPRESSION =
+  /\binputs\b|\bgithub\s*\.\s*event\b|\bgithub\s*\.\s*head_ref\b|\bgithub\s*\[/;
+
+function runInterpolationViolations(text: string): string[] {
+  const violations: string[] = [];
+  for (const job of jobsOf(parseYaml(text))) {
+    for (const step of stepsOf(job)) {
+      for (const expression of runOf(step).match(/\$\{\{[\s\S]*?\}\}/g) ?? []) {
+        if (UNTRUSTED_EXPRESSION.test(expression)) {
+          violations.push(`job ${jobName(job)} interpolates ${expression} inside run:`);
+        }
+      }
+    }
+  }
+  return violations;
+}
+
+// ---------------------------------------------------------------------------
+// Task 9.2: inert until enabled (D9, Q29).
+// ---------------------------------------------------------------------------
+
+function enablementViolations(text: string): string[] {
+  const jobs = jobsOf(parseYaml(text)).filter(reachesAzure);
+  if (jobs.length === 0) return ['no job reaches Azure'];
+  const violations: string[] = [];
+  for (const job of jobs) {
+    if (!requiresTerm(jobCondition(job), ENABLED)) {
+      violations.push(
+        `job ${jobName(job)} reaches Azure without requiring vars.TAYZU_DEPLOY_ENABLED == 'true'`,
+      );
+    }
+  }
+  return violations;
+}
+
+// ---------------------------------------------------------------------------
+// Task 9.3: the plan (D9, Q29, Q42, Q46, N5).
+// ---------------------------------------------------------------------------
+
+function planEnvironmentViolations(text: string): string[] {
+  const plan = single(parseYaml(text), 'plan-');
+  if (typeof plan === 'string') return [plan];
+  const logins = stepsOf(plan).filter((step) => actionOf(step) === 'azure/login');
+  if (logins.length !== 1) return [`the plan job has ${String(logins.length)} azure/login steps`];
+  const clientId = withOf(logins[0] as YamlNode, 'client-id');
+  return VARS_REF.test(clientId) ? [] : [`the plan identity's client id is \`${clientId}\``];
+}
+
+function planCommandViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const plan = single(root, 'plan-');
+  if (typeof plan === 'string') return [plan];
+  const reading = readPlan(plan);
+  if (reading.step === undefined) return ['the plan job runs no tofu plan'];
+  const violations: string[] = [];
+  if (reading.outFile === undefined || reading.outFile === '') {
+    violations.push('tofu plan has no -out file');
+  }
+  const varFile = /(?:^|\/)environments\/(.+)\.tfvars\.json$/.exec(reading.varFile ?? '');
+  if (varFile === null) {
+    violations.push(
+      `tofu plan reads no environments/<env>.tfvars.json (${String(reading.varFile)})`,
+    );
+    return violations;
+  }
+  const part = varFile[1] ?? '';
+  const variable = /^\$\{?(\w+)\}?$/.exec(part);
+  const resolved = variable === null ? part : envValue(root, plan, reading.step, variable[1] ?? '');
+  if (resolved === undefined || squash(resolved) !== suffixOf(plan, 'plan-')) {
+    violations.push(
+      `the variables file ${part} is not the plan environment's (${suffixOf(plan, 'plan-')})`,
+    );
+  }
+  return violations;
+}
+
+/**
+ * The plan environment's expressions that are `sandbox` on a pull request, where
+ * `inputs.environment` is empty (Q109: a pull request plans the sandbox only).
+ */
+const SANDBOX_ON_PULL_REQUEST = new Set([
+  'sandbox',
+  "${{ inputs.environment || 'sandbox' }}",
+  "${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'sandbox' }}",
+]);
+
+function planPullRequestViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const plan = single(root, 'plan-');
+  if (typeof plan === 'string') return [plan];
+  const violations: string[] = [];
+  const suffix = suffixOf(plan, 'plan-');
+  if (!SANDBOX_ON_PULL_REQUEST.has(suffix)) {
+    violations.push(`a pull request plans plan-${suffix}, not plan-sandbox`);
+  }
+  const keys = stepsOf(plan).flatMap((step) =>
+    [...joined(runOf(step)).matchAll(/-backend-config=["']?key=([^"'\s]+)\.tfstate\b/g)].map(
+      (m) => ({ step, key: m[1] ?? '' }),
+    ),
+  );
+  if (keys.length === 0) violations.push('the plan names no state key');
+  for (const { step, key } of keys) {
+    const variable = /^\$\{?(\w+)\}?$/.exec(key);
+    const resolved = variable === null ? key : envValue(root, plan, step, variable[1] ?? '');
+    if (resolved === undefined || squash(resolved) !== suffix) {
+      violations.push(`the plan reads the state ${key}.tfstate, not its environment's (${suffix})`);
+    }
+  }
+  return violations;
+}
+
+function planVariablesViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const plan = single(root, 'plan-');
+  if (typeof plan === 'string') return [plan];
+  const entries = envEntries(root, plan);
+  const violations: string[] = [];
+  for (const name of REQUIRED_ROOT_VARIABLES) {
+    const expected = new RegExp(`^\\$\\{\\{\\s*vars\\.TF_VAR_${name}\\s*\\}\\}$`, 'i');
+    const entry = entries.find((e) => e.key === `TF_VAR_${name}`);
+    if (entry === undefined || !expected.test(entry.value)) {
+      violations.push(`the plan job does not read TF_VAR_${name} from vars.TF_VAR_${name}`);
+    }
+  }
+  if (entries.some((e) => e.key?.toLowerCase() === `tf_var_${PASSWORD_VARIABLE}`)) {
+    violations.push('the plan job receives the database administrator password (Q74)');
+  }
+  return violations;
+}
+
+const SUMMARY = /\bGITHUB_STEP_SUMMARY\b/;
+
+function planSummaryViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const violations: string[] = [];
+  if (/\btofu\b[^\n]*\bshow\b[^\n]*-json|\btofu\b[^\n]*-json\b/.test(joined(text))) {
+    violations.push('the workflow runs tofu with -json');
+  }
+  if (/-show-sensitive\b/.test(text)) violations.push('the workflow unmasks sensitive values');
+  if (/\bTF_ENCRYPTION\b/.test(text)) violations.push('the workflow overrides the encryption');
+  const plan = single(root, 'plan-');
+  if (typeof plan === 'string') return [...violations, plan];
+  const { capture } = readPlan(plan);
+  if (capture === undefined) violations.push('the tofu plan output is not captured to a file');
+  let writers = 0;
+  for (const job of jobsOf(root)) {
+    for (const step of stepsOf(job)) {
+      const run = runOf(step);
+      if (!SUMMARY.test(run)) continue;
+      if (job !== plan) {
+        violations.push(`job ${jobName(job)} writes a job summary`);
+        continue;
+      }
+      if (TOFU_PLAN.test(joined(run))) {
+        writers += 1;
+        continue;
+      }
+      if (capture === undefined || !run.includes(capture)) {
+        violations.push('a job summary step does not read the captured tofu plan output');
+      }
+      if (/\btofu\b|\bjq\b|\bprintenv\b|(?:^|\s)env(?:\s|$)|\$\{\{/m.test(run)) {
+        violations.push('a job summary step adds text other than the tofu plan output');
+      }
+      writers += 1;
+    }
+  }
+  if (writers === 0) violations.push('the plan job writes no job summary');
+  return violations;
+}
+
+function planArtifactViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const violations: string[] = [];
+  for (const job of jobsOf(root)) {
+    for (const step of uploadSteps(job)) {
+      const stepIf = child(step, 'if');
+      const gated =
+        requiresTerm(jobCondition(job), DISPATCH) ||
+        (stepIf !== undefined && requiresTerm(normalizeExpression(stepIf.value), DISPATCH));
+      if (!gated) violations.push(`job ${jobName(job)} uploads an artifact on a pull request`);
+    }
+  }
+  const plan = single(root, 'plan-');
+  if (typeof plan === 'string') return [...violations, plan];
+  const { outFile } = readPlan(plan);
+  const upload = uploadSteps(plan).find(
+    (step) => outFile !== undefined && basename(withOf(step, 'path')) === basename(outFile),
+  );
+  if (upload === undefined) {
+    violations.push('the plan job does not upload its plan file');
+    return violations;
+  }
+  const retention = withOf(upload, 'retention-days');
+  if (!/^[1-7]$/.test(retention)) {
+    violations.push(`the plan file is kept ${retention || 'the default'} days, not 1 to 7`);
+  }
+  return violations;
+}
+
+const TOFU_APPLY = /\b(?:tofu|terraform)\b[^\n]*\s(?:apply|destroy)\b|-auto-approve\b/;
+
+function planNoApplyViolations(text: string): string[] {
+  const plan = single(parseYaml(text), 'plan-');
+  if (typeof plan === 'string') return [plan];
+  return stepsOf(plan).some((step) => TOFU_APPLY.test(joined(runOf(step))))
+    ? ['the plan job applies']
+    : [];
+}
+
+// ---------------------------------------------------------------------------
+// Task 9.4: an apply waits for a human and applies the approved file (D9, Q12, Q46).
+// ---------------------------------------------------------------------------
+
+const CLOUD_SECRET_ENV =
+  /^(?:ARM_CLIENT_SECRET|AZURE_CLIENT_SECRET|ARM_ACCESS_KEY|ARM_SAS_TOKEN|ARM_CLIENT_CERTIFICATE\w*|AZURE_CLIENT_CERTIFICATE\w*|AZURE_STORAGE_KEY|AZURE_STORAGE_CONNECTION_STRING)$/i;
+
+/**
+ * No stored cloud secret anywhere: no `creds` or `client-secret`, no cloud
+ * credential variable, no wholesale secrets, and the only `secrets.` reference is
+ * the database administrator password of Q74, mapped to its `TF_VAR_` in the
+ * apply job.
+ */
+function storedSecretViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const violations: string[] = [];
+  if (/\bsecrets\s*\[|toJSON\(\s*secrets\s*\)|secrets:\s*inherit/i.test(text)) {
+    violations.push('the workflow exposes secrets wholesale');
+  }
+  const apply = jobsWithPrefix(root, 'deploy-');
+  for (const job of jobsOf(root)) {
+    const scopes: YamlNode[] = [job, ...stepsOf(job)];
+    for (const scope of scopes) {
+      for (const entry of child(scope, 'with')?.children ?? []) {
+        if (entry.key === 'creds' || entry.key === 'client-secret') {
+          violations.push(`job ${jobName(job)} passes a stored cloud credential (${entry.key})`);
+        }
+      }
+    }
+    for (const entry of envEntries(root, job)) {
+      if (CLOUD_SECRET_ENV.test(String(entry.key))) {
+        violations.push(
+          `job ${jobName(job)} sees a cloud credential variable ${String(entry.key)}`,
+        );
+      }
+    }
+    for (const scope of [root, ...scopes]) {
+      for (const node of walk(scope)) {
+        for (const match of `${node.value}\n${node.block ?? ''}`.matchAll(
+          /\bsecrets\s*\.\s*([A-Za-z_][A-Za-z0-9_]*)/g,
+        )) {
+          const name = match[1] ?? '';
+          const isPassword =
+            name.toUpperCase() === PASSWORD_SECRET &&
+            apply.includes(job) &&
+            node.key === `TF_VAR_${PASSWORD_VARIABLE}`;
+          if (!isPassword) violations.push(`job ${jobName(job)} references secrets.${name}`);
+        }
+      }
+    }
+  }
+  return [...new Set(violations)];
+}
+
+/** The node and its descendants, but not the `steps` of a job (walked per step). */
+function walk(node: YamlNode): YamlNode[] {
+  const nodes = [node];
+  for (const c of node.children) {
+    if (c.key === 'steps' || c.key === 'jobs') continue;
+    nodes.push(...walk(c));
+  }
+  return nodes;
+}
+
+function gatedJobViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const violations: string[] = [];
+  for (const prefix of ['deploy-', 'release-']) {
+    const job = single(root, prefix);
+    if (typeof job === 'string') {
+      violations.push(job);
+      continue;
+    }
+    if (!requiresTerm(jobCondition(job), MASTER)) {
+      violations.push(`job ${jobName(job)} does not run only on refs/heads/master`);
+    }
+    const idToken = child(child(job, 'permissions'), 'id-token')?.value;
+    if (idToken !== 'write') violations.push(`job ${jobName(job)} has no id-token: write`);
+  }
+  return violations;
+}
+
+function appliedPlanViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const plan = single(root, 'plan-');
+  const apply = single(root, 'deploy-');
+  if (typeof plan === 'string' || typeof apply === 'string') {
+    return [plan, apply].filter((v): v is string => typeof v === 'string');
+  }
+  const violations: string[] = [];
+  const needs = listOf(child(apply, 'needs'));
+  if (!needs.includes(jobName(plan))) violations.push('the apply job does not need the plan job');
+
+  const { outFile } = readPlan(plan);
+  const upload = uploadSteps(plan).find(
+    (step) => outFile !== undefined && basename(withOf(step, 'path')) === basename(outFile),
+  );
+  const artifact = upload === undefined ? undefined : squash(withOf(upload, 'name'));
+  const download = stepsOf(apply).find(
+    (step) =>
+      actionOf(step) === 'actions/download-artifact' &&
+      artifact !== undefined &&
+      squash(withOf(step, 'name')) === artifact,
+  );
+  if (download === undefined)
+    violations.push("the apply job does not download the plan's artifact");
+
+  const applies = stepsOf(apply).flatMap((step) =>
+    [...joined(runOf(step)).matchAll(/\btofu\b(?:\s+-chdir=\S+)?\s+apply\b([^\n;|&]*)/g)].map(
+      (m) => m[1] ?? '',
+    ),
+  );
+  if (applies.length === 0) violations.push('the apply job runs no tofu apply');
+  const file = outFile === undefined ? undefined : basename(outFile);
+  for (const args of applies) {
+    const positional = args
+      .trim()
+      .split(/\s+/)
+      .filter((a) => a !== '' && !a.startsWith('-'))
+      .map((a) => basename(unquote(a)));
+    if (file === undefined || positional.length !== 1 || positional[0] !== file) {
+      violations.push(`tofu apply does not apply exactly the plan file (${args.trim()})`);
+    }
+  }
+  if (stepsOf(apply).some((step) => TOFU_PLAN.test(joined(runOf(step))))) {
+    violations.push('the apply job runs a tofu plan of its own');
+  }
+  return violations;
+}
+
+// ---------------------------------------------------------------------------
+// Task 9.5: migrations first, then the release, by digest (D9, J1, J2, Q46, Q91, N3).
+// ---------------------------------------------------------------------------
+
+function releaseIdentityViolations(text: string): string[] {
+  const release = single(parseYaml(text), 'release-');
+  if (typeof release === 'string') return [release];
+  const logins = stepsOf(release).filter((step) => actionOf(step) === 'azure/login');
+  if (logins.length !== 1)
+    return [`the release job has ${String(logins.length)} azure/login steps`];
+  const clientId = withOf(logins[0] as YamlNode, 'client-id');
+  return VARS_REF.test(clientId) ? [] : [`the release identity's client id is \`${clientId}\``];
+}
+
+interface DockerBuild {
+  file: string;
+  tag: string;
+  push: boolean;
+  position: number;
+}
+
+function dockerBuilds(job: YamlNode): DockerBuild[] {
+  const builds: DockerBuild[] = [];
+  stepsOf(job).forEach((step, stepIndex) => {
+    const text = joined(runOf(step));
+    for (const match of text.matchAll(/\bdocker\s+(?:buildx\s+)?build\b([^\n;|&]*)/g)) {
+      const args = match[1] ?? '';
+      builds.push({
+        file: argValue(args, ['-f', '--file']) ?? 'Dockerfile',
+        tag: argValue(args, ['-t', '--tag']) ?? '',
+        push: /(?:^|\s)--push\b/.test(args),
+        position: stepIndex * 1_000_000 + match.index,
+      });
+    }
+  });
+  return builds;
+}
+
+const COMMIT_SHA = /\$\{?GITHUB_SHA\}?|\$\{\{\s*github\.sha\s*\}\}/;
+
+function releaseImagesViolations(text: string): string[] {
+  const release = single(parseYaml(text), 'release-');
+  if (typeof release === 'string') return [release];
+  const builds = dockerBuilds(release);
+  const pushes = stepsOf(release).flatMap((step) =>
+    [...joined(runOf(step)).matchAll(/\bdocker\s+push\s+("[^"]*"|'[^']*'|\S+)/g)].map((m) =>
+      unquote(m[1] ?? ''),
+    ),
+  );
+  const violations: string[] = [];
+  const app = builds.filter((b) => /^(?:\.\/)?Dockerfile$/.test(b.file));
+  const sidecar = builds.filter((b) => /(?:^|\/)config\/cerbos\/Dockerfile$/.test(b.file));
+  if (app.length !== 1)
+    violations.push(`the release builds the application image ${String(app.length)} times`);
+  if (sidecar.length !== 1)
+    violations.push(`the release builds the sidecar image ${String(sidecar.length)} times`);
+  for (const build of [...app, ...sidecar]) {
+    if (!COMMIT_SHA.test(build.tag)) {
+      violations.push(`the image ${build.file} is not tagged with the commit SHA (${build.tag})`);
+    }
+    if (!build.push && !pushes.includes(build.tag)) {
+      violations.push(`the image ${build.file} is not pushed`);
+    }
+  }
+  return violations;
+}
+
+const WAIT_LOOP = /\b(?:for|while|until)\b/;
+
+function migrationOrderViolations(text: string): string[] {
+  const release = single(parseYaml(text), 'release-');
+  if (typeof release === 'string') return [release];
+  const violations: string[] = [];
+  const calls = azCalls(release);
+  const names = (call: AzCall): string[] => call.names;
+  const migrateUpdate = calls.find(
+    (c) => c.kind === 'job update' && names(c).includes(MIGRATE_JOB),
+  );
+  const start = calls.find((c) => c.kind === 'job start' && names(c).includes(MIGRATE_JOB));
+  const wait = calls.find((c) => c.kind === 'execution show' && names(c).includes(MIGRATE_JOB));
+  if (migrateUpdate === undefined) violations.push(`the release does not update ${MIGRATE_JOB}`);
+  if (start === undefined) violations.push(`the release does not start ${MIGRATE_JOB}`);
+  if (wait === undefined) {
+    violations.push(`the release does not wait for the ${MIGRATE_JOB} execution`);
+  } else {
+    const waitStep = stepsOf(release)[wait.stepIndex];
+    const run = runOf(waitStep as YamlNode);
+    if (!WAIT_LOOP.test(run) || !/\bSucceeded\b/.test(run) || !/\bexit 1\b/.test(run)) {
+      violations.push('the wait does not poll to a terminal state and fail on a non-success');
+    }
+  }
+  const builds = dockerBuilds(release).map((b) => b.position);
+  const others = calls.filter((c) => c.kind === 'job update' && !names(c).includes(MIGRATE_JOB));
+  const apps = calls.filter((c) => c.kind === 'update');
+  const smokes = positionsOf(
+    release,
+    /\bcurl\b[^\n]*(?:\s--fail(?:-with-body)?\b|\s-[A-Za-z]*f[A-Za-z]*\b)[^\n]*https:\/\//,
+  );
+  const before = (a: number[], b: number[], what: string): void => {
+    if (a.length > 0 && b.length > 0 && Math.max(...a) >= Math.min(...b)) {
+      violations.push(what);
+    }
+  };
+  before(
+    builds,
+    migrateUpdate === undefined ? [] : [migrateUpdate.position],
+    'the migration job is updated before the images are built',
+  );
+  before(
+    migrateUpdate === undefined ? [] : [migrateUpdate.position],
+    start === undefined ? [] : [start.position],
+    'the migration job starts before its image is updated',
+  );
+  before(
+    start === undefined ? [] : [start.position],
+    wait === undefined ? [] : [wait.position],
+    'the wait comes before the start',
+  );
+  const updates = [...others, ...apps].map((c) => c.position);
+  before(
+    wait === undefined ? [] : [wait.position],
+    updates,
+    'a job or the API is updated before the migrations succeed',
+  );
+  before(
+    others.map((c) => c.position),
+    apps.map((c) => c.position),
+    'the API is updated before the jobs',
+  );
+  if (smokes.length === 0) violations.push('the release sends no smoke request');
+  before(
+    apps.map((c) => c.position),
+    smokes,
+    'the smoke request comes before the API update',
+  );
+
+  const updated = new Set(others.flatMap(names));
+  for (const job of JOBS) {
+    if (job.name !== MIGRATE_JOB && !updated.has(job.name)) {
+      violations.push(`the release does not update the job ${job.name}`);
+    }
+  }
+  if (!apps.some((c) => names(c).includes(API_APP)))
+    violations.push(`the release does not update ${API_APP}`);
+
+  if (child(release, 'continue-on-error') !== undefined) {
+    violations.push('the release job continues on error');
+  }
+  for (const step of stepsOf(release)) {
+    const condition = child(step, 'if');
+    if (child(step, 'continue-on-error') !== undefined) {
+      violations.push(`the release step ${child(step, 'name')?.value ?? ''} continues on error`);
+    }
+    if (condition !== undefined && /always\(|failure\(|cancelled\(|!(?!=)/.test(condition.value)) {
+      violations.push(`the release step ${child(step, 'name')?.value ?? ''} runs after a failure`);
+    }
+  }
+  return violations;
+}
+
+function digestViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const release = single(root, 'release-');
+  if (typeof release === 'string') return [release];
+  const violations: string[] = [];
+  const all = jobsOf(root).flatMap(azCalls);
+  const updates = all.filter((c) => c.kind === 'update' || c.kind === 'job update');
+  if (updates.length === 0) violations.push('no az containerapp update');
+
+  for (const job of jobsOf(root)) {
+    for (const step of stepsOf(job)) {
+      for (const command of joined(runOf(step)).matchAll(/\baz\s+containerapp\b[^\n;|&]*/g)) {
+        if (/\s(?:--image|-i)(?:=|\s|$)/.test(command[0])) {
+          violations.push(`job ${jobName(job)} updates a container with --image`);
+        }
+      }
+    }
+  }
+
+  const settings = imageSettings(root, release);
+  const builds = dockerBuilds(release);
+  const repoOf = (pattern: RegExp): string | undefined => {
+    const tag = builds.find((b) => pattern.test(b.file))?.tag;
+    return tag === undefined ? undefined : shellNorm(tag.replace(/:[^/:]*$/, ''));
+  };
+  const appRepo = repoOf(/^(?:\.\/)?Dockerfile$/);
+  const sidecarRepo = repoOf(/(?:^|\/)config\/cerbos\/Dockerfile$/);
+  for (const setting of settings) {
+    const where = `the ${setting.container} image of ${setting.file}`;
+    if (setting.ref === undefined) {
+      violations.push(`${where} is set from ${setting.variable}, which the step never exports`);
+      continue;
+    }
+    const ref = DIGEST_REF.exec(setting.ref);
+    if (ref === null) {
+      violations.push(`${where} is ${setting.ref}, not <registry>/<repo>@<digest>`);
+      continue;
+    }
+    const repo = shellNorm(ref[1] ?? '');
+    const expected = setting.container === SIDECAR_CONTAINER ? sidecarRepo : appRepo;
+    if (repo !== expected) violations.push(`${where} is from ${repo}, not ${String(expected)}`);
+    const digest =
+      ref[2] !== undefined
+        ? { name: ref[2], file: 'GITHUB_ENV', id: undefined }
+        : { name: ref[4] ?? '', file: 'GITHUB_OUTPUT', id: ref[3] };
+    if (!digestFromPush(release, setting.stepIndex, digest)) {
+      violations.push(`${where} takes its digest ${digest.name} from no image push`);
+    }
+    if (digest.id === undefined && envEntries(root, release).some((e) => e.key === digest.name)) {
+      violations.push(`the digest ${digest.name} is also set in an env: block`);
+    }
+  }
+
+  const releaseUpdates = updates.filter((c) => c.jobKey === jobName(release));
+  for (const call of updates) {
+    if (call.jobKey !== jobName(release)) {
+      violations.push(
+        `job ${call.jobKey} updates ${call.names.join(',')}; only the release identity may`,
+      );
+    }
+  }
+  const counts = new Map<string, number>();
+  for (const call of releaseUpdates) {
+    for (const target of call.targets) {
+      counts.set(target.name, (counts.get(target.name) ?? 0) + 1);
+      if (target.file === undefined) {
+        violations.push(`the update of ${target.name} does not use --yaml`);
+        continue;
+      }
+      const generated = settings.filter(
+        (s) => s.file === target.file && s.position < call.position,
+      );
+      if (generated.length === 0) {
+        violations.push(`the YAML ${target.file} of ${target.name} is not generated before use`);
+      }
+    }
+  }
+  const appRefs = new Set<string>();
+  const sidecarRefs = new Set<string>();
+  const sidecarTargets: string[] = [];
+  const required: [string, string[]][] = [
+    [API_APP, [API_CONTAINER, SIDECAR_CONTAINER]],
+    ...JOBS.map((j): [string, string[]] => [
+      j.name,
+      j.sidecar ? [JOB_CONTAINER, SIDECAR_CONTAINER] : [JOB_CONTAINER],
+    ]),
+  ];
+  for (const [name, containers] of required) {
+    const count = counts.get(name) ?? 0;
+    if (count !== 1) violations.push(`${name} is updated ${String(count)} times, not once`);
+    const call = releaseUpdates.find((c) => c.targets.some((t) => t.name === name));
+    const file = call?.targets.find((t) => t.name === name)?.file;
+    if (call === undefined || file === undefined) continue;
+    for (const container of containers) {
+      const set = settings.filter(
+        (s) => s.file === file && s.container === container && s.position < call.position,
+      );
+      if (set.length === 0) {
+        violations.push(`${name} is not given an image for its ${container} container`);
+        continue;
+      }
+      for (const s of set) {
+        const ref = shellNorm(s.ref ?? '');
+        if (container === SIDECAR_CONTAINER) sidecarRefs.add(ref);
+        else appRefs.add(ref);
+      }
+      if (container === SIDECAR_CONTAINER) sidecarTargets.push(name);
+    }
+  }
+  if (sidecarRefs.size !== 1) {
+    violations.push(`the sidecar is given ${String(sidecarRefs.size)} different images`);
+  }
+  if (appRefs.size !== 1) {
+    violations.push(
+      `the application containers are given ${String(appRefs.size)} different images`,
+    );
+  }
+  if ([...sidecarRefs].some((ref) => appRefs.has(ref))) {
+    violations.push('the sidecar and the application are given the same image');
+  }
+  for (const name of [API_APP, ...JOBS.filter((j) => j.sidecar).map((j) => j.name)]) {
+    if (!sidecarTargets.includes(name)) {
+      violations.push(`${name} is not given the sidecar image digest`);
+    }
+  }
+  return [...new Set(violations)];
+}
+
+const API_CONTAINER = 'api';
+const JOB_CONTAINER = 'job';
+
+/** `<registry>/<repo>@[sha256:]<digest>`, the digest a shell variable or a step output; no tag. */
+const DIGEST_REF =
+  /^(\S+\/[A-Za-z0-9._/-]+)@(?:sha256:)?(?:\$\{?(\w+)\}?|\$\{\{\s*steps\.([\w-]+)\.outputs\.(\w+)\s*\}\})$/;
+
+/** One container image set in a generated YAML by `yq ... select(.name == "<c>")).image = strenv(<V>)`. */
+interface ImageSetting {
+  file: string;
+  container: string;
+  variable: string;
+  ref: string | undefined;
+  position: number;
+  stepIndex: number;
+}
+
+const YQ_IMAGE =
+  /\byq\b[^\n]*?select\(\s*\.name\s*==\s*"([\w.-]+)"\s*\)\s*\)?\s*\.image\s*=\s*(?:strenv|env)\(\s*(\w+)\s*\)\s*'\s+("[^"]*"|'[^']*'|[^\s;|&]+)/g;
+
+function imageSettings(root: YamlNode, job: YamlNode): ImageSetting[] {
+  const settings: ImageSetting[] = [];
+  stepsOf(job).forEach((step, stepIndex) => {
+    const text = joined(runOf(step));
+    for (const match of text.matchAll(YQ_IMAGE)) {
+      const variable = match[2] ?? '';
+      const ref = shellValue(text, match.index, variable) ?? envValue(root, job, step, variable);
+      for (const file of expandLoop(text, match.index, unquote(match[3] ?? ''))) {
+        settings.push({
+          file: shellNorm(file),
+          container: match[1] ?? '',
+          variable,
+          ref: ref === undefined ? undefined : unquote(ref),
+          position: stepIndex * 1_000_000 + match.index,
+          stepIndex,
+        });
+      }
+    }
+  });
+  return settings;
+}
+
+/**
+ * The value a command at `index` sees for `name`: an inline `NAME=... cmd` on the
+ * same line, or the last `export NAME=...` before it.
+ */
+function shellValue(text: string, index: number, name: string): string | undefined {
+  const pattern = new RegExp(
+    `(?:^|[\\s;&|(])(export\\s+)?${name}=("[^"]*"|'[^']*'|[^\\s;&|]*)([^\\n]*)`,
+    'gm',
+  );
+  let value: string | undefined;
+  for (const match of text.matchAll(pattern)) {
+    if (match.index >= index) break;
+    const inline = /^\s+[^\s;&|#]/.test(match[3] ?? '');
+    const start = match.index + match[0].indexOf(`${name}=`);
+    const sameLine = !text.slice(start, index).includes('\n');
+    if (inline ? sameLine : match[1] !== undefined) value = match[2];
+  }
+  return value;
+}
+
+/** True when a step before `beforeStep` pushes an image and writes the digest to its file. */
+function digestFromPush(
+  job: YamlNode,
+  beforeStep: number,
+  digest: { name: string; file: string; id: string | undefined },
+): boolean {
+  const steps = stepsOf(job);
+  return steps.some((step, index) => {
+    if (index >= beforeStep) return false;
+    if (digest.id !== undefined && child(step, 'id')?.value !== digest.id) return false;
+    const run = joined(runOf(step));
+    if (!/\bdocker\s+push\b|\bdocker\s+(?:buildx\s+)?build\b[^\n]*\s--push\b/.test(run)) {
+      return false;
+    }
+    const write = new RegExp(`\\b${digest.name}=([^\\n]*)>>\\s*"?\\$\\{?${digest.file}\\}?"?`).exec(
+      run,
+    );
+    return write !== null && !COMMIT_SHA.test(write[1] ?? '');
+  });
+}
+
+// ---------------------------------------------------------------------------
+// The cases.
+// ---------------------------------------------------------------------------
+
+type Mutation = [label: string, rule: Rule, mutated: () => string];
+
+function selfTest(rules: Record<string, Rule>, mutations: Mutation[]): void {
+  describe('rules (the compliant fixture and mutated copies)', () => {
+    it.each(Object.entries(rules))('%s accepts the compliant fixture', (_name, rule) => {
+      expect(rule(FIXTURE)).toEqual([]);
+    });
+    it.each(mutations)('reject: %s', (_label, rule, mutated) => {
+      expect(rule(mutated())).not.toEqual([]);
+    });
+  });
+}
+
+describe('task 9.1 triggers, permissions and pins', () => {
+  it('triggers on a pull_request touching infra/** and on workflow_dispatch with an environment choice, and nothing else', () => {
+    expect(onRealFile(triggerViolations)).toEqual([]);
+  });
+  it('has top-level permissions contents: read and id-token: write only on the jobs that log in', () => {
+    expect(onRealFile(permissionViolations)).toEqual([]);
+  });
+  it('pins every uses: by a 40-character commit SHA', () => {
+    expect(onRealFile(pinViolations)).toEqual([]);
+  });
+  it('checks out with persist-credentials: false every time', () => {
+    expect(onRealFile(checkoutViolations)).toEqual([]);
+  });
+  it('runs no ./.github/actions/setup and no repository script on a job that holds an OIDC token', () => {
+    expect(onRealFile(oidcJobCodeViolations)).toEqual([]);
+  });
+  it('builds images only inside docker build', () => {
+    expect(onRealFile(imageBuildViolations)).toEqual([]);
+  });
+  it('reads the identity client ids from environment-scoped vars.*, never from secrets', () => {
+    expect(onRealFile(clientIdViolations)).toEqual([]);
+  });
+  it('has a concurrency group per environment', () => {
+    expect(onRealFile(concurrencyViolations)).toEqual([]);
+  });
+  it('has no ${{ inputs.* }}, github.event.* or github.head_ref inside run:', () => {
+    expect(onRealFile(runInterpolationViolations)).toEqual([]);
+  });
+
+  selfTest(
+    {
+      trigger: triggerViolations,
+      permission: permissionViolations,
+      pin: pinViolations,
+      checkout: checkoutViolations,
+      oidcJobCode: oidcJobCodeViolations,
+      imageBuild: imageBuildViolations,
+      clientId: clientIdViolations,
+      concurrency: concurrencyViolations,
+      runInterpolation: runInterpolationViolations,
+    },
+    [
+      [
+        'a pull_request on other paths',
+        triggerViolations,
+        () => mutate(["'infra/**'", "'docs/**'"]),
+      ],
+      [
+        'a pull_request_target trigger',
+        triggerViolations,
+        () => mutate(['  workflow_dispatch:\n', '  pull_request_target:\n  workflow_dispatch:\n']),
+      ],
+      [
+        'an environment choice without production',
+        triggerViolations,
+        () => mutate(['- production', '- staging']),
+      ],
+      [
+        'top-level contents: write',
+        permissionViolations,
+        () => mutate(['permissions:\n  contents: read\n\n', 'permissions:\n  contents: write\n\n']),
+      ],
+      [
+        'top-level id-token: write',
+        permissionViolations,
+        () =>
+          mutate([
+            'permissions:\n  contents: read\n\n',
+            'permissions:\n  contents: read\n  id-token: write\n\n',
+          ]),
+      ],
+      [
+        'a login job without id-token: write',
+        permissionViolations,
+        () =>
+          mutate([
+            '      id-token: write\n    env:\n      ARM_USE_AZUREAD',
+            '    env:\n      ARM_USE_AZUREAD',
+          ]),
+      ],
+      [
+        'a job with pull-requests: write',
+        permissionViolations,
+        () =>
+          mutate([
+            '      id-token: write\n',
+            '      id-token: write\n      pull-requests: write\n',
+          ]),
+      ],
+      [
+        'an action pinned by tag',
+        pinViolations,
+        () => mutate(['azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906', 'azure/login@v3']),
+      ],
+      [
+        'a local action',
+        pinViolations,
+        () =>
+          mutate([
+            '      - name: Install OpenTofu',
+            '      - uses: ./.github/actions/setup\n      - name: Install OpenTofu',
+          ]),
+      ],
+      [
+        'persist-credentials: true',
+        checkoutViolations,
+        () => mutate(['persist-credentials: false', 'persist-credentials: true']),
+      ],
+      [
+        'the setup action on an OIDC job',
+        oidcJobCodeViolations,
+        () =>
+          mutate([
+            '      - name: Install OpenTofu',
+            '      - uses: ./.github/actions/setup\n      - name: Install OpenTofu',
+          ]),
+      ],
+      [
+        'pnpm on an OIDC job',
+        oidcJobCodeViolations,
+        () =>
+          mutate([
+            '          tofu -chdir=infra plan',
+            '          pnpm install --frozen-lockfile\n          tofu -chdir=infra plan',
+          ]),
+      ],
+      [
+        'a repository script on an OIDC job',
+        oidcJobCodeViolations,
+        () =>
+          mutate([
+            '          tofu -chdir=infra plan',
+            '          bash scripts/ci/infra-check.sh\n          tofu -chdir=infra plan',
+          ]),
+      ],
+      [
+        'a docker run on an OIDC job',
+        oidcJobCodeViolations,
+        () =>
+          mutate([
+            '          docker push "$REGISTRY/tayzu-api',
+            '          docker run --rm "$REGISTRY/tayzu-api:$GITHUB_SHA"\n          docker push "$REGISTRY/tayzu-api',
+          ]),
+      ],
+      [
+        'an image built by az acr build',
+        imageBuildViolations,
+        () => mutate(['docker build -f Dockerfile', 'az acr build -f Dockerfile']),
+      ],
+      [
+        'a client id from secrets',
+        clientIdViolations,
+        () =>
+          mutate([
+            'client-id: ${{ vars.AZURE_CLIENT_ID }}',
+            'client-id: ${{ secrets.AZURE_CLIENT_ID }}',
+          ]),
+      ],
+      [
+        'a tenant id from secrets',
+        clientIdViolations,
+        () =>
+          mutate([
+            'tenant-id: ${{ vars.AZURE_TENANT_ID }}',
+            'tenant-id: ${{ secrets.AZURE_TENANT_ID }}',
+          ]),
+      ],
+      [
+        'a client secret',
+        clientIdViolations,
+        () =>
+          mutate([
+            '          client-id: ${{ vars.AZURE_CLIENT_ID }}\n',
+            '          client-id: ${{ vars.AZURE_CLIENT_ID }}\n          client-secret: x\n',
+          ]),
+      ],
+      [
+        'one concurrency group for every environment',
+        concurrencyViolations,
+        () => mutate(["  group: deploy-${{ inputs.environment || 'sandbox' }}", '  group: deploy']),
+      ],
+      [
+        'inputs inside run:',
+        runInterpolationViolations,
+        () =>
+          mutate([
+            '-backend-config="key=${TARGET_ENVIRONMENT}.tfstate"',
+            '-backend-config="key=${{ inputs.environment }}.tfstate"',
+          ]),
+      ],
+      [
+        'github.event inside run:',
+        runInterpolationViolations,
+        () =>
+          mutate([
+            '      - name: Plan summary',
+            '      - name: Title\n        run: echo "${{ github.event.pull_request.title }}"\n      - name: Plan summary',
+          ]),
+      ],
+      [
+        'github.head_ref inside run:',
+        runInterpolationViolations,
+        () =>
+          mutate([
+            '      - name: Plan summary',
+            '      - name: Branch\n        run: echo "${{ github.head_ref }}"\n      - name: Plan summary',
+          ]),
+      ],
+    ],
+  );
+});
+
+describe('task 9.2 the workflow is inert until enabled', () => {
+  it("The workflow is inert until enabled: every job that logs in to Azure has if: requiring vars.TAYZU_DEPLOY_ENABLED == 'true'", () => {
+    expect(onRealFile(enablementViolations)).toEqual([]);
+  });
+
+  selfTest({ enablement: enablementViolations }, [
+    [
+      'a login job without the condition',
+      enablementViolations,
+      () =>
+        mutate([
+          "    if: vars.TAYZU_DEPLOY_ENABLED == 'true'\n",
+          "    if: github.event_name != 'schedule'\n",
+        ]),
+    ],
+    [
+      'a condition weakened by ||',
+      enablementViolations,
+      () =>
+        mutate([
+          "&& vars.TAYZU_DEPLOY_ENABLED == 'true'",
+          "|| vars.TAYZU_DEPLOY_ENABLED == 'true'",
+        ]),
+    ],
+    [
+      'a condition on another value',
+      enablementViolations,
+      () =>
+        mutate([
+          "    if: vars.TAYZU_DEPLOY_ENABLED == 'true'\n",
+          "    if: vars.TAYZU_DEPLOY_ENABLED != 'false'\n",
+        ]),
+    ],
+  ]);
+});
+
+describe('task 9.3 plans in a reviewed environment', () => {
+  it("runs the plan in environment plan-<env> with the plan identity's client id from that environment", () => {
+    expect(onRealFile(planEnvironmentViolations)).toEqual([]);
+  });
+  it("runs tofu plan -out with the environment's variables file", () => {
+    expect(onRealFile(planCommandViolations)).toEqual([]);
+  });
+  it("plans the sandbox only on a pull request, with the sandbox's state key (Q109)", () => {
+    expect(onRealFile(planPullRequestViolations)).toEqual([]);
+  });
+  it("supplies every uncommitted root variable as TF_VAR_* from the environment's vars, and never the administrator password", () => {
+    expect(REQUIRED_ROOT_VARIABLES).toEqual(
+      expect.arrayContaining(['alert_gsoc_email', 'alert_owner_email', 'monthly_budget_amount']),
+    );
+    expect(REQUIRED_ROOT_VARIABLES).not.toContain(PASSWORD_VARIABLE);
+    expect(onRealFile(planVariablesViolations)).toEqual([]);
+  });
+  it('takes the job summary only from the masked tofu plan output, never tofu show -json', () => {
+    expect(onRealFile(planSummaryViolations)).toEqual([]);
+  });
+  it('uploads the encrypted plan file as a short-lived artifact on a dispatch and not on a pull request', () => {
+    expect(onRealFile(planArtifactViolations)).toEqual([]);
+  });
+  it('runs no apply in the plan job', () => {
+    expect(onRealFile(planNoApplyViolations)).toEqual([]);
+  });
+
+  selfTest(
+    {
+      planEnvironment: planEnvironmentViolations,
+      planCommand: planCommandViolations,
+      planPullRequest: planPullRequestViolations,
+      planVariables: planVariablesViolations,
+      planSummary: planSummaryViolations,
+      planArtifact: planArtifactViolations,
+      planNoApply: planNoApplyViolations,
+    },
+    [
+      [
+        'no plan-<env> environment',
+        planEnvironmentViolations,
+        () => mutate(['environment: plan-${{', 'environment: review-${{']),
+      ],
+      [
+        'a plan client id from secrets',
+        planEnvironmentViolations,
+        () =>
+          mutate([
+            'client-id: ${{ vars.AZURE_CLIENT_ID }}',
+            'client-id: ${{ secrets.AZURE_CLIENT_ID }}',
+          ]),
+      ],
+      ['a plan without -out', planCommandViolations, () => mutate(['-out=tfplan | tee', '| tee'])],
+      [
+        "another environment's variables file",
+        planCommandViolations,
+        () =>
+          mutate([
+            'environments/${TARGET_ENVIRONMENT}.tfvars.json',
+            'environments/sandbox.tfvars.json',
+          ]),
+      ],
+      [
+        'a pull request that plans production',
+        planPullRequestViolations,
+        () =>
+          mutate([
+            "environment: plan-${{ inputs.environment || 'sandbox' }}",
+            "environment: plan-${{ inputs.environment || 'production' }}",
+          ]),
+      ],
+      [
+        'a pull request that plans any environment',
+        planPullRequestViolations,
+        () =>
+          mutate([
+            "environment: plan-${{ inputs.environment || 'sandbox' }}",
+            'environment: plan-${{ vars.PLAN_ENVIRONMENT }}',
+          ]),
+      ],
+      [
+        "the production state read by the sandbox's plan",
+        planPullRequestViolations,
+        () =>
+          mutate([
+            '-backend-config="key=${TARGET_ENVIRONMENT}.tfstate"',
+            '-backend-config="key=production.tfstate"',
+          ]),
+      ],
+      [
+        'a missing TF_VAR_alert_owner_email',
+        planVariablesViolations,
+        () =>
+          mutate(['      TF_VAR_alert_owner_email: ${{ vars.TF_VAR_ALERT_OWNER_EMAIL }}\n', '']),
+      ],
+      [
+        'a TF_VAR from secrets',
+        planVariablesViolations,
+        () =>
+          mutate([
+            '${{ vars.TF_VAR_MONTHLY_BUDGET_AMOUNT }}',
+            '${{ secrets.TF_VAR_MONTHLY_BUDGET_AMOUNT }}',
+          ]),
+      ],
+      [
+        'the password in the plan job',
+        planVariablesViolations,
+        () =>
+          mutate([
+            '      TF_VAR_alert_owner_email:',
+            '      TF_VAR_database_administrator_password: ${{ vars.X }}\n      TF_VAR_alert_owner_email:',
+          ]),
+      ],
+      [
+        'a summary from tofu show -json',
+        planSummaryViolations,
+        () => mutate(['cat "$RUNNER_TEMP/plan.txt"', 'tofu -chdir=infra show -json tfplan']),
+      ],
+      [
+        'an unmasked plan',
+        planSummaryViolations,
+        () => mutate(['-no-color \\', '-no-color -show-sensitive \\']),
+      ],
+      [
+        'an encryption override',
+        planSummaryViolations,
+        () =>
+          mutate([
+            "      ARM_USE_AZUREAD: 'true'\n",
+            "      ARM_USE_AZUREAD: 'true'\n      TF_ENCRYPTION: ''\n",
+          ]),
+      ],
+      [
+        'no job summary',
+        planSummaryViolations,
+        () => mutate(['} >> "$GITHUB_STEP_SUMMARY"', '} >> "$RUNNER_TEMP/summary.md"']),
+      ],
+      [
+        'an upload on a pull request',
+        planArtifactViolations,
+        () =>
+          mutate([
+            "        if: github.event_name == 'workflow_dispatch'\n        uses: actions/upload-artifact",
+            '        uses: actions/upload-artifact',
+          ]),
+      ],
+      [
+        'a long-lived artifact',
+        planArtifactViolations,
+        () => mutate(['retention-days: 1', 'retention-days: 30']),
+      ],
+      [
+        'an upload of another file',
+        planArtifactViolations,
+        () => mutate(['path: infra/tfplan', 'path: infra/other']),
+      ],
+      [
+        'an apply in the plan job',
+        planNoApplyViolations,
+        () =>
+          mutate([
+            '-out=tfplan | tee "$RUNNER_TEMP/plan.txt"\n',
+            '-out=tfplan | tee "$RUNNER_TEMP/plan.txt"\n          tofu -chdir=infra apply -input=false tfplan\n',
+          ]),
+      ],
+    ],
+  );
+});
+
+describe('task 9.4 an apply waits for a human and applies the approved file', () => {
+  it('An apply waits for a human: the apply and release jobs run only on the default branch, in their target environment, with id-token: write', () => {
+    expect(onRealFile(gatedJobViolations)).toEqual([]);
+  });
+  it('An apply waits for a human: no job holds a stored cloud secret', () => {
+    expect(onRealFile(storedSecretViolations)).toEqual([]);
+  });
+  it('The approved plan is what is applied: the apply job in deploy-<env> needs the plan job, downloads its artifact and runs tofu apply on that file with no tofu plan of its own', () => {
+    expect(onRealFile(appliedPlanViolations)).toEqual([]);
+  });
+
+  selfTest(
+    {
+      gatedJob: gatedJobViolations,
+      storedSecret: storedSecretViolations,
+      appliedPlan: appliedPlanViolations,
+    },
+    [
+      [
+        'an apply off the default branch',
+        gatedJobViolations,
+        () =>
+          mutate([
+            "needs: plan\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' &&",
+            "needs: plan\n    if: github.event_name == 'workflow_dispatch' &&",
+          ]),
+      ],
+      [
+        'a release off the default branch',
+        gatedJobViolations,
+        () =>
+          mutate([
+            "needs: apply\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' &&",
+            "needs: apply\n    if: github.event_name == 'workflow_dispatch' &&",
+          ]),
+      ],
+      [
+        'a branch condition weakened by ||',
+        gatedJobViolations,
+        () =>
+          mutate(["github.ref == 'refs/heads/master' &&", "github.ref == 'refs/heads/master' ||"]),
+      ],
+      [
+        'no deploy-<env> environment',
+        gatedJobViolations,
+        () => mutate(['environment: deploy-${{', 'environment: apply-${{']),
+      ],
+      [
+        'a release without id-token: write',
+        gatedJobViolations,
+        () =>
+          mutate([
+            "environment: release-${{ inputs.environment || 'sandbox' }}\n    permissions:\n      contents: read\n      id-token: write\n",
+            "environment: release-${{ inputs.environment || 'sandbox' }}\n    permissions:\n      contents: read\n",
+          ]),
+      ],
+      [
+        'a client secret variable',
+        storedSecretViolations,
+        () =>
+          mutate([
+            '      REGISTRY: ${{ vars.REGISTRY_LOGIN_SERVER }}\n',
+            '      REGISTRY: ${{ vars.REGISTRY_LOGIN_SERVER }}\n      AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}\n',
+          ]),
+      ],
+      [
+        'creds on the login',
+        storedSecretViolations,
+        () =>
+          mutate([
+            '          client-id: ${{ vars.AZURE_CLIENT_ID }}\n',
+            '          creds: ${{ vars.X }}\n          client-id: ${{ vars.AZURE_CLIENT_ID }}\n',
+          ]),
+      ],
+      [
+        'another secret in the release',
+        storedSecretViolations,
+        () =>
+          mutate([
+            '      PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}',
+            '      PUBLIC_HOST: ${{ secrets.PUBLIC_HOST }}',
+          ]),
+      ],
+      [
+        'the password secret outside the apply',
+        storedSecretViolations,
+        () =>
+          mutate([
+            '      PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}',
+            '      TF_VAR_database_administrator_password: ${{ secrets.TF_VAR_DATABASE_ADMINISTRATOR_PASSWORD }}',
+          ]),
+      ],
+      [
+        'wholesale secrets',
+        storedSecretViolations,
+        () =>
+          mutate([
+            '      PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}',
+            '      ALL: ${{ toJSON(secrets) }}',
+          ]),
+      ],
+      [
+        'an apply that does not need the plan',
+        appliedPlanViolations,
+        () => mutate(['    needs: plan\n', '']),
+      ],
+      [
+        'a download of another artifact',
+        appliedPlanViolations,
+        () =>
+          mutate([
+            '          name: tfplan\n          path: infra\n',
+            '          name: other\n          path: infra\n',
+          ]),
+      ],
+      [
+        'an apply without the plan file',
+        appliedPlanViolations,
+        () => mutate(['apply -input=false tfplan', 'apply -input=false -auto-approve']),
+      ],
+      [
+        'a plan in the apply job',
+        appliedPlanViolations,
+        () =>
+          mutate([
+            '          tofu -chdir=infra apply -input=false tfplan',
+            '          tofu -chdir=infra plan -out=tfplan\n          tofu -chdir=infra apply -input=false tfplan',
+          ]),
+      ],
+    ],
+  );
+});
+
+describe('task 9.5 migrations first, then the release, by digest', () => {
+  it('runs the release in environment release-<env> with the release identity', () => {
+    expect(onRealFile(releaseIdentityViolations)).toEqual([]);
+  });
+  it('builds and pushes both images tagged with the commit SHA', () => {
+    expect(onRealFile(releaseImagesViolations)).toEqual([]);
+  });
+  it('Migrations run before the release and stop it on failure: the migration job is updated, started and awaited to a terminal state, then the jobs, then the API, then a smoke request', () => {
+    expect(onRealFile(migrationOrderViolations)).toEqual([]);
+  });
+  it('The approved plan is what is applied: the release updates every app and job once with --yaml from a generated YAML that names both images by digest from the push step, never --image, and gives the API and both sidecar jobs the same sidecar digest (Q109)', () => {
+    expect(onRealFile(digestViolations)).toEqual([]);
+  });
+
+  const MIGRATE_EXECUTION = '          execution="$(az containerapp job start --name tayzu-migrate';
+  selfTest(
+    {
+      releaseIdentity: releaseIdentityViolations,
+      releaseImages: releaseImagesViolations,
+      migrationOrder: migrationOrderViolations,
+      digest: digestViolations,
+    },
+    [
+      [
+        'no release-<env> environment',
+        releaseIdentityViolations,
+        () => mutate(['environment: release-${{', 'environment: ship-${{']),
+      ],
+      [
+        'a release client id from secrets',
+        releaseIdentityViolations,
+        () =>
+          mutate([
+            'client-id: ${{ vars.AZURE_CLIENT_ID }}\n          tenant-id: ${{ vars.AZURE_TENANT_ID }}\n          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}\n\n      - name: Build',
+            'client-id: ${{ secrets.AZURE_CLIENT_ID }}\n          tenant-id: ${{ vars.AZURE_TENANT_ID }}\n          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}\n\n      - name: Build',
+          ]),
+      ],
+      [
+        'no sidecar image build',
+        releaseImagesViolations,
+        () =>
+          mutate([
+            '          docker build -f config/cerbos/Dockerfile -t "$REGISTRY/tayzu-cerbos:$GITHUB_SHA" .\n',
+            '',
+          ]),
+      ],
+      [
+        'an image not tagged by commit',
+        releaseImagesViolations,
+        () =>
+          mutate(['-t "$REGISTRY/tayzu-api:$GITHUB_SHA" .', '-t "$REGISTRY/tayzu-api:latest" .']),
+      ],
+      [
+        'an image not pushed',
+        releaseImagesViolations,
+        () => mutate(['          docker push "$REGISTRY/tayzu-cerbos:$GITHUB_SHA"\n', '']),
+      ],
+      [
+        'no wait for the migration',
+        migrationOrderViolations,
+        () =>
+          mutate([
+            'az containerapp job execution show --name tayzu-migrate',
+            'az containerapp job show --name tayzu-migrate',
+          ]),
+      ],
+      [
+        'a wait that accepts any terminal state',
+        migrationOrderViolations,
+        () =>
+          mutate([
+            '              Succeeded) exit 0 ;;\n',
+            '              Failed | Stopped) exit 0 ;;\n',
+          ]),
+      ],
+      [
+        'no migration start',
+        migrationOrderViolations,
+        () =>
+          mutate([
+            MIGRATE_EXECUTION,
+            '          execution="$(az containerapp job show --name tayzu-migrate',
+          ]),
+      ],
+      [
+        'the API updated before the migrations succeed',
+        migrationOrderViolations,
+        () =>
+          mutate([
+            MIGRATE_EXECUTION,
+            `          az containerapp update --name tayzu-api --yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"\n${MIGRATE_EXECUTION}`,
+          ]),
+      ],
+      [
+        'a migration step that continues on error',
+        migrationOrderViolations,
+        () =>
+          mutate([
+            '      - name: Run the migrations and wait for them\n',
+            '      - name: Run the migrations and wait for them\n        continue-on-error: true\n',
+          ]),
+      ],
+      [
+        'a step that runs after a failure',
+        migrationOrderViolations,
+        () =>
+          mutate([
+            '      - name: Update the API revision\n',
+            '      - name: Update the API revision\n        if: always()\n',
+          ]),
+      ],
+      [
+        'a manifest job never updated',
+        migrationOrderViolations,
+        () =>
+          mutate([
+            'tayzu-orphan-marker-check tayzu-purge tayzu-purge-warning \\',
+            'tayzu-orphan-marker-check tayzu-purge-warning \\',
+          ]),
+      ],
+      [
+        'no smoke request',
+        migrationOrderViolations,
+        () =>
+          mutate([
+            'run: curl --fail --silent --show-error --max-time 30 "https://${PUBLIC_HOST}/healthz"',
+            'run: echo done',
+          ]),
+      ],
+      [
+        'an --image update',
+        digestViolations,
+        () =>
+          mutate([
+            '--yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"',
+            '--container-name api --image "$REGISTRY/tayzu-api@${APP_DIGEST}"',
+          ]),
+      ],
+      [
+        'an --image update beside the --yaml update',
+        digestViolations,
+        () =>
+          mutate([
+            '--yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"',
+            '--yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"\n          az containerapp update --name tayzu-api --resource-group "$RESOURCE_GROUP" \\\n            --container-name cerbos --image "$REGISTRY/tayzu-cerbos@${SIDECAR_DIGEST}"',
+          ]),
+      ],
+      [
+        'a tag instead of a digest in the generated YAML',
+        digestViolations,
+        () =>
+          mutate([
+            'export APP_IMAGE="$REGISTRY/tayzu-api@${APP_DIGEST}"',
+            'export APP_IMAGE="$REGISTRY/tayzu-api:${GITHUB_SHA}"',
+          ]),
+      ],
+      [
+        "the API's sidecar digest differs from the jobs'",
+        digestViolations,
+        () =>
+          mutate(
+            [
+              'echo "SIDECAR_DIGEST=${sidecar#*@}" >> "$GITHUB_ENV"\n',
+              'echo "SIDECAR_DIGEST=${sidecar#*@}" >> "$GITHUB_ENV"\n          echo "OTHER_DIGEST=${sidecar#*@}" >> "$GITHUB_ENV"\n',
+            ],
+            [
+              '          yq -i \'(.properties.template.containers[] | select(.name == "cerbos")).image = strenv(SIDECAR_IMAGE)\' \\\n            "$RUNNER_TEMP/revisions/tayzu-api.yaml"',
+              '          SIDECAR_IMAGE="$REGISTRY/tayzu-cerbos@${OTHER_DIGEST}" yq -i \'(.properties.template.containers[] | select(.name == "cerbos")).image = strenv(SIDECAR_IMAGE)\' \\\n            "$RUNNER_TEMP/revisions/tayzu-api.yaml"',
+            ],
+          ),
+      ],
+      [
+        'a digest that is not from the push step',
+        digestViolations,
+        () =>
+          mutate([
+            'echo "APP_DIGEST=${app#*@}" >> "$GITHUB_ENV"',
+            'echo "APP_DIGEST=$GITHUB_SHA" >> "$GITHUB_ENV"',
+          ]),
+      ],
+      [
+        'an image variable the step never exports',
+        digestViolations,
+        () =>
+          mutate([
+            'export APP_IMAGE="$REGISTRY/tayzu-api@${APP_DIGEST}"',
+            'APP_IMAGE="$REGISTRY/tayzu-api@${APP_DIGEST}"',
+          ]),
+      ],
+      [
+        'an update from a YAML that is never generated',
+        digestViolations,
+        () =>
+          mutate([
+            '--yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"',
+            '--yaml "$RUNNER_TEMP/revisions/api.yaml"',
+          ]),
+      ],
+      [
+        'the API updated twice',
+        digestViolations,
+        () =>
+          mutate([
+            '--yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"',
+            '--yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"\n          az containerapp update --name tayzu-api --resource-group "$RESOURCE_GROUP" \\\n            --yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"',
+          ]),
+      ],
+      [
+        'a sidecar job without the sidecar digest',
+        digestViolations,
+        () =>
+          mutate(
+            [
+              'tayzu-purge-warning tayzu-rate-limit-prune; do',
+              'tayzu-purge-warning tayzu-rate-limit-prune tayzu-reconcile-users; do',
+            ],
+            [
+              'for job in tayzu-backfill-user-blueprint tayzu-reconcile-users; do',
+              'for job in tayzu-backfill-user-blueprint; do',
+            ],
+          ),
+      ],
+    ],
+  );
+});
