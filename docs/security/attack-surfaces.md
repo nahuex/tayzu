@@ -333,7 +333,11 @@ window (`ORG_DELETION_WINDOW_DAYS`, see [Secrets](secrets.md)).
   [Mount gate](#mount-gate). With the switch off the route answers like an
   unknown `/v1` path.
 - **DAST.** The route is destructive, so it is on the scan's explicit exclusion
-  list (`045` task 8.2), and the scan runs against a sandbox tenant.
+  list (`045` task 8.2) as an identity-document entry with its reason and
+  covering test (`apps/api/src/identity/org-deletion.int.test.ts`; `046` Q110).
+  Since `046` the identity document is scanned, so the exclusion is effective,
+  and a conversion fails if the entry stops matching the operation. The scan
+  runs against a throwaway tenant of the local CI stack.
 
 ### Public accept route
 
@@ -455,10 +459,30 @@ first-deployment gate for `010`.
 `openapi/identity.openapi.json` lists the fifteen oRPC routes (not the three
 plain routes) with paths, methods, path parameters and `x-tayzu-risk` only, with no
 request or response schemas (Q52): the router hand-parses its input and the
-change adds no schema dependency. A DAST scan of that document therefore
-exercises route reachability and status codes, not the shape of any body, and
-its value is limited until schemas exist. Extending the DAST scan to it stays a
-first-deployment gate.
+change adds no schema dependency.
+
+Since `046` (design D13, I2) the DAST API scan runs a second, passive pass over
+this document, against a throwaway tenant of the local CI stack with the
+non-sending email sender and `MOUNT_IDENTITY_ROUTES` on (`scripts/ci/dast.sh`):
+
+- **Target user.** `scripts/ci/zap-seed.ts` creates a member, enrolls TOTP for
+  it and disables it. Every `{user}` path parameter of the scanned copy names
+  that member, never the scanning admin (Q112).
+- **Bodies.** The scanned copy, never the committed document, gets one example
+  body per operation that takes one (`scripts/ci/dast-identity-bodies.json`),
+  each parsed by the router's own input schemas in a unit test. The status
+  example is `Active`, so the scan order cannot leave the target disabled
+  (Q111).
+- **Exclusions.** Only operations that cannot be targeted safely: organization
+  deletion, service-account deletion (no service account is seeded) and the
+  `{credential}` and `{invitation}` operations (no id to send). Each names its
+  reason and covering test in `scripts/ci/dast-exclusions.json` (Q110).
+- **Coverage.** Every other identity operation must answer 2xx, and a new
+  operation that is neither scanned nor excluded fails the scan, naming it. A
+  final TOTP step-up proves the scanning admin is still active and enrolled.
+
+The scan still checks reachability, status codes and passive findings, not
+body schemas, which the document does not declare.
 
 ## Health, machine credential, back-channel and re-authorization routes
 
@@ -727,6 +751,7 @@ deployment".
 | Configurable `TRUST_PROXY` (Q58)                            | Done in `048` (design D2): `TRUST_PROXY_HOPS` and `TRUST_PROXY_CIDRS`, required outside test. `046` sets them to the Container Apps ingress hop count and peer range and verifies them in the sandbox.                                                                                                                                                                                                                                                                                                    |
 | SSO step-up callback bound to the browser (Q71)             | Done in `048` (design D6): `nonce`, `response_mode=query` and the session cookie at the callback, tested against the local OIDC stub. `046`'s F2 run checks that Visma Connect's test environment honours `response_mode=query` and echoes the `nonce`.                                                                                                                                                                                                                                                   |
 | Back-channel logout and replicas (Q73)                      | Rate-limit stores done in `048` (D7: token exchange and back-channel logout share `auth.rate_limit`; the `/v1` per-principal limiter and the SPA fallback stay per replica, with `046`'s replica ceiling) and the atomic replay guard done (D8, migration `0016`). Pending (`046` F3): confirm Visma Connect sends `typ: logout+jwt`.                                                                                                                                                                     |
+| DAST of the identity document (I2)                          | Done in `046` (design D13; Q110, Q111, Q112): the API scan's second pass over `openapi/identity.openapi.json`, see [Identity OpenAPI document](#identity-openapi-document). It runs in CI on every pull request, not against a deployment.                                                                                                                                                                                                                                                                |
 | Cerbos audit log (Q58)                                      | Done in `048` (design D10): `config/cerbos.production.yaml` writes the decision log to standard output (`audit.backend: file`, `file.path: stdout`), tested equal to `config/cerbos.yaml` except the audit backend and run against the pinned image, with no request metadata key, a closed attribute key set and shape-guarded caller identifiers (Q32). Pending (`046`): mount the production file in the Cerbos sidecar and route its standard output to Azure Monitor with the retention of `048` Q4. |
 
 ## Where the code differs from the design

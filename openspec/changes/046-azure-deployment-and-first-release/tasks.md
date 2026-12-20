@@ -652,7 +652,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       operation with no 2xx failing; `scripts/ci/zap-seed.ts` seeds the target user, covered by
       `zap-seed.test.ts`; and `bash scripts/ci/dast.sh` passes locally with the scanning admin still
       active and enrolled at the end.
-- [ ] 11.4 _(setup)_ Docs: the I2 rows of `docs/security/attack-surfaces.md` and the DAST section of
+- [x] 11.4 _(setup)_ Docs: the I2 rows of `docs/security/attack-surfaces.md` and the DAST section of
       `docs/security/dependencies.md`. Verify: `pnpm lint` passes.
 
 ## 12. Runbooks, the release checklist and docs

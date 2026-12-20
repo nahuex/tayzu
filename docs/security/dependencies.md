@@ -103,6 +103,30 @@ escape hatches with clear audit trails" instead of an unreviewable exception,
 which is the shape of the waiver path below. `VULN` L224 names Syft
 specifically for baseline SBOM generation.
 
+## DAST (OWASP ZAP)
+
+The `dast-zap` job of `ci.yml` runs `scripts/ci/dast.sh` against the local CI
+stack (the API, PostgreSQL and Cerbos), with the ZAP image pinned by
+digest in `scripts/ci/Dockerfile.images`:
+
+- **Baseline scan** of the running API, through the pinned
+  `zaproxy/action-baseline`.
+- **API scan** of `openapi/catalog.openapi.json`, then a
+  second pass over `openapi/identity.openapi.json` (`046` design D13, I2).
+  Both are passive (`-S`); active DAST belongs to `022`. Each document goes
+  through `scripts/ci/dast-openapi.ts`, which drops the excluded operations
+  of that document and fails on an exclusion that matches nothing (Q110).
+  For the identity copy it also names the seeded target user in every
+  `{user}` parameter and injects the example bodies of
+  `scripts/ci/dast-identity-bodies.json` (Q111, Q112).
+- **Coverage.** `scripts/ci/dast-coverage.ts` fails a pass that saw only
+  refusals, and fails the identity pass unless every non-excluded operation
+  answered 2xx, naming the missing ones.
+- **Probe** of the public invitation-accept, password-reset and CSP-report
+  routes (`044` design D17, `048` D9).
+
+The alert levels are set in `.zap/rules.tsv`.
+
 ## Quarterly EOL review
 
 Every quarter, review the support window of Node.js, PostgreSQL and the
