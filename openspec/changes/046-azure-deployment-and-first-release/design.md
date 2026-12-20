@@ -1117,6 +1117,15 @@ evidence:
   break-glass and staff off-boarding adopted.
 - **Release (J1, H1 to H3)**: migrations `0016` to `0018` before the release; the warning job runs
   before the purge job is enabled; the purge window confirmed; the full SSA of the deployed state.
+- **The release workflow (tasks 9.1 to 9.5, Q109)**: an `az containerapp [job] update --yaml` from
+  the `show` output, with the secrets and read-only fields removed, keeps every Key Vault secret
+  reference and the managed identity on `tayzu-api` and every job, and is refused for no other
+  field; the runner's `yq` is mikefarah v4; `download-artifact` v8.0.2 reads the artifact
+  `upload-artifact` v7.0.1 wrote; `tofu apply` decrypts the plan file with the apply job's
+  variables; the execution status names of `az containerapp job execution show` match the
+  workflow's wait loop; `docker inspect` `RepoDigests` after the push is the digest ACR holds; the
+  release identity's three roles (Q91) cover every call the release job makes; and `/healthz`
+  answers through Front Door.
 - **Not verified by task 1.2** (Context, its numbered list): the Front Door API accepts DRS 2.2 at
   the first plan and apply, else 2.1 is committed (4); the plan identity under Storage Blob Data
   Reader runs `tofu init` and `tofu plan -lock=false` (6); and every item the tasks named there did
