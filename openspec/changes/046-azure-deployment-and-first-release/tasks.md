@@ -694,13 +694,13 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       human, the operator path and the workloads' Entra token arrows, each arrow with its protocol, the
       state line naming `046` with the deployment in `049`; every Mermaid block renders with
       `npx -y @mermaid-js/mermaid-cli`, which also writes the PNG export; and `pnpm lint` passes.
-- [ ] 12.7 _(setup)_ `docs/security/attack-surfaces.md`: the Pending table (K4), each row pointing at
+- [x] 12.7 _(setup)_ `docs/security/attack-surfaces.md`: the Pending table (K4), each row pointing at
       the `049` step that fills it, and the rows of N21 (the registry's public endpoint, the state
       account's and bootstrap vault's public endpoints, the deploy workflow's `pull_request` and
       `workflow_dispatch` entry points, the Application Insights ingestion endpoint, the Front Door
       default domain off); `docs/security/dependencies.md` TLS and DDoS tables (K2), each row pointing
       at its `049` step. Verify: `pnpm lint` passes.
-- [ ] 12.8 _(setup)_ `docs/security/crypto-inventory.md` (N13): Front Door TLS and its managed
+- [x] 12.8 _(setup)_ `docs/security/crypto-inventory.md` (N13): Front Door TLS and its managed
       certificate, the origin leg, the OTLP legs, state and plan encryption (with the `pbkdf2`
       parameters if task 1.2 chose it), peer-to-peer encryption, and the platform-managed encryption at
       rest. Verify: `pnpm lint` passes.

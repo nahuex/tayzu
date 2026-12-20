@@ -280,19 +280,30 @@ artifact. `pnpm ci:local` produces the same file locally, written outside the
 repository (under the pinned-tool cache directory) so a local run never
 leaves an untracked file in the working tree.
 
-## TLS and HSTS posture on the public ACA ingress (task 11.12, SEC05)
+## TLS, HSTS and DDoS posture on the public edge (task 11.12, SEC05)
+
+Since `046` (design D3, [ADR-0029](../adr/0029-front-door-waf-over-private-link.md))
+an environment's only public endpoint is its Front Door Premium endpoint, not
+the Azure Container Apps ingress: the environment is internal and Front Door
+reaches the API over Private Link. TLS from the internet therefore ends at
+Front Door, on the custom domain, with a Front Door managed certificate and
+`minimum_version = "TLS12"` (`infra/modules/edge/main.tf`). The route
+redirects HTTP to HTTPS and is not linked to the `*.azurefd.net` default
+domain. See [Cryptographic inventory](crypto-inventory.md#deployment-046) for
+every leg behind it.
 
 The application half is automated: `apps/api/src/headers.int.test.ts` asserts
 that every response carries `Strict-Transport-Security` with a `max-age` of at
 least one year (31536000) and `includeSubDomains`.
 
-The ingress half is a manual, one-time check against the deployed Azure
-Container Apps ingress. **Status: pending until the first deployment** (declared in `046` and verified in `049`; `002` was archived on 2026-10-15 with task 11.12 deferred to the first deployment)
-(nothing is deployed yet). Run these checks then, and record the outcome in
-the table below:
+The edge half is a manual, one-time check per environment against the
+deployed custom domain. **Status: pending until the first deployment**
+(declared in `046`, verified in `049`; `002` was archived on 2026-10-15 with
+task 11.12 deferred to the first deployment). Run these checks at the `049`
+step named in each row, and record the outcome in the tables below:
 
 1. Run an SSL Labs (or equivalent, for example `testssl.sh`) scan against the
-   public hostname. Record the grade and any weak cipher finding.
+   public host name. Record the grade and any weak cipher finding.
 2. Confirm TLS 1.0 is refused, for example
    `openssl s_client -connect <host>:443 -tls1` must fail the handshake.
 3. Confirm TLS 1.1 is refused, for example
@@ -300,21 +311,34 @@ the table below:
 4. Confirm TLS 1.2 and 1.3 are accepted.
 5. Confirm `curl -sI https://<host>/` returns `strict-transport-security`
    with `max-age` of at least 31536000 and `includeSubDomains` (the header
-   must survive the ingress, not only the application).
-6. Open a ticket for every finding the scan reports.
+   must survive Front Door, not only the application).
+6. Confirm `curl -sI http://<host>/` answers with a redirect to HTTPS.
+7. Open a ticket for every finding the scan reports.
 
-| Check date                     | Host | Grade | TLS 1.0/1.1 disabled | HSTS at ingress | Reviewer |
-| ------------------------------ | ---- | ----- | -------------------- | --------------- | -------- |
-| _(pending — first deployment)_ |      |       |                      |                 |          |
+| Item                                                                 | Declared in                                                                    | `049` step                                 | Check date                     | Result | Reviewer |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------ | ------------------------------ | ------ | -------- |
+| Managed certificate valid on the custom domain                       | `infra/modules/edge/main.tf` (custom domain, `_dnsauth` TXT record)            | `G-DNS-CERTIFICATE`, per environment       | _(pending — first deployment)_ |        |          |
+| Scan grade, TLS 1.0 and 1.1 refused, TLS 1.2 and 1.3 accepted        | `infra/modules/edge/main.tf` (`minimum_version = "TLS12"`)                     | `G-EDGE-TLS-HSTS`                          | _(pending — first deployment)_ |        |          |
+| HSTS through Front Door and the HTTP to HTTPS redirect               | `apps/api` (`helmet`); `infra/modules/edge/main.tf` (`https_redirect_enabled`) | `G-EDGE-TLS-HSTS`                          | _(pending — first deployment)_ |        |          |
+| Default domain off (the `*.azurefd.net` host serves nothing)         | `infra/modules/edge/main.tf` (`link_to_default_domain = false`)                | `G-NEG-DEFAULT-DOMAIN`                     | _(pending — first deployment)_ |        |          |
+| Origin over HTTPS through Private Link, with the name check          | `infra/modules/edge/main.tf` (origin and route)                                | `G-PRIVATE-LINK-APPROVAL`, per environment | _(pending — first deployment)_ |        |          |
+| Response headers through Front Door, including `Reporting-Endpoints` | `apps/api` (`helmet` and the headers hook)                                     | `G-EDGE-HEADERS`                           | _(pending — first deployment)_ |        |          |
 
-Since `044` (Q25, Gate 9) this check is also a gate for turning on
-`MOUNT_IDENTITY_ROUTES`, because the password-reset routes are public. Record in
-the same place the state of the DNS provider's DDoS protection for the origin of
-`PASSWORD_RESET_LINK_BASE_URL` and for the sender domain.
+Since `044` (Q25, Gate 9) these checks are also a gate for turning on
+`MOUNT_IDENTITY_ROUTES`, because the password-reset routes are public:
+`G-MOUNT-SANDBOX` and `G-MOUNT-PRODUCTION` come after every row above. Record
+in the same way the DDoS posture of everything the public host name and the
+sender domain depend on. The origin of `PASSWORD_RESET_LINK_BASE_URL` is the
+public host name (`infra/workloads.json`), and the sender domain is one label
+under it, with its SPF, DKIM and DMARC records in the same Azure DNS zone
+(`infra/modules/email/main.tf`).
 
-| Check date                     | Origin and sender domain | DDoS protection state | Reviewer |
-| ------------------------------ | ------------------------ | --------------------- | -------- |
-| _(pending — first deployment)_ |                          |                       |          |
+| Surface                                                                   | Declared in                                                      | `049` step                                          | Check date                     | DDoS protection state | Reviewer |
+| ------------------------------------------------------------------------- | ---------------------------------------------------------------- | --------------------------------------------------- | ------------------------------ | --------------------- | -------- |
+| Front Door endpoint of the public host name                               | `infra/modules/edge/main.tf` (profile, endpoint, WAF policy)     | `G-EDGE-DNS-DDOS`; the WAF by `G-NEG-WAF-PAYLOAD`   | _(pending — first deployment)_ |                       |          |
+| Azure DNS zone of the public host name and the sender domain              | `infra/modules/edge/main.tf` (`azurerm_dns_zone.public`)         | `G-EDGE-DNS-DDOS`                                   | _(pending — first deployment)_ |                       |          |
+| Parent DNS zone (the Visma-owned zone that delegates to the zone above)   | Outside the IaC: the delegation is a human step                  | `G-EDGE-DNS-DDOS` (delegation: `G-DNS-CERTIFICATE`) | _(pending — first deployment)_ |                       |          |
+| Edge rate limits under load (WAF thresholds, replica ceiling and budgets) | `infra/modules/edge/main.tf`; `infra/modules/containers/main.tf` | `G-EDGE-REPLICA-BUDGETS`, `G-LOAD-I5`               | _(pending — first deployment)_ |                       |          |
 
 ## API key storage at rest (`@better-auth/api-key`)
 
