@@ -253,3 +253,10 @@ extension or the AAD proxy sidecar.
   overlay that replaces only the exporters, the started extensions and the
   self-telemetry readers. A change to a processing rule is therefore tested
   as it ships.
+- **The receiver is not authenticated (046 SSA Mode A, Q115).** The OTLP
+  receiver admits any sender its IP restrictions allow: every workload of the
+  Container Apps infrastructure subnet and every operator session in the Cloud
+  Shell subnet. A compromised workload or operator session could inject forged
+  telemetry, security events included, so Azure Monitor's security events are
+  trusted only as far as those two subnets are. Receiver authentication (a
+  bearer token from Key Vault, or an Entra token) is a ticket of `046`.
