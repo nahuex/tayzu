@@ -20,7 +20,8 @@ pinned everywhere the project runs a database: the CI service containers
 
 On 2026-11-17 the latest stable PostgreSQL major is 18 (minor 18.7). Azure
 Database for PostgreSQL Flexible Server offers 18 in general availability and
-19 only in preview. Nothing is deployed yet (the Azure environment is `010`),
+19 only in preview. Nothing is deployed yet (the Azure environment is built as code by `046` and
+deployed by `049`),
 so no production database has to be upgraded.
 
 ## Decision
@@ -67,6 +68,7 @@ so no production database has to be upgraded.
   the new cluster next to any older one and leaves the older one alone.
 - The sandbox now depends on `apt.postgresql.org` being reachable the first
   time it installs the server package.
-- Once production exists, a major upgrade is planned in `010`'s runbook
+- Once production exists, a major upgrade is planned in `046`'s runbook,
+  [PostgreSQL major upgrade](../operations/postgresql-major-upgrade.md)
   (Azure's major version upgrade, a backup taken first, a rehearsal on a copy
   and a rollback path) before the change that moves CI lands.

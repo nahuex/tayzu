@@ -135,7 +135,7 @@ not due, whatever the request path does.
 
 5. **The purge is a scheduled job that runs as `tayzu_purge`** (design D2).
    `apps/api/scripts/purge-job.ts` (`pnpm --filter @tayzu/api identity:purge`)
-   is a Container Apps Job with its own identity, provisioned with `010`, and
+   is a Container Apps Job with its own identity, declared in `046`'s IaC, and
    opens no listener. It reads only `PURGE_DATABASE_URL`
    (`sslmode=verify-full`), and `043`'s `runScript` asserts
    `current_user = 'tayzu_purge'` before any other query, then starts and
@@ -279,4 +279,4 @@ not due, whatever the request path does.
 - The workflow is only as strong as its GitHub settings. It cannot be enabled
   until a second human is an environment reviewer and a code owner (Q153),
   and whether a job start can override the job's command is confirmed in
-  `010`'s sandbox rehearsal (Q157).
+  `049`'s sandbox rehearsal (Q157).

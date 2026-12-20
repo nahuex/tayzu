@@ -21,7 +21,7 @@ topology or trust configuration, so it is still never logged or echoed.
 
 | Variable                                                                                         | Class     | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                         | Validation                                                                                                                                                                                                                                                                                          |
 | ------------------------------------------------------------------------------------------------ | --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                                                                   | Secret    | Runtime pool as `tayzu_app` (password inside). Also what `db:migrate` reads today. Outside test, startup refuses a role that is a superuser, has `BYPASSRLS` or owns a `catalog_*` table.                                                                                                                                                                                                                                                       | Required, non-blank. `sslmode=verify-full` outside the test harness (`createPool`).                                                                                                                                                                                                                 |
+| `DATABASE_URL`                                                                                   | Secret    | Runtime pool as `tayzu_app` (password inside). `db:migrate` never reads it (see Migrations). Outside test, startup refuses a role that is a superuser, has `BYPASSRLS` or owns a `catalog_*` table.                                                                                                                                                                                                                                             | Required, non-blank. `sslmode=verify-full` outside the test harness (`createPool`).                                                                                                                                                                                                                 |
 | `AUTH_DATABASE_URL`                                                                              | Secret    | Better Auth pool as `tayzu_auth`. Never falls back to `DATABASE_URL`. Same startup role assertion as `DATABASE_URL`.                                                                                                                                                                                                                                                                                                                            | Required, non-blank. `sslmode=verify-full` outside the test harness.                                                                                                                                                                                                                                |
 | `BETTER_AUTH_SECRETS`                                                                            | Secret    | Better Auth's versioned secrets (`<version>:<value>,...`, the first current; `048` D4): the current one signs cookies, every listed one decrypts the data below.                                                                                                                                                                                                                                                                                | Required, each value at least 32 characters. `BETTER_AUTH_SECRET` is retired and refused.                                                                                                                                                                                                           |
 | `VISMA_CONNECT_CLIENT_SECRET`                                                                    | Secret    | OAuth client secret for Visma Connect.                                                                                                                                                                                                                                                                                                                                                                                                          | All three `VISMA_CONNECT_*` variables or none. When any is set, each is required and non-blank.                                                                                                                                                                                                     |
@@ -102,15 +102,18 @@ back to `DATABASE_URL`: unset or blank, the command stops before connecting
 with a fixed message that names only the variable. The value is a
 pipeline-only secret: the deployment pipeline (`046`) holds it for the
 migration step, no runtime process reads it, and it is rotated with the
-migration role's password. In Azure the role is `tayzu_migrator`, provisioned
-with `CREATEROLE` and `CREATE` on the database by `046`'s IaC; CI and the e2e
-and DAST scripts point it at the throwaway database's owner. Turborepo hashes
+migration role's password. In Azure the role is `tayzu_migrator`, and no IaC
+creates it: migration `0006` creates it itself, so the server administrator
+pre-creates it with `CREATEROLE` and `CREATE` on the database through the
+operator path before the first migration (`046` design D4 and D17, Q47). CI
+and the e2e and DAST scripts point it at the throwaway database's owner. Turborepo hashes
 only this variable for `db:migrate` (`turbo.json`).
 
 Before applying anything, the command checks `current_user` and refuses, with
 a fixed message that names no role, user or host, to run as any runtime role
 (`RUNTIME_DATABASE_ROLES` of `@tayzu/db`: `tayzu_app`, `tayzu_auth`,
-`tayzu_purge`, `tayzu_deletion_admin`), so pasting a runtime URL into the
+`tayzu_purge`, `tayzu_deletion_admin`, `tayzu_purge_warning` and
+`tayzu_rate_limit_prune`), so pasting a runtime URL into the
 pipeline cannot run DDL as that role.
 
 The startup assertion that the runtime roles are not privileged is wired
@@ -265,7 +268,7 @@ the recipient caps. A test asserts its variable list.
   loopback link of `002` Q8 (TLS is on for any other address), with the same
   policy bundle and configuration as the `apps/api` revision's (design D9).
   Whether a job execution completes while its sidecar keeps running is verified
-  with `010` before the first deployment.
+  in `049` before the first deployment.
 - **Neither job holds `BETTER_AUTH_SECRETS`.** The reconcile's shed is
   parameterized SQL on its `tayzu_auth` pool and builds no Better Auth instance
   (Resolved decision Q114), so it cannot sign a session cookie or decrypt the
@@ -386,7 +389,7 @@ before the Azure login.
 - **`PURGE_DATABASE_URL`** is the `tayzu_purge` secret, held by the scheduled
   purge job alone (`identity:purge`). The role's policies admit it only to
   tenants whose deletion window has passed. Rotation: `ALTER ROLE tayzu_purge
-PASSWORD` with an administrative role, then a new Key Vault version of
+PASSWORD` as `tayzu_migrator`, then a new Key Vault version of
   `PURGE_DATABASE_URL` ([Change procedure](#change-procedure) steps 1 and 2).
   No app revision is involved: the job resolves the secret when an execution
   starts, so the rotation affects the next execution, and a run in progress
@@ -396,7 +399,7 @@ PASSWORD` with an administrative role, then a new Key Vault version of
 - **`REVERSAL_DATABASE_URL`** is the `tayzu_deletion_admin` secret, held by the
   reversal job alone (`identity:cancel-org-deletion`). The role can only
   tombstone a pending marker whose purge has not begun. Rotation: `ALTER ROLE
-tayzu_deletion_admin PASSWORD`, then a new Key Vault version of
+tayzu_deletion_admin PASSWORD` as `tayzu_migrator`, then a new Key Vault version of
   `REVERSAL_DATABASE_URL`, the same steps. The reversal is started only through
   the maintenance workflow, whose concurrency group runs one start at a time, so
   rotate while no reversal execution is running; the next start reads the new
@@ -430,8 +433,8 @@ endpoint. Migration `0017` creates `tayzu_purge_warning` with no password.
   the warning job alone. The role reads only the tenant id, the purge date, the
   state and the warned time of a pending marker due in 24 to 48 hours, never
   the requesting actor, and writes only `warned_at`, once, to the database's
-  own `now()`. Rotation: `ALTER ROLE tayzu_purge_warning PASSWORD` with an
-  administrative role, then a new Key Vault version of
+  own `now()`. Rotation: `ALTER ROLE tayzu_purge_warning PASSWORD` as
+  `tayzu_migrator`, then a new Key Vault version of
   `PURGE_WARNING_DATABASE_URL` ([Change procedure](#change-procedure) steps 1
   and 2). The job resolves the secret when an execution starts, so the
   rotation affects the next daily run. Revoke the old version once a run on
@@ -469,8 +472,8 @@ pool, with `TAYZU_TELEMETRY_DISABLED=true` or no OTLP endpoint. Migration
   for `prune-rate-limit-job`). The role holds `USAGE` on `auth`,
   `SELECT (id, last_request)` and `DELETE` on `auth.rate_limit`, and nothing
   else: it cannot read a key or a count, write a row, or touch any other table.
-  Rotation: `ALTER ROLE tayzu_rate_limit_prune PASSWORD` with an
-  administrative role, then a new Key Vault version of
+  Rotation: `ALTER ROLE tayzu_rate_limit_prune PASSWORD` as
+  `tayzu_migrator`, then a new Key Vault version of
   `RATE_LIMIT_PRUNE_DATABASE_URL` ([Change procedure](#change-procedure) steps
   1 and 2). The job resolves the secret when an execution starts, so the
   rotation affects the next daily run. Revoke the old version once a run on
@@ -512,7 +515,7 @@ identity. The federated credential trusts only the subject of the
 The workflow is only as strong as these settings, which are human-owned
 (Resolved decision Q55) and are applied by the human, not by code. The
 workflow's text tests (`identity-maintenance-workflow.test.ts`) cover only the
-file. Each item is a first-deployment gate for `010`.
+file. Each item is a first-deployment gate for `049`.
 
 | Item         | Setting                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | Where                                                    | Decision            |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ------------------- |
@@ -523,7 +526,7 @@ file. Each item is a first-deployment gate for `010`.
 | 5            | `@nahuex` as the `CODEOWNERS` owner of `.github/workflows/**`, `.github/actions/**`, `.github/CODEOWNERS` and `apps/api/scripts/**`, with branch protection on `master` and "Require review from Code Owners", without which `CODEOWNERS` has no effect                                                                                                                                                                                                                             | GitHub, `.github/CODEOWNERS` and branch protection       | Q64, Q72            |
 | 6            | Administrator bypass **off** on the `identity-maintenance` environment ("Allow administrators to bypass configured protection rules" unchecked), and **no bypass actors** on the `master` ruleset or branch protection, so neither the required reviewer nor "Require review from Code Owners" can be skipped by an admin account, the sole owner's included, which is the account the agent acts with. Every pull request touching a `CODEOWNERS` path waits for the second human. | GitHub, environment and `master` ruleset                 | Q179                |
 | Second human | The reviewer of the environment and the second code owner is a **second human**, added before the first deployment. "Prevent self-review" leaves a single-person repository with nobody who can approve, so the workflow cannot be enabled until that person is added. Neither a bot account nor self-review stands in.                                                                                                                                                             | GitHub, environment reviewers and `CODEOWNERS`           | Q153                |
-| Rehearsal    | `010`'s sandbox rehearsal confirms whether a job start can override the job's command, arguments or image, and whether `--env-vars` needs `--container-name`. If an override is possible, the human records it as an accepted risk covered by `CODEOWNERS`, the environment approval and the workflow's text tests, and a custom Azure role is a ticket. If `--env-vars` needs `--container-name`, the workflow's flag allowlist changes.                                           | `010` sandbox                                            | Q157, Q174          |
+| Rehearsal    | `049`'s sandbox rehearsal confirms whether a job start can override the job's command, arguments or image, and whether `--env-vars` needs `--container-name`. If an override is possible, the human records it as an accepted risk covered by `CODEOWNERS`, the environment approval and the workflow's text tests, and a custom Azure role is a ticket. If `--env-vars` needs `--container-name`, the workflow's flag allowlist changes.                                           | `049` sandbox                                            | Q157, Q174          |
 
 ### Out-of-band CLIs
 
@@ -900,11 +903,24 @@ Rotation procedure, the same for every secret:
 
 1. Create a new version of the secret in Key Vault. Never edit a value in the
    Container Apps configuration directly.
-2. For a database role password, first `ALTER ROLE ... PASSWORD` on the server
-   (using an administrative role), then update the Key Vault secret and the
-   URL that embeds it (`DATABASE_URL`, `AUTH_DATABASE_URL`,
-   `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL`, `PURGE_WARNING_DATABASE_URL`,
-   `RATE_LIMIT_PRUNE_DATABASE_URL` or `MIGRATION_DATABASE_URL`).
+2. For a database role password, generate the new value in the operator path
+   (at least 128 bits of randomness, never pasted into a chat, ticket or
+   terminal history), first `ALTER ROLE ... PASSWORD` on the server through the
+   operator path, then update the Key Vault secret and the URL that embeds it
+   (`DATABASE_URL`, `AUTH_DATABASE_URL`, `PURGE_DATABASE_URL`,
+   `REVERSAL_DATABASE_URL`, `PURGE_WARNING_DATABASE_URL`,
+   `RATE_LIMIT_PRUNE_DATABASE_URL` or `MIGRATION_DATABASE_URL`). Which role
+   runs the `ALTER ROLE` (`046` design D4 and Risks, N22):
+   - A runtime role (`RUNTIME_DATABASE_ROLES`: `tayzu_app`, `tayzu_auth`,
+     `tayzu_purge`, `tayzu_deletion_admin`, `tayzu_purge_warning`,
+     `tayzu_rate_limit_prune`) is altered **as `tayzu_migrator`**. On
+     PostgreSQL 16 and later a `CREATEROLE` role administers only the roles it
+     created, and the server administrator is not a superuser, so
+     `tayzu_migrator`, which creates the runtime roles in the migrations, is
+     the only role that can set their passwords.
+   - `tayzu_migrator` itself is altered by the server administrator that
+     pre-created it, the PIM operator group (Q47, Q72), and its new password
+     goes into `MIGRATION_DATABASE_URL`.
 3. For `BETTER_AUTH_SECRETS` (`048` design D4), follow
    [Rotating the authentication secrets](#rotating-the-authentication-secrets)
    below instead of replacing the value.

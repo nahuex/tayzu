@@ -13,7 +13,7 @@ in each change's design, in the "Observability contract" section.
   and `@opentelemetry/api-logs` only. They use this package as a
   devDependency, for tests.
 - No exporter to Azure Monitor in 001. The host app wires exporters in a later
-  change (002 or 010).
+  change (002 or 046).
 - This package defines no signal names or attributes. Those belong to each
   capability's `telemetry/contract.ts`.
 

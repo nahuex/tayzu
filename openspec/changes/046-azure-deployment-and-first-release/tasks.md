@@ -667,12 +667,12 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       inspection (Q41), the collector absence alert fired once (Q44), the Activity Log export check
       (Q45), the Private Link approval, the state-storage control evidence (N6), the negative tests of
       N26 and the parent DNS zone's DDoS posture; and the production mount switch last.
-- [ ] 12.2 _(setup)_ `docs/security/incident-log-export.md` (G6): the KQL export of a tenant's and of
+- [x] 12.2 _(setup)_ `docs/security/incident-log-export.md` (G6): the KQL export of a tenant's and of
       an actor's security events from the tables of task 1.2, the 48-hour estimate and a field for the
       measured time (Q14). Verify: `pnpm lint` passes and task 8.1's retention check covers its tables.
-- [ ] 12.3 _(setup)_ `docs/operations/postgresql-major-upgrade.md` (B7, ADR-0024:70-72): backup first,
+- [x] 12.3 _(setup)_ `docs/operations/postgresql-major-upgrade.md` (B7, ADR-0024:70-72): backup first,
       a rehearsal on a restored copy, the rollback path. Verify: `pnpm lint` passes.
-- [ ] 12.4 _(setup)_ `docs/security/data-retention.md`: retention `:379-397` as 12 months interactive
+- [x] 12.4 _(setup)_ `docs/security/data-retention.md`: retention `:379-397` as 12 months interactive
       plus archive to 24 months; the 48-hour estimate with Q14's note; the kill-switch note that it also
       drops the pre-purge warnings of its window (`048:851-853`, E5). `docs/security/secrets.md`: the
       drift of the design's Context fixed (`:24`; `:96-108` and `:105-106`, where `tayzu_migrator` is
@@ -680,7 +680,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       `packages/db/src/index.ts:31-37`; step 2 of the change procedure at `:503-505`, N19) and the
       role-rotation runbook (`:505-508`) naming `tayzu_migrator`. Verify: `pnpm lint` passes and
       `config.test.ts`'s secrets-table assertion holds.
-- [ ] 12.5 _(setup)_ Repoint every live first-deployment `010` reference to `046` or `049` outside the
+- [x] 12.5 _(setup)_ Repoint every live first-deployment `010` reference to `046` or `049` outside the
       archived changes (K1, issue #40), including `packages/observability/CLAUDE.md`, ADR-0019 and
       ADR-0024. Verify: a grep over `docs/`, `packages/` and `apps/` finds no first-deployment `010`
       reference left, every hit and its changed line is listed in the PR description, and `pnpm lint`

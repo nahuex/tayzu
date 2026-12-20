@@ -3,7 +3,7 @@
  * authentication baseline hold", `002` VCDM M18): the DAST API scan MUST fail
  * when it sees no 2xx operation response, so a scan that only ever received
  * 401 or 415 cannot pass silently. The SSO, back-channel and re-auth surfaces
- * are deferred to `010` (design Risks).
+ * are deferred to the first deployment (`049`) (design Risks).
  *
  * This file lives in `apps/api/src` only because the Vitest projects glob
  * `src/**`; `scripts/ci` is outside every package (like `zap-seed.test.ts`).

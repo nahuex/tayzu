@@ -424,7 +424,7 @@ unknown `/v1` path, see [Mount gate](#mount-gate).
   source of IP forensics for these routes is the Container Apps ingress logs,
   correlated with the trace id of the security events
   (`catalog.security.password_reset_denied`, `recovery_email_suppressed`). Their
-  retention is a first-deployment item for `010`.
+  retention is declared in `046` (design D10), a first-deployment item.
 - **Admin route.** `POST /v1/users/{user}/mfa/reset` (`identity.users.resetMfa`)
   is an authenticated oRPC procedure behind the same switch, with Cerbos and
   step-up. It is not a public route.
@@ -452,7 +452,7 @@ and the oRPC `404` with one. State today: the switch is off, `identity.*` is not
 mounted over HTTP, and the routes are exercised in process and by tests only. The
 hard rule (`002` Q73) is that they are not mounted before the hand-offs from
 `002` (group 13 of `043`) are done. Turning the switch on in a deployment is a
-first-deployment gate for `010`.
+first-deployment gate for `049`.
 
 ### Identity OpenAPI document
 
@@ -628,7 +628,7 @@ Container Apps Jobs that run inside the VNET as `tayzu_deletion_admin`,
   the file's text.
 - **Start overrides.** Whether a job start can override the job's command,
   arguments or image, and whether `--env-vars` needs `--container-name`, is
-  confirmed in `010`'s sandbox rehearsal (Q157, Q174). The GitHub and Azure
+  confirmed in `049`'s sandbox rehearsal (Q157, Q174). The GitHub and Azure
   settings are human-owned; their checklist is in
   [Secrets](secrets.md#github-settings-checklist-of-the-maintenance-workflow).
 - **Re-runs.** The first step refuses a run whose triggering actor differs from
@@ -640,7 +640,7 @@ Container Apps Jobs that run inside the VNET as `tayzu_deletion_admin`,
   of the settings checklist).
 - **Not enabled yet.** The workflow cannot be enabled until the second human is
   a reviewer of the environment and a code owner (Q153), a first-deployment
-  gate for `010`.
+  gate for `049`.
 
 ## Blocked routes
 
@@ -670,7 +670,7 @@ named.
 | Operator path (Azure Cloud Shell with VNET isolation)                                             | Declared in `046` (design D17, Q47). Cloud Shell runs in its own container subnet (`10.20.4.0/24`), delegated to container instances, with its relay reached through a private endpoint and a storage account with public access off (task 5.6). Only the PIM operator group may use it, with personal Entra accounts, and it has no inbound listener. From it, the database subnet's NSG admits 5432, the private-endpoint subnet's NSG admits 443 and the collector admits OTLP/HTTP. `049` uses it for the Key Vault values, the database roles, the bootstrap CLI and `recover:admin-mfa`. |
 | OTLP collector (`tayzu-otel-collector`)                                                           | Declared in `046` (design D6, D8, Q67; [ADR-0030](../adr/0030-telemetry-path-through-a-collector.md)). One replica whose ingress has `external_enabled = true` inside the internal environment, so it is reachable from the VNET and never publicly, with IP security restrictions that admit only the Container Apps infrastructure subnet (`10.20.0.0/23`) and the Cloud Shell container subnet (`10.20.4.0/24`). Front Door does not route to it: the origin host is fixed to the API. `049` verifies that no other source reaches it.                                                      |
 | First-admin bootstrap script                                                                      | Run out of band by an operator. Calls the same `auth.api.createUser` path. Idempotent.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| Org-deletion purge job (`identity:purge`)                                                         | A scheduled Container Apps Job inside the VNET (`045` D2), provisioned with `010`, with no HTTP listener and no other trigger: the maintenance workflow does not start it. It holds one database secret and connects only as `tayzu_purge`, which it asserts at start.                                                                                                                                                                                                                                                                                                                         |
+| Org-deletion purge job (`identity:purge`)                                                         | A scheduled Container Apps Job inside the VNET (`045` D2), declared in `046`'s IaC, with no HTTP listener and no other trigger: the maintenance workflow does not start it. It holds one database secret and connects only as `tayzu_purge`, which it asserts at start.                                                                                                                                                                                                                                                                                                                        |
 | Org-deletion reversal (`identity:cancel-org-deletion`)                                            | A Container Apps Job inside the VNET (`045` D3), started only through the [maintenance workflow](#maintenance-workflow-entry-point-workflow_dispatch). It connects only as `tayzu_deletion_admin`, which can only tombstone a pending marker.                                                                                                                                                                                                                                                                                                                                                  |
 | Cerbos PDP                                                                                        | gRPC from `apps/api`, with TLS unless `CERBOS_ADDRESS` is `localhost`, `127.0.0.1` or `[::1]` (the sidecar case, no TLS). Nothing outside the boundary can reach a loopback sidecar.                                                                                                                                                                                                                                                                                                                                                                                                           |
 | PostgreSQL                                                                                        | Outbound from `apps/api` over TLS with `sslmode=verify-full` (`createPool` refuses anything else), as `tayzu_app` for the catalog and `tayzu_auth` for Better Auth. Outside test, startup asserts neither role is privileged (Q62). The `tayzu_auth` identity has two more users in `044` (SEC14), see [Identity use of `tayzu_auth`](#identity-use-of-tayzu_auth-sec14).                                                                                                                                                                                                                      |
@@ -740,12 +740,12 @@ two users now in scope, is `043` O-7 and a ticket of `044`.
 ## Pending
 
 Human-owned and deployment-coupled items. Each one is a gate for the first
-deployment (`010`), next to task 11.12, in the design's "Gates for the first
+deployment (`049`), next to task 11.12, in the design's "Gates for the first
 deployment".
 
 | Item                                                        | State                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| TLS minimum and HSTS on the public ingress (task 11.12)     | Pending. HSTS is set by the application, but the ingress belongs to `010`. It is now Gate 9 of `044` before `MOUNT_IDENTITY_ROUTES` is turned on (Q25): the record is the table in [Dependencies](dependencies.md#tls-and-hsts-posture-on-the-public-aca-ingress-task-1112-sec05).                                                                                                                                                                                                                        |
+| TLS minimum and HSTS on the public ingress (task 11.12)     | Pending. HSTS is set by the application, but the ingress belongs to `046`. It is now Gate 9 of `044` before `MOUNT_IDENTITY_ROUTES` is turned on (Q25): the record is the table in [Dependencies](dependencies.md#tls-and-hsts-posture-on-the-public-aca-ingress-task-1112-sec05).                                                                                                                                                                                                                        |
 | Verification against Visma Connect's test environment (Q57) | Pending (`046` F2). `sid` present and preserved on `prompt=login`, and the `response_mode=query` callback (the `form_post` callback is gone, `048` D6) under the production origin check.                                                                                                                                                                                                                                                                                                                 |
 | `MIGRATION_DATABASE_URL` wiring (Q58)                       | Done in `048` (design D1): `db:migrate` reads only `MIGRATION_DATABASE_URL`, see [Secrets](secrets.md#migrations). `046` keeps the gate of provisioning `tayzu_migrator` and running the migration step with it.                                                                                                                                                                                                                                                                                          |
 | Configurable `TRUST_PROXY` (Q58)                            | Done in `048` (design D2): `TRUST_PROXY_HOPS` and `TRUST_PROXY_CIDRS`, required outside test. `046` sets them to the Container Apps ingress hop count and peer range and verifies them in the sandbox.                                                                                                                                                                                                                                                                                                    |

@@ -10,8 +10,8 @@ the reversal runbook, in [Org deletion and data retention](#org-deletion-and-dat
 
 Secrets, their owners and the emergency flip of the kill switch are in
 [Secrets](secrets.md). The routes and the egresses are in
-[Attack surfaces](attack-surfaces.md). Alerts named below are the ticket
-"Alerts for `010`" of the design, which is not built in this change.
+[Attack surfaces](attack-surfaces.md). Alerts named below were a
+ticket of the design for the first deployment; `046` builds them (design D11).
 
 ## Credential rotation cadence
 
@@ -81,6 +81,14 @@ email template despite its name, the notices included, before any cap is
 consumed. It is an **environment variable**, so flipping it needs a **new app
 revision**; there is no runtime toggle. The emergency procedure is in
 [Secrets](secrets.md).
+
+The kill switch also drops the
+[pre-purge warnings](#the-pre-purge-warning) of its window: the warning job
+still claims each due marker and stamps `warned_at`, the send is suppressed,
+and a claimed marker is never warned again. An organization whose purge falls
+in that window gets no warning before its data is deleted. So whenever the
+kill switch is flipped on, the operator considers pausing the purge job with it
+(`048` design, gate G10, SSA re-run N5).
 
 ## Password reset and recovery
 
@@ -258,7 +266,8 @@ identity:purge-warning`, a Container Apps Job that `046` schedules **daily**)
   whose only variable is the purge date, with no link, to the 20
   longest-standing administrators. It goes through the same notice controls as
   the deletion notice: the kill switch, the disabled tenants, the per-tenant
-  notice cap and the notices' per-recipient bucket.
+  notice cap and the notices' per-recipient bucket. A warning the kill switch
+  suppresses is lost, not postponed (see [Kill switch](#kill-switch)).
 - **What it keeps.** Only `warned_at` on the marker, a timestamp with no tenant
   free text. It stays on the marker, which outlives the purge as its record
   (state `purged`).
@@ -286,8 +295,9 @@ revocations again, and logs `catalog.security.org_deletion_repeated`.
 
 ### Backups
 
-The PostgreSQL backup retention is **7 days** (Resolved decision Q156); `010`
-sets it when the server is provisioned, a first-deployment gate. A backup keeps
+The PostgreSQL backup retention is **7 days** (Resolved decision Q156); `046`
+declares it on the server (design D4) and `049` applies it, a first-deployment
+gate. A backup keeps
 a purged tenant's rows until that retention expires, so purged data is gone from
 the backups at most **21 days** after the request with the default window (14
 days of window and 7 of backup retention), and at most 14 days with the 7-day
@@ -304,8 +314,8 @@ data, and these stay after it, each until the point named.
 | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | PostgreSQL backups                                  | A copy of the database, the purged tenant's rows included                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | The backup retention of 7 days expires ([Backups](#backups))                                                                                                                                        |
 | Cerbos decision logs                                | `decisionLogsEnabled: true` records each check's principal and resource ids and attributes: a closed key set (`CERBOS_PRINCIPAL_ATTRIBUTE_KEYS`, `CERBOS_RESOURCE_ATTRIBUTE_KEYS` of `@tayzu/authz`), opaque ids, roles, flags and shape-guarded identifiers, never tenant free text and no request metadata key (`048` design D10, Q32). In production `config/cerbos.production.yaml` writes them to the sidecar's standard output (`audit.backend: file`, `file.path: stdout`); local, CI and the sandbox keep the `local` backend of `config/cerbos.yaml` | Azure Monitor's retention for the container's standard output, which `046` sets to 12 months interactive plus archive to 24 months (`048` Resolved decision Q4); a purge deletes none of them       |
-| Azure Monitor data                                  | The telemetry the app exported: spans, metrics and log events with tenant ids and opaque actor ids, never tenant free text                                                                                                                                                                                                                                                                                                                                                                                                                                    | The backend's retention, set by `010`; the security events among them follow [Audit and security log retention](#audit-and-security-log-retention)                                                  |
-| Azure Communication Services records                | The provider's message records and delivery logs of the tenant's emails, the org-deletion notice included: the recipient address and the fixed subject and body                                                                                                                                                                                                                                                                                                                                                                                               | The provider's retention, which the operator records in [Azure Communication Services: data location and retention](#azure-communication-services-data-location-and-retention) before `010` deploys |
+| Azure Monitor data                                  | The telemetry the app exported: spans, metrics and log events with tenant ids and opaque actor ids, never tenant free text                                                                                                                                                                                                                                                                                                                                                                                                                                    | The backend's retention, set by `046` (design D10); the security events among them follow [Audit and security log retention](#audit-and-security-log-retention)                                     |
+| Azure Communication Services records                | The provider's message records and delivery logs of the tenant's emails, the org-deletion notice included: the recipient address and the fixed subject and body                                                                                                                                                                                                                                                                                                                                                                                               | The provider's retention, which the operator records in [Azure Communication Services: data location and retention](#azure-communication-services-data-location-and-retention) before `049` deploys |
 | `password-reset:<id>` rows                          | `044`'s reset token: a random id, a digest and a user id in `value`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 30 minutes, or the next issue's opportunistic purge of expired rows (Resolved decision Q150)                                                                                                        |
 | `auth-state:<state>` rows                           | Better Auth's OAuth state of an SSO sign-in, keyed by a random value                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | 10 minutes, or the callback that consumes it                                                                                                                                                        |
 | `2fa-<random>` and `2fa-attempts-2fa-<random>` rows | Better Auth's two-factor challenge of an enrolled sign-in and its attempt counter, keyed by a random value                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Their own expiry, 10 minutes                                                                                                                                                                        |
@@ -404,22 +414,31 @@ run by an operator under just-in-time access (Resolved decisions Q91 and Q155).
 
 Audit and security logs (the `catalog.audit.*`, `catalog.security.*` and
 `auth.security.*` log events, the deletion's own events included) are kept for
-**12 months**, independent of tenant deletion: a purge deletes none of them. They
-carry tenant ids and opaque ids, never tenant free text. This is the target that
-`010` implements (Resolved decision Q156), a first-deployment gate, and it matches
-the 1 year of [Security log retention](#security-log-retention). The org-wide audit-log
-product surface, with its own retention and export tooling, is `015`.
+**12 months interactive plus archive to 24 months**, independent of tenant
+deletion: a purge deletes none of them. They carry tenant ids and opaque ids,
+never tenant free text. `046` declares this retention as code (design D10,
+Resolved decision Q156) and `049` applies it, a first-deployment gate; it
+matches [Security log retention](#security-log-retention). The org-wide
+audit-log product surface, with its own retention and export tooling, is `015`.
 
 ## Security log retention
 
 Security events (the `catalog.security.*`, `catalog.audit.*` and
 `auth.security.*` log events, and the infrastructure security logs) are kept for
-1 year (`044` design, Resolved decision Q34). The application only emits them;
-the log backend that stores them, enforces the 1 year and exports them on
-request is defined by `010`, and until it exists the retention is a ticket
-(`044` design, Tickets, "Security log retention and IP forensics" and "Log
-export procedure"). The estimate to hand logs to the GSOC in an incident is 48
-hours.
+12 months interactive plus archive to 24 months (`044` design, Resolved
+decision Q34; `openspec/project.md` D14). The application only emits them. The
+log backend that stores them is the environment's Log Analytics workspace,
+which `046` declares (design D10) and `049` deploys: every table that holds
+security and audit logs, the decision log, ingress and WAF logs, container logs
+and the Activity Log is listed in `infra/retention.json` with 365 days
+interactive and 730 days in total ("archive to 24 months" read as 24 months in
+total, `046` Q38). A manifest test checks that every table an alert query or
+the export runbook names is in that list (`046` Q45).
+
+The export on request is [Incident log export](incident-log-export.md). The
+estimate to hand logs to the GSOC in an incident is **48 hours**. It is still an
+estimate: `046` Resolved decision Q14 keeps it and has `049` measure the real
+time in the sandbox rehearsal and record it in that runbook.
 
 ## Email policy
 
@@ -461,7 +480,7 @@ it is consumed or expires after 48 hours.
 The data location of the ACS resource is fixed when the resource is created,
 and the provider's own retention of message content and delivery logs is set by
 Azure, not by Tayzu. Neither value is known to this repository. **Before the
-first deployment (`010`), the operator records here the data location chosen
+first deployment (`049`), the operator records here the data location chosen
 for the resource and the retention that Azure applies to message content and
 delivery logs.** Until then this section is incomplete, and it is a gate, not
 a statement of fact. Tayzu keeps no copy of an email's body: the non-sending
@@ -646,7 +665,7 @@ marker, so it does not repair it. The repair (design D4 step 7):
    The new row is created from the callback route and carries a marker.
 3. The user signs in through SSO again.
 
-Users exist only after `010` (`002` Q78), so the impact is limited.
+Users exist only after `049` (`002` Q78), so the impact is limited.
 
 ## First deployment: the bootstrap CLI
 

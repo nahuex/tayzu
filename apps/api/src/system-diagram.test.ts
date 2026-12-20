@@ -1524,7 +1524,7 @@ describe('system diagram, 003 SSA re-run: GET /v1/me, the CI e2e job, the web bu
  *    identity endpoint, for example
  *    `"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT), which requests an Entra ID token for ACS over HTTPS"`;
  * 5. `purgeWarningJob --> monitor`: OTLP, for example
- *    `"OTLP/HTTP (traces, metrics, logs): the job refuses to start without<br/>OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled; collector chosen in 010"`;
+ *    `"OTLP/HTTP (traces, metrics, logs): the job refuses to start without<br/>OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled; collector chosen in 046"`;
  * 6. `api --> entraId`: the API's token request through the managed identity
  *    endpoint, for example
  *    `"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT, AZURE_CLIENT_ID when user-assigned), which requests an Entra ID token for ACS over HTTPS"`;
