@@ -25,6 +25,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
+import { RUNTIME_DATABASE_ROLES } from '@tayzu/db';
 import { describe, expect, it } from 'vitest';
 
 const DOC_PATH = fileURLToPath(
@@ -468,10 +469,11 @@ function drawn044(block: Block): { nodeIds: string[]; edges: Edge[] } {
 }
 
 describe('system diagram, 044 trust zones and the break-glass telemetry (task 16.2, Q36 N1)', () => {
-  it('has the break-glass CLI exporting its telemetry over OTLP to the monitoring backend', () => {
-    const matches = full.edges.filter(
-      (e) => isBreakGlass(e.src) && /Azure Monitor|Application Insights|monitoring/i.test(e.dst),
-    );
+  // `046` task 12.6 (design D6, D8, Q67): the monitoring backend is reached
+  // through the OpenTelemetry collector app, which admits the Cloud Shell subnet
+  // the operator runs the CLI from; the arrow now ends at that collector node.
+  it('has the break-glass CLI exporting its telemetry over OTLP to the monitoring backend, through the OpenTelemetry collector (046)', () => {
+    const matches = full.edges.filter((e) => isBreakGlass(e.src) && e.dstId === 'otelCollector');
     expect(matches.map(arrow)).not.toEqual([]);
     expect(matches.some((e) => /OTLP/.test(e.label))).toBe(true);
   });
@@ -1523,7 +1525,8 @@ describe('system diagram, 003 SSA re-run: GET /v1/me, the CI e2e job, the web bu
  * 4. `purgeWarningJob --> entraId`: the token request through the managed
  *    identity endpoint, for example
  *    `"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT), which requests an Entra ID token for ACS over HTTPS"`;
- * 5. `purgeWarningJob --> monitor`: OTLP, for example
+ * 5. `purgeWarningJob --> otelCollector` (`046` task 12.6 moved it from
+ *    `monitor` to the collector app of design D6): OTLP, for example
  *    `"OTLP/HTTP (traces, metrics, logs): the job refuses to start without<br/>OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled; collector chosen in 046"`;
  * 6. `api --> entraId`: the API's token request through the managed identity
  *    endpoint, for example
@@ -1549,8 +1552,8 @@ describe('system diagram, 003 SSA re-run: GET /v1/me, the CI e2e job, the web bu
  *
  * Zones: arrows 1 and 2 are drawn in the Identity jobs block and in the Catalog
  * core block; 3, 4 and 7 in the Identity jobs block and in the Supporting
- * systems block; 5 in the Identity jobs block and in the Azure platform
- * services block; 6 in the API and sidecars block and in the Supporting systems
+ * systems block; 5 in the Identity jobs block and in the API and sidecars
+ * block (since `046`); 6 in the API and sidecars block and in the Supporting systems
  * block; 8 in the Product actors block and in the API and sidecars block; 10 in
  * the API and sidecars block and in the Azure platform services block, each
  * with the full diagram's label (18 projections). Arrow 9 stays inside the
@@ -1655,11 +1658,12 @@ const ARROWS_048: [string, string, string, string, string, (label: string) => bo
     (l) => /\bHTTPS?\b/.test(l) && MANAGED_IDENTITY_ENDPOINT.test(l) && /\btoken\b/i.test(l),
   ],
   [
-    'the warning job exports its telemetry over OTLP to the monitoring backend',
+    // `046` task 12.6 (design D6, D8): every job exports to the collector app.
+    'the warning job exports its telemetry over OTLP to the OpenTelemetry collector',
     WARNING_JOB,
-    'monitor',
+    'otelCollector',
     'identityJobs',
-    'azure',
+    'acaEnv',
     (l) => /\bOTLP\b/.test(l),
   ],
   [
@@ -1994,5 +1998,545 @@ describe('system diagram, 048 pre-purge warning job, managed-identity tokens, CS
     }
     // Not vacuous: the ten arrows of the full diagram and their 18 projections.
     expect(checked).toBeGreaterThanOrEqual(ARROWS_048.length + 2 * CROSSING_048.length);
+  });
+});
+
+/**
+ * `046` task 12.6 (SEC01, design D14 and N20; the components of D3 to D9, D16,
+ * D17 and D19): the diagram shows every Azure component of the change, declared
+ * but not deployed (each Azure node names `046`; `049` deploys), and every
+ * arrow names its protocol (`DNS` counts as a protocol here).
+ *
+ * ## Contract the diagram must meet
+ *
+ * Nodes (declared once in the full diagram, by these ids, and inside the zone
+ * box of their zone block with the same label):
+ *
+ * - `frontDoor`: label starts with "Front Door" (or "Azure Front Door") and
+ *   names "Premium", "endpoint" and `046`. The WAF policy in prevention mode
+ *   is named on `frontDoor` or on a node of its own (label names "WAF" and
+ *   "prevention").
+ * - `otelCollector`, in the `acaEnv` subgraph: label starts with
+ *   "OpenTelemetry collector" (or "OTel collector") and names
+ *   `tayzu-otel-collector` and `046`.
+ * - `appInsights`: label starts with "Application Insights" (or "Azure
+ *   Monitor Application Insights") and names `046`.
+ * - `monitor` stays the id of the Log Analytics workspace (`048` arrow 10,
+ *   `logSink --> monitor`, still ends there): label starts with "Log Analytics
+ *   workspace" (or "Azure Monitor Log Analytics workspace") and names `046`.
+ * - `deployWorkflow`, in the `delivery` subgraph: names `deploy.yml`, "GitHub
+ *   Actions" and `046`.
+ * - `stateStorage`: starts with "state storage account" (optionally "OpenTofu
+ *   "), names `046`. `bootstrapVault`: starts with "Bootstrap Key Vault",
+ *   names `046`.
+ * - `azureDns`: starts with "Azure DNS"; `privateDns`: starts with "Private
+ *   DNS zone(s)" (optionally "Azure "); `actionGroup`: starts with "Action
+ *   group" (optionally "Azure Monitor "); `defender`: starts with "Defender
+ *   for Cloud" (optionally "Microsoft "); `cloudShell`: starts with "Cloud
+ *   Shell" (optionally "Azure "), names "VNET"; each names `046`.
+ * - `secondHuman`: label starts with "Second human".
+ * - Each app and job of `infra/workloads.json` is named, by its name, on
+ *   exactly one node or subgraph (`tayzu-api` on the `apiApp` subgraph or a
+ *   node, each job on its job node).
+ * - The node naming Azure Communication Services names `046`; `pg` names
+ *   "Flexible Server" and "private"; `kv` names "private endpoint"; the
+ *   `acaEnv` subgraph names "internal".
+ *
+ * Arrows (full diagram):
+ *
+ * - a product actor to `frontDoor` over HTTPS; `frontDoor` to `apiApp` or
+ *   `api` over HTTPS and Private Link; `frontDoor` (or the WAF node) to
+ *   `monitor` (diagnostic logs); `api` to its Cerbos sidecar over gRPC on
+ *   loopback;
+ * - every workload declaring `OTEL_EXPORTER_OTLP_ENDPOINT` to `otelCollector`
+ *   over OTLP, and no OTLP arrow ending anywhere else unless it leaves the
+ *   collector; `otelCollector` to `appInsights` over HTTPS;
+ * - each job's database connections, to `pg` over TLS, naming exactly the
+ *   roles of its `*database-url` secrets (`tayzu_migrator` for the migration
+ *   job; none for the orphan-marker check); a Cerbos sidecar arrow exactly for
+ *   the jobs with `"sidecar": true`; the migration job started only by
+ *   `deployWorkflow`, over HTTPS on Azure Resource Manager;
+ * - every workload declaring `ACS_ENDPOINT` or `ORPHAN_CHECK_WORKSPACE_ID` to
+ *   `entraId` through the managed identity endpoint for a token; every
+ *   workload declaring `ORPHAN_CHECK_WORKSPACE_ID` to `monitor` over HTTPS
+ *   (query);
+ * - `deployWorkflow` to `entraId` (OIDC, HTTPS), to `stateStorage`, to
+ *   `bootstrapVault` and to `acr` (push), each over HTTPS;
+ * - `secondHuman` to `deployWorkflow` (or `gh`), approving over HTTPS;
+ * - `actionGroup` to a node naming the owner and to a node naming the GSOC,
+ *   and at least one arrow into `actionGroup`;
+ * - at least one arrow on `azureDns`, `privateDns` and `defender`;
+ * - the platform operator to `cloudShell` over HTTPS; `cloudShell` to `pg`
+ *   (PostgreSQL over TLS) and to `kv` (HTTPS).
+ *
+ * Every arrow touching a `046` node (the ids above and the workload nodes)
+ * names a protocol and is projected into the zone blocks of its ends under the
+ * rules of the `044` zone suite.
+ *
+ * State line: the `**Current state:` line names `046`, and its paragraph
+ * says the deployment is in `049`.
+ *
+ * Production symbols expected: none (the change is the Markdown document and
+ * its PNG export; the render is checked with `npx -y @mermaid-js/mermaid-cli`).
+ *
+ * Why this fails right now: the diagram has none of the `046` nodes or arrows,
+ * its OTLP arrows end at `monitor`, and the state line names `003` (assertion
+ * failures only).
+ */
+const WORKLOADS_PATH = fileURLToPath(new URL('../../../infra/workloads.json', import.meta.url));
+
+interface Workload {
+  identity: string;
+  sidecar?: boolean;
+  env?: { name: string; value?: string }[];
+  secrets?: { name: string; keyVaultSecret: string }[];
+}
+
+const workloads = JSON.parse(readFileSync(WORKLOADS_PATH, 'utf8')) as {
+  jobs: Record<string, Workload>;
+  apps: Record<string, Workload>;
+};
+const JOBS = Object.entries(workloads.jobs);
+const APPS = Object.entries(workloads.apps);
+const WORKLOADS = [...APPS, ...JOBS];
+
+const MIGRATOR_ROLE = 'tayzu_migrator';
+/** The Key Vault database secret of each role (docs/security/secrets.md, design D4, D5). */
+const ROLE_OF_SECRET: Readonly<Record<string, string>> = {
+  'database-url': 'tayzu_app',
+  'auth-database-url': 'tayzu_auth',
+  'migration-database-url': MIGRATOR_ROLE,
+  'reversal-database-url': 'tayzu_deletion_admin',
+  'purge-database-url': 'tayzu_purge',
+  'purge-warning-database-url': 'tayzu_purge_warning',
+  'rate-limit-prune-database-url': 'tayzu_rate_limit_prune',
+};
+const isDatabaseSecret = (secret: string): boolean => /(?:^|-)database-url$/.test(secret);
+const databaseSecrets = (w: Workload): string[] =>
+  (w.secrets ?? []).map((s) => s.keyVaultSecret).filter(isDatabaseSecret);
+const expectedRoles = (w: Workload): string[] =>
+  [...new Set(databaseSecrets(w).map((s) => ROLE_OF_SECRET[s] ?? `unmapped secret ${s}`))].sort();
+const declares = (w: Workload, name: string): boolean => (w.env ?? []).some((e) => e.name === name);
+
+const FRONT_DOOR = 'frontDoor';
+const OTEL_COLLECTOR = 'otelCollector';
+const APP_INSIGHTS = 'appInsights';
+const LOG_ANALYTICS = 'monitor';
+const DEPLOY_WORKFLOW = 'deployWorkflow';
+const STATE_STORAGE = 'stateStorage';
+const BOOTSTRAP_VAULT = 'bootstrapVault';
+const AZURE_DNS = 'azureDns';
+const PRIVATE_DNS = 'privateDns';
+const ACTION_GROUP = 'actionGroup';
+const DEFENDER = 'defender';
+const CLOUD_SHELL = 'cloudShell';
+const SECOND_HUMAN = 'secondHuman';
+
+/** A protocol token for the `046` arrows: the suite's tokens, plus DNS. */
+const PROTOCOL_046 = new RegExp(`${PROTOCOL.source}|\\bDNS\\b`, 'i');
+const ARM = /Azure Resource Manager|\bARM\b/;
+const has046 = (l: string): boolean => /\b046\b/.test(l);
+
+/** The `046` nodes: name, required id, label check. */
+const NODES_046: [string, string, (label: string) => boolean][] = [
+  [
+    'Front Door Premium endpoint',
+    FRONT_DOOR,
+    (l) =>
+      /^(?:Azure )?Front Door\b/.test(l) && /Premium/.test(l) && /endpoint/i.test(l) && has046(l),
+  ],
+  [
+    'OpenTelemetry collector app',
+    OTEL_COLLECTOR,
+    (l) =>
+      /^(?:OpenTelemetry|OTel) collector\b/i.test(l) &&
+      l.includes('tayzu-otel-collector') &&
+      has046(l),
+  ],
+  [
+    'Application Insights',
+    APP_INSIGHTS,
+    (l) => /^(?:Azure Monitor )?Application Insights\b/.test(l) && has046(l),
+  ],
+  [
+    'Log Analytics workspace',
+    LOG_ANALYTICS,
+    (l) => /^(?:Azure Monitor )?Log Analytics workspace\b/i.test(l) && has046(l),
+  ],
+  [
+    'deployment workflow (deploy.yml)',
+    DEPLOY_WORKFLOW,
+    (l) => l.includes('deploy.yml') && /GitHub Actions/.test(l) && has046(l),
+  ],
+  [
+    'state storage account',
+    STATE_STORAGE,
+    (l) => /^(?:OpenTofu )?state storage account\b/i.test(l) && has046(l),
+  ],
+  ['bootstrap key vault', BOOTSTRAP_VAULT, (l) => /^Bootstrap Key Vault\b/i.test(l) && has046(l)],
+  ['Azure DNS', AZURE_DNS, (l) => /^Azure DNS\b/.test(l) && has046(l)],
+  [
+    'private DNS zones',
+    PRIVATE_DNS,
+    (l) => /^(?:Azure )?Private DNS zones?\b/i.test(l) && has046(l),
+  ],
+  ['action group', ACTION_GROUP, (l) => /^(?:Azure Monitor )?Action group\b/i.test(l) && has046(l)],
+  [
+    'Defender for Cloud',
+    DEFENDER,
+    (l) => /^(?:Microsoft )?Defender for Cloud\b/.test(l) && has046(l),
+  ],
+  [
+    'operator path (Cloud Shell with VNET isolation)',
+    CLOUD_SHELL,
+    (l) => /^(?:Azure )?Cloud Shell\b/.test(l) && /VNET/i.test(l) && has046(l),
+  ],
+  ['second human', SECOND_HUMAN, (l) => /^Second human\b/i.test(l)],
+];
+
+/** Ids of every node or subgraph of the full diagram whose label matches. */
+function labelIds(pred: (label: string) => boolean): string[] {
+  return [...full.nodes].filter(([, label]) => pred(label)).map(([id]) => id);
+}
+
+const namesWorkload =
+  (name: string) =>
+  (label: string): boolean =>
+    new RegExp(`(?<![\\w-])${name}(?![\\w-])`).test(label);
+
+/** The one node or subgraph naming a workload of workloads.json, or ''. */
+function workloadId(name: string): string {
+  const found = labelIds(namesWorkload(name));
+  return found.length === 1 ? (found[0] ?? '') : '';
+}
+
+/** The ids an arrow of a workload may leave from: its node, or its subgraph and its direct nodes. */
+function workloadSources(name: string): string[] {
+  const id = workloadId(name);
+  if (id === '') return [];
+  if (!full.subgraphs.has(id)) return [id];
+  return [id, ...[...full.container].filter(([, box]) => box === id).map(([node]) => node)];
+}
+
+const workloadNodeIds = WORKLOADS.map(([name]) => workloadId(name)).filter(
+  (id) => id !== '' && !full.subgraphs.has(id),
+);
+const ids046 = new Set([...NODES_046.map(([, id]) => id), ...workloadNodeIds]);
+const is046Label = (label: string): boolean =>
+  NODES_046.some(([, , pred]) => pred(label)) ||
+  WORKLOADS.some(([name]) => namesWorkload(name)(label));
+const fullEdges046 = full.edges.filter((e) => ids046.has(e.srcId) || ids046.has(e.dstId));
+
+/** A zone block's own `046` nodes and the arrows touching them, by id or by label. */
+function drawn046(block: Block): { nodeIds: string[]; edges: Edge[] } {
+  const nodeIds = [...block.nodes]
+    .filter(([id, label]) => !block.subgraphs.has(id) && (ids046.has(id) || is046Label(label)))
+    .map(([id]) => id);
+  const edges = block.edges.filter((e) => nodeIds.includes(e.srcId) || nodeIds.includes(e.dstId));
+  return { nodeIds, edges };
+}
+
+function arrows046(src: string | string[], dst: string | string[]): Edge[] {
+  const srcs = typeof src === 'string' ? [src] : src;
+  const dsts = typeof dst === 'string' ? [dst] : dst;
+  return full.edges.filter((e) => srcs.includes(e.srcId) && dsts.includes(e.dstId));
+}
+
+/** Arrows `src --> dst` must exist, and one of them must satisfy `pred`; all name a protocol. */
+function expectArrow(
+  src: string | string[],
+  dst: string | string[],
+  pred: (l: string) => boolean,
+): void {
+  const matches = arrows046(src, dst);
+  const shown = matches.map(arrow).join('\n');
+  expect(matches.length, `arrows ${String(src)} --> ${String(dst)}`).toBeGreaterThan(0);
+  expect(
+    matches.some((e) => pred(e.label)),
+    shown,
+  ).toBe(true);
+  for (const e of matches) expect(e.label, e.text).toMatch(PROTOCOL_046);
+}
+
+const OTLP_WORKLOADS = WORKLOADS.filter(([, w]) => declares(w, 'OTEL_EXPORTER_OTLP_ENDPOINT'));
+const TOKEN_WORKLOADS = WORKLOADS.filter(
+  ([, w]) => declares(w, 'ACS_ENDPOINT') || declares(w, 'ORPHAN_CHECK_WORKSPACE_ID'),
+);
+const QUERY_WORKLOADS = WORKLOADS.filter(([, w]) => declares(w, 'ORPHAN_CHECK_WORKSPACE_ID'));
+const MIGRATE_JOB = JOBS.find(([, w]) => databaseSecrets(w).includes('migration-database-url'));
+
+describe('system diagram, 046 Azure deployment, declared and not deployed (task 12.6)', () => {
+  it('names 046 on the current state line, with the deployment in 049', () => {
+    const doc = readFileSync(DOC_PATH, 'utf8');
+    const line = doc.split('\n').find((l) => l.startsWith('**Current state:')) ?? '';
+    expect(line, 'the **Current state: line').toMatch(/`046[\w-]*`/);
+    const paragraph = doc.slice(doc.indexOf(line)).split(/\n\s*\n/)[0] ?? '';
+    expect(paragraph).toMatch(/deploy\w*[^.]*`049/i);
+  });
+
+  it.each(NODES_046)('draws the %s as node %s of the full diagram', (name, id, pred) => {
+    expect(full.subgraphs.has(id), `${id} is a node, not a subgraph`).toBe(false);
+    expect(full.nodes.get(id), `${id} is declared in the full diagram`).toBeDefined();
+    expect(pred(full.nodes.get(id) ?? ''), `${id} label: ${full.nodes.get(id) ?? ''}`).toBe(true);
+    expect(fullNodeIds(pred), name).toEqual([id]);
+  });
+
+  it.each(NODES_046)('the %s (%s) appears in the zone box of its zone block', (_name, id) => {
+    const subgraph = full.container.get(id);
+    expect(subgraph, `${id} is declared in a subgraph of the full diagram`).toBeDefined();
+    const block = blockOfSubgraph(subgraph ?? '');
+    expect(block, `a zone block for subgraph ${String(subgraph)}`).toBeDefined();
+    expect(zoneMembers(block ?? full), `${id} inside the zone box`).toContain(id);
+    expect(block?.nodes.get(id)).toBe(full.nodes.get(id));
+  });
+
+  it('draws the WAF policy in prevention mode on Front Door', () => {
+    expect(labelIds((l) => /\bWAF\b/.test(l) && /prevention/i.test(l))).not.toEqual([]);
+  });
+
+  it('has a product actor reaching the Front Door endpoint over HTTPS', () => {
+    const actors = [...full.container]
+      .filter(([, box]) => box === 'productActors')
+      .map(([id]) => id);
+    expectArrow(actors, FRONT_DOOR, (l) => /\bHTTPS\b/.test(l));
+  });
+
+  it('has Front Door reaching the internal Container Apps environment over Private Link and HTTPS', () => {
+    expect(full.nodes.get('acaEnv') ?? '').toMatch(/internal/i);
+    expectArrow(
+      FRONT_DOOR,
+      ['apiApp', 'api'],
+      (l) => /\bHTTPS\b/.test(l) && /Private Link/i.test(l),
+    );
+  });
+
+  it('sends the Front Door access and WAF logs to the Log Analytics workspace', () => {
+    const waf = labelIds((l) => /\bWAF\b/.test(l) && /prevention/i.test(l));
+    expectArrow([FRONT_DOOR, ...waf], LOG_ANALYTICS, (l) => /\blogs?\b|diagnostic/i.test(l));
+  });
+
+  it.each(WORKLOADS.map(([name]) => name))(
+    'names the workload %s of infra/workloads.json on exactly one node or subgraph',
+    (name) => {
+      expect(labelIds(namesWorkload(name)), name).toHaveLength(1);
+    },
+  );
+
+  it('draws the API app with its Cerbos sidecar over gRPC on loopback', () => {
+    const api = APPS.find(([, w]) => w.identity === 'api')?.[0] ?? 'tayzu-api';
+    const sources = workloadSources(api);
+    expect(sources, `${api} is drawn`).not.toEqual([]);
+    const sidecars = labelIds((l) => /Cerbos/.test(l) && /sidecar/i.test(l));
+    expectArrow(
+      sources,
+      sidecars,
+      (l) => /gRPC/i.test(l) && /loopback|localhost|127\.0\.0\.1/i.test(l),
+    );
+  });
+
+  it('puts the collector in the Container Apps environment, exporting to Application Insights over HTTPS', () => {
+    expect(full.container.get(OTEL_COLLECTOR)).toBe('acaEnv');
+    expectArrow(OTEL_COLLECTOR, APP_INSIGHTS, (l) => /\bHTTPS\b/.test(l));
+  });
+
+  it.each(OTLP_WORKLOADS.map(([name]) => name))(
+    '%s exports its telemetry over OTLP to the collector',
+    (name) => {
+      const sources = workloadSources(name);
+      expect(sources, `${name} is drawn`).not.toEqual([]);
+      expectArrow(sources, OTEL_COLLECTOR, (l) => /\bOTLP\b/.test(l));
+    },
+  );
+
+  it('sends every OTLP arrow to the collector (no workload exports straight to Azure Monitor)', () => {
+    const otlp = full.edges.filter((e) => /\bOTLP\b/.test(e.label) && e.srcId !== OTEL_COLLECTOR);
+    expect(otlp.length).toBeGreaterThan(0);
+    expect(otlp.filter((e) => e.dstId !== OTEL_COLLECTOR).map(arrow)).toEqual([]);
+  });
+
+  it('maps every database secret of workloads.json to a role, covering RUNTIME_DATABASE_ROLES and tayzu_migrator', () => {
+    const secrets = new Set(WORKLOADS.flatMap(([, w]) => databaseSecrets(w)));
+    for (const s of secrets) expect(ROLE_OF_SECRET[s], s).toBeDefined();
+    expect([...new Set(Object.values(ROLE_OF_SECRET))].sort()).toEqual(
+      [...RUNTIME_DATABASE_ROLES, MIGRATOR_ROLE].sort(),
+    );
+    expect(MIGRATE_JOB, 'the job holding migration-database-url').toBeDefined();
+  });
+
+  it.each(JOBS.map(([name, w]) => [name, expectedRoles(w)] as const))(
+    'draws the job %s with exactly its database roles %j, over TLS to PostgreSQL',
+    (name, roles) => {
+      const id = workloadId(name);
+      expect(id, `${name} is named on exactly one node`).not.toBe('');
+      expect(full.subgraphs.has(id), `${id} is a node`).toBe(false);
+      const out = databaseConnections(id);
+      const named = [...new Set(out.flatMap((e) => e.label.match(/\btayzu_[a-z_]+\b/g) ?? []))];
+      expect(named.sort(), out.map(arrow).join('\n')).toEqual(roles);
+      for (const e of out) {
+        expect(e.dstId, arrow(e)).toBe(postgresId());
+        expect(e.label, arrow(e)).toMatch(/PostgreSQL/);
+        expect(e.label, arrow(e)).toMatch(/\bTLS\b/);
+      }
+    },
+  );
+
+  it.each(JOBS.map(([name, w]) => [name, w.sidecar === true] as const))(
+    'gives the job %s a Cerbos sidecar arrow only when workloads.json declares one (%s)',
+    (name, sidecar) => {
+      const id = workloadId(name);
+      expect(id, `${name} is drawn`).not.toBe('');
+      const out = full.edges.filter((e) => e.srcId === id && /Cerbos/.test(e.dst));
+      expect(out.map(arrow)).toHaveLength(sidecar ? 1 : 0);
+      for (const e of out) expect(e.dstId, 'not the API sidecar').not.toBe('cerbos');
+    },
+  );
+
+  it('starts the migration job only from the deployment workflow, over HTTPS on Azure Resource Manager', () => {
+    const id = workloadId(MIGRATE_JOB?.[0] ?? 'tayzu-migrate');
+    expect(id, 'the migration job is drawn').not.toBe('');
+    const into = full.edges.filter((e) => e.dstId === id);
+    expect(into.length).toBeGreaterThan(0);
+    for (const e of into) expect(e.srcId, arrow(e)).toBe(DEPLOY_WORKFLOW);
+    expectArrow(DEPLOY_WORKFLOW, id, (l) => /\bHTTPS\b/.test(l) && ARM.test(l));
+  });
+
+  it.each(TOKEN_WORKLOADS.map(([name]) => name))(
+    '%s requests its Entra ID token through the managed identity endpoint',
+    (name) => {
+      const sources = workloadSources(name);
+      expect(sources, `${name} is drawn`).not.toEqual([]);
+      expectArrow(
+        sources,
+        ENTRA_ID,
+        (l) => /\bHTTPS?\b/.test(l) && MANAGED_IDENTITY_ENDPOINT.test(l) && /\btoken\b/i.test(l),
+      );
+    },
+  );
+
+  it.each(QUERY_WORKLOADS.map(([name]) => name))(
+    '%s queries the Log Analytics workspace over HTTPS',
+    (name) => {
+      expectArrow(
+        workloadSources(name),
+        LOG_ANALYTICS,
+        (l) => /\bHTTPS\b/.test(l) && /quer/i.test(l),
+      );
+    },
+  );
+
+  it('draws the private database and the private vault', () => {
+    const pg = full.nodes.get(postgresId()) ?? '';
+    expect(pg).toMatch(/Flexible Server/);
+    expect(pg).toMatch(/private/i);
+    expect(full.nodes.get('kv') ?? '').toMatch(/private endpoint/i);
+  });
+
+  it('draws Azure Communication Services as declared by 046', () => {
+    const acs = onlyFullNode('ACS', (l) => /Communication Services/.test(l));
+    expect(full.nodes.get(acs) ?? '').toMatch(/\b046\b/);
+  });
+
+  it("has the deployment workflow's OIDC path: a federated Entra ID token over HTTPS", () => {
+    expect(full.container.get(DEPLOY_WORKFLOW)).toBe('delivery');
+    expectArrow(DEPLOY_WORKFLOW, ENTRA_ID, (l) => /\bHTTPS\b/.test(l) && /\bOIDC\b/.test(l));
+  });
+
+  it('has the deployment workflow reaching the state storage account and the bootstrap vault over HTTPS', () => {
+    expectArrow(DEPLOY_WORKFLOW, STATE_STORAGE, (l) => /\bHTTPS\b/.test(l) && /\bstate\b/i.test(l));
+    expectArrow(DEPLOY_WORKFLOW, BOOTSTRAP_VAULT, (l) => /\bHTTPS\b/.test(l) && /\bkey\b/i.test(l));
+  });
+
+  it('has the deployment workflow pushing the images to the registry over HTTPS', () => {
+    expectArrow(DEPLOY_WORKFLOW, 'acr', (l) => /\bHTTPS\b/.test(l) && /push/i.test(l));
+  });
+
+  it.each([AZURE_DNS, PRIVATE_DNS, DEFENDER])(
+    'draws %s with arrows that carry a protocol',
+    (id) => {
+      const touching = full.edges.filter((e) => e.srcId === id || e.dstId === id);
+      expect(touching.length, id).toBeGreaterThan(0);
+      for (const e of touching) expect(e.label, e.text).toMatch(PROTOCOL_046);
+    },
+  );
+
+  it('has the action group notifying the owner and the GSOC, fed by an alert arrow', () => {
+    const owner = fullNodeIds((l) => /\bowner\b/i.test(l));
+    const gsoc = fullNodeIds((l) => /\bGSOC\b/.test(l));
+    expectArrow(ACTION_GROUP, owner, () => true);
+    expectArrow(ACTION_GROUP, gsoc, () => true);
+    const into = full.edges.filter((e) => e.dstId === ACTION_GROUP);
+    expect(into.length).toBeGreaterThan(0);
+    for (const e of into) expect(e.label, e.text).toMatch(PROTOCOL_046);
+  });
+
+  it("has the second human approving the deployment workflow's environments over HTTPS", () => {
+    expectArrow(
+      SECOND_HUMAN,
+      [DEPLOY_WORKFLOW, 'gh'],
+      (l) => /\bHTTPS\b/.test(l) && /approv|review/i.test(l),
+    );
+  });
+
+  it('has the operator path: the operator into Cloud Shell, and Cloud Shell to PostgreSQL and the vault', () => {
+    expectArrow(operatorId(), CLOUD_SHELL, (l) => /\bHTTPS\b/.test(l));
+    expectArrow(CLOUD_SHELL, postgresId(), (l) => /PostgreSQL/.test(l) && /\bTLS\b/.test(l));
+    expectArrow(CLOUD_SHELL, 'kv', (l) => /\bHTTPS\b/.test(l));
+  });
+
+  it('gives every arrow of the full diagram that touches a 046 node a protocol', () => {
+    expect(fullEdges046.length).toBeGreaterThanOrEqual(NODES_046.length);
+    for (const e of fullEdges046) expect(e.label, e.text).toMatch(PROTOCOL_046);
+  });
+
+  it('every arrow of the full diagram that touches a 046 node appears with the same label in the zone block of each of its ends that lies in a zone', () => {
+    expect(fullEdges046.length).toBeGreaterThan(0);
+    const missing: string[] = [];
+    for (const e of fullEdges046) {
+      const srcBlock = blockOfNode(e.srcId);
+      const dstBlock = blockOfNode(e.dstId);
+      if (srcBlock !== undefined && srcBlock === dstBlock) continue;
+      for (const block of [srcBlock, dstBlock]) {
+        if (block === undefined) continue;
+        const drawn = block.edges.some(
+          (z) =>
+            z.srcId === e.srcId &&
+            z.dstId === e.dstId &&
+            z.label === e.label &&
+            block.nodes.get(e.srcId) === e.src &&
+            block.nodes.get(e.dstId) === e.dst,
+        );
+        if (!drawn) missing.push(`[${block.nodes.get('zone') ?? '?'}] ${arrow(e)}`);
+      }
+    }
+    expect(missing).toEqual([]);
+  });
+
+  it('no zone block draws a 046 node or an arrow touching one that the full diagram does not have', () => {
+    const extra: string[] = [];
+    let drawn = 0;
+    for (const block of zoneBlocks) {
+      const zone = block.nodes.get('zone') ?? '?';
+      const { nodeIds, edges: zoneEdges } = drawn046(block);
+      drawn += nodeIds.length + zoneEdges.length;
+      for (const id of nodeIds) {
+        if (!ids046.has(id) || block.nodes.get(id) !== full.nodes.get(id)) {
+          extra.push(`[${zone}] node ${id}: ${block.nodes.get(id) ?? ''}`);
+        }
+      }
+      for (const z of zoneEdges) {
+        const inFull = fullEdges046.some(
+          (e) => e.srcId === z.srcId && e.dstId === z.dstId && e.label === z.label,
+        );
+        if (!inFull) extra.push(`[${zone}] ${arrow(z)}`);
+      }
+    }
+    expect(extra).toEqual([]);
+    expect(drawn).toBeGreaterThan(0);
+  });
+
+  it('every arrow of a zone block that touches a 046 node names a protocol', () => {
+    const touching = zoneBlocks.flatMap((block) => drawn046(block).edges);
+    expect(touching.length).toBeGreaterThan(0);
+    for (const e of touching) expect(e.label, e.text).toMatch(PROTOCOL_046);
   });
 });

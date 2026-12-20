@@ -685,7 +685,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       ADR-0024. Verify: a grep over `docs/`, `packages/` and `apps/` finds no first-deployment `010`
       reference left, every hit and its changed line is listed in the PR description, and `pnpm lint`
       passes.
-- [ ] 12.6 The system diagram (design D14, SEC01, N20). Verify: `apps/api/src/system-diagram.test.ts`
+- [x] 12.6 The system diagram (design D14, SEC01, N20). Verify: `apps/api/src/system-diagram.test.ts`
       (extended) asserts the Front Door endpoint and WAF, the Private Link to the internal environment,
       the API with its sidecar, the collector, each job with its database role, the migration job, the
       private database and vault, ACS, Log Analytics and Application Insights, the deployment
