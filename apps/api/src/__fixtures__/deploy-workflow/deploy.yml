@@ -57,6 +57,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      checks: read
       id-token: write
     environment: release-${{ inputs.environment || 'sandbox' }}
     env:
@@ -70,6 +71,29 @@ jobs:
         with:
           persist-credentials: false
 
+      # Q117 F3: fail unless CI's image job passed for this commit.
+      - name: Require the CI image job to have concluded success for this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          conclusion="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" --jq '.check_runs[] | select(.name == "Images (smoke, SBOM, vulnerability scan)") | .conclusion')"
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::the CI image job did not conclude success for $GITHUB_SHA"
+            exit 1
+          fi
+
+      # Q117 F2: build with no Azure or registry credential on the runner.
+      - name: Build the three images, tagged by commit
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -f Dockerfile -t "$REGISTRY/tayzu-api:$GITHUB_SHA" .
+          docker build -f config/cerbos/Dockerfile -t "$REGISTRY/tayzu-cerbos:$GITHUB_SHA" .
+          docker build -f config/otel-collector/Dockerfile -t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .
+
       - name: Azure login (OIDC, the release identity)
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
@@ -77,15 +101,12 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      - name: Build and push the three images, tagged by commit and master
+      - name: Push the three images, tagged by commit and master
         id: push
         shell: bash
         run: |
           set -euo pipefail
           az acr login --name "${REGISTRY%%.*}"
-          docker build -f Dockerfile -t "$REGISTRY/tayzu-api:$GITHUB_SHA" .
-          docker build -f config/cerbos/Dockerfile -t "$REGISTRY/tayzu-cerbos:$GITHUB_SHA" .
-          docker build -f config/otel-collector/Dockerfile -t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .
           docker tag "$REGISTRY/tayzu-api:$GITHUB_SHA" "$REGISTRY/tayzu-api:master"
           docker tag "$REGISTRY/tayzu-cerbos:$GITHUB_SHA" "$REGISTRY/tayzu-cerbos:master"
           docker tag "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" "$REGISTRY/tayzu-otel-collector:master"

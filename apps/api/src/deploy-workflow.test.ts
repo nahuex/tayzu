@@ -1650,33 +1650,42 @@ function imagesReading(root: YamlNode): ImagesReading {
       reading.build.push(`the ${kind.label} image's master tag is not pushed`);
     }
 
-    // The digest: read from RepoDigests of the commit tag, exposed as a job output.
-    const inspected = [
-      ...text.matchAll(/(\w+)="?\$\(\s*docker\s+(?:image\s+)?inspect\b([^\n]*)\)/g),
-    ]
-      .filter((m) => /\bRepoDigests\b/.test(m[2] ?? '') && (m[2] ?? '').includes(build.tag))
-      .map((m) => m[1] ?? '');
-    if (inspected.length === 0) {
-      reading.output.push(`the push step does not read the ${kind.label} digest from RepoDigests`);
-    }
-    const id = child(step, 'id')?.value;
+    // The digest: read from RepoDigests of the commit tag, exposed as a job output. Q117 F2
+    // moves the push after the login, so the read sits in the build's step or a later one.
+    let inspectedAny = false;
     let output: string | undefined;
-    for (const variable of inspected) {
-      const writes = text.matchAll(
-        new RegExp(
-          `\\b(\\w+)=\\$\\{${variable}##?\\*@\\}["']?\\s*>>\\s*"?\\$\\{?GITHUB_OUTPUT\\}?"?`,
-          'g',
-        ),
-      );
-      for (const write of writes) {
-        const entry = outputs.find(
-          (o) =>
-            id !== undefined && squash(o.value) === `\${{ steps.${id}.outputs.${write[1] ?? ''} }}`,
+    for (const later of steps.slice(stepIndex)) {
+      const laterText = joined(runOf(later));
+      const inspected = [
+        ...laterText.matchAll(/(\w+)="?\$\(\s*docker\s+(?:image\s+)?inspect\b([^\n]*)\)/g),
+      ]
+        .filter((m) => /\bRepoDigests\b/.test(m[2] ?? '') && (m[2] ?? '').includes(build.tag))
+        .map((m) => m[1] ?? '');
+      if (inspected.length > 0) inspectedAny = true;
+      const id = child(later, 'id')?.value;
+      for (const variable of inspected) {
+        const writes = laterText.matchAll(
+          new RegExp(
+            `\\b(\\w+)=\\$\\{${variable}##?\\*@\\}["']?\\s*>>\\s*"?\\$\\{?GITHUB_OUTPUT\\}?"?`,
+            'g',
+          ),
         );
-        if (entry !== undefined) output = String(entry.key);
+        for (const write of writes) {
+          const entry = outputs.find(
+            (o) =>
+              id !== undefined &&
+              squash(o.value) === `\${{ steps.${id}.outputs.${write[1] ?? ''} }}`,
+          );
+          if (entry !== undefined) output = String(entry.key);
+        }
       }
     }
-    if (inspected.length > 0 && output === undefined) {
+    if (!inspectedAny) {
+      reading.output.push(
+        `the ${IMAGES_JOB} job does not read the ${kind.label} digest from RepoDigests`,
+      );
+    }
+    if (inspectedAny && output === undefined) {
       reading.output.push(
         `the ${IMAGES_JOB} job exposes no job output with the ${kind.label} digest from RepoDigests`,
       );
@@ -1700,6 +1709,159 @@ function imagesReading(root: YamlNode): ImagesReading {
     reading.output.push('two images share one job output');
   }
   return reading;
+}
+
+// ---------------------------------------------------------------------------
+// Q117 F2 and F3: build before any credential, and only after CI's image job passed.
+// ---------------------------------------------------------------------------
+
+/** A login that puts an Azure or registry credential on the runner, inside `run:`. */
+const RUN_LOGIN = /\baz\s+(?:acr\s+)?login\b|\bdocker\s+login\b/;
+
+/**
+ * F2: every `docker build` of the images job runs before its `azure/login` and before any
+ * `az acr login` (or other login), and every tag, push and RepoDigests read runs after them,
+ * with exactly one `azure/login`, as the release identity (Q116).
+ */
+function imagesLoginOrderViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const images = imagesJob(root);
+  if (typeof images === 'string') return [images];
+  const violations: string[] = [];
+  const steps = stepsOf(images);
+  const azureLogins = steps.flatMap((step, index) =>
+    actionOf(step) === 'azure/login' ? [index * 1_000_000] : [],
+  );
+  if (azureLogins.length !== 1) {
+    violations.push(`the ${IMAGES_JOB} job has ${String(azureLogins.length)} azure/login steps`);
+  }
+  const release = releaseJob(root);
+  const releaseLogin =
+    typeof release === 'string'
+      ? undefined
+      : stepsOf(release).find((step) => actionOf(step) === 'azure/login');
+  const imagesLogin = steps.find((step) => actionOf(step) === 'azure/login');
+  if (
+    imagesLogin !== undefined &&
+    (releaseLogin === undefined ||
+      !VARS_REF.test(withOf(imagesLogin, 'client-id')) ||
+      squash(withOf(releaseLogin, 'client-id')) !== squash(withOf(imagesLogin, 'client-id')))
+  ) {
+    violations.push(`the ${IMAGES_JOB} job does not log in as the release identity`);
+  }
+  const logins = [...azureLogins, ...positionsOf(images, RUN_LOGIN)];
+  if (logins.length === 0) return violations;
+  const firstLogin = Math.min(...logins);
+  const lastLogin = Math.max(...logins);
+  for (const build of dockerBuilds(images)) {
+    if (build.position > firstLogin) {
+      violations.push(`the ${IMAGES_JOB} job builds ${build.file} after a login`);
+    }
+    if (build.push) {
+      violations.push(`the ${IMAGES_JOB} job pushes ${build.file} from docker build`);
+    }
+  }
+  for (const [pattern, what] of [
+    [/\bdocker\s+push\b/, 'docker push'],
+    [/\bdocker\s+(?:image\s+)?tag\b/, 'docker tag'],
+    [/\bRepoDigests\b/, 'the RepoDigests read'],
+  ] as const) {
+    if (positionsOf(images, pattern).some((position) => position < lastLogin)) {
+      violations.push(`the ${IMAGES_JOB} job runs ${what} before a login`);
+    }
+  }
+  return [...new Set(violations)];
+}
+
+const CI_WORKFLOW_PATH = fileURLToPath(new URL('.github/workflows/ci.yml', REPO_ROOT));
+
+/** The `name:` of CI's `image` job: the check run name the images job requires (Q117 F3). */
+function ciImageCheckName(): string {
+  const job = jobsOf(parseYaml(readFileSync(CI_WORKFLOW_PATH, 'utf8'))).find(
+    (j) => jobName(j) === 'image',
+  );
+  return unquote(child(job, 'name')?.value ?? '');
+}
+
+const CHECK_RUNS_CALL =
+  /\bgh\s+api\b[^\n]*\brepos\/(?:\$\{?GITHUB_REPOSITORY\}?|\$\{\{\s*github\.repository\s*\}\})\/commits\/(?:\$\{?GITHUB_SHA\}?|\$\{\{\s*github\.sha\s*\}\})\/check-runs\b/;
+const GITHUB_TOKEN_REF = /^\$\{\{ (?:github\.token|secrets\.GITHUB_TOKEN) \}\}$/;
+const SECRET_IN_RUN = /\btoken\b|\bsecrets\b|\bgithub\s*\.\s*event\b|\binputs\b/i;
+const SUCCESS_COMPARED = /(?:==?|!=)\s*["']?success["']?(?![\w-])|["']success["']\s*(?:==?|!=)/;
+
+/**
+ * F3: before the first `docker build`, an inline step reads the check runs of `$GITHUB_SHA`
+ * through `gh api` and fails unless the one named exactly as CI's `image` job concluded
+ * `success`; `GH_TOKEN` comes through `env:`, the job has `checks: read`, and nothing can skip
+ * the step or swallow its failure.
+ */
+function imagesCiCheckViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const images = imagesJob(root);
+  if (typeof images === 'string') return [images];
+  const violations: string[] = [];
+  const permissions = child(images, 'permissions');
+  for (const [scope, value] of [
+    ['contents', 'read'],
+    ['checks', 'read'],
+    ['id-token', 'write'],
+  ] as const) {
+    if (child(permissions, scope)?.value !== value) {
+      violations.push(`the ${IMAGES_JOB} job has no ${scope}: ${value}`);
+    }
+  }
+  const steps = stepsOf(images);
+  const checkIndex = steps.findIndex((step) => CHECK_RUNS_CALL.test(joined(runOf(step))));
+  if (checkIndex < 0) {
+    violations.push(
+      `the ${IMAGES_JOB} job reads no check runs of $GITHUB_SHA through gh api before building`,
+    );
+    return violations;
+  }
+  const step = steps[checkIndex] as YamlNode;
+  const run = joined(runOf(step));
+  if (usesOf(step) !== '') violations.push('the CI check step is not an inline run: step');
+  if (REPOSITORY_CODE.some((pattern) => pattern.test(run))) {
+    violations.push('the CI check step runs repository code');
+  }
+  const builds = dockerBuilds(images).map((b) => Math.floor(b.position / 1_000_000));
+  if (builds.length > 0 && checkIndex >= Math.min(...builds)) {
+    violations.push('the CI check step does not run before the first docker build');
+  }
+  const expected = ciImageCheckName();
+  const names = [
+    ...run.matchAll(/\.name\s*==\s*(?:"([^"]*)"|'([^']*)'|(?:\$ENV\.|env\.)(\w+))/g),
+  ].map((m) => m[1] ?? m[2] ?? unquote(envValue(root, images, step, m[3] ?? '') ?? ''));
+  if (names.length === 0) {
+    violations.push('the CI check step selects no check run by exact name');
+  } else if (expected === '' || names.some((name) => name !== expected)) {
+    violations.push(
+      `the CI check step checks ${names.map((n) => `"${n}"`).join(', ')}, not CI's image job "${expected}"`,
+    );
+  }
+  if (!SUCCESS_COMPARED.test(run)) {
+    violations.push('the CI check step does not require the conclusion success');
+  }
+  if (!/\bexit\s+[1-9]/.test(run) && !/^\s*(?:test|\[\[?)\s[^\n]*\bsuccess\b/m.test(run)) {
+    violations.push('the CI check step has no failing exit');
+  }
+  if (/\|\|\s*(?:true|:)(?=\s|;|$)/m.test(run)) {
+    violations.push('the CI check step swallows a failure');
+  }
+  if (child(step, 'continue-on-error') !== undefined) {
+    violations.push('the CI check step has continue-on-error');
+  }
+  if (child(step, 'if') !== undefined) violations.push('the CI check step has an if:');
+  const token = envValue(root, images, step, 'GH_TOKEN');
+  if (token === undefined || !GITHUB_TOKEN_REF.test(squash(token))) {
+    violations.push('the CI check step takes no GH_TOKEN from github.token through env:');
+  }
+  for (const expression of runOf(step).match(/\$\{\{[\s\S]*?\}\}/g) ?? []) {
+    if (SECRET_IN_RUN.test(expression)) {
+      violations.push(`the CI check step interpolates ${expression} inside run:`);
+    }
+  }
+  return violations;
 }
 
 const NEEDS_IMAGES_OUTPUT = /^\$\{\{ needs\.images\.outputs\.(\w+) \}\}$/;
@@ -3174,6 +3336,113 @@ describe('Q116 the images job pushes the three images first, and the plan and th
               '',
             ],
           ),
+      ],
+    ],
+  );
+});
+
+const LOGIN_STEP =
+  '      - name: Azure login (OIDC, the release identity)\n        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0\n        with:\n          client-id: ${{ vars.AZURE_CLIENT_ID }}\n          tenant-id: ${{ vars.AZURE_TENANT_ID }}\n          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}\n\n';
+const BUILD_STEP_START =
+  '      # Q117 F2: build with no Azure or registry credential on the runner.\n';
+const CHECK_STEP =
+  '      # Q117 F3: fail unless CI\'s image job passed for this commit.\n      - name: Require the CI image job to have concluded success for this commit\n        shell: bash\n        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          set -euo pipefail\n          conclusion="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" --jq \'.check_runs[] | select(.name == "Images (smoke, SBOM, vulnerability scan)") | .conclusion\')"\n          if [ "$conclusion" != "success" ]; then\n            echo "::error::the CI image job did not conclude success for $GITHUB_SHA"\n            exit 1\n          fi\n\n';
+
+describe('Q117 the images job builds before any credential, and only after CI scanned the commit (amends Q116)', () => {
+  it('F2: the images job runs every docker build before its one azure/login (the release identity) and before any az acr login, and every docker tag, docker push and RepoDigests read after them', () => {
+    expect(onRealFile(imagesLoginOrderViolations)).toEqual([]);
+  });
+  it("F3: before the first docker build, an inline step with checks: read and GH_TOKEN from github.token through env: fails unless the check run of $GITHUB_SHA named exactly as CI's image job (ci.yml) concluded success, with no continue-on-error and no if:", () => {
+    expect(onRealFile(imagesCiCheckViolations)).toEqual([]);
+  });
+
+  selfTest(
+    {
+      imagesLoginOrder: imagesLoginOrderViolations,
+      imagesCiCheck: imagesCiCheckViolations,
+      imagesJob: imagesJobViolations,
+      imagesBuild: imagesBuildViolations,
+      imagesOutput: imagesOutputViolations,
+      permissions: permissionViolations,
+      oidcJobCode: oidcJobCodeViolations,
+      runInterpolation: runInterpolationViolations,
+      storedSecret: storedSecretViolations,
+    },
+    [
+      [
+        'an azure/login before a build',
+        imagesLoginOrderViolations,
+        () => mutate([LOGIN_STEP, ''], [BUILD_STEP_START, `${LOGIN_STEP}${BUILD_STEP_START}`]),
+      ],
+      [
+        'an az acr login before a build',
+        imagesLoginOrderViolations,
+        () =>
+          mutate([
+            '          docker build -f Dockerfile',
+            '          az acr login --name "${REGISTRY%%.*}"\n          docker build -f Dockerfile',
+          ]),
+      ],
+      [
+        'a push before the login',
+        imagesLoginOrderViolations,
+        () =>
+          mutate([
+            '          docker build -f config/otel-collector/Dockerfile -t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .\n',
+            '          docker build -f config/otel-collector/Dockerfile -t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .\n          docker push "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA"\n',
+          ]),
+      ],
+      ['no CI check step', imagesCiCheckViolations, () => mutate([CHECK_STEP, ''])],
+      [
+        'a check on another name',
+        imagesCiCheckViolations,
+        () =>
+          mutate([
+            'select(.name == "Images (smoke, SBOM, vulnerability scan)")',
+            'select(.name == "Images")',
+          ]),
+      ],
+      [
+        'a check that accepts any conclusion',
+        imagesCiCheckViolations,
+        () => mutate(['if [ "$conclusion" != "success" ]; then', 'if [ -z "$conclusion" ]; then']),
+      ],
+      [
+        'the check after a build',
+        imagesCiCheckViolations,
+        () => mutate([CHECK_STEP, ''], [LOGIN_STEP, `${CHECK_STEP}${LOGIN_STEP}`]),
+      ],
+      [
+        'a check step with continue-on-error',
+        imagesCiCheckViolations,
+        () =>
+          mutate([
+            '        shell: bash\n        env:\n          GH_TOKEN: ${{ github.token }}\n',
+            '        continue-on-error: true\n        shell: bash\n        env:\n          GH_TOKEN: ${{ github.token }}\n',
+          ]),
+      ],
+      [
+        'a check step with an if:',
+        imagesCiCheckViolations,
+        () =>
+          mutate([
+            '        shell: bash\n        env:\n          GH_TOKEN: ${{ github.token }}\n',
+            "        if: vars.SKIP_CI_CHECK != 'true'\n        shell: bash\n        env:\n          GH_TOKEN: ${{ github.token }}\n",
+          ]),
+      ],
+      [
+        'the token interpolated in run:',
+        imagesCiCheckViolations,
+        () =>
+          mutate(
+            ['        env:\n          GH_TOKEN: ${{ github.token }}\n', ''],
+            ['conclusion="$(gh api', 'conclusion="$(GH_TOKEN=${{ github.token }} gh api'],
+          ),
+      ],
+      [
+        'an images job without checks: read',
+        imagesCiCheckViolations,
+        () => mutate(['      checks: read\n', '']),
       ],
     ],
   );

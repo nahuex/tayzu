@@ -149,3 +149,8 @@ no stored client secret; the `images` job (Q116) runs first, in
 - Three identities and three environments are more settings to keep. Their
   checklist is a first-deployment gate of `049`, and the workflow stays
   inert until the second human exists (Q49).
+- The images a dispatch pushes are a rebuild of the commit whose images CI
+  scanned, not the scanned bytes. The `images` job refuses a commit whose CI
+  image job did not succeed (Q117), and every base image is pinned by
+  digest, which limits the drift without removing it. Promoting the scanned
+  artifact itself belongs with the image signing and provenance ticket.
