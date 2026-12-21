@@ -22,6 +22,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { registration, type TelemetryTestHarness } from '../../__fixtures__/registered-harness.js';
 import { EmailProviderError } from './azure-communication-email.js';
+import { EmailProviderError as PortEmailProviderError } from './sender.js';
 import type { EmailSender, EmailTemplate } from './sender.js';
 
 type AllowlistModule = typeof import('./email-allowlist.js');
@@ -259,5 +260,32 @@ describe('isRecipientDomainAllowed agrees with the wrapper (044 task 5.3, design
     expect(pure).toBe(row.allowed);
     expect(refusal === undefined).toBe(row.allowed);
     expect(provider.calls).toHaveLength(row.allowed ? 1 : 0);
+  });
+});
+
+/**
+ * `050` task 2.1 (design D1 and D5, Resolved decision Q20): `EmailProviderError` lives in the
+ * port module `sender.ts`, carries a read-only `retryable` flag, keeps its fixed message and
+ * has no cause; the allowlist refusal throws it with `retryable: false`.
+ */
+describe('the allowlist refusal raises the port error (050 task 2.1)', () => {
+  it("a refused recipient raises the port's EmailProviderError, not retryable, with the fixed message and no cause", async () => {
+    expect(
+      PortEmailProviderError as unknown,
+      'sender.ts must export the EmailProviderError class (050 design D1, Q20)',
+    ).toBeTypeOf('function');
+    const provider = stubProvider();
+    const sender = allowlist.createAllowlistEmailSender(provider, ['allowed.example']);
+
+    const error = await rejectionOf(sender.send(BLOCKED_RECIPIENT, INVITATION));
+
+    expect(provider.calls).toHaveLength(0);
+    expect(error).toBeInstanceOf(PortEmailProviderError);
+    const refusal = error as PortEmailProviderError;
+    expect(refusal.retryable).toBe(false);
+    expect(refusal.name).toBe('EmailProviderError');
+    expect(refusal.message).toBe('The email provider failed to send the message.');
+    expect(refusal.cause).toBeUndefined();
+    expect(Object.hasOwn(refusal, 'cause')).toBe(false);
   });
 });

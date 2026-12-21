@@ -5,7 +5,7 @@
  * `email-canonical.ts`, which this package cannot import) before the comparison.
  */
 import { emitIdentityEvent } from '../../telemetry/identity-telemetry.js';
-import { EmailProviderError } from './azure-communication-email.js';
+import { EmailProviderError } from './sender.js';
 import type { EmailSender, EmailTemplate } from './sender.js';
 
 const TEMPLATE_NAMES: Record<EmailTemplate['kind'], string> = {
@@ -50,7 +50,7 @@ export function createAllowlistEmailSender(
           severity: 'WARN',
           attributes: { 'tayzu.identity.email.template': TEMPLATE_NAMES[template.kind] },
         });
-        throw new EmailProviderError();
+        throw new EmailProviderError({ retryable: false });
       }
       await inner.send(to, template);
     },

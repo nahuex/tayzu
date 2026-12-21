@@ -63,24 +63,24 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
 
 ## 2. The SMTP adapter in `@tayzu/auth`
 
-- [ ] 2.1 `EmailProviderError` moves to `sender.ts` with a read-only `retryable` flag and its fixed
+- [x] 2.1 `EmailProviderError` moves to `sender.ts` with a read-only `retryable` flag and its fixed
       message (D1, Q20); `email-allowlist.ts` imports it from the port module and throws it with
       `retryable: false`; the ACS adapter re-imports it from `sender.ts`. Verify:
       `email-allowlist.test.ts` "a refused recipient raises the port's EmailProviderError, not
       retryable, with the fixed message and no cause".
-- [ ] 2.2 `parseSmtpEmailConfig` (D3): host, port, username, password and sender address with the
+- [x] 2.2 `parseSmtpEmailConfig` (D3): host, port, username, password and sender address with the
       rules of the design's table; every error names only the variable. Verify: new
       `smtp-email-config.test.ts` covers each rule of the table, including an IP literal, a host with
       a scheme or port, port `25`, a username or password with CR, LF or NUL, and a sender address
       with two addresses, asserting that no message contains the value (spec "Startup validates the
       relay configuration").
-- [ ] 2.3 `createSmtpEmailSender` builds its transport through an injected factory with the options
+- [x] 2.3 `createSmtpEmailSender` builds its transport through an injected factory with the options
       of D4, D5 and Q19 for each port: `requireTLS` on 587, `secure` on 465, `minVersion` TLS 1.2,
       `rejectUnauthorized`, `servername`, the four timeouts, `logger`, `debug` and `xMailer` off, file
       and URL access disabled, the EHLO name from the sender domain, no CA unless the test-only
       `trustedCertificates` option is passed, one transport per send closed afterwards. Verify: new
       `smtp-email-sender.test.ts` "transport options per port" with a fake factory.
-- [ ] 2.4 The message of D1 for each of the nine templates: the shared render functions, one envelope
+- [x] 2.4 The message of D1 for each of the nine templates: the shared render functions, one envelope
       recipient validated before the factory is called, no CC, BCC, Reply-To, attachment, custom
       header or tracking. Verify: `smtp-email-sender.test.ts` "renders every template through the
       shared renderer" and "refuses an injected recipient before building a transport", which also

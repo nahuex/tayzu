@@ -12,19 +12,12 @@
  */
 import { EmailClient } from '@azure/communication-email';
 
-import { renderAdminAcceptedNotice } from './admin-accepted-notice-template.js';
-import { renderInvitationEmail } from './invitation-email-template.js';
-import { renderOrgDeletionNotice } from './org-deletion-notice-template.js';
-import { renderOrgPurgeWarningNotice } from './org-purge-warning-notice-template.js';
-import { renderPasswordResetEmail } from './password-reset-email-template.js';
-import {
-  renderAccountCreatedNotice,
-  renderMfaChangedNotice,
-  renderMfaResetNotice,
-  renderPasswordChangedNotice,
-} from './recovery-notice-templates.js';
-import { validateRecipient } from './sender.js';
+import { renderEmail } from './render-email.js';
+import { EmailProviderError, validateRecipient } from './sender.js';
 import type { EmailSender, EmailTemplate } from './sender.js';
+
+/** Re-exported until the adapter is removed (`050` task 3.9); the class lives in the port. */
+export { EmailProviderError };
 
 /** The subset of the ACS message the adapter builds. */
 export interface AcsEmailMessage {
@@ -50,14 +43,6 @@ export interface AcsSendResult {
 /** The subset of `EmailClient` the adapter uses, so tests can stub it. */
 export interface AcsEmailClient {
   beginSend(message: AcsEmailMessage): Promise<{ pollUntilDone(): Promise<AcsSendResult> }>;
-}
-
-/** Raised for any provider failure. Fixed message, no cause. */
-export class EmailProviderError extends Error {
-  constructor() {
-    super('The email provider failed to send the message.');
-    this.name = 'EmailProviderError';
-  }
 }
 
 export interface AzureEmailConfig {
@@ -105,36 +90,7 @@ export type AzureCommunicationEmailSenderOptions = { readonly senderAddress: str
 );
 
 function content(template: EmailTemplate): AcsEmailMessage['content'] {
-  let rendered;
-  switch (template.kind) {
-    case 'InvitationEmail':
-      rendered = renderInvitationEmail(template);
-      break;
-    case 'AdminAcceptedNotice':
-      rendered = renderAdminAcceptedNotice(template);
-      break;
-    case 'PasswordResetEmail':
-      rendered = renderPasswordResetEmail(template);
-      break;
-    case 'PasswordChangedNotice':
-      rendered = renderPasswordChangedNotice(template);
-      break;
-    case 'MfaChangedNotice':
-      rendered = renderMfaChangedNotice(template);
-      break;
-    case 'MfaResetNotice':
-      rendered = renderMfaResetNotice(template);
-      break;
-    case 'AccountCreatedNotice':
-      rendered = renderAccountCreatedNotice(template);
-      break;
-    case 'OrgDeletionNotice':
-      rendered = renderOrgDeletionNotice(template);
-      break;
-    case 'OrgPurgeWarningNotice':
-      rendered = renderOrgPurgeWarningNotice(template);
-      break;
-  }
+  const rendered = renderEmail(template);
   return { subject: rendered.subject, plainText: rendered.text, html: rendered.html };
 }
 
@@ -175,7 +131,7 @@ export function createAzureCommunicationEmailSender(
           throw new Error('not succeeded');
         }
       } catch {
-        throw new EmailProviderError();
+        throw new EmailProviderError({ retryable: false });
       }
     },
   };

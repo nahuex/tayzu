@@ -37,9 +37,37 @@ export class InvalidRecipientError extends Error {
   }
 }
 
+/**
+ * Raised for any provider failure (`050` design D1 and D5, Resolved decision Q20). The message
+ * is fixed and there is no cause, so no address, reply text or credential leaves the adapter.
+ */
+export class EmailProviderError extends Error {
+  /** Whether a later attempt could succeed; the adapter itself never retries. */
+  readonly retryable: boolean;
+
+  constructor(options: { readonly retryable: boolean }) {
+    super('The email provider failed to send the message.');
+    this.name = 'EmailProviderError';
+    this.retryable = options.retryable;
+  }
+}
+
+/** True when the value holds a C0 control character, NUL included (`050` Q26). */
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) < 0x20) return true;
+  }
+  return false;
+}
+
 /** Returns the address unchanged when it is a single plain address, else throws. */
 export function validateRecipient(address: string): string {
-  if (address.length === 0 || address.length > MAX_ADDRESS_LENGTH || !PLAIN_ADDRESS.test(address)) {
+  if (
+    address.length === 0 ||
+    address.length > MAX_ADDRESS_LENGTH ||
+    hasControlCharacter(address) ||
+    !PLAIN_ADDRESS.test(address)
+  ) {
     throw new InvalidRecipientError();
   }
   return address;
