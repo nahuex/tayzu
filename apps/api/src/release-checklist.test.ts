@@ -1,6 +1,6 @@
 /**
  * Unit test for `046` task 12.1 (design D14 and "Gates handed to `049`",
- * `openspec/changes/046-azure-deployment-and-first-release/design.md:1038-1133`;
+ * `openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md:1038-1133`;
  * spec `platform-deployment`, scenario "Every Azure-only gate is in the
  * checklist"): `docs/release/first-release-checklist.md` and
  * `docs/release/rehearsal-runbook.md` name every gate the design hands to `049`
@@ -62,7 +62,8 @@ const repoFile = (path: string): string =>
 const CHECKLIST = 'docs/release/first-release-checklist.md';
 const RUNBOOK = 'docs/release/rehearsal-runbook.md';
 const DOCS = [RUNBOOK, CHECKLIST] as const;
-const DESIGN = 'openspec/changes/046-azure-deployment-and-first-release/design.md';
+const DESIGN =
+  'openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md';
 
 /** Design bullet heading (bold text, whitespace collapsed) to the gate ids it yields. */
 const GROUPS: Record<string, readonly string[]> = {

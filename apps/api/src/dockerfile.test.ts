@@ -114,7 +114,7 @@ interface ImagePin {
 
 /**
  * Task 1.2's pins, recorded in the Context of
- * `openspec/changes/046-azure-deployment-and-first-release/design.md` ("Node images for
+ * `openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md` ("Node images for
  * task 2.1"). Hard-coded so the test survives the change's archive.
  */
 const BUILD_IMAGE: ImagePin = {

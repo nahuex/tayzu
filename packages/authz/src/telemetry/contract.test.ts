@@ -520,7 +520,7 @@ describe('the 048 group 10 names are declared (task 10.1, design D11 and D12)', 
 });
 
 /**
- * Task 10.1 of openspec/changes/046-azure-deployment-and-first-release (design D12 "Prune of
+ * Task 10.1 of openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release (design D12 "Prune of
  * `auth.rate_limit`", Resolved decisions Q31 and N16, "Observability contract"), transcribed
  * verbatim:
  *

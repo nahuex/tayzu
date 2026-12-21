@@ -8,7 +8,7 @@
 #   which writes the decision log to standard output through the `file` backend
 #   so that the container's log stream carries it;
 # - the listen addresses (design D7 of
-#   openspec/changes/046-azure-deployment-and-first-release/design.md, Q50),
+#   openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md, Q50),
 #   which bind loopback only, because the engine is a sidecar reached only by
 #   the API in the same replica.
 # packages/authz/src/config.test.ts asserts that the two files differ only in

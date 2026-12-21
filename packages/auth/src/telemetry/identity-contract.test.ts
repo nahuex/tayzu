@@ -1119,7 +1119,7 @@ describe('the identity contract declares the failed-warning error.type of the pu
 });
 
 /*
- * Task 10a.1 of openspec/changes/046-azure-deployment-and-first-release (design D19, Resolved
+ * Task 10a.1 of openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release (design D19, Resolved
  * decision Q96, "Observability contract"): "Declare the check's names before the code ...: the
  * span `identity.organization.orphan_marker_check` (conditional `error.type`, value
  * `query_failed`), the counter `tayzu.identity.orphan_marker_checks` with

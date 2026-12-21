@@ -1,7 +1,7 @@
 # Rehearsal runbook (sandbox)
 
 The sandbox rehearsal of `049`: the gates of "Gates handed to `049`" in
-[the `046` design](../../openspec/changes/046-azure-deployment-and-first-release/design.md)
+[the `046` design](../../openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md)
 (D14) that are proven in the sandbox, in order. The production release continues the same global
 order in the [first release checklist](first-release-checklist.md), which ends with the production
 mount switch (Q18).

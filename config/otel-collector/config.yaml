@@ -1,7 +1,7 @@
 # The platform's OpenTelemetry Collector configuration (change 046, design D8):
 # the file the collector app of D6 runs, on the contrib image pinned by digest in
 # scripts/ci/Dockerfile.images (stage `otel-collector`, 0.165.0). See
-# openspec/changes/046-azure-deployment-and-first-release/design.md, D8 and the
+# openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md, D8 and the
 # Observability contract's "Collector processing rules".
 #
 # - Every app and job sends OTLP/HTTP here; the collector app is reached only on

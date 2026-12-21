@@ -780,7 +780,7 @@ two users now in scope, is `043` O-7 and a ticket of `044`.
 
 Human-owned and deployment-coupled items. Each open one is a gate of the
 first deployment (`049`), from "Gates handed to `049`" in
-[the `046` design](../../openspec/changes/046-azure-deployment-and-first-release/design.md),
+[the `046` design](../../openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md),
 and names the step of the [rehearsal runbook](../release/rehearsal-runbook.md)
 or the [first release checklist](../release/first-release-checklist.md) that
 fills it.
