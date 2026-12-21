@@ -212,8 +212,20 @@
   | `permanent_rejection` | a 5xx reply outside AUTH, `EENVELOPE` | false |
   | `other` | anything else | false |
 
-  Task 1.2 records the exact codes the pinned version raises (STARTTLS missing, certificate
-  errors), and the tests of D10 pin them against the test relay.
+  Task 1.2 read the pinned `nodemailer` 10.6.3 source (`dist/esm/smtp-connection/index.js`,
+  `dist/esm/errors.js`); the tests of D10 pin these codes against the test relay:
+  - **STARTTLS missing** (`requireTLS`, the relay does not advertise it): `nodemailer` still sends
+    `STARTTLS`, and the refusal raises `ETLS` ("Error upgrading connection with STARTTLS").
+  - **Certificate or TLS-version error during the STARTTLS upgrade**: `ETLS` ("Error initiating TLS
+    - ..."). The original Node TLS code is not kept.
+  - **The same errors on implicit TLS (465)**: they reach the socket error handler, which raises
+    `ESOCKET` with the Node TLS code in `originalCode` (for example
+    `UNABLE_TO_VERIFY_LEAF_SIGNATURE` or `ERR_TLS_CERT_ALTNAME_INVALID`). The adapter therefore
+    classifies an `ESOCKET` with a TLS `originalCode` as `tls`.
+  - **Authentication failure**: `EAUTH`, also for missing credentials ("Missing credentials").
+  - **Timeouts** (connection, greeting, socket): `ETIMEDOUT`.
+  - **Connection failures**: a refused connection is `ESOCKET` with `originalCode` `ECONNREFUSED`;
+    a DNS failure is `EDNS`; an unexpected close is `ECONNECTION`.
 - The adapter never retries: a timeout after `DATA` may already have delivered, and the callers'
   current handling stays (one `provider_failure` outcome; the warning job retries on its next daily
   run). `retryable` feeds the new counter (Observability contract) and is available to a later

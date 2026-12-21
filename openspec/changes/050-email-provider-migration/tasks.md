@@ -38,7 +38,7 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       conflict in chat with 2 to 4 options and a recommendation, and record each answer as a Resolved
       decision from Q22 on. Verify: the report is attached to the PR with zero open blocking gaps or
       an explicit deferral, and every question has a Resolved decision row.
-- [ ] 1.2 _(setup)_ Pin the dependencies of design D2: `nodemailer` `10.6.3` as an exact dependency
+- [x] 1.2 _(setup)_ Pin the dependencies of design D2: `nodemailer` `10.6.3` as an exact dependency
       and `smtp-server` `3.21.9` as an exact development dependency of `@tayzu/auth`, after checking
       on the day that each is at least 14 days old and has no published advisory (else the newest
       qualifying pair, recorded as a Resolved decision); confirm neither has an install script that

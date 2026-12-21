@@ -374,6 +374,9 @@ this package.
 
 ## Email delivery SDK (`@azure/communication-email`)
 
+To be removed by `050-email-provider-migration` (group 3), which replaces it
+with SMTP submission ([SMTP submission](#smtp-submission-nodemailer-smtp-server)).
+
 Adopted by `043-identity-lifecycle-and-org-admin` (task 1.3, design D5) for
 invitation and notice email through Azure Communication Services. It is pinned
 exactly to `1.1.0` (published 2025-10-08) in `packages/auth/package.json`.
@@ -484,6 +487,40 @@ through the Azure CLI login, so `ACS_CONNECTION_STRING` no longer exists
   packages serve the interactive browser credentials, which Tayzu never
   constructs. `@azure/msal-node` brings `jsonwebtoken` for client-assertion
   credentials, which Tayzu does not use either.
+
+## SMTP submission (`nodemailer`, `smtp-server`)
+
+Adopted by `050-email-provider-migration` (task 1.2, design D2, Q1, Q4) for
+outbound email through a provider-neutral SMTP relay. Both are exact pins in
+`packages/auth/package.json`, reviewed on 2026-12-21:
+
+| Package       | Version | Kind        | Published    | License | Dependencies                             |
+| ------------- | ------- | ----------- | ------------ | ------- | ---------------------------------------- |
+| `nodemailer`  | 10.6.3  | runtime     | 2026-12-02   | MIT-0   | none                                     |
+| `smtp-server` | 3.21.9  | development | 2026-12-02   | MIT-0   | `nodemailer` 10.6.3, `punycode.js` 2.3.1 |
+| `punycode.js` | 2.3.1   | development | (transitive) | MIT     | none                                     |
+
+- **Age**: both releases are 19 days old on the day of the pin, above the
+  14-day rule.
+- **Single copy**: `smtp-server` depends on exactly `nodemailer` 10.6.3, so
+  the lock file holds one `nodemailer` copy.
+- **Install scripts (`allowBuilds`)**: none of the three packages declares a
+  `preinstall`, `install` or `postinstall` script. `nodemailer` and
+  `smtp-server` declare only `prepare` (`npm run build`), which pnpm never
+  runs for a registry tarball. `allowBuilds` in `pnpm-workspace.yaml` is
+  unchanged.
+- **Advisories**: `pnpm audit` reports no advisory for any of the three
+  packages.
+- **Steward**: the Nodemailer project, which maintains both packages.
+- **Runtime notes**: `nodemailer` ships its own types. `smtp-server` is
+  development-only: it is the loopback test relay of design D10 and is never
+  in the production image.
+- **Exit path**: the adapter speaks standard SMTP submission (RFC 6409) behind
+  the `EmailSender` port. Replacing `nodemailer` means another SMTP client
+  behind the same port, with no relay or configuration change.
+- **`@azure/communication-email`** and the email use of `@azure/identity` are
+  removed by group 3 of `050`. `@azure/identity` stays for the orphan-marker
+  check job.
 
 ## TOTP check of the reset confirmation (`@better-auth/utils`)
 
