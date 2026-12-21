@@ -51,3 +51,5 @@ inventory rows, CanNotDelete locks, DMARC policy and the rehearsal's negative te
 
 The previous year's open improvement items (`048` Q35, Q40), the security-training attestation
 (Q20) and the access review of the CI/CD tools are confirmed with the human in the full SSA.
+
+Recorded in [`ssa-record.md`](ssa-record.md) (tasks 13.2 to 13.4, Q119).

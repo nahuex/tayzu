@@ -711,7 +711,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       otel-smoke-check, cerbos compile, audit, gitleaks, semgrep, the IaC checks, the image build,
       smoke test and vulnerability scan, the collector test, DAST with both documents, e2e, SBOM).
       Verify: attach the command output to the PR description.
-- [ ] 13.2 Re-run the `vcdm-ssa-validator` pre-assessment in Mode A against the implemented change,
+- [x] 13.2 Re-run the `vcdm-ssa-validator` pre-assessment in Mode A against the implemented change,
       and resolve or explicitly defer every blocking gap. Verify: the report is attached to the PR with
       zero open blocking gaps.
 - [ ] 13.3 Run the full SSA in Mode B with the human: the training attestation confirmed with its date
@@ -719,7 +719,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       `043`, `044`, `045`, `003`, `048` and this design (Q40), with every item that needs the deployed
       state recorded for `049`'s assessment. Verify: the SSA record is attached to the PR, with each
       answer dated and every gap either closed or a ticket.
-- [ ] 13.4 Run `/security-review` on the branch and fix or justify every finding. Verify: the review
+- [x] 13.4 Run `/security-review` on the branch and fix or justify every finding. Verify: the review
       output is attached to the PR.
 - [ ] 13.5 `npx -y @fission-ai/openspec@1.13.2 validate 046-azure-deployment-and-first-release --strict`
       passes, and design, specs and code agree (the design is updated only where an implementation
