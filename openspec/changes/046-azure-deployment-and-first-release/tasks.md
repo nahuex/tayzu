@@ -707,7 +707,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
 
 ## 13. Integration checks (Checkpoint 2 readiness)
 
-- [ ] 13.1 `pnpm ci:local` is fully green (lint, typecheck, unit and integration tests, contract-check,
+- [x] 13.1 `pnpm ci:local` is fully green (lint, typecheck, unit and integration tests, contract-check,
       otel-smoke-check, cerbos compile, audit, gitleaks, semgrep, the IaC checks, the image build,
       smoke test and vulnerability scan, the collector test, DAST with both documents, e2e, SBOM).
       Verify: attach the command output to the PR description.
@@ -721,7 +721,7 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
       answer dated and every gap either closed or a ticket.
 - [x] 13.4 Run `/security-review` on the branch and fix or justify every finding. Verify: the review
       output is attached to the PR.
-- [ ] 13.5 `npx -y @fission-ai/openspec@1.13.2 validate 046-azure-deployment-and-first-release --strict`
+- [x] 13.5 `npx -y @fission-ai/openspec@1.13.2 validate 046-azure-deployment-and-first-release --strict`
       passes, and design, specs and code agree (the design is updated only where an implementation
       finding forced a change, noted in the PR); then the PR moves from draft to ready for review for
       Checkpoint 2, with the change summary, the evidence of 13.1 to 13.4, the Checkpoint 3 approval of
