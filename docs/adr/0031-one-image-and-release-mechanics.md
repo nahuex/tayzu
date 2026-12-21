@@ -59,6 +59,17 @@ its containers' `image`, so a `tofu apply` never rolls back a release, and a
 release never shows as drift. The
 pipeline sets the image, always by `@sha256:` digest (N3), never by tag.
 
+The first image reaches OpenTofu through the root variables
+`application_image`, `cerbos_image` and `otel_collector_image`, nullable and
+validated as `<registry>/<repository>@sha256:<64 hex>`; the application image
+serves the API and every job (Q116). On a dispatch, a first `images` job in
+`release-<env>`, under the release identity, builds and pushes the three
+images tagged by commit and `master`, and hands their digests to the plan and
+to the release, which builds nothing. On a pull request, the plan resolves
+each image to the digest running now or, for an app or job that does not
+exist yet, to the digest of the `master` tag; with neither, the variable stays
+unset and no app is created.
+
 Each app and job is updated **once** per release with
 `az containerapp update --yaml` (or `az containerapp job update --yaml`),
 from a YAML the workflow generates with both images named by digest, so one
@@ -79,15 +90,16 @@ needs them (J1).
 
 ### The plan file applied exactly, three pipeline identities (Q12, Q29, Q42, Q46)
 
-`.github/workflows/deploy.yml` has three jobs, each in its own GitHub
+`.github/workflows/deploy.yml` has three stages, each in its own GitHub
 environment and each with its own Entra identity reached through OIDC, with
-no stored client secret:
+no stored client secret; the `images` job (Q116) runs first, in
+`release-<env>` with the release identity:
 
-| Job     | Environment     | Identity and its rights                                                                                                                                                            |
-| ------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Plan    | `plan-<env>`    | The plan identity: Reader on the resource group, read on the state container, encrypt and decrypt on the state key. Runs `tofu plan -out` and uploads the encrypted plan file.     |
-| Apply   | `deploy-<env>`  | The apply identity: Contributor and a conditioned Role Based Access Control Administrator on the resource group. Applies **exactly** the plan file the plan job uploaded.          |
-| Release | `release-<env>` | The release identity: `AcrPush` on the registry, `Tayzu Release` on the apps and jobs and `Tayzu Migration Starter` on `tayzu-migrate`, all assigned by the IaC. Runs the release. |
+| Job     | Environment     | Identity and its rights                                                                                                                                                                                                                     |
+| ------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Plan    | `plan-<env>`    | The plan identity: Reader and `AcrPull` on the resource group, read on the state container, encrypt and decrypt on the state key. Runs `tofu plan -out` with the first images (Q116) and uploads the encrypted plan file.                   |
+| Apply   | `deploy-<env>`  | The apply identity: Contributor and a conditioned Role Based Access Control Administrator on the resource group. Applies **exactly** the plan file the plan job uploaded.                                                                   |
+| Release | `release-<env>` | The release identity: `AcrPush` on the registry, `Tayzu Release` on the apps and jobs and `Tayzu Migration Starter` on `tayzu-migrate`, all assigned by the IaC. Runs the `images` job, then the release, which deploys that job's digests. |
 
 - **What the reviewer approves is what runs.** The `deploy-<env>` reviewer
   sees the masked plan output of the same run, and the apply job applies

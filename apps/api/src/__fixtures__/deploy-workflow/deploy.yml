@@ -6,14 +6,20 @@
 # real commit, and the OpenTofu archive checksum is the one infra-check.sh
 # pins for linux-amd64.
 #
-# Plan on a pull request that touches infra/** and as the first job of a
+# Plan on a pull request that touches infra/** and, after the images job, on a
 # dispatch; on a dispatch, the encrypted plan file is uploaded, applied exactly
-# after the deploy-<env> review, and the release builds both images, runs the
+# after the deploy-<env> review, and the release runs the
 # migrations as a job and waits for them, then rolls the jobs and the API by
 # digest and sends a smoke request. Every job that logs in to Azure is inert
 # until vars.TAYZU_DEPLOY_ENABLED is 'true' (Q29). A pull request plans the
 # sandbox only (Q109). Each app and job is updated once, with --yaml, from a
 # YAML read from Azure and given both images by digest with yq (Q109).
+#
+# Q116: on a dispatch, the images job builds and pushes the three images by
+# commit (also tagged master) and hands their digests to the plan, which
+# creates the apps and jobs with them, and to the release, which builds
+# nothing. On a pull request, the plan resolves each image to the digest
+# running now, else to the digest of the master tag, else leaves it unset.
 
 name: Deploy
 
@@ -44,9 +50,63 @@ env:
   TOFU_SHA256: b34b327cc1ef07178207b6f2cd1f5276537d3e5b7be316500f6dac50d4c0a857
 
 jobs:
+  images:
+    name: Build and push the images
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    environment: release-${{ inputs.environment || 'sandbox' }}
+    env:
+      REGISTRY: ${{ vars.REGISTRY_LOGIN_SERVER }}
+    outputs:
+      app_digest: ${{ steps.push.outputs.app_digest }}
+      sidecar_digest: ${{ steps.push.outputs.sidecar_digest }}
+      collector_digest: ${{ steps.push.outputs.collector_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Azure login (OIDC, the release identity)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build and push the three images, tagged by commit and master
+        id: push
+        shell: bash
+        run: |
+          set -euo pipefail
+          az acr login --name "${REGISTRY%%.*}"
+          docker build -f Dockerfile -t "$REGISTRY/tayzu-api:$GITHUB_SHA" .
+          docker build -f config/cerbos/Dockerfile -t "$REGISTRY/tayzu-cerbos:$GITHUB_SHA" .
+          docker build -f config/otel-collector/Dockerfile -t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .
+          docker tag "$REGISTRY/tayzu-api:$GITHUB_SHA" "$REGISTRY/tayzu-api:master"
+          docker tag "$REGISTRY/tayzu-cerbos:$GITHUB_SHA" "$REGISTRY/tayzu-cerbos:master"
+          docker tag "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" "$REGISTRY/tayzu-otel-collector:master"
+          docker push "$REGISTRY/tayzu-api:$GITHUB_SHA"
+          docker push "$REGISTRY/tayzu-cerbos:$GITHUB_SHA"
+          docker push "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA"
+          docker push "$REGISTRY/tayzu-api:master"
+          docker push "$REGISTRY/tayzu-cerbos:master"
+          docker push "$REGISTRY/tayzu-otel-collector:master"
+          app="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-api:$GITHUB_SHA")"
+          sidecar="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-cerbos:$GITHUB_SHA")"
+          collector="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA")"
+          echo "app_digest=${app#*@}" >> "$GITHUB_OUTPUT"
+          echo "sidecar_digest=${sidecar#*@}" >> "$GITHUB_OUTPUT"
+          echo "collector_digest=${collector#*@}" >> "$GITHUB_OUTPUT"
+
   plan:
     name: Plan
-    if: vars.TAYZU_DEPLOY_ENABLED == 'true'
+    needs: images
+    # A pull request skips the images job; the plan still runs then (Q116).
+    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: plan-${{ inputs.environment || 'sandbox' }}
@@ -93,6 +153,59 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Q116: a dispatch plans with the digests the images job pushed.
+      - name: Take the pushed images (dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          REGISTRY: ${{ vars.REGISTRY_LOGIN_SERVER }}
+          APP_DIGEST: ${{ needs.images.outputs.app_digest }}
+          SIDECAR_DIGEST: ${{ needs.images.outputs.sidecar_digest }}
+          COLLECTOR_DIGEST: ${{ needs.images.outputs.collector_digest }}
+        run: |
+          set -euo pipefail
+          echo "TF_VAR_application_image=$REGISTRY/tayzu-api@${APP_DIGEST}" >> "$GITHUB_ENV"
+          echo "TF_VAR_cerbos_image=$REGISTRY/tayzu-cerbos@${SIDECAR_DIGEST}" >> "$GITHUB_ENV"
+          echo "TF_VAR_otel_collector_image=$REGISTRY/tayzu-otel-collector@${COLLECTOR_DIGEST}" >> "$GITHUB_ENV"
+
+      # Q116: a pull request plans with the images running now, else the
+      # master tag's digest; with neither, the variable stays unset.
+      - name: Resolve the running images (pull request)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          REGISTRY: ${{ vars.REGISTRY_LOGIN_SERVER }}
+          RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
+        run: |
+          set -euo pipefail
+          app="$(az containerapp show --name tayzu-api --resource-group "$RESOURCE_GROUP" \
+            --query "properties.template.containers[?name=='api'].image | [0]" \
+            --output tsv 2>/dev/null || true)"
+          sidecar="$(az containerapp show --name tayzu-api --resource-group "$RESOURCE_GROUP" \
+            --query "properties.template.containers[?name=='cerbos'].image | [0]" \
+            --output tsv 2>/dev/null || true)"
+          collector="$(az containerapp show --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \
+            --query "properties.template.containers[?name=='otel-collector'].image | [0]" \
+            --output tsv 2>/dev/null || true)"
+          if [ -z "$app" ]; then
+            digest="$(az acr manifest show-metadata --registry "${REGISTRY%%.*}" \
+              --name tayzu-api:master --query digest --output tsv 2>/dev/null || true)"
+            if [ -n "$digest" ]; then app="$REGISTRY/tayzu-api@$digest"; fi
+          fi
+          if [ -z "$sidecar" ]; then
+            digest="$(az acr manifest show-metadata --registry "${REGISTRY%%.*}" \
+              --name tayzu-cerbos:master --query digest --output tsv 2>/dev/null || true)"
+            if [ -n "$digest" ]; then sidecar="$REGISTRY/tayzu-cerbos@$digest"; fi
+          fi
+          if [ -z "$collector" ]; then
+            digest="$(az acr manifest show-metadata --registry "${REGISTRY%%.*}" \
+              --name tayzu-otel-collector:master --query digest --output tsv 2>/dev/null || true)"
+            if [ -n "$digest" ]; then collector="$REGISTRY/tayzu-otel-collector@$digest"; fi
+          fi
+          if [ -n "$app" ]; then echo "TF_VAR_application_image=$app" >> "$GITHUB_ENV"; fi
+          if [ -n "$sidecar" ]; then echo "TF_VAR_cerbos_image=$sidecar" >> "$GITHUB_ENV"; fi
+          if [ -n "$collector" ]; then echo "TF_VAR_otel_collector_image=$collector" >> "$GITHUB_ENV"; fi
 
       - name: Plan
         shell: bash
@@ -185,7 +298,7 @@ jobs:
 
   release:
     name: Release
-    needs: apply
+    needs: [apply, images]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -197,35 +310,17 @@ jobs:
       REGISTRY: ${{ vars.REGISTRY_LOGIN_SERVER }}
       RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
       PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}
+      # Q116: the digests the images job pushed; the release builds nothing.
+      APP_DIGEST: ${{ needs.images.outputs.app_digest }}
+      SIDECAR_DIGEST: ${{ needs.images.outputs.sidecar_digest }}
+      COLLECTOR_DIGEST: ${{ needs.images.outputs.collector_digest }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
       - name: Azure login (OIDC, the release identity)
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-
-      - name: Build and push both images, tagged by commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          az acr login --name "${REGISTRY%%.*}"
-          docker build -f Dockerfile -t "$REGISTRY/tayzu-api:$GITHUB_SHA" .
-          docker build -f config/cerbos/Dockerfile -t "$REGISTRY/tayzu-cerbos:$GITHUB_SHA" .
-          docker build -f config/otel-collector/Dockerfile -t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .
-          docker push "$REGISTRY/tayzu-api:$GITHUB_SHA"
-          docker push "$REGISTRY/tayzu-cerbos:$GITHUB_SHA"
-          docker push "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA"
-          app="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-api:$GITHUB_SHA")"
-          sidecar="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-cerbos:$GITHUB_SHA")"
-          collector="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA")"
-          echo "APP_DIGEST=${app#*@}" >> "$GITHUB_ENV"
-          echo "SIDECAR_DIGEST=${sidecar#*@}" >> "$GITHUB_ENV"
-          echo "COLLECTOR_DIGEST=${collector#*@}" >> "$GITHUB_ENV"
 
       # Q109: one YAML per app and job, read from Azure and given both images by
       # digest, so that a single `--yaml` update makes one revision run both.

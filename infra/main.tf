@@ -123,6 +123,13 @@ module "containers" {
   # The API's replica ceiling, per environment (design D1, D6; Q33).
   api_max_replicas = var.api_max_replicas
 
+  # The workloads' first images, by digest, from the deployment workflow; the
+  # application image serves the API and every job (design D9; Q116).
+  api_image            = var.application_image
+  job_image            = var.application_image
+  cerbos_image         = var.cerbos_image
+  otel_collector_image = var.otel_collector_image
+
   # The workspace the environment's diagnostic setting sends to, built from
   # local.workspace_name (design D10; Q41, Q45; policy TAYZU_MON_003).
   log_analytics_workspace_id = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.OperationalInsights/workspaces/${local.workspace_name}"

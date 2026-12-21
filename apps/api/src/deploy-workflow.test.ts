@@ -39,6 +39,22 @@
  * that no rule is vacuous (the `identity-maintenance-workflow.test.ts`
  * precedent).
  *
+ * Q116 (amends D5, D9 and Q46): on a dispatch, a first job keyed `images`, in
+ * `release-<env>` with the release identity, builds and pushes the three images
+ * by commit (also tagged `master`), reads each digest from `RepoDigests` and
+ * exposes it as a job output. The plan `needs: images` and writes
+ * `TF_VAR_application_image`, `TF_VAR_cerbos_image` and
+ * `TF_VAR_otel_collector_image` to `$GITHUB_ENV` as `<registry>/<repo>@<digest>`
+ * from those outputs; on a pull request it resolves each one, before
+ * `tofu plan`, from the running app or job, else from the `master` tag's digest
+ * in the registry, else leaves it unset (a guarded write, never an `env:`
+ * entry, since an empty value would still be set). The release `needs: images`,
+ * builds and pushes nothing, and deploys the digests of `needs.images.outputs`.
+ * The build, push and `RepoDigests` assertions of 9.5 and Q114 moved from the
+ * release job to the images job with that decision. The images job is found by
+ * its key, since it shares `release-<env>` with the release job; the release job
+ * is the other `release-<env>` job.
+ *
  * ## Why this fails right now
  *
  * `.github/workflows/deploy.yml` does not exist, so every real-file case reports
@@ -249,6 +265,29 @@ function single(root: YamlNode, prefix: string): YamlNode | string {
   if (job === undefined) return `no ${prefix}<env> job`;
   if (suffixOf(job, prefix) === '') return `job ${jobName(job)} names no target environment`;
   return job;
+}
+
+/** Q116: the job that builds and pushes the images, in `release-<env>` like the release. */
+const IMAGES_JOB = 'images';
+
+/** The release job: the one `release-<env>` job other than the images job (Q116). */
+function releaseJob(root: YamlNode): YamlNode | string {
+  const found = jobsWithPrefix(root, 'release-').filter((job) => jobName(job) !== IMAGES_JOB);
+  if (found.length !== 1) {
+    return `expected one job besides ${IMAGES_JOB} in a release-<env> environment, found ${String(found.length)}`;
+  }
+  const job = found[0];
+  if (job === undefined) return 'no release-<env> job';
+  if (suffixOf(job, 'release-') === '') return `job ${jobName(job)} names no target environment`;
+  return job;
+}
+
+/** The images job, found by its key (Q116), or a violation. */
+function imagesJob(root: YamlNode): YamlNode | string {
+  return (
+    jobsOf(root).find((job) => jobName(job) === IMAGES_JOB) ??
+    `the workflow has no ${IMAGES_JOB} job (Q116)`
+  );
 }
 
 function argValue(args: string, flags: readonly string[]): string | undefined {
@@ -876,7 +915,7 @@ function gatedJobViolations(text: string): string[] {
   const root = parseYaml(text);
   const violations: string[] = [];
   for (const prefix of ['deploy-', 'release-']) {
-    const job = single(root, prefix);
+    const job = prefix === 'release-' ? releaseJob(root) : single(root, prefix);
     if (typeof job === 'string') {
       violations.push(job);
       continue;
@@ -943,7 +982,7 @@ function appliedPlanViolations(text: string): string[] {
 // ---------------------------------------------------------------------------
 
 function releaseIdentityViolations(text: string): string[] {
-  const release = single(parseYaml(text), 'release-');
+  const release = releaseJob(parseYaml(text));
   if (typeof release === 'string') return [release];
   const logins = stepsOf(release).filter((step) => actionOf(step) === 'azure/login');
   if (logins.length !== 1)
@@ -978,37 +1017,10 @@ function dockerBuilds(job: YamlNode): DockerBuild[] {
 
 const COMMIT_SHA = /\$\{?GITHUB_SHA\}?|\$\{\{\s*github\.sha\s*\}\}/;
 
-function releaseImagesViolations(text: string): string[] {
-  const release = single(parseYaml(text), 'release-');
-  if (typeof release === 'string') return [release];
-  const builds = dockerBuilds(release);
-  const pushes = stepsOf(release).flatMap((step) =>
-    [...joined(runOf(step)).matchAll(/\bdocker\s+push\s+("[^"]*"|'[^']*'|\S+)/g)].map((m) =>
-      unquote(m[1] ?? ''),
-    ),
-  );
-  const violations: string[] = [];
-  const app = builds.filter((b) => /^(?:\.\/)?Dockerfile$/.test(b.file));
-  const sidecar = builds.filter((b) => /(?:^|\/)config\/cerbos\/Dockerfile$/.test(b.file));
-  if (app.length !== 1)
-    violations.push(`the release builds the application image ${String(app.length)} times`);
-  if (sidecar.length !== 1)
-    violations.push(`the release builds the sidecar image ${String(sidecar.length)} times`);
-  for (const build of [...app, ...sidecar]) {
-    if (!COMMIT_SHA.test(build.tag)) {
-      violations.push(`the image ${build.file} is not tagged with the commit SHA (${build.tag})`);
-    }
-    if (!build.push && !pushes.includes(build.tag)) {
-      violations.push(`the image ${build.file} is not pushed`);
-    }
-  }
-  return violations;
-}
-
 const WAIT_LOOP = /\b(?:for|while|until)\b/;
 
 function migrationOrderViolations(text: string): string[] {
-  const release = single(parseYaml(text), 'release-');
+  const release = releaseJob(parseYaml(text));
   if (typeof release === 'string') return [release];
   const violations: string[] = [];
   const calls = azCalls(release);
@@ -1100,7 +1112,7 @@ function migrationOrderViolations(text: string): string[] {
 
 function digestViolations(text: string): string[] {
   const root = parseYaml(text);
-  const release = single(root, 'release-');
+  const release = releaseJob(root);
   if (typeof release === 'string') return [release];
   const violations: string[] = [];
   const all = jobsOf(root).flatMap(azCalls);
@@ -1118,14 +1130,8 @@ function digestViolations(text: string): string[] {
   }
 
   const settings = imageSettings(root, release);
-  const builds = dockerBuilds(release);
-  const repoOf = (pattern: RegExp): string | undefined => {
-    const tag = builds.find((b) => pattern.test(b.file))?.tag;
-    return tag === undefined ? undefined : shellNorm(tag.replace(/:[^/:]*$/, ''));
-  };
-  const appRepo = repoOf(/^(?:\.\/)?Dockerfile$/);
-  const sidecarRepo = repoOf(/(?:^|\/)config\/cerbos\/Dockerfile$/);
-  const collectorRepo = repoOf(COLLECTOR_DOCKERFILE);
+  // Q116: the repositories and digests are the images job's, not the release's own builds.
+  const pushed = imagesReading(root).images;
   for (const setting of settings) {
     const where = `the ${setting.container} image of ${setting.file}`;
     if (setting.ref === undefined) {
@@ -1139,22 +1145,21 @@ function digestViolations(text: string): string[] {
     }
     const repo = shellNorm(ref[1] ?? '');
     // Q114: the collector's container takes the collector image; the others keep theirs.
-    const expected =
+    const kind: ImageKindName =
       setting.container === SIDECAR_CONTAINER
-        ? sidecarRepo
+        ? 'sidecar'
         : setting.container === COLLECTOR_CONTAINER
-          ? collectorRepo
-          : appRepo;
-    if (repo !== expected) violations.push(`${where} is from ${repo}, not ${String(expected)}`);
-    const digest =
-      ref[2] !== undefined
-        ? { name: ref[2], file: 'GITHUB_ENV', id: undefined }
-        : { name: ref[4] ?? '', file: 'GITHUB_OUTPUT', id: ref[3] };
-    if (!digestFromPush(release, setting.stepIndex, digest)) {
-      violations.push(`${where} takes its digest ${digest.name} from no image push`);
-    }
-    if (digest.id === undefined && envEntries(root, release).some((e) => e.key === digest.name)) {
-      violations.push(`the digest ${digest.name} is also set in an env: block`);
+          ? 'collector'
+          : 'app';
+    const image = pushed.get(kind);
+    if (repo !== image?.repo)
+      violations.push(`${where} is from ${repo}, not ${String(image?.repo)}`);
+    // Q116: the digest is the images job's output for that image.
+    const output = digestOutput(root, release, setting.stepIndex, ref);
+    if (image?.output === undefined || output !== image.output) {
+      violations.push(
+        `${where} takes its digest from ${output === undefined ? 'no images job output' : `needs.${IMAGES_JOB}.outputs.${output}`}, not from the ${kind} image's output`,
+      );
     }
   }
 
@@ -1236,9 +1241,12 @@ function digestViolations(text: string): string[] {
 const API_CONTAINER = 'api';
 const JOB_CONTAINER = 'job';
 
-/** `<registry>/<repo>@[sha256:]<digest>`, the digest a shell variable or a step output; no tag. */
+/**
+ * `<registry>/<repo>@[sha256:]<digest>`, the digest a shell variable, a step output or (Q116)
+ * an output of the images job; no tag.
+ */
 const DIGEST_REF =
-  /^(\S+\/[A-Za-z0-9._/-]+)@(?:sha256:)?(?:\$\{?(\w+)\}?|\$\{\{\s*steps\.([\w-]+)\.outputs\.(\w+)\s*\}\})$/;
+  /^(\S+\/[A-Za-z0-9._/-]+)@(?:sha256:)?(?:\$\{?(\w+)\}?|\$\{\{\s*steps\.([\w-]+)\.outputs\.(\w+)\s*\}\}|\$\{\{\s*needs\.images\.outputs\.(\w+)\s*\}\})$/;
 
 /** One container image set in a generated YAML by `yq ... select(.name == "<c>")).image = strenv(<V>)`. */
 interface ImageSetting {
@@ -1295,27 +1303,6 @@ function shellValue(text: string, index: number, name: string): string | undefin
   return value;
 }
 
-/** True when a step before `beforeStep` pushes an image and writes the digest to its file. */
-function digestFromPush(
-  job: YamlNode,
-  beforeStep: number,
-  digest: { name: string; file: string; id: string | undefined },
-): boolean {
-  const steps = stepsOf(job);
-  return steps.some((step, index) => {
-    if (index >= beforeStep) return false;
-    if (digest.id !== undefined && child(step, 'id')?.value !== digest.id) return false;
-    const run = joined(runOf(step));
-    if (!/\bdocker\s+push\b|\bdocker\s+(?:buildx\s+)?build\b[^\n]*\s--push\b/.test(run)) {
-      return false;
-    }
-    const write = new RegExp(`\\b${digest.name}=([^\\n]*)>>\\s*"?\\$\\{?${digest.file}\\}?"?`).exec(
-      run,
-    );
-    return write !== null && !COMMIT_SHA.test(write[1] ?? '');
-  });
-}
-
 // ---------------------------------------------------------------------------
 // Q114 (amends D7, D9): the release deploys the collector image too.
 // ---------------------------------------------------------------------------
@@ -1324,7 +1311,8 @@ function digestFromPush(
 // the image of `config/otel-collector/Dockerfile`. Red phase: the release builds and
 // updates the API and sidecar images only. The rule: the push step that builds the
 // two other images also builds and pushes `<registry>/tayzu-otel-collector:<commit>`
-// and captures its digest through `RepoDigests`; the release generates the collector's
+// and captures its digest through `RepoDigests` (Q116 moved this part to the images
+// job, and the release takes the digest from its output); the release generates the collector's
 // YAML with `az containerapp show --name tayzu-otel-collector --output yaml > <file>`,
 // sets the `otel-collector` container to `<registry>/tayzu-otel-collector@<digest>`
 // with `yq`, strips from it every field it strips from the API's YAML (secrets and the
@@ -1413,48 +1401,15 @@ function shows(job: YamlNode): Show[] {
 
 function collectorReleaseViolations(text: string): string[] {
   const root = parseYaml(text);
-  const release = single(root, 'release-');
+  const release = releaseJob(root);
   if (typeof release === 'string') return [release];
   const violations: string[] = [];
-  const steps = stepsOf(release);
 
-  // The image: built and pushed next to the two others, tagged with the commit.
-  const builds = dockerBuilds(release);
-  const collector = builds.filter((b) => COLLECTOR_DOCKERFILE.test(b.file));
-  const app = builds.find((b) => /^(?:\.\/)?Dockerfile$/.test(b.file));
-  if (collector.length !== 1) {
-    return [`the release builds the collector image ${String(collector.length)} times, not once`];
-  }
-  const build = collector[0] as DockerBuild;
-  const buildStep = Math.floor(build.position / 1_000_000);
-  if (!new RegExp(`/${COLLECTOR_APP}:`).test(build.tag) || !COMMIT_SHA.test(build.tag)) {
-    violations.push(
-      `the collector image is tagged ${build.tag}, not <registry>/${COLLECTOR_APP}:<commit>`,
-    );
-  }
-  const pushes = [
-    ...joined(runOf(steps[buildStep] as YamlNode)).matchAll(
-      /\bdocker\s+push\s+("[^"]*"|'[^']*'|\S+)/g,
-    ),
-  ].map((m) => unquote(m[1] ?? ''));
-  if (!build.push && !pushes.includes(build.tag)) {
-    violations.push('the push step does not push the collector image');
-  }
-  if (app !== undefined && Math.floor(app.position / 1_000_000) !== buildStep) {
-    violations.push('the collector image is not built in the step that builds the other images');
-  }
-
-  // The digest: captured through RepoDigests in the push step.
-  const pushText = joined(runOf(steps[buildStep] as YamlNode));
-  const inspected = [
-    ...pushText.matchAll(/(\w+)="?\$\(\s*docker\s+(?:image\s+)?inspect\b([^\n]*)\)/g),
-  ]
-    .filter((m) => /\bRepoDigests\b/.test(m[2] ?? '') && (m[2] ?? '').includes(build.tag))
-    .map((m) => m[1] ?? '');
-  if (inspected.length === 0) {
-    violations.push('the push step does not read the collector digest from RepoDigests');
-  }
-  const repo = shellNorm(build.tag.replace(/:[^/:]*$/, ''));
+  // Q116: the image is built, pushed and read from RepoDigests by the images job
+  // (imagesBuildViolations, imagesOutputViolations); the release deploys its output.
+  const image = imagesReading(root).images.get('collector');
+  if (image === undefined) return [`the ${IMAGES_JOB} job pushes no collector image`];
+  const repo = image.repo;
 
   // The YAML: shown, given the image by digest, stripped, then used once before the API.
   const calls = azCalls(release).filter((c) => c.kind === 'update');
@@ -1516,17 +1471,11 @@ function collectorReleaseViolations(text: string): string[] {
     if (shellNorm(ref[1] ?? '') !== repo) {
       violations.push(`the collector image is from ${shellNorm(ref[1] ?? '')}, not ${repo}`);
     }
-    const digest =
-      ref[2] !== undefined
-        ? { name: ref[2], file: 'GITHUB_ENV', id: undefined }
-        : { name: ref[4] ?? '', file: 'GITHUB_OUTPUT', id: ref[3] };
-    const write = new RegExp(`\\b${digest.name}=([^\\n]*)>>\\s*"?\\$\\{?${digest.file}\\}?"?`).exec(
-      pushText,
-    );
-    const fromInspect =
-      write !== null && inspected.some((v) => new RegExp(`\\$\\{?${v}\\b`).test(write[1] ?? ''));
-    if (!digestFromPush(release, s.stepIndex, digest) || !fromInspect) {
-      violations.push(`the collector digest ${digest.name} is not the RepoDigests of its push`);
+    const output = digestOutput(root, release, s.stepIndex, ref);
+    if (image.output === undefined || output !== image.output) {
+      violations.push(
+        `the collector digest is ${output === undefined ? 'no images job output' : `needs.${IMAGES_JOB}.outputs.${output}`}, not the images job's collector output`,
+      );
     }
   }
 
@@ -1557,6 +1506,501 @@ function collectorReleaseViolations(text: string): string[] {
     );
   }
   return violations;
+}
+
+// ---------------------------------------------------------------------------
+// Q116 (amends D5, D9, Q46): the images job, the plan's images, a release that builds nothing.
+// ---------------------------------------------------------------------------
+//
+// The apps and jobs are created by the apply once `workload_secrets_ready` is on, and their
+// module preconditions require an image, so the images exist before the plan: a dispatch
+// starts with the images job, and the plan creates the workloads with its digests. The
+// build, push and RepoDigests assertions of 9.5 and Q114 moved here from the release job.
+
+type ImageKindName = 'app' | 'sidecar' | 'collector';
+
+interface ImageKind {
+  kind: ImageKindName;
+  label: string;
+  dockerfile: RegExp;
+  /** The root variable the plan supplies (`infra-root-images.test.ts`). */
+  variable: string;
+  /** The workloads that run this image, where the plan reads the running one. */
+  runners: () => string[];
+}
+
+const IMAGE_KINDS: readonly ImageKind[] = [
+  {
+    kind: 'app',
+    label: 'application',
+    dockerfile: /^(?:\.\/)?Dockerfile$/,
+    variable: 'application_image',
+    runners: () => [API_APP, ...JOBS.map((j) => j.name)],
+  },
+  {
+    kind: 'sidecar',
+    label: 'sidecar',
+    dockerfile: /(?:^|\/)config\/cerbos\/Dockerfile$/,
+    variable: 'cerbos_image',
+    runners: () => [API_APP, ...JOBS.filter((j) => j.sidecar).map((j) => j.name)],
+  },
+  {
+    kind: 'collector',
+    label: 'collector',
+    dockerfile: COLLECTOR_DOCKERFILE,
+    variable: 'otel_collector_image',
+    runners: () => [COLLECTOR_APP],
+  },
+];
+
+/** One image as the images job builds it. */
+interface PushedImage {
+  stepIndex: number;
+  /** `<registry>/<repo>` of the commit tag, normalized. */
+  repo: string;
+  /** The registry part of the tag, resolved through `env:` when it is a variable. */
+  registry: string;
+  /** The repository name: the tag's last path segment, without the tag. */
+  name: string;
+  /** The images job output that carries the digest read from RepoDigests. */
+  output: string | undefined;
+}
+
+interface ImagesReading {
+  job: YamlNode | undefined;
+  images: Map<ImageKindName, PushedImage>;
+  build: string[];
+  output: string[];
+}
+
+const QUOTED_OR_WORD = `("[^"]*"|'[^']*'|[^\\s"';|&]+)`;
+
+/** Every `-t`/`--tag` value of each `docker build` of a step, by the build's offset. */
+function buildTags(text: string, index: number): string[] {
+  const args = /\bdocker\s+(?:buildx\s+)?build\b([^\n;|&]*)/.exec(text.slice(index))?.[1] ?? '';
+  return [
+    ...args.matchAll(new RegExp(`(?:^|\\s)(?:-t|--tag)(?:=|\\s+)${QUOTED_OR_WORD}`, 'g')),
+  ].map((m) => shellNorm(unquote(m[1] ?? '')));
+}
+
+function imagesReading(root: YamlNode): ImagesReading {
+  const found = imagesJob(root);
+  const reading: ImagesReading = { job: undefined, images: new Map(), build: [], output: [] };
+  if (typeof found === 'string') {
+    reading.build.push(found);
+    reading.output.push(found);
+    return reading;
+  }
+  const job = found;
+  reading.job = job;
+  const steps = stepsOf(job);
+  const builds = dockerBuilds(job);
+  const all = steps.map((step) => joined(runOf(step))).join('\n');
+  const pushes = [...all.matchAll(new RegExp(`\\bdocker\\s+push\\s+${QUOTED_OR_WORD}`, 'g'))].map(
+    (m) => shellNorm(unquote(m[1] ?? '')),
+  );
+  const retags = [
+    ...all.matchAll(
+      new RegExp(`\\bdocker\\s+(?:image\\s+)?tag\\s+${QUOTED_OR_WORD}\\s+${QUOTED_OR_WORD}`, 'g'),
+    ),
+  ].map((m) => ({ from: shellNorm(unquote(m[1] ?? '')), to: shellNorm(unquote(m[2] ?? '')) }));
+  const outputs = child(job, 'outputs')?.children ?? [];
+
+  for (const kind of IMAGE_KINDS) {
+    const matching = builds.filter((b) => kind.dockerfile.test(b.file));
+    if (matching.length !== 1) {
+      reading.build.push(
+        `the ${IMAGES_JOB} job builds the ${kind.label} image ${String(matching.length)} times, not once`,
+      );
+      continue;
+    }
+    const build = matching[0] as DockerBuild;
+    const stepIndex = Math.floor(build.position / 1_000_000);
+    const step = steps[stepIndex] as YamlNode;
+    const text = joined(runOf(step));
+    const tag = shellNorm(build.tag);
+    if (!COMMIT_SHA.test(build.tag)) {
+      reading.build.push(
+        `the image ${build.file} is not tagged with the commit SHA (${build.tag})`,
+      );
+    }
+    if (!build.push && !pushes.includes(tag)) {
+      reading.build.push(`the image ${build.file} is not pushed`);
+    }
+    const repoRaw = build.tag.replace(/:[^/:]*$/, '');
+    const repo = shellNorm(repoRaw);
+    const slash = repoRaw.lastIndexOf('/');
+    const name = repoRaw.slice(slash + 1);
+    const registryRaw = slash < 0 ? '' : repoRaw.slice(0, slash);
+    const registryVariable = /^\$\{?(\w+)\}?$/.exec(registryRaw);
+    const registry = squash(
+      registryVariable === null
+        ? registryRaw
+        : (envValue(root, job, step, registryVariable[1] ?? '') ?? registryRaw),
+    );
+
+    // Also tagged master, and that tag pushed (Q116).
+    const master = `${repo}:master`;
+    const tags = buildTags(text, build.position % 1_000_000);
+    const masterTagged =
+      tags.includes(master) || retags.some((r) => r.from === tag && r.to === master);
+    if (!masterTagged) {
+      reading.build.push(`the ${kind.label} image is not also tagged ${name}:master`);
+    } else if (!(build.push && tags.includes(master)) && !pushes.includes(master)) {
+      reading.build.push(`the ${kind.label} image's master tag is not pushed`);
+    }
+
+    // The digest: read from RepoDigests of the commit tag, exposed as a job output.
+    const inspected = [
+      ...text.matchAll(/(\w+)="?\$\(\s*docker\s+(?:image\s+)?inspect\b([^\n]*)\)/g),
+    ]
+      .filter((m) => /\bRepoDigests\b/.test(m[2] ?? '') && (m[2] ?? '').includes(build.tag))
+      .map((m) => m[1] ?? '');
+    if (inspected.length === 0) {
+      reading.output.push(`the push step does not read the ${kind.label} digest from RepoDigests`);
+    }
+    const id = child(step, 'id')?.value;
+    let output: string | undefined;
+    for (const variable of inspected) {
+      const writes = text.matchAll(
+        new RegExp(
+          `\\b(\\w+)=\\$\\{${variable}##?\\*@\\}["']?\\s*>>\\s*"?\\$\\{?GITHUB_OUTPUT\\}?"?`,
+          'g',
+        ),
+      );
+      for (const write of writes) {
+        const entry = outputs.find(
+          (o) =>
+            id !== undefined && squash(o.value) === `\${{ steps.${id}.outputs.${write[1] ?? ''} }}`,
+        );
+        if (entry !== undefined) output = String(entry.key);
+      }
+    }
+    if (inspected.length > 0 && output === undefined) {
+      reading.output.push(
+        `the ${IMAGES_JOB} job exposes no job output with the ${kind.label} digest from RepoDigests`,
+      );
+    }
+    reading.images.set(kind.kind, { stepIndex, repo, registry, name, output });
+  }
+
+  // Q114, moved: the collector is built in the step that builds the other images.
+  const app = reading.images.get('app');
+  const collector = reading.images.get('collector');
+  if (app !== undefined && collector !== undefined && app.stepIndex !== collector.stepIndex) {
+    reading.build.push('the collector image is not built in the step that builds the other images');
+  }
+  if (collector !== undefined && collector.name !== COLLECTOR_APP) {
+    reading.build.push(
+      `the collector image is pushed to ${collector.name}, not <registry>/${COLLECTOR_APP}:<commit>`,
+    );
+  }
+  const names = [...reading.images.values()].map((i) => i.output).filter((o) => o !== undefined);
+  if (new Set(names).size !== names.length) {
+    reading.output.push('two images share one job output');
+  }
+  return reading;
+}
+
+const NEEDS_IMAGES_OUTPUT = /^\$\{\{ needs\.images\.outputs\.(\w+) \}\}$/;
+
+/**
+ * The images job output a shell value resolves to: a direct
+ * `${{ needs.images.outputs.<o> }}`, or a variable set to that by an `env:` entry the step sees
+ * or by an earlier step's write to `$GITHUB_ENV`.
+ */
+function needsOutput(
+  root: YamlNode,
+  job: YamlNode,
+  stepIndex: number,
+  token: string,
+): string | undefined {
+  const direct = NEEDS_IMAGES_OUTPUT.exec(squash(token));
+  if (direct !== null) return direct[1];
+  const variable = /^\$\{?(\w+)\}?$/.exec(token.trim())?.[1];
+  if (variable === undefined) return undefined;
+  const steps = stepsOf(job);
+  const fromEnv = envValue(root, job, steps[stepIndex], variable);
+  if (fromEnv !== undefined) return NEEDS_IMAGES_OUTPUT.exec(squash(fromEnv))?.[1];
+  for (const step of steps.slice(0, stepIndex)) {
+    const write = new RegExp(
+      `\\b${variable}=([^\\n]*?)["']?\\s*>>\\s*"?\\$\\{?GITHUB_ENV\\}?"?`,
+    ).exec(joined(runOf(step)));
+    if (write !== null) return NEEDS_IMAGES_OUTPUT.exec(squash(write[1] ?? ''))?.[1];
+  }
+  return undefined;
+}
+
+/** The images job output a `DIGEST_REF` match takes its digest from, if any. */
+function digestOutput(
+  root: YamlNode,
+  job: YamlNode,
+  stepIndex: number,
+  ref: RegExpExecArray,
+): string | undefined {
+  if (ref[5] !== undefined) return ref[5];
+  if (ref[2] !== undefined) return needsOutput(root, job, stepIndex, `$${ref[2]}`);
+  return undefined;
+}
+
+function imagesJobViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const images = imagesJob(root);
+  if (typeof images === 'string') return [images];
+  const violations: string[] = [];
+  if (!environmentName(images).startsWith('release-')) {
+    violations.push(
+      `the ${IMAGES_JOB} job runs in ${environmentName(images) || 'no environment'}, not release-<env>`,
+    );
+  }
+  const release = releaseJob(root);
+  if (typeof release === 'string') violations.push(release);
+  else if (suffixOf(images, 'release-') !== suffixOf(release, 'release-')) {
+    violations.push(`the ${IMAGES_JOB} job's environment is not the release job's`);
+  }
+  const condition = jobCondition(images);
+  for (const [term, what] of [
+    [DISPATCH, 'a dispatch'],
+    [MASTER, 'refs/heads/master'],
+    [ENABLED, "vars.TAYZU_DEPLOY_ENABLED == 'true'"],
+  ] as const) {
+    if (!requiresTerm(condition, term)) {
+      violations.push(`the ${IMAGES_JOB} job does not run only on ${what}`);
+    }
+  }
+  if (child(child(images, 'permissions'), 'id-token')?.value !== 'write') {
+    violations.push(`the ${IMAGES_JOB} job has no id-token: write`);
+  }
+  const logins = stepsOf(images).filter((step) => actionOf(step) === 'azure/login');
+  if (logins.length !== 1) {
+    violations.push(`the ${IMAGES_JOB} job has ${String(logins.length)} azure/login steps`);
+  } else {
+    const clientId = withOf(logins[0] as YamlNode, 'client-id');
+    const releaseLogin =
+      typeof release === 'string'
+        ? undefined
+        : stepsOf(release).find((step) => actionOf(step) === 'azure/login');
+    if (!VARS_REF.test(clientId)) {
+      violations.push(`the ${IMAGES_JOB} job's client id is \`${clientId}\``);
+    } else if (
+      releaseLogin === undefined ||
+      squash(withOf(releaseLogin, 'client-id')) !== squash(clientId)
+    ) {
+      violations.push(`the ${IMAGES_JOB} job does not log in as the release identity`);
+    }
+  }
+  return violations;
+}
+
+function imagesBuildViolations(text: string): string[] {
+  return imagesReading(parseYaml(text)).build;
+}
+
+function imagesOutputViolations(text: string): string[] {
+  const reading = imagesReading(parseYaml(text));
+  const violations = [...reading.output];
+  const outputs = reading.job === undefined ? [] : (child(reading.job, 'outputs')?.children ?? []);
+  if (reading.job !== undefined && outputs.length !== IMAGE_KINDS.length) {
+    violations.push(
+      `the ${IMAGES_JOB} job exposes ${String(outputs.length)} outputs, not ${String(IMAGE_KINDS.length)}`,
+    );
+  }
+  return violations;
+}
+
+/** A write of `TF_VAR_<variable>=<value>` to `$GITHUB_ENV`, with its offset in the step. */
+function tfVarWrites(text: string, variable: string): { value: string; index: number }[] {
+  return [
+    ...text.matchAll(
+      new RegExp(`\\bTF_VAR_${variable}=([^\\n]*?)["']?\\s*>>\\s*"?\\$\\{?GITHUB_ENV\\}?"?`, 'g'),
+    ),
+  ].map((m) => ({ value: unquote(m[1] ?? ''), index: m.index }));
+}
+
+/** True when the shell text at `index` runs only under a condition (`if ... fi` or `&&`). */
+function guarded(text: string, index: number): boolean {
+  const before = text.slice(0, index);
+  const lineStart = before.lastIndexOf('\n') + 1;
+  if (/&&/.test(before.slice(lineStart))) return true;
+  const opened = (before.match(/(?:^|[\s;])if\s/g) ?? []).length;
+  const closed = (before.match(/(?:^|[\s;])fi\b/g) ?? []).length;
+  return opened > closed;
+}
+
+function stepOnDispatch(step: YamlNode): boolean {
+  const condition = child(step, 'if');
+  return condition !== undefined && requiresTerm(normalizeExpression(condition.value), DISPATCH);
+}
+
+const PULL_REQUEST =
+  /(?:github\.event_name == 'pull_request'|'pull_request' == github\.event_name)/;
+
+function stepOnPullRequest(step: YamlNode): boolean {
+  const condition = child(step, 'if');
+  if (condition === undefined) return true;
+  const value = normalizeExpression(condition.value);
+  return !requiresTerm(value, DISPATCH) && (PULL_REQUEST.test(value) || !DISPATCH.test(value));
+}
+
+/** The resolved registry of a `$VAR`, `${VAR}` or `${{ vars.X }}` registry part. */
+function registryOf(root: YamlNode, job: YamlNode, step: YamlNode, raw: string): string {
+  const variable = /^\$\{?(\w+)\}?$/.exec(raw);
+  return squash(variable === null ? raw : (envValue(root, job, step, variable[1] ?? '') ?? raw));
+}
+
+function planDispatchImagesViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const plan = single(root, 'plan-');
+  if (typeof plan === 'string') return [plan];
+  const violations: string[] = [];
+  if (!listOf(child(plan, 'needs')).includes(IMAGES_JOB)) {
+    violations.push(`the plan job does not need the ${IMAGES_JOB} job`);
+  }
+  const condition = jobCondition(plan);
+  if (
+    !/\b(?:always|cancelled)\(\)/.test(condition) ||
+    !/\bneeds\.images\.result\b/.test(condition)
+  ) {
+    violations.push(
+      `the plan job is skipped when the ${IMAGES_JOB} job is (a pull request): its if: has no status function over needs.images.result`,
+    );
+  }
+  const reading = imagesReading(root);
+  const steps = stepsOf(plan);
+  const { step: planStep } = readPlan(plan);
+  const planIndex = planStep === undefined ? steps.length : steps.indexOf(planStep);
+  for (const entry of [root, plan, ...steps].flatMap(
+    (scope) => child(scope, 'env')?.children ?? [],
+  )) {
+    const variable = IMAGE_KINDS.find((k) => String(entry.key) === `TF_VAR_${k.variable}`);
+    if (variable !== undefined) {
+      violations.push(
+        `TF_VAR_${variable.variable} is an env: entry, set (empty or broken) even when no image resolves`,
+      );
+    }
+  }
+  for (const kind of IMAGE_KINDS) {
+    const image = reading.images.get(kind.kind);
+    if (image?.output === undefined) {
+      violations.push(`the ${IMAGES_JOB} job exposes no ${kind.label} digest to plan with`);
+      continue;
+    }
+    let found = false;
+    for (const [index, step] of steps.entries()) {
+      const run = joined(runOf(step));
+      for (const write of tfVarWrites(run, kind.variable)) {
+        const parts = /^(.+)\/([a-z0-9-]+)@(?:sha256:)?(.+)$/.exec(write.value);
+        if (parts === null) continue;
+        if (needsOutput(root, plan, index, parts[3] ?? '') !== image.output) continue;
+        if (index >= planIndex) {
+          violations.push(`TF_VAR_${kind.variable} is written after tofu plan`);
+        }
+        if (registryOf(root, plan, step, parts[1] ?? '') !== image.registry) {
+          violations.push(`TF_VAR_${kind.variable} names another registry than the pushed image`);
+        }
+        if (parts[2] !== image.name) {
+          violations.push(`TF_VAR_${kind.variable} names ${parts[2] ?? ''}, not ${image.name}`);
+        }
+        if (!stepOnDispatch(step) && !guarded(run, write.index)) {
+          violations.push(
+            `TF_VAR_${kind.variable} is written from needs.${IMAGES_JOB}.outputs on a pull request too`,
+          );
+        }
+        found = true;
+      }
+    }
+    if (!found) {
+      violations.push(
+        `the plan does not write TF_VAR_${kind.variable} as <registry>/${image.name}@<needs.${IMAGES_JOB}.outputs.${image.output}>`,
+      );
+    }
+  }
+  return [...new Set(violations)];
+}
+
+function planPullRequestImagesViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const plan = single(root, 'plan-');
+  if (typeof plan === 'string') return [plan];
+  const violations: string[] = [];
+  const reading = imagesReading(root);
+  const steps = stepsOf(plan);
+  const { step: planStep } = readPlan(plan);
+  const planIndex = planStep === undefined ? steps.length : steps.indexOf(planStep);
+  const before = steps
+    .map((step, index) => ({ step, index, run: joined(runOf(step)) }))
+    .filter(({ step, index }) => index < planIndex && stepOnPullRequest(step));
+
+  const shown = before.flatMap(({ run }) =>
+    [...run.matchAll(/\baz\s+containerapp\s+(?:job\s+)?show\b([^\n;]*)/g)]
+      .filter((m) => /\bimage\b/.test(m[1] ?? ''))
+      .flatMap((m) => resolveNames(run, m.index, argValue(m[1] ?? '', ['--name', '-n']))),
+  );
+  const masters = before.flatMap(({ run }) =>
+    [
+      ...run.matchAll(/\baz\s+acr\s+(?:manifest\s+show-metadata|repository\s+show)\b[^\n;]*/g),
+    ].flatMap((m) => expandLoop(run, m.index, m[0])),
+  );
+
+  for (const kind of IMAGE_KINDS) {
+    const image = reading.images.get(kind.kind);
+    if (image === undefined) {
+      violations.push(`the ${IMAGES_JOB} job pushes no ${kind.label} image`);
+      continue;
+    }
+    const runners = kind.runners();
+    if (!shown.some((name) => runners.includes(name))) {
+      violations.push(
+        `the plan does not read the running ${kind.label} image with az containerapp [job] show (${runners.join(', ')})`,
+      );
+    }
+    const tag = new RegExp(`(?:^|[\\s"'/=])${image.name}:master(?=$|[\\s"'])`);
+    if (!masters.some((command) => tag.test(command))) {
+      violations.push(
+        `the plan does not fall back to the digest of ${image.name}:master in the registry`,
+      );
+    }
+    const writes = before.flatMap(({ step, index, run }) =>
+      tfVarWrites(run, kind.variable)
+        .filter((w) => {
+          const parts = /^(.+)\/([a-z0-9-]+)@(?:sha256:)?(.+)$/.exec(w.value);
+          return parts === null || needsOutput(root, plan, index, parts[3] ?? '') === undefined;
+        })
+        .map((w) => ({ step, run, write: w })),
+    );
+    if (writes.length === 0) {
+      violations.push(`a pull request never writes TF_VAR_${kind.variable} before tofu plan`);
+    }
+    for (const { run, write } of writes) {
+      if (!guarded(run, write.index)) {
+        violations.push(
+          `TF_VAR_${kind.variable} is written unconditionally, so an unresolved image is not left unset`,
+        );
+      }
+    }
+  }
+  return [...new Set(violations)];
+}
+
+const BUILD_OR_PUSH = /\bdocker\s+(?:buildx\s+)?(?:build|push)\b/;
+
+function releaseFromImagesViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const release = releaseJob(root);
+  if (typeof release === 'string') return [release];
+  const violations: string[] = [];
+  if (!listOf(child(release, 'needs')).includes(IMAGES_JOB)) {
+    violations.push(`the release job does not need the ${IMAGES_JOB} job`);
+  }
+  for (const step of stepsOf(release)) {
+    if (BUILD_OR_PUSH.test(joined(runOf(step)))) {
+      violations.push('the release job builds or pushes an image');
+    }
+    if (/^docker\/build-push-action$/i.test(actionOf(step))) {
+      violations.push(`the release job builds an image with ${usesOf(step)}`);
+    }
+  }
+  return [...new Set(violations)];
 }
 
 // ---------------------------------------------------------------------------
@@ -1799,8 +2243,8 @@ describe('task 9.2 the workflow is inert until enabled', () => {
       enablementViolations,
       () =>
         mutate([
-          "    if: vars.TAYZU_DEPLOY_ENABLED == 'true'\n",
-          "    if: github.event_name != 'schedule'\n",
+          "    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result",
+          "    if: always() && github.event_name != 'schedule' && needs.images.result",
         ]),
     ],
     [
@@ -1817,8 +2261,8 @@ describe('task 9.2 the workflow is inert until enabled', () => {
       enablementViolations,
       () =>
         mutate([
-          "    if: vars.TAYZU_DEPLOY_ENABLED == 'true'\n",
-          "    if: vars.TAYZU_DEPLOY_ENABLED != 'false'\n",
+          "    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result",
+          "    if: always() && vars.TAYZU_DEPLOY_ENABLED != 'false' && needs.images.result",
         ]),
     ],
   ]);
@@ -1872,8 +2316,8 @@ describe('task 9.3 plans in a reviewed environment', () => {
         planEnvironmentViolations,
         () =>
           mutate([
-            'client-id: ${{ vars.AZURE_CLIENT_ID }}',
-            'client-id: ${{ secrets.AZURE_CLIENT_ID }}',
+            '(OIDC, the plan identity)\n        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0\n        with:\n          client-id: ${{ vars.AZURE_CLIENT_ID }}',
+            '(OIDC, the plan identity)\n        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0\n        with:\n          client-id: ${{ secrets.AZURE_CLIENT_ID }}',
           ]),
       ],
       ['a plan without -out', planCommandViolations, () => mutate(['-out=tfplan | tee', '| tee'])],
@@ -2025,15 +2469,18 @@ describe('task 9.4 an apply waits for a human and applies the approved file', ()
         gatedJobViolations,
         () =>
           mutate([
-            "needs: apply\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' &&",
-            "needs: apply\n    if: github.event_name == 'workflow_dispatch' &&",
+            "needs: [apply, images]\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' &&",
+            "needs: [apply, images]\n    if: github.event_name == 'workflow_dispatch' &&",
           ]),
       ],
       [
         'a branch condition weakened by ||',
         gatedJobViolations,
         () =>
-          mutate(["github.ref == 'refs/heads/master' &&", "github.ref == 'refs/heads/master' ||"]),
+          mutate([
+            "needs: plan\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' &&",
+            "needs: plan\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' ||",
+          ]),
       ],
       [
         'no deploy-<env> environment',
@@ -2130,13 +2577,13 @@ describe('task 9.5 migrations first, then the release, by digest', () => {
   it('runs the release in environment release-<env> with the release identity', () => {
     expect(onRealFile(releaseIdentityViolations)).toEqual([]);
   });
-  it('builds and pushes both images tagged with the commit SHA', () => {
-    expect(onRealFile(releaseImagesViolations)).toEqual([]);
+  it('builds and pushes nothing: it needs the images job and has no docker build or docker push (Q116; the build and push assertions moved to the images job)', () => {
+    expect(onRealFile(releaseFromImagesViolations)).toEqual([]);
   });
   it('Migrations run before the release and stop it on failure: the migration job is updated, started and awaited to a terminal state, then the jobs, then the API, then a smoke request', () => {
     expect(onRealFile(migrationOrderViolations)).toEqual([]);
   });
-  it('The approved plan is what is applied: the release updates every app and job once with --yaml from a generated YAML that names both images by digest from the push step, never --image, and gives the API and both sidecar jobs the same sidecar digest (Q109)', () => {
+  it("The approved plan is what is applied: the release updates every app and job once with --yaml from a generated YAML that names both images by digest from the images job's outputs (Q116), never --image, and gives the API and both sidecar jobs the same sidecar digest (Q109)", () => {
     expect(onRealFile(digestViolations)).toEqual([]);
   });
 
@@ -2144,7 +2591,7 @@ describe('task 9.5 migrations first, then the release, by digest', () => {
   selfTest(
     {
       releaseIdentity: releaseIdentityViolations,
-      releaseImages: releaseImagesViolations,
+      releaseFromImages: releaseFromImagesViolations,
       migrationOrder: migrationOrderViolations,
       digest: digestViolations,
     },
@@ -2152,36 +2599,34 @@ describe('task 9.5 migrations first, then the release, by digest', () => {
       [
         'no release-<env> environment',
         releaseIdentityViolations,
-        () => mutate(['environment: release-${{', 'environment: ship-${{']),
+        () =>
+          mutate([
+            'timeout-minutes: 60\n    environment: release-${{',
+            'timeout-minutes: 60\n    environment: ship-${{',
+          ]),
       ],
       [
         'a release client id from secrets',
         releaseIdentityViolations,
         () =>
           mutate([
-            'client-id: ${{ vars.AZURE_CLIENT_ID }}\n          tenant-id: ${{ vars.AZURE_TENANT_ID }}\n          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}\n\n      - name: Build',
-            'client-id: ${{ secrets.AZURE_CLIENT_ID }}\n          tenant-id: ${{ vars.AZURE_TENANT_ID }}\n          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}\n\n      - name: Build',
+            'client-id: ${{ vars.AZURE_CLIENT_ID }}\n          tenant-id: ${{ vars.AZURE_TENANT_ID }}\n          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}\n\n      # Q109',
+            'client-id: ${{ secrets.AZURE_CLIENT_ID }}\n          tenant-id: ${{ vars.AZURE_TENANT_ID }}\n          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}\n\n      # Q109',
           ]),
       ],
       [
-        'no sidecar image build',
-        releaseImagesViolations,
+        'a release that builds and pushes an image again',
+        releaseFromImagesViolations,
         () =>
           mutate([
-            '          docker build -f config/cerbos/Dockerfile -t "$REGISTRY/tayzu-cerbos:$GITHUB_SHA" .\n',
-            '',
+            '      # Q109: one YAML per app and job',
+            '      - name: Build\n        shell: bash\n        run: |\n          docker build -f Dockerfile -t "$REGISTRY/tayzu-api:$GITHUB_SHA" .\n          docker push "$REGISTRY/tayzu-api:$GITHUB_SHA"\n\n      # Q109: one YAML per app and job',
           ]),
       ],
       [
-        'an image not tagged by commit',
-        releaseImagesViolations,
-        () =>
-          mutate(['-t "$REGISTRY/tayzu-api:$GITHUB_SHA" .', '-t "$REGISTRY/tayzu-api:latest" .']),
-      ],
-      [
-        'an image not pushed',
-        releaseImagesViolations,
-        () => mutate(['          docker push "$REGISTRY/tayzu-cerbos:$GITHUB_SHA"\n', '']),
+        'a release that does not need the images job',
+        releaseFromImagesViolations,
+        () => mutate(['needs: [apply, images]', 'needs: apply']),
       ],
       [
         'no wait for the migration',
@@ -2288,8 +2733,8 @@ describe('task 9.5 migrations first, then the release, by digest', () => {
         () =>
           mutate(
             [
-              'echo "SIDECAR_DIGEST=${sidecar#*@}" >> "$GITHUB_ENV"\n',
-              'echo "SIDECAR_DIGEST=${sidecar#*@}" >> "$GITHUB_ENV"\n          echo "OTHER_DIGEST=${sidecar#*@}" >> "$GITHUB_ENV"\n',
+              '\n      SIDECAR_DIGEST: ${{ needs.images.outputs.sidecar_digest }}\n',
+              '\n      SIDECAR_DIGEST: ${{ needs.images.outputs.sidecar_digest }}\n      OTHER_DIGEST: ${{ needs.images.outputs.sidecar_digest }}\n',
             ],
             [
               '          yq -i \'(.properties.template.containers[] | select(.name == "cerbos")).image = strenv(SIDECAR_IMAGE)\' \\\n            "$RUNNER_TEMP/revisions/tayzu-api.yaml"',
@@ -2298,12 +2743,21 @@ describe('task 9.5 migrations first, then the release, by digest', () => {
           ),
       ],
       [
-        'a digest that is not from the push step',
+        'a digest that is not from the images job',
         digestViolations,
         () =>
           mutate([
-            'echo "APP_DIGEST=${app#*@}" >> "$GITHUB_ENV"',
-            'echo "APP_DIGEST=$GITHUB_SHA" >> "$GITHUB_ENV"',
+            '\n      APP_DIGEST: ${{ needs.images.outputs.app_digest }}',
+            '\n      APP_DIGEST: ${{ github.sha }}',
+          ]),
+      ],
+      [
+        "the sidecar's output given to the application container",
+        digestViolations,
+        () =>
+          mutate([
+            '\n      APP_DIGEST: ${{ needs.images.outputs.app_digest }}',
+            '\n      APP_DIGEST: ${{ needs.images.outputs.sidecar_digest }}',
           ]),
       ],
       [
@@ -2353,41 +2807,18 @@ describe('task 9.5 migrations first, then the release, by digest', () => {
 });
 
 describe('Q114 the release deploys the collector image (amends D7, D9)', () => {
-  it("builds and pushes tayzu-otel-collector:<commit> from config/otel-collector/Dockerfile next to the two other images, reads its digest from RepoDigests, and updates tayzu-otel-collector once, before the API, with --yaml from a shown YAML that names it by digest and is stripped like the API's, never --image", () => {
+  it("updates tayzu-otel-collector once, before the API, with --yaml from a shown YAML that names it by the images job's collector digest and is stripped like the API's, never --image (the build, push and RepoDigests assertions moved to the images job by Q116)", () => {
     expect(onRealFile(collectorReleaseViolations)).toEqual([]);
   });
 
   selfTest({ collectorRelease: collectorReleaseViolations }, [
     [
-      'no collector build',
+      "the collector given the application's output",
       collectorReleaseViolations,
       () =>
         mutate([
-          '          docker build -f config/otel-collector/Dockerfile -t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .\n',
-          '',
-        ]),
-    ],
-    [
-      'a collector image not tagged by commit',
-      collectorReleaseViolations,
-      () =>
-        mutate([
-          '-t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .',
-          '-t "$REGISTRY/tayzu-otel-collector:latest" .',
-        ]),
-    ],
-    [
-      'a collector image not pushed',
-      collectorReleaseViolations,
-      () => mutate(['          docker push "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA"\n', '']),
-    ],
-    [
-      'a collector digest not from RepoDigests',
-      collectorReleaseViolations,
-      () =>
-        mutate([
-          `collector="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA")"`,
-          `collector="$(docker inspect --format '{{.Id}}' "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA")"`,
+          '\n      COLLECTOR_DIGEST: ${{ needs.images.outputs.collector_digest }}',
+          '\n      COLLECTOR_DIGEST: ${{ needs.images.outputs.app_digest }}',
         ]),
     ],
     [
@@ -2404,8 +2835,8 @@ describe('Q114 the release deploys the collector image (amends D7, D9)', () => {
       collectorReleaseViolations,
       () =>
         mutate([
-          'az containerapp show --name tayzu-otel-collector',
-          'az containerapp show --name tayzu-api',
+          'az containerapp show --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \\\n            --output yaml',
+          'az containerapp show --name tayzu-api --resource-group "$RESOURCE_GROUP" \\\n            --output yaml',
         ]),
     ],
     [
@@ -2460,4 +2891,290 @@ describe('Q114 the release deploys the collector image (amends D7, D9)', () => {
         ),
     ],
   ]);
+});
+
+describe('Q116 the images job pushes the three images first, and the plan and the release use its digests (amends D5, D9, Q46)', () => {
+  it("a dispatch starts with a job keyed images, only from refs/heads/master and gated by vars.TAYZU_DEPLOY_ENABLED, in the release job's release-<env> environment with id-token: write, logged in as the release identity", () => {
+    expect(onRealFile(imagesJobViolations)).toEqual([]);
+  });
+  it('the images job builds and pushes the application, sidecar and collector images tagged by commit (moved from the release: 9.5 and Q114), the collector in the same step, each also tagged and pushed as master', () => {
+    expect(onRealFile(imagesBuildViolations)).toEqual([]);
+  });
+  it('the images job reads each digest from RepoDigests (moved from the release: Q114, now for all three) and exposes three job outputs', () => {
+    expect(onRealFile(imagesOutputViolations)).toEqual([]);
+  });
+  it('on a dispatch the plan needs the images job, still runs when it is skipped, and writes the three TF_VAR_*_image values as <registry>/<repo>@<digest> from its outputs before tofu plan, never as env: entries', () => {
+    expect(onRealFile(planDispatchImagesViolations)).toEqual([]);
+  });
+  it("on a pull request the plan resolves each image before tofu plan from the running app or job, else from the master tag's digest in the registry, else leaves it unset", () => {
+    expect(onRealFile(planPullRequestImagesViolations)).toEqual([]);
+  });
+
+  selfTest(
+    {
+      imagesJob: imagesJobViolations,
+      imagesBuild: imagesBuildViolations,
+      imagesOutput: imagesOutputViolations,
+      planDispatchImages: planDispatchImagesViolations,
+      planPullRequestImages: planPullRequestImagesViolations,
+    },
+    [
+      ['no images job', imagesJobViolations, () => mutate(['\n  images:\n', '\n  build:\n'])],
+      [
+        'an images job on a pull request too',
+        imagesJobViolations,
+        () =>
+          mutate([
+            "    name: Build and push the images\n    if: github.event_name == 'workflow_dispatch' && ",
+            '    name: Build and push the images\n    if: ',
+          ]),
+      ],
+      [
+        'an images job off the default branch',
+        imagesJobViolations,
+        () =>
+          mutate([
+            "    name: Build and push the images\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && ",
+            "    name: Build and push the images\n    if: github.event_name == 'workflow_dispatch' && ",
+          ]),
+      ],
+      [
+        'an images job not gated by the enablement variable',
+        imagesJobViolations,
+        () =>
+          mutate([
+            "github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    permissions:",
+            "github.ref == 'refs/heads/master'\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    permissions:",
+          ]),
+      ],
+      [
+        'an images job outside release-<env>',
+        imagesJobViolations,
+        () =>
+          mutate([
+            "      id-token: write\n    environment: release-${{ inputs.environment || 'sandbox' }}\n    env:\n      REGISTRY",
+            "      id-token: write\n    environment: plan-${{ inputs.environment || 'sandbox' }}\n    env:\n      REGISTRY",
+          ]),
+      ],
+      [
+        'an images job without id-token: write',
+        imagesJobViolations,
+        () =>
+          mutate([
+            "      id-token: write\n    environment: release-${{ inputs.environment || 'sandbox' }}\n    env:\n      REGISTRY",
+            "    environment: release-${{ inputs.environment || 'sandbox' }}\n    env:\n      REGISTRY",
+          ]),
+      ],
+      [
+        'an images job logged in as another identity',
+        imagesJobViolations,
+        () =>
+          mutate([
+            '          client-id: ${{ vars.AZURE_CLIENT_ID }}\n',
+            '          client-id: ${{ vars.AZURE_PLAN_CLIENT_ID }}\n',
+          ]),
+      ],
+      [
+        'no collector build',
+        imagesBuildViolations,
+        () =>
+          mutate([
+            '          docker build -f config/otel-collector/Dockerfile -t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .\n',
+            '',
+          ]),
+      ],
+      [
+        'a collector image not tagged by commit',
+        imagesBuildViolations,
+        () =>
+          mutate([
+            '-t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .',
+            '-t "$REGISTRY/tayzu-otel-collector:latest" .',
+          ]),
+      ],
+      [
+        'a collector image not pushed',
+        imagesBuildViolations,
+        () => mutate(['          docker push "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA"\n', '']),
+      ],
+      [
+        'a collector digest not from RepoDigests',
+        imagesOutputViolations,
+        () =>
+          mutate([
+            `collector="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA")"`,
+            `collector="$(docker inspect --format '{{.Id}}' "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA")"`,
+          ]),
+      ],
+      [
+        'no sidecar image build',
+        imagesBuildViolations,
+        () =>
+          mutate([
+            '          docker build -f config/cerbos/Dockerfile -t "$REGISTRY/tayzu-cerbos:$GITHUB_SHA" .\n',
+            '',
+          ]),
+      ],
+      [
+        'an image not tagged by commit',
+        imagesBuildViolations,
+        () =>
+          mutate(['-t "$REGISTRY/tayzu-api:$GITHUB_SHA" .', '-t "$REGISTRY/tayzu-api:latest" .']),
+      ],
+      [
+        'an image not pushed',
+        imagesBuildViolations,
+        () => mutate(['          docker push "$REGISTRY/tayzu-cerbos:$GITHUB_SHA"\n', '']),
+      ],
+      [
+        'an image not tagged master',
+        imagesBuildViolations,
+        () =>
+          mutate([
+            '          docker tag "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" "$REGISTRY/tayzu-otel-collector:master"\n',
+            '',
+          ]),
+      ],
+      [
+        'a master tag not pushed',
+        imagesBuildViolations,
+        () => mutate(['          docker push "$REGISTRY/tayzu-api:master"\n', '']),
+      ],
+      [
+        'the collector built in another step',
+        imagesBuildViolations,
+        () =>
+          mutate([
+            '          docker build -f config/otel-collector/Dockerfile',
+            '\n      - name: Collector\n        shell: bash\n        run: |\n          docker build -f config/otel-collector/Dockerfile',
+          ]),
+      ],
+      [
+        'no job output for the sidecar digest',
+        imagesOutputViolations,
+        () => mutate(['      sidecar_digest: ${{ steps.push.outputs.sidecar_digest }}\n', '']),
+      ],
+      [
+        'a job output that is not the digest',
+        imagesOutputViolations,
+        () =>
+          mutate([
+            'echo "app_digest=${app#*@}" >> "$GITHUB_OUTPUT"',
+            'echo "app_digest=$GITHUB_SHA" >> "$GITHUB_OUTPUT"',
+          ]),
+      ],
+      [
+        'a plan that does not need the images job',
+        planDispatchImagesViolations,
+        () => mutate(['    needs: images\n', '']),
+      ],
+      [
+        'a plan skipped with the images job on a pull request',
+        planDispatchImagesViolations,
+        () =>
+          mutate([
+            "    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled'",
+            "    if: vars.TAYZU_DEPLOY_ENABLED == 'true'",
+          ]),
+      ],
+      [
+        'a plan image from the wrong output',
+        planDispatchImagesViolations,
+        () =>
+          mutate([
+            '          APP_DIGEST: ${{ needs.images.outputs.app_digest }}',
+            '          APP_DIGEST: ${{ needs.images.outputs.sidecar_digest }}',
+          ]),
+      ],
+      [
+        'a plan image from the wrong repository',
+        planDispatchImagesViolations,
+        () =>
+          mutate([
+            'echo "TF_VAR_cerbos_image=$REGISTRY/tayzu-cerbos@',
+            'echo "TF_VAR_cerbos_image=$REGISTRY/tayzu-api@',
+          ]),
+      ],
+      [
+        'a plan image as an env: entry',
+        planDispatchImagesViolations,
+        () =>
+          mutate([
+            '      TF_VAR_public_host_name:',
+            '      TF_VAR_application_image: ${{ vars.REGISTRY_LOGIN_SERVER }}/tayzu-api@${{ needs.images.outputs.app_digest }}\n      TF_VAR_public_host_name:',
+          ]),
+      ],
+      [
+        'the dispatch images written on a pull request too',
+        planDispatchImagesViolations,
+        () =>
+          mutate([
+            "      - name: Take the pushed images (dispatch)\n        if: github.event_name == 'workflow_dispatch'\n",
+            '      - name: Take the pushed images (dispatch)\n',
+          ]),
+      ],
+      [
+        'the plan images written after tofu plan',
+        planDispatchImagesViolations,
+        () =>
+          mutate(
+            [
+              '            -out=tfplan | tee "$RUNNER_TEMP/plan.txt"\n',
+              '            -out=tfplan | tee "$RUNNER_TEMP/plan.txt"\n          echo "TF_VAR_otel_collector_image=$REGISTRY/tayzu-otel-collector@${COLLECTOR_DIGEST}" >> "$GITHUB_ENV"\n',
+            ],
+            [
+              '          echo "TF_VAR_otel_collector_image=$REGISTRY/tayzu-otel-collector@${COLLECTOR_DIGEST}" >> "$GITHUB_ENV"\n\n',
+              '\n',
+            ],
+          ),
+      ],
+      [
+        'no running collector read on a pull request',
+        planPullRequestImagesViolations,
+        () =>
+          mutate([
+            'collector="$(az containerapp show --name tayzu-otel-collector',
+            'collector="$(az containerapp show --name tayzu-api',
+          ]),
+      ],
+      [
+        'no master fallback for the sidecar',
+        planPullRequestImagesViolations,
+        () => mutate(['--name tayzu-cerbos:master', '--name tayzu-cerbos:latest']),
+      ],
+      [
+        'an unresolved image written anyway',
+        planPullRequestImagesViolations,
+        () =>
+          mutate([
+            '          if [ -n "$app" ]; then echo "TF_VAR_application_image=$app" >> "$GITHUB_ENV"; fi',
+            '          echo "TF_VAR_application_image=$app" >> "$GITHUB_ENV"',
+          ]),
+      ],
+      [
+        'a pull request image resolved only on a dispatch',
+        planPullRequestImagesViolations,
+        () =>
+          mutate([
+            "      - name: Resolve the running images (pull request)\n        if: github.event_name == 'pull_request'\n",
+            "      - name: Resolve the running images (pull request)\n        if: github.event_name == 'workflow_dispatch'\n",
+          ]),
+      ],
+      [
+        'a pull request image resolved after tofu plan',
+        planPullRequestImagesViolations,
+        () =>
+          mutate(
+            [
+              '      - name: Plan summary (the masked tofu plan output only)\n',
+              '      - name: Late\n        shell: bash\n        run: |\n          if [ -n "$x" ]; then echo "TF_VAR_cerbos_image=$x" >> "$GITHUB_ENV"; fi\n\n      - name: Plan summary (the masked tofu plan output only)\n',
+            ],
+            [
+              '          if [ -n "$sidecar" ]; then echo "TF_VAR_cerbos_image=$sidecar" >> "$GITHUB_ENV"; fi\n',
+              '',
+            ],
+          ),
+      ],
+    ],
+  );
 });

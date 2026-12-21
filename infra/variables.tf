@@ -193,3 +193,36 @@ variable "monthly_budget_amount" {
   type        = number
   sensitive   = true
 }
+
+variable "application_image" {
+  description = "The application image (Dockerfile) the API app and every job are created with, as <registry>/<repository>@sha256:<digest> (design D9; Q116). OpenTofu uses it only at creation; the release rolls the image afterwards. Null by default: only the deployment workflow sets it, as TF_VAR_application_image, from the images job's digest on a dispatch or the running or master-tag digest on a pull request. Never committed."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.application_image == null || can(regex("^[a-z0-9]+\\.azurecr\\.io/[a-z0-9-]+@sha256:[0-9a-f]{64}$", var.application_image))
+    error_message = "The image must be a registry digest reference, <registry>.azurecr.io/<repository>@sha256:<64 hex> (Q116)."
+  }
+}
+
+variable "cerbos_image" {
+  description = "The Cerbos sidecar image (config/cerbos/Dockerfile) the API app is created with, as <registry>/<repository>@sha256:<digest> (design D9; Q116). OpenTofu uses it only at creation; the release rolls the image afterwards. Null by default: only the deployment workflow sets it, as TF_VAR_cerbos_image, from the images job's digest on a dispatch or the running or master-tag digest on a pull request. Never committed."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.cerbos_image == null || can(regex("^[a-z0-9]+\\.azurecr\\.io/[a-z0-9-]+@sha256:[0-9a-f]{64}$", var.cerbos_image))
+    error_message = "The image must be a registry digest reference, <registry>.azurecr.io/<repository>@sha256:<64 hex> (Q116)."
+  }
+}
+
+variable "otel_collector_image" {
+  description = "The collector image (config/otel-collector/Dockerfile) the collector app is created with, as <registry>/<repository>@sha256:<digest> (design D9; Q116). OpenTofu uses it only at creation; the release rolls the image afterwards. Null by default: only the deployment workflow sets it, as TF_VAR_otel_collector_image, from the images job's digest on a dispatch or the running or master-tag digest on a pull request. Never committed."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.otel_collector_image == null || can(regex("^[a-z0-9]+\\.azurecr\\.io/[a-z0-9-]+@sha256:[0-9a-f]{64}$", var.otel_collector_image))
+    error_message = "The image must be a registry digest reference, <registry>.azurecr.io/<repository>@sha256:<64 hex> (Q116)."
+  }
+}
