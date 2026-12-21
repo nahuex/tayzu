@@ -16,6 +16,7 @@ export type ScriptVariable =
   | 'PURGE_DATABASE_URL'
   | 'REVERSAL_DATABASE_URL'
   | 'PURGE_WARNING_DATABASE_URL'
+  | 'RATE_LIMIT_PRUNE_DATABASE_URL'
   | 'BETTER_AUTH_SECRETS'
   | 'IDENTITY_TOKEN_HMAC_SECRET'
   | 'CERBOS_ADDRESS'
@@ -26,7 +27,8 @@ export type ScriptVariable =
   | 'ACS_ENDPOINT'
   | 'AZURE_CLIENT_ID'
   | 'EMAIL_DISABLED_TENANT_IDS'
-  | 'INVITATION_EMAIL_KILL_SWITCH';
+  | 'INVITATION_EMAIL_KILL_SWITCH'
+  | 'ORPHAN_CHECK_WORKSPACE_ID';
 
 /**
  * The variables each script declares. The backfill and the reconcile hold
@@ -49,6 +51,16 @@ export type ScriptVariable =
  * the notice key `IDENTITY_TOKEN_HMAC_SECRET`, the email variables of D13
  * (with the optional `AZURE_CLIENT_ID` of its managed identity) and the two
  * controls. Its telemetry refusal lives in its entry point, not here.
+ * `046` D12 (task 10.4, Q31, b5): the rate-limit prune job holds
+ * `tayzu_rate_limit_prune` (`RATE_LIMIT_PRUNE_DATABASE_URL`, read by no other
+ * script) and nothing else: not `tayzu_auth`, and no rate-limit window
+ * variable (b4). Its telemetry refusal also lives in its entry point.
+ * `046` D19 (task 10a.4, Q96): the orphan-marker check has no database access
+ * and declares only `ORPHAN_CHECK_WORKSPACE_ID`, the Log Analytics workspace's
+ * customer id (configuration, not a secret), read by no other script and
+ * checked as a GUID because it is placed in the query URL's path. Its managed
+ * identity's `AZURE_CLIENT_ID` and its telemetry refusal live in its entry
+ * point.
  */
 export const SCRIPT_VARIABLES = {
   'backfill-user-blueprint': ['DATABASE_URL', 'AUTH_DATABASE_URL', 'CERBOS_ADDRESS'],
@@ -84,6 +96,8 @@ export const SCRIPT_VARIABLES = {
     'EMAIL_DISABLED_TENANT_IDS',
     'INVITATION_EMAIL_KILL_SWITCH',
   ],
+  'prune-rate-limit-job': ['RATE_LIMIT_PRUNE_DATABASE_URL'],
+  'orphan-marker-check-job': ['ORPHAN_CHECK_WORKSPACE_ID'],
 } as const satisfies Record<string, readonly ScriptVariable[]>;
 
 export type ScriptName = keyof typeof SCRIPT_VARIABLES;
@@ -139,6 +153,9 @@ type ScriptConfig<S extends ScriptName> = Readonly<
 
 /** The catalog's id pattern (design D9): never an email. */
 export const OPERATOR_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+/** A Log Analytics workspace's customer id (`046` D19): a dashed GUID, nothing around it. */
+const WORKSPACE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** An error whose message is a fixed text: a CLI entry point may print it as it is. */
 export class FixedMessageError extends Error {
@@ -200,6 +217,9 @@ function read(env: Env, name: ScriptVariable): string {
     throw new FixedMessageError(
       'TAYZU_OPERATOR_ID is malformed (1 to 128 of A-Z a-z 0-9 _ . : -).',
     );
+  }
+  if (name === 'ORPHAN_CHECK_WORKSPACE_ID' && !WORKSPACE_ID_PATTERN.test(value)) {
+    throw new FixedMessageError('ORPHAN_CHECK_WORKSPACE_ID is malformed (a GUID).');
   }
   return value;
 }

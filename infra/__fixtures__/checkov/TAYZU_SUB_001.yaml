@@ -1,0 +1,55 @@
+# TAYZU_SUB_001 (046 task 8.9, design D16; Resolved decision Q35): Defender
+# for Cloud is on for the platform's resource kinds. D16: "Defender for Cloud
+# plans for Key Vault, open-source relational databases, Resource Manager and
+# storage are declared at subscription scope behind
+# `var.defender_plans_enabled` (default `true`)." Q35: "Declared at
+# subscription scope behind a per-environment variable, on by default; `049`
+# turns it off if Visma's landing zone already manages it."
+#
+# azurerm 5.14.0: azurerm_security_center_subscription_pricing is the
+# subscription-scoped Defender plan (it has no scope argument: it acts on the
+# provider's subscription). Its resource_type names the plan: KeyVaults,
+# OpenSourceRelationalDatabases, Arm (Resource Manager) and StorageAccounts.
+# Every such resource for one of these four sets tier = "Standard" (on;
+# "Free" is off). The sub-plan and extensions are left open: D16 names none.
+# A plan for any other resource type is out of scope (D16 forbids nothing
+# else). Measured on Checkov 3.4.6 (task 8.9): the resource's own
+# resource_type argument is what an attribute condition on `resource_type`
+# reads (the filter on the same name reads the Terraform type).
+#
+# What a YAML check cannot see, asserted by
+# apps/api/src/infra-subscription.test.ts through an HCL reading of each
+# environment: that each of the four plans is declared exactly once, in
+# infra/modules/subscription, with its resource_type and tier written as
+# literals; that each is counted on the root's defender_plans_enabled
+# (`count = var.<x> ? 1 : 0`, one instance with the gate on, none with it
+# off); and that the root declares defender_plans_enabled as a bool
+# defaulting to true.
+metadata:
+  id: 'TAYZU_SUB_001'
+  name: 'The Defender for Cloud plans for Key Vault, open-source relational databases, Resource Manager and storage are on'
+  category: 'GENERAL_SECURITY'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_security_center_subscription_pricing'
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_security_center_subscription_pricing'
+          attribute: 'resource_type'
+          operator: 'not_within'
+          value:
+            - 'KeyVaults'
+            - 'OpenSourceRelationalDatabases'
+            - 'Arm'
+            - 'StorageAccounts'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_security_center_subscription_pricing'
+          attribute: 'tier'
+          operator: 'equals'
+          value: 'Standard'

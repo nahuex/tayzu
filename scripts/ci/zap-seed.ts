@@ -271,19 +271,17 @@ async function waitForNextTotpStep(): Promise<number> {
 }
 
 /**
- * Task 24.9 (design Q56, Q43): an organization admin without MFA only gets a
- * session limited to MFA enrollment, so the scan would see nothing but
- * `AUTH_STEP_UP_REQUIRED`. The seed enrolls a TOTP factor over HTTP, as the
- * admin would, then signs in again with it and returns that fresh MFA
- * session's cookie.
+ * Enrolls a TOTP factor over HTTP exactly as the user would: signs in with the
+ * temporary password, replaces it (until then the session reaches only
+ * `/change-password`, 043 task 13.5) and enables and verifies TOTP. Returns
+ * the new password and the factor's secret; neither is ever printed.
  */
-export async function mfaSessionCookie(
+async function enrollTotp(
   client: SeedClient,
   credentials: { readonly email: string; readonly password: string },
-): Promise<{ readonly cookie: string; readonly secret: string }> {
+): Promise<{ readonly password: string; readonly secret: string }> {
   const temporarySession = await signInForSessionCookie({ ...client, ...credentials });
-  // The bootstrap password is temporary (043 task 13.5): until it is changed the
-  // session reaches only `/change-password`. The new one satisfies the password policy.
+  // The new password satisfies the password policy.
   const password = generateTemporaryPassword();
   const changed = await postAuth(
     client,
@@ -304,6 +302,21 @@ export async function mfaSessionCookie(
     { code: totpCode(secret, Date.now() / 1000) },
     cookiesOf(enabled, enrollment),
   );
+  return { password, secret };
+}
+
+/**
+ * Task 24.9 (design Q56, Q43): an organization admin without MFA only gets a
+ * session limited to MFA enrollment, so the scan would see nothing but
+ * `AUTH_STEP_UP_REQUIRED`. The seed enrolls a TOTP factor over HTTP, as the
+ * admin would, then signs in again with it and returns that fresh MFA
+ * session's cookie.
+ */
+export async function mfaSessionCookie(
+  client: SeedClient,
+  credentials: { readonly email: string; readonly password: string },
+): Promise<{ readonly cookie: string; readonly secret: string }> {
+  const { password, secret } = await enrollTotp(client, credentials);
 
   const challenge = await postAuth(
     client,
@@ -372,6 +385,104 @@ async function seedPlaceholderResources(client: SeedClient, cookie: string): Pro
   });
 }
 
+/** The DAST target user (046 design D13, N17): a second, non-admin human of the organization. */
+const ZAP_TARGET_EMAIL = 'zap-target@example.test';
+const ZAP_TARGET_NAME = 'ZAP Scan Target';
+/** A user id as the env file may carry it: never blank, never a line break. */
+const USER_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+
+/** The seeded target user; its temporary password only ever reaches `enrollAndDisableTargetUser`. */
+export interface TargetUser {
+  readonly userId: string;
+  readonly email: string;
+  readonly temporaryPassword: string;
+}
+
+/**
+ * Creates the target user through the real API as the seeded admin, so the
+ * identity scan's `{user}` operations hit it and never the scanning admin.
+ * Returns its id, its email and the temporary password the creation answered
+ * (046 Q112), which is never printed.
+ */
+export async function seedTargetUser(
+  client: SeedClient,
+  cookie: string,
+  adminEmail: string,
+): Promise<TargetUser> {
+  if (adminEmail.trim().toLowerCase() === ZAP_TARGET_EMAIL) {
+    throw new Error('The seed admin email must differ from the DAST target user email.');
+  }
+  const response = await client.fetch(`${client.baseUrl}/v1/users`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-csrf-token': 'orpc', cookie },
+    body: JSON.stringify({ email: ZAP_TARGET_EMAIL, name: ZAP_TARGET_NAME, role: 'member' }),
+  });
+  if (!response.ok) {
+    const code = await readErrorCode(response);
+    throw new Error(
+      `/v1/users failed with status ${String(response.status)}${code === undefined ? '' : ` (${code})`}.`,
+    );
+  }
+  let answer: { userId?: unknown; temporaryPassword?: unknown } | null;
+  try {
+    answer = (await response.json()) as { userId?: unknown; temporaryPassword?: unknown } | null;
+  } catch {
+    answer = null;
+  }
+  const userId = answer?.userId;
+  if (typeof userId !== 'string' || !USER_ID_PATTERN.test(userId)) {
+    throw new Error('/v1/users returned no usable user id.');
+  }
+  const temporaryPassword = answer?.temporaryPassword;
+  if (typeof temporaryPassword !== 'string' || temporaryPassword.trim() === '') {
+    throw new Error('/v1/users returned no usable temporary password.');
+  }
+  return { userId, email: ZAP_TARGET_EMAIL, temporaryPassword };
+}
+
+/**
+ * 046 Q112: makes the target a user every identity operation can act on. It
+ * enrolls TOTP as the target (the admin's path), so `mfa/reset` has a factor
+ * to reset, and only then disables it as the admin, so the scan's
+ * `{"status":"Active"}` is an `admin_enable` from `Disabled` (spec `043`).
+ * A target that could not be enrolled is never disabled.
+ */
+export async function enrollAndDisableTargetUser(
+  client: SeedClient,
+  adminCookie: string,
+  target: TargetUser,
+): Promise<void> {
+  await enrollTotp(client, { email: target.email, password: target.temporaryPassword });
+  const path = `/v1/users/${encodeURIComponent(target.userId)}/status`;
+  const response = await client.fetch(`${client.baseUrl}${path}`, {
+    method: 'PUT',
+    headers: {
+      'content-type': 'application/json',
+      'x-csrf-token': 'orpc',
+      cookie: adminCookie,
+    },
+    body: JSON.stringify({ status: 'Disabled' }),
+  });
+  if (!response.ok) {
+    const code = await readErrorCode(response);
+    throw new Error(
+      `Disabling the DAST target user failed with status ${String(response.status)}${code === undefined ? '' : ` (${code})`}.`,
+    );
+  }
+}
+
+/** Appends `ZAP_TARGET_USER_ID=<id>` to `ZAP_ENV_FILE`, else `GITHUB_ENV`, for `dast.sh`. */
+export function publishTargetUser(env: Env, userId: string): void {
+  if (!USER_ID_PATTERN.test(userId)) {
+    throw new Error('The DAST target user id is malformed.');
+  }
+  const file = env['ZAP_ENV_FILE'] ?? env['GITHUB_ENV'];
+  if (file === undefined || file === '') {
+    throw new Error('GITHUB_ENV or ZAP_ENV_FILE is required to hand the target user to ZAP.');
+  }
+  appendFileSync(file, `ZAP_TARGET_USER_ID=${userId}\n`);
+}
+
 /**
  * Task 28.3 (design Q82): the TOTP secret of the throwaway seed admin is kept
  * in the stack's private state directory (mode 0700, deleted with the stack),
@@ -390,10 +501,13 @@ async function main(): Promise<void> {
   });
   await assertCatalogReachable(client, cookie);
   await seedPlaceholderResources(client, cookie);
+  const target = await seedTargetUser(client, cookie, config.adminEmail);
+  await enrollAndDisableTargetUser(client, cookie, target);
   writeFileSync(secretFile(process.env), secret, { mode: 0o600 });
   publishHeader(process.env, cookie);
+  publishTargetUser(process.env, target.userId);
   console.log(
-    'ZAP session seeded (MFA-enrolled admin, catalog reachable, placeholder blueprint and entity).',
+    'ZAP session seeded (MFA-enrolled admin, catalog reachable, placeholder blueprint and entity, enrolled and disabled DAST target user).',
   );
 }
 

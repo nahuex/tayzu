@@ -127,6 +127,8 @@ const METRIC_UNITS: Readonly<Record<string, string>> = {
   'tayzu.web.csp_violations': '{report}',
   // 048 D14: pre-purge warnings by outcome, `dispatched` or `failed`.
   'tayzu.identity.org_deletion_warnings': '{marker}',
+  // 046 D19: orphan-marker check runs by outcome, `completed` or `failed`.
+  'tayzu.identity.orphan_marker_checks': '{run}',
 };
 
 export function recordIdentityMetric(

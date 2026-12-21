@@ -1,0 +1,6 @@
+// Gate G12 (design D11, Sev 1): any identity.internal_error in the window (PT5M, evaluated
+// every PT5M). An internal error in the identity layer is unexpected by definition. Read from
+// AppTraces by Properties["event.name"] (Q95); only the count leaves the query.
+AppTraces
+| where tostring(Properties["event.name"]) == "identity.internal_error"
+| summarize InternalErrors = count()

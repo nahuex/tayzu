@@ -1,0 +1,13 @@
+{
+  "AppTraces": "Application Insights traces and logs",
+  "AppExceptions": "Application Insights exceptions",
+  "AppRequests": "Application Insights requests",
+  "AppDependencies": "Application Insights dependencies",
+  "AppMetrics": "Application Insights metrics",
+  "ContainerAppConsoleLogs": "Every container's stdout, the Cerbos decision log included",
+  "ContainerAppSystemLogs": "The Container Apps environment's system logs",
+  "AZKVAuditLogs": "The Key Vault audit log",
+  "AzureActivity": "The subscription Activity Log",
+  "AzureDiagnostics": "Front Door's access, health-probe and WAF logs",
+  "PGSQLServerLogs": "The PostgreSQL server's logs, connections and disconnections included"
+}

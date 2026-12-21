@@ -1,0 +1,8 @@
+// Gate G8 (design D11, Sev 2): any catalog.security.invitation_acceptance_denied whose
+// tayzu.identity.invitation.denial_reason is "consume_conflict", two acceptances racing for
+// one invitation, which the protocol should make impossible. The event is read from AppTraces
+// by Properties["event.name"] (Q95); only the count leaves the query.
+AppTraces
+| where tostring(Properties["event.name"]) == "catalog.security.invitation_acceptance_denied"
+| where tostring(Properties["tayzu.identity.invitation.denial_reason"]) == "consume_conflict"
+| summarize Conflicts = count()

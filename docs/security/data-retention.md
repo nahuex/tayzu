@@ -10,8 +10,8 @@ the reversal runbook, in [Org deletion and data retention](#org-deletion-and-dat
 
 Secrets, their owners and the emergency flip of the kill switch are in
 [Secrets](secrets.md). The routes and the egresses are in
-[Attack surfaces](attack-surfaces.md). Alerts named below are the ticket
-"Alerts for `010`" of the design, which is not built in this change.
+[Attack surfaces](attack-surfaces.md). Alerts named below were a
+ticket of the design for the first deployment; `046` builds them (design D11).
 
 ## Credential rotation cadence
 
@@ -82,6 +82,14 @@ consumed. It is an **environment variable**, so flipping it needs a **new app
 revision**; there is no runtime toggle. The emergency procedure is in
 [Secrets](secrets.md).
 
+The kill switch also drops the
+[pre-purge warnings](#the-pre-purge-warning) of its window: the warning job
+still claims each due marker and stamps `warned_at`, the send is suppressed,
+and a claimed marker is never warned again. An organization whose purge falls
+in that window gets no warning before its data is deleted. So whenever the
+kill switch is flipped on, the operator considers pausing the purge job with it
+(`048` design, gate G10, SSA re-run N5).
+
 ## Password reset and recovery
 
 Design D3, D5, D11, D16 and D18 of
@@ -139,13 +147,37 @@ semantics of `002`. The row of a past window is an ordinary expired
 
 ### Pruning expired `auth.rate_limit` rows
 
-Nothing prunes `auth.rate_limit` today: each distinct key writes a row, and an
-expired row stays (`packages/db/migrations/0004_rate_limit_table.sql`). The
-normalized IP key bounds the growth an attacker can cause, and the fixed-window
-rows of the two global caps add one row per window. Pruning the rows whose
-`last_request` is older than the longest window is a data-retention item with a
-ticket (design D16), not built in this change. Until it is, the table grows with
-the number of distinct keys.
+The retention of `auth.rate_limit` is seven days (`046` design D12). The
+daily Container Apps Job `tayzu-rate-limit-prune`
+(`apps/api/scripts/prune-rate-limit-job.ts`, package script
+`auth:prune-rate-limit`) deletes every row whose `last_request` is older than
+the prune age, `RATE_LIMIT_PRUNE_AGE_SECONDS` of `@tayzu/auth` (604 800 s,
+fixed in code). It deletes in bounded statements of 5 000 rows, at most 200
+statements per run (one million rows); a run that reaches that cap records the
+outcome `capped` and the next run continues. It runs as its own database role,
+`tayzu_rate_limit_prune` (migration `0018`), which can read only `id` and
+`last_request` and delete rows, and it refuses any other role and any start
+without telemetry.
+
+No record of an open window is pruned: `loadConfig` refuses at startup any
+rate-limit or cap window above the prune age, naming only the variable, and
+every default is at most one day. The fixed-window rows of the two global caps
+and every other expired bucket are therefore removed within a day of turning
+seven days old.
+
+Each run emits the span `auth.rate_limit.prune`, the counters
+`tayzu.auth.rate_limit.pruned` and `tayzu.auth.rate_limit.prune_runs` (outcome
+`completed`, `capped` or `failed`), and `auth.rate_limit.prune_completed` or
+`auth.rate_limit.prune_failed`. No key or count reaches any signal. A missing
+`prune_completed` for 26 hours, any `prune_failed` and any `capped` run alert.
+
+A start that fails before the prune opens its span (a refused telemetry
+configuration, a refused database role or a failed connection at the role
+check) emits no prune signal, by design: the job exits non-zero with a fixed
+message, and only the 26-hour alert on a missing
+`auth.rate_limit.prune_completed` reports it. A broken credential therefore
+pages up to a day late; after a rotation of `RATE_LIMIT_PRUNE_DATABASE_URL`,
+check the next run's `prune_completed` instead of waiting for the alert.
 
 ### Hand-off note to `045` (closed)
 
@@ -234,7 +266,8 @@ identity:purge-warning`, a Container Apps Job that `046` schedules **daily**)
   whose only variable is the purge date, with no link, to the 20
   longest-standing administrators. It goes through the same notice controls as
   the deletion notice: the kill switch, the disabled tenants, the per-tenant
-  notice cap and the notices' per-recipient bucket.
+  notice cap and the notices' per-recipient bucket. A warning the kill switch
+  suppresses is lost, not postponed (see [Kill switch](#kill-switch)).
 - **What it keeps.** Only `warned_at` on the marker, a timestamp with no tenant
   free text. It stays on the marker, which outlives the purge as its record
   (state `purged`).
@@ -262,8 +295,9 @@ revocations again, and logs `catalog.security.org_deletion_repeated`.
 
 ### Backups
 
-The PostgreSQL backup retention is **7 days** (Resolved decision Q156); `010`
-sets it when the server is provisioned, a first-deployment gate. A backup keeps
+The PostgreSQL backup retention is **7 days** (Resolved decision Q156); `046`
+declares it on the server (design D4) and `049` applies it, a first-deployment
+gate. A backup keeps
 a purged tenant's rows until that retention expires, so purged data is gone from
 the backups at most **21 days** after the request with the default window (14
 days of window and 7 of backup retention), and at most 14 days with the 7-day
@@ -276,19 +310,19 @@ cannot restore one tenant.
 The erasure statement: the purge deletes the tenant's catalog and Better Auth
 data, and these stay after it, each until the point named.
 
-| Data                                                | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Stays until                                                                                                                                                                                          |
-| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| PostgreSQL backups                                  | A copy of the database, the purged tenant's rows included                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | The backup retention of 7 days expires ([Backups](#backups))                                                                                                                                         |
-| Cerbos decision logs                                | `decisionLogsEnabled: true` records each check's principal and resource ids and attributes: a closed key set (`CERBOS_PRINCIPAL_ATTRIBUTE_KEYS`, `CERBOS_RESOURCE_ATTRIBUTE_KEYS` of `@tayzu/authz`), opaque ids, roles, flags and shape-guarded identifiers, never tenant free text and no request metadata key (`048` design D10, Q32). In production `config/cerbos.production.yaml` writes them to the sidecar's standard output (`audit.backend: file`, `file.path: stdout`); local, CI and the sandbox keep the `local` backend of `config/cerbos.yaml` | Azure Monitor's retention for the container's standard output, which `046` sets to 12 months interactive plus archive to 24 months (`048` Resolved decision Q4); a purge deletes none of them        |
-| Azure Monitor data                                  | The telemetry the app exported: spans, metrics and log events with tenant ids and opaque actor ids, never tenant free text                                                                                                                                                                                                                                                                                                                                                                                                                                    | The backend's retention, set by `010`; the security events among them follow [Audit and security log retention](#audit-and-security-log-retention)                                                   |
-| Azure Communication Services records                | The provider's message records and delivery logs of the tenant's emails, the org-deletion notice included: the recipient address and the fixed subject and body                                                                                                                                                                                                                                                                                                                                                                                               | The provider's retention, which the operator records in [Azure Communication Services: data location and retention](#azure-communication-services-data-location-and-retention) before `010` deploys  |
-| `password-reset:<id>` rows                          | `044`'s reset token: a random id, a digest and a user id in `value`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 30 minutes, or the next issue's opportunistic purge of expired rows (Resolved decision Q150)                                                                                                         |
-| `auth-state:<state>` rows                           | Better Auth's OAuth state of an SSO sign-in, keyed by a random value                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | 10 minutes, or the callback that consumes it                                                                                                                                                         |
-| `2fa-<random>` and `2fa-attempts-2fa-<random>` rows | Better Auth's two-factor challenge of an enrolled sign-in and its attempt counter, keyed by a random value                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Their own expiry, 10 minutes                                                                                                                                                                         |
-| `backchannel-logout:<client>:<jti>` rows            | Replay state keyed by the identity provider's client and token id, not by tenant                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | The logout token's expiry plus a skew                                                                                                                                                                |
-| `auth.rate_limit` rows                              | A count and a timestamp under an unsalted SHA-256 of a scope and a tenant id, a user id, an IP or the keyed (HMAC) hash of an email (`043`'s task 6.7b): no personal data in clear. A tenant-keyed bucket's key can be recomputed from the tenant id, which the tombstone keeps anyway                                                                                                                                                                                                                                                                        | `044`'s ticket "Prune `auth.rate_limit`" (`044` design, Tickets) removes old rows; `tayzu_purge` has no grant on the table (Resolved decision Q151, [Pruning](#pruning-expired-authrate_limit-rows)) |
-| `auth.jwks` rows                                    | The platform's signing keys, not per tenant                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Key rotation                                                                                                                                                                                         |
-| The marker's tombstone                              | The `tenant_deletion_marker` row: the tenant id, the state, the timestamps (`requested_at`, `purge_after`, the two step timestamps, `cancelled_at`) and the opaque `requested_by` and `cancelled_by` ids; no name or email                                                                                                                                                                                                                                                                                                                                    | Kept, so that a later run finds nothing to purge                                                                                                                                                     |
+| Data                                                | What it holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | Stays until                                                                                                                                                                                         |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PostgreSQL backups                                  | A copy of the database, the purged tenant's rows included                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | The backup retention of 7 days expires ([Backups](#backups))                                                                                                                                        |
+| Cerbos decision logs                                | `decisionLogsEnabled: true` records each check's principal and resource ids and attributes: a closed key set (`CERBOS_PRINCIPAL_ATTRIBUTE_KEYS`, `CERBOS_RESOURCE_ATTRIBUTE_KEYS` of `@tayzu/authz`), opaque ids, roles, flags and shape-guarded identifiers, never tenant free text and no request metadata key (`048` design D10, Q32). In production `config/cerbos.production.yaml` writes them to the sidecar's standard output (`audit.backend: file`, `file.path: stdout`); local, CI and the sandbox keep the `local` backend of `config/cerbos.yaml` | Azure Monitor's retention for the container's standard output, which `046` sets to 12 months interactive plus archive to 24 months (`048` Resolved decision Q4); a purge deletes none of them       |
+| Azure Monitor data                                  | The telemetry the app exported: spans, metrics and log events with tenant ids and opaque actor ids, never tenant free text                                                                                                                                                                                                                                                                                                                                                                                                                                    | The backend's retention, set by `046` (design D10); the security events among them follow [Audit and security log retention](#audit-and-security-log-retention)                                     |
+| Azure Communication Services records                | The provider's message records and delivery logs of the tenant's emails, the org-deletion notice included: the recipient address and the fixed subject and body                                                                                                                                                                                                                                                                                                                                                                                               | The provider's retention, which the operator records in [Azure Communication Services: data location and retention](#azure-communication-services-data-location-and-retention) before `049` deploys |
+| `password-reset:<id>` rows                          | `044`'s reset token: a random id, a digest and a user id in `value`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | 30 minutes, or the next issue's opportunistic purge of expired rows (Resolved decision Q150)                                                                                                        |
+| `auth-state:<state>` rows                           | Better Auth's OAuth state of an SSO sign-in, keyed by a random value                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | 10 minutes, or the callback that consumes it                                                                                                                                                        |
+| `2fa-<random>` and `2fa-attempts-2fa-<random>` rows | Better Auth's two-factor challenge of an enrolled sign-in and its attempt counter, keyed by a random value                                                                                                                                                                                                                                                                                                                                                                                                                                                    | Their own expiry, 10 minutes                                                                                                                                                                        |
+| `backchannel-logout:<client>:<jti>` rows            | Replay state keyed by the identity provider's client and token id, not by tenant                                                                                                                                                                                                                                                                                                                                                                                                                                                                              | The logout token's expiry plus a skew                                                                                                                                                               |
+| `auth.rate_limit` rows                              | A count and a timestamp under an unsalted SHA-256 of a scope and a tenant id, a user id, an IP or the keyed (HMAC) hash of an email (`043`'s task 6.7b): no personal data in clear. A tenant-keyed bucket's key can be recomputed from the tenant id, which the tombstone keeps anyway                                                                                                                                                                                                                                                                        | The daily prune job of `046` removes rows older than seven days; `tayzu_purge` has no grant on the table (Resolved decision Q151, [Pruning](#pruning-expired-authrate_limit-rows))                  |
+| `auth.jwks` rows                                    | The platform's signing keys, not per tenant                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Key rotation                                                                                                                                                                                        |
+| The marker's tombstone                              | The `tenant_deletion_marker` row: the tenant id, the state, the timestamps (`requested_at`, `purge_after`, the two step timestamps, `cancelled_at`) and the opaque `requested_by` and `cancelled_by` ids; no name or email                                                                                                                                                                                                                                                                                                                                    | Kept, so that a later run finds nothing to purge                                                                                                                                                    |
 
 Each exemption, and its reason, is a line of the completeness test
 (`apps/api/src/purge-coverage.int.test.ts`), which fails on any tenant table,
@@ -380,22 +414,31 @@ run by an operator under just-in-time access (Resolved decisions Q91 and Q155).
 
 Audit and security logs (the `catalog.audit.*`, `catalog.security.*` and
 `auth.security.*` log events, the deletion's own events included) are kept for
-**12 months**, independent of tenant deletion: a purge deletes none of them. They
-carry tenant ids and opaque ids, never tenant free text. This is the target that
-`010` implements (Resolved decision Q156), a first-deployment gate, and it matches
-the 1 year of [Security log retention](#security-log-retention). The org-wide audit-log
-product surface, with its own retention and export tooling, is `015`.
+**12 months interactive plus archive to 24 months**, independent of tenant
+deletion: a purge deletes none of them. They carry tenant ids and opaque ids,
+never tenant free text. `046` declares this retention as code (design D10,
+Resolved decision Q156) and `049` applies it, a first-deployment gate; it
+matches [Security log retention](#security-log-retention). The org-wide
+audit-log product surface, with its own retention and export tooling, is `015`.
 
 ## Security log retention
 
 Security events (the `catalog.security.*`, `catalog.audit.*` and
 `auth.security.*` log events, and the infrastructure security logs) are kept for
-1 year (`044` design, Resolved decision Q34). The application only emits them;
-the log backend that stores them, enforces the 1 year and exports them on
-request is defined by `010`, and until it exists the retention is a ticket
-(`044` design, Tickets, "Security log retention and IP forensics" and "Log
-export procedure"). The estimate to hand logs to the GSOC in an incident is 48
-hours.
+12 months interactive plus archive to 24 months (`044` design, Resolved
+decision Q34; `openspec/project.md` D14). The application only emits them. The
+log backend that stores them is the environment's Log Analytics workspace,
+which `046` declares (design D10) and `049` deploys: every table that holds
+security and audit logs, the decision log, ingress and WAF logs, container logs
+and the Activity Log is listed in `infra/retention.json` with 365 days
+interactive and 730 days in total ("archive to 24 months" read as 24 months in
+total, `046` Q38). A manifest test checks that every table an alert query or
+the export runbook names is in that list (`046` Q45).
+
+The export on request is [Incident log export](incident-log-export.md). The
+estimate to hand logs to the GSOC in an incident is **48 hours**. It is still an
+estimate: `046` Resolved decision Q14 keeps it and has `049` measure the real
+time in the sandbox rehearsal and record it in that runbook.
 
 ## Email policy
 
@@ -437,7 +480,7 @@ it is consumed or expires after 48 hours.
 The data location of the ACS resource is fixed when the resource is created,
 and the provider's own retention of message content and delivery logs is set by
 Azure, not by Tayzu. Neither value is known to this repository. **Before the
-first deployment (`010`), the operator records here the data location chosen
+first deployment (`049`), the operator records here the data location chosen
 for the resource and the retention that Azure applies to message content and
 delivery logs.** Until then this section is incomplete, and it is a gate, not
 a statement of fact. Tayzu keeps no copy of an email's body: the non-sending
@@ -622,7 +665,7 @@ marker, so it does not repair it. The repair (design D4 step 7):
    The new row is created from the callback route and carries a marker.
 3. The user signs in through SSO again.
 
-Users exist only after `010` (`002` Q78), so the impact is limited.
+Users exist only after `049` (`002` Q78), so the impact is limited.
 
 ## First deployment: the bootstrap CLI
 

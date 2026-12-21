@@ -133,6 +133,7 @@ describe('RUNTIME_DATABASE_ROLES drift (048 task 12.1a, design D1)', () => {
     expect(files).toContain('0006_catalog_role_grants.sql');
     expect(files).toContain('0013_tenant_deletion_grants.sql');
     expect(files).toContain('0017_tenant_deletion_warning.sql');
+    expect(files).toContain('0018_rate_limit_prune_role.sql');
     expect(files.some((file) => file.endsWith('.down.sql'))).toBe(false);
 
     const login = migrationCreatedRoles().filter((role) => role.login);
@@ -144,6 +145,7 @@ describe('RUNTIME_DATABASE_ROLES drift (048 task 12.1a, design D1)', () => {
     expect(byName.get('tayzu_purge')).toBe('0013_tenant_deletion_grants.sql');
     expect(byName.get('tayzu_deletion_admin')).toBe('0013_tenant_deletion_grants.sql');
     expect(byName.get('tayzu_purge_warning')).toBe('0017_tenant_deletion_warning.sql');
+    expect(byName.get('tayzu_rate_limit_prune')).toBe('0018_rate_limit_prune_role.sql');
   });
 
   it('every role the migrations create with LOGIN, other than tayzu_migrator, is in RUNTIME_DATABASE_ROLES', () => {

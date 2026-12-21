@@ -1,0 +1,272 @@
+# TAYZU_MON_003 (046 task 8.2, design D10; Resolved decisions Q41, Q45, Q56):
+# the platform resources send their logs. D10: "Diagnostic settings (Q45) for
+# Front Door, the Container Apps environment, the database server and the key
+# vault, all to the workspace, each with its required categories (not only
+# the setting's existence), in resource-specific tables wherever the resource
+# offers them (`log_analytics_destination_type = "Dedicated"`): Front Door
+# `FrontDoorAccessLog`, `FrontDoorHealthProbeLog` and
+# `FrontDoorWebApplicationFirewallLog` (to `AzureDiagnostics`, above), Key
+# Vault `AuditEvent`, PostgreSQL server logs (with the connection logging of
+# D4), and the environment's `ContainerAppConsoleLogs` and
+# `ContainerAppSystemLogs`. The environment uses `logs_destination =
+# "azure-monitor"`, which sends its logs through that diagnostic setting;
+# `log-analytics` would wire the workspace through its shared key, against
+# Q41." Spec scenario "Platform resources send their logs": "Front Door, the
+# Container Apps environment, the database server and the key vault each send
+# their required categories to the workspace, in resource-specific tables
+# wherever the resource offers them and otherwise in the shared diagnostics
+# table".
+#
+# The categories and tables (task 1.2, design Context; task 8.2 for
+# PostgreSQL): Front Door Premium has no resource-specific table, so its three
+# categories go to AzureDiagnostics (Q56); the environment's two categories go
+# to the tables of the same names; the key vault's AuditEvent goes to
+# AZKVAuditLogs; the flexible server's PostgreSQLLogs goes to PGSQLServerLogs
+# (the resource-specific table Microsoft recommends for it,
+# <https://learn.microsoft.com/en-us/azure/postgresql/monitor/how-to-configure-and-access-logs>),
+# so the server is Dedicated too.
+#
+# azurerm 5.14.0:
+#   - azurerm_container_app_environment: logs_destination = "azure-monitor",
+#     and no log_analytics_workspace_id (the provider requires it only for
+#     "log-analytics", which uses the workspace's shared key, Q41);
+#   - azurerm_monitor_diagnostic_setting connected (target_resource_id) to a
+#     Front Door profile, a Container Apps environment, a PostgreSQL flexible
+#     server or a key vault: a log_analytics_workspace_id; every enabled_log
+#     names a category, none a category_group; the target's required
+#     categories, each in an enabled_log block; and
+#     log_analytics_destination_type "Dedicated", or for Front Door unset or
+#     "AzureDiagnostics". Other categories and metrics are left open here; the
+#     table each lands in is checked by the HCL reading below.
+#   - A diagnostic setting connected to none of the four (the subscription's
+#     Activity Log, task 8.3's TAYZU_SUB_002) passes this policy.
+#
+# Placement (task 8.2): Checkov 3.4.6 makes no connection across modules, and
+# does not render an id the root builds from
+# data.azurerm_resource_group.environment (a check on it leaves the resource
+# out of both results). So each setting is declared in the module of its
+# target, which this policy connects, and takes the workspace id from the
+# root, built as the root builds key_vault_id and application_insights_id;
+# the policy checks only that the id is set. Settings in the monitoring module
+# with root-built target ids would connect the workspace but not the target,
+# and this policy could not tell which categories each one owes.
+#
+# What a YAML check cannot see, asserted by
+# apps/api/src/infra-monitoring.test.ts through an HCL reading of each
+# environment: that each of the four targets exists once and has exactly one
+# setting; that each setting's workspace id is the monitoring module's
+# workspace (`<resource group id>/providers/Microsoft.OperationalInsights/
+# workspaces/<local.workspace_name>`); and that every table a setting's
+# categories land in is in infra/retention.json at 365/730 days.
+#
+# The settings are told from the environment by target_resource_id, which
+# every setting has and an environment does not: an attribute condition leaves
+# a resource of another type out of its result, so each branch starts with a
+# condition that grades both types. The `filter` keeps the connected targets
+# out of the results.
+metadata:
+  id: 'TAYZU_MON_003'
+  name: 'Front Door, the Container Apps environment, the database server and the key vault send their required log categories to the workspace'
+  category: 'LOGGING'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_monitor_diagnostic_setting'
+        - 'azurerm_container_app_environment'
+    - or:
+        # The Container Apps environment: azure-monitor, no workspace of its own.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_diagnostic_setting'
+                - 'azurerm_container_app_environment'
+              attribute: 'target_resource_id'
+              operator: 'not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_container_app_environment'
+              attribute: 'logs_destination'
+              operator: 'equals'
+              value: 'azure-monitor'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_container_app_environment'
+              attribute: 'log_analytics_workspace_id'
+              operator: 'not_exists'
+        # A diagnostic setting: for each of the four targets, either it is not
+        # connected to one, or it meets that target's requirements.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_diagnostic_setting'
+                - 'azurerm_container_app_environment'
+              attribute: 'target_resource_id'
+              operator: 'exists'
+            # Front Door: the three categories, to AzureDiagnostics (Q56).
+            - or:
+                - cond_type: 'connection'
+                  resource_types:
+                    - 'azurerm_monitor_diagnostic_setting'
+                  connected_resource_types:
+                    - 'azurerm_cdn_frontdoor_profile'
+                  operator: 'not_exists'
+                - and:
+                    - cond_type: 'connection'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      connected_resource_types:
+                        - 'azurerm_cdn_frontdoor_profile'
+                      operator: 'exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: 'log_analytics_workspace_id'
+                      operator: 'exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: 'enabled_log[?(@.category_group)]'
+                      operator: 'jsonpath_not_exists'
+                    - or:
+                        - cond_type: 'attribute'
+                          resource_types:
+                            - 'azurerm_monitor_diagnostic_setting'
+                          attribute: 'log_analytics_destination_type'
+                          operator: 'not_exists'
+                        - cond_type: 'attribute'
+                          resource_types:
+                            - 'azurerm_monitor_diagnostic_setting'
+                          attribute: 'log_analytics_destination_type'
+                          operator: 'equals'
+                          value: 'AzureDiagnostics'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: "enabled_log[?(@.category == 'FrontDoorAccessLog')]"
+                      operator: 'jsonpath_exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: "enabled_log[?(@.category == 'FrontDoorHealthProbeLog')]"
+                      operator: 'jsonpath_exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: "enabled_log[?(@.category == 'FrontDoorWebApplicationFirewallLog')]"
+                      operator: 'jsonpath_exists'
+            # The environment: its two categories, resource-specific.
+            - or:
+                - cond_type: 'connection'
+                  resource_types:
+                    - 'azurerm_monitor_diagnostic_setting'
+                  connected_resource_types:
+                    - 'azurerm_container_app_environment'
+                  operator: 'not_exists'
+                - and:
+                    - cond_type: 'connection'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      connected_resource_types:
+                        - 'azurerm_container_app_environment'
+                      operator: 'exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: 'log_analytics_workspace_id'
+                      operator: 'exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: 'enabled_log[?(@.category_group)]'
+                      operator: 'jsonpath_not_exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: 'log_analytics_destination_type'
+                      operator: 'equals'
+                      value: 'Dedicated'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: "enabled_log[?(@.category == 'ContainerAppConsoleLogs')]"
+                      operator: 'jsonpath_exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: "enabled_log[?(@.category == 'ContainerAppSystemLogs')]"
+                      operator: 'jsonpath_exists'
+            # The database server: PostgreSQLLogs, resource-specific (PGSQLServerLogs).
+            - or:
+                - cond_type: 'connection'
+                  resource_types:
+                    - 'azurerm_monitor_diagnostic_setting'
+                  connected_resource_types:
+                    - 'azurerm_postgresql_flexible_server'
+                  operator: 'not_exists'
+                - and:
+                    - cond_type: 'connection'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      connected_resource_types:
+                        - 'azurerm_postgresql_flexible_server'
+                      operator: 'exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: 'log_analytics_workspace_id'
+                      operator: 'exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: 'enabled_log[?(@.category_group)]'
+                      operator: 'jsonpath_not_exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: 'log_analytics_destination_type'
+                      operator: 'equals'
+                      value: 'Dedicated'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: "enabled_log[?(@.category == 'PostgreSQLLogs')]"
+                      operator: 'jsonpath_exists'
+            # The key vault: AuditEvent, resource-specific (AZKVAuditLogs).
+            - or:
+                - cond_type: 'connection'
+                  resource_types:
+                    - 'azurerm_monitor_diagnostic_setting'
+                  connected_resource_types:
+                    - 'azurerm_key_vault'
+                  operator: 'not_exists'
+                - and:
+                    - cond_type: 'connection'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      connected_resource_types:
+                        - 'azurerm_key_vault'
+                      operator: 'exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: 'log_analytics_workspace_id'
+                      operator: 'exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: 'enabled_log[?(@.category_group)]'
+                      operator: 'jsonpath_not_exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: 'log_analytics_destination_type'
+                      operator: 'equals'
+                      value: 'Dedicated'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_monitor_diagnostic_setting'
+                      attribute: "enabled_log[?(@.category == 'AuditEvent')]"
+                      operator: 'jsonpath_exists'

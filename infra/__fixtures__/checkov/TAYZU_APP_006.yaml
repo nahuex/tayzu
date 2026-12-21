@@ -1,0 +1,59 @@
+# TAYZU_APP_006 (046 task 6.5, design D5, N10): the secrets gate. D5: "The
+# secret-scoped assignments and the apps and jobs that need them are created
+# only when the per-environment variable `workload_secrets_ready` is true
+# (default `false`, N10), so the first apply builds the network, the data
+# stores and the vault, and `049` flips it after setting the secret values."
+#
+# azurerm 5.14.0. Every azurerm_container_app, every azurerm_container_app_job
+# and every azurerm_role_assignment of the Key Vault Secrets User role (by
+# name, or by the built-in role's id 4633458b-17de-408a-b874-0445c86b69e6) is
+# created zero times while the gate is off, the value of every environment
+# file (apps/api/src/infra-environments.test.ts):
+#   - `count` renders to 0, or
+#   - `for_each` renders to an empty collection.
+# Every other role assignment passes. Only the two forms Checkov renders
+# count: `count = var.workload_secrets_ready ? 1 : 0` and
+# `for_each = var.workload_secrets_ready ? <collection> : {}` (a `for`
+# expression filtered with `if var.workload_secrets_ready` is not rendered,
+# and Checkov then reports the resource under neither result).
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-containers.test.ts:
+#   - that the count follows `workload_secrets_ready`, not a literal 0 or
+#     another variable: each environment is scanned again with the gate on,
+#     and this policy must then pass none of those resources;
+#   - that Checkov reports every container app, job and role assignment the
+#     root declares, so none escapes the policy unrendered.
+metadata:
+  id: 'TAYZU_APP_006'
+  name: 'Every container app, job and Key Vault secret read is created only once workload_secrets_ready is on'
+  category: 'IAM'
+definition:
+  or:
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_role_assignment'
+          attribute: 'role_definition_name'
+          operator: 'not_equals'
+          value: 'Key Vault Secrets User'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_role_assignment'
+          attribute: 'role_definition_id'
+          operator: 'not_contains'
+          value: '4633458b-17de-408a-b874-0445c86b69e6'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app'
+        - 'azurerm_container_app_job'
+        - 'azurerm_role_assignment'
+      attribute: 'count'
+      operator: 'equals'
+      value: 0
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app'
+        - 'azurerm_container_app_job'
+        - 'azurerm_role_assignment'
+      attribute: 'for_each'
+      operator: 'is_empty'

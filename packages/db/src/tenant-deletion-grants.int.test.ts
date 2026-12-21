@@ -46,9 +46,10 @@ const APP_ROLE = 'tayzu_app';
 const MIGRATOR_ROLE = 'tayzu_migrator';
 
 /**
- * The five roles that must never reach `tayzu_purge` (design D1), the
+ * The six roles that must never reach `tayzu_purge` (design D1), the
  * pre-purge warning's `tayzu_purge_warning` included (048 design D14,
- * migration `0017`, task 12.1).
+ * migration `0017`, task 12.1), and the rate-limit prune job's
+ * `tayzu_rate_limit_prune` (046 design D12, migration `0018`, task 10.2).
  */
 const NON_PURGE_ROLES = [
   'tayzu_app',
@@ -56,6 +57,7 @@ const NON_PURGE_ROLES = [
   'tayzu_migrator',
   'tayzu_deletion_admin',
   'tayzu_purge_warning',
+  'tayzu_rate_limit_prune',
 ];
 
 /** The tenant's tables `tayzu_purge` deletes from, named one by one (task 2.2). */
@@ -818,10 +820,11 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     await expectSeededRowsIntact(notDue, 'tenant without a due marker');
   });
 
-  it('no role can SET ROLE tayzu_purge: tayzu_app, tayzu_auth, tayzu_migrator, tayzu_deletion_admin and tayzu_purge_warning hold neither SET nor INHERIT on it', async () => {
+  it('no role can SET ROLE tayzu_purge: tayzu_app, tayzu_auth, tayzu_migrator, tayzu_deletion_admin, tayzu_purge_warning and tayzu_rate_limit_prune hold neither SET nor INHERIT on it', async () => {
     await expectRoleExists(PURGE_ROLE);
     await expectRoleExists(DELETION_ADMIN_ROLE);
     await expectRoleExists('tayzu_purge_warning');
+    await expectRoleExists('tayzu_rate_limit_prune');
     const owner = await getOwnerPool();
     for (const role of NON_PURGE_ROLES) {
       const { rows } = await owner.query<{ can_set: boolean; can_inherit: boolean }>(
@@ -834,7 +837,7 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     }
   });
 
-  it('every pg_auth_members row granting tayzu_purge to one of those five roles has set_option and inherit_option false', async () => {
+  it('every pg_auth_members row granting tayzu_purge to one of those six roles has set_option and inherit_option false', async () => {
     await expectRoleExists(PURGE_ROLE);
     const owner = await getOwnerPool();
     const { rows } = await owner.query<{

@@ -1,0 +1,50 @@
+# TAYZU_ID_001 (046 task 7.1, design D5, D6): every workload runs under its
+# own user-assigned identity. D5: "One user-assigned managed identity per
+# workload: `api`, `otel-collector`, `migrate`, `backfill`, `reconcile`,
+# `reversal`, `purge`, `purge-warning`, `rate-limit-prune`." D6: each job
+# runs "under its own identity". Spec scenario "A workload cannot read another
+# workload's secret": the secret reads are scoped per workload identity, which
+# holds only if every workload runs as exactly one of them.
+#
+# azurerm 5.14.0, every azurerm_container_app and azurerm_container_app_job:
+#   - identity.type = "UserAssigned": no system-assigned identity, alone or
+#     beside the user-assigned one ("SystemAssigned, UserAssigned"), and no
+#     workload with no identity at all;
+#   - identity.identity_ids holds exactly one identity: a workload with two
+#     identities could read the secrets of both.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-identities.test.ts:
+#   - that the one identity is the workload's own, the one its entry of
+#     infra/workloads.json names (the identity comes from another module, and
+#     Checkov makes no connection across modules): the test reads the
+#     containers module and the manifest;
+#   - that the policy evaluates every app and job the root declares, so it is
+#     never vacuous.
+#
+# Only container apps and jobs are graded (the `filter` condition).
+metadata:
+  id: 'TAYZU_ID_001'
+  name: 'Every container app and job runs under exactly one user-assigned identity'
+  category: 'IAM'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_container_app'
+        - 'azurerm_container_app_job'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app'
+        - 'azurerm_container_app_job'
+      attribute: 'identity.type'
+      operator: 'equals'
+      value: 'UserAssigned'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app'
+        - 'azurerm_container_app_job'
+      attribute: 'identity.identity_ids'
+      operator: 'length_equals'
+      value: 1

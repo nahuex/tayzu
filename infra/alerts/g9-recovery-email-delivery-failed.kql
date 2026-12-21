@@ -1,0 +1,9 @@
+// Gate G9 (design D11, Sev 2): any catalog.security.recovery_email_suppressed whose
+// tayzu.identity.recovery.suppression reason is "provider_failure" or "dependency_failure":
+// a recovery email that could not be sent at all, so a locked-out user gets nothing. Read from
+// AppTraces by Properties["event.name"] (Q95); the result is a count per reason.
+AppTraces
+| where tostring(Properties["event.name"]) == "catalog.security.recovery_email_suppressed"
+| extend Reason = tostring(Properties["tayzu.identity.recovery.suppression"])
+| where Reason in ("provider_failure", "dependency_failure")
+| summarize Failures = count() by Reason

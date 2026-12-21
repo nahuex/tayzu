@@ -1,0 +1,58 @@
+# TAYZU_APP_004 (046 task 6.5, design D1, D2, D6; H2, G10): every job's
+# trigger type comes from its manifest entry. D6: "**Jobs**, from
+# `workloads.json`", with the triggers of its table: manual for the
+# migration, backfill, reconcile and reversal jobs, a daily schedule for the
+# warning and prune jobs, and a schedule, disabled, for the purge job. D1:
+# `infra/workloads.json` holds "every app and job: command, plain variables,
+# Key Vault secret names, schedule, sidecar, replica bounds". The trigger
+# type is therefore the manifest field `schedule`: a job with one (whose
+# switch, where it has one, is on) is schedule-triggered, any other job is
+# started manually.
+#
+# azurerm 5.14.0, every azurerm_container_app_job:
+#   - a `dynamic "manual_trigger_config"` block and a
+#     `dynamic "schedule_trigger_config"` block, so that each job gets the
+#     one its manifest entry selects; a static trigger block gives every job
+#     the same trigger (the state before task 6.5: every job manual);
+#   - no `event_trigger_config`, static or dynamic: the design names no
+#     event-driven job;
+#   - the schedule's `cron_expression` is not a literal cron (it starts with
+#     neither a digit, `*` nor `@`): each job's cron is read from its
+#     manifest entry, never one literal shared by every scheduled job.
+#
+# What a YAML check cannot see, asserted by the Vitest files:
+#   - which trigger each job gets: Checkov does not expand a for_each over a
+#     decoded JSON file nor the for_each of a dynamic block, so the values
+#     are asserted on infra/workloads.json by
+#     apps/api/src/infra-workloads.test.ts ("Sidecars and schedules follow
+#     each job's design"), with a text rule that the trigger blocks read the
+#     manifest's `schedule` and its switch;
+#   - that the root declares the jobs, so the policy is never vacuous
+#     (apps/api/src/infra-containers.test.ts).
+metadata:
+  id: 'TAYZU_APP_004'
+  name: "Every job's trigger is a manual or schedule trigger chosen from its manifest entry"
+  category: 'GENERAL_SECURITY'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app_job'
+      attribute: 'dynamic.*.manual_trigger_config'
+      operator: 'exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app_job'
+      attribute: 'dynamic.*.schedule_trigger_config'
+      operator: 'exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app_job'
+      attribute: 'event_trigger_config'
+      operator: 'not_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app_job'
+      attribute: 'dynamic.*.schedule_trigger_config.content.cron_expression'
+      operator: 'not_regex_match'
+      value: '^\s*[0-9*@]'

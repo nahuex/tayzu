@@ -127,6 +127,13 @@
       "when": 1795966374800,
       "tag": "0017_tenant_deletion_warning",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796837843311,
+      "tag": "0018_rate_limit_prune_role",
+      "breakpoints": true
     }
   ]
 }

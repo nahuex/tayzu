@@ -1,0 +1,103 @@
+# TAYZU_SUB_002 (046 task 8.3, design D10, D16; Resolved decisions Q35, Q45):
+# the control plane is logged. D10: "Activity Log (Q45): a subscription
+# diagnostic setting sends the categories Administrative, Security, Policy and
+# Alert to the workspace, behind `activity_log_export_enabled` (default
+# `true`, the Q35 pattern, so a Visma landing-zone export can replace it)."
+# Spec scenario "The control plane is logged": "WHEN an environment's IaC is
+# statically checked with the Activity Log export enabled THEN a subscription
+# diagnostic setting sends the Administrative, Security, Policy and Alert
+# categories to the workspace".
+#
+# azurerm 5.14.0: an azurerm_monitor_diagnostic_setting whose
+# target_resource_id is `data.azurerm_subscription.<name>.id` (the
+# subscription's id, `/subscriptions/<id>`) sets log_analytics_workspace_id
+# and names each of the four categories in an enabled_log block. Other
+# categories, category groups, metrics and the destination type are left
+# open: the design names these four and forbids nothing else. A setting on
+# any other target passes (out of scope; TAYZU_MON_003 grades the four
+# resource settings).
+#
+# How the subscription's setting is told apart (measured on Checkov 3.4.6,
+# task 8.3): Checkov makes no connection to a data block, and an attribute
+# check on a value it does not render (here `data.azurerm_subscription.
+# current.id`) leaves the resource out of both results. One path still grades
+# it: a jsonpath check whose attribute is not the vertex key itself
+# (`$.target_resource_id`) and whose value is itself an unrendered reference
+# (it starts with `data.`) compares the two texts
+# (`BaseAttributeSolver.get_operation`, "resource_variable_dependant and
+# policy_variable_dependant"). Every other setting of the tree targets
+# `<type>.<name>.id`, also unrendered, so it is graded by the same branch and
+# found not to be the subscription's. A literal `/subscriptions/<id>` would be
+# a committed subscription id, and is not graded here.
+#
+# Placement (task 8.3): the setting lives in infra/modules/subscription
+# (design D16: "Subscription-level resources (the plans, the Activity Log
+# diagnostic setting and the budget)"), beside its data block, and takes the
+# workspace id from the root, built as for the four resource settings
+# (`<resource group id>/providers/Microsoft.OperationalInsights/workspaces/
+# <local.workspace_name>`). Checkov makes no connection across modules, so
+# this policy checks only that the id is set, as TAYZU_MON_003 does.
+#
+# What a YAML check cannot see, asserted by
+# apps/api/src/infra-subscription.test.ts through an HCL reading of each
+# environment: that exactly one such setting exists, in
+# infra/modules/subscription; that it is counted on the root's
+# activity_log_export_enabled (`count = var.<x> ? 1 : 0`, which Checkov
+# renders: the instance `[0]` exists with the variable on and not with it
+# off); that the data block reads the current subscription (no
+# subscription_id); that the workspace id is the monitoring module's
+# workspace; that the two environments' settings have distinct names (one
+# subscription may hold both); and that AzureActivity, where the categories
+# land, is in infra/retention.json at 365/730 days.
+metadata:
+  id: 'TAYZU_SUB_002'
+  name: "The subscription's Activity Log sends Administrative, Security, Policy and Alert to the workspace"
+  category: 'LOGGING'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_monitor_diagnostic_setting'
+    - or:
+        # Not the subscription's setting: out of scope.
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_monitor_diagnostic_setting'
+          attribute: '$.target_resource_id'
+          operator: 'jsonpath_not_regex_match'
+          value: 'data.azurerm_subscription[.][A-Za-z0-9_-]+[.]id$'
+        # The subscription's setting: to a workspace, with the four categories.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_diagnostic_setting'
+              attribute: '$.target_resource_id'
+              operator: 'jsonpath_regex_match'
+              value: 'data.azurerm_subscription[.][A-Za-z0-9_-]+[.]id$'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_diagnostic_setting'
+              attribute: 'log_analytics_workspace_id'
+              operator: 'exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_diagnostic_setting'
+              attribute: "enabled_log[?(@.category == 'Administrative')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_diagnostic_setting'
+              attribute: "enabled_log[?(@.category == 'Security')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_diagnostic_setting'
+              attribute: "enabled_log[?(@.category == 'Policy')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_diagnostic_setting'
+              attribute: "enabled_log[?(@.category == 'Alert')]"
+              operator: 'jsonpath_exists'

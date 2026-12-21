@@ -1,0 +1,20 @@
+{
+  "description": "Azure built-in role definition ids (documented, tenant-independent, not credentials) read by apps/api/src/infra-identities.test.ts (046 task 7.2), kept out of the .ts file. The broad roles are the ones policy TAYZU_ID_003 refuses to a workload identity (design D5); the collector's ingestion role is Q65's.",
+  "broad": [
+    { "name": "Owner", "id": "8e3af657-a8ff-443c-a75c-2fe8c4bcb635" },
+    { "name": "Contributor", "id": "b24988ac-6180-42a0-ab88-20f7382dd24c" },
+    { "name": "User Access Administrator", "id": "18d7d88d-d35e-4fb5-a5c3-7773c20a72d9" },
+    {
+      "name": "Role Based Access Control Administrator",
+      "id": "f58310d9-a9f6-439a-9e8d-f62e7b41a168"
+    },
+    {
+      "name": "Key Vault Data Access Administrator",
+      "id": "8b54135c-b56d-4d72-a534-26097cfdc8d8"
+    }
+  ],
+  "collectorIngestion": {
+    "name": "Monitoring Metrics Publisher",
+    "id": "3913510d-42f4-4e42-8a64-420c390055eb"
+  }
+}

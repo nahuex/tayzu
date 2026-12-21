@@ -21,6 +21,8 @@ const FAILURE_REASON = 'tayzu.auth.failure_reason';
 const RATE_SCOPE = 'tayzu.auth.rate_limit.scope';
 const OPERATION = 'tayzu.catalog.operation';
 const SET_ACTIVE_OUTCOME = 'tayzu.auth.set_active.outcome';
+const PRUNE_OUTCOME = 'tayzu.auth.rate_limit.prune.outcome';
+const ERROR_TYPE = 'error.type';
 
 export interface SpanContract {
   readonly name: string;
@@ -56,6 +58,8 @@ export const SPANS: readonly SpanContract[] = [
     requiredAttributes: [],
     conditionalAttributes: [LOGOUT_OUTCOME],
   },
+  // 046 design D12 (Q31, N16), mirrored from `@tayzu/auth`: one span per prune job run.
+  { name: 'auth.rate_limit.prune', requiredAttributes: [], conditionalAttributes: [ERROR_TYPE] },
 ];
 
 export interface MetricContract {
@@ -142,6 +146,20 @@ export const METRICS: readonly MetricContract[] = [
     unit: '{event}',
     attributes: [LOGOUT_OUTCOME],
   },
+  // 046 design D12 (Q31, N16), mirrored from `@tayzu/auth`: the prune job's deleted records
+  // and its runs by outcome.
+  {
+    name: 'tayzu.auth.rate_limit.pruned',
+    instrumentType: 'counter',
+    unit: '{record}',
+    attributes: [],
+  },
+  {
+    name: 'tayzu.auth.rate_limit.prune_runs',
+    instrumentType: 'counter',
+    unit: '{run}',
+    attributes: [PRUNE_OUTCOME],
+  },
 ];
 
 export interface LogEventContract {
@@ -215,10 +233,13 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
     severity: 'WARN',
     attributes: [ACTOR_ID, SET_ACTIVE_OUTCOME],
   },
+  // 046 design D12 (Q31), mirrored from `@tayzu/auth`: the prune job's run outcome.
+  { name: 'auth.rate_limit.prune_completed', severity: 'INFO', attributes: [] },
+  { name: 'auth.rate_limit.prune_failed', severity: 'ERROR', attributes: [ERROR_TYPE] },
   {
     name: 'auth.internal_error',
     severity: 'ERROR',
-    attributes: ['error.type', 'db.response.status_code'],
+    attributes: [ERROR_TYPE, 'db.response.status_code'],
   },
 ];
 
@@ -235,7 +256,8 @@ export const ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[]>> = {
 /**
  * The closed value set of an attribute on one instrument (metric name, then
  * attribute key), mirrored from `@tayzu/auth`'s contract: 002's session events
- * plus `set_active_rejected` (048 design D12).
+ * plus `set_active_rejected` (048 design D12), and the prune job's run outcome
+ * (046 design D12, N16).
  */
 export const METRIC_ATTRIBUTE_VALUES: Readonly<
   Record<string, Readonly<Record<string, readonly string[]>>>
@@ -248,6 +270,9 @@ export const METRIC_ATTRIBUTE_VALUES: Readonly<
       'session_revoked',
       'set_active_rejected',
     ],
+  },
+  'tayzu.auth.rate_limit.prune_runs': {
+    [PRUNE_OUTCOME]: ['completed', 'capped', 'failed'],
   },
 };
 

@@ -1,0 +1,6 @@
+// Gate G11 (design D11, Q98; Sev 2): the volume of auth.security.rate_limited above the
+// environment's threshold in the window. Read from AppTraces by Properties["event.name"]
+// (Q95); only the count leaves the query, never a limiter key.
+AppTraces
+| where tostring(Properties["event.name"]) == "auth.security.rate_limited"
+| summarize RateLimited = count()

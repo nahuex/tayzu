@@ -1,0 +1,8 @@
+// Gate N16 (design D11 and D12, Sev 2): any run of the prune job that reached its statement
+// cap, a tayzu.auth.rate_limit.prune_runs point whose tayzu.auth.rate_limit.prune.outcome is
+// "capped": the store grows faster than one run deletes. The counter reaches AppMetrics by its
+// name; the query returns one number. No other attribute is read.
+AppMetrics
+| where Name == "tayzu.auth.rate_limit.prune_runs"
+| where tostring(Properties["tayzu.auth.rate_limit.prune.outcome"]) == "capped"
+| summarize CappedRuns = sum(Sum)

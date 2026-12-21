@@ -1,0 +1,83 @@
+# TAYZU_EDGE_004 (046 task 4.5, design D3; Q34): "custom rate-limit rules
+# keyed on the socket address: a global rule (1 000 requests per minute per
+# address) and a stricter rule for the hashed assets and root build files
+# (300 per minute), closing D4 and ADR-0025's open item; values are
+# per-environment variables, tuned in 049 under load (Q34)".
+#
+# azurerm 5.14.0, azurerm_cdn_frontdoor_firewall_policy, its custom_rule
+# blocks:
+#   - the global rule: type RateLimitRule, action Block, a 1-minute window
+#     (rate_limit_duration_in_minutes = 1), and exactly one match condition
+#     with operator "Any", not negated, so it counts every request;
+#   - the assets rule: type RateLimitRule, action Block, a 1-minute window,
+#     and exactly one match condition on RequestUri, operator "Contains", not
+#     negated, whose match_values are exactly the hashed-assets prefix
+#     "/assets/" and the root build files "/theme-init.js" and "/favicon.svg"
+#     (ROOT_BUILD_FILES of apps/api/src/web-static.ts; the test checks that
+#     this list follows it). "Contains", not "BeginsWith": Front Door's
+#     RequestUri may carry the scheme and host before the path, so a prefix
+#     match could never match (a 049 gate verifies the rule fires);
+#   - no rate-limit rule is disabled.
+# Checkov renders one block as an object and several as a list: a
+# match_condition read as `@.match_condition.operator` exists only when the
+# rule has exactly one condition.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-edge.test.ts:
+#   - "values are per-environment variables": the test scans each environment
+#     again with sentinel threshold values and a fixture policy that requires
+#     them on the matching rule (so a literal, or the two variables swapped,
+#     fails);
+#   - the values themselves (1 000 and 300) are in the variables files,
+#     asserted by apps/api/src/infra-environments.test.ts.
+# The grouping key: azurerm 5.14.0 has no group_by argument on custom_rule;
+# Front Door counts a rate-limit rule per socket address when no group is
+# given (a 049 gate, with the spoofed X-Forwarded-For test of gate D3).
+metadata:
+  id: 'TAYZU_EDGE_004'
+  name: 'The WAF policy has the global rate-limit rule and the stricter rule for the hashed assets and root build files'
+  category: 'NETWORKING'
+definition:
+  and:
+    # The global rule.
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_firewall_policy'
+      attribute: "custom_rule[?(@.type == 'RateLimitRule' & @.action == 'Block' & @.rate_limit_duration_in_minutes == 1 & @.match_condition.operator == 'Any')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_firewall_policy'
+      attribute: "custom_rule[?(@.type == 'RateLimitRule' & @.match_condition.operator == 'Any' & @.match_condition.negation_condition == true)]"
+      operator: 'jsonpath_not_exists'
+    # The assets rule.
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_firewall_policy'
+      attribute: "custom_rule[?(@.type == 'RateLimitRule' & @.action == 'Block' & @.rate_limit_duration_in_minutes == 1 & @.match_condition.match_variable == 'RequestUri' & @.match_condition.operator == 'Contains')].match_condition.match_values[?(@ == '/assets/')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_firewall_policy'
+      attribute: "custom_rule[?(@.type == 'RateLimitRule' & @.action == 'Block' & @.rate_limit_duration_in_minutes == 1 & @.match_condition.match_variable == 'RequestUri' & @.match_condition.operator == 'Contains')].match_condition.match_values[?(@ == '/theme-init.js')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_firewall_policy'
+      attribute: "custom_rule[?(@.type == 'RateLimitRule' & @.action == 'Block' & @.rate_limit_duration_in_minutes == 1 & @.match_condition.match_variable == 'RequestUri' & @.match_condition.operator == 'Contains')].match_condition.match_values[?(@ == '/favicon.svg')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_firewall_policy'
+      attribute: "custom_rule[?(@.type == 'RateLimitRule' & @.match_condition.match_variable == 'RequestUri' & @.match_condition.operator == 'Contains')].match_condition.match_values[3]"
+      operator: 'jsonpath_not_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_firewall_policy'
+      attribute: "custom_rule[?(@.type == 'RateLimitRule' & @.match_condition.match_variable == 'RequestUri' & @.match_condition.negation_condition == true)]"
+      operator: 'jsonpath_not_exists'
+    # No rate-limit rule is disabled.
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_cdn_frontdoor_firewall_policy'
+      attribute: "custom_rule[?(@.type == 'RateLimitRule' & @.enabled == false)]"
+      operator: 'jsonpath_not_exists'

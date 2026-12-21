@@ -1,0 +1,34 @@
+# TAYZU_ACR_901, a fixture probe of apps/api/src/infra-registry.test.ts (046
+# task 5.5, design D5; Q39): the registry is Azure Container Registry
+# Standard with a public endpoint ("Azure Container Registry Standard with a
+# public endpoint, because GitHub-hosted runners push to it"), named
+# tayzu<environment>acr from the root's `environment` variable (a registry
+# name is globally unique and alphanumeric). The test scans each environment
+# with a copy of its variables file whose `environment` is the sentinel
+# below, so the registry's name must be tayzusentinelacr; a literal name
+# fails. Never part of infra/__fixtures__/checkov, so CI's infra-check.sh
+# does not run it.
+metadata:
+  id: 'TAYZU_ACR_901'
+  name: 'Fixture: the registry is Standard with a public endpoint, named from the environment'
+  category: 'NETWORKING'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_registry'
+      attribute: 'sku'
+      operator: 'equals'
+      value: 'Standard'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_registry'
+      attribute: 'public_network_access_enabled'
+      operator: 'equals'
+      value: true
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_registry'
+      attribute: 'name'
+      operator: 'equals'
+      value: 'tayzusentinelacr'

@@ -1,0 +1,62 @@
+{
+  "alerts": [
+    {
+      "name": "scratch-undeclared-query",
+      "gate": "G7",
+      "severity": 2,
+      "kind": "scheduled_query",
+      "query": "scratch-undeclared.kql",
+      "frequency": "PT5M",
+      "window": "PT15M",
+      "signals": ["tayzu.catalog.context.rejections"]
+    },
+    {
+      "name": "scratch-undeclared-signal",
+      "gate": "G8",
+      "severity": 1,
+      "kind": "scheduled_query",
+      "query": "scratch-clean.kql",
+      "frequency": "PT5M",
+      "window": "PT15M",
+      "signals": ["catalog.security.not_a_declared_event"]
+    },
+    {
+      "name": "scratch-processor-refused",
+      "gate": "Q44",
+      "severity": 1,
+      "kind": "scheduled_query",
+      "query": "scratch-processor-refused.kql",
+      "frequency": "PT5M",
+      "window": "PT15M",
+      "signals": []
+    },
+    {
+      "name": "scratch-send-failed-prefix",
+      "gate": "Q44",
+      "severity": 1,
+      "kind": "scheduled_query",
+      "query": "scratch-send-failed-prefix.kql",
+      "frequency": "PT5M",
+      "window": "PT15M",
+      "signals": []
+    },
+    {
+      "name": "scratch-unlisted-metric",
+      "gate": "Platform",
+      "severity": 2,
+      "kind": "metric",
+      "metric_namespace": "Microsoft.App/containerApps",
+      "metric_name": "NotAPlatformMetric",
+      "signals": []
+    },
+    {
+      "name": "scratch-metric-wrong-namespace",
+      "gate": "Platform",
+      "severity": 2,
+      "kind": "metric",
+      "metric_namespace": "Microsoft.KeyVault/vaults",
+      "metric_name": "RestartCount",
+      "signals": []
+    }
+  ]
+}

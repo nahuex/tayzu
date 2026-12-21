@@ -85,6 +85,8 @@ const PURGE_ROLE = 'tayzu_purge';
 const DELETION_ADMIN_ROLE = 'tayzu_deletion_admin';
 /** `048` design D14 (migration `0017`, task 12.1): the pre-purge warning job's role. */
 const PURGE_WARNING_ROLE = 'tayzu_purge_warning';
+/** `046` design D12 (migration `0018`, task 10.4): the rate-limit prune job's role. */
+const RATE_LIMIT_PRUNE_ROLE = 'tayzu_rate_limit_prune';
 
 /**
  * Fixed literal (task 6.3): never interpolated, never built from input, so it
@@ -101,6 +103,8 @@ const PURGE_ROLE_SET_STATEMENT = 'SET ROLE tayzu_purge';
 const DELETION_ADMIN_ROLE_SET_STATEMENT = 'SET ROLE tayzu_deletion_admin';
 /** Same rule, for the `tayzu_purge_warning` pool (`048` task 12.1). */
 const PURGE_WARNING_ROLE_SET_STATEMENT = 'SET ROLE tayzu_purge_warning';
+/** Same rule, for the `tayzu_rate_limit_prune` pool (`046` task 10.4). */
+const RATE_LIMIT_PRUNE_ROLE_SET_STATEMENT = 'SET ROLE tayzu_rate_limit_prune';
 
 /**
  * Advisory-lock key serializing this harness's own bootstrap (role creation,
@@ -377,12 +381,14 @@ async function grantAuthRoleMembership(bootstrap: Client): Promise<void> {
 /**
  * `045` task 1.3: grants the bootstrap connection's role membership in
  * `tayzu_purge` and `tayzu_deletion_admin`, so that `getPurgeTestDatabase()`
- * and `getDeletionAdminTestDatabase()` can `SET ROLE` to them, and (`048`
- * task 12.1) in `tayzu_purge_warning` for `getPurgeWarningTestDatabase()`.
- * Same bare `GRANT` as `grantAuthRoleMembership` (`set_option` and
- * `inherit_option`). Migrations `0013` (`045` task 2.2) and `0017` create the
- * roles; until they exist, each grant is a no-op for a role that is absent
- * (fixed literals only). Test-harness-only.
+ * and `getDeletionAdminTestDatabase()` can `SET ROLE` to them, (`048` task
+ * 12.1) in `tayzu_purge_warning` for `getPurgeWarningTestDatabase()`, and
+ * (`046` task 10.4) in `tayzu_rate_limit_prune` for
+ * `getRateLimitPruneTestDatabase()`. Same bare `GRANT` as
+ * `grantAuthRoleMembership` (`set_option` and `inherit_option`). Migrations
+ * `0013` (`045` task 2.2), `0017` and `0018` create the roles; until they
+ * exist, each grant is a no-op for a role that is absent (fixed literals
+ * only). Test-harness-only.
  */
 async function grantDeletionRoleMemberships(bootstrap: Client): Promise<void> {
   await bootstrap.query(`
@@ -396,6 +402,9 @@ async function grantDeletionRoleMemberships(bootstrap: Client): Promise<void> {
       END IF;
       IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${PURGE_WARNING_ROLE}') THEN
         EXECUTE format('GRANT ${PURGE_WARNING_ROLE} TO %I', current_user);
+      END IF;
+      IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${RATE_LIMIT_PRUNE_ROLE}') THEN
+        EXECUTE format('GRANT ${RATE_LIMIT_PRUNE_ROLE} TO %I', current_user);
       END IF;
     END
     $$;
@@ -589,8 +598,9 @@ export function getAuthTestDatabase(): Promise<TestDatabase> {
 /**
  * Builds a pool whose every connection runs as `role` (`045` task 1.3), after
  * checking that the role exists: a migration creates it (`0013` for the purge
- * and reversal roles, `0017` for the warning role), and before that a
- * `SET ROLE` would fail on the first query with a less clear error.
+ * and reversal roles, `0017` for the warning role, `0018` for the prune
+ * role), and before that a `SET ROLE` would fail on the first query with a
+ * less clear error.
  */
 async function initializeRoleTestDatabase(
   role: string,
@@ -687,6 +697,29 @@ export function getPurgeWarningTestDatabase(): Promise<TestDatabase> {
   void current.catch(() => {
     if (purgeWarningTestDatabase === current) {
       purgeWarningTestDatabase = undefined;
+    }
+  });
+  return current;
+}
+
+/** Memoized across concurrent callers within the same process (module instance). */
+let rateLimitPruneTestDatabase: Promise<TestDatabase> | undefined;
+
+/**
+ * `046` task 10.4 (design D12): a pool whose every connection runs *as*
+ * `tayzu_rate_limit_prune`, the rate-limit prune job's role. A distinct,
+ * separately memoized pool. Rejects with a message naming the role while the
+ * role does not exist yet.
+ */
+export function getRateLimitPruneTestDatabase(): Promise<TestDatabase> {
+  rateLimitPruneTestDatabase ??= initializeRoleTestDatabase(
+    RATE_LIMIT_PRUNE_ROLE,
+    RATE_LIMIT_PRUNE_ROLE_SET_STATEMENT,
+  );
+  const current = rateLimitPruneTestDatabase;
+  void current.catch(() => {
+    if (rateLimitPruneTestDatabase === current) {
+      rateLimitPruneTestDatabase = undefined;
     }
   });
   return current;

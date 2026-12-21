@@ -1,0 +1,23 @@
+# Build context of the application image (046 design D7). `pnpm deploy` copies a package
+# with no `files` field whole, so tests and fixtures are trimmed here (task 1.2).
+
+# Secrets and repository metadata
+**/.env*
+.git
+
+# Dependencies and local build output: the build stage makes its own
+**/node_modules
+**/dist
+**/coverage
+**/.turbo
+**/*.tsbuildinfo
+**/.terraform
+
+# Tests and their fixtures (the web build typechecks every file it is given, so its tests
+# go with their fixtures)
+**/*.test.ts
+**/*.test.tsx
+**/__fixtures__
+
+# Agent worktrees (full checkouts of this repository)
+.claude/worktrees

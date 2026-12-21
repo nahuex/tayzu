@@ -1,0 +1,204 @@
+# TAYZU_OPS_003 (046 task 5.6, design D5, D17; Resolved decisions Q47, Q79,
+# Q80, Q82): only the operator group is granted the use of the operator path.
+# D17: "Only the PIM operator group may use it, with personal Entra
+# accounts"; "The tenant's Azure Container Instance service principal, whose
+# object id comes from the required, uncommitted root variable
+# `container_instance_principal_object_id` (Q79), holds Network Contributor
+# on the VNET and on the network profile and Contributor on the relay; the
+# operator group holds Reader on the network profile and on the relay and
+# Storage Account Key Operator Service Role on the storage account (Q80), and
+# no other principal holds a role on them." The scenario "The operator path
+# is isolated and restricted": "only the operator group is granted its use".
+#
+# azurerm 5.14.0, azurerm_role_assignment, two rules:
+#   - The operator path's resources hold only D17's grants. Every assignment
+#     whose scope is a network profile (`azurerm_network_profile.<name>.id`),
+#     the Cloud Shell relay (`azapi_resource.relay.id`, the operator
+#     module's azapi relay, Q82) or the Cloud Shell storage account
+#     (`azapi_resource.storage.id`, its azapi storage account, Q81) is exactly one of:
+#       - principal_id the root variable `operator_group_object_id`,
+#         principal_type "Group", role_definition_name "Reader", on the
+#         network profile or the relay;
+#       - the same group, "Storage Account Key Operator Service Role", on the
+#         storage account (Cloud Shell mounts the share with the key, Q78);
+#       - principal_id the root variable
+#         `container_instance_principal_object_id`, principal_type
+#         "ServicePrincipal", "Network Contributor", on the network profile;
+#       - the same service principal, "Contributor", on the relay.
+#     Anything else on them (another principal, a literal principal, a user,
+#     another role, a role given by role_definition_id alone) fails.
+#   - The Azure Container Instance service principal holds nothing else
+#     (Q79): every assignment to `container_instance_principal_object_id` is
+#     "ServicePrincipal" with "Network Contributor" on the VNET (rendered
+#     `azurerm_virtual_network.this.id`, the network module's VNET) or the
+#     network profile, or "Contributor" on the relay.
+# Assignments of other principals on other scopes (the registry's, the
+# vault's) are outside this policy.
+#
+# The values are matched with JSONPath filters on the resource itself, which
+# are evaluated on the rendered value: Checkov renders a reference through
+# module inputs and outputs as the referenced expression (the VNET's id as
+# `azurerm_virtual_network.this.id`), and a root variable that no variables
+# file sets as `var.<name>`, which is how this policy knows the principal is
+# the variable. Every environment file leaves both variables unset (they are
+# never committed, Q72 and Q79), so a literal principal, or one read from
+# another variable, fails here; apps/api/src/infra-operator.test.ts also
+# scans with sentinel values of both variables.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-operator.test.ts:
+# that exactly D17's six assignments exist (three to the group, three to the
+# service principal), each once, and that no assignment outside the operator
+# module is scoped to the operator path's resources.
+metadata:
+  id: 'TAYZU_OPS_003'
+  name: 'Only the operator group, and the container instance service principal for the network, hold roles on the operator path'
+  category: 'IAM'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_role_assignment'
+    # The operator path's resources hold only D17's grants (Q80).
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_role_assignment'
+          attribute: "$[?(@.scope =~ '^(azurerm_network_profile\\.[A-Za-z0-9_-]+\\.id|azapi_resource\\.relay\\.id|azapi_resource\\.storage\\.id)$')]"
+          operator: 'jsonpath_not_exists'
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: "$[?(@.principal_id == 'var.operator_group_object_id')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_type'
+              operator: 'equals'
+              value: 'Group'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_name'
+              operator: 'equals'
+              value: 'Reader'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: "$[?(@.scope =~ '^(azurerm_network_profile\\.[A-Za-z0-9_-]+\\.id|azapi_resource\\.relay\\.id)$')]"
+              operator: 'jsonpath_exists'
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: "$[?(@.principal_id == 'var.operator_group_object_id')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_type'
+              operator: 'equals'
+              value: 'Group'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_name'
+              operator: 'equals'
+              value: 'Storage Account Key Operator Service Role'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: "$[?(@.scope == 'azapi_resource.storage.id')]"
+              operator: 'jsonpath_exists'
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: "$[?(@.principal_id == 'var.container_instance_principal_object_id')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_type'
+              operator: 'equals'
+              value: 'ServicePrincipal'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_name'
+              operator: 'equals'
+              value: 'Network Contributor'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: "$[?(@.scope =~ '^azurerm_network_profile\\.[A-Za-z0-9_-]+\\.id$')]"
+              operator: 'jsonpath_exists'
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: "$[?(@.principal_id == 'var.container_instance_principal_object_id')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_type'
+              operator: 'equals'
+              value: 'ServicePrincipal'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_name'
+              operator: 'equals'
+              value: 'Contributor'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: "$[?(@.scope =~ '^azapi_resource\\.relay\\.id$')]"
+              operator: 'jsonpath_exists'
+    # The container instance service principal holds only its three roles (Q79).
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_role_assignment'
+          attribute: "$[?(@.principal_id == 'var.container_instance_principal_object_id')]"
+          operator: 'jsonpath_not_exists'
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_type'
+              operator: 'equals'
+              value: 'ServicePrincipal'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_name'
+              operator: 'equals'
+              value: 'Network Contributor'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: "$[?(@.scope =~ '^(azurerm_virtual_network\\.this|azurerm_network_profile\\.[A-Za-z0-9_-]+)\\.id$')]"
+              operator: 'jsonpath_exists'
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_type'
+              operator: 'equals'
+              value: 'ServicePrincipal'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_name'
+              operator: 'equals'
+              value: 'Contributor'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: "$[?(@.scope =~ '^azapi_resource\\.relay\\.id$')]"
+              operator: 'jsonpath_exists'

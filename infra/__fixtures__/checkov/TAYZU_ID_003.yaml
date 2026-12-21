@@ -1,0 +1,74 @@
+# TAYZU_ID_003 (046 task 7.2, design D5): no workload holds a broad role. D5:
+# "No workload identity holds Owner, Contributor, User Access Administrator or
+# a role-assignment role; a Checkov policy test asserts it (D2)." Spec
+# scenario "No workload holds a broad role": "no managed identity of a
+# workload holds Owner, Contributor, User Access Administrator or a
+# role-assignment role".
+#
+# azurerm 5.14.0, azurerm_role_assignment connected to an
+# azurerm_user_assigned_identity (its principal_id references the identity;
+# Checkov makes no connection across modules, so the workload identities and
+# their assignments share infra/modules/identities) never names, by
+# role_definition_name (case-insensitive):
+#   - Owner or Contributor (the exact names: Network Contributor and the other
+#     resource-specific roles are not these);
+#   - a role-assignment role: any name about writing role assignments, that
+#     is one containing "role assignment", "access administrator" (User Access
+#     Administrator, Key Vault Data Access Administrator), "access control
+#     administrator" (Role Based Access Control Administrator) or "RBAC admin";
+# nor, by role_definition_id (case-insensitive), the built-in ids of
+#   - Owner                                8e3af657-a8ff-443c-a75c-2fe8c4bcb635
+#   - Contributor                          b24988ac-6180-42a0-ab88-20f7382dd24c
+#   - User Access Administrator            18d7d88d-d35e-4fb5-a5c3-7773c20a72d9
+#   - Role Based Access Control Administrator
+#                                          f58310d9-a9f6-439a-9e8d-f62e7b41a168
+#   - Key Vault Data Access Administrator  8b54135c-b56d-4d72-a534-26097cfdc8d8
+# Every assignment that is not connected to a workload identity passes this
+# policy: the bootstrap principals (the Azure Container Instance service
+# principal's Contributor on the Cloud Shell relay, D17 and Q79) are not
+# workloads.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-identities.test.ts:
+#   - an assignment in another module whose principal is a workload identity
+#     passed in as a variable (no connection across modules), and a custom
+#     role definition whose actions write role assignments: every role
+#     assignment under infra/ is read from the HCL, and none that may reach a
+#     workload identity names a broad role, by name, by id or by a custom
+#     role's actions;
+#   - a role named by an unrendered reference (reported under neither result):
+#     the same reading requires every such assignment to name its role
+#     statically.
+#
+# Only role assignments are graded (the `filter` condition): without it,
+# Checkov's connection conditions also grade the connected identities.
+metadata:
+  id: 'TAYZU_ID_003'
+  name: 'No workload identity holds Owner, Contributor, User Access Administrator or a role-assignment role'
+  category: 'IAM'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_role_assignment'
+    - or:
+        - cond_type: 'connection'
+          resource_types:
+            - 'azurerm_role_assignment'
+          connected_resource_types:
+            - 'azurerm_user_assigned_identity'
+          operator: 'not_exists'
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_name'
+              operator: 'not_regex_match'
+              value: '(?is)^\s*(?:owner|contributor|.*role\s*assignment.*|.*access\s*administrator.*|.*access\s*control\s*administrator.*|.*rbac\s*admin.*)\s*$'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'role_definition_id'
+              operator: 'not_regex_match'
+              value: '(?is)^.*(?:8e3af657-a8ff-443c-a75c-2fe8c4bcb635|b24988ac-6180-42a0-ab88-20f7382dd24c|18d7d88d-d35e-4fb5-a5c3-7773c20a72d9|f58310d9-a9f6-439a-9e8d-f62e7b41a168|8b54135c-b56d-4d72-a534-26097cfdc8d8)'

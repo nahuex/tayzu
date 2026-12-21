@@ -1,0 +1,7 @@
+// Gate G8 (design D11, Sev 2): the volume of catalog.security.principal_rejected above the
+// environment's threshold in the window. A rejected principal (disabled, banned or missing) is
+// expected now and then; a burst is a same-day review. The query counts the events, read from
+// AppTraces by Properties["event.name"] (Q95); no attribute value leaves it.
+AppTraces
+| where tostring(Properties["event.name"]) == "catalog.security.principal_rejected"
+| summarize Rejections = count()

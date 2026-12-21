@@ -1,0 +1,72 @@
+# TAYZU_NET_004 (046 task 4.4, design D3 and D6; N8, Q67): inside the internal
+# environment, only the API and the collector accept traffic from the VNET,
+# and the collector only from the Container Apps infrastructure subnet and
+# Cloud Shell's container subnet (the operator path, D17).
+#
+# D3 (N8): "the API app's ingress has external_enabled = true, which in an
+# internal environment accepts traffic from the environment's VNET". Q67: "the
+# collector app's ingress is external_enabled = true inside the internal
+# environment [...] with IP security restrictions that admit only the
+# Container Apps infrastructure subnet and the Cloud Shell container subnet".
+#
+# azurerm 5.14.0, azurerm_container_app:
+#   1. ingress.external_enabled = true only on the apps named tayzu-api and
+#      tayzu-otel-collector (the `tayzu-<workload>` names of the jobs in
+#      infra/workloads.json; D5 names the workloads `api` and
+#      `otel-collector`). Any other app, or an app with another name, keeps
+#      an environment-only ingress or none.
+#   2. tayzu-otel-collector has exactly two ingress.ip_security_restriction
+#      blocks, both action Allow (an Allow list denies every other source),
+#      one for 10.20.0.0/23 and one for 10.20.4.0/24: the prefixes that
+#      TAYZU_NET_002 ties to those two subnets.
+metadata:
+  id: 'TAYZU_NET_004'
+  name: 'Only the API and the collector are reachable from the VNET, the collector only from the application and operator subnets'
+  category: 'NETWORKING'
+definition:
+  and:
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'ingress.external_enabled'
+          operator: 'not_equals'
+          value: true
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'name'
+          operator: 'within'
+          value:
+            - 'tayzu-api'
+            - 'tayzu-otel-collector'
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'name'
+          operator: 'not_equals'
+          value: 'tayzu-otel-collector'
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_container_app'
+              attribute: 'ingress.ip_security_restriction'
+              operator: 'length_equals'
+              value: 2
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_container_app'
+              attribute: 'ingress.ip_security_restriction[*].action'
+              operator: 'jsonpath_equals'
+              value: 'Allow'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_container_app'
+              attribute: "ingress.ip_security_restriction[?(@.ip_address_range == '10.20.0.0/23')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_container_app'
+              attribute: "ingress.ip_security_restriction[?(@.ip_address_range == '10.20.4.0/24')]"
+              operator: 'jsonpath_exists'

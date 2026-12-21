@@ -45,7 +45,9 @@
  * `../../../scripts/ci/zap-seed.js` does not exist ("Cannot find module" is
  * the only cause).
  */
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it, vi } from 'vitest';
@@ -489,5 +491,482 @@ describe('ZAP seed script: the versioned secrets (048 task 4.1, design D4)', () 
     expect(text).not.toMatch(/['"]BETTER_AUTH_SECRET['"]/);
     expect(text).not.toMatch(/\bBETTER_AUTH_SECRET\s*:/);
     expect(text).not.toMatch(/\bbetterAuthSecret\b/);
+  });
+});
+
+/**
+ * `046` task 11.3 (design D13, N17; Resolved decision Q110, open to Checkpoint 2):
+ * the seed creates the DAST target user, a second, non-admin human user of the
+ * seeded organization, so the identity scan never targets the scanning admin
+ * (scenario "Targeted operations hit the seeded user"), and hands its id to
+ * `dast.sh` through the seed's env file.
+ *
+ * ## Production symbols expected
+ *
+ * ```ts
+ * // scripts/ci/zap-seed.ts
+ * // POST `${baseUrl}/v1/users` as the seeded admin (its cookie, `x-csrf-token: orpc`,
+ * // JSON `{ email, name, role: 'member' }` with an email other than the admin's);
+ * // resolves to the created user's `userId`, the email it sent and, since Q112, the
+ * // answer's `temporaryPassword` (the seed signs the target in with it, then drops it).
+ * // Fails closed, never quoting the temporary password, on a non-2xx answer or a body
+ * // without a non-blank string `userId` or a non-blank string `temporaryPassword`.
+ * export function seedTargetUser(
+ *   client: { baseUrl: string; origin: string; fetch: typeof fetch },
+ *   cookie: string,
+ *   adminEmail: string,
+ * ): Promise<{ readonly userId: string; readonly email: string; readonly temporaryPassword: string }>;
+ * // Appends `ZAP_TARGET_USER_ID=<id>` to `ZAP_ENV_FILE` (else `GITHUB_ENV`); throws
+ * // without either, or on a blank id or one with a line break.
+ * export function publishTargetUser(env: Readonly<Record<string, string | undefined>>, userId: string): void;
+ * ```
+ *
+ * `main` calls both after the admin is enrolled; `--refresh` calls neither.
+ */
+describe('ZAP seed script: the DAST target user (046 task 11.3, design D13)', () => {
+  interface TargetUserModule {
+    readonly seedTargetUser: (
+      client: { baseUrl: string; origin: string; fetch: typeof fetch },
+      cookie: string,
+      adminEmail: string,
+    ) => Promise<{
+      readonly userId: string;
+      readonly email: string;
+      readonly temporaryPassword: string;
+    }>;
+    readonly publishTargetUser: (
+      env: Readonly<Record<string, string | undefined>>,
+      userId: string,
+    ) => void;
+  }
+  const load = async (): Promise<TargetUserModule> =>
+    (await import('../../../scripts/ci/zap-seed.js')) satisfies TargetUserModule;
+
+  const ADMIN_EMAIL = 'zap-admin@example.test';
+  const ADMIN_COOKIE = 'better-auth.session_token=admin.sig';
+  const TEMP_PASSWORD_MARKER = 'temp-pw-marker-marker-marker';
+  const client = (fetchMock: typeof fetch) => ({
+    baseUrl: 'http://127.0.0.1:3000',
+    origin: 'https://localhost:3000',
+    fetch: fetchMock,
+  });
+
+  function requestOf(fetchMock: ReturnType<typeof vi.fn<typeof fetch>>): {
+    url: string;
+    init: RequestInit | undefined;
+  } {
+    const [url, init] = fetchMock.mock.calls[0] ?? [];
+    const requestUrl =
+      typeof url === 'string' ? url : url instanceof URL ? url.href : (url?.url ?? '');
+    return { url: requestUrl, init };
+  }
+
+  it('creates a second, non-admin user of the organization as the seeded admin and returns its id', async () => {
+    const { seedTargetUser } = await load();
+    const fetchMock = vi.fn<typeof fetch>(() =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify({
+            userId: 'target-user-id',
+            email: 'zap-target@example.test',
+            temporaryPassword: TEMP_PASSWORD_MARKER,
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        ),
+      ),
+    );
+
+    const target = await seedTargetUser(client(fetchMock), ADMIN_COOKIE, ADMIN_EMAIL);
+
+    expect(target.userId).toBe('target-user-id');
+    // Q112: the seed signs the target in with the answer's temporary password.
+    expect(target.temporaryPassword).toBe(TEMP_PASSWORD_MARKER);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const { url, init } = requestOf(fetchMock);
+    expect(url).toBe('http://127.0.0.1:3000/v1/users');
+    expect(init?.method).toBe('POST');
+    const headers = new Headers(init?.headers);
+    expect(headers.get('cookie')).toBe(ADMIN_COOKIE);
+    expect(headers.get('x-csrf-token')).toBe('orpc');
+    expect(headers.get('content-type')).toMatch(/^application\/json/);
+    const body = JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as Record<
+      string,
+      unknown
+    >;
+    expect(body['role']).toBe('member');
+    expect(typeof body['email']).toBe('string');
+    expect(String(body['email']).toLowerCase()).not.toBe(ADMIN_EMAIL.toLowerCase());
+    expect(target.email).toBe(body['email']);
+    expect(typeof body['name']).toBe('string');
+    expect(String(body['name']).trim()).not.toBe('');
+  });
+
+  it('fails closed on a refused creation or an answer without a user id, never quoting the temporary password', async () => {
+    const { seedTargetUser } = await load();
+    expect(typeof seedTargetUser).toBe('function');
+    const answers = [
+      new Response(JSON.stringify({ code: 'FORBIDDEN' }), { status: 403 }),
+      new Response(JSON.stringify({ temporaryPassword: TEMP_PASSWORD_MARKER }), { status: 200 }),
+      new Response(JSON.stringify({ userId: '  ', temporaryPassword: TEMP_PASSWORD_MARKER }), {
+        status: 200,
+      }),
+      // Q112: without a temporary password the target cannot be enrolled.
+      new Response(JSON.stringify({ userId: 'target-user-id' }), { status: 200 }),
+      new Response(JSON.stringify({ userId: 'target-user-id', temporaryPassword: '  ' }), {
+        status: 200,
+      }),
+    ];
+    for (const answer of answers) {
+      const fetchMock = vi.fn<typeof fetch>(() => Promise.resolve(answer));
+      let message: string | undefined;
+      try {
+        await seedTargetUser(client(fetchMock), ADMIN_COOKIE, ADMIN_EMAIL);
+      } catch (error) {
+        message = error instanceof Error ? error.message : String(error);
+      }
+      expect(message, String(answer.status)).toBeDefined();
+      expect(message).not.toContain(TEMP_PASSWORD_MARKER);
+    }
+  });
+
+  it('publishes ZAP_TARGET_USER_ID into the seed env file, keeping what is there', async () => {
+    const { publishTargetUser } = await load();
+    const file = join(mkdtempSync(join(tmpdir(), 'zap-seed-')), 'zap.env');
+    writeFileSync(file, 'ZAP_AUTH_HEADER=Cookie\n');
+
+    publishTargetUser({ ZAP_ENV_FILE: file }, 'target-user-id');
+
+    const lines = readFileSync(file, 'utf8').split('\n');
+    expect(lines).toContain('ZAP_AUTH_HEADER=Cookie');
+    expect(lines).toContain('ZAP_TARGET_USER_ID=target-user-id');
+  });
+
+  it('refuses to publish without an env file, or a blank or multi-line id', async () => {
+    const { publishTargetUser } = await load();
+    expect(typeof publishTargetUser).toBe('function');
+    expect(() => {
+      publishTargetUser({}, 'target-user-id');
+    }).toThrow();
+    const file = join(mkdtempSync(join(tmpdir(), 'zap-seed-')), 'zap.env');
+    for (const id of ['', '  ', 'target\nZAP_AUTH_HEADER=evil']) {
+      expect(() => {
+        publishTargetUser({ ZAP_ENV_FILE: file }, id);
+      }, JSON.stringify(id)).toThrow();
+    }
+  });
+
+  it('main seeds and publishes the target user; --refresh does neither', () => {
+    const source = readFileSync(
+      fileURLToPath(new URL('../../../scripts/ci/zap-seed.ts', import.meta.url)),
+      'utf8',
+    );
+    const mainStart = source.indexOf('async function main(');
+    const refreshStart = source.indexOf('async function refresh(');
+    expect(mainStart).toBeGreaterThan(-1);
+    expect(refreshStart).toBeGreaterThan(mainStart);
+    const main = source.slice(mainStart, refreshStart);
+    const refresh = source.slice(refreshStart, source.indexOf('\n}\n', refreshStart));
+
+    const enrolledAt = main.indexOf('mfaSessionCookie(');
+    const seedAt = main.indexOf('seedTargetUser(');
+    const publishAt = main.indexOf('publishTargetUser(');
+    expect(enrolledAt).toBeGreaterThan(-1);
+    expect(seedAt).toBeGreaterThan(enrolledAt);
+    expect(publishAt).toBeGreaterThan(seedAt);
+    expect(refresh).not.toContain('seedTargetUser(');
+    expect(refresh).not.toContain('publishTargetUser(');
+  });
+});
+
+/**
+ * `046` Resolved decision Q112 (amends Q111): a target user every identity operation
+ * can act on. After `seedTargetUser`, the seed signs the target in with the temporary
+ * password the creation answered, sets a new password and enrolls TOTP (the admin's
+ * path, `mfaSessionCookie`), so `POST /v1/users/{user}/mfa/reset` has a factor to
+ * reset; then, as the admin, it disables the target, so the scan's
+ * `PUT /v1/users/{user}/status` `{"status":"Active"}` is an `admin_enable` from
+ * `Disabled` (spec `043`) and answers 2xx in any scan order.
+ *
+ * ## Production symbols expected
+ *
+ * ```ts
+ * // scripts/ci/zap-seed.ts
+ * // 1. Enrolls the target exactly as `mfaSessionCookie` enrolls the admin
+ * //    (`/api/auth/sign-in/email` with `target.email` and `target.temporaryPassword`,
+ * //    `/change-password`, `/two-factor/enable`, `/two-factor/verify-totp`), never
+ * //    with the admin cookie.
+ * // 2. Then `PUT ${baseUrl}/v1/users/${userId}/status` with JSON `{"status":"Disabled"}`,
+ * //    the admin cookie and `x-csrf-token: orpc`.
+ * // Resolves to nothing (the target's passwords and TOTP secret never leave it);
+ * // fails closed on any non-2xx, never disabling a target it could not enroll, and
+ * // never printing or quoting the temporary password, the new password or the secret.
+ * export function enrollAndDisableTargetUser(
+ *   client: { baseUrl: string; origin: string; fetch: typeof fetch },
+ *   adminCookie: string,
+ *   target: { readonly userId: string; readonly email: string; readonly temporaryPassword: string },
+ * ): Promise<void>;
+ * ```
+ *
+ * `main` calls it after `seedTargetUser` and before `publishTargetUser`; `--refresh`
+ * does not.
+ */
+describe('ZAP seed script: the target user is enrolled, then disabled (046 Q112)', () => {
+  interface TargetEnrollmentModule {
+    readonly enrollAndDisableTargetUser: (
+      client: { baseUrl: string; origin: string; fetch: typeof fetch },
+      adminCookie: string,
+      target: {
+        readonly userId: string;
+        readonly email: string;
+        readonly temporaryPassword: string;
+      },
+    ) => Promise<void>;
+  }
+  const load = async (): Promise<TargetEnrollmentModule> =>
+    (await import('../../../scripts/ci/zap-seed.js')) satisfies TargetEnrollmentModule;
+
+  const BASE_URL = 'http://127.0.0.1:3000';
+  const ADMIN_COOKIE = 'better-auth.session_token=admin.sig';
+  const TARGET = {
+    userId: 'target-user-id',
+    email: 'zap-target@example.test',
+    temporaryPassword: 'Temp0rary!Target-Pw#MARKER-1357',
+  } as const;
+  const TARGET_SECRET = 'TESTTESTTESTTESTTESTTESTTESTTEST';
+
+  interface Call {
+    readonly method: string;
+    readonly path: string;
+    readonly body: Record<string, unknown>;
+    readonly headers: Headers;
+  }
+
+  function stubFetch(failOn?: { method: string; path: string }): {
+    calls: Call[];
+    fetch: ReturnType<typeof vi.fn<typeof fetch>>;
+  } {
+    const calls: Call[] = [];
+    const fakeFetch = vi.fn<typeof fetch>((input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+      );
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const body =
+        typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      calls.push({ method, path: url.pathname, body, headers: new Headers(init?.headers) });
+      if (failOn !== undefined && failOn.method === method && failOn.path === url.pathname) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ code: 'FORBIDDEN' }), { status: 403 }),
+        );
+      }
+      const respond = (json: unknown, cookie: string): Response =>
+        new Response(JSON.stringify(json), {
+          status: 200,
+          headers: { 'set-cookie': `better-auth.session_token=${cookie}; Path=/; HttpOnly` },
+        });
+      if (url.pathname === '/api/auth/two-factor/enable') {
+        return Promise.resolve(
+          respond({ totpURI: `otpauth://totp/Tayzu?secret=${TARGET_SECRET}` }, 'target.enabled'),
+        );
+      }
+      if (url.pathname.startsWith('/api/auth/')) {
+        return Promise.resolve(respond({ ok: true }, `target.${url.pathname.replace(/\W/g, '')}`));
+      }
+      return Promise.resolve(new Response(null, { status: 200 }));
+    });
+    return { calls, fetch: fakeFetch };
+  }
+
+  async function run(
+    fakeFetch: typeof fetch,
+  ): Promise<{ result: unknown; error: unknown; printed: string }> {
+    const { enrollAndDisableTargetUser } = await load();
+    expect(typeof enrollAndDisableTargetUser).toBe('function');
+    const printed: string[] = [];
+    const capture = (...args: unknown[]): void => {
+      printed.push(args.map(String).join(' '));
+    };
+    const spies = [
+      vi.spyOn(console, 'log').mockImplementation(capture),
+      vi.spyOn(console, 'info').mockImplementation(capture),
+      vi.spyOn(console, 'warn').mockImplementation(capture),
+      vi.spyOn(console, 'error').mockImplementation(capture),
+      vi.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+        capture(chunk);
+        return true;
+      }),
+      vi.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown) => {
+        capture(chunk);
+        return true;
+      }),
+    ];
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] });
+    try {
+      let result: unknown;
+      let error: unknown;
+      const pending = enrollAndDisableTargetUser(
+        { baseUrl: BASE_URL, origin: 'https://localhost:3000', fetch: fakeFetch },
+        ADMIN_COOKIE,
+        TARGET,
+      ).then(
+        (value) => {
+          result = value;
+        },
+        (caught: unknown) => {
+          error = caught;
+        },
+      );
+      await vi.advanceTimersByTimeAsync(31_000);
+      await pending;
+      return { result, error, printed: printed.join('\n') };
+    } finally {
+      vi.useRealTimers();
+      for (const spy of spies) spy.mockRestore();
+    }
+  }
+
+  const isStatusCall = (call: Call): boolean =>
+    call.method === 'PUT' && call.path === `/v1/users/${TARGET.userId}/status`;
+
+  it('signs the target in with its temporary password, sets a new one and enrolls TOTP, never as the admin', async () => {
+    const { calls, fetch: fakeFetch } = stubFetch();
+    const { error } = await run(fakeFetch);
+    expect(error).toBeUndefined();
+
+    const auth = calls.filter((call) => call.path.startsWith('/api/auth/'));
+    const paths = auth.map((call) => call.path);
+    expect(paths[0]).toBe('/api/auth/sign-in/email');
+    expect(auth[0]?.body).toMatchObject({
+      email: TARGET.email,
+      password: TARGET.temporaryPassword,
+    });
+
+    const change = paths.indexOf('/api/auth/change-password');
+    const enable = paths.indexOf('/api/auth/two-factor/enable');
+    const verify = paths.indexOf('/api/auth/two-factor/verify-totp');
+    expect(change).toBeGreaterThan(0);
+    expect(enable).toBeGreaterThan(change);
+    expect(verify).toBeGreaterThan(enable);
+
+    const changeCall = auth[change];
+    expect(changeCall?.body['currentPassword']).toBe(TARGET.temporaryPassword);
+    const newPassword = changeCall?.body['newPassword'];
+    expect(typeof newPassword).toBe('string');
+    expect(newPassword).not.toBe(TARGET.temporaryPassword);
+    expect(validatePassword(String(newPassword)).ok).toBe(true);
+    expect(auth[enable]?.body['password']).toBe(newPassword);
+    expect(String(auth[verify]?.body['code'])).toMatch(/^\d{6}$/);
+
+    for (const call of auth) {
+      expect(call.headers.get('cookie') ?? '', call.path).not.toContain('admin.sig');
+    }
+  });
+
+  it('then disables the target as the admin: PUT /v1/users/{id}/status {"status":"Disabled"} with the admin cookie and x-csrf-token orpc', async () => {
+    const { calls, fetch: fakeFetch } = stubFetch();
+    const { error } = await run(fakeFetch);
+    expect(error).toBeUndefined();
+
+    const statusCalls = calls.filter(isStatusCall);
+    expect(statusCalls).toHaveLength(1);
+    const status = statusCalls[0];
+    expect(status?.body).toEqual({ status: 'Disabled' });
+    expect(status?.headers.get('cookie')).toBe(ADMIN_COOKIE);
+    expect(status?.headers.get('x-csrf-token')).toBe('orpc');
+    expect(status?.headers.get('content-type')).toMatch(/^application\/json/);
+
+    // Enrollment before the disable: every auth call precedes the status change.
+    const statusAt = calls.findIndex(isStatusCall);
+    const lastAuthAt = calls.map((call) => call.path.startsWith('/api/auth/')).lastIndexOf(true);
+    expect(lastAuthAt).toBeGreaterThan(-1);
+    expect(statusAt).toBeGreaterThan(lastAuthAt);
+    // Nothing else is touched.
+    expect(calls.filter((call) => !call.path.startsWith('/api/auth/'))).toHaveLength(1);
+  });
+
+  it('resolves to nothing and never prints the temporary password, the new password or the TOTP secret', async () => {
+    const { calls, fetch: fakeFetch } = stubFetch();
+    const { result, error, printed } = await run(fakeFetch);
+    expect(error).toBeUndefined();
+    expect(result).toBeUndefined();
+
+    const newPassword = String(
+      calls.find((call) => call.path === '/api/auth/change-password')?.body['newPassword'],
+    );
+    expect(newPassword).not.toBe('undefined');
+    for (const secret of [TARGET.temporaryPassword, newPassword, TARGET_SECRET]) {
+      expect(printed).not.toContain(secret);
+    }
+  });
+
+  it('never disables a target it could not enroll, and fails without quoting a secret', async () => {
+    const { calls, fetch: fakeFetch } = stubFetch({
+      method: 'POST',
+      path: '/api/auth/two-factor/verify-totp',
+    });
+    const { error, printed } = await run(fakeFetch);
+
+    expect(error).toBeInstanceOf(Error);
+    expect(calls.some(isStatusCall)).toBe(false);
+    const message = (error as Error).message;
+    for (const secret of [TARGET.temporaryPassword, TARGET_SECRET]) {
+      expect(message).not.toContain(secret);
+      expect(printed).not.toContain(secret);
+    }
+  });
+
+  it('fails closed when the admin cannot disable the target, without quoting a secret', async () => {
+    const { calls, fetch: fakeFetch } = stubFetch({
+      method: 'PUT',
+      path: `/v1/users/${TARGET.userId}/status`,
+    });
+    const { error, printed } = await run(fakeFetch);
+
+    expect(error).toBeInstanceOf(Error);
+    const message = (error as Error).message;
+    const newPassword = String(
+      calls.find((call) => call.path === '/api/auth/change-password')?.body['newPassword'],
+    );
+    for (const secret of [TARGET.temporaryPassword, newPassword, TARGET_SECRET]) {
+      expect(message).not.toContain(secret);
+      expect(printed).not.toContain(secret);
+    }
+  });
+
+  it('main enrolls and disables the target after seeding it and before publishing it; --refresh does none of this', () => {
+    const source = readFileSync(
+      fileURLToPath(new URL('../../../scripts/ci/zap-seed.ts', import.meta.url)),
+      'utf8',
+    );
+    const mainStart = source.indexOf('async function main(');
+    const refreshStart = source.indexOf('async function refresh(');
+    expect(mainStart).toBeGreaterThan(-1);
+    expect(refreshStart).toBeGreaterThan(mainStart);
+    const main = source.slice(mainStart, refreshStart);
+    const refresh = source.slice(refreshStart, source.indexOf('\n}\n', refreshStart));
+
+    const seedAt = main.indexOf('seedTargetUser(');
+    const enrollAt = main.indexOf('enrollAndDisableTargetUser(');
+    const publishAt = main.indexOf('publishTargetUser(');
+    expect(seedAt).toBeGreaterThan(-1);
+    expect(enrollAt).toBeGreaterThan(seedAt);
+    expect(publishAt).toBeGreaterThan(enrollAt);
+
+    expect(refresh).not.toContain('enrollAndDisableTargetUser(');
+    expect(refresh).not.toContain('/status');
+    expect(refresh).not.toContain('temporaryPassword');
+  });
+
+  it('the script never prints or writes the target temporary password', () => {
+    const source = readFileSync(
+      fileURLToPath(new URL('../../../scripts/ci/zap-seed.ts', import.meta.url)),
+      'utf8',
+    );
+    const sinks =
+      /\b(?:console\.\w+|process\.std(?:out|err)\.write|writeFileSync|appendFileSync)\s*\(/;
+    const statements = source.split(/;\s*\n/);
+    for (const statement of statements.filter((s) => sinks.test(s))) {
+      expect(statement).not.toMatch(/temporaryPassword/);
+    }
   });
 });

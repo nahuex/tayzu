@@ -1,0 +1,56 @@
+# TAYZU_OPS_903, a fixture policy of apps/api/src/infra-operator.test.ts
+# (046 task 5.6, design D17; Q72, Q79, Q80, Q82): on the operator path, the group
+# principal comes from the root variable `operator_group_object_id` and the
+# service principal from `container_instance_principal_object_id`, both
+# never committed (supplied in 049 as TF_VAR_*). The test scans each
+# environment with a copy of its variables file that sets the two variables
+# to the two sentinels below; every assignment whose scope is a network
+# profile, the Cloud Shell relay (`azapi_resource.relay`), the Cloud Shell
+# storage account (`azapi_resource.storage`)
+# or the network module's VNET must then carry the sentinel of its principal
+# type. A literal principal, or one read from another variable, fails. Every
+# other role assignment passes. Never part of infra/__fixtures__/checkov, so
+# CI's infra-check.sh does not run it.
+metadata:
+  id: 'TAYZU_OPS_903'
+  name: 'Fixture: the operator path principals follow their root variables'
+  category: 'IAM'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_role_assignment'
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_role_assignment'
+          attribute: "$[?(@.scope =~ '^(azurerm_network_profile\\.[A-Za-z0-9_-]+\\.id|azapi_resource\\.relay\\.id|azapi_resource\\.storage\\.id|azurerm_virtual_network\\.this\\.id)$')]"
+          operator: 'jsonpath_not_exists'
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_type'
+              operator: 'equals'
+              value: 'Group'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_id'
+              operator: 'equals'
+              value: 'tayzu-sentinel-operator-group'
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_type'
+              operator: 'equals'
+              value: 'ServicePrincipal'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_id'
+              operator: 'equals'
+              value: 'tayzu-sentinel-container-instance'

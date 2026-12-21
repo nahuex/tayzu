@@ -1,0 +1,16 @@
+// Gate D8 (design D11, Q97; Sev 3, trend only): tayzu.web.csp_violations per
+// tayzu.web.csp.directive spiking over the 2-day baseline. Reports are spoofable (ADR-0026),
+// so this never pages. A log search alert scans two days at most, so the baseline is the
+// previous two days: the rule evaluates the last hour (PT1H) and reads P2D (its query time
+// range override). The last hour is compared with the hourly mean of the 47 hours before it.
+// The result is a count per directive, a declared enum value.
+AppMetrics
+| where TimeGenerated > ago(2d)
+| where Name == "tayzu.web.csp_violations"
+| extend Directive = tostring(Properties["tayzu.web.csp.directive"])
+| summarize
+    Recent = sumif(Sum, TimeGenerated > ago(1h)),
+    Baseline = sumif(Sum, TimeGenerated <= ago(1h)) / 47.0
+    by Directive
+| where Recent >= 10 and Recent > 3.0 * Baseline
+| summarize Violations = sum(Recent) by Directive

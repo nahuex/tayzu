@@ -1,0 +1,99 @@
+# TAYZU_NET_002 (046 task 4.4, design D4 and D17; Resolved decision Q70): the
+# environment's VNET has the four subnets of D4, "subnets for the Container
+# Apps infrastructure, the database (delegated to
+# Microsoft.DBforPostgreSQL/flexibleServers), private endpoints and the
+# operator path (D17)", on the fixed address plan of Q70, the same in both
+# environments:
+#   VNET                              10.20.0.0/16
+#   Container Apps infrastructure     10.20.0.0/23
+#   database                          10.20.2.0/24
+#   private endpoints                 10.20.3.0/24
+#   Cloud Shell container (operator)  10.20.4.0/24
+#
+# Q70: the subnets are inline `subnet` blocks of the azurerm_virtual_network
+# (azurerm 5.14.0) with literal prefixes, so one resource carries the whole set
+# and the policy can require each kind. Checkov cannot require "a VNET with a
+# connected subnet of kind X" over separate azurerm_subnet resources: its
+# connection checks hold only when every connected resource matches.
+#
+# Each subnet is recognized by what Azure requires of it, and has exactly its
+# one prefix:
+#   - Container Apps infrastructure: delegated to Microsoft.App/environments
+#     (a workload-profiles environment, D3);
+#   - database: delegated to Microsoft.DBforPostgreSQL/flexibleServers;
+#   - private endpoints: private_endpoint_network_policies Enabled or
+#     NetworkSecurityGroupEnabled, without which its NSG (N11, TAYZU_NET_007)
+#     does not apply to private-endpoint traffic;
+#   - operator path, Cloud Shell's container subnet (D17, task 1.2): delegated
+#     to Microsoft.ContainerInstance/containerGroups.
+# TAYZU_NET_004 (the collector's IP restrictions, Q67) and TAYZU_NET_007 (the
+# NSGs, N11) admit these prefixes as sources; this policy ties each prefix to
+# its subnet.
+metadata:
+  id: 'TAYZU_NET_002'
+  name: 'The VNET has the infrastructure, delegated database, private-endpoint and operator subnets of the address plan'
+  category: 'NETWORKING'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_virtual_network'
+      attribute: 'address_space'
+      operator: 'equals'
+      value:
+        - '10.20.0.0/16'
+    # Container Apps infrastructure subnet.
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_virtual_network'
+      attribute: "subnet[?(@..service_delegation..name == 'Microsoft.App/environments' & @.address_prefixes[0] == '10.20.0.0/23')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_virtual_network'
+      attribute: "subnet[?(@..service_delegation..name == 'Microsoft.App/environments')].address_prefixes[1]"
+      operator: 'jsonpath_not_exists'
+    # Database subnet.
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_virtual_network'
+      attribute: "subnet[?(@..service_delegation..name == 'Microsoft.DBforPostgreSQL/flexibleServers' & @.address_prefixes[0] == '10.20.2.0/24')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_virtual_network'
+      attribute: "subnet[?(@..service_delegation..name == 'Microsoft.DBforPostgreSQL/flexibleServers')].address_prefixes[1]"
+      operator: 'jsonpath_not_exists'
+    # Private-endpoint subnet.
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_virtual_network'
+          attribute: "subnet[?(@.private_endpoint_network_policies == 'Enabled' & @.address_prefixes[0] == '10.20.3.0/24')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_virtual_network'
+          attribute: "subnet[?(@.private_endpoint_network_policies == 'NetworkSecurityGroupEnabled' & @.address_prefixes[0] == '10.20.3.0/24')]"
+          operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_virtual_network'
+      attribute: "subnet[?(@.private_endpoint_network_policies == 'Enabled')].address_prefixes[1]"
+      operator: 'jsonpath_not_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_virtual_network'
+      attribute: "subnet[?(@.private_endpoint_network_policies == 'NetworkSecurityGroupEnabled')].address_prefixes[1]"
+      operator: 'jsonpath_not_exists'
+    # Cloud Shell container subnet (the operator path).
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_virtual_network'
+      attribute: "subnet[?(@..service_delegation..name == 'Microsoft.ContainerInstance/containerGroups' & @.address_prefixes[0] == '10.20.4.0/24')]"
+      operator: 'jsonpath_exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_virtual_network'
+      attribute: "subnet[?(@..service_delegation..name == 'Microsoft.ContainerInstance/containerGroups')].address_prefixes[1]"
+      operator: 'jsonpath_not_exists'

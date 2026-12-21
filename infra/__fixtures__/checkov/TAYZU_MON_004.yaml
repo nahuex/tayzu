@@ -1,0 +1,96 @@
+# TAYZU_MON_004 (046 task 8.8, design D11; Resolved decisions Q13, Q98): every
+# alert rule names the one action group. D11: "One action group per
+# environment emailing the owner and the Visma GSOC channel [...]. Scheduled
+# query rules (v2) read `infra/alerts/alerts.json` and the `.kql` files;
+# metric alerts cover platform health and the collector." Observability
+# contract, "Alert rules (D11)": "Every rule notifies the environment's action
+# group." Spec requirement "Alerts watch the declared signals": "MUST notify
+# one action group that reaches the platform owner and the Visma GSOC
+# channel".
+#
+# azurerm 5.14.0:
+#   - azurerm_monitor_scheduled_query_rules_alert_v2: one `action` block whose
+#     `action_groups` holds exactly one element, a reference to an action
+#     group of the same module, `azurerm_monitor_action_group.<name>.id`;
+#   - azurerm_monitor_metric_alert: exactly one `action` block, whose
+#     `action_group_id` is such a reference;
+#   - both: `enabled` unset or true (a disabled rule notifies no one).
+#
+# Why a reference of the same module (measured on Checkov 3.4.6, task 8.8):
+# Checkov makes no connection across modules and does not render an id the
+# root builds from `data.*`, so a rule in another module than its action
+# group could not be told apart from a rule notifying some other group. Inside
+# one module the reference is rendered as its own text
+# (`azurerm_monitor_action_group.environment.id`) and graded by the jsonpath
+# filters below. A rule declared with a for_each over
+# `jsondecode(file(...))` (the manifest) is graded once, as the unexpanded
+# resource, which is what the action block of every instance is.
+#
+# What a YAML check cannot see, asserted by
+# apps/api/src/infra-monitoring.test.ts through an HCL reading of each
+# environment (apps/api/src/__fixtures__/alerts-infra.ts): that the tree
+# declares exactly one action group, in infra/modules/alerts, with the rules;
+# that every rule instance's action names that group; that every entry of
+# infra/alerts/alerts.json becomes exactly one rule, by name, with the
+# manifest's settings and its query; and that each rule evaluates its query's
+# measure column (Q103).
+#
+# Only the two rule types are graded (the `filter` condition). The jsonpath
+# regular expressions use character classes (`[.]`) instead of backslash
+# escapes, which Checkov's jsonpath parser mangles, and avoid `|`.
+metadata:
+  id: 'TAYZU_MON_004'
+  name: 'Every scheduled query rule and metric alert notifies exactly one action group of its own module'
+  category: 'LOGGING'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_monitor_scheduled_query_rules_alert_v2'
+        - 'azurerm_monitor_metric_alert'
+    - or:
+        # A scheduled query rule (v2).
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_scheduled_query_rules_alert_v2'
+              attribute: 'enabled'
+              operator: 'not_equals'
+              value: false
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_scheduled_query_rules_alert_v2'
+              attribute: 'action'
+              operator: 'length_equals'
+              value: 1
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_scheduled_query_rules_alert_v2'
+              attribute: 'action[*].action_groups[1]'
+              operator: 'jsonpath_not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_scheduled_query_rules_alert_v2'
+              attribute: "action[*].action_groups[?(@ =~ '^azurerm_monitor_action_group[.][A-Za-z0-9_-]+[.]id$')]"
+              operator: 'jsonpath_exists'
+        # A metric alert.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_metric_alert'
+              attribute: 'enabled'
+              operator: 'not_equals'
+              value: false
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_metric_alert'
+              attribute: 'action'
+              operator: 'length_equals'
+              value: 1
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_monitor_metric_alert'
+              attribute: "action[?(@.action_group_id =~ '^azurerm_monitor_action_group[.][A-Za-z0-9_-]+[.]id$')]"
+              operator: 'jsonpath_exists'

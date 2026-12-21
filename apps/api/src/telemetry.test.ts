@@ -23,6 +23,11 @@
  * - In test (`NODE_ENV=test`) the existing behavior is unchanged: no endpoint
  *   returns `undefined` without throwing (otel-export.int.test.ts).
  */
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { gunzipSync } from 'node:zlib';
+
+import { api } from '@opentelemetry/sdk-node';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { startTelemetry } from './telemetry.js';
@@ -106,4 +111,181 @@ describe('startup requires an OTLP endpoint outside test (Q41, D14)', () => {
     vi.stubEnv('NODE_ENV', 'test');
     expect(startTelemetry({ NODE_ENV: 'test' })).toBeUndefined();
   });
+});
+
+/**
+ * Task 3.5c of change 046 (design D8, Resolved decision Q100): "`apps/api/src/telemetry.test.ts`
+ * (or the file that already tests `startTelemetry`) covers the OTLP metric exporter selecting
+ * delta temporality for counters and histograms and cumulative for up-down counters".
+ *
+ * D8, metrics pipeline: "Counters and histograms arrive with delta temporality (Q100): the
+ * workloads' OTLP metric exporter prefers delta". The contract row "Delta temporality (Q100)":
+ * "exported as deltas at the source (`temporalityPreference: delta` in
+ * `apps/api/src/telemetry.ts` ...); the collector converts nothing; up-down counters and gauges
+ * stay as they are". Q100: the `azure_monitor` exporter writes each point's value to
+ * `AppMetrics` unchanged and the alert queries sum the points of a window, so a cumulative
+ * counter would fire every alert on every evaluation after its first increment.
+ *
+ * ## How the exporter is reached
+ *
+ * Through its observable effect, with no new seam: `startTelemetry` starts the SDK with its
+ * OTLP endpoint at an in-process receiver (as the test above and `otel-export.int.test.ts` do),
+ * the test records one value on each instrument kind through the global meter the SDK
+ * registers, and `shutdown` collects and exports once. The receiver reads each metric's
+ * `aggregationTemporality` from the OTLP/HTTP JSON body: `1` is `AGGREGATION_TEMPORALITY_DELTA`
+ * and `2` is `AGGREGATION_TEMPORALITY_CUMULATIVE`.
+ *
+ * - The SDK registers its meter provider globally, and an earlier `startTelemetry` of this file
+ *   leaves its (shut down) provider registered, so the global meter API is disabled first.
+ * - `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` is removed from the process environment,
+ *   so the preference comes from `telemetry.ts` alone (D8: "at the source").
+ *
+ * ## Why this fails right now
+ *
+ * `telemetry.ts` builds `new OTLPMetricExporter({ url })` with no `temporalityPreference`, so
+ * the SDK's default (cumulative) applies to every instrument: the counter and the histogram
+ * arrive with `aggregationTemporality` 2 instead of 1.
+ */
+describe('The OTLP metric exporter prefers delta temporality (046 task 3.5c, design D8, Q100)', () => {
+  /** OTLP `AggregationTemporality`, as the OTLP/HTTP JSON body encodes it. */
+  const AGGREGATION_TEMPORALITY_DELTA = 1;
+  const AGGREGATION_TEMPORALITY_CUMULATIVE = 2;
+  const METER = '@tayzu/api-telemetry-test';
+
+  interface Receiver {
+    readonly endpoint: string;
+    readonly received: { readonly path: string; readonly body: string }[];
+    close(): Promise<void>;
+  }
+
+  async function startReceiver(): Promise<Receiver> {
+    const received: { path: string; body: string }[] = [];
+    const server: Server = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        const raw = Buffer.concat(chunks);
+        const body = request.headers['content-encoding'] === 'gzip' ? gunzipSync(raw) : raw;
+        received.push({ path: request.url ?? '', body: body.toString('utf8') });
+        response.writeHead(200, { 'content-type': 'application/json' });
+        response.end('{}');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address() as AddressInfo;
+    return {
+      endpoint: `http://127.0.0.1:${String(port)}`,
+      received,
+      close: () =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => {
+            resolve();
+          });
+        }),
+    };
+  }
+
+  interface ExportedMetric {
+    readonly kind: 'sum' | 'histogram' | 'other';
+    readonly temporality: unknown;
+    readonly isMonotonic: unknown;
+  }
+
+  interface JsonAggregation {
+    aggregationTemporality?: number | string;
+    isMonotonic?: boolean;
+  }
+
+  /** Every metric of `METER` in the received OTLP/HTTP JSON metric exports, by name. */
+  function exportedMetrics(received: Receiver['received']): Map<string, ExportedMetric[]> {
+    const out = new Map<string, ExportedMetric[]>();
+    for (const item of received.filter((r) => r.path.endsWith('/v1/metrics'))) {
+      const parsed = JSON.parse(item.body) as {
+        resourceMetrics?: {
+          scopeMetrics?: {
+            scope?: { name?: string };
+            metrics?: { name?: string; sum?: JsonAggregation; histogram?: JsonAggregation }[];
+          }[];
+        }[];
+      };
+      for (const rm of parsed.resourceMetrics ?? []) {
+        for (const sm of rm.scopeMetrics ?? []) {
+          if (sm.scope?.name !== METER) continue;
+          for (const metric of sm.metrics ?? []) {
+            const aggregation = metric.sum ?? metric.histogram;
+            const kind = metric.sum ? 'sum' : metric.histogram ? 'histogram' : 'other';
+            const list = out.get(metric.name ?? '') ?? [];
+            list.push({
+              kind,
+              temporality: aggregation?.aggregationTemporality,
+              isMonotonic: aggregation?.isMonotonic,
+            });
+            out.set(metric.name ?? '', list);
+          }
+        }
+      }
+    }
+    return out;
+  }
+
+  it('the OTLP metric exporter selects delta temporality for counters and histograms and cumulative for up-down counters', async () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE', undefined);
+    const receiver = await startReceiver();
+    // The SDK registers its meter provider globally; drop any earlier registration first.
+    api.metrics.disable();
+    const telemetry = startTelemetry(prod({ OTEL_EXPORTER_OTLP_ENDPOINT: receiver.endpoint }));
+    try {
+      expect(telemetry, 'the SDK started').toBeDefined();
+      // GIVEN the SDK started by startTelemetry, WHEN one value is recorded on each instrument
+      // kind ...
+      const meter = api.metrics.getMeter(METER);
+      meter.createCounter('telemetry_test.counter').add(3);
+      meter.createHistogram('telemetry_test.histogram').record(5);
+      meter.createUpDownCounter('telemetry_test.up_down_counter').add(2);
+      meter
+        .createObservableUpDownCounter('telemetry_test.observable_up_down_counter')
+        .addCallback((result) => {
+          result.observe(4);
+        });
+    } finally {
+      // ... AND the SDK shuts down, which collects and exports once.
+      await telemetry?.shutdown();
+      api.metrics.disable();
+      await receiver.close();
+    }
+
+    const exported = exportedMetrics(receiver.received);
+    const only = (name: string): ExportedMetric | undefined => {
+      const list = exported.get(name) ?? [];
+      expect(list, `${name} exported once`).toHaveLength(1);
+      return list[0];
+    };
+
+    // THEN the counter and the histogram arrive as deltas ...
+    const counter = only('telemetry_test.counter');
+    expect(counter?.kind, 'telemetry_test.counter is a sum').toBe('sum');
+    expect(counter?.isMonotonic, 'telemetry_test.counter is monotonic').toBe(true);
+    expect(counter?.temporality, 'temporality of the counter').toBe(AGGREGATION_TEMPORALITY_DELTA);
+
+    const histogram = only('telemetry_test.histogram');
+    expect(histogram?.kind, 'telemetry_test.histogram is a histogram').toBe('histogram');
+    expect(histogram?.temporality, 'temporality of the histogram').toBe(
+      AGGREGATION_TEMPORALITY_DELTA,
+    );
+
+    // ... AND the up-down counters, synchronous and observable, stay cumulative.
+    for (const name of [
+      'telemetry_test.up_down_counter',
+      'telemetry_test.observable_up_down_counter',
+    ]) {
+      const upDown = only(name);
+      expect(upDown?.kind, `${name} is a sum`).toBe('sum');
+      expect(upDown?.isMonotonic, `${name} is not monotonic`).toBe(false);
+      expect(upDown?.temporality, `temporality of ${name}`).toBe(
+        AGGREGATION_TEMPORALITY_CUMULATIVE,
+      );
+    }
+  }, 20_000);
 });

@@ -1,0 +1,27 @@
+{
+  "alerts": [
+    {
+      "name": "fixture-query",
+      "kind": "scheduled_query",
+      "severity": 2,
+      "frequency": "PT5M",
+      "window": "PT15M",
+      "operator": "GreaterThan",
+      "threshold": 0,
+      "query": "AppTraces | summarize Events = count()",
+      "measure_column": "Events"
+    },
+    {
+      "name": "fixture-metric",
+      "kind": "metric",
+      "severity": 2,
+      "frequency": "PT5M",
+      "window": "PT15M",
+      "metric_namespace": "Microsoft.KeyVault/vaults",
+      "metric_name": "Availability",
+      "aggregation": "Average",
+      "operator": "LessThan",
+      "threshold": 99
+    }
+  ]
+}

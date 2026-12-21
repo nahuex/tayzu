@@ -1,0 +1,46 @@
+# TAYZU_KV_001 (046 task 5.3, design D4; Q8): the key vault authorizes
+# through Azure RBAC and cannot be purged, with 90 days of soft delete. D4:
+# "**Key Vault**: RBAC authorization, purge protection, 90-day soft delete,
+# public network access disabled, a private endpoint." Public network access
+# and the private endpoint are TAYZU_NET_001 and TAYZU_NET_005; D5 scopes the
+# workloads' `Key Vault Secrets User` roles to each secret, which needs RBAC
+# authorization (group 7).
+#
+# azurerm 5.14.0 (its provider schema), azurerm_key_vault:
+#   - rbac_authorization_enabled = true. In 5.14.0 it is a required bool; the
+#     4.x name enable_rbac_authorization no longer exists, so a vault that
+#     sets only the old name fails;
+#   - purge_protection_enabled = true, declared (the provider's default is
+#     false);
+#   - soft_delete_retention_days = 90, declared (Azure's default is 90, but
+#     D4 names it, so it is not left to a default; the retention cannot be
+#     changed after creation).
+# Network ACLs are not this policy: D4 disables public network access
+# instead (TAYZU_NET_001).
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-vault.test.ts:
+# that the root declares exactly one vault, so the policy is never vacuous.
+metadata:
+  id: 'TAYZU_KV_001'
+  name: 'The key vault has RBAC authorization, purge protection and 90-day soft delete'
+  category: 'IAM'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_key_vault'
+      attribute: 'rbac_authorization_enabled'
+      operator: 'equals'
+      value: true
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_key_vault'
+      attribute: 'purge_protection_enabled'
+      operator: 'equals'
+      value: true
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_key_vault'
+      attribute: 'soft_delete_retention_days'
+      operator: 'equals'
+      value: 90

@@ -1,0 +1,120 @@
+# TAYZU_APP_005 (046 task 6.6, design D6, D8; Q26, Q44, Q67): the telemetry
+# collector runs exactly one replica, under its own identity, behind an HTTPS
+# ingress that the VNET reaches and nothing public does, restricted to the
+# Container Apps infrastructure subnet and Cloud Shell's container subnet.
+#
+# D6: "**Collector app** (Q26, Q44): one internal app, `minReplicas 1`,
+# `maxReplicas 1` (kept at one, the loss of which D11 alerts on), with its own
+# identity, receiving OTLP/HTTP on the environment-only HTTPS ingress,
+# reachable from the VNET only (`external_enabled = true` inside the internal
+# environment, IP security restrictions admitting the Container Apps and
+# Cloud Shell subnets, Q67)". Q67: "IP security restrictions that admit only
+# the Container Apps infrastructure subnet and the Cloud Shell container
+# subnet".
+#
+# azurerm 5.14.0, azurerm_container_app named tayzu-otel-collector (the
+# `tayzu-<workload>` name of D6; every other app passes, the API is
+# TAYZU_APP_001 to TAYZU_APP_003):
+#   - template.min_replicas = 1 and template.max_replicas = 1, both declared
+#     (unset, Azure scales to zero and up to 10);
+#   - an ingress with external_enabled = true (inside the internal
+#     environment of TAYZU_NET_003 that is the VNET, never the internet), an
+#     HTTP transport (not `tcp`, which has no TLS termination) and no
+#     allow_insecure_connections = true, so the ingress serves HTTPS only;
+#   - exactly two ingress.ip_security_restriction blocks, both `Allow` (an
+#     Allow list denies every other source), one for 10.20.0.0/23 and one for
+#     10.20.4.0/24, the prefixes that TAYZU_NET_002 ties to the Container Apps
+#     and Cloud Shell subnets (as TAYZU_NET_004, which this restates for the
+#     collector as task 6.6 requires);
+#   - identity.type = UserAssigned with exactly one identity in
+#     identity.identity_ids (its own, never a system-assigned identity).
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-containers.test.ts:
+#   - that the root declares the collector app, so the policy is never
+#     vacuous;
+#   - that the one identity is the collector's own (the manifest's
+#     tayzu-otel-collector entry, used by no other workload), that the ranges
+#     equal the two subnets' prefixes read from infra/modules/network, and
+#     that every app and job pulls from the registry with its own identity
+#     (text rules over the HCL).
+# What infra-workloads.test.ts asserts: the image carries the configuration
+# of group 3 and the app does not replace it, the ingestion connection string
+# is a Key Vault reference read by the collector's identity, and every other
+# workload's OTLP endpoint is the collector.
+metadata:
+  id: 'TAYZU_APP_005'
+  name: 'The collector runs one replica under its own identity, behind an HTTPS ingress restricted to the application and operator subnets'
+  category: 'NETWORKING'
+definition:
+  or:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app'
+      attribute: 'name'
+      operator: 'not_equals'
+      value: 'tayzu-otel-collector'
+    - and:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'template.min_replicas'
+          operator: 'equals'
+          value: 1
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'template.max_replicas'
+          operator: 'equals'
+          value: 1
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'ingress.external_enabled'
+          operator: 'equals'
+          value: true
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'ingress.allow_insecure_connections'
+          operator: 'not_equals'
+          value: true
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'ingress.transport'
+          operator: 'not_equals'
+          value: 'tcp'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'ingress.ip_security_restriction'
+          operator: 'length_equals'
+          value: 2
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'ingress.ip_security_restriction[*].action'
+          operator: 'jsonpath_equals'
+          value: 'Allow'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: "ingress.ip_security_restriction[?(@.ip_address_range == '10.20.0.0/23')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: "ingress.ip_security_restriction[?(@.ip_address_range == '10.20.4.0/24')]"
+          operator: 'jsonpath_exists'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'identity.type'
+          operator: 'equals'
+          value: 'UserAssigned'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app'
+          attribute: 'identity.identity_ids'
+          operator: 'length_equals'
+          value: 1

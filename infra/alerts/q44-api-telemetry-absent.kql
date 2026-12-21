@@ -1,0 +1,9 @@
+// Gate Q44 (design D11, Sev 1): no telemetry from the API in the window (PT15M, evaluated
+// every PT5M). The API's service.name lands in AppRoleName; the API keeps at least one replica
+// running, so silence means its telemetry is lost on the way. This reads the Application
+// Insights tables themselves, not the collector's self-metrics, so it fires even when the
+// collector is down and reports nothing. The rule fires when the count is below one; the
+// result is a single count.
+union AppRequests, AppTraces, AppMetrics
+| where AppRoleName == "tayzu-api"
+| summarize ApiSignals = count()

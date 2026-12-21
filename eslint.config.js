@@ -150,7 +150,11 @@ export default defineConfig(
     extends: [js.configs.recommended, tseslint.configs.strictTypeChecked],
     languageOptions: {
       parserOptions: {
-        projectService: { allowDefaultProject: ['scripts/ci/*.ts'] },
+        // scripts/ci/*.ts belong to no tsconfig; the default (8) is below their count.
+        projectService: {
+          allowDefaultProject: ['scripts/ci/*.ts'],
+          maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 16,
+        },
         tsconfigRootDir: import.meta.dirname,
       },
     },
@@ -219,6 +223,13 @@ export default defineConfig(
     // Plain JavaScript (this config file) is not part of any tsconfig.
     files: ['**/*.js'],
     extends: [tseslint.configs.disableTypeChecked],
+  },
+  {
+    // CommonJS, part of no tsconfig: the pnpm install hook `.pnpmfile.cjs` (046 Q61).
+    files: ['**/*.cjs'],
+    extends: [js.configs.recommended],
+    languageOptions: { sourceType: 'commonjs' },
+    linterOptions: { reportUnusedDisableDirectives: 'error' },
   },
   {
     // 003 Q46: the source of `/theme-init.js`, a classic browser script (no

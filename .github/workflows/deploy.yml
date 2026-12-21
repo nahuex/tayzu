@@ -1,0 +1,491 @@
+# The deployment workflow (change 046, design D9; Resolved decisions Q12, Q29,
+# Q42, Q46, Q74, Q91, Q108, Q109, Q116 and Q117; tasks 9.1 to 9.5).
+#
+# A pull request that touches infra/** plans the sandbox only (Q109), so the
+# production state is never decrypted for unmerged code (Q118). A dispatch first
+# builds and pushes the three images by commit, also tagged master (Q116), then
+# plans the chosen environment with their digests, uploads the encrypted plan
+# file, applies exactly that file after the deploy-<env> review (Q12, Q46), and
+# releases those same digests, building nothing: the migrations run as an Azure
+# Container Apps Job and are awaited (J1; the runner cannot reach the private
+# database, Q28), and then the jobs and the API are rolled by @sha256: digest
+# (N3) and a smoke request goes through Front Door. A pull request plans with
+# the digests running now, else the master tag's digest, else none (Q116).
+#
+# Each job runs with its own identity (D5, Q46): plan, apply and release, each
+# with its client id in its own GitHub environment (plan-<env>, deploy-<env>,
+# release-<env>) as a variable, since a client id is an identifier, not a secret
+# (b8). The only secret is the database administrator password, and only the
+# apply reads it (Q74). No job that holds an OIDC token runs the setup action or
+# a repository script: the shell text below is the reviewed code, and images are
+# built only inside `docker build` (b7). Inputs reach the steps only through
+# `env`, never as an expression inside `run:` (N5).
+#
+# Every job that logs in to Azure is inert until vars.TAYZU_DEPLOY_ENABLED is
+# 'true' (Q29); 049 sets it once the second human reviews the environments.
+
+name: Deploy
+
+on:
+  pull_request:
+    paths:
+      - 'infra/**'
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: The target environment
+        type: choice
+        required: true
+        options:
+          - sandbox
+          - production
+
+permissions:
+  contents: read
+
+# One run per environment at a time, never cancelled half-way through an apply
+# or a release. A pull request has no input, so it queues behind the sandbox.
+concurrency:
+  group: deploy-${{ inputs.environment || 'sandbox' }}
+  cancel-in-progress: false
+
+env:
+  TARGET_ENVIRONMENT: ${{ inputs.environment || 'sandbox' }}
+  # The OpenTofu pin and linux-amd64 checksum of scripts/ci/infra-check.sh (D2).
+  TOFU_VERSION: '1.13.9'
+  TOFU_SHA256: b34b327cc1ef07178207b6f2cd1f5276537d3e5b7be316500f6dac50d4c0a857
+
+jobs:
+  images:
+    name: Build and push the images
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      checks: read
+      id-token: write
+    # The release identity, which holds AcrPush (Q46). It holds an OIDC token,
+    # so it runs no repository script; the CI image job of the same commit scans
+    # the images, and this job refuses to run unless that job passed (b7, Q116,
+    # Q117).
+    environment: release-${{ inputs.environment || 'sandbox' }}
+    env:
+      REGISTRY: ${{ vars.REGISTRY_LOGIN_SERVER }}
+    outputs:
+      app_digest: ${{ steps.push.outputs.app_digest }}
+      sidecar_digest: ${{ steps.push.outputs.sidecar_digest }}
+      collector_digest: ${{ steps.push.outputs.collector_digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Q117 F3: fail unless CI's image job (smoke, SBOM, vulnerability scan)
+      # concluded success for this very commit. The workflow's own token reads
+      # the check runs; no secret is involved.
+      - name: Require the CI image job to have concluded success for this commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          conclusion="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" --jq '.check_runs[] | select(.name == "Images (smoke, SBOM, vulnerability scan)") | .conclusion')"
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::the CI image job did not conclude success for $GITHUB_SHA"
+            exit 1
+          fi
+
+      # Q117 F2: build before the Azure login, so no Azure or registry
+      # credential is on the runner while a Dockerfile runs.
+      - name: Build the three images, tagged by commit
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -f Dockerfile -t "$REGISTRY/tayzu-api:$GITHUB_SHA" .
+          docker build -f config/cerbos/Dockerfile -t "$REGISTRY/tayzu-cerbos:$GITHUB_SHA" .
+          docker build -f config/otel-collector/Dockerfile -t "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" .
+
+      - name: Azure login (OIDC, the release identity)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # The tag is the commit, plus master for the pull-request plan's fallback;
+      # the plan and the release use the digest the push returned (N3, Q116).
+      - name: Push the three images, tagged by commit and master
+        id: push
+        shell: bash
+        run: |
+          set -euo pipefail
+          az acr login --name "${REGISTRY%%.*}"
+          docker tag "$REGISTRY/tayzu-api:$GITHUB_SHA" "$REGISTRY/tayzu-api:master"
+          docker tag "$REGISTRY/tayzu-cerbos:$GITHUB_SHA" "$REGISTRY/tayzu-cerbos:master"
+          docker tag "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA" "$REGISTRY/tayzu-otel-collector:master"
+          docker push "$REGISTRY/tayzu-api:$GITHUB_SHA"
+          docker push "$REGISTRY/tayzu-cerbos:$GITHUB_SHA"
+          docker push "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA"
+          docker push "$REGISTRY/tayzu-api:master"
+          docker push "$REGISTRY/tayzu-cerbos:master"
+          docker push "$REGISTRY/tayzu-otel-collector:master"
+          app="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-api:$GITHUB_SHA")"
+          sidecar="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-cerbos:$GITHUB_SHA")"
+          collector="$(docker inspect --format '{{index .RepoDigests 0}}' "$REGISTRY/tayzu-otel-collector:$GITHUB_SHA")"
+          echo "app_digest=${app#*@}" >> "$GITHUB_OUTPUT"
+          echo "sidecar_digest=${sidecar#*@}" >> "$GITHUB_OUTPUT"
+          echo "collector_digest=${collector#*@}" >> "$GITHUB_OUTPUT"
+
+  plan:
+    name: Plan
+    needs: images
+    # A pull request skips the images job; the plan still runs then (Q116).
+    # A dispatch plans only from master: production's state is never decrypted for unmerged code (Q118).
+    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/master')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Q42: the second human reviews every plan, "prevent self-review" on.
+    environment: plan-${{ inputs.environment || 'sandbox' }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_USE_AZUREAD: 'true'
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      STATE_STORAGE_ACCOUNT: ${{ vars.STATE_STORAGE_ACCOUNT }}
+      STATE_CONTAINER: ${{ vars.STATE_CONTAINER }}
+      # The root variables with no default that no tfvars file sets: they are
+      # never committed and come from the plan-<env> environment's variables.
+      # The administrator password is not among them (Q74).
+      TF_VAR_state_encryption_vault_uri: ${{ vars.TF_VAR_STATE_ENCRYPTION_VAULT_URI }}
+      TF_VAR_state_encryption_key_name: ${{ vars.TF_VAR_STATE_ENCRYPTION_KEY_NAME }}
+      TF_VAR_public_host_name: ${{ vars.TF_VAR_PUBLIC_HOST_NAME }}
+      TF_VAR_visma_connect_discovery_url: ${{ vars.TF_VAR_VISMA_CONNECT_DISCOVERY_URL }}
+      TF_VAR_visma_connect_client_id: ${{ vars.TF_VAR_VISMA_CONNECT_CLIENT_ID }}
+      TF_VAR_operator_group_object_id: ${{ vars.TF_VAR_OPERATOR_GROUP_OBJECT_ID }}
+      TF_VAR_release_identity_principal_id: ${{ vars.TF_VAR_RELEASE_IDENTITY_PRINCIPAL_ID }}
+      TF_VAR_maintenance_identity_principal_id: ${{ vars.TF_VAR_MAINTENANCE_IDENTITY_PRINCIPAL_ID }}
+      TF_VAR_container_instance_principal_object_id: ${{ vars.TF_VAR_CONTAINER_INSTANCE_PRINCIPAL_OBJECT_ID }}
+      TF_VAR_alert_owner_email: ${{ vars.TF_VAR_ALERT_OWNER_EMAIL }}
+      TF_VAR_alert_gsoc_email: ${{ vars.TF_VAR_ALERT_GSOC_EMAIL }}
+      TF_VAR_monthly_budget_amount: ${{ vars.TF_VAR_MONTHLY_BUDGET_AMOUNT }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install OpenTofu (checksum verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="tofu_${TOFU_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$archive" \
+            "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/${archive}"
+          echo "${TOFU_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/tofu"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/tofu" tofu
+          echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
+
+      - name: Azure login (OIDC, the plan identity)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Q116: a dispatch plans with the digests the images job pushed.
+      - name: Take the pushed images (dispatch)
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          REGISTRY: ${{ vars.REGISTRY_LOGIN_SERVER }}
+          APP_DIGEST: ${{ needs.images.outputs.app_digest }}
+          SIDECAR_DIGEST: ${{ needs.images.outputs.sidecar_digest }}
+          COLLECTOR_DIGEST: ${{ needs.images.outputs.collector_digest }}
+        run: |
+          set -euo pipefail
+          echo "TF_VAR_application_image=$REGISTRY/tayzu-api@${APP_DIGEST}" >> "$GITHUB_ENV"
+          echo "TF_VAR_cerbos_image=$REGISTRY/tayzu-cerbos@${SIDECAR_DIGEST}" >> "$GITHUB_ENV"
+          echo "TF_VAR_otel_collector_image=$REGISTRY/tayzu-otel-collector@${COLLECTOR_DIGEST}" >> "$GITHUB_ENV"
+
+      # Q116: a pull request plans with the images running now, else the
+      # master tag's digest; with neither, the variable stays unset.
+      - name: Resolve the running images (pull request)
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          REGISTRY: ${{ vars.REGISTRY_LOGIN_SERVER }}
+          RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
+        run: |
+          set -euo pipefail
+          app="$(az containerapp show --name tayzu-api --resource-group "$RESOURCE_GROUP" \
+            --query "properties.template.containers[?name=='api'].image | [0]" \
+            --output tsv 2>/dev/null || true)"
+          sidecar="$(az containerapp show --name tayzu-api --resource-group "$RESOURCE_GROUP" \
+            --query "properties.template.containers[?name=='cerbos'].image | [0]" \
+            --output tsv 2>/dev/null || true)"
+          collector="$(az containerapp show --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \
+            --query "properties.template.containers[?name=='otel-collector'].image | [0]" \
+            --output tsv 2>/dev/null || true)"
+          if [ -z "$app" ]; then
+            digest="$(az acr manifest show-metadata --registry "${REGISTRY%%.*}" \
+              --name tayzu-api:master --query digest --output tsv 2>/dev/null || true)"
+            if [ -n "$digest" ]; then app="$REGISTRY/tayzu-api@$digest"; fi
+          fi
+          if [ -z "$sidecar" ]; then
+            digest="$(az acr manifest show-metadata --registry "${REGISTRY%%.*}" \
+              --name tayzu-cerbos:master --query digest --output tsv 2>/dev/null || true)"
+            if [ -n "$digest" ]; then sidecar="$REGISTRY/tayzu-cerbos@$digest"; fi
+          fi
+          if [ -z "$collector" ]; then
+            digest="$(az acr manifest show-metadata --registry "${REGISTRY%%.*}" \
+              --name tayzu-otel-collector:master --query digest --output tsv 2>/dev/null || true)"
+            if [ -n "$digest" ]; then collector="$REGISTRY/tayzu-otel-collector@$digest"; fi
+          fi
+          if [ -n "$app" ]; then echo "TF_VAR_application_image=$app" >> "$GITHUB_ENV"; fi
+          if [ -n "$sidecar" ]; then echo "TF_VAR_cerbos_image=$sidecar" >> "$GITHUB_ENV"; fi
+          if [ -n "$collector" ]; then echo "TF_VAR_otel_collector_image=$collector" >> "$GITHUB_ENV"; fi
+
+      # The plan takes no state lock: it only reads, and the apply that writes
+      # takes the lock and refuses a plan made from a stale state.
+      - name: Plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          tofu -chdir=infra init -input=false -lockfile=readonly \
+            -backend-config="storage_account_name=${STATE_STORAGE_ACCOUNT}" \
+            -backend-config="container_name=${STATE_CONTAINER}" \
+            -backend-config="key=${TARGET_ENVIRONMENT}.tfstate"
+          tofu -chdir=infra plan -input=false -lock=false -no-color \
+            -var-file="environments/${TARGET_ENVIRONMENT}.tfvars.json" \
+            -out=tfplan | tee "$RUNNER_TEMP/plan.txt"
+
+      # N5: the summary is the masked plan text only. The JSON rendering of a
+      # plan prints sensitive values in clear, so it is never produced.
+      - name: Plan summary (the masked tofu plan output only)
+        shell: bash
+        run: |
+          {
+            echo '```text'
+            cat "$RUNNER_TEMP/plan.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Q46, Q109: the plan file is encrypted by the state encryption (D2) and
+      # kept one day, long enough for the deploy-<env> review.
+      - name: Upload the encrypted plan file
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: tfplan
+          path: infra/tfplan
+          retention-days: 1
+          if-no-files-found: error
+
+  apply:
+    name: Apply the approved plan
+    needs: plan
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Q12: the second human approves the apply, "prevent self-review" on; the
+    # environment's deployment branches are limited to master (N4).
+    environment: deploy-${{ inputs.environment || 'sandbox' }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      ARM_USE_AZUREAD: 'true'
+      ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      STATE_STORAGE_ACCOUNT: ${{ vars.STATE_STORAGE_ACCOUNT }}
+      STATE_CONTAINER: ${{ vars.STATE_CONTAINER }}
+      # The state encryption reads its key again to decrypt the plan file; every
+      # other variable is inside the plan.
+      TF_VAR_state_encryption_vault_uri: ${{ vars.TF_VAR_STATE_ENCRYPTION_VAULT_URI }}
+      TF_VAR_state_encryption_key_name: ${{ vars.TF_VAR_STATE_ENCRYPTION_KEY_NAME }}
+      # Q74: the ephemeral administrator password reaches only the apply, from a
+      # secret of the deploy-<env> environment. An ephemeral variable is not
+      # stored in the plan file, so the apply supplies it.
+      TF_VAR_database_administrator_password: ${{ secrets.TF_VAR_DATABASE_ADMINISTRATOR_PASSWORD }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install OpenTofu (checksum verified)
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="tofu_${TOFU_VERSION}_linux_amd64.tar.gz"
+          curl -fsSLo "$RUNNER_TEMP/$archive" \
+            "https://github.com/opentofu/opentofu/releases/download/v${TOFU_VERSION}/${archive}"
+          echo "${TOFU_SHA256}  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/tofu"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/tofu" tofu
+          echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
+
+      - name: Download the approved plan file
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tfplan
+          path: infra
+
+      - name: Azure login (OIDC, the apply identity)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Q46: what the reviewer approved is what runs. There is no `tofu plan`
+      # here; a state that moved since the plan makes the apply fail.
+      - name: Apply exactly the approved plan file
+        shell: bash
+        run: |
+          set -euo pipefail
+          tofu -chdir=infra init -input=false -lockfile=readonly \
+            -backend-config="storage_account_name=${STATE_STORAGE_ACCOUNT}" \
+            -backend-config="container_name=${STATE_CONTAINER}" \
+            -backend-config="key=${TARGET_ENVIRONMENT}.tfstate"
+          tofu -chdir=infra apply -input=false tfplan
+
+  release:
+    name: Release
+    needs: [apply, images]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # The release identity: AcrPush, `Tayzu Release` on the apps and jobs, and
+    # `Tayzu Migration Starter` on tayzu-migrate only (Q46, Q91).
+    environment: release-${{ inputs.environment || 'sandbox' }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      REGISTRY: ${{ vars.REGISTRY_LOGIN_SERVER }}
+      RESOURCE_GROUP: ${{ vars.RESOURCE_GROUP }}
+      PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}
+      # Q116: the digests the images job pushed; the release builds nothing.
+      APP_DIGEST: ${{ needs.images.outputs.app_digest }}
+      SIDECAR_DIGEST: ${{ needs.images.outputs.sidecar_digest }}
+      COLLECTOR_DIGEST: ${{ needs.images.outputs.collector_digest }}
+    steps:
+      - name: Azure login (OIDC, the release identity)
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      # Q109: one YAML per app and job, read from Azure and given both images by
+      # digest, so that a single `--yaml` update makes one revision run both
+      # (J2); the collector app's YAML gets its one image the same way (Q114).
+      # `yq` is the mikefarah v4 binary preinstalled on GitHub's Ubuntu runners;
+      # nothing is installed for it.
+      #
+      # `show` returns the secrets without their values, so
+      # `.properties.configuration.secrets` is removed and the update leaves the
+      # secrets as they are; the read-only fields `--yaml` refuses are removed
+      # too. 049's rehearsal confirms that the update keeps the Key Vault secret
+      # references intact.
+      - name: Generate the revision YAML of every app and job
+        shell: bash
+        run: |
+          set -euo pipefail
+          export APP_IMAGE="$REGISTRY/tayzu-api@${APP_DIGEST}"
+          export SIDECAR_IMAGE="$REGISTRY/tayzu-cerbos@${SIDECAR_DIGEST}"
+          export COLLECTOR_IMAGE="$REGISTRY/tayzu-otel-collector@${COLLECTOR_DIGEST}"
+          mkdir -p "$RUNNER_TEMP/revisions"
+          for job in tayzu-migrate tayzu-cancel-org-deletion tayzu-orphan-marker-check \
+            tayzu-purge tayzu-purge-warning tayzu-rate-limit-prune; do
+            az containerapp job show --name "$job" --resource-group "$RESOURCE_GROUP" \
+              --output yaml > "$RUNNER_TEMP/revisions/$job.yaml"
+            yq -i '(.properties.template.containers[] | select(.name == "job")).image = strenv(APP_IMAGE)' \
+              "$RUNNER_TEMP/revisions/$job.yaml"
+          done
+          for job in tayzu-backfill-user-blueprint tayzu-reconcile-users; do
+            az containerapp job show --name "$job" --resource-group "$RESOURCE_GROUP" \
+              --output yaml > "$RUNNER_TEMP/revisions/$job.yaml"
+            yq -i '(.properties.template.containers[] | select(.name == "job")).image = strenv(APP_IMAGE)' \
+              "$RUNNER_TEMP/revisions/$job.yaml"
+            yq -i '(.properties.template.containers[] | select(.name == "cerbos")).image = strenv(SIDECAR_IMAGE)' \
+              "$RUNNER_TEMP/revisions/$job.yaml"
+          done
+          az containerapp show --name tayzu-api --resource-group "$RESOURCE_GROUP" \
+            --output yaml > "$RUNNER_TEMP/revisions/tayzu-api.yaml"
+          yq -i '(.properties.template.containers[] | select(.name == "api")).image = strenv(APP_IMAGE)' \
+            "$RUNNER_TEMP/revisions/tayzu-api.yaml"
+          yq -i '(.properties.template.containers[] | select(.name == "cerbos")).image = strenv(SIDECAR_IMAGE)' \
+            "$RUNNER_TEMP/revisions/tayzu-api.yaml"
+          az containerapp show --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \
+            --output yaml > "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
+          yq -i '(.properties.template.containers[] | select(.name == "otel-collector")).image = strenv(COLLECTOR_IMAGE)' \
+            "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
+          for file in "$RUNNER_TEMP"/revisions/*.yaml; do
+            yq -i 'del(.properties.configuration.secrets) |
+              del(.id) | del(.type) | del(.systemData) | del(.resourceGroup) |
+              del(.properties.provisioningState) | del(.properties.runningStatus) |
+              del(.properties.eventStreamEndpoint) | del(.properties.outboundIpAddresses) |
+              del(.properties.customDomainVerificationId) |
+              del(.properties.latestRevisionName) | del(.properties.latestRevisionFqdn) |
+              del(.properties.latestReadyRevisionName) |
+              del(.properties.configuration.ingress.fqdn)' "$file"
+          done
+
+      # J1: the migrations run first; anything but success stops the release
+      # before any job or the API moves to the new image.
+      - name: Run the migrations and wait for them
+        shell: bash
+        run: |
+          set -euo pipefail
+          az containerapp job update --name tayzu-migrate --resource-group "$RESOURCE_GROUP" \
+            --yaml "$RUNNER_TEMP/revisions/tayzu-migrate.yaml"
+          execution="$(az containerapp job start --name tayzu-migrate \
+            --resource-group "$RESOURCE_GROUP" --query name --output tsv)"
+          for _ in $(seq 1 120); do
+            status="$(az containerapp job execution show --name tayzu-migrate \
+              --resource-group "$RESOURCE_GROUP" --job-execution-name "$execution" \
+              --query properties.status --output tsv)"
+            case "$status" in
+              Succeeded) exit 0 ;;
+              Running | Processing | Unknown) sleep 10 ;;
+              *)
+                echo "The migration job ended as $status." >&2
+                exit 1
+                ;;
+            esac
+          done
+          echo "The migration job did not finish in time." >&2
+          exit 1
+
+      - name: Update the jobs' images
+        shell: bash
+        run: |
+          set -euo pipefail
+          for job in tayzu-backfill-user-blueprint tayzu-cancel-org-deletion \
+            tayzu-orphan-marker-check tayzu-purge tayzu-purge-warning \
+            tayzu-rate-limit-prune tayzu-reconcile-users; do
+            az containerapp job update --name "$job" --resource-group "$RESOURCE_GROUP" \
+              --yaml "$RUNNER_TEMP/revisions/$job.yaml"
+          done
+
+      # Q114: the collector moves first, so it runs before the new API sends to it.
+      - name: Update the collector revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          az containerapp update --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \
+            --yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
+
+      - name: Update the API revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          az containerapp update --name tayzu-api --resource-group "$RESOURCE_GROUP" \
+            --yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"
+
+      - name: Smoke request through Front Door
+        shell: bash
+        run: curl --fail --silent --show-error --max-time 30 "https://${PUBLIC_HOST}/healthz"

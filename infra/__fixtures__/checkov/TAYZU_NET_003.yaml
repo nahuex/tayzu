@@ -1,0 +1,48 @@
+# TAYZU_NET_003 (046 task 4.4, design D3 and D6; Q25, N8): the Container Apps
+# environment is internal and has no public endpoint. D3: "the Container Apps
+# environment is internal (workload profiles environment, Consumption
+# profile) and Front Door reaches it through Private Link, so the environment
+# has no public endpoint at all"; task 1.2 (N8): "public_network_access =
+# Disabled on the environment, which private endpoints require".
+#
+# azurerm 5.14.0, azurerm_container_app_environment:
+#   - internal_load_balancer_enabled = true (internal; needs the subnet);
+#   - infrastructure_subnet_id set (the environment is in the VNET);
+#   - public_network_access = "Disabled";
+#   - a workload_profile block of type Consumption (one block, or several).
+metadata:
+  id: 'TAYZU_NET_003'
+  name: 'The Container Apps environment is internal, with a workload profile and no public access'
+  category: 'NETWORKING'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app_environment'
+      attribute: 'internal_load_balancer_enabled'
+      operator: 'equals'
+      value: true
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app_environment'
+      attribute: 'infrastructure_subnet_id'
+      operator: 'exists'
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_container_app_environment'
+      attribute: 'public_network_access'
+      operator: 'equals'
+      value: 'Disabled'
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app_environment'
+          attribute: 'workload_profile.workload_profile_type'
+          operator: 'equals'
+          value: 'Consumption'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_container_app_environment'
+          attribute: 'workload_profile.*.workload_profile_type'
+          operator: 'equals'
+          value: 'Consumption'

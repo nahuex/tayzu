@@ -1,0 +1,12 @@
+// Self-test fixture (046 task 8.4): every name below is declared by a contract module or is an
+// allowlisted collector self-metric, so the checker reports nothing.
+// catalog: tayzu.catalog.context.rejections; identity: tayzu.web.csp_violations.
+let since = ago(15m);
+AppMetrics
+| where TimeGenerated > since
+| where Name in ("tayzu.catalog.context.rejections", "tayzu.web.csp_violations", "otelcol_exporter_queue_size", "otelcol_exporter_queue_capacity")
+| where tostring(Properties['tayzu.catalog.outcome']) == "server_error"
+| union (AppTraces | where Properties["event.name"] in ("catalog.security.reserved_identifier_denied", "auth.rate_limit.prune_completed", "identity.internal_error"))
+| union (AppDependencies | where Name == "authz.check" and AppRoleName == "tayzu-api")
+| extend source = "https://auth.example.invalid/@tayzu/catalog", path = Properties.tayzu
+| summarize count() by Name

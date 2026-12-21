@@ -3,7 +3,7 @@
  * authentication baseline hold", `002` VCDM M18): the DAST API scan MUST fail
  * when it sees no 2xx operation response, so a scan that only ever received
  * 401 or 415 cannot pass silently. The SSO, back-channel and re-auth surfaces
- * are deferred to `010` (design Risks).
+ * are deferred to the first deployment (`049`) (design Risks).
  *
  * This file lives in `apps/api/src` only because the Vitest projects glob
  * `src/**`; `scripts/ci` is outside every package (like `zap-seed.test.ts`).
@@ -305,5 +305,159 @@ describe('DAST API scan coverage and the exclusion list (045 task 8.2)', () => {
     const coverage = assertDastCoverage(report(scanned));
     expect(coverage.operationResponses).toBe(scanned.length);
     expect(coverage.successResponses).toBe(scanned.length);
+  });
+});
+
+/**
+ * `046` task 11.3 (design D13; Resolved decision Q110, open to Checkpoint 2): the
+ * coverage check covers the identity operations one by one.
+ *
+ * Spec `identity-lifecycle-and-org-admin`: the scan MUST fail when an identity
+ * operation that is not excluded receives no 2xx response, or when a new
+ * operation of the document is neither scanned nor excluded. Scenario "An
+ * unlisted new operation fails the scan": WHEN the identity document gains an
+ * operation that is neither scanned with a 2xx response nor in the exclusions
+ * list, THEN the coverage check fails and names the operation.
+ *
+ * ## Production symbol expected
+ *
+ * ```ts
+ * // scripts/ci/dast-coverage.ts
+ * // Every operation of `document` that is not in `exclusions` (matched by
+ * // method and path template) must have at least one 2xx response in `report`
+ * // (the `api_messages.json` shape above), matched by method and by the request
+ * // path against the template (`{name}` is one path segment). Throws an Error
+ * // whose message starts with `DAST ` and names each uncovered operation as
+ * // `METHOD /template`; the message never carries a concrete URI or value.
+ * export function assertOperationCoverage(
+ *   document: unknown,
+ *   exclusions: readonly { readonly method: string; readonly path: string }[],
+ *   report: unknown,
+ * ): void;
+ * ```
+ */
+describe('DAST identity scan: per-operation 2xx coverage (046 task 11.3, design D13)', () => {
+  const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
+  const methods = new Set(['get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace']);
+  const TARGET = 'zapTargetUser0000000000000000001';
+
+  type Document = { paths: Record<string, Record<string, unknown>> };
+  type Exclusion = { readonly method: string; readonly path: string };
+
+  interface OperationCoverageModule {
+    readonly assertOperationCoverage: (
+      document: unknown,
+      exclusions: readonly Exclusion[],
+      report: unknown,
+    ) => void;
+  }
+  const load = async (): Promise<OperationCoverageModule> =>
+    (await import('../../../scripts/ci/dast-coverage.js')) satisfies OperationCoverageModule;
+
+  function identityDocument(): Document {
+    return JSON.parse(
+      readFileSync(join(repoRoot, 'openapi', 'identity.openapi.json'), 'utf8'),
+    ) as Document;
+  }
+
+  function operations(document: Document): { method: string; path: string }[] {
+    return Object.entries(document.paths).flatMap(([path, item]) =>
+      Object.keys(item)
+        .filter((key) => methods.has(key.toLowerCase()))
+        .map((method) => ({ method: method.toUpperCase(), path })),
+    );
+  }
+
+  /** A concrete request path for a template: `{user}` is the target, any other parameter a placeholder. */
+  function concrete(path: string): string {
+    return path.replace(/\{user\}/g, TARGET).replace(/\{[^}]+\}/g, 'placeholder');
+  }
+
+  /** The one exclusion this file relies on: it is in the committed list (045 task 8.2). */
+  const exclusions: readonly Exclusion[] = [{ method: 'DELETE', path: '/v1/organization' }];
+  const isExcluded = (op: { method: string; path: string }): boolean =>
+    exclusions.some((entry) => entry.method === op.method && entry.path === op.path);
+
+  /** Every non-excluded operation once with a 401, then with a 2xx, except `skip`. */
+  function scanOf(document: Document, skip: readonly string[] = []): unknown {
+    const messages: Message[] = [];
+    for (const op of operations(document)) {
+      if (isExcluded(op)) continue;
+      messages.push(instance(op.method, concrete(op.path), 401, 'Unauthorized'));
+      if (skip.includes(`${op.method} ${op.path}`)) continue;
+      messages.push(instance(op.method, concrete(op.path), 200, 'OK'));
+    }
+    return report(messages);
+  }
+
+  it('passes when every non-excluded identity operation has a 2xx response and the excluded one none', async () => {
+    const { assertOperationCoverage } = await load();
+    const document = identityDocument();
+    expect(operations(document).some(isExcluded)).toBe(true);
+
+    expect(() => {
+      assertOperationCoverage(document, exclusions, scanOf(document));
+    }).not.toThrow();
+  });
+
+  it('a non-excluded identity operation with no 2xx fails, naming it', async () => {
+    const { assertOperationCoverage } = await load();
+    const document = identityDocument();
+    // POST on the same path answers 2xx: the method is part of the operation.
+    const missing = 'DELETE /v1/users/{user}/sso-account';
+    expect(operations(document).map((op) => `${op.method} ${op.path}`)).toContain(missing);
+
+    let message = '';
+    try {
+      assertOperationCoverage(document, exclusions, scanOf(document, [missing]));
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toMatch(/^DAST /);
+    expect(message).toContain(missing);
+    expect(message).not.toContain('POST /v1/users/{user}/sso-account');
+    // Counts and templates only: never the concrete URI.
+    expect(message).not.toContain(TARGET);
+    expect(message).not.toContain(ORIGIN);
+  });
+
+  it('a 2xx on an unsent site-tree node (status 0) or on another operation does not cover an operation', async () => {
+    const { assertOperationCoverage } = await load();
+    const document = identityDocument();
+    const missing = 'PUT /v1/users/{user}/status';
+    const scan = scanOf(document, [missing]) as { messages: Message[] };
+    scan.messages.push({
+      requestHeader: `PUT ${ORIGIN}${concrete('/v1/users/{user}/status')} HTTP/1.1`,
+      responseHeader: 'HTTP/1.0 0',
+    });
+
+    expect(() => {
+      assertOperationCoverage(document, exclusions, scan);
+    }).toThrow(missing);
+  });
+
+  it('An unlisted new operation fails the scan: a scratch document with an extra operation fails, naming it', async () => {
+    const { assertOperationCoverage } = await load();
+    const committed = identityDocument();
+    const scan = scanOf(committed);
+    const scratch: Document = {
+      paths: {
+        ...committed.paths,
+        '/v1/users/{user}/scratch-new-operation': { post: { operationId: 'scratch.new' } },
+      },
+    };
+
+    // The committed document passes with this scan; the extra operation alone fails it.
+    expect(() => {
+      assertOperationCoverage(committed, exclusions, scan);
+    }).not.toThrow();
+    let message = '';
+    try {
+      assertOperationCoverage(scratch, exclusions, scan);
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toMatch(/^DAST /);
+    expect(message).toContain('POST /v1/users/{user}/scratch-new-operation');
   });
 });

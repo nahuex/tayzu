@@ -9,7 +9,8 @@ This is a **backfill**. The decision has been part of the fixed stack in
 project started, but its ADR file was never written (`001-catalog-core`
 ticket T7). `003-catalog-ui-core`, the first change with a browser app, writes
 it with the original decision and what `003` built on it. ADR-0001 to
-ADR-0003, ADR-0005 and ADR-0006 are still recorded only in `project.md`.
+ADR-0003 and ADR-0006 are still recorded only in `project.md`; ADR-0005 was
+backfilled by `046` (issue #44).
 
 ## Context
 

@@ -1,0 +1,70 @@
+# TAYZU_ACR_002 (046 task 5.5, design D5; Q39, Q46, Q75, Q76): push only
+# through the pipeline's federated release identity. D5: "Push only through
+# the pipeline's federated release identity (`AcrPush`, its one push
+# assignment)"; the IaC declares "the release identity's `AcrPush` [...],
+# whose principal ids it reads from the required, uncommitted root variables
+# `release_identity_principal_id` and `maintenance_identity_principal_id`"
+# (Q76); the apply identity may give the release identity only "`AcrPush` on
+# the registry", to principals "of type `ServicePrincipal`" (Q46, Q75).
+#
+# azurerm 5.14.0, azurerm_role_assignment with role_definition_name =
+# "AcrPush":
+#   - its scope is a registry: connected to an azurerm_container_registry
+#     (its scope references the registry; Checkov makes no connection across
+#     modules, so the registry and its assignments share a module,
+#     infra/modules/identities);
+#   - its principal is not a workload identity: not connected to an
+#     azurerm_user_assigned_identity (D5: the workloads only pull);
+#   - principal_type = "ServicePrincipal", declared (the apply identity's
+#     condition restricts the principal type, Q46).
+# Every other role assignment passes this policy.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-registry.test.ts:
+#   - that the principal comes from var.release_identity_principal_id: a
+#     variable with no value renders as unknown, and Checkov then reports
+#     nothing for a condition on it, so each environment is scanned again with
+#     sentinel principal ids against the fixture policy TAYZU_ACR_902, which
+#     fails a literal principal or another variable (the maintenance one);
+#   - that there is exactly one AcrPush assignment: YAML cannot count, so the
+#     test counts the AcrPush assignments this policy evaluates.
+#
+# Only role assignments are graded (the `filter` condition): without it, Checkov's
+# connection conditions also grade the connected resources, and would fail
+# a compliant resource on the other end of an edge.
+metadata:
+  id: 'TAYZU_ACR_002'
+  name: 'AcrPush is granted only on the registry, to a service principal that is not a workload identity'
+  category: 'IAM'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_role_assignment'
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_role_assignment'
+          attribute: 'role_definition_name'
+          operator: 'not_equals'
+          value: 'AcrPush'
+        - and:
+            - cond_type: 'connection'
+              resource_types:
+                - 'azurerm_role_assignment'
+              connected_resource_types:
+                - 'azurerm_container_registry'
+              operator: 'exists'
+            - cond_type: 'connection'
+              resource_types:
+                - 'azurerm_role_assignment'
+              connected_resource_types:
+                - 'azurerm_user_assigned_identity'
+              operator: 'not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_assignment'
+              attribute: 'principal_type'
+              operator: 'equals'
+              value: 'ServicePrincipal'

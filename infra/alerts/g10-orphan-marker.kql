@@ -1,0 +1,10 @@
+// Gate G10 (design D11 and D19, Q96; Sev 1): any catalog.security.org_deletion_orphan_marker.
+// A log search alert scans two days at most, so it cannot join
+// catalog.audit.org_deletion_marker_seen with catalog.audit.org_deletion_requested over 15
+// days; the daily orphan-marker check job does that join and emits this event once per orphan
+// tenant. Any one pages: a purge marker exists that no deletion request explains. Read from
+// AppTraces by Properties["event.name"] (Q95); only the count leaves the query, never the
+// tenant.
+AppTraces
+| where tostring(Properties["event.name"]) == "catalog.security.org_deletion_orphan_marker"
+| summarize OrphanMarkers = count()

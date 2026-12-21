@@ -1,0 +1,42 @@
+{
+  "alerts": [
+    {
+      "name": "scratch-declared-query",
+      "gate": "G7",
+      "severity": 2,
+      "kind": "scheduled_query",
+      "query": "scratch-declared.kql",
+      "frequency": "PT5M",
+      "window": "PT15M",
+      "signals": [
+        "tayzu.catalog.context.rejections",
+        "tayzu.catalog.outcome",
+        "catalog.security.reserved_identifier_denied",
+        "auth.rate_limit.prune_completed",
+        "identity.internal_error",
+        "tayzu.web.csp_violations",
+        "authz.check",
+        "otelcol_exporter_queue_size",
+        "RestartCount"
+      ]
+    },
+    {
+      "name": "scratch-declared-metric",
+      "gate": "Q44",
+      "severity": 1,
+      "kind": "metric",
+      "metric_namespace": "Microsoft.App/containerApps",
+      "metric_name": "Replicas",
+      "signals": ["Replicas"]
+    },
+    {
+      "name": "scratch-declared-metric-namespace-case",
+      "gate": "Platform",
+      "severity": 2,
+      "kind": "metric",
+      "metric_namespace": "microsoft.keyvault/vaults",
+      "metric_name": "ServiceApiResult",
+      "signals": []
+    }
+  ]
+}

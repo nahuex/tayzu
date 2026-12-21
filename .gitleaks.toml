@@ -57,3 +57,35 @@ paths = [
   '''^apps/api/src/cerbos-attribute-keys\.int\.test\.ts$''',
 ]
 
+
+# Scoped allowlist for the made-up administrator passwords that the 046
+# TAYZU_DB_007 fixture (task 5.1) uses as its failing cases: a literal
+# password must be refused by the policy. They reach no server; each is
+# matched exactly, only in this file.
+[[allowlists]]
+description = "046 Checkov fixture: made-up database administrator passwords"
+condition = "AND"
+regexes = [
+  '''not\-a\-real\-password''',
+  '''reset\-out\-of\-band\-after\-the\-first\-apply''',
+]
+paths = [
+  '''^apps/api/src/__fixtures__/checkov-db-007/main\.tf$''',
+]
+
+# Scoped allowlist for the public id of Azure's built-in "Key Vault Secrets
+# User" role, which the 046 secrets-gate policy test (task 6.5) matches in
+# rendered role assignments, and the secret-scoped reads test (task 7.1)
+# matches in the identities module. It is a documented, tenant-independent
+# role definition id, not a credential; it is matched exactly, only in these
+# files. Approved by the human in chat on 2026-12-11 (both files).
+[[allowlists]]
+description = "046 infra tests: built-in Key Vault Secrets User role definition id"
+condition = "AND"
+regexes = [
+  '''4633458b\-17de\-408a\-b874\-0445c86b69e6''',
+]
+paths = [
+  '''^apps/api/src/infra-containers\.test\.ts$''',
+  '''^apps/api/src/infra-identities\.test\.ts$''',
+]

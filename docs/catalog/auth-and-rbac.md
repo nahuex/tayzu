@@ -937,6 +937,27 @@ and no error response. `identity.internal_error`,
 `auth.security.active_organization_rejected` and the two warning events are
 exempt from sampling and from drop rules, like every security event above.
 
+### Rate-limit prune signals (change 046)
+
+Change `046` (design D12 and "Observability contract", tasks 10.1 and 10.5)
+adds the signals of the daily prune of `auth.rate_limit`, declared in both
+contract modules and driven by `otel-smoke-check` (Resolved decision Q83). They
+carry no key, count per key, error text or SQL text.
+
+| Name                               | Kind                | Attributes                                                              | Purpose                                                                 |
+| ---------------------------------- | ------------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `auth.rate_limit.prune`            | Span, INTERNAL      | `error.type` (`internal`) on failure only                               | One prune run of `prune-rate-limit-job`                                 |
+| `tayzu.auth.rate_limit.pruned`     | Counter, `{record}` | none                                                                    | Records deleted, including those of a run that later failed             |
+| `tayzu.auth.rate_limit.prune_runs` | Counter, `{run}`    | `tayzu.auth.rate_limit.prune.outcome` (`completed`, `capped`, `failed`) | Prune runs, for the missed-run, capped-run and failed-run alerts        |
+| `auth.rate_limit.prune_completed`  | Log event, INFO     | none                                                                    | A run finished (a capped run too); its absence for 26 hours is an alert |
+| `auth.rate_limit.prune_failed`     | Log event, ERROR    | `error.type` (`internal`)                                               | A run failed; the alert                                                 |
+
+The prune age is seven days (`RATE_LIMIT_PRUNE_AGE_SECONDS` of `@tayzu/auth`),
+and `loadConfig` refuses any rate-limit or cap window longer than it, naming
+only the variable, so no record of an open window is pruned.
+Both log events are exempt from sampling and from drop rules, like every
+security event above.
+
 ### Exporting traces (OpenTelemetry SDK)
 
 `apps/api` starts the OpenTelemetry SDK in `main.ts`, before the app is

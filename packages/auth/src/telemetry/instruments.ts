@@ -81,3 +81,13 @@ export const principalRejectionsCounter = meter.createCounter(
   'tayzu.identity.principal_rejections',
   { unit: '{rejection}' },
 );
+
+/** 046 design.md, Metrics table: "Records deleted by the prune job" (design D12). */
+export const rateLimitPrunedCounter = meter.createCounter('tayzu.auth.rate_limit.pruned', {
+  unit: '{record}',
+});
+
+/** 046 design.md, Metrics table: "Prune runs, for the missed-run, capped-run and failed-run alerts". */
+export const rateLimitPruneRunsCounter = meter.createCounter('tayzu.auth.rate_limit.prune_runs', {
+  unit: '{run}',
+});

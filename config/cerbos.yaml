@@ -5,8 +5,10 @@
 # runtime-mutable policies in Phase 1), and fail-closed strict evaluation.
 # config/cerbos.production.yaml is the deployed version (change 048 design D10):
 # it must equal this file except for the audit backend, which there writes the
-# decision log to stdout (packages/authz/src/config.test.ts enforces it). This
-# copy keeps the `local` audit backend for local, CI and the sandbox.
+# decision log to stdout, and the listen addresses, which there bind loopback
+# only (change 046 design D7, Q50); packages/authz/src/config.test.ts enforces
+# it. This copy keeps the `local` audit backend for local, CI and the sandbox,
+# and listens on every interface so that the Docker setup can publish the ports.
 server:
   httpListenAddr: ':3592'
   grpcListenAddr: ':3593'
@@ -19,6 +21,11 @@ storage:
 
 engine:
   strictEvaluation: true
+
+# 046 Q62: no anonymous usage telemetry to telemetry.cerbos.dev, so the engine
+# makes no outbound call.
+telemetry:
+  disabled: true
 
 audit:
   enabled: true

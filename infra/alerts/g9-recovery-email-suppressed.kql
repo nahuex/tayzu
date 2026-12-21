@@ -1,0 +1,16 @@
+// Gate G9 (design D11, Sev 2): the volume of catalog.security.recovery_email_suppressed per
+// tayzu.identity.recovery.suppression reason, above the environment's threshold per reason.
+// The caps (recipient, address, global) firing in volume mean someone is driving the reset
+// form; the two failure reasons are also alerted on any occurrence by
+// g9-recovery-email-delivery-failed. The event is read from AppTraces by
+// Properties["event.name"] (Q95). The result is a count per reason, a declared enum value.
+AppTraces
+| where tostring(Properties["event.name"]) == "catalog.security.recovery_email_suppressed"
+| extend Reason = tostring(Properties["tayzu.identity.recovery.suppression"])
+| where Reason in (
+    "recipient_cap",
+    "ip_cap",
+    "global_cap",
+    "provider_failure",
+    "dependency_failure")
+| summarize Suppressions = count() by Reason
