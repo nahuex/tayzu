@@ -48,7 +48,7 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       `@azure/communication-email` to `docs/security/dependencies.md` with license, steward and exit
       path. Verify: `pnpm install --frozen-lockfile` and `pnpm audit` pass, the lock file holds one
       `nodemailer` copy, and the Context and `dependencies.md` rows are in the PR.
-- [ ] 1.3 _(setup)_ The test relay harness of design D10, written by the `test-writer`: a Vitest
+- [x] 1.3 _(setup)_ The test relay harness of design D10, written by the `test-writer`: a Vitest
       global setup for `@tayzu/auth (unit)` that generates with `openssl`, into a temporary directory
       removed at teardown, a test CA, a `localhost` leaf, a leaf for another host name and a second
       untrusted CA, and fails with an explicit message when `openssl` is missing; and a helper that

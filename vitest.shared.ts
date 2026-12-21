@@ -24,8 +24,13 @@ const integrationFetchStub = fileURLToPath(new URL('./vitest.int.stub.mjs', impo
  *
  * The `int` project has a global setup that fails fast when `DATABASE_URL`
  * is missing. Vitest only runs it when the run contains integration tests.
+ * `unitGlobalSetup` adds global setup files to the `unit` project only, for
+ * example the test certificates of `@tayzu/auth`'s SMTP test relay (`050` D10).
  */
-export function definePackageConfig(name: string): UserWorkspaceConfig {
+export function definePackageConfig(
+  name: string,
+  opts: { readonly unitGlobalSetup?: readonly string[] } = {},
+): UserWorkspaceConfig {
   return defineProject({
     test: {
       name,
@@ -36,6 +41,7 @@ export function definePackageConfig(name: string): UserWorkspaceConfig {
             environment: 'node',
             include: [UNIT_TEST_GLOB],
             exclude: [...configDefaults.exclude, INTEGRATION_TEST_GLOB],
+            ...(opts.unitGlobalSetup ? { globalSetup: [...opts.unitGlobalSetup] } : {}),
             // Under Turborepo's parallel runs a cold dynamic import of a package
             // entry can pass 5 s (the default). A timeout is not an assertion.
             testTimeout: 15_000,
