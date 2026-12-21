@@ -127,7 +127,8 @@ jobs:
     name: Plan
     needs: images
     # A pull request skips the images job; the plan still runs then (Q116).
-    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled'
+    # A dispatch plans only from master: production's state is never decrypted for unmerged code (Q118).
+    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: plan-${{ inputs.environment || 'sandbox' }}

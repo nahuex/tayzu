@@ -2,7 +2,7 @@
 # Q42, Q46, Q74, Q91, Q108, Q109, Q116 and Q117; tasks 9.1 to 9.5).
 #
 # A pull request that touches infra/** plans the sandbox only (Q109), so the
-# production state is never decrypted for unmerged code. A dispatch first
+# production state is never decrypted for unmerged code (Q118). A dispatch first
 # builds and pushes the three images by commit, also tagged master (Q116), then
 # plans the chosen environment with their digests, uploads the encrypted plan
 # file, applies exactly that file after the deploy-<env> review (Q12, Q46), and
@@ -142,7 +142,8 @@ jobs:
     name: Plan
     needs: images
     # A pull request skips the images job; the plan still runs then (Q116).
-    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled'
+    # A dispatch plans only from master: production's state is never decrypted for unmerged code (Q118).
+    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/master')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Q42: the second human reviews every plan, "prevent self-review" on.

@@ -244,10 +244,45 @@ function jobCondition(job: YamlNode): string {
   return node === undefined ? '' : normalizeExpression(node.value);
 }
 
-/** True when the condition is a conjunction that contains `term` and is never negated. */
+/** The parts of `expression` split on `operator` outside parentheses, trimmed. */
+function splitTopLevel(expression: string, operator: '&&' | '||'): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < expression.length; i += 1) {
+    const char = expression[i];
+    if (char === '(') depth += 1;
+    else if (char === ')') depth -= 1;
+    else if (depth === 0 && expression.startsWith(operator, i)) {
+      parts.push(expression.slice(start, i).trim());
+      start = i + operator.length;
+      i += operator.length - 1;
+    }
+  }
+  parts.push(expression.slice(start).trim());
+  return parts;
+}
+
+/** The expression without one pair of parentheses that wraps all of it. */
+function unwrap(expression: string): string {
+  if (!expression.startsWith('(') || !expression.endsWith(')')) return expression;
+  const inner = expression.slice(1, -1);
+  let depth = 0;
+  for (const char of inner) {
+    if (char === '(') depth += 1;
+    else if (char === ')') depth -= 1;
+    if (depth < 0) return expression;
+  }
+  return depth === 0 ? inner.trim() : expression;
+}
+
+/**
+ * True when the condition is a conjunction, never negated, one of whose top-level conjuncts
+ * contains `term` and no `||` (a parenthesized disjunction elsewhere does not weaken it).
+ */
 function requiresTerm(condition: string, term: RegExp): boolean {
-  if (/\|\|/.test(condition) || /!(?!=)/.test(condition)) return false;
-  return term.test(condition);
+  if (/!(?!=)/.test(condition) || splitTopLevel(condition, '||').length > 1) return false;
+  return splitTopLevel(condition, '&&').some((part) => !/\|\|/.test(part) && term.test(part));
 }
 
 const ENABLED = /(?:vars\.TAYZU_DEPLOY_ENABLED == 'true'|'true' == vars\.TAYZU_DEPLOY_ENABLED)/;
@@ -2166,6 +2201,75 @@ function releaseFromImagesViolations(text: string): string[] {
 }
 
 // ---------------------------------------------------------------------------
+// Q118 (security review of Q109, Q116): the plan runs from master only on a dispatch.
+// ---------------------------------------------------------------------------
+
+interface RunContext {
+  event: string;
+  ref: string;
+}
+
+const EVENT_OR_REF =
+  /^(?:github\.(event_name|ref) == '([^']*)'|'([^']*)' == github\.(event_name|ref))$/;
+
+/**
+ * The value of a disjunction of `github.event_name` and `github.ref` equality tests in
+ * `context`, or undefined when a disjunct is anything else.
+ */
+function evaluateEventOrRef(expression: string, context: RunContext): boolean | undefined {
+  let result = false;
+  for (const disjunct of splitTopLevel(unwrap(expression), '||')) {
+    const match = EVENT_OR_REF.exec(unwrap(disjunct));
+    if (match === null) return undefined;
+    const field = match[1] ?? match[4];
+    const value = match[2] ?? match[3];
+    result ||= (field === 'event_name' ? context.event : context.ref) === value;
+  }
+  return result;
+}
+
+const DISPATCH_FROM_BRANCH: RunContext = { event: 'workflow_dispatch', ref: 'refs/heads/feature' };
+const DISPATCH_FROM_MASTER: RunContext = { event: 'workflow_dispatch', ref: 'refs/heads/master' };
+const PULL_REQUEST_RUN: RunContext = { event: 'pull_request', ref: 'refs/pull/1/merge' };
+
+const STAYING_TERMS: [label: string, term: RegExp][] = [
+  ['always()', /^always\(\)$/],
+  ["vars.TAYZU_DEPLOY_ENABLED == 'true'", new RegExp(`^${ENABLED.source}$`)],
+  ["needs.images.result != 'failure'", /^needs\.images\.result != 'failure'$/],
+  ["needs.images.result != 'cancelled'", /^needs\.images\.result != 'cancelled'$/],
+];
+
+function planRefGuardViolations(text: string): string[] {
+  const plan = single(parseYaml(text), 'plan-');
+  if (typeof plan === 'string') return [plan];
+  const condition = jobCondition(plan);
+  if (/!(?!=)/.test(condition) || splitTopLevel(condition, '||').length > 1) {
+    return [`the plan job's if: is not a conjunction (${condition})`];
+  }
+  const violations: string[] = [];
+  const conjuncts = splitTopLevel(condition, '&&');
+  for (const [label, term] of STAYING_TERMS) {
+    if (!conjuncts.some((part) => term.test(unwrap(part)))) {
+      violations.push(`the plan job's if: no longer requires ${label}`);
+    }
+  }
+  const guard = conjuncts.find(
+    (part) =>
+      PULL_REQUEST.test(part) &&
+      MASTER.test(part) &&
+      evaluateEventOrRef(part, DISPATCH_FROM_BRANCH) === false &&
+      evaluateEventOrRef(part, DISPATCH_FROM_MASTER) === true &&
+      evaluateEventOrRef(part, PULL_REQUEST_RUN) === true,
+  );
+  if (guard === undefined) {
+    violations.push(
+      "the plan job's if: has no conjunct (github.event_name == 'pull_request' || github.ref == 'refs/heads/master'): a dispatch from an unmerged branch decrypts its environment's state (Q118)",
+    );
+  }
+  return violations;
+}
+
+// ---------------------------------------------------------------------------
 // The cases.
 // ---------------------------------------------------------------------------
 
@@ -3443,6 +3547,67 @@ describe('Q117 the images job builds before any credential, and only after CI sc
         'an images job without checks: read',
         imagesCiCheckViolations,
         () => mutate(['      checks: read\n', '']),
+      ],
+    ],
+  );
+});
+
+describe('Q118 a dispatch plans only from master (amends Q109, Q116)', () => {
+  it("the plan job's if: keeps always(), vars.TAYZU_DEPLOY_ENABLED == 'true' and the needs.images.result tests, conjoined with (github.event_name == 'pull_request' || github.ref == 'refs/heads/master'), false for a workflow_dispatch from a non-master ref", () => {
+    expect(onRealFile(planRefGuardViolations)).toEqual([]);
+  });
+
+  selfTest(
+    {
+      planRefGuard: planRefGuardViolations,
+      enablement: enablementViolations,
+      planDispatchImages: planDispatchImagesViolations,
+    },
+    [
+      [
+        'a plan with no ref guard (the reviewed finding)',
+        planRefGuardViolations,
+        () =>
+          mutate([
+            " && (github.event_name == 'pull_request' || github.ref == 'refs/heads/master')",
+            '',
+          ]),
+      ],
+      [
+        'a guard that lets any dispatch through',
+        planRefGuardViolations,
+        () =>
+          mutate([
+            "(github.event_name == 'pull_request' || github.ref == 'refs/heads/master')",
+            "(github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')",
+          ]),
+      ],
+      [
+        'a guard that skips the pull request plan',
+        planRefGuardViolations,
+        () =>
+          mutate([
+            "(github.event_name == 'pull_request' || github.ref == 'refs/heads/master')",
+            "(github.ref == 'refs/heads/master')",
+          ]),
+      ],
+      [
+        'a guard joined by || to the other conditions',
+        planRefGuardViolations,
+        () =>
+          mutate([
+            "&& (github.event_name == 'pull_request' || github.ref",
+            "|| (github.event_name == 'pull_request' || github.ref",
+          ]),
+      ],
+      [
+        'a guard that replaces the existing conditions',
+        planRefGuardViolations,
+        () =>
+          mutate([
+            "    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled' && (",
+            '    if: (',
+          ]),
       ],
     ],
   );
