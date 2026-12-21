@@ -1,9 +1,9 @@
 # Proposal: 050-email-provider-migration
 
-**Status:** draft for Checkpoint 1. The provider (Q1) and the timing (Q2) were answered by the
+**Status:** Checkpoint 1 approved by the human in chat on 2026-12-21 ("apruebo"). The provider (Q1) and the timing (Q2) were answered by the
 human in chat on 2026-12-21, as were the vendor source (Q22), the sending domain (Q23) and the
-`project.md` amendment (Q24); the orchestrator's choices Q3 to Q21 of `design.md` wait for
-Checkpoint 1.
+`project.md` amendment (Q24); the orchestrator's choices Q3 to Q21 of `design.md` were accepted
+at Checkpoint 1.
 
 ## Why
 

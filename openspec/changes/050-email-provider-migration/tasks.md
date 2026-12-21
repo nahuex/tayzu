@@ -20,7 +20,7 @@ gates handed to `049` (design "Gates handed to `049`"). **This change has no dat
 no Cerbos policy change, so no task stops at Checkpoint 3**; a migration or policy change found
 necessary during implementation is asked in chat first and stops at Checkpoint 3 before any file is
 written. Tasks follow the Resolved decisions Q1 to Q24 of `design.md` and the answers to OQ1 to OQ3;
-a later answer becomes a row from Q22 on, and a task it changes is amended before it is started.
+a later answer becomes a row from Q25 on, and a task it changes is amended before it is started.
 After groups 2 and 4, the `observability-auditor` subagent checks that the declared names really
 exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
