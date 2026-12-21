@@ -14,7 +14,7 @@ import type { SMTPTransportOptions } from 'nodemailer/lib/smtp-transport';
 
 import { renderEmail } from './render-email.js';
 import { EmailProviderError, validateRecipient } from './sender.js';
-import type { EmailSender } from './sender.js';
+import type { EmailFailureClass, EmailSender } from './sender.js';
 
 /** Submission ports only (Q5): 587 with STARTTLS required, 465 with implicit TLS. */
 export type SmtpPort = 587 | 465;
@@ -47,6 +47,8 @@ const CONNECTION_TIMEOUT_MS = 5_000;
 const GREETING_TIMEOUT_MS = 5_000;
 const SOCKET_TIMEOUT_MS = 15_000;
 const DNS_TIMEOUT_MS = 5_000;
+/** The overall deadline of one send, after which the transport is closed (D5). */
+const SEND_DEADLINE_MS = 20_000;
 
 const MAX_HOST_LENGTH = 253;
 const MAX_SECRET_BYTES = 512;
@@ -146,6 +148,81 @@ function transportOptions(options: SmtpEmailSenderOptions): SMTPTransportOptions
   };
 }
 
+/**
+ * Node TLS certificate and protocol codes that `nodemailer` keeps as `originalCode` on an
+ * `ESOCKET` error during an implicit-TLS handshake (D5); `ERR_TLS_*` and `ERR_SSL_*` also count.
+ */
+const TLS_ORIGINAL_CODES: ReadonlySet<string> = new Set([
+  'CERT_CHAIN_TOO_LONG',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'CERT_REJECTED',
+  'CERT_REVOKED',
+  'CERT_SIGNATURE_FAILURE',
+  'CERT_UNTRUSTED',
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'EPROTO',
+  'ERROR_IN_CERT_NOT_AFTER_FIELD',
+  'ERROR_IN_CERT_NOT_BEFORE_FIELD',
+  'HOSTNAME_MISMATCH',
+  'INVALID_CA',
+  'INVALID_PURPOSE',
+  'PATH_LENGTH_EXCEEDED',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_DECODE_ISSUER_PUBLIC_KEY',
+  'UNABLE_TO_DECRYPT_CERT_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+]);
+
+function isTlsOriginalCode(code: string | undefined): boolean {
+  return (
+    code !== undefined &&
+    (TLS_ORIGINAL_CODES.has(code) || code.startsWith('ERR_TLS_') || code.startsWith('ERR_SSL_'))
+  );
+}
+
+function stringField(error: Error, name: string): string | undefined {
+  const value: unknown = Reflect.get(error, name);
+  return typeof value === 'string' ? value : undefined;
+}
+
+/**
+ * Maps a `nodemailer` failure to a D5 class from `code`, `responseCode`, `originalCode` and
+ * `command` only; the message and the reply text are never read.
+ */
+function classifySmtpFailure(error: unknown): EmailFailureClass {
+  if (!(error instanceof Error)) return 'other';
+  const code = stringField(error, 'code');
+  const originalCode = stringField(error, 'originalCode');
+  const command = stringField(error, 'command');
+  const responseCode: unknown = Reflect.get(error, 'responseCode');
+
+  if (code === 'EAUTH' || code === 'ENOAUTH') return 'authentication';
+  // A refused STARTTLS carries the relay's reply code, but it is a TLS failure.
+  if (code === 'ETLS') return 'tls';
+  if (typeof responseCode === 'number') {
+    const duringAuth = command?.toUpperCase().startsWith('AUTH') === true;
+    if (duringAuth) return 'authentication';
+    if (responseCode >= 400 && responseCode < 500) return 'transient_rejection';
+    if (responseCode >= 500 && responseCode < 600) return 'permanent_rejection';
+  }
+  switch (code) {
+    case 'ETIMEDOUT':
+      return 'timeout';
+    case 'ESOCKET':
+      return isTlsOriginalCode(originalCode) ? 'tls' : 'connection';
+    case 'ECONNECTION':
+    case 'EDNS':
+      return 'connection';
+    case 'EENVELOPE':
+      return 'permanent_rejection';
+    default:
+      return 'other';
+  }
+}
+
 export function createSmtpEmailSender(options: SmtpEmailSenderOptions): EmailSender {
   const transportFactory: SmtpTransportFactory =
     options.transportFactory ?? ((transport) => createTransport(transport));
@@ -155,6 +232,8 @@ export function createSmtpEmailSender(options: SmtpEmailSenderOptions): EmailSen
     async send(to, template) {
       const recipient = validateRecipient(to);
       const rendered = renderEmail(template);
+      // Aborting makes `nodemailer` close the SMTP connection of this send (D5 deadline).
+      const abort = new AbortController();
       const message: SendMailOptions = {
         from,
         to: { address: recipient },
@@ -163,13 +242,27 @@ export function createSmtpEmailSender(options: SmtpEmailSenderOptions): EmailSen
         text: rendered.text,
         html: rendered.html,
         xMailer: false,
+        signal: abort.signal,
       };
       const transport = transportFactory(transportOptions(options));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // The global `setTimeout`, not `AbortSignal.timeout`, so fake timers can drive it.
+      const deadline = new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(new EmailProviderError('timeout'));
+          abort.abort();
+        }, SEND_DEADLINE_MS);
+      });
+      const sending = transport.sendMail(message).then(
+        () => undefined,
+        (error: unknown) => {
+          throw new EmailProviderError(classifySmtpFailure(error));
+        },
+      );
       try {
-        await transport.sendMail(message);
-      } catch {
-        throw new EmailProviderError({ retryable: false });
+        await Promise.race([sending, deadline]);
       } finally {
+        clearTimeout(timer);
         transport.close();
       }
     },

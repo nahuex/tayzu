@@ -26,7 +26,7 @@ import {
   renderMfaResetNotice,
   renderPasswordChangedNotice,
 } from './recovery-notice-templates.js';
-import { InvalidRecipientError } from './sender.js';
+import { EmailProviderError, InvalidRecipientError } from './sender.js';
 import type { EmailTemplate } from './sender.js';
 import { createSmtpEmailSender } from './smtp-email-sender.js';
 
@@ -306,6 +306,193 @@ describe('createSmtpEmailSender message (050 task 2.4, design D1, Q26)', () => {
 
       expect(outcome, JSON.stringify(recipient)).toBeInstanceOf(InvalidRecipientError);
       expect(fake.events, JSON.stringify(recipient)).toEqual([]);
+    }
+  });
+});
+
+type FailureClass =
+  | 'timeout'
+  | 'connection'
+  | 'transient_rejection'
+  | 'tls'
+  | 'authentication'
+  | 'permanent_rejection'
+  | 'other';
+
+/** A `nodemailer`-shaped error: only `code`, `responseCode`, `originalCode` and `command` count. */
+function smtpError(
+  fields: {
+    readonly code?: string;
+    readonly responseCode?: number;
+    readonly originalCode?: string;
+    readonly command?: string;
+  },
+  message = `synthetic ${RECIPIENT} reply`,
+): Error {
+  return Object.assign(new Error(message), fields, { response: `999 ${RECIPIENT} reply` });
+}
+
+/** Every row of the design's class table (D5), with the sources task 1.2 recorded. */
+const CLASS_TABLE: readonly {
+  readonly name: string;
+  readonly thrown: unknown;
+  readonly failureClass: FailureClass;
+  readonly retryable: boolean;
+}[] = [
+  {
+    name: 'ETIMEDOUT',
+    thrown: smtpError({ code: 'ETIMEDOUT' }),
+    failureClass: 'timeout',
+    retryable: true,
+  },
+  {
+    name: 'ECONNECTION',
+    thrown: smtpError({ code: 'ECONNECTION' }),
+    failureClass: 'connection',
+    retryable: true,
+  },
+  {
+    name: 'ESOCKET with ECONNREFUSED',
+    thrown: smtpError({ code: 'ESOCKET', originalCode: 'ECONNREFUSED' }),
+    failureClass: 'connection',
+    retryable: true,
+  },
+  {
+    name: 'ESOCKET without originalCode',
+    thrown: smtpError({ code: 'ESOCKET' }),
+    failureClass: 'connection',
+    retryable: true,
+  },
+  {
+    name: 'EDNS',
+    thrown: smtpError({ code: 'EDNS' }),
+    failureClass: 'connection',
+    retryable: true,
+  },
+  {
+    name: '4xx on RCPT TO (EENVELOPE)',
+    thrown: smtpError({ code: 'EENVELOPE', responseCode: 451, command: 'RCPT TO' }),
+    failureClass: 'transient_rejection',
+    retryable: true,
+  },
+  {
+    name: '4xx on MAIL FROM',
+    thrown: smtpError({ code: 'EENVELOPE', responseCode: 452, command: 'MAIL FROM' }),
+    failureClass: 'transient_rejection',
+    retryable: true,
+  },
+  {
+    name: '4xx on DATA',
+    thrown: smtpError({ code: 'EMESSAGE', responseCode: 421, command: 'DATA' }),
+    failureClass: 'transient_rejection',
+    retryable: true,
+  },
+  {
+    name: 'ETLS',
+    thrown: smtpError({ code: 'ETLS', command: 'CONN' }),
+    failureClass: 'tls',
+    retryable: false,
+  },
+  {
+    name: 'ESOCKET with an untrusted certificate',
+    thrown: smtpError({ code: 'ESOCKET', originalCode: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' }),
+    failureClass: 'tls',
+    retryable: false,
+  },
+  {
+    name: 'ESOCKET with another host name',
+    thrown: smtpError({ code: 'ESOCKET', originalCode: 'ERR_TLS_CERT_ALTNAME_INVALID' }),
+    failureClass: 'tls',
+    retryable: false,
+  },
+  {
+    name: 'EAUTH 535',
+    thrown: smtpError({ code: 'EAUTH', responseCode: 535, command: 'AUTH PLAIN' }),
+    failureClass: 'authentication',
+    retryable: false,
+  },
+  {
+    name: 'EAUTH 454 (a 4xx inside AUTH)',
+    thrown: smtpError({ code: 'EAUTH', responseCode: 454, command: 'AUTH LOGIN' }),
+    failureClass: 'authentication',
+    retryable: false,
+  },
+  {
+    name: 'EAUTH missing credentials',
+    thrown: smtpError({ code: 'EAUTH', command: 'API' }),
+    failureClass: 'authentication',
+    retryable: false,
+  },
+  {
+    name: 'ENOAUTH',
+    thrown: smtpError({ code: 'ENOAUTH' }),
+    failureClass: 'authentication',
+    retryable: false,
+  },
+  {
+    name: '5xx on RCPT TO (EENVELOPE)',
+    thrown: smtpError({ code: 'EENVELOPE', responseCode: 550, command: 'RCPT TO' }),
+    failureClass: 'permanent_rejection',
+    retryable: false,
+  },
+  {
+    name: '5xx on DATA',
+    thrown: smtpError({ code: 'EMESSAGE', responseCode: 554, command: 'DATA' }),
+    failureClass: 'permanent_rejection',
+    retryable: false,
+  },
+  {
+    name: 'EENVELOPE without a reply',
+    thrown: smtpError({ code: 'EENVELOPE' }),
+    failureClass: 'permanent_rejection',
+    retryable: false,
+  },
+  {
+    name: 'an unknown code',
+    thrown: smtpError({ code: 'EPROTOCOL' }),
+    failureClass: 'other',
+    retryable: false,
+  },
+  {
+    name: 'no code, a message that names a timeout (never read)',
+    thrown: new Error('ETIMEDOUT ECONNECTION 451 timeout'),
+    failureClass: 'other',
+    retryable: false,
+  },
+  { name: 'a thrown non-error', thrown: 'ETIMEDOUT', failureClass: 'other', retryable: false },
+];
+
+describe('createSmtpEmailSender failure classes (050 task 2.7, design D5)', () => {
+  it('maps every row of the class table from synthetic errors', async () => {
+    for (const row of CLASS_TABLE) {
+      const transportFactory = () => ({
+        sendMail: (): Promise<unknown> =>
+          // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- a thrown non-error is one of the rows.
+          Promise.reject(row.thrown),
+        close: (): void => undefined,
+      });
+      const sender = createSmtpEmailSender({
+        host: HOST,
+        port: 587,
+        username: USERNAME,
+        password: PASSWORD,
+        senderAddress: SENDER,
+        transportFactory,
+      });
+
+      const error = await sender.send(RECIPIENT, NOTICE).then(
+        () => 'sent',
+        (failure: unknown) => failure,
+      );
+
+      expect(error, row.name).toBeInstanceOf(EmailProviderError);
+      expect(error, row.name).toMatchObject({
+        message: 'The email provider failed to send the message.',
+        failureClass: row.failureClass,
+        retryable: row.retryable,
+      });
+      expect(error, row.name).not.toHaveProperty('cause');
+      expect(JSON.stringify(error), row.name).not.toContain(RECIPIENT);
     }
   });
 });

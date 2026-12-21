@@ -15,6 +15,10 @@ import type { SmtpTestCertPaths } from './smtp-test-certs.global-setup.js';
  * - `tls11-only`: STARTTLS offering only TLS 1.1.
  * - `untrusted-issuer`: STARTTLS with a `localhost` leaf from the untrusted CA.
  * - `wrong-host`: STARTTLS with a leaf for another host name, from the test CA.
+ * - `stall-after-ehlo`: plain TCP; greets, answers the first EHLO (advertising STARTTLS and
+ *   AUTH), records every later line and never answers again (050 task 2.8).
+ * - `close-after-ehlo`: plain TCP; greets, answers the first EHLO, and closes the connection
+ *   on the next command (050 task 2.7).
  */
 export type SmtpTestRelayMode =
   | 'starttls'
@@ -23,12 +27,19 @@ export type SmtpTestRelayMode =
   | 'silent'
   | 'tls11-only'
   | 'untrusted-issuer'
-  | 'wrong-host';
+  | 'wrong-host'
+  | 'stall-after-ehlo'
+  | 'close-after-ehlo';
+
+/** The modes served by a scripted plain-TCP relay instead of `smtp-server`. */
+type ScriptedMode = 'silent' | 'stall-after-ehlo' | 'close-after-ehlo';
 
 export interface SmtpTestRelayOptions {
   readonly mode: SmtpTestRelayMode;
   /** When set, AUTH (PLAIN, LOGIN) is required and only these credentials pass. */
   readonly auth?: { readonly username: string; readonly password: string };
+  /** When set, every RCPT TO is answered with this code and text (050 task 2.7). */
+  readonly rcptReply?: { readonly code: number; readonly message: string };
 }
 
 export interface SmtpTestRelayMessage {
@@ -52,6 +63,8 @@ export interface SmtpTestRelay {
   readonly messages: readonly SmtpTestRelayMessage[];
   /** TCP connections accepted (every mode). */
   readonly connections: number;
+  /** TCP connections closed, by either side (every mode). */
+  readonly closedConnections: number;
   close(): Promise<void>;
 }
 
@@ -80,24 +93,56 @@ function listen(server: Server): Promise<number> {
   });
 }
 
-async function startSilentRelay(): Promise<SmtpTestRelay> {
+function isScripted(mode: SmtpTestRelayMode): mode is ScriptedMode {
+  return mode === 'silent' || mode === 'stall-after-ehlo' || mode === 'close-after-ehlo';
+}
+
+async function startScriptedRelay(mode: ScriptedMode): Promise<SmtpTestRelay> {
   const sockets = new Set<Socket>();
+  const commands: string[] = [];
   let connections = 0;
+  let closedConnections = 0;
   const server = createServer((socket) => {
     connections += 1;
     sockets.add(socket);
     socket.on('error', () => undefined);
-    socket.on('close', () => sockets.delete(socket));
+    socket.on('close', () => {
+      closedConnections += 1;
+      sockets.delete(socket);
+    });
+    if (mode === 'silent') return;
+
+    let buffer = '';
+    let ehloAnswered = false;
+    socket.write('220 tayzu test relay ESMTP\r\n');
+    socket.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString('utf8');
+      for (let end = buffer.indexOf('\r\n'); end !== -1; end = buffer.indexOf('\r\n')) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        commands.push(line);
+        if (!ehloAnswered && /^EHLO /i.test(line)) {
+          ehloAnswered = true;
+          socket.write('250-localhost\r\n250-STARTTLS\r\n250 AUTH PLAIN LOGIN\r\n');
+        } else if (mode === 'close-after-ehlo' && ehloAnswered) {
+          socket.destroy();
+          return;
+        }
+      }
+    });
   });
   const port = await listen(server);
   return {
     host: HOST,
     port,
-    commands: [],
+    commands,
     authAttempts: [],
     messages: [],
     get connections() {
       return connections;
+    },
+    get closedConnections() {
+      return closedConnections;
     },
     close: () =>
       new Promise<void>((resolve) => {
@@ -109,7 +154,7 @@ async function startSilentRelay(): Promise<SmtpTestRelay> {
   };
 }
 
-function tlsOptionsFor(mode: Exclude<SmtpTestRelayMode, 'silent'>): SMTPServerOptions {
+function tlsOptionsFor(mode: Exclude<SmtpTestRelayMode, ScriptedMode>): SMTPServerOptions {
   const certs = smtpTestCerts();
   const pair = (cert: string, key: string) => ({
     cert: readFileSync(cert),
@@ -136,13 +181,14 @@ function tlsOptionsFor(mode: Exclude<SmtpTestRelayMode, 'silent'>): SMTPServerOp
 }
 
 export async function startSmtpTestRelay(options: SmtpTestRelayOptions): Promise<SmtpTestRelay> {
-  const { mode, auth } = options;
-  if (mode === 'silent') return startSilentRelay();
+  const { mode, auth, rcptReply } = options;
+  if (isScripted(mode)) return startScriptedRelay(mode);
 
   const commands: string[] = [];
   const authAttempts: SmtpTestRelayAuthAttempt[] = [];
   const messages: SmtpTestRelayMessage[] = [];
   let connections = 0;
+  let closedConnections = 0;
 
   const disabledCommands: string[] = [];
   if (mode === 'no-starttls') disabledCommands.push('STARTTLS');
@@ -177,6 +223,16 @@ export async function startSmtpTestRelay(options: SmtpTestRelayOptions): Promise
     },
     onConnect(_session, callback) {
       connections += 1;
+      callback();
+    },
+    onClose() {
+      closedConnections += 1;
+    },
+    onRcptTo(_address, _session, callback) {
+      if (rcptReply !== undefined) {
+        callback(Object.assign(new Error(rcptReply.message), { responseCode: rcptReply.code }));
+        return;
+      }
       callback();
     },
     onAuth(attempt, session, callback) {
@@ -227,6 +283,9 @@ export async function startSmtpTestRelay(options: SmtpTestRelayOptions): Promise
     messages,
     get connections() {
       return connections;
+    },
+    get closedConnections() {
+      return closedConnections;
     },
     close: () =>
       new Promise<void>((resolve) => {

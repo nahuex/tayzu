@@ -131,7 +131,7 @@ export function createAzureCommunicationEmailSender(
           throw new Error('not succeeded');
         }
       } catch {
-        throw new EmailProviderError({ retryable: false });
+        throw new EmailProviderError('other');
       }
     },
   };

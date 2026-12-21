@@ -50,7 +50,7 @@ export function createAllowlistEmailSender(
           severity: 'WARN',
           attributes: { 'tayzu.identity.email.template': TEMPLATE_NAMES[template.kind] },
         });
-        throw new EmailProviderError({ retryable: false });
+        throw new EmailProviderError('other');
       }
       await inner.send(to, template);
     },

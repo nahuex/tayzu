@@ -87,19 +87,19 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       asserts that the recipient is passed as `{ address }` with an explicit
       `envelope: { from, to: [recipient] }` and that a recipient with a C0 control character (NUL
       included) is refused before any connection (Q26).
-- [ ] 2.5 STARTTLS is required on 587 and implicit TLS works on 465, against the test relay. Verify:
+- [x] 2.5 STARTTLS is required on 587 and implicit TLS works on 465, against the test relay. Verify:
       new `smtp-email-sender.relay.test.ts` "a relay without STARTTLS receives no AUTH, envelope or
       data" and "the credential and the message travel only inside TLS" for both modes (spec
       scenarios of the same names).
-- [ ] 2.6 Certificate and version checks against the test relay. Verify: `smtp-email-sender.relay.test.ts`
+- [x] 2.6 Certificate and version checks against the test relay. Verify: `smtp-email-sender.relay.test.ts`
       "an untrusted issuer, another host name and a TLS 1.1-only relay fail as tls, not retryable,
       before any credential is sent" (spec "An unverifiable relay is refused before authentication").
-- [ ] 2.7 The failure classes and the no-leak rule of D5. Verify: `smtp-email-sender.test.ts` maps
+- [x] 2.7 The failure classes and the no-leak rule of D5. Verify: `smtp-email-sender.test.ts` maps
       every row of the design's class table from synthetic errors, and `smtp-email-sender.relay.test.ts`
       "a 4xx reply containing the recipient, a 5xx reply, a rejected AUTH and a closed connection
       give the fixed error with the right class and retryable flag, and neither the reply text nor
       the address reaches the error or the console" (spec "A failure is classified and never echoed").
-- [ ] 2.8 The 20 s deadline closes the transport. Verify: `smtp-email-sender.relay.test.ts` "a relay
+- [x] 2.8 The 20 s deadline closes the transport. Verify: `smtp-email-sender.relay.test.ts` "a relay
       that never greets, and one that stops answering after EHLO, fail as timeout and retryable
       within the deadline" with fake timers where the relay allows it (spec "A send is bounded in
       time").
