@@ -21,24 +21,25 @@
   (SMTP submission, RFC 6409, with TLS per RFC 8314), and the vendor is configuration (Q1). The
   report's statistics are not cited.
 - **Repository state** (`master` at `398b750`, the archive commit of `046`):
-  - The port: `packages/auth/src/identity/email/sender.ts:16-31` (`EmailTemplate`, `EmailSender`,
-    one recipient, `validateRecipient` at `:43-48`). Fakes: `createRecordingEmailSender`
-    (`sender.ts:59-67`), `non-sending-sender.ts`, the allowlist wrapper `email-allowlist.ts`, which
+  - The port: `packages/auth/src/identity/email/sender.ts:17-30` (`EmailTemplate`, `EmailSender`,
+    one recipient, `validateRecipient` at `:41-46`). Fakes: `createRecordingEmailSender`
+    (`sender.ts:58-67`), `non-sending-sender.ts`, the allowlist wrapper `email-allowlist.ts`, which
     imports `EmailProviderError` from the ACS adapter (`:8`, thrown at `:53`).
   - The ACS adapter: `azure-communication-email.ts` (`EmailProviderError` at `:55-61`, config parser
-    `parseAzureEmailConfig` at `:89-96`, tracking off and no Reply-To at `:166-171`, every failure
-    replaced by the fixed error at `:172-179`), tested by `azure-communication-email.test.ts` and
-    `azure-email-sender.test.ts`; exported from `packages/auth/src/index.ts:17-30`; dependency
+    `parseAzureEmailConfig` at `:93-100`, tracking off and no Reply-To at `:165-170`, every failure
+    replaced by the fixed error at `:171-179`), tested by `azure-communication-email.test.ts` and
+    `azure-email-sender.test.ts`; exported from `packages/auth/src/index.ts:16-30`; dependency
     `@azure/communication-email` `1.1.0` (`packages/auth/package.json:18`).
   - The host: `apps/api/src/config.ts:32-43` (`emailProvider: 'acs' | 'none'`, `acsEndpoint`,
-    `azureClientId`, `emailSenderAddress`, allowlist, disabled tenants) and `loadEmail` at
-    `:371-451` (refuses `ACS_CONNECTION_STRING` in every environment, unset provider fails closed
+    `azureClientId`, `emailSenderAddress`, allowlist, disabled tenants), the settings type at
+    `:371-377`, the retired-string refusal from `:380` and `loadEmail` at `:420-449` (refuses `ACS_CONNECTION_STRING` in every environment, unset provider fails closed
     outside test, a real provider under test needs the allowlist); `apps/api/src/email-sender.ts`
     (selects recording, `none` or `acs`, builds a `ManagedIdentityCredential`, wraps the allowlist).
-  - Scripts that send mail: `purge-warning-job.ts:252-261` (managed identity), `recover-admin-mfa.ts:
-    91-104` (`AzureCliCredential` under PIM), the manual `acs-email-smoke.ts`; their variables in
-    `apps/api/scripts/script-config.ts:65-100` (`SCRIPT_VARIABLES`), `:106-127` (optional),
-    `:131-142` (`ACS_REQUIRED`, `ACS_PROVIDER_REQUIRED`), `:177-188` (the retired string). The purge
+  - Scripts that send mail: `purge-warning-job.ts:250-263` (managed identity through
+    `createEmailSender` and `AZURE_CLIENT_ID`; it never imports `@azure/identity`),
+    `recover-admin-mfa.ts:91-104` (`AzureCliCredential` under PIM), the manual `acs-email-smoke.ts`;
+    their variables in `apps/api/scripts/script-config.ts:65-101` (`SCRIPT_VARIABLES`), `:104-127`
+    (optional), `:131-143` (`ACS_REQUIRED`, `ACS_PROVIDER_REQUIRED`), `:176-189` (the retired string). The purge
     job sends nothing (`PURGE_DATABASE_URL` only). `@azure/identity` (`apps/api/package.json:30`)
     stays: `orphan-marker-check-job.ts:13` uses it.
   - Callers treat any send failure as one outcome: `apps/api/src/identity/recovery-mailer.ts:84,
@@ -60,21 +61,23 @@
     platform variable), `:362` (retired variables), `:364-368` (`EMAIL_PROVIDER: 'acs'`);
     `scripts/ci/infra-secrets-check.ts:69-84` (ACS key-bearing rules).
   - Network: the `container-apps` and `cloud-shell` subnets carry no NSG and no route table
-    (`infra/modules/network/main.tf:22-33`, `:60-70`); the two NSGs (`:79-170`) hold inbound rules
+    (`infra/modules/network/main.tf:22-33`, `:60-70`); the two NSGs (`:78-174`) hold inbound rules
     only. Outbound TCP 587 and 465 from the environment is therefore not blocked today; Azure blocks
     outbound port 25 from most subscription types, which this design never uses.
   - Tests that pin ACS (task 1.1 confirms the list): `packages/auth` (the two ACS test files,
     `email-allowlist.test.ts`, `email-sender.test.ts`); `apps/api/src/` `config.test.ts`,
     `script-config.test.ts`, `email-sender.test.ts`, `scripts-smoke.test.ts`,
     `recover-admin-mfa.int.test.ts`, `recover-admin-mfa-evidence.int.test.ts`,
-    `purge-warning-job.int.test.ts`, `mount-gate.int.test.ts`, `password-reset-wiring.int.test.ts`,
-    `production-cookies.int.test.ts`, `otel-smoke-check.int.test.ts`, `bootstrap-wiring.int.test.ts`,
-    `identity-wiring.int.test.ts`, `dockerfile.test.ts`, `system-diagram.test.ts`,
-    `release-checklist.test.ts`, `e2e-script.test.ts`, `dast-script.test.ts`,
-    `image-smoke-script.test.ts`; the IaC tests `infra-email.test.ts`, `infra-workloads.test.ts`,
-    `infra-secrets.test.ts`, `infra-identities.test.ts`, `infra-network.test.ts`,
-    `infra-environments.test.ts`, `infra-alerts.test.ts`, `infra-monitoring.test.ts`;
-    `apps/web/src/build-check/check-bundle.test.ts` (secret-name lists). CI, DAST, e2e and the image
+    `dockerfile.test.ts`, `system-diagram.test.ts`, `release-checklist.test.ts`; the IaC tests
+    `infra-email.test.ts`, `infra-workloads.test.ts`, `infra-secrets.test.ts`,
+    `infra-identities.test.ts`, `infra-network.test.ts`;
+    `apps/web/src/build-check/check-bundle.test.ts` (secret-name lists). Touched only if the `Config`
+    or manifest change breaks them (task 1.1 found no ACS string in them): `mount-gate.int.test.ts`,
+    `password-reset-wiring.int.test.ts`, `production-cookies.int.test.ts`,
+    `otel-smoke-check.int.test.ts`, `bootstrap-wiring.int.test.ts`, `identity-wiring.int.test.ts`,
+    `e2e-script.test.ts`, `dast-script.test.ts`, `image-smoke-script.test.ts`,
+    `purge-warning-job.int.test.ts`, `infra-environments.test.ts`, `infra-alerts.test.ts`,
+    `infra-monitoring.test.ts`. CI, DAST, e2e and the image
     smoke test run with `EMAIL_PROVIDER=none` (`scripts/ci/dast.sh:206`, `e2e.sh:268`,
     `image-smoke.sh:452`) and stay so.
   - Docs that name ACS: `docs/security/secrets.md` (inventory `:28-33`, "Communication Services
@@ -174,7 +177,8 @@
   of `recover-admin-mfa` and `purge-warning-job`; `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`,
   `SMTP_PASSWORD` join them, optional unless `EMAIL_PROVIDER=smtp` (the `ACS_PROVIDER_REQUIRED` map
   becomes `SMTP_PROVIDER_REQUIRED`); `refuseAcsConnectionString` becomes a refusal of both retired
-  names. `recover-admin-mfa.ts` and `purge-warning-job.ts` drop `@azure/identity`.
+  names. `recover-admin-mfa.ts` drops `@azure/identity`; `purge-warning-job.ts` stops passing
+  `AZURE_CLIENT_ID`.
 - `apps/api/scripts/acs-email-smoke.ts` is replaced by `smtp-email-smoke.ts`: the same contract
   (sends the fixed admin-accepted notice to `SMOKE_RECIPIENT`, never in CI), reads the `SMTP_*`
   variables and `EMAIL_SENDER_ADDRESS`, and prints only `ok` or `failed: <failure class>` (D5's
@@ -205,7 +209,7 @@
   | Class | Source | `retryable` |
   | --- | --- | --- |
   | `timeout` | the deadline, `ETIMEDOUT` | true |
-  | `connection` | `ECONNECTION`, `ESOCKET` without a certificate cause, `EDNS` | true |
+  | `connection` | `ECONNECTION`, `ESOCKET` without a TLS `originalCode`, `EDNS` | true |
   | `transient_rejection` | a 4xx reply outside AUTH | true |
   | `tls` | `ETLS`, no STARTTLS offered, a certificate or protocol-version error | false |
   | `authentication` | `EAUTH`, `ENOAUTH` | false |
@@ -305,6 +309,11 @@
   `email_spf_include`, `email_dkim_records`, `email_domain_verification_values`.
   `infra/modules/containers/`: `acs_endpoint` replaced by the SMTP and allowlist values.
   `infra/modules/identities/outputs.tf`: the description drops the ACS role.
+- The apply identity's role-assignment condition (Q25), written by hand at bootstrap
+  (`docs/security/secrets.md:759-782`, pinned by `apps/api/src/infra-identities.test.ts:4482-4488`):
+  `Tayzu ACS Email Sender` leaves it, so it names four custom roles, and the operator group may be
+  granted only Reader and Storage Account Key Operator Service Role. The Q55 residual
+  (`secrets.md:831-836`) is removed with the role. No bootstrap has run, so nothing changes in Azure.
 - `infra/workloads.json`: the API and the warning job set `EMAIL_PROVIDER=smtp`, `SMTP_HOST`,
   `SMTP_PORT`, the allowlist placeholder and the two Key Vault references; `ACS_ENDPOINT` leaves.
   `scripts/ci/workloads-check.ts`: `EMAIL_PROVIDER: 'smtp'`, `ACS_ENDPOINT` added to the retired
@@ -319,7 +328,10 @@
   assignments go; self-test fixtures that use an ACS-like role as a negative example stay),
   `infra-network.test.ts` (Q89 exception out, egress test in), `infra-environments.test.ts`,
   `infra-alerts.test.ts`. `infra-operator.test.ts`, `TAYZU_ID_006`, `TAYZU_MON_002`,
-  `TAYZU_OPS_002` mention ACS only in comments or self-test fixtures and are left as they are.
+  `TAYZU_OPS_002` and the self-test fixtures `apps/api/src/__fixtures__/checkov-id-004`,
+  `checkov-id-005` and `checkov-ops-003` mention ACS only in comments or self-test fixtures and are
+  left as they are (Q26). The comments at `infra/modules/monitoring/main.tf:87` and
+  `infra/__fixtures__/checkov/TAYZU_ID_006.yaml:25` are reworded in task 4.6.
 
 ### D10. Testing strategy (Q16)
 
@@ -348,12 +360,18 @@
   credential model replacing `048` D13's managed identity, the exit path, and the rejected
   alternatives (another cloud email API, a vendor HTTP SDK, a self-run MTA).
 - `docs/security/secrets.md`: inventory rows, the "Communication Services access" section replaced by
-  "Email relay credential" (D6), the operator CLI and warning job sections, the per-workload table;
-  `attack-surfaces.md` (the outbound submission path and the credential-abuse scenario);
+  "Email relay credential" (D6), the operator CLI and warning job sections, the per-workload table,
+  the apply identity's role-assignment condition with four custom roles and the operator group
+  limited to Reader and Storage Account Key Operator Service Role, and the Q55 residual removed (Q25);
+  `attack-surfaces.md` (the outbound submission path and the credential-abuse scenario, including
+  that the relay cannot restrict by source IP and the credential is the only control on sending as
+  the domain, Q26);
   `crypto-inventory.md` (D4); `data-retention.md` (the vendor's message and log retention, recorded
   in `049`); `dependencies.md` (D2); `docs/architecture/system-diagram.md` (the ACS node becomes
   "Email relay (SMTP submission, TLS)", with arrows from the API, the warning job and the operator
-  path) and its PNG export; `docs/release/rehearsal-runbook.md` and
+  path; the ACS role arrow and its protocol label removed and the operator path's SMTP-over-TLS
+  arrow added, Q26) and its PNG export `docs/architecture/system-diagram-external.png`, changed the
+  same way; `docs/release/rehearsal-runbook.md` and
   `docs/release/first-release-checklist.md` ("Gates handed to `049`").
 
 ## Observability contract
@@ -494,6 +512,8 @@ Q21 are the orchestrator's choices, open to Checkpoint 1. A later answer becomes
 | Q22 | Who chooses the relay vendor (OQ1) | The owner chooses, before `049`, from the email-delivery vendors Visma already has under contract with EU processing, accepted against the `G-EMAIL-RELAY-VENDOR` checklist; procurement and the data-processing agreement are already in place. Answered by the human in chat on 2026-12-21, recommended option. |
 | Q23 | Sending domain and its DNS owner (OQ2) | The dedicated subdomain `mail.<public host name>` in Tayzu's own Azure DNS zone, its SPF, DKIM and DMARC records as code with the vendor's values as variables (D7), isolating Tayzu's sender reputation from Visma's corporate mail. Answered by the human in chat on 2026-12-21, recommended option. |
 | Q24 | Amending `openspec/project.md` (OQ3) | A dated amendment of D16 (provider SMTP, Q1; before `049`, Q2), `049`'s row depending on `046` and `050`, and the execution order `... -> 046 -> 050 -> 049`, made by task 5.6, as `046` Q51 did. Answered by the human in chat on 2026-12-21, recommended option. |
+| Q25 | The apply identity's role-assignment condition still allows `Tayzu ACS Email Sender` (SSA Mode A B1) | Remove it: the condition in `docs/security/secrets.md` names four custom roles, the operator group keeps only Reader and Storage Account Key Operator Service Role, and the Q55 residual is removed; amend D9 and D11 and tasks 4.2 (Verify: `apps/api/src/infra-identities.test.ts` asserts four custom roles and those operator-group roles) and 5.2 (rewrite the condition, drop the residual `secrets.md:831-836`). No bootstrap has run, so it costs nothing now. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q26 | Non-blocking findings N1 to N9 of the SSA Mode A pre-assessment (task 1.1) | Folded in: N1, the Context line ranges, D3's warning-job wording, D5's `connection` row and the list of tests that pin ACS corrected; N2, the remaining ACS references named in tasks 3.8, 3.9, 4.1, 4.4, 4.6 and 5.2 or in D9's "left as they are" list (`secrets.md:808` stays under Q18); N3, the recipient passed as `{ address }` with an explicit envelope and C0 control characters refused (task 2.4); N4, TLS 1.1-only, untrusted-issuer and wrong-host relay modes (tasks 1.3, 2.6); N5, alert retention equal to the security-log retention (task 4.8); N6, both SMTP names in `check-bundle.test.ts` (tasks 3.8, 5.2); N7, no source-IP restriction recorded (task 5.3); N8, no action, the links are unchanged and `G-EMAIL-TRACKING-OFF` covers link rewriting; N9, the diagram's arrows and PNG export (D11, task 5.4). **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 
 ## Open Questions
 

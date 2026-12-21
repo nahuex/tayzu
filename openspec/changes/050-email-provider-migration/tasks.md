@@ -19,14 +19,14 @@ No task logs in to Azure, runs `tofu apply` or needs a relay account: vendor-sid
 gates handed to `049` (design "Gates handed to `049`"). **This change has no database migration and
 no Cerbos policy change, so no task stops at Checkpoint 3**; a migration or policy change found
 necessary during implementation is asked in chat first and stops at Checkpoint 3 before any file is
-written. Tasks follow the Resolved decisions Q1 to Q24 of `design.md` and the answers to OQ1 to OQ3;
-a later answer becomes a row from Q25 on, and a task it changes is amended before it is started.
+written. Tasks follow the Resolved decisions Q1 to Q26 of `design.md` and the answers to OQ1 to OQ3;
+a later answer becomes a row from Q27 on, and a task it changes is amended before it is started.
 After groups 2 and 4, the `observability-auditor` subagent checks that the declared names really
 exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ## 1. Pre-assessment and setup
 
-- [ ] 1.1 _(setup)_ First, run the `vcdm-ssa-validator` pre-assessment (Mode A) of this change's
+- [x] 1.1 _(setup)_ First, run the `vcdm-ssa-validator` pre-assessment (Mode A) of this change's
       proposal, specs, design and tasks against SEC01-SEC16, and a drift-check against
       `origin/master` of the files the design's Context names (the email module of `@tayzu/auth`, its
       index and telemetry contract, `apps/api/src/config.ts`, `email-sender.ts`, the four scripts and
@@ -53,7 +53,10 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       removed at teardown, a test CA, a `localhost` leaf, a leaf for another host name and a second
       untrusted CA, and fails with an explicit message when `openssl` is missing; and a helper that
       starts `smtp-server` on `127.0.0.1` with an ephemeral port in a STARTTLS, an implicit-TLS, a
-      no-STARTTLS or a silent mode and records the commands, the envelope and the raw message it
+      no-STARTTLS or a silent mode, plus the modes task 2.6 uses (Q26): a TLS 1.1-only mode
+      (`minVersion` and `maxVersion: 'TLSv1.1'` with `ciphers: 'DEFAULT@SECLEVEL=0'`, so that Node 22
+      and OpenSSL 3 accept the listener), an untrusted-issuer certificate mode and a wrong-host
+      certificate mode, and records the commands, the envelope and the raw message it
       receives. No key is committed and `.gitleaks.toml` is unchanged. Verify: the harness self-test
       `packages/auth/src/identity/email/__fixtures__/smtp-test-relay.test.ts` ("a raw TLS client
       upgrades and the relay records one message") passes, and `pnpm gitleaks` is clean.
@@ -80,7 +83,10 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
 - [ ] 2.4 The message of D1 for each of the nine templates: the shared render functions, one envelope
       recipient validated before the factory is called, no CC, BCC, Reply-To, attachment, custom
       header or tracking. Verify: `smtp-email-sender.test.ts` "renders every template through the
-      shared renderer" and "refuses an injected recipient before building a transport".
+      shared renderer" and "refuses an injected recipient before building a transport", which also
+      asserts that the recipient is passed as `{ address }` with an explicit
+      `envelope: { from, to: [recipient] }` and that a recipient with a C0 control character (NUL
+      included) is refused before any connection (Q26).
 - [ ] 2.5 STARTTLS is required on 587 and implicit TLS works on 465, against the test relay. Verify:
       new `smtp-email-sender.relay.test.ts` "a relay without STARTTLS receives no AUTH, envelope or
       data" and "the credential and the message travel only inside TLS" for both modes (spec
@@ -135,16 +141,17 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       retired variables, needs `SMOKE_RECIPIENT`, prints only `ok` or `failed: <class>`. Verify:
       `scripts-smoke.test.ts` "the SMTP smoke script prints ok or the failure class and never the
       reply text" and "no acs-email-smoke script remains".
-- [ ] 3.8 _(setup)_ The remaining tests that only name the old provider in their fixtures switch to
-      `smtp` or `none` with no production change: `mount-gate.int.test.ts`,
-      `password-reset-wiring.int.test.ts`, `production-cookies.int.test.ts`,
-      `otel-smoke-check.int.test.ts`, `bootstrap-wiring.int.test.ts`, `identity-wiring.int.test.ts`,
-      `dockerfile.test.ts`, `e2e-script.test.ts`, `dast-script.test.ts`, `image-smoke-script.test.ts`
-      and `apps/web/src/build-check/check-bundle.test.ts`, done by the `test-writer` without loosening
-      an assertion. Verify: `pnpm test --force` is green.
+- [ ] 3.8 _(setup)_ The remaining tests that name the old provider switch to `smtp` or `none` with
+      no production change: `dockerfile.test.ts` and `apps/web/src/build-check/check-bundle.test.ts`,
+      whose secret-name list and fixture `apps/web/src/build-check/__fixtures__/secrets.md` gain
+      `SMTP_USERNAME` and `SMTP_PASSWORD` (both Secret class) and lose the ACS names (Q26). The tests
+      the design's Context lists as touched only if the `Config` or manifest change breaks them
+      (`mount-gate.int.test.ts`, `password-reset-wiring.int.test.ts` and the others) are adjusted
+      only then. Done by the `test-writer` without loosening an assertion. Verify: `pnpm test --force` is green.
 - [ ] 3.9 Remove the ACS adapter, its two test files, its exports and `@azure/communication-email`;
       export `createSmtpEmailSender`, `parseSmtpEmailConfig` and `EmailProviderError` from
-      `packages/auth/src/index.ts`. Verify: new `packages/auth/src/identity/email/no-acs.test.ts`
+      `packages/auth/src/index.ts`; remove the ACS SDK section of `docs/security/dependencies.md`
+      (Q26). Verify: new `packages/auth/src/identity/email/no-acs.test.ts`
       "no file under packages/auth or apps/api imports @azure/communication-email, neither package
       declares it, and only orphan-marker-check-job.ts imports @azure/identity", plus `pnpm install
       --frozen-lockfile` with the updated lock file.
@@ -155,7 +162,8 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       set `EMAIL_PROVIDER=smtp`, `SMTP_HOST=${smtp_host}`, `SMTP_PORT=${smtp_port}`,
       `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST=${email_recipient_domain_allowlist}` and the Key Vault
       references `smtp-username` and `smtp-password`; `ACS_ENDPOINT` leaves; the check expects `smtp`
-      and refuses `ACS_ENDPOINT` as retired; `docs/security/secrets.md` gains the Secret rows of
+      and refuses `ACS_ENDPOINT` as retired, and its doc comment at `scripts/ci/workloads-check.ts:449`
+      no longer names ACS (Q26); `docs/security/secrets.md` gains the Secret rows of
       `SMTP_USERNAME` and `SMTP_PASSWORD` and loses `ACS_ENDPOINT`'s. Verify: `infra-workloads.test.ts`
       "the email workloads name the SMTP relay" and "retired variables and the test environment
       are never configured" (spec scenarios of the same names), and `infra-secrets.test.ts` "a literal SMTP password in a
@@ -163,7 +171,11 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
 - [ ] 4.2 The relay credential is read only by the email workloads (D6). Verify:
       `infra-identities.test.ts` "the smtp-username and smtp-password reads belong only to the api and
       purge-warning identities, and no role definition or assignment targets a
-      Microsoft.Communication resource" (spec "The email role is narrow"), with the assertions over the real root that named the ACS role removed.
+      Microsoft.Communication resource" (spec "The email role is narrow"), with the assertions over the
+      real root that named the ACS role removed, and the bootstrap-condition test asserting that the
+      apply identity's condition in `docs/security/secrets.md` names four custom roles (no
+      `Tayzu ACS Email Sender`) and allows only Reader and Storage Account Key Operator Service Role
+      for the operator group (Q25).
 - [ ] 4.3 Root variables `smtp_host`, `smtp_port` (`587` or `465`) and
       `email_recipient_domain_allowlist`, both environment files, and the containers module values and
       preconditions of D8 (an email workload fails while `smtp_host` is null; the sandbox fails with an
@@ -173,7 +185,8 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       non-empty allowlist once enabled" (spec "The sandbox sends only to allowlisted domains").
 - [ ] 4.4 `infra/modules/email/` keeps only the DNS records of D7 (ownership values and SPF with a
       literal `-all`, DKIM from `email_dkim_records`, DMARC `p=reject`), and policy `TAYZU_MAIL_001`
-      replaces `TAYZU_ACS_003`. Verify: rewritten `infra-email.test.ts` "the sending domain's SPF,
+      replaces `TAYZU_ACS_003`; the fixtures `apps/api/src/__fixtures__/email-infra.ts` and
+      `email-infra-sample.ts` follow the rewritten module (Q26). Verify: rewritten `infra-email.test.ts` "the sending domain's SPF,
       DKIM and DMARC records are code" with Checkov reporting zero failures of `TAYZU_MAIL_001` in both
       environments and its self-tests failing on a `quarantine` policy, an SPF without `-all` and a
       missing DKIM record (spec "The domain's authentication records are code").
@@ -182,7 +195,9 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       stop an enabled environment" over `tofu plan` of the validation fixture, as `046`'s
       precondition tests do (spec "Missing relay values stop an enabled environment").
 - [ ] 4.6 Delete `TAYZU_ACS_001`, `TAYZU_ACS_002`, their fixtures `apps/api/src/__fixtures__/checkov-acs-00*`
-      and the global-Communication exception of `TAYZU_NET_006` with its fixtures. Verify:
+      and the global-Communication exception of `TAYZU_NET_006` with its fixtures; reword the ACS
+      comments at `infra/modules/monitoring/main.tf:87` and
+      `infra/__fixtures__/checkov/TAYZU_ID_006.yaml:25` (Q26). Verify:
       `infra-network.test.ts` "every resource of the root is in the environment's region, with no
       exception" and `infra-email.test.ts` "no Microsoft.Communication resource and no ACS policy
       remain".
@@ -193,7 +208,8 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       `email-provider-authentication.kql` and `email-provider-failures.kql`, with their entries in
       `apps/api/src/__fixtures__/alert-gates.ts` and the threshold variable. Verify:
       `infra-alerts.test.ts` "every alert reads only declared names" and "the email provider alerts
-      exist with severities 1 and 2"; then the `observability-auditor` reports no gap.
+      exist with severities 1 and 2, reading a workspace table whose retention equals the
+      security-log retention of `docs/security/data-retention.md`" (Q26); then the `observability-auditor` reports no gap.
 - [ ] 4.9 _(setup)_ Integration of the group: `bash scripts/ci/infra-check.sh` (format, validate,
       TFLint, Checkov with the platform policies, the secrets and workload checks) runs over both
       environments. Verify: the command output, green, is attached to the PR.
@@ -205,16 +221,25 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       and the rejected alternatives.
 - [ ] 5.2 `docs/security/secrets.md`: "Communication Services access" replaced by "Email relay
       credential" (storage, scope, rotation and exposure procedure of D6), the operator CLI and warning
-      job sections, the email controls (`EMAIL_PROVIDER` is `smtp` or `none`) and the per-workload
-      table. Verify: `pnpm lint` passes, `tsx scripts/ci/infra-secrets-check.ts` and
-      `check-bundle.test.ts` "reads the same Secret-class names from the real secrets.md" pass.
+      job sections, the email controls (`EMAIL_PROVIDER` is `smtp` or `none`), the per-workload table,
+      and the apply identity's role-assignment condition rewritten with four custom roles and the
+      operator group limited to Reader and Storage Account Key Operator Service Role, with the Q55
+      residual `secrets.md:831-836` removed (Q25); the ACS line at `secrets.md:808` stays under Q18
+      (Q26). Verify: `pnpm lint` passes, `tsx scripts/ci/infra-secrets-check.ts` and
+      `check-bundle.test.ts` "reads the same Secret-class names from the real secrets.md" pass, with
+      `SMTP_USERNAME` and `SMTP_PASSWORD` in its secret-name list (Q26), and `infra-identities.test.ts`
+      passes against the rewritten condition (Q25).
 - [ ] 5.3 `docs/security/attack-surfaces.md`, `crypto-inventory.md` and `data-retention.md` (the
       outbound submission path and credential abuse, the TLS posture of D4, the vendor's retention
-      left to `049`). Verify: `pnpm lint` passes and `git grep -n -i "communication services"
+      left to `049`). Verify: `pnpm lint` passes, `attack-surfaces.md` records that the relay cannot
+      restrict by source IP and that the credential is the only control on sending as the domain
+      (Q26), and `git grep -n -i "communication services"
       docs/security` returns only historical notes that name `050`.
 - [ ] 5.4 `docs/architecture/system-diagram.md`: the ACS node becomes "Email relay (SMTP submission,
       TLS)" with arrows from the API, the warning job and the operator path, the ACS role arrow
-      removed, and the PNG export regenerated as in `046` D14. Verify: `system-diagram.test.ts` "has
+      and its protocol label removed, the operator path's SMTP-over-TLS arrow added, and the PNG
+      export `docs/architecture/system-diagram-external.png` regenerated the same way as in `046` D14
+      (Q26). Verify: `system-diagram.test.ts` "has
       the SMTP-over-TLS egress to the email relay from the API, the warning job and the operator path,
       and no ACS node".
 - [ ] 5.5 `docs/release/rehearsal-runbook.md` and `first-release-checklist.md`: the gates of the
