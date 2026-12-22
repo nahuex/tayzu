@@ -17,9 +17,10 @@ candidate was an accepted, documented decision (Risks, D5, Q39, Q46).
 
 ## Mode B with the human (task 13.3)
 
-- **Security-training attestation (Q20):** on 2026-12-21 the human confirmed in chat that the
-  owner of Tayzu has completed the annual security training. The completion date is still to be
-  recorded before the merge; row 63 of the table below closes when it is.
+- **Security-training attestation (Q20, Q120):** on 2026-12-21 the human confirmed in chat that
+  the owner of Tayzu has completed the annual security training. The completion date is still to
+  be recorded: the human chose to archive `046` without it, and it is a ticket for `049`'s SSA.
+  Row 63 of the table below closes when it is recorded.
 - **Previous year's open improvement items (Q40, Q119):** the orchestrator gathered the tickets of
   `002`, `043`, `044`, `045`, `003`, `048` and this change into the table below. On 2026-12-21 the
   human approved it as is. The open items stay as tickets. The nine items that need the deployed

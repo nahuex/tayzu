@@ -55,6 +55,7 @@ const STATUS_FROM = 'tayzu.identity.user.status.from';
 const STATUS_TO = 'tayzu.identity.user.status.to';
 const REJECTION_REASON = 'tayzu.identity.rejection.reason';
 const EMAIL_TEMPLATE = 'tayzu.identity.email.template';
+const EMAIL_FAILURE_CLASS = 'tayzu.identity.email.failure_class';
 const RESET_MFA = 'tayzu.identity.reset.mfa';
 const MFA_RESET_PATH = 'tayzu.identity.mfa_reset.path';
 const SESSIONS_REVOKED = 'tayzu.identity.sessions.revoked';
@@ -171,6 +172,12 @@ export const IDENTITY_METRICS: readonly IdentityMetricDeclaration[] = [
   // 046 (design D19, Q96, "Observability contract"): a counter, unit `{run}`, of orphan-marker
   // check runs by outcome only. No tenant, workspace id or query text.
   { name: 'tayzu.identity.orphan_marker_checks', attributes: [ORPHAN_MARKER_CHECK_OUTCOME] },
+  // 050 (design D5, Q9, "Observability contract"): a counter, unit `{failure}`, one per failed
+  // send of the SMTP adapter. No relay host, port, reply, recipient, sender or tenant.
+  {
+    name: 'tayzu.identity.email.provider_failures',
+    attributes: [EMAIL_TEMPLATE, EMAIL_FAILURE_CLASS],
+  },
 ];
 
 export const IDENTITY_LOG_EVENTS: readonly IdentityLogEventDeclaration[] = [
@@ -623,4 +630,14 @@ export const IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
   // 046 design D19: the outcome of one orphan-marker check run. The span-scoped `query_failed`
   // is in `identity.organization.orphan_marker_check`'s `values`, not under `error.type` here.
   [ORPHAN_MARKER_CHECK_OUTCOME]: ['completed', 'failed'],
+  // 050 design D5 (Q8): the closed failure classes of `tayzu.identity.email.provider_failures`.
+  [EMAIL_FAILURE_CLASS]: [
+    'timeout',
+    'connection',
+    'transient_rejection',
+    'tls',
+    'authentication',
+    'permanent_rejection',
+    'other',
+  ],
 };

@@ -25,12 +25,15 @@ topology or trust configuration, so it is still never logged or echoed.
 | `AUTH_DATABASE_URL`                                                                              | Secret    | Better Auth pool as `tayzu_auth`. Never falls back to `DATABASE_URL`. Same startup role assertion as `DATABASE_URL`.                                                                                                                                                                                                                                                                                                                            | Required, non-blank. `sslmode=verify-full` outside the test harness.                                                                                                                                                                                                                                |
 | `BETTER_AUTH_SECRETS`                                                                            | Secret    | Better Auth's versioned secrets (`<version>:<value>,...`, the first current; `048` D4): the current one signs cookies, every listed one decrypts the data below.                                                                                                                                                                                                                                                                                | Required, each value at least 32 characters. `BETTER_AUTH_SECRET` is retired and refused.                                                                                                                                                                                                           |
 | `VISMA_CONNECT_CLIENT_SECRET`                                                                    | Secret    | OAuth client secret for Visma Connect.                                                                                                                                                                                                                                                                                                                                                                                                          | All three `VISMA_CONNECT_*` variables or none. When any is set, each is required and non-blank.                                                                                                                                                                                                     |
-| `ACS_ENDPOINT`                                                                                   | Sensitive | Endpoint of the dedicated send-only Azure Communication Services resource for invitation and notice email (`043` design D5; `048` design D13). The API and the jobs authenticate to it with a managed identity, the operator CLI with the operator's Azure CLI login, so no ACS credential is stored. `046`'s IaC grants that identity its Azure role on the resource.                                                                          | Required when `EMAIL_PROVIDER` is `acs`: an absolute `https` URL. `ACS_CONNECTION_STRING` is retired: a set value fails startup of the API and of every script, naming only the variable.                                                                                                           |
-| `AZURE_CLIENT_ID`                                                                                | Sensitive | Client id of the user-assigned managed identity that the API and the jobs use for Azure Communication Services (`048` design D13). An identifier, not a credential. The operator CLI does not read it.                                                                                                                                                                                                                                          | Optional: without it the system-assigned identity is used.                                                                                                                                                                                                                                          |
+| `SMTP_USERNAME`                                                                                  | Secret    | Username of the environment's send-only credential at the SMTP relay (`050` design D6). It identifies the vendor account, so it is Secret class and rotates with the password. In Azure, a Key Vault reference to `smtp-username`, read only by the API and the pre-purge warning job.                                                                                                                                                          | Required when `EMAIL_PROVIDER` is `smtp`: at most 512 bytes, no CR, LF or NUL. Never printed.                                                                                                                                                                                                       |
+| `SMTP_PASSWORD`                                                                                  | Secret    | Password of the environment's send-only credential at the SMTP relay (`050` design D6). In Azure, a Key Vault reference to `smtp-password`, read only by the API and the pre-purge warning job.                                                                                                                                                                                                                                                 | Required when `EMAIL_PROVIDER` is `smtp`: at most 512 bytes, no CR, LF or NUL. `ACS_CONNECTION_STRING` and `ACS_ENDPOINT` are retired: a set value fails startup of the API and of every script, naming only the variable. Never printed.                                                           |
+| `AZURE_CLIENT_ID`                                                                                | Sensitive | Client id of a workload's user-assigned managed identity. Since `050` no email sender reads it (the relay uses the SMTP credential, not an Azure identity); the orphan-marker check job uses it for the Log Analytics query API (`046` design D19). An identifier, not a credential. The operator CLI does not read it.                                                                                                                         | Optional: without it the system-assigned identity is used.                                                                                                                                                                                                                                          |
 | `IDENTITY_TOKEN_HMAC_SECRET`                                                                     | Secret    | Key of the HMAC-SHA256 that turns a recipient email into the cap key stored in `auth.rate_limit` (`043` Q93, `apps/api/src/identity/recipient-key.ts`). Read by `apps/api/src/config.ts`.                                                                                                                                                                                                                                                       | Required outside `NODE_ENV=test`: a deployed environment without it fails startup. At least 32 bytes. Never printed.                                                                                                                                                                                |
 | `OTEL_EXPORTER_OTLP_HEADERS` and per-signal `OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_HEADERS`   | Secret    | Collector authentication headers, read by the OpenTelemetry exporters from the process environment, not by Tayzu code.                                                                                                                                                                                                                                                                                                                          | Not validated by Tayzu.                                                                                                                                                                                                                                                                             |
-| `EMAIL_PROVIDER`                                                                                 | Sensitive | Email provider: `acs` or `none` (the non-sending sender; DAST exports it). `043` task 6.5.                                                                                                                                                                                                                                                                                                                                                      | Required outside `NODE_ENV=test`; unset fails closed.                                                                                                                                                                                                                                               |
-| `EMAIL_SENDER_ADDRESS`                                                                           | Sensitive | Sender address of the `acs` provider.                                                                                                                                                                                                                                                                                                                                                                                                           | Required when `EMAIL_PROVIDER` is `acs`.                                                                                                                                                                                                                                                            |
+| `EMAIL_PROVIDER`                                                                                 | Sensitive | Email provider: `smtp` (submission to the email relay, `050` design D3) or `none` (the non-sending sender; DAST exports it). `acs` is retired and refused.                                                                                                                                                                                                                                                                                      | Required outside `NODE_ENV=test`; unset fails closed.                                                                                                                                                                                                                                               |
+| `EMAIL_SENDER_ADDRESS`                                                                           | Sensitive | Sender address of the `smtp` provider (`no-reply` at the sending domain, `050` design D7).                                                                                                                                                                                                                                                                                                                                                      | Required when `EMAIL_PROVIDER` is `smtp`.                                                                                                                                                                                                                                                           |
+| `SMTP_HOST`                                                                                      | Sensitive | Host name of the email relay's submission endpoint (`050` design D3); also the name its TLS certificate is checked against. In Azure, the root variable `smtp_host`.                                                                                                                                                                                                                                                                            | Required when `EMAIL_PROVIDER` is `smtp`.                                                                                                                                                                                                                                                           |
+| `SMTP_PORT`                                                                                      | Sensitive | Submission port of the email relay: `587` with STARTTLS required or `465` with implicit TLS (`050` design D4). In Azure, the root variable `smtp_port`.                                                                                                                                                                                                                                                                                         | Required when `EMAIL_PROVIDER` is `smtp`: `587` or `465`; anything else, port 25 included, fails startup.                                                                                                                                                                                           |
 | `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST`                                                               | Sensitive | Comma-separated recipient domains a real sender may reach (Q67, Q99).                                                                                                                                                                                                                                                                                                                                                                           | Mandatory for a real provider under `NODE_ENV=test`; optional elsewhere.                                                                                                                                                                                                                            |
 | `INVITATION_EMAIL_KILL_SWITCH`                                                                   | Setting   | Stops every email template (invitation, password reset, the five notices) in the app, and the `recover:admin-mfa` CLI's notice, before any cap is consumed (`043` Q15, Q53; `044` D9, D12). Its name says "invitation" but its scope is every email; renaming it is a breaking change, so it is a ticket.                                                                                                                                       | Unset or `false` is off, `true` is on, anything else fails startup. An environment variable: flipping it needs a new app revision.                                                                                                                                                                  |
 | `EMAIL_DISABLED_TENANT_IDS`                                                                      | Sensitive | Comma-separated tenant ids (demo tenants) whose emails are suppressed and logged as `catalog.security.email_tenant_blocked` (`043` Q80).                                                                                                                                                                                                                                                                                                        | Optional. Each entry matches the catalog's tenant-id pattern, else startup fails. Never echoed.                                                                                                                                                                                                     |
@@ -142,36 +145,61 @@ Key Vault version, a new app revision, then revocation of the old version.
 | `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password)        | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
 | `PURGE_WARNING_DATABASE_URL` of the warning job (the `tayzu_purge_warning` password)     | Platform | [Pre-purge warning job](#pre-purge-warning-job)             |
 | `RATE_LIMIT_PRUNE_DATABASE_URL` of the prune job (the `tayzu_rate_limit_prune` password) | Platform | [Rate-limit prune job](#rate-limit-prune-job)               |
+| `SMTP_USERNAME` and `SMTP_PASSWORD` (the email relay credential)                         | Platform | [Email relay credential](#email-relay-credential)           |
 
 The credential lifecycle of machine credentials (the 90-day cadence and the
 immediate cutover of a rotation) is a policy, not a Key Vault secret: it is in
 [Data retention and identity runbooks](data-retention.md#credential-rotation-cadence)
 and [ADR-0018](../adr/0018-credential-rotation-immediate-cutover.md).
 
-### Communication Services access
+### Email relay credential
 
-Since `048` (design D13, Resolved decision Q13) no ACS credential exists, so
-there is nothing to rotate. `ACS_ENDPOINT` names a **dedicated send-only** Azure
-Communication Services resource that serves only the invitation and notice
-email (`043` design D5 and Q28; the password reset email and the notices of `044`
-use it too), restricted to the verified sender domain.
+Since `050` (design D6, Resolved decisions Q1, Q10 and Q17) the API, the
+pre-purge warning job, the `recover:admin-mfa` CLI and the manual smoke script
+send mail by SMTP submission to the email relay, over TLS (ADR-0032). Azure
+Communication Services is no longer used (`050`): no Azure credential sends
+mail.
 
-- The API and the jobs authenticate with a managed identity
-  (`ManagedIdentityCredential`), user-assigned when `AZURE_CLIENT_ID` is set,
-  else system-assigned. `046`'s IaC grants that identity its Azure role on the
-  ACS resource and nothing else.
-- The `recover:admin-mfa` CLI (`044` D12) authenticates with the operator's own
-  Azure CLI login (`AzureCliCredential`), obtained under just-in-time access
-  through PIM. It reads neither a connection string nor `AZURE_CLIENT_ID`.
-- The manual smoke script `apps/api/scripts/acs-email-smoke.ts` uses the same
-  operator login. It is never run in CI.
-- A set `ACS_CONNECTION_STRING` fails startup of the API and of every script,
-  naming only the variable, so a leftover copy of the retired secret cannot be
-  used by mistake.
+**What it is.** One credential per environment, a username and a password
+(`SMTP_USERNAME`, `SMTP_PASSWORD`), both Secret class: the username identifies
+the vendor account, and the two rotate together.
 
-Suspected misuse of the identity is handled by removing its role assignment on
-the ACS resource. While it is handled, flip the
-[kill switch](#email-controls) if mail must stop at once.
+**Scope.** The credential is send-only and restricted at the vendor to the
+environment's sending domain, with no account-administration right (gate
+`G-EMAIL-RELAY-VENDOR` of `049`). The relay cannot restrict submission by
+source address, so this credential is the only control on who sends as the
+domain (see [Attack surfaces](attack-surfaces.md)).
+
+**Storage.** In Azure, `SMTP_USERNAME` and `SMTP_PASSWORD` are versionless Key
+Vault references to the secrets `smtp-username` and `smtp-password`. Only
+`tayzu-api` and `tayzu-purge-warning` declare them in `infra/workloads.json`,
+so only their identities get a secret-scoped Key Vault Secrets User assignment
+(see [Secrets per workload in Azure](#secrets-per-workload-in-azure)). The IaC
+creates no value; `049` sets both through the operator path. The
+`recover:admin-mfa` CLI and `apps/api/scripts/smtp-email-smoke.ts` read them
+with a Key Vault read under the PIM role, held in the process environment of
+the run only, exactly as `AUTH_DATABASE_URL` (see
+[Operator CLI](#operator-cli-recover-admin-mfa)). The smoke script is never run
+in CI.
+
+**Retired variables.** A set `ACS_CONNECTION_STRING` or `ACS_ENDPOINT` fails
+startup of the API and of every script, naming only the variable, so a
+leftover copy of the retired configuration cannot be used by mistake.
+
+**Rotation.** Every 12 months, on a vendor incident or on suspicion:
+
+1. Create a second credential at the vendor, with the same send-only scope.
+2. Write new versions of `smtp-username` and `smtp-password` in the
+   environment's Key Vault, through the operator path.
+3. Restart the API revision. The jobs read the new versions at their next
+   start.
+4. Confirm a sent message and the absence of
+   `tayzu.identity.email.provider_failures` with class `authentication`.
+5. Revoke the old credential at the vendor.
+
+**Exposure.** Revoke the credential at the vendor first, then rotate as above.
+Until the new credential is in place the app cannot send; flip the
+[kill switch](#email-controls) if the app's mail must stop at once.
 
 ### Recipient cap key secret
 
@@ -197,8 +225,12 @@ configuration, not credentials, and none of them is read at runtime after
 startup, so **changing any of them needs a new app revision**. The policy behind
 them is in [Data retention and identity runbooks](data-retention.md#email-policy).
 
-- `EMAIL_PROVIDER` is `acs` or `none`. A deployed environment sets it
-  explicitly; an unset value fails startup (Resolved decision Q96).
+- `EMAIL_PROVIDER` is `smtp` or `none` (`050` design D3). A deployed
+  environment sets it explicitly; an unset value fails startup (Resolved
+  decision Q96), and `acs` is refused.
+- `SMTP_HOST` and `SMTP_PORT` name the relay's submission endpoint. With
+  `smtp`, a missing value, a port other than `587` or `465`, or a missing
+  credential fails startup.
 - `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST` lists the recipient domains a real sender
   may reach (Resolved decisions Q67 and Q99).
 - `EMAIL_DISABLED_TENANT_IDS` lists the demo tenants whose emails are suppressed
@@ -211,7 +243,7 @@ email:
    deployment pipeline, not by editing the running revision.
 2. Confirm the new revision is healthy and serves the traffic. Until it does,
    the previous revision still sends.
-3. Confirm in the provider's records that no further messages are sent.
+3. Confirm in the relay vendor's records that no further messages are sent.
 4. To resume, deploy a revision with the variable unset or `false`, once the
    cause is resolved.
 
@@ -245,7 +277,8 @@ error that names the variable and never a value.
 | `BETTER_AUTH_SECRETS`                                           | **No**   | **No**    | Yes           | **No**                  | Secret                                  | Platform                        |
 | `IDENTITY_TOKEN_HMAC_SECRET`                                    | No       | No        | No            | **No**                  | Secret                                  | Platform                        |
 | `EMAIL_PROVIDER`, `EMAIL_SENDER_ADDRESS`                        | No       | No        | No            | Yes                     | Sensitive                               | Platform                        |
-| `ACS_ENDPOINT`                                                  | No       | No        | No            | Yes, when `acs`         | Sensitive                               | Platform                        |
+| `SMTP_HOST`, `SMTP_PORT`                                        | No       | No        | No            | Yes, when `smtp`        | Sensitive                               | Platform                        |
+| `SMTP_USERNAME`, `SMTP_PASSWORD`                                | No       | No        | No            | Yes, when `smtp`        | Secret                                  | Platform                        |
 | `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST`                              | No       | No        | No            | Yes, for a real sender  | Sensitive                               | Platform                        |
 | `EMAIL_DISABLED_TENANT_IDS`, `INVITATION_EMAIL_KILL_SWITCH`     | No       | No        | No            | Optional                | Sensitive                               | Platform                        |
 | `OTEL_EXPORTER_OTLP_*_ENDPOINT`, `OTEL_EXPORTER_OTLP_*_HEADERS` | Yes      | Yes       | Yes           | Yes, required           | Sensitive (endpoints), Secret (headers) | Platform                        |
@@ -310,8 +343,10 @@ account. Never from a laptop, never with a shared account.
 
 **How the operator obtains the secrets.** `AUTH_DATABASE_URL` is a Key Vault
 read under the PIM role, held in the process environment of the run only. The
-email provider is reached with the operator's own `az login` under the same PIM
-activation (`048` design D13): no ACS secret exists. The secrets are never typed into a shell,
+relay credential, `SMTP_USERNAME` and `SMTP_PASSWORD`, is read the same way,
+under the same PIM activation (`050` design D6; see
+[Email relay credential](#email-relay-credential)); no Azure credential is
+involved. The secrets are never typed into a shell,
 never written to a file and never left in a shell history. The telemetry
 variables are set the same way. The environment is discarded at the end of the
 run.
@@ -417,17 +452,18 @@ refusing to run as any other role, the owner included. It refuses to start,
 before any pool or email, with `TAYZU_TELEMETRY_DISABLED=true` or no OTLP
 endpoint. Migration `0017` creates `tayzu_purge_warning` with no password.
 
-| Variable                                                                                     | Warning job       | Class                                   | Owner    |
-| -------------------------------------------------------------------------------------------- | ----------------- | --------------------------------------- | -------- |
-| `PURGE_WARNING_DATABASE_URL`                                                                 | Yes               | Secret                                  | Platform |
-| `AUTH_DATABASE_URL` (`tayzu_auth`: the administrators' addresses and the notice buckets)     | Yes               | Secret                                  | Platform |
-| `IDENTITY_TOKEN_HMAC_SECRET` (the per-recipient notice key)                                  | Yes               | Secret                                  | Platform |
-| `EMAIL_PROVIDER`, `EMAIL_SENDER_ADDRESS`, `ACS_ENDPOINT`, `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST` | Yes               | Sensitive                               | Platform |
-| `AZURE_CLIENT_ID` (the job's user-assigned managed identity)                                 | Optional          | Sensitive                               | Platform |
-| `EMAIL_DISABLED_TENANT_IDS`, `INVITATION_EMAIL_KILL_SWITCH`                                  | Optional          | Sensitive                               | Platform |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` (and per-signal variants), `OTEL_EXPORTER_OTLP_*_HEADERS`      | Yes, required     | Sensitive (endpoints), Secret (headers) | Platform |
-| `TAYZU_TELEMETRY_DISABLED`                                                                   | Refused when true | Setting                                 | Platform |
-| `DATABASE_URL`, `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL`, `BETTER_AUTH_SECRETS`         | **No**            | Secret                                  | Platform |
+| Variable                                                                                               | Warning job       | Class                                   | Owner    |
+| ------------------------------------------------------------------------------------------------------ | ----------------- | --------------------------------------- | -------- |
+| `PURGE_WARNING_DATABASE_URL`                                                                           | Yes               | Secret                                  | Platform |
+| `AUTH_DATABASE_URL` (`tayzu_auth`: the administrators' addresses and the notice buckets)               | Yes               | Secret                                  | Platform |
+| `IDENTITY_TOKEN_HMAC_SECRET` (the per-recipient notice key)                                            | Yes               | Secret                                  | Platform |
+| `EMAIL_PROVIDER`, `EMAIL_SENDER_ADDRESS`, `SMTP_HOST`, `SMTP_PORT`, `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST` | Yes               | Sensitive                               | Platform |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` (the email relay credential)                                          | Yes               | Secret                                  | Platform |
+| `AZURE_CLIENT_ID` (the job's user-assigned managed identity)                                           | Optional          | Sensitive                               | Platform |
+| `EMAIL_DISABLED_TENANT_IDS`, `INVITATION_EMAIL_KILL_SWITCH`                                            | Optional          | Sensitive                               | Platform |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` (and per-signal variants), `OTEL_EXPORTER_OTLP_*_HEADERS`                | Yes, required     | Sensitive (endpoints), Secret (headers) | Platform |
+| `TAYZU_TELEMETRY_DISABLED`                                                                             | Refused when true | Setting                                 | Platform |
+| `DATABASE_URL`, `PURGE_DATABASE_URL`, `REVERSAL_DATABASE_URL`, `BETTER_AUTH_SECRETS`                   | **No**            | Secret                                  | Platform |
 
 - **`PURGE_WARNING_DATABASE_URL`** is the `tayzu_purge_warning` secret, held by
   the warning job alone. The role reads only the tenant id, the purge date, the
@@ -440,8 +476,11 @@ endpoint. Migration `0017` creates `tayzu_purge_warning` with no password.
   rotation affects the next daily run. Revoke the old version once a run on
   the new one has succeeded. A run that fails on a revoked password claims
   nothing, and the next run warns the markers still in the window.
-- **No ACS secret.** The job reaches Azure Communication Services through its
-  managed identity ([Communication Services access](#communication-services-access)).
+- **`SMTP_USERNAME` and `SMTP_PASSWORD`** are the environment's email relay
+  credential, shared with the API and read through the job's own
+  secret-scoped Key Vault references. The job reads new versions at its next
+  daily run. Rotation and exposure:
+  [Email relay credential](#email-relay-credential).
 - **Suspected exposure** is handled the same way, immediately. The worst a
   leaked URL allows is marking an in-window marker as warned, which suppresses
   that organization's warning, never its purge or its reversal.
@@ -557,6 +596,8 @@ values are set out of band in `049`.
 |                                 |      |                       | `BETTER_AUTH_SECRETS`                   | `better-auth-secrets`                   |
 |                                 |      |                       | `VISMA_CONNECT_CLIENT_SECRET`           | `visma-connect-client-secret`           |
 |                                 |      |                       | `IDENTITY_TOKEN_HMAC_SECRET`            | `identity-token-hmac-secret`            |
+|                                 |      |                       | `SMTP_USERNAME`                         | `smtp-username`                         |
+|                                 |      |                       | `SMTP_PASSWORD`                         | `smtp-password`                         |
 | `tayzu-otel-collector`          | App  | `otel-collector`      | `APPLICATIONINSIGHTS_CONNECTION_STRING` | `applicationinsights-connection-string` |
 | `tayzu-migrate`                 | Job  | `migrate`             | `MIGRATION_DATABASE_URL`                | `migration-database-url`                |
 | `tayzu-backfill-user-blueprint` | Job  | `backfill`            | `DATABASE_URL`                          | `database-url`                          |
@@ -568,6 +609,8 @@ values are set out of band in `049`.
 | `tayzu-purge-warning`           | Job  | `purge-warning`       | `PURGE_WARNING_DATABASE_URL`            | `purge-warning-database-url`            |
 |                                 |      |                       | `AUTH_DATABASE_URL`                     | `auth-database-url`                     |
 |                                 |      |                       | `IDENTITY_TOKEN_HMAC_SECRET`            | `identity-token-hmac-secret`            |
+|                                 |      |                       | `SMTP_USERNAME`                         | `smtp-username`                         |
+|                                 |      |                       | `SMTP_PASSWORD`                         | `smtp-password`                         |
 | `tayzu-rate-limit-prune`        | Job  | `rate-limit-prune`    | `RATE_LIMIT_PRUNE_DATABASE_URL`         | `rate-limit-prune-database-url`         |
 | `tayzu-orphan-marker-check`     | Job  | `orphan-marker-check` | None                                    | None                                    |
 
@@ -692,7 +735,7 @@ sets once that person is named (Q49).
   `Microsoft.Authorization/roleDefinitions/read`, `/write` and `/delete`
   (Q92), because Contributor excludes `Microsoft.Authorization/*/Write` and
   Role Based Access Control Administrator writes only assignments, so without
-  it the apply could not create the five custom roles of the IaC. Its
+  it the apply could not create the four custom roles of the IaC. Its
   bootstrap rights also cover the subscription-level resources of D16 (the
   Defender for Cloud plans, the Activity Log diagnostic setting and the
   budget); the design names no role for them, so the bootstrap records the
@@ -764,9 +807,8 @@ create or delete a role assignment only when all of these hold:
 
 - the role is one this root assigns (see [Azure role assignments](#azure-role-assignments));
 - the principal type is `ServicePrincipal`, or `Group` only for the operator
-  group (`operator_group_object_id`) and only its roles of D5 and D17:
-  `Tayzu ACS Email Sender`, Reader and Storage Account Key Operator Service
-  Role (Q80);
+  group (`operator_group_object_id`) and only its roles of D17: Reader and
+  Storage Account Key Operator Service Role (Q80, `050` Q25);
 - the principal is never the plan identity or the apply identity (their
   object ids are excluded);
 - the release identity receives only `AcrPush` on the registry,
@@ -774,9 +816,9 @@ create or delete a role assignment only when all of these hold:
 - the maintenance identity receives only `Tayzu Maintenance Job Starter`
   (Q75);
 - the role is named by its fixed id (Q93), so the bootstrap lists the ids of
-  the five custom roles, `Tayzu ACS Email Sender`,
-  `Tayzu Maintenance Job Starter`, `Tayzu Release`, `Tayzu Migration Starter`
-  and `Tayzu Orphan Marker Reader` (D19), next to the built-in roles; see
+  the four custom roles, `Tayzu Maintenance Job Starter`, `Tayzu Release`,
+  `Tayzu Migration Starter` and `Tayzu Orphan Marker Reader` (D19), next to
+  the built-in roles (`050` Q25 removed the ACS sender role); see
   [Azure role assignments](#azure-role-assignments) for how to compute them;
 - the tenant's Azure Container Instance service principal
   (`container_instance_principal_object_id`) receives only its three
@@ -795,7 +837,8 @@ The state holds as little key material as the providers allow (D2, Q41), and
 it is encrypted with its environment's key. Its readers are the plan and apply
 identities only. `049` decrypts one state and inspects it for key material.
 The `infra-secrets-check` of CI (`scripts/ci/infra-secrets-check.ts`) refuses
-the `azurerm` resources and data sources that would store ACS, Application
+the `azurerm` resources and data sources that would store ACS (kept as a
+guard since `050`, Q18), Application
 Insights, storage account or relay keys in the state, and any `azapi`
 `response_export_values` that would. The Log Analytics workspace and the
 Application Insights component belong to the `monitoring` module, which group
@@ -805,7 +848,7 @@ Application Insights component belong to the `monitoring` module, which group
 | ------------------------------------------------------------------------------------ | ------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | State-encryption key, one RSA key per environment (no passphrase)                    | Secret | Platform | The bootstrap key vault. It never leaves it: OpenTofu calls Key Vault Encrypt and Decrypt.                                                                                                      | No. The state holds only data encrypted under it.                                                                                                                                                         | No procedure is defined in `046`. The vault's purge protection, lock and key backup keep it from being lost.                                                                                                                                                                                                               |
 | PostgreSQL administrator password (`tayzu_admin`)                                    | Secret | Platform | A secret of the `deploy-<env>` GitHub environment, generated by the operator in Cloud Shell with `openssl rand` and set with `gh secret set`, never pasted (Q74).                               | No. `administrator_password_wo` is write-only, so OpenTofu stores it as null, and the ephemeral, sensitive root variable is null at plan time, so the plan and the plan identity never see it (Q41, Q74). | A new value in the GitHub secret, then a reviewed change that bumps `administrator_password_wo_version`, applied from an approved plan (Q74). The design's fallback, a reset out of band under `ignore_changes`, is not needed: the pinned provider has the write-only argument (task 1.2).                                |
-| Azure Communication Services access keys and connection strings                      | Secret | Platform | On the ACS resource only. Unused: `disableLocalAuth = true`, so only Entra tokens authenticate (`048` D13).                                                                                     | No. The resource is declared through `azapi` with no key-bearing `response_export_values`.                                                                                                                | None: nothing uses them, and no workload or operator reads them.                                                                                                                                                                                                                                                           |
+| Azure Communication Services access keys and connection strings                      | Secret | Platform | Nowhere since `050`: no ACS resource is declared. The row stays as a guard (`050` Q18) against a key-bearing ACS resource coming back.                                                          | No. `infra-secrets-check` refuses the `azurerm` ACS resources and data sources that would store them.                                                                                                     | None: no ACS resource exists.                                                                                                                                                                                                                                                                                              |
 | Log Analytics workspace shared keys (primary and secondary)                          | Secret | Platform | On the workspace. Unused: local (shared-key) authentication is off, and the Container Apps environment sends its logs through a diagnostic setting (`azure-monitor`), not the shared key (D10). | **Yes**, a residual: `azurerm` 5.14.0 exports both keys even with local authentication off (see [Residuals](#residuals)).                                                                                 | None: they do not authenticate while local authentication is off.                                                                                                                                                                                                                                                          |
 | `APPLICATIONINSIGHTS_CONNECTION_STRING`, the collector's ingestion connection string | Secret | Platform | The environment's Key Vault (`applicationinsights-connection-string`), read only by the collector's identity (D8, Q26).                                                                         | No. The Application Insights component is declared through `azapi` with no key-bearing `response_export_values`, and the value is set out of band in `049`.                                               | A new Key Vault version if the component is recreated (see [Secrets per workload in Azure](#secrets-per-workload-in-azure)). It holds only the instrumentation key and the ingestion endpoint: with local authentication off, ingestion is authorized by the collector identity's Monitoring Metrics Publisher role (Q65). |
 
@@ -828,21 +871,12 @@ N22).
   a workload identity and act with that identity's roles. It runs only on a
   plan file that the second human approved, and its condition never lets it
   grant a role to the plan or apply identities.
-- **The ACS send role can change the ACS resource (Q55).**
-  `Microsoft.Communication/CommunicationServices/Write` is in the only action
-  set Microsoft documents for sending with an Entra identity, and it also lets
-  a holder change the resource itself (for example `disableLocalAuth` or
-  `linkedDomains`). `Tayzu ACS Email Sender` is assignable only at the one
-  sending resource and held only by the API, the warning job and the operator
-  group, and every change appears in the Activity Log (D10). `049` verifies
-  that the role is enough for the REST/SDK send path.
 - **The apply identity could widen a custom role definition (Q92).** Its
-  role-definition role lets it change the actions of `Tayzu ACS Email Sender`,
+  role-definition role lets it change the actions of
   `Tayzu Maintenance Job Starter`, `Tayzu Release`,
   `Tayzu Migration Starter` or `Tayzu Orphan Marker Reader`. Its condition
   still caps which roles it assigns and to whom. The definitions stay in the
-  IaC, under drift detection and their policies (`TAYZU_ACS_001`,
-  `TAYZU_ID_004`, `TAYZU_ID_005`, `TAYZU_ID_006`), and `049` checks the
+  IaC, under drift detection and their policies (`TAYZU_ID_004`, `TAYZU_ID_005`, `TAYZU_ID_006`), and `049` checks the
   bootstrap role.
 
 ## Azure role assignments
@@ -851,8 +885,9 @@ Every Azure role assignment of an environment, from the bootstrap and from the
 IaC. "Gate" is when the assignment exists: by hand in the bootstrap, on every
 `apply` (Always), or only once the per-environment variable
 `workload_secrets_ready` is true (N10), after `049` has set the secret values.
-With the gate on, the IaC creates 53 assignments: the 18 "Always" ones and 35
-behind the gate.
+With the gate on, the IaC creates 54 assignments: the 18 "Always" ones and 36
+behind the gate. `050` removed the three `Tayzu ACS Email Sender`
+assignments and added the four reads of the relay credential.
 
 | Principal                                                                             | Role                                                                                         | Scope                                                                                                | Gate                     | Module                                                                 | Design                                                            |
 | ------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------ | ---------------------------------------------------------------------- | ----------------------------------------------------------------- |
@@ -868,13 +903,11 @@ behind the gate.
 | Apply identity                                                                        | The rights over the subscription-level resources (the design names no role)                  | The subscription                                                                                     | Bootstrap                | By hand                                                                | D16                                                               |
 | Each of the ten workload identities (`tayzu-<workload>-id`)                           | AcrPull                                                                                      | The registry `tayzu<environment>acr`                                                                 | Always                   | `identities` (`acr_pull`)                                              | D5, Q39                                                           |
 | Release identity (`release_identity_principal_id`)                                    | AcrPush                                                                                      | The registry                                                                                         | Always                   | `identities` (`acr_push`)                                              | D5; Q39, Q46, Q75, Q76                                            |
-| A workload identity, once per identity and secret of `infra/workloads.json` (17)      | Key Vault Secrets User                                                                       | One secret of `tayzu-<environment>-kv`                                                               | `workload_secrets_ready` | `identities` (`secret_read`)                                           | D4, D5, D8; N10                                                   |
+| A workload identity, once per identity and secret of `infra/workloads.json` (21)      | Key Vault Secrets User                                                                       | One secret of `tayzu-<environment>-kv`                                                               | `workload_secrets_ready` | `identities` (`secret_read`)                                           | D4, D5, D8; N10                                                   |
 | The `otel-collector` identity                                                         | Monitoring Metrics Publisher                                                                 | The Application Insights component `tayzu-<environment>-appi`                                        | Always                   | `identities` (`collector_ingestion`)                                   | D5, Q65                                                           |
 | Maintenance identity (`maintenance_identity_principal_id`)                            | `Tayzu Maintenance Job Starter`                                                              | Each of `tayzu-backfill-user-blueprint`, `tayzu-reconcile-users` and `tayzu-cancel-org-deletion` (3) | `workload_secrets_ready` | `containers` (`maintenance_job_starter`)                               | D5, C4; Q75, Q76                                                  |
 | Release identity                                                                      | `Tayzu Release`                                                                              | `tayzu-api`, `tayzu-otel-collector` and each of the eight jobs (10)                                  | `workload_secrets_ready` | `containers` (`release_api`, `release_otel_collector`, `release_jobs`) | D5, D9; Q46, Q91                                                  |
 | Release identity                                                                      | `Tayzu Migration Starter`                                                                    | `tayzu-migrate`                                                                                      | `workload_secrets_ready` | `containers` (`migration_starter`)                                     | D9, Q91                                                           |
-| The `api` and `purge-warning` identities (2)                                          | `Tayzu ACS Email Sender`                                                                     | The ACS resource `tayzu-<environment>-acs`                                                           | `workload_secrets_ready` | `email` (`acs_email_sender`)                                           | D5, Q55                                                           |
-| Operator group (`operator_group_object_id`)                                           | `Tayzu ACS Email Sender`                                                                     | The ACS resource                                                                                     | `workload_secrets_ready` | `email` (`operator_acs_email_sender`)                                  | D5, Q80                                                           |
 | The `orphan-marker-check` identity                                                    | `Tayzu Orphan Marker Reader`                                                                 | The Log Analytics workspace `tayzu-<environment>-log`                                                | `workload_secrets_ready` | `monitoring` (`orphan_marker_reader`)                                  | D19; Q93, Q96, Q101                                               |
 | Operator group                                                                        | Reader                                                                                       | The Cloud Shell network profile                                                                      | Always                   | `operator` (`operator_network_profile_reader`)                         | D17, Q80                                                          |
 | Operator group                                                                        | Reader                                                                                       | The Cloud Shell relay `tayzu-<environment>-shell-relay`                                              | Always                   | `operator` (`operator_relay_reader`)                                   | D17, Q80                                                          |
@@ -883,11 +916,10 @@ behind the gate.
 | Azure Container Instance service principal                                            | Network Contributor                                                                          | The Cloud Shell network profile                                                                      | Always                   | `operator` (`container_instance_network_profile_network_contributor`)  | D17, Q79                                                          |
 | Azure Container Instance service principal                                            | Contributor                                                                                  | The Cloud Shell relay                                                                                | Always                   | `operator` (`container_instance_relay_contributor`)                    | D17, Q79                                                          |
 
-The five custom role definitions of the IaC:
+The four custom role definitions of the IaC:
 
 | Role                            | Actions (no data actions)                                                                                                                                               | Assignable at                   | Gate                     | Module       |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- | ------------------------ | ------------ |
-| `Tayzu ACS Email Sender`        | `Microsoft.Communication/CommunicationServices/Read`, `Microsoft.Communication/CommunicationServices/Write`, `Microsoft.Communication/EmailServices/write`              | The ACS resource                | Always                   | `email`      |
 | `Tayzu Maintenance Job Starter` | `Microsoft.App/jobs/read`, `Microsoft.App/jobs/start/action`                                                                                                            | The three maintenance jobs      | `workload_secrets_ready` | `containers` |
 | `Tayzu Release`                 | `Microsoft.App/containerApps/read`, `Microsoft.App/containerApps/write`, `Microsoft.App/jobs/read`, `Microsoft.App/jobs/write`                                          | The two apps and the eight jobs | `workload_secrets_ready` | `containers` |
 | `Tayzu Migration Starter`       | `Microsoft.App/jobs/read`, `Microsoft.App/jobs/start/action`, `Microsoft.App/jobs/executions/read`                                                                      | `tayzu-migrate`                 | `workload_secrets_ready` | `containers` |
@@ -897,8 +929,8 @@ Each custom role definition has a fixed id (Q93), so the bootstrap can name it
 in the apply identity's condition before the first apply, and a recreated
 definition keeps it. The id is
 `uuidv5("url", "https://tayzu.dev/<environment>/role/<key>")`, with the keys
-`acs-email-sender`, `maintenance-job-starter`, `release`, `migration-starter`
-and `orphan-marker-reader` (D19), and `<environment>` as `sandbox` or
+`maintenance-job-starter`, `release`, `migration-starter` and
+`orphan-marker-reader` (D19), and `<environment>` as `sandbox` or
 `production`. To compute one for the condition, run `tofu console` in
 `infra/` and evaluate the same expression, for example
 `uuidv5("url", "https://tayzu.dev/production/role/release")`.

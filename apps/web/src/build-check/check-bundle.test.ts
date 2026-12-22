@@ -69,13 +69,16 @@ const CANARY_SECRET = 'TAYZU_FIXTURE_CANARY_SECRET';
 
 /**
  * The Secret-class names of `docs/security/secrets.md` that task 2.8 lists, without the ACS
- * connection string that `048` task 11.5 retires.
+ * connection string that `048` task 11.5 retires, plus the SMTP relay credential of `050`
+ * (design D3, Q26).
  */
 const EXPECTED_SECRET_NAMES = [
   'DATABASE_URL',
   'AUTH_DATABASE_URL',
   'BETTER_AUTH_SECRETS',
   'VISMA_CONNECT_CLIENT_SECRET',
+  'SMTP_USERNAME',
+  'SMTP_PASSWORD',
   'IDENTITY_TOKEN_HMAC_SECRET',
   'OTEL_EXPORTER_OTLP_HEADERS',
   'OTEL_EXPORTER_OTLP_TRACES_HEADERS',
@@ -91,8 +94,8 @@ const NOT_SECRET_NAMES = [
   'VISMA_CONNECT_CLIENT_ID',
   'BETTER_AUTH_URL',
   'EMAIL_PROVIDER',
-  // Azure Communication Services through a managed identity (`048` design D13).
-  'ACS_ENDPOINT',
+  'EMAIL_SENDER_ADDRESS',
+  // A platform identity variable that the API no longer reads (`050` design D3).
   'AZURE_CLIENT_ID',
   'OTEL_EXPORTER_OTLP_ENDPOINT',
   'OTEL_EXPORTER_OTLP_TRACES_ENDPOINT',

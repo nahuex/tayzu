@@ -1,6 +1,6 @@
 /**
  * Unit test for `046` task 12.1 (design D14 and "Gates handed to `049`",
- * `openspec/changes/046-azure-deployment-and-first-release/design.md:1038-1133`;
+ * `openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md:1038-1133`;
  * spec `platform-deployment`, scenario "Every Azure-only gate is in the
  * checklist"): `docs/release/first-release-checklist.md` and
  * `docs/release/rehearsal-runbook.md` name every gate the design hands to `049`
@@ -34,7 +34,8 @@
  *   "first, before the workflow is enabled or any `plan-*` or `deploy-*` run");
  *   `G-DB-CREATEROLE-REHEARSAL` is the first of the `G-DB-*` gates (Risks:
  *   "rehearsed first in `049`, before any other database step");
- *   `G-EMAIL-ACS-ONBOARDING` is the first of the `G-EMAIL-*` gates (Q57); and
+ *   `G-EMAIL-RELAY-VENDOR` is the first of the `G-EMAIL-*` gates (`050`
+ *   "Gates handed to `049`", replacing `046` Q57's ACS onboarding gate); and
  *   `G-MOUNT-PRODUCTION` is the last gate of all, in the release checklist (Q18).
  * - A few rows must say what the design requires of them in their own text (see
  *   `ROW_TEXT`), for example the role-password row names the operator path, 128
@@ -46,6 +47,14 @@
  * `049`" (`design.md:1043-1133`), split into one gate per check the bullet asks
  * for, so that each has its own evidence. A guard test compares the groups with
  * the bullets of the design, so a new or renamed bullet fails here.
+ *
+ * `050` (task 5.5, design D11 and "Gates handed to `049`",
+ * `openspec/changes/050-email-provider-migration/design.md`) replaces the three
+ * ACS gates of the email group (`G-EMAIL-ACS-ONBOARDING`, `G-EMAIL-SENDER-ROLE`,
+ * `G-EMAIL-ACS-SMOKE`) with `G-EMAIL-RELAY-VENDOR`, `G-EMAIL-SMTP-CREDENTIAL`
+ * and `G-EMAIL-SMTP-SMOKE`; the other `G-EMAIL-*` gates keep their ids. The
+ * email group keeps the archived `046` bullet heading as its key, because the
+ * guard test reads the archived design.
  *
  * Production symbols expected: none (the change is the two Markdown documents).
  *
@@ -62,7 +71,8 @@ const repoFile = (path: string): string =>
 const CHECKLIST = 'docs/release/first-release-checklist.md';
 const RUNBOOK = 'docs/release/rehearsal-runbook.md';
 const DOCS = [RUNBOOK, CHECKLIST] as const;
-const DESIGN = 'openspec/changes/046-azure-deployment-and-first-release/design.md';
+const DESIGN =
+  'openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md';
 
 /** Design bullet heading (bold text, whitespace collapsed) to the gate ids it yields. */
 const GROUPS: Record<string, readonly string[]> = {
@@ -106,11 +116,11 @@ const GROUPS: Record<string, readonly string[]> = {
     'G-JOB-ENV-VARS-CONTAINER-NAME',
     'G-JOB-ENV-VARS-MERGE',
   ],
-  // design.md:1088-1093
+  // design.md:1088-1093, with the ids of `050`'s "Gates handed to `049`" (relay vendor first)
   'Email (C1, E1 to E4, Q55, Q57)': [
-    'G-EMAIL-ACS-ONBOARDING',
-    'G-EMAIL-SENDER-ROLE',
-    'G-EMAIL-ACS-SMOKE',
+    'G-EMAIL-RELAY-VENDOR',
+    'G-EMAIL-SMTP-CREDENTIAL',
+    'G-EMAIL-SMTP-SMOKE',
     'G-EMAIL-SPF-DKIM-DMARC',
     'G-EMAIL-TRACKING-OFF',
     'G-EMAIL-DATA-LOCATION-RETENTION',
@@ -201,7 +211,11 @@ const ROW_TEXT: [string, string, RegExp[]][] = [
     'G-DB-ROLE-PASSWORDS',
     [/operator path/i, /\b128\b/, /never pasted/i, /Key Vault/],
   ],
-  ['the ACS Email onboarding check (Q57)', 'G-EMAIL-ACS-ONBOARDING', [/ACS Email/, /onboard/i]],
+  [
+    'the relay vendor acceptance (050 OQ1)',
+    'G-EMAIL-RELAY-VENDOR',
+    [/vendor/i, /\bEU\b/, /data-processing agreement/i, /\b587\b/, /\b465\b/, /TLS 1\.2/],
+  ],
   [
     'the zone-redundant HA retry (Q53)',
     'G-HA-ZONE-REDUNDANT-RETRY',
@@ -317,6 +331,10 @@ function orderOf(id: string): number {
   return rows[0]?.order ?? Number.NaN;
 }
 
+/** The gate ids of `046` that `050` removes (ACS onboarding, the ACS role, the ACS smoke test). */
+const ACS_GATES = ['G-EMAIL-ACS-ONBOARDING', 'G-EMAIL-SENDER-ROLE', 'G-EMAIL-ACS-SMOKE'] as const;
+const EMAIL_GROUP = 'Email (C1, E1 to E4, Q55, Q57)';
+
 const show = (r: Row): string => `${r.file}: | ${r.orderCell} | ${r.gate} |`;
 
 describe('release checklist and rehearsal runbook (046 task 12.1, design D14)', () => {
@@ -395,13 +413,24 @@ describe('release checklist and rehearsal runbook (046 task 12.1, design D14)', 
     for (const r of db) expect(first, show(r)).toBeLessThan(r.order);
   });
 
-  it('puts the ACS Email onboarding check first among the email steps (Q57)', () => {
-    const first = orderOf('G-EMAIL-ACS-ONBOARDING');
-    const email = allRows().filter(
-      (r) => r.id?.startsWith('G-EMAIL-') && r.id !== 'G-EMAIL-ACS-ONBOARDING',
-    );
-    expect(email.length).toBe((GROUPS['Email (C1, E1 to E4, Q55, Q57)']?.length ?? 0) - 1);
-    for (const r of email) expect(first, show(r)).toBeLessThan(r.order);
+  it('the relay vendor gate is the first email gate, every `G-EMAIL-*` gate has an evidence field, and no ACS gate remains', () => {
+    const first = orderOf('G-EMAIL-RELAY-VENDOR');
+    const email = allRows().filter((r) => r.id?.startsWith('G-EMAIL-'));
+    // Exactly the email gates of `050`'s "Gates handed to `049`", each once.
+    expect(email.map((r) => r.id).sort()).toEqual([...(GROUPS[EMAIL_GROUP] ?? [])].sort());
+    for (const r of email) {
+      if (r.id !== 'G-EMAIL-RELAY-VENDOR') expect(first, show(r)).toBeLessThan(r.order);
+      expect(PLACEHOLDER.test(r.evidence), `${show(r)} evidence`).toBe(false);
+    }
+    // No ACS gate remains, by id or by wording.
+    const rows = allRows();
+    for (const id of ACS_GATES) {
+      expect(rows.filter((r) => r.id === id).map(show), `${id} removed`).toEqual([]);
+    }
+    expect(
+      email.filter((r) => /\bACS\b|Communication Services/.test(r.text)).map(show),
+      'email gates naming ACS',
+    ).toEqual([]);
   });
 
   it('ends with the production mount switch, in the release checklist (Q18)', () => {

@@ -70,16 +70,29 @@ variable "job_image" {
   default     = null
 }
 
-variable "acs_endpoint" {
-  description = "The ACS resource's endpoint, ACS_ENDPOINT of the API and of the jobs that send email (design D6), built by the root from its email locals (design D5). While null, such a workload fails its precondition."
+variable "email_sender_address" {
+  description = "The sender address, EMAIL_SENDER_ADDRESS of the API and of the jobs that send email (design D6), built by the root from its email locals (design D5). While null, such a workload fails its precondition."
   type        = string
   default     = null
 }
 
-variable "email_sender_address" {
-  description = "The ACS sender address, EMAIL_SENDER_ADDRESS of the API and of the jobs that send email (design D6), built by the root from its email locals (design D5). While null, such a workload fails its precondition."
+variable "smtp_host" {
+  description = "The SMTP relay's host name, SMTP_HOST of the API and of the warning job, from the root (`050` D8). While null, such a workload fails its precondition."
   type        = string
   default     = null
+}
+
+variable "smtp_port" {
+  description = "The SMTP relay's submission port, SMTP_PORT of the API and of the warning job, from the root: 587 or 465 (`050` D3, D8). While null, such a workload fails its precondition."
+  type        = number
+  default     = null
+}
+
+variable "email_recipient_domain_allowlist" {
+  description = "The recipient domains the email workloads may send to, joined by commas into EMAIL_RECIPIENT_DOMAIN_ALLOWLIST, from the root (`050` D8, Q15). An empty list is passed as an empty value; the sandbox's plan fails with it once workload_secrets_ready is on."
+  type        = list(string)
+  default     = []
+  nullable    = false
 }
 
 variable "public_host_name" {

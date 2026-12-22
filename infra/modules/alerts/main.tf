@@ -50,7 +50,9 @@ resource "azurerm_monitor_action_group" "environment" {
 # Q103: each query summarizes into a result column, which returns one row
 # even on silence (0 for a `count()`), so the rule evaluates that column
 # (`measure_column`) summed over the window, never the row count, and splits
-# by the query's final `by` columns (`dimensions`).
+# by the query's final `by` columns (`dimensions`). An entry whose threshold
+# is per environment names the root variable in `threshold_variable` instead
+# of a `threshold`, resolved from var.alert_thresholds (050 Q30).
 resource "azurerm_monitor_scheduled_query_rules_alert_v2" "rule" {
   for_each = local.scheduled
 
@@ -68,7 +70,7 @@ resource "azurerm_monitor_scheduled_query_rules_alert_v2" "rule" {
     time_aggregation_method = "Total"
     metric_measure_column   = each.value.measure_column
     operator                = each.value.operator
-    threshold               = each.value.threshold
+    threshold               = contains(keys(each.value), "threshold_variable") ? var.alert_thresholds[each.value.threshold_variable] : each.value.threshold
 
     dynamic "dimension" {
       for_each = lookup(each.value, "dimensions", [])

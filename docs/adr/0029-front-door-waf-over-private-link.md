@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-08
-- **Change**: [`046-azure-deployment-and-first-release`](../../openspec/changes/046-azure-deployment-and-first-release/design.md) (design D3, D4, D6 and D17; N7, N8 and N12; Resolved decisions Q5, Q6, Q25, Q34, Q51, Q67, Q69, Q70 and Q71; amends [`openspec/project.md`](../../openspec/project.md) §7, line 113)
+- **Change**: [`046-azure-deployment-and-first-release`](../../openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md) (design D3, D4, D6 and D17; N7, N8 and N12; Resolved decisions Q5, Q6, Q25, Q34, Q51, Q67, Q69, Q70 and Q71; amends [`openspec/project.md`](../../openspec/project.md) §7, line 113)
 
 ## Context
 

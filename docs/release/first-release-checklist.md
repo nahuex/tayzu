@@ -1,7 +1,7 @@
 # First release checklist (production)
 
 The production release of `049`: the gates of "Gates handed to `049`" in
-[the `046` design](../../openspec/changes/046-azure-deployment-and-first-release/design.md)
+[the `046` design](../../openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md)
 (D14) that belong to production, in order. It continues the global order of the
 [rehearsal runbook](rehearsal-runbook.md): every runbook step has its sandbox evidence before the
 first step here starts, and the checklist ends with the production mount switch (Q18).

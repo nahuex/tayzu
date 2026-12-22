@@ -298,6 +298,7 @@ const LITERAL_MAP_UNQUOTED = 'fake-literal-for-the-check-map-unquoted';
 const LITERAL_MAP_QUOTED = 'fake-literal-for-the-check-map-quoted';
 const LITERAL_MAP_INLINE = 'fake-literal-for-the-check-map-inline';
 const LITERAL_MAP_COLON = 'fake-literal-for-the-check-map-colon';
+const LITERAL_SMTP_PASSWORD = 'fake-literal-for-the-check-smtp-password';
 
 // ---------------------------------------------------------------------------
 // The Secret-class names come from the inventory.
@@ -415,6 +416,42 @@ describe('Scenario: A literal secret in the IaC is refused', () => {
         'i',
       );
       expectValuesNotPrinted(run, [LITERAL_TFVARS]);
+    },
+  );
+
+  it(
+    'a literal SMTP password in a variables file is refused, naming the variable (050 task 4.1, design D6, D9)',
+    SPAWN,
+    async () => {
+      // D6: the relay username and password are both Secret class in the inventory.
+      const { readSecretNames } = await checkModule();
+      const names = readSecretNames();
+      for (const name of ['SMTP_USERNAME', 'SMTP_PASSWORD']) {
+        expect(names.has(name), `${name} is Secret in secrets.md`).toBe(true);
+      }
+      expect(names.has('ACS_ENDPOINT'), 'ACS_ENDPOINT has no Secret row').toBe(false);
+
+      const root = scratchRoot({
+        'environments/sandbox.tfvars.json': json({
+          environment: 'sandbox',
+          region: 'northeurope',
+          smtp_host: 'smtp.example.invalid',
+          smtp_port: 587,
+          smtp_password: LITERAL_SMTP_PASSWORD,
+        }),
+      });
+
+      const run = runCheck([root]);
+
+      expectRefused(run);
+      expectFinding(
+        run,
+        'literal-secret',
+        'environments/sandbox.tfvars.json',
+        'smtp_password',
+        'i',
+      );
+      expectValuesNotPrinted(run, [LITERAL_SMTP_PASSWORD]);
     },
   );
 

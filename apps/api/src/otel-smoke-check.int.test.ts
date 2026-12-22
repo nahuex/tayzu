@@ -73,11 +73,11 @@ import {
   authSchema,
   AuthRateLimitedError,
   createAllowlistEmailSender,
-  createAzureCommunicationEmailSender,
   createNonSendingEmailSender,
   createAuth,
   createContextResolver,
   createRecordingEmailSender,
+  createSmtpEmailSender,
   createStepUpGuard,
   type AuthInstance,
   type EmailSender,
@@ -2959,6 +2959,8 @@ const IDENTITY_METRIC_UNITS: Readonly<Record<string, string>> = {
   'tayzu.identity.org_deletion_warnings': '{marker}',
   // 046 (design D19, Q96, and "Observability contract", Metrics: "Counter, `{run}`").
   'tayzu.identity.orphan_marker_checks': '{run}',
+  // 050 (design D5, Q9, and "Observability contract", Metrics: "Counter, `{failure}`").
+  'tayzu.identity.email.provider_failures': '{failure}',
 };
 
 /** Span attributes the design lists as conditional (its Spans table). */
@@ -5336,6 +5338,44 @@ describe('otel-smoke-check, 048: the pre-purge warning job warns one tenant and 
   }, 120_000);
 });
 
+/**
+ * 050 task 2.9 (design D5, Q9, "Observability contract"): `createSmtpEmailSender` counts every
+ * failed send on `tayzu.identity.email.provider_failures` (Counter, `{failure}`) with
+ * `tayzu.identity.email.template` and `tayzu.identity.email.failure_class` only. This drive sends
+ * one `AdminAcceptedNotice` through the adapter with a fake transport whose `sendMail` rejects
+ * with a `nodemailer`-shaped `ETIMEDOUT`, so that the 043 check below ("is recorded with exactly
+ * its declared attribute keys and the unit of the design") gets a data point for it. It runs
+ * before that check (the ACS provider-failure scenario of task 15.4 runs after it and, by design,
+ * records nothing).
+ */
+describe('otel-smoke-check, 050: a failed SMTP send counts one provider failure (task 2.9)', () => {
+  it('a send whose transport rejects with ETIMEDOUT records the template and the timeout class', async () => {
+    const harness = registeredHarness();
+    const failing = createSmtpEmailSender({
+      host: 'smtp.relay-vendor.example',
+      port: 587,
+      username: 'relay-user',
+      password: 'relay-password-marker',
+      senderAddress: 'noreply@mail.tayzu.test',
+      transportFactory: () => ({
+        sendMail: (): Promise<unknown> =>
+          Promise.reject(Object.assign(new Error('synthetic timeout'), { code: 'ETIMEDOUT' })),
+        close: (): void => undefined,
+      }),
+    });
+
+    // The drive behaved as its class says (not a telemetry finding).
+    await expect(
+      failing.send('provider-failure@example.com', { kind: 'AdminAcceptedNotice' }),
+    ).rejects.toMatchObject({ failureClass: 'timeout' });
+    await harness.forceFlush();
+    expect(dataPointAttributes(harness, 'tayzu.identity.email.provider_failures')).toContainEqual({
+      'tayzu.identity.email.template': 'admin_accepted',
+      'tayzu.identity.email.failure_class': 'timeout',
+    });
+  });
+});
+
 interface SessionUser {
   readonly userId: string;
   readonly cookie: string;
@@ -6426,12 +6466,24 @@ describe('otel-smoke-check, 043: marker values never reach a signal (task 15.4)'
     const tenant = await newTenant('Provider');
     const context = adminContext(tenant);
     const email = markerEmail('provider');
-    const failing = createAzureCommunicationEmailSender({
+    // `050` task 3.9: the SMTP adapter over a fake transport whose rejection quotes the recipient.
+    const failing = createSmtpEmailSender({
+      host: 'smtp.relay.example',
+      port: 587,
+      username: 'temp-user-marker-marker-marker',
+      password: 'temp-pw-marker-marker-marker',
       senderAddress: 'noreply@tayzu.test',
-      client: {
-        beginSend: () =>
-          Promise.reject(new Error(`Invalid recipient ${email}: mailbox unavailable`)),
-      },
+      transportFactory: () => ({
+        sendMail: () =>
+          Promise.reject(
+            Object.assign(new Error(`Invalid recipient ${email}: mailbox unavailable`), {
+              code: 'EENVELOPE',
+              responseCode: 550,
+              response: `550 5.1.1 <${email}> mailbox unavailable`,
+            }),
+          ),
+        close: () => undefined,
+      }),
     });
     const router = routerWith(gateWith(failing));
 

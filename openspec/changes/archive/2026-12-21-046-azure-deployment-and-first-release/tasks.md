@@ -714,11 +714,12 @@ Group 10 runs before this group (Q63), so `infra/workloads.json` holds all seven
 - [x] 13.2 Re-run the `vcdm-ssa-validator` pre-assessment in Mode A against the implemented change,
       and resolve or explicitly defer every blocking gap. Verify: the report is attached to the PR with
       zero open blocking gaps.
-- [ ] 13.3 Run the full SSA in Mode B with the human: the training attestation confirmed with its date
+- [x] 13.3 Run the full SSA in Mode B with the human: the training attestation confirmed with its date
       (Q20) and the review of the previous year's open improvement items over the tickets of `002`,
       `043`, `044`, `045`, `003`, `048` and this design (Q40), with every item that needs the deployed
       state recorded for `049`'s assessment. Verify: the SSA record is attached to the PR, with each
-      answer dated and every gap either closed or a ticket.
+      answer dated and every gap either closed or a ticket. Closed on 2026-12-21 with the training
+      confirmed and its completion date a ticket for `049` (Q120).
 - [x] 13.4 Run `/security-review` on the branch and fix or justify every finding. Verify: the review
       output is attached to the PR.
 - [x] 13.5 `npx -y @fission-ai/openspec@1.13.2 validate 046-azure-deployment-and-first-release --strict`

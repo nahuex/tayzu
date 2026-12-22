@@ -676,6 +676,34 @@
       "signals": []
     },
     {
+      "name": "email-provider-authentication",
+      "gate": "050-EMAIL",
+      "severity": 1,
+      "kind": "scheduled_query",
+      "query": "email-provider-authentication.kql",
+      "frequency": "PT5M",
+      "window": "PT15M",
+      "operator": "GreaterThan",
+      "threshold": 0,
+      "action_group": "environment",
+      "signals": ["tayzu.identity.email.provider_failures", "tayzu.identity.email.failure_class"],
+      "measure_column": "Failures"
+    },
+    {
+      "name": "email-provider-failures",
+      "gate": "050-EMAIL",
+      "severity": 2,
+      "kind": "scheduled_query",
+      "query": "email-provider-failures.kql",
+      "frequency": "PT5M",
+      "window": "PT15M",
+      "operator": "GreaterThan",
+      "threshold_variable": "email_provider_failure_threshold",
+      "action_group": "environment",
+      "signals": ["tayzu.identity.email.provider_failures", "tayzu.identity.email.failure_class"],
+      "measure_column": "Failures"
+    },
+    {
       "name": "platform-front-door-origin-health",
       "gate": "Platform",
       "severity": 2,

@@ -261,10 +261,10 @@ waived by its row in the waivers table alone: step 1 does not apply, because
 | GHSA-fc5q-39xc-vjpf (high, ReDoS through single-branch repeated extglobs) | `picomatch` <=4.0.7, path `better-auth > vitest > picomatch`   | No patched release exists (4.0.7 is the latest). The only path is `vitest`, an optional peer of Better Auth that is test tooling and is not loaded at runtime, and no glob pattern is built from user input anywhere in the product. An override cannot help until a fixed version is published. Recorded as Resolved decision Q180 of change `045`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         | `@nahuex` | 2027-02-18, or as soon as a patched `picomatch` is published: remove the waiver and add an override or update | `045` (Checkpoint 2) |
 | CVE-2026-84243 (high, glibc)                                              | `libc6` 2.41-12+deb13u5, API image runtime base (distroless)   | Image-scan finding in the API image (CI run on `169a6bb`, 2026-12-09). The fix, 2.41-12+deb13u6, ships in no distroless `nodejs22-debian13:nonroot` image yet: both the former runtime base `f991e86a…` and the current one `df9874dc…` carry 2.41-12+deb13u5. Reachability and impact: every process in the image links glibc; the image runs only Node (the API and the job scripts) as a non-root user with no shell and no package manager, so the exposure is what the Node runtime calls into glibc for (name resolution, memory allocation, locale and iconv), with inputs from configured endpoints and the platform's own requests. Follow-up: move the runtime `FROM` of the root `Dockerfile` to the first distroless digest that carries 2.41-12+deb13u6 once it is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-09 (`046` Q73). | `@nahuex` | 2027-01-08: move the runtime pin to a digest with 2.41-12+deb13u6 and remove the waiver                       | `046` (Checkpoint 2) |
 | CVE-2026-136270 (high, glibc)                                             | `libc6` 2.41-12+deb13u5, API image runtime base (distroless)   | Image-scan finding in the API image (CI run on `169a6bb`, 2026-12-09). The fix, 2.41-12+deb13u6, ships in no distroless `nodejs22-debian13:nonroot` image yet: both the former runtime base `f991e86a…` and the current one `df9874dc…` carry 2.41-12+deb13u5. Reachability and impact: every process in the image links glibc; the image runs only Node (the API and the job scripts) as a non-root user with no shell and no package manager, so the exposure is what the Node runtime calls into glibc for (name resolution, memory allocation, locale and iconv), with inputs from configured endpoints and the platform's own requests. Follow-up: move the runtime `FROM` of the root `Dockerfile` to the first distroless digest that carries 2.41-12+deb13u6 once it is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-09 (`046` Q73). | `@nahuex` | 2027-01-08: move the runtime pin to a digest with 2.41-12+deb13u6 and remove the waiver                       | `046` (Checkpoint 2) |
-| CVE-2026-143941 (high, Node.js)                                           | `node` 22.23.5, API image (build and distroless runtime bases) | Image-scan finding in the API image (CI run on `d311dd4`, 2026-12-18). The fix, Node 22.24.0, ships in `node:22.24.0-trixie-slim` and in newer distroless `nodejs22-debian13` digests, none of them 14 days old yet. Reachability and impact: the Node runtime runs the API and the job scripts as a non-root user with no shell and no package manager; the API listens on plain HTTP behind the ACA ingress, which terminates TLS, and makes outbound TLS calls only to configured endpoints with verified certificates (PostgreSQL, OIDC discovery, Azure Communication Services, OTLP, the Log Analytics query API). Follow-up: move the build `FROM` and the runtime `FROM` of the root `Dockerfile` to Node 22.24.0 or newer once each digest is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-20 (`046` Q105).                         | `@nahuex` | 2027-01-08: move the Node pins and remove the waiver                                                          | `046` (Checkpoint 2) |
-| CVE-2026-143942 (high, Node.js)                                           | `node` 22.23.5, API image (build and distroless runtime bases) | Image-scan finding in the API image (CI run on `d311dd4`, 2026-12-18). The fix, Node 22.24.0, ships in `node:22.24.0-trixie-slim` and in newer distroless `nodejs22-debian13` digests, none of them 14 days old yet. Reachability and impact: the Node runtime runs the API and the job scripts as a non-root user with no shell and no package manager; the API listens on plain HTTP behind the ACA ingress, which terminates TLS, and makes outbound TLS calls only to configured endpoints with verified certificates (PostgreSQL, OIDC discovery, Azure Communication Services, OTLP, the Log Analytics query API). Follow-up: move the build `FROM` and the runtime `FROM` of the root `Dockerfile` to Node 22.24.0 or newer once each digest is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-20 (`046` Q105).                         | `@nahuex` | 2027-01-08: move the Node pins and remove the waiver                                                          | `046` (Checkpoint 2) |
-| CVE-2026-143943 (high, Node.js)                                           | `node` 22.23.5, API image (build and distroless runtime bases) | Image-scan finding in the API image (CI run on `d311dd4`, 2026-12-18). The fix, Node 22.24.0, ships in `node:22.24.0-trixie-slim` and in newer distroless `nodejs22-debian13` digests, none of them 14 days old yet. Reachability and impact: the Node runtime runs the API and the job scripts as a non-root user with no shell and no package manager; the API listens on plain HTTP behind the ACA ingress, which terminates TLS, and makes outbound TLS calls only to configured endpoints with verified certificates (PostgreSQL, OIDC discovery, Azure Communication Services, OTLP, the Log Analytics query API). Follow-up: move the build `FROM` and the runtime `FROM` of the root `Dockerfile` to Node 22.24.0 or newer once each digest is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-20 (`046` Q105).                         | `@nahuex` | 2027-01-08: move the Node pins and remove the waiver                                                          | `046` (Checkpoint 2) |
-| CVE-2026-143948 (high, Node.js)                                           | `node` 22.23.5, API image (build and distroless runtime bases) | Image-scan finding in the API image (CI run on `d311dd4`, 2026-12-18). The fix, Node 22.24.0, ships in `node:22.24.0-trixie-slim` and in newer distroless `nodejs22-debian13` digests, none of them 14 days old yet. Reachability and impact: the Node runtime runs the API and the job scripts as a non-root user with no shell and no package manager; the API listens on plain HTTP behind the ACA ingress, which terminates TLS, and makes outbound TLS calls only to configured endpoints with verified certificates (PostgreSQL, OIDC discovery, Azure Communication Services, OTLP, the Log Analytics query API). Follow-up: move the build `FROM` and the runtime `FROM` of the root `Dockerfile` to Node 22.24.0 or newer once each digest is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-20 (`046` Q105).                         | `@nahuex` | 2027-01-08: move the Node pins and remove the waiver                                                          | `046` (Checkpoint 2) |
+| CVE-2026-143941 (high, Node.js)                                           | `node` 22.23.5, API image (build and distroless runtime bases) | Image-scan finding in the API image (CI run on `d311dd4`, 2026-12-18). The fix, Node 22.24.0, ships in `node:22.24.0-trixie-slim` and in newer distroless `nodejs22-debian13` digests, none of them 14 days old yet. Reachability and impact: the Node runtime runs the API and the job scripts as a non-root user with no shell and no package manager; the API listens on plain HTTP behind the ACA ingress, which terminates TLS, and makes outbound TLS calls only to configured endpoints with verified certificates (PostgreSQL, OIDC discovery, the email relay over SMTP with TLS since `050`, OTLP, the Log Analytics query API). Follow-up: move the build `FROM` and the runtime `FROM` of the root `Dockerfile` to Node 22.24.0 or newer once each digest is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-20 (`046` Q105).       | `@nahuex` | 2027-01-08: move the Node pins and remove the waiver                                                          | `046` (Checkpoint 2) |
+| CVE-2026-143942 (high, Node.js)                                           | `node` 22.23.5, API image (build and distroless runtime bases) | Image-scan finding in the API image (CI run on `d311dd4`, 2026-12-18). The fix, Node 22.24.0, ships in `node:22.24.0-trixie-slim` and in newer distroless `nodejs22-debian13` digests, none of them 14 days old yet. Reachability and impact: the Node runtime runs the API and the job scripts as a non-root user with no shell and no package manager; the API listens on plain HTTP behind the ACA ingress, which terminates TLS, and makes outbound TLS calls only to configured endpoints with verified certificates (PostgreSQL, OIDC discovery, the email relay over SMTP with TLS since `050`, OTLP, the Log Analytics query API). Follow-up: move the build `FROM` and the runtime `FROM` of the root `Dockerfile` to Node 22.24.0 or newer once each digest is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-20 (`046` Q105).       | `@nahuex` | 2027-01-08: move the Node pins and remove the waiver                                                          | `046` (Checkpoint 2) |
+| CVE-2026-143943 (high, Node.js)                                           | `node` 22.23.5, API image (build and distroless runtime bases) | Image-scan finding in the API image (CI run on `d311dd4`, 2026-12-18). The fix, Node 22.24.0, ships in `node:22.24.0-trixie-slim` and in newer distroless `nodejs22-debian13` digests, none of them 14 days old yet. Reachability and impact: the Node runtime runs the API and the job scripts as a non-root user with no shell and no package manager; the API listens on plain HTTP behind the ACA ingress, which terminates TLS, and makes outbound TLS calls only to configured endpoints with verified certificates (PostgreSQL, OIDC discovery, the email relay over SMTP with TLS since `050`, OTLP, the Log Analytics query API). Follow-up: move the build `FROM` and the runtime `FROM` of the root `Dockerfile` to Node 22.24.0 or newer once each digest is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-20 (`046` Q105).       | `@nahuex` | 2027-01-08: move the Node pins and remove the waiver                                                          | `046` (Checkpoint 2) |
+| CVE-2026-143948 (high, Node.js)                                           | `node` 22.23.5, API image (build and distroless runtime bases) | Image-scan finding in the API image (CI run on `d311dd4`, 2026-12-18). The fix, Node 22.24.0, ships in `node:22.24.0-trixie-slim` and in newer distroless `nodejs22-debian13` digests, none of them 14 days old yet. Reachability and impact: the Node runtime runs the API and the job scripts as a non-root user with no shell and no package manager; the API listens on plain HTTP behind the ACA ingress, which terminates TLS, and makes outbound TLS calls only to configured endpoints with verified certificates (PostgreSQL, OIDC discovery, the email relay over SMTP with TLS since `050`, OTLP, the Log Analytics query API). Follow-up: move the build `FROM` and the runtime `FROM` of the root `Dockerfile` to Node 22.24.0 or newer once each digest is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-20 (`046` Q105).       | `@nahuex` | 2027-01-08: move the Node pins and remove the waiver                                                          | `046` (Checkpoint 2) |
 | GO-2026-7051 (high, Go `x/net`)                                           | `golang.org/x/net` v0.63.0, Cerbos sidecar image               | Image-scan finding in the Cerbos sidecar image (CI run on `d311dd4`, 2026-12-18), from the Go toolchain and modules compiled into Cerbos 0.58.0. The fix needs a Cerbos release built with `golang.org/x/net` 0.64.0, none of them 14 days old yet. Reachability and impact: the sidecar listens on `127.0.0.1:3592` and `127.0.0.1:3593` only, so only the API in the same replica reaches it (`046` D7, Q50); it makes no outbound call (telemetry disabled, policies read from its own disk) and runs as a non-root user. Follow-up: move the Cerbos pin of `config/cerbos/Dockerfile`, CI, `compose.yaml`, the dev script and `policy:compile` to a fixed release once it is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-20 (`046` Q105).                                                                                               | `@nahuex` | 2027-01-08: move the Cerbos pin and remove the waiver                                                         | `046` (Checkpoint 2) |
 | GO-2026-7052 (high, Go `x/net`)                                           | `golang.org/x/net` v0.63.0, Cerbos sidecar image               | Image-scan finding in the Cerbos sidecar image (CI run on `d311dd4`, 2026-12-18), from the Go toolchain and modules compiled into Cerbos 0.58.0. The fix needs a Cerbos release built with `golang.org/x/net` 0.64.0, none of them 14 days old yet. Reachability and impact: the sidecar listens on `127.0.0.1:3592` and `127.0.0.1:3593` only, so only the API in the same replica reaches it (`046` D7, Q50); it makes no outbound call (telemetry disabled, policies read from its own disk) and runs as a non-root user. Follow-up: move the Cerbos pin of `config/cerbos/Dockerfile`, CI, `compose.yaml`, the dev script and `policy:compile` to a fixed release once it is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-20 (`046` Q105).                                                                                               | `@nahuex` | 2027-01-08: move the Cerbos pin and remove the waiver                                                         | `046` (Checkpoint 2) |
 | GO-2026-7037 (high, Go standard library)                                  | `stdlib` go1.27.4, Cerbos sidecar image                        | Image-scan finding in the Cerbos sidecar image (CI run on `d311dd4`, 2026-12-18), from the Go toolchain and modules compiled into Cerbos 0.58.0. The fix needs a Cerbos release built with Go 1.27.5, none of them 14 days old yet. Reachability and impact: the sidecar listens on `127.0.0.1:3592` and `127.0.0.1:3593` only, so only the API in the same replica reaches it (`046` D7, Q50); it makes no outbound call (telemetry disabled, policies read from its own disk) and runs as a non-root user. Follow-up: move the Cerbos pin of `config/cerbos/Dockerfile`, CI, `compose.yaml`, the dev script and `policy:compile` to a fixed release once it is 14 days old, and remove these rows. Approved by the human in chat on 2026-12-20 (`046` Q105).                                                                                                               | `@nahuex` | 2027-01-08: move the Cerbos pin and remove the waiver                                                         | `046` (Checkpoint 2) |
@@ -372,59 +372,15 @@ only for low-entropy secrets such as user passwords. Conditions:
 the key, and `defaultKeyLength` is not lowered. Re-verify on every upgrade of
 this package.
 
-## Email delivery SDK (`@azure/communication-email`)
-
-Adopted by `043-identity-lifecycle-and-org-admin` (task 1.3, design D5) for
-invitation and notice email through Azure Communication Services. It is pinned
-exactly to `1.1.0` (published 2025-10-08) in `packages/auth/package.json`.
-Reviewed on 2026-10-09:
-
-- **License**: MIT, on the allowlist. The 16 transitive packages it adds to the
-  lockfile are MIT too (checked in each installed `package.json`; the SBOM
-  records them as `NOASSERTION` because Syft reads the lockfile):
-
-  | Package                       | Version | License |
-  | ----------------------------- | ------- | ------- |
-  | `@azure-rest/core-client`     | 2.9.0   | MIT     |
-  | `@azure/abort-controller`     | 2.2.0   | MIT     |
-  | `@azure/communication-common` | 2.5.0   | MIT     |
-  | `@azure/core-auth`            | 1.11.0  | MIT     |
-  | `@azure/core-client`          | 1.11.1  | MIT     |
-  | `@azure/core-lro`             | 2.7.2   | MIT     |
-  | `@azure/core-rest-pipeline`   | 1.25.0  | MIT     |
-  | `@azure/core-tracing`         | 1.4.0   | MIT     |
-  | `@azure/core-util`            | 1.14.0  | MIT     |
-  | `@azure/logger`               | 1.4.0   | MIT     |
-  | `@typespec/ts-http-runtime`   | 0.3.9   | MIT     |
-  | `agent-base`                  | 7.1.4   | MIT     |
-  | `events`                      | 3.3.0   | MIT     |
-  | `http-proxy-agent`            | 7.0.2   | MIT     |
-  | `https-proxy-agent`           | 7.0.6   | MIT     |
-  | `jwt-decode`                  | 4.0.0   | MIT     |
-
-- **Install scripts (`allowBuilds`)**: none of the 17 packages declares a
-  `preinstall`, `install` or `postinstall` script. `jwt-decode` declares only
-  `prepare` (`husky install`), which pnpm never runs for a registry tarball.
-  `allowBuilds` in `pnpm-workspace.yaml` is unchanged.
-- **SBOM review**: the SPDX SBOM of `scripts/ci/syft.sh` lists all 17
-  packages at the versions above.
-- **Advisories**: `pnpm audit --prod --audit-level=high` reports no known
-  vulnerabilities.
-- **Runtime notes**: the SDK sends to `ACS_ENDPOINT`, a dedicated send-only
-  resource (design Q28), with a token credential since `048` D13
-  ([Secrets](secrets.md#communication-services-access)). `@azure/core-rest-pipeline`
-  honors the standard `HTTPS_PROXY` and `NO_PROXY` variables, which is where
-  `http-proxy-agent` and `https-proxy-agent` come from. No deployed
-  environment sets them.
-
-## Azure credentials for email delivery (`@azure/identity`)
+## Azure credentials (`@azure/identity`)
 
 Adopted by `048-production-hardening` (task 1.2, design D13, Resolved decision
 Q13) as a direct dependency of `@tayzu/api`, pinned exactly to `4.14.1`
-(published 2026-10-29). Reason: the API and the jobs reach Azure
-Communication Services through a managed identity, and the operator CLI
-through the Azure CLI login, so `ACS_CONNECTION_STRING` no longer exists
-(`043` Q28). Reviewed on 2026-11-27:
+(published 2026-10-29). Reviewed on 2026-11-27. `048` adopted it for email
+delivery through Azure Communication Services; `050` (group 3, Q26) removed
+that use with the ACS adapter. It stays only for the orphan-marker check job
+(`046` design D19), which reads the Log Analytics query API through its
+managed identity:
 
 - **Age (`003` Q43)**: `@azure/identity` `^7.1.0`/`^5.5.0` ranges resolved
   `@azure/msal-node` 7.2.3, `@azure/msal-browser` 5.30.0 and
@@ -468,8 +424,6 @@ through the Azure CLI login, so `ACS_CONNECTION_STRING` no longer exists
   | `safe-buffer`                | 5.2.1   | MIT          |
   | `wsl-utils`                  | 1.0.1   | MIT          |
 
-- **Single copy**: `@azure/core-auth` stays one copy (1.11.0), shared with
-  `@azure/communication-email`.
 - **Install scripts (`allowBuilds`)**: none of the 30 packages declares a
   `preinstall`, `install` or `postinstall` script (read from the npm registry
   metadata). `allowBuilds` in `pnpm-workspace.yaml` is unchanged.
@@ -479,11 +433,42 @@ through the Azure CLI login, so `ACS_CONNECTION_STRING` no longer exists
   low and moderate advisories it lists are older ones, in `fastify`,
   `fast-uri`, `ip-address` and `@vitest/mocker`, and none of them is in these
   packages.
-- **Runtime notes**: Tayzu builds only `ManagedIdentityCredential` (API and
-  jobs) and `AzureCliCredential` (the operator CLI). `open` and the browser
+- **Runtime notes**: Tayzu builds only `ManagedIdentityCredential`, in the
+  orphan-marker check job. `open` and the browser
   packages serve the interactive browser credentials, which Tayzu never
   constructs. `@azure/msal-node` brings `jsonwebtoken` for client-assertion
   credentials, which Tayzu does not use either.
+
+## SMTP submission (`nodemailer`, `smtp-server`)
+
+Adopted by `050-email-provider-migration` (task 1.2, design D2, Q1, Q4) for
+outbound email through a provider-neutral SMTP relay. Both are exact pins in
+`packages/auth/package.json`, reviewed on 2026-12-21:
+
+| Package       | Version | Kind        | Published    | License | Dependencies                             |
+| ------------- | ------- | ----------- | ------------ | ------- | ---------------------------------------- |
+| `nodemailer`  | 10.6.3  | runtime     | 2026-12-02   | MIT-0   | none                                     |
+| `smtp-server` | 3.21.9  | development | 2026-12-02   | MIT-0   | `nodemailer` 10.6.3, `punycode.js` 2.3.1 |
+| `punycode.js` | 2.3.1   | development | (transitive) | MIT     | none                                     |
+
+- **Age**: both releases are 19 days old on the day of the pin, above the
+  14-day rule.
+- **Single copy**: `smtp-server` depends on exactly `nodemailer` 10.6.3, so
+  the lock file holds one `nodemailer` copy.
+- **Install scripts (`allowBuilds`)**: none of the three packages declares a
+  `preinstall`, `install` or `postinstall` script. `nodemailer` and
+  `smtp-server` declare only `prepare` (`npm run build`), which pnpm never
+  runs for a registry tarball. `allowBuilds` in `pnpm-workspace.yaml` is
+  unchanged.
+- **Advisories**: `pnpm audit` reports no advisory for any of the three
+  packages.
+- **Steward**: the Nodemailer project, which maintains both packages.
+- **Runtime notes**: `nodemailer` ships its own types. `smtp-server` is
+  development-only: it is the loopback test relay of design D10 and is never
+  in the production image.
+- **Exit path**: the adapter speaks standard SMTP submission (RFC 6409) behind
+  the `EmailSender` port. Replacing `nodemailer` means another SMTP client
+  behind the same port, with no relay or configuration change.
 
 ## TOTP check of the reset confirmation (`@better-auth/utils`)
 

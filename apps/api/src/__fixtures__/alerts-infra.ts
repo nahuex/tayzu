@@ -27,7 +27,10 @@
  *   `window_duration` (`window`) and `query_time_range_override` (the entry's, else unset)
  *   are the entry's; `scopes` is the environment's workspace; one `criteria` block whose
  *   `query` is the text of the entry's `.kql` file, unchanged, and whose `operator` and
- *   `threshold` are the entry's.
+ *   `threshold` are the entry's. `050` task 4.8: an entry with `threshold_variable` (the Sev 2
+ *   email provider rule's per-environment threshold) expects, instead of its `threshold`, the
+ *   value of that root variable in the scenario (the environment's variables file); a missing
+ *   or non-positive value is a finding.
  * - The measure (Q103): a count-only query such as `q44-api-telemetry-absent.kql` returns one
  *   row holding 0 on silence, so a rule that counted rows would see 1 and never fire on "below
  *   one", and a rule on "above zero" would fire on every evaluation. So every scheduled query
@@ -900,12 +903,40 @@ export function measureProblems(rule: RuleReading, queryText: string): string[] 
   return problems;
 }
 
+/**
+ * The threshold a scheduled query rule must carry: the entry's `threshold`, or, when the entry
+ * names a `threshold_variable`, that root variable's value (`050` task 4.8), which must be a
+ * positive number.
+ */
+function expectedThreshold(
+  id: string,
+  alert: AlertDefinition,
+  variables: Readonly<Record<string, HclValue>>,
+  problems: string[],
+): unknown {
+  const variable = alertValue(alert, 'threshold_variable');
+  if (variable === undefined) return alertValue(alert, 'threshold');
+  if (typeof variable !== 'string' || variable === '') {
+    problems.push(`${id}: threshold_variable is ${JSON.stringify(variable)}, not a variable name`);
+    return undefined;
+  }
+  const value = Object.hasOwn(variables, variable) ? variables[variable] : undefined;
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    problems.push(
+      `${id}: the threshold variable ${variable} is ${value === undefined ? 'not set' : shown(value)}, not a positive number`,
+    );
+    return undefined;
+  }
+  return value;
+}
+
 /** A scheduled query rule against its manifest entry (settings, scope and query). */
 export function scheduledRuleProblems(
   rule: RuleReading,
   alert: AlertDefinition,
   queryText: string | undefined,
   workspaceId: string,
+  variables: Readonly<Record<string, HclValue>> = {},
 ): string[] {
   const id = ruleId(rule);
   const problems: string[] = [];
@@ -945,7 +976,10 @@ export function scheduledRuleProblems(
   }
   const criteria = rule.criteria[0]?.values ?? new Map<string, HclValue>();
   differs(problems, id, 'operator', criteria.get('operator'), alertValue(alert, 'operator'));
-  differs(problems, id, 'threshold', criteria.get('threshold'), alertValue(alert, 'threshold'));
+  const threshold = expectedThreshold(id, alert, variables, problems);
+  if (threshold !== undefined) {
+    differs(problems, id, 'threshold', criteria.get('threshold'), threshold);
+  }
   if (queryText === undefined) {
     problems.push(
       `${id}: the manifest's query file ${shown(String(alertValue(alert, 'query')))} cannot be read`,

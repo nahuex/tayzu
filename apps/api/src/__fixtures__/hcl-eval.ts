@@ -932,6 +932,22 @@ function callFunction(name: string, args: HclValue[]): HclValue {
       if (isMap(value)) return value.size;
       return asList(value, 'length argument').length;
     }
+    case 'join': {
+      const separator = asString(args[0] ?? null, 'join separator');
+      return args
+        .slice(1)
+        .flatMap((arg) => asList(arg, 'a join list'))
+        .map((item) => asString(item, 'a join element'))
+        .join(separator);
+    }
+    case 'tostring': {
+      const value = args[0] ?? null;
+      if (value === null || typeof value === 'string') return value;
+      if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+      throw new Error(`hcl-eval: tostring of a ${typeName(value)}`);
+    }
+    case 'trimspace':
+      return asString(args[0] ?? null, 'trimspace argument').trim();
     case 'contains':
       return asList(args[0] ?? null, 'contains argument').some((item) =>
         equal(item, args[1] ?? null),
@@ -1097,6 +1113,20 @@ function evaluateIn(state: State, expr: Expr): HclValue {
           return equal(left, right);
         case '!=':
           return !equal(left, right);
+        case '<':
+        case '<=':
+        case '>':
+        case '>=': {
+          if (typeof left !== 'number' || typeof right !== 'number') {
+            throw new Error(
+              `hcl-eval: ${expr.operator} of a ${typeName(left)} and a ${typeName(right)}`,
+            );
+          }
+          if (expr.operator === '<') return left < right;
+          if (expr.operator === '<=') return left <= right;
+          if (expr.operator === '>') return left > right;
+          return left >= right;
+        }
         default:
           throw new Error(`hcl-eval: the operator ${expr.operator} is not supported`);
       }

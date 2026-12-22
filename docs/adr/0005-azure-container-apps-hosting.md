@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (backfill)
 - **Date**: 2026-12-14 (written); decided 2026-09-27, in `openspec/project.md` §2 and §7
-- **Change**: [`046-azure-deployment-and-first-release`](../../openspec/changes/046-azure-deployment-and-first-release/design.md) (design D5, D6, D7, D9 and D17; Resolved decisions Q25, Q26, Q28, Q33, Q36, Q39, Q44, Q46, Q47, Q87 and Q91; issue #44)
+- **Change**: [`046-azure-deployment-and-first-release`](../../openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md) (design D5, D6, D7, D9 and D17; Resolved decisions Q25, Q26, Q28, Q33, Q36, Q39, Q44, Q46, Q47, Q87 and Q91; issue #44)
 
 This is a **backfill**. The decision has been part of the fixed stack in
 `openspec/project.md` since the project started (the "Hosting" row of §2,

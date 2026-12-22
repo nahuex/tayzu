@@ -2,7 +2,7 @@
 # identity and pull from the registry (design D5, D6).
 
 output "workload_identities" {
-  description = "Each workload's user-assigned identity, keyed by workload: its resource id, its client id (design D5; AZURE_CLIENT_ID, 048 D13) and its principal id, which the email module assigns the Tayzu ACS Email Sender role to (design D5) and the monitoring module the Tayzu Orphan Marker Reader role (design D19, Q101)."
+  description = "Each workload's user-assigned identity, keyed by workload: its resource id, its client id (design D5; AZURE_CLIENT_ID, 048 D13) and its principal id, which the monitoring module assigns the Tayzu Orphan Marker Reader role to (design D19, Q101)."
   value = {
     for workload, identity in azurerm_user_assigned_identity.workload : workload => {
       id           = identity.id

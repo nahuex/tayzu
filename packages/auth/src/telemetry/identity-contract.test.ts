@@ -228,8 +228,9 @@ describe('the identity contract declares every remaining span, metric and log ev
     expect(everyKey.length).toBeGreaterThan(0);
     for (const key of everyKey) {
       // D15 (044): email.outcome is a closed value set (sent, suppressed, failed), never an address.
+      // 050 D5: email.failure_class is the closed set of seven failure classes, never an address.
       expect(key).not.toMatch(
-        /email(?!\.(template|outcome))|token|secret|\.name$|password|\bsub\b/,
+        /email(?!\.(template|outcome|failure_class$))|token|secret|\.name$|password|\bsub\b/,
       );
     }
   });
@@ -1119,7 +1120,7 @@ describe('the identity contract declares the failed-warning error.type of the pu
 });
 
 /*
- * Task 10a.1 of openspec/changes/046-azure-deployment-and-first-release (design D19, Resolved
+ * Task 10a.1 of openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release (design D19, Resolved
  * decision Q96, "Observability contract"): "Declare the check's names before the code ...: the
  * span `identity.organization.orphan_marker_check` (conditional `error.type`, value
  * `query_failed`), the counter `tayzu.identity.orphan_marker_checks` with
@@ -1274,6 +1275,80 @@ describe('the identity contract declares the 046 orphan-marker check names (task
     for (const key of keys) {
       expect(key).not.toMatch(
         /workspace|token|query\b|kql|response|body|message|stack|exception|url|actor|user/,
+      );
+    }
+  });
+});
+
+/*
+ * Task 2.9 of openspec/changes/050-email-provider-migration (design D5, Resolved decisions Q8 and
+ * Q9, "Observability contract" -> Metrics): "`tayzu.identity.email.provider_failures` | Counter,
+ * `{failure}` | `tayzu.identity.email.template`, `tayzu.identity.email.failure_class`
+ * (`timeout`|`connection`|`transient_rejection`|`tls`|`authentication`|`permanent_rejection`|
+ * `other`) | One per failed send of the SMTP adapter, for the alerts below". "Declared in
+ * `packages/auth/src/telemetry/identity-contract.ts` with the closed values of the new attribute,
+ * and in `packages/auth/src/__fixtures__/identity-contract-expected.ts`." "**Forbidden**: the relay
+ * host, port, reply code or text, the recipient, the sender, the username and any tenant id."
+ *
+ * ## Production symbols expected (`./identity-contract.js`)
+ *
+ * - `IDENTITY_METRICS` gains, exactly once, `{ name: 'tayzu.identity.email.provider_failures',
+ *   attributes: ['tayzu.identity.email.template', 'tayzu.identity.email.failure_class'] }`.
+ * - `IDENTITY_ATTRIBUTE_VALUES` gains `'tayzu.identity.email.failure_class'` with the seven D5
+ *   classes; `tayzu.identity.email.template` is unchanged.
+ *
+ * The declaration shape has no unit field (tasks 8.1 and 12.3 of 048): the `{failure}` unit is
+ * the instrument's (`identity-telemetry.ts`'s `METRIC_UNITS`) and `otel-smoke-check` asserts it.
+ *
+ * ## Why this fails right now
+ *
+ * Neither the counter nor the value set is declared (assertion failures). The 043 cases above
+ * compare the whole metric list and every value set with the extended fixture, so they fail for
+ * the same reason.
+ */
+const PROVIDER_FAILURES = 'tayzu.identity.email.provider_failures';
+const EMAIL_TEMPLATE = 'tayzu.identity.email.template';
+const FAILURE_CLASS = 'tayzu.identity.email.failure_class';
+const FAILURE_CLASSES_050 = [
+  'timeout',
+  'connection',
+  'transient_rejection',
+  'tls',
+  'authentication',
+  'permanent_rejection',
+  'other',
+];
+
+describe('the identity contract declares the 050 provider failure counter (task 2.9, D5, Q9)', () => {
+  const contract = identityContract as unknown as {
+    IDENTITY_METRICS: readonly Declared[];
+    IDENTITY_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[]>>;
+  };
+  const metrics = asDeclared(contract.IDENTITY_METRICS);
+
+  it('declares the provider failure counter with its closed classes', () => {
+    const expected = EXPECTED_METRICS.find((metric) => metric.name === PROVIDER_FAILURES);
+    expect(expected, `fixture has ${PROVIDER_FAILURES}`).toBeDefined();
+    expect(sorted(expected?.attributes)).toEqual(sorted([EMAIL_TEMPLATE, FAILURE_CLASS]));
+    expect(FAILURE_CLASSES_050).toHaveLength(7);
+    expect(sorted(EXPECTED_ATTRIBUTE_VALUES[FAILURE_CLASS])).toEqual(sorted(FAILURE_CLASSES_050));
+
+    expect(metrics.filter((metric) => metric.name === PROVIDER_FAILURES)).toHaveLength(1);
+    const declared = byName(metrics, PROVIDER_FAILURES);
+    expect(declared, `${PROVIDER_FAILURES} is declared`).toBeDefined();
+    expect(sorted(declared?.attributes)).toEqual(sorted([EMAIL_TEMPLATE, FAILURE_CLASS]));
+
+    const values = contract.IDENTITY_ATTRIBUTE_VALUES[FAILURE_CLASS];
+    expect(values, `${FAILURE_CLASS} value set is declared`).toBeDefined();
+    expect(values).toHaveLength(7);
+    expect(sorted(values)).toEqual(sorted(FAILURE_CLASSES_050));
+    expect(sorted(contract.IDENTITY_ATTRIBUTE_VALUES[EMAIL_TEMPLATE])).toEqual(
+      sorted(EXPECTED_ATTRIBUTE_VALUES[EMAIL_TEMPLATE]),
+    );
+
+    for (const key of declared?.attributes ?? []) {
+      expect(key).not.toMatch(
+        /tenant|host|port|reply|response|recipient|sender|username|address|message|actor/,
       );
     }
   });

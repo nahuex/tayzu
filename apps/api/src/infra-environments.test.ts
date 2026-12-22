@@ -70,6 +70,19 @@ import { describe, expect, it } from 'vitest';
 
 import { isRecord, safeCopy } from '../../../scripts/ci/safe-json.js';
 
+import {
+  attribute,
+  childBlocks,
+  eachBinding,
+  evaluate,
+  forEachInstances,
+  isMap,
+  loadModule,
+  type HclBlock,
+  type HclModule,
+  type HclValue,
+} from './__fixtures__/hcl-eval.js';
+
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const INFRA_DIR = join(repoRoot, 'infra');
 const ENVIRONMENTS_DIR = join(INFRA_DIR, 'environments');
@@ -100,7 +113,43 @@ const DECLARED_DIFFERENCES: ReadonlySet<string> = new Set([
   'database_high_availability_enabled',
   // Task 6.4: the API's replica ceiling (D1 "replica ceilings"; D6, Q33 "3 [...] and 2").
   'api_max_replicas',
+  // `050` task 4.3: the relay host and port and the recipient-domain allowlist are
+  // per-environment values (D8; spec "The sandbox sends only to allowlisted domains").
+  'smtp_host',
+  'smtp_port',
+  'email_recipient_domain_allowlist',
+  // `050` task 4.4 (D7, D9): the relay vendor's DNS values, per environment, set in `049`.
+  'email_spf_include',
+  'email_dkim_records',
+  'email_domain_verification_values',
 ]);
+
+/**
+ * `050` D7, D8, D9: the relay's per-environment keys are committed in both files, so their names
+ * (`host`, `email`, `domain`) are not D1's uncommitted inputs. Only the key-name rule skips
+ * them, at the top level: their values are still scanned by value shape.
+ */
+const COMMITTED_RELAY_KEYS: ReadonlySet<string> = new Set([
+  'smtp_host',
+  'smtp_port',
+  'email_recipient_domain_allowlist',
+  // `050` task 4.4 (D7, D9): the relay vendor's DNS values, per environment, set in `049`.
+  'email_spf_include',
+  'email_dkim_records',
+  'email_domain_verification_values',
+]);
+
+/**
+ * `050` task 4.8 (design "Observability contract"): the Sev 2 email provider alert's
+ * per-environment threshold is a committed number, not a notification address, although its name
+ * holds `email`. Exactly this key is exempt from the key-name and address-variable rules; its
+ * value is still scanned by value shape.
+ */
+const COMMITTED_ALERT_KEYS: ReadonlySet<string> = new Set(['email_provider_failure_threshold']);
+
+function isCommittedKey(name: string): boolean {
+  return COMMITTED_RELAY_KEYS.has(name) || COMMITTED_ALERT_KEYS.has(name);
+}
 
 /**
  * Key names that name an input D1 says is supplied at plan time and never committed: the
@@ -197,6 +246,7 @@ function uncommittedInputFindings(record: Record<string, unknown>): string[] {
     record,
     '',
     (key, path) => {
+      if (path === key && isCommittedKey(key)) return;
       const words = key.toLowerCase().split(/[_-]+/);
       for (const { input, words: pattern } of UNCOMMITTED_KEY_WORDS) {
         if (words.some((word) => pattern.test(word)))
@@ -356,6 +406,30 @@ describe('infra/environments: the checks are not vacuous', () => {
         defender_plans_enabled: true,
       }),
     ).toEqual([]);
+  });
+
+  it('skips the relay keys by name only, at the top level, and still scans their values (050 D8)', () => {
+    expect(
+      uncommittedInputFindings({
+        smtp_host: null,
+        smtp_port: 587,
+        email_recipient_domain_allowlist: [],
+        email_spf_include: '',
+        email_dkim_records: {},
+        email_domain_verification_values: [],
+      }),
+    ).toEqual([]);
+    const findings = uncommittedInputFindings({
+      smtp_host: 'relay.example.test',
+      email_recipient_domain_allowlist: ['example.test'],
+      nested: { smtp_host: null },
+    });
+    for (const path of ['smtp_host', 'email_recipient_domain_allowlist[0]', 'nested.smtp_host']) {
+      expect(
+        findings.some((finding) => finding.startsWith(`${path}:`)),
+        path,
+      ).toBe(true);
+    }
   });
 });
 
@@ -607,7 +681,12 @@ function nameWords(name: string): string[] {
 const ADDRESS_WORDS = /^(email|emails|address|addresses)$/;
 const BUDGET_WORDS = /^(budget|budgets|amount|amounts)$/;
 
+/**
+ * `050` D8: the recipient-domain allowlist names domains, not an address (`COMMITTED_RELAY_KEYS`);
+ * `050` task 4.8: the email provider failure threshold is a number (`COMMITTED_ALERT_KEYS`).
+ */
 function isAddressVariable(name: string): boolean {
+  if (isCommittedKey(name)) return false;
   return nameWords(name).some((word) => ADDRESS_WORDS.test(word));
 }
 
@@ -717,7 +796,27 @@ describe('infra/environments: the address rule is not vacuous', () => {
     expect(isAddressVariable('gsoc_notification_address')).toBe(true);
     expect(isBudgetVariable('monthly_budget_amount')).toBe(true);
     expect(isAddressVariable('public_host_name')).toBe(false);
+    expect(isAddressVariable('email_recipient_domain_allowlist')).toBe(false);
+    expect(isAddressVariable('email_spf_include')).toBe(false);
+    expect(isAddressVariable('email_dkim_records')).toBe(false);
+    expect(isAddressVariable('email_domain_verification_values')).toBe(false);
+    expect(isAddressVariable('email_recipient_address')).toBe(true);
     expect(isBudgetVariable('api_max_replicas')).toBe(false);
+  });
+
+  it('exempts exactly the email provider failure threshold, and still catches an email-named address (050 task 4.8)', () => {
+    expect(isAddressVariable('email_provider_failure_threshold')).toBe(false);
+    expect(isAddressVariable('email_provider_failure_address')).toBe(true);
+    expect(isAddressVariable('email_provider_owner_email')).toBe(true);
+    expect(isAddressVariable('email_failure_threshold')).toBe(true);
+    expect(uncommittedInputFindings({ email_provider_failure_threshold: 5 })).toEqual([]);
+    expect(uncommittedInputFindings({ email_provider_failure_contact: 'x' })).toEqual([
+      'email_provider_failure_contact: key names a notification address',
+    ]);
+    expect(
+      uncommittedInputFindings({ nested: { email_provider_failure_threshold: 5 } }),
+      'the exemption is for the top-level key only',
+    ).toEqual(['nested.email_provider_failure_threshold: key names a notification address']);
   });
 
   it('refuses a variable that is not sensitive, or that has a default', () => {
@@ -749,3 +848,361 @@ describe('infra/environments: the address rule is not vacuous', () => {
     expect(emailShapedLines('x = "${local.user}@${local.domain}"\n')).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------------------
+// 050 task 4.3: the relay's per-environment values and the sandbox allowlist (design D8).
+// ---------------------------------------------------------------------------------------
+
+/**
+ * `050` design D8: "the root variable `email_recipient_domain_allowlist` is set per
+ * environment; a precondition of the containers module fails the plan when the sandbox's
+ * workloads are enabled with an empty list. Production sets its value explicitly (empty until
+ * the human decides otherwise). The relay host and port are the root variables `smtp_host` (no
+ * default) and `smtp_port` (validation `587` or `465`), passed as the placeholders
+ * `${smtp_host}` and `${smtp_port}`; while `smtp_host` is null an email workload fails its
+ * precondition, as `acs_endpoint` did." D3: `SMTP_PORT` can never be 25. D9: the ACS locals
+ * and `acs_endpoint` leave the root and the containers module.
+ *
+ * Spec scenario "The sandbox sends only to allowlisted domains"
+ * (`specs/platform-deployment/spec.md`):
+ *
+ * - **WHEN** the sandbox's email configuration is evaluated
+ * - **THEN** the API and the warning job receive a non-empty recipient-domain allowlist, and
+ *   the production value is set explicitly in its variables file
+ *
+ * ## Contract (red phase: no relay variable exists, and the containers module maps acs_endpoint)
+ *
+ * Read with `__fixtures__/hcl-eval.ts`, no Checkov, no `tofu`:
+ *
+ * - The root declares `smtp_host` with no `default`, `smtp_port` with at least one
+ *   `validation` whose conditions all hold for 587 and 465 and one fails for 25 and 2525, and
+ *   `email_recipient_domain_allowlist`.
+ * - Both variables files set the three keys explicitly; `smtp_port` is 587 or 465; the
+ *   allowlist is a string or a list of strings. Their values may differ (`DECLARED_DIFFERENCES`).
+ * - The root's `module "containers"` sets one input to exactly `var.smtp_host`, one to
+ *   `var.smtp_port` and one to `var.email_recipient_domain_allowlist`, and no `acs_endpoint`;
+ *   the root has no `acs_endpoint` local and the containers module no `acs_endpoint` variable.
+ * - The placeholder maps of the API (`templatestring(entry.value, local.<map>)` in its
+ *   precondition) and of `tayzu-purge-warning` (`local.<map>[each.key]`), evaluated with the gate
+ *   off: with the host input null, the map has no `smtp_host` (so the precondition fails);
+ *   with a host, it maps `smtp_host`, `smtp_port` and `email_recipient_domain_allowlist` (an
+ *   empty allowlist included, so production's explicit empty value starts its workloads).
+ * - The containers module has a precondition whose condition names the allowlist; over every
+ *   such precondition whose resource exists (its `count`/`for_each` evaluated), the plan fails
+ *   for the sandbox with the gate on and an empty list, and passes for the sandbox with the
+ *   gate on and a non-empty list, the sandbox with the gate off and an empty list, and
+ *   production with the gate on and an empty list.
+ */
+
+const RELAY_CONTAINERS_DIR = join(INFRA_DIR, 'modules', 'containers');
+const RELAY_VARIABLES = ['smtp_host', 'smtp_port', 'email_recipient_domain_allowlist'] as const;
+type RelayVariable = (typeof RELAY_VARIABLES)[number];
+const SUBMISSION_PORTS: readonly number[] = [465, 587];
+const REFUSED_PORTS: readonly number[] = [25, 2525];
+const SAMPLE_RELAY_HOST = 'relay.example.test';
+const SAMPLE_RECIPIENT_DOMAIN = 'example.test';
+const EMAIL_WORKLOADS = { api: 'tayzu-api', warning: 'tayzu-purge-warning' } as const;
+
+function variableBlock(module: HclModule, name: string): HclBlock | undefined {
+  return module.blocks.find((block) => block.type === 'variable' && block.labels[0] === name);
+}
+
+/** The root's `module "containers"` input set to exactly `var.<variable>`, one each. */
+function containersInputs(root: HclModule): Record<RelayVariable, string[]> {
+  const call = root.blocks.find(
+    (block) => block.type === 'module' && block.labels[0] === 'containers',
+  );
+  const attributes = call?.body.attributes ?? [];
+  const out = {} as Record<RelayVariable, string[]>;
+  for (const variable of RELAY_VARIABLES) {
+    out[variable] = attributes
+      .filter(({ source }) => source === `var.${variable}`)
+      .map(({ name }) => name);
+  }
+  return out;
+}
+
+function manifestIdentities(): string[] {
+  const manifest = JSON.parse(readFileSync(join(INFRA_DIR, 'workloads.json'), 'utf8')) as {
+    apps: Record<string, { identity: string }>;
+    jobs: Record<string, { identity: string }>;
+  };
+  return [...Object.values(manifest.apps), ...Object.values(manifest.jobs)].map(
+    ({ identity }) => identity,
+  );
+}
+
+/** A value for every variable of the containers module: `overrides`, its default, or a sample. */
+function containersVariables(
+  module: HclModule,
+  overrides: Readonly<Record<string, HclValue>>,
+): Record<string, HclValue> {
+  const out: Record<string, HclValue> = {};
+  for (const block of module.blocks.filter(({ type }) => type === 'variable')) {
+    const name = block.labels[0] ?? '';
+    const type = attribute(block.body, 'type')?.source ?? '';
+    const fallback = attribute(block.body, 'default');
+    if (Object.hasOwn(overrides, name)) out[name] = overrides[name] ?? null;
+    else if (name === 'workload_identities') {
+      out[name] = new Map(
+        manifestIdentities().map((identity) => [
+          identity,
+          new Map<string, HclValue>([
+            ['id', `probe-${identity}-id`],
+            ['client_id', `probe-${identity}-client`],
+            ['principal_id', `probe-${identity}-principal`],
+          ]),
+        ]),
+      );
+    } else if (fallback !== undefined) out[name] = evaluate(fallback.expression, { module });
+    else if (type === 'bool') out[name] = false;
+    else if (type === 'number') out[name] = 1;
+    else out[name] = `probe-${name}`;
+  }
+  return out;
+}
+
+/** The allowlist in the shape of the containers input: a list, or a comma-joined string. */
+function allowlistValue(module: HclModule, input: string, domains: readonly string[]): HclValue {
+  const type = attribute(
+    variableBlock(module, input)?.body ?? { attributes: [], blocks: [] },
+    'type',
+  )?.source;
+  return type !== undefined && /^(?:list|set|tuple)\(/.test(type)
+    ? [...domains]
+    : domains.join(',');
+}
+
+/** The local named by a precondition `templatestring(entry.value, local.<map>...)` of a resource. */
+function placeholderMap(module: HclModule, type: string, name: string): string | undefined {
+  const resource = module.blocks.find(
+    (block) => block.type === 'resource' && block.labels[0] === type && block.labels[1] === name,
+  );
+  const conditions = childBlocks(resource?.body ?? { attributes: [], blocks: [] }, 'lifecycle')
+    .flatMap((lifecycle) => childBlocks(lifecycle.body, 'precondition'))
+    .map((precondition) => attribute(precondition.body, 'condition')?.source ?? '');
+  for (const condition of conditions) {
+    const found = /templatestring\(\s*entry\.value\s*,\s*local\.([A-Za-z0-9_]+)/.exec(condition);
+    if (found?.[1] !== undefined) return found[1];
+  }
+  return undefined;
+}
+
+function plainKeys(value: HclValue): string[] {
+  return isMap(value) ? [...value.keys()].sort() : [];
+}
+
+interface AllowlistScenario {
+  readonly environment: string;
+  readonly gate: boolean;
+  readonly domains: readonly string[];
+  readonly fails: boolean;
+}
+
+const ALLOWLIST_SCENARIOS: readonly AllowlistScenario[] = [
+  { environment: 'sandbox', gate: true, domains: [], fails: true },
+  { environment: 'sandbox', gate: true, domains: [SAMPLE_RECIPIENT_DOMAIN], fails: false },
+  { environment: 'sandbox', gate: false, domains: [], fails: false },
+  { environment: 'production', gate: true, domains: [], fails: false },
+];
+
+/** The allowlist preconditions of the containers module that fail, with their resource. */
+function failingAllowlistPreconditions(
+  module: HclModule,
+  variables: Readonly<Record<string, HclValue>>,
+): string[] {
+  const failing: string[] = [];
+  for (const block of module.blocks.filter(({ type }) => type === 'resource' || type === 'data')) {
+    const preconditions = childBlocks(block.body, 'lifecycle')
+      .flatMap((lifecycle) => childBlocks(lifecycle.body, 'precondition'))
+      .flatMap((precondition) => {
+        const condition = attribute(precondition.body, 'condition');
+        return condition !== undefined && /allowlist/.test(condition.source) ? [condition] : [];
+      });
+    if (preconditions.length === 0) continue;
+    const count = attribute(block.body, 'count');
+    const forEach = attribute(block.body, 'for_each');
+    let instances: ReadonlyMap<string, HclValue>[] = [new Map()];
+    if (count !== undefined) {
+      const n = evaluate(count.expression, { module, variables });
+      instances = typeof n === 'number' && n > 0 ? [new Map()] : [];
+    } else if (forEach !== undefined) {
+      instances = forEachInstances(evaluate(forEach.expression, { module, variables })).map(
+        ([key, value]) => eachBinding(key, value),
+      );
+    }
+    for (const bindings of instances) {
+      for (const condition of preconditions) {
+        if (evaluate(condition.expression, { module, variables, bindings }) !== true) {
+          failing.push(`${block.labels.join('.')}: ${condition.source}`);
+        }
+      }
+    }
+  }
+  return failing;
+}
+
+describe('infra/environments: the relay values and the sandbox allowlist (050 D8; spec scenario "The sandbox sends only to allowlisted domains")', () => {
+  it('the relay host, port and allowlist are per-environment values, port 25 is refused, and the sandbox needs a non-empty allowlist once enabled', () => {
+    const root = loadModule(INFRA_DIR);
+    const containers = loadModule(RELAY_CONTAINERS_DIR);
+
+    // The root variables.
+    for (const variable of RELAY_VARIABLES) {
+      expect(variableBlock(root, variable), `variable "${variable}" in infra/*.tf`).toBeDefined();
+    }
+    expect(
+      attribute(
+        variableBlock(root, 'smtp_host')?.body ?? { attributes: [], blocks: [] },
+        'default',
+      ),
+      'smtp_host has no default (D8)',
+    ).toBeUndefined();
+    const validations = childBlocks(
+      variableBlock(root, 'smtp_port')?.body ?? { attributes: [], blocks: [] },
+      'validation',
+    ).flatMap((validation) => {
+      const condition = attribute(validation.body, 'condition');
+      return condition === undefined ? [] : [condition];
+    });
+    expect(validations.length, 'smtp_port has a validation').toBeGreaterThan(0);
+    const accepts = (port: number): boolean =>
+      validations.every(
+        (condition) =>
+          evaluate(condition.expression, { module: root, variables: { smtp_port: port } }) === true,
+      );
+    for (const port of SUBMISSION_PORTS)
+      expect(accepts(port), `smtp_port ${String(port)}`).toBe(true);
+    for (const port of REFUSED_PORTS)
+      expect(accepts(port), `smtp_port ${String(port)}`).toBe(false);
+
+    // Both variables files.
+    for (const environment of ENVIRONMENTS) {
+      const record = readEnvironment(environment);
+      for (const variable of RELAY_VARIABLES) {
+        expect(Object.hasOwn(record, variable), `${environment} sets ${variable}`).toBe(true);
+      }
+      expect(SUBMISSION_PORTS, `${environment}: smtp_port`).toContain(record.smtp_port);
+      const allowlist = record.email_recipient_domain_allowlist;
+      expect(
+        typeof allowlist === 'string' ||
+          (Array.isArray(allowlist) && allowlist.every((item) => typeof item === 'string')),
+        `${environment}: email_recipient_domain_allowlist is a string or a list of strings`,
+      ).toBe(true);
+    }
+
+    // The root passes them to the containers module, and acs_endpoint is gone.
+    const inputs = containersInputs(root);
+    for (const variable of RELAY_VARIABLES) {
+      expect(
+        inputs[variable],
+        `module "containers" sets one input to var.${variable}`,
+      ).toHaveLength(1);
+    }
+    expect(
+      root.blocks
+        .filter((block) => block.type === 'module' && block.labels[0] === 'containers')
+        .flatMap((block) => block.body.attributes.map(({ name }) => name)),
+      'module "containers" arguments',
+    ).not.toContain('acs_endpoint');
+    expect([...root.locals.keys()], 'the root locals').not.toContain('acs_endpoint');
+    expect(
+      variableBlock(containers, 'acs_endpoint'),
+      'variable "acs_endpoint" in the containers module',
+    ).toBeUndefined();
+
+    const hostInput = inputs.smtp_host[0] ?? 'smtp_host';
+    const portInput = inputs.smtp_port[0] ?? 'smtp_port';
+    const allowlistInput =
+      inputs.email_recipient_domain_allowlist[0] ?? 'email_recipient_domain_allowlist';
+
+    // The placeholder maps of the API and the warning job, the gate off.
+    const apiMap = placeholderMap(containers, 'azurerm_container_app', 'api');
+    const jobMap = placeholderMap(containers, 'azurerm_container_app_job', 'this');
+    expect(apiMap, "the API app's placeholder precondition").toBeDefined();
+    expect(jobMap, "the jobs' placeholder precondition").toBeDefined();
+    const maps = (overrides: Record<string, HclValue>): Record<string, HclValue> => {
+      const variables = containersVariables(containers, {
+        workload_secrets_ready: false,
+        environment: 'sandbox',
+        ...overrides,
+      });
+      const job = evaluateLocal(containers, jobMap ?? '', variables);
+      return {
+        [EMAIL_WORKLOADS.api]: evaluateLocal(containers, apiMap ?? '', variables),
+        [EMAIL_WORKLOADS.warning]: isMap(job) ? (job.get(EMAIL_WORKLOADS.warning) ?? null) : null,
+      };
+    };
+    const withoutHost = maps({
+      [hostInput]: null,
+      [portInput]: 587,
+      [allowlistInput]: allowlistValue(containers, allowlistInput, [SAMPLE_RECIPIENT_DOMAIN]),
+    });
+    for (const workload of Object.values(EMAIL_WORKLOADS)) {
+      expect(
+        plainKeys(withoutHost[workload] ?? null),
+        `${workload}: no smtp_host while null`,
+      ).not.toContain('smtp_host');
+    }
+    for (const domains of [[SAMPLE_RECIPIENT_DOMAIN], []]) {
+      const withHost = maps({
+        [hostInput]: SAMPLE_RELAY_HOST,
+        [portInput]: 587,
+        [allowlistInput]: allowlistValue(containers, allowlistInput, domains),
+      });
+      for (const workload of Object.values(EMAIL_WORKLOADS)) {
+        const values = withHost[workload] ?? null;
+        expect(
+          plainKeys(values),
+          `${workload}: the relay placeholders, allowlist [${domains.join(',')}]`,
+        ).toEqual(expect.arrayContaining([...RELAY_VARIABLES]));
+        expect(isMap(values) ? values.get('smtp_host') : undefined, `${workload}: smtp_host`).toBe(
+          SAMPLE_RELAY_HOST,
+        );
+        const port = isMap(values) ? values.get('smtp_port') : undefined;
+        expect(
+          typeof port === 'number' || typeof port === 'string' ? String(port) : port,
+          `${workload}: smtp_port`,
+        ).toBe('587');
+      }
+    }
+
+    // The sandbox's allowlist precondition.
+    expect(
+      containers.blocks.some((block) =>
+        childBlocks(block.body, 'lifecycle')
+          .flatMap((lifecycle) => childBlocks(lifecycle.body, 'precondition'))
+          .some((precondition) =>
+            /allowlist/.test(attribute(precondition.body, 'condition')?.source ?? ''),
+          ),
+      ),
+      'a precondition of the containers module names the allowlist',
+    ).toBe(true);
+    for (const scenario of ALLOWLIST_SCENARIOS) {
+      const variables = containersVariables(containers, {
+        environment: scenario.environment,
+        workload_secrets_ready: scenario.gate,
+        [hostInput]: SAMPLE_RELAY_HOST,
+        [portInput]: 587,
+        [allowlistInput]: allowlistValue(containers, allowlistInput, scenario.domains),
+      });
+      const label = `${scenario.environment}, gate ${scenario.gate ? 'on' : 'off'}, allowlist [${scenario.domains.join(',')}]`;
+      expect(
+        failingAllowlistPreconditions(containers, variables).length > 0,
+        `${label}: the plan fails`,
+      ).toBe(scenario.fails);
+    }
+  });
+});
+
+/** `local.<name>` of a module, evaluated with `variables`. */
+function evaluateLocal(
+  module: HclModule,
+  name: string,
+  variables: Readonly<Record<string, HclValue>>,
+): HclValue {
+  return evaluate(
+    { kind: 'attr', target: { kind: 'ref', name: 'local' }, name },
+    { module, variables },
+  );
+}

@@ -56,6 +56,16 @@ const ROUTES = [
 const PROTOCOL =
   /HTTPS|HTTP\b|gRPC|SMTP|in-process|PostgreSQL|Redis|OTLP|MCP|job pickup|wire protocol|CLI|protocol/i;
 
+/**
+ * The email node's label: "Email provider" until `050`, "Email relay (SMTP
+ * submission, TLS)" since `050` task 5.4 (design D11).
+ */
+const EMAIL_NODE = /email (?:provider|relay)/i;
+/** SMTP submission over TLS (`050` D4): both words, standalone. */
+const SMTP_OVER_TLS = (l: string): boolean => /\bSMTP\b/.test(l) && /\bTLS\b/.test(l);
+/** Azure Communication Services, retired by `050`. */
+const ACS = /\bACS\b|Communication Services/;
+
 interface Edge {
   src: string;
   dst: string;
@@ -147,7 +157,7 @@ describe('system diagram, 043 identity lifecycle (task 16.7)', () => {
 
   it('draws the email provider, the invitee with their mailbox and the platform operator as actors', () => {
     const labels = [...nodes.values()];
-    expect(labels.some((l) => /email provider/i.test(l))).toBe(true);
+    expect(labels.some((l) => EMAIL_NODE.test(l))).toBe(true);
     expect(labels.some((l) => /invitee/i.test(l) && /mailbox/i.test(l))).toBe(true);
     expect(labels.some((l) => /platform operator/i.test(l))).toBe(true);
   });
@@ -158,11 +168,11 @@ describe('system diagram, 043 identity lifecycle (task 16.7)', () => {
   });
 
   it('has an arrow invite → email provider with its protocol', () => {
-    expectProtocol(find((e) => /email provider/i.test(e.dst) && /invit/i.test(e.text)));
+    expectProtocol(find((e) => EMAIL_NODE.test(e.dst) && /invit/i.test(e.text)));
   });
 
   it('has an arrow email provider → invitee mailbox with its protocol', () => {
-    expectProtocol(find((e) => /email provider/i.test(e.src) && /invitee|mailbox/i.test(e.dst)));
+    expectProtocol(find((e) => EMAIL_NODE.test(e.src) && /invitee|mailbox/i.test(e.dst)));
   });
 
   it('has an arrow invitee → the public accept route over HTTPS', () => {
@@ -173,12 +183,10 @@ describe('system diagram, 043 identity lifecycle (task 16.7)', () => {
     expect(matches.some((e) => /HTTPS/i.test(e.label))).toBe(true);
   });
 
-  it('has the ACS egress to the email provider over HTTPS', () => {
-    const matches = find(
-      (e) => /email provider/i.test(e.dst) && /ACS|Communication Services/i.test(e.text),
-    );
+  it('has the invitation egress to the email relay over SMTP with TLS (050 task 5.4)', () => {
+    const matches = find((e) => EMAIL_NODE.test(e.dst) && /invit/i.test(e.text));
     expectProtocol(matches);
-    expect(matches.some((e) => /HTTPS/i.test(e.label))).toBe(true);
+    expect(matches.some((e) => SMTP_OVER_TLS(e.label))).toBe(true);
   });
 
   it('has the Pwned Passwords range query over HTTPS', () => {
@@ -297,16 +305,15 @@ describe('system diagram, 044 password reset and account recovery (task 15.5)', 
     }
   });
 
-  it('has the reset routes sending reset and notice mail to the email provider over HTTPS to the ACS email API', () => {
-    const matches = find((e) => isResetRoute(e.src) && /email provider/i.test(e.dst));
+  it('has the reset routes sending reset and notice mail to the email relay over SMTP with TLS (050 task 5.4)', () => {
+    const matches = find((e) => isResetRoute(e.src) && EMAIL_NODE.test(e.dst));
     expectProtocol(matches);
-    expect(
-      matches.some((e) => /HTTPS/i.test(e.label) && /ACS|Communication Services/i.test(e.text)),
-    ).toBe(true);
+    expect(matches.length).toBeGreaterThan(0);
+    for (const e of matches) expect(SMTP_OVER_TLS(e.label), e.text).toBe(true);
   });
 
   it('has the email provider delivering reset and notice mail to the mail client over SMTP', () => {
-    const matches = find((e) => /email provider/i.test(e.src) && isMailClient(e.dst));
+    const matches = find((e) => EMAIL_NODE.test(e.src) && isMailClient(e.dst));
     expectProtocol(matches);
     expect(matches.some((e) => /SMTP/i.test(e.label))).toBe(true);
   });
@@ -331,10 +338,10 @@ describe('system diagram, 044 password reset and account recovery (task 15.5)', 
     expect(matches.some((e) => /tayzu_auth/.test(e.label) && /TLS/i.test(e.label))).toBe(true);
   });
 
-  it('has the break-glass CLI sending its notice mail to the email provider over HTTPS', () => {
-    const matches = find((e) => isBreakGlass(e.src) && /email provider/i.test(e.dst));
+  it('has the break-glass CLI sending its notice mail to the email relay over SMTP with TLS (050 task 5.4)', () => {
+    const matches = find((e) => isBreakGlass(e.src) && EMAIL_NODE.test(e.dst));
     expectProtocol(matches);
-    expect(matches.some((e) => /HTTPS/i.test(e.label))).toBe(true);
+    expect(matches.some((e) => SMTP_OVER_TLS(e.label))).toBe(true);
   });
 
   it('has the Pwned Passwords range call drawn from the confirm route', () => {
@@ -1565,6 +1572,12 @@ describe('system diagram, 003 SSA re-run: GET /v1/me, the CI e2e job, the web bu
  * its regenerated images; the render is checked with
  * `npx -y @mermaid-js/mermaid-cli`).
  *
+ * `050` task 5.4 (design D11, Q17, Q26) replaces arrow 3 with SMTP submission
+ * over TLS to the email relay and removes arrows 4, 6 and 7 (the Entra ID
+ * token requests existed only for ACS; no Azure credential sends mail any
+ * more), so seven arrows remain below, and every arrow into `emailProvider`
+ * from those senders is SMTP over TLS with no Entra ID token.
+ *
  * Why this fails right now: the diagram has none of the four new nodes and
  * none of the ten arrows, `reauthApi` and its inbound arrows still name `POST`
  * and `form_post`, and the ACS arrows name no Entra ID token (assertion
@@ -1638,24 +1651,13 @@ const ARROWS_048: [string, string, string, string, string, (label: string) => bo
       !/\btayzu_(?:app|migrator|purge_warning|purge|deletion_admin)\b/.test(l),
   ],
   [
-    'the warning job sends its warning to the ACS email API over HTTPS with the Entra ID token',
+    // `050` task 5.4: SMTP submission over TLS to the relay, no Entra ID token.
+    'the warning job sends its warning to the email relay over SMTP with TLS',
     WARNING_JOB,
     'emailProvider',
     'identityJobs',
     'external',
-    (l) =>
-      HTTPS.test(l) &&
-      /ACS|Communication Services/.test(l) &&
-      ENTRA_TOKEN(l) &&
-      !/connection string/i.test(l),
-  ],
-  [
-    'the warning job requests its Entra ID token through the managed identity endpoint',
-    WARNING_JOB,
-    ENTRA_ID,
-    'identityJobs',
-    'external',
-    (l) => /\bHTTPS?\b/.test(l) && MANAGED_IDENTITY_ENDPOINT.test(l) && /\btoken\b/i.test(l),
+    (l) => SMTP_OVER_TLS(l) && !ACS.test(l) && !ENTRA_TOKEN(l) && !/connection string/i.test(l),
   ],
   [
     // `046` task 12.6 (design D6, D8): every job exports to the collector app.
@@ -1665,22 +1667,6 @@ const ARROWS_048: [string, string, string, string, string, (label: string) => bo
     'identityJobs',
     'acaEnv',
     (l) => /\bOTLP\b/.test(l),
-  ],
-  [
-    'the API requests its Entra ID token through the managed identity endpoint',
-    'api',
-    ENTRA_ID,
-    'apiApp',
-    'external',
-    (l) => /\bHTTPS?\b/.test(l) && MANAGED_IDENTITY_ENDPOINT.test(l) && /\btoken\b/i.test(l),
-  ],
-  [
-    "the operator CLI gets its Entra ID token from the operator's az login over HTTPS",
-    'breakGlass',
-    ENTRA_ID,
-    'identityJobs',
-    'external',
-    (l) => HTTPS.test(l) && l.includes('az login') && /\btoken\b/i.test(l),
   ],
   [
     'the browser SPA posts its CSP violation reports to /v1/csp-reports over HTTPS on the same origin',
@@ -1740,14 +1726,15 @@ function drawn048(block: Block): { nodeIds: string[]; edges: Edge[] } {
   return { nodeIds, edges };
 }
 
-/** The arrows of `block` into the email provider from an ACS sender of group 11. */
+/** The arrows of `block` into the email relay from a sender of group 11 (`050`: plus the operator path). */
 function acsSenderEdges(block: Block): Edge[] {
   return block.edges.filter(
     (e) =>
       e.dstId === 'emailProvider' &&
       (full.container.get(e.srcId) === 'apiApp' ||
         e.srcId === WARNING_JOB ||
-        e.srcId === 'breakGlass'),
+        e.srcId === 'breakGlass' ||
+        e.srcId === 'cloudShell'),
   );
 }
 
@@ -1858,12 +1845,15 @@ describe('system diagram, 048 pre-purge warning job, managed-identity tokens, CS
     expect(matches[0]?.label).toMatch(/\bquery\b/);
   });
 
-  it('has every ACS arrow of the API, the warning job and the operator CLI, in every block, authenticate with the Entra ID token and no connection string', () => {
+  it('has every email arrow of the API, the warning job and the operator CLI, in every block, submit over SMTP with TLS, with no Entra ID token and no connection string (050 task 5.4)', () => {
     const offenders: string[] = [];
     for (const { zone, block } of everyBlock()) {
       for (const e of acsSenderEdges(block)) {
         const ok =
-          HTTPS.test(e.label) && ENTRA_TOKEN(e.label) && !/connection string/i.test(e.label);
+          SMTP_OVER_TLS(e.label) &&
+          !HTTPS.test(e.label) &&
+          !ENTRA_TOKEN(e.label) &&
+          !/connection string/i.test(e.label);
         if (!ok) offenders.push(`[${zone}] ${arrow(e)}`);
       }
     }
@@ -2038,7 +2028,8 @@ describe('system diagram, 048 pre-purge warning job, managed-identity tokens, CS
  * - Each app and job of `infra/workloads.json` is named, by its name, on
  *   exactly one node or subgraph (`tayzu-api` on the `apiApp` subgraph or a
  *   node, each job on its job node).
- * - The node naming Azure Communication Services names `046`; `pg` names
+ * - (`050` task 5.4: the Azure Communication Services node is gone, replaced by
+ *   the email relay.) `pg` names
  *   "Flexible Server" and "private"; `kv` names "private endpoint"; the
  *   `acaEnv` subgraph names "internal".
  *
@@ -2056,7 +2047,7 @@ describe('system diagram, 048 pre-purge warning job, managed-identity tokens, CS
  *   job; none for the orphan-marker check); a Cerbos sidecar arrow exactly for
  *   the jobs with `"sidecar": true`; the migration job started only by
  *   `deployWorkflow`, over HTTPS on Azure Resource Manager;
- * - every workload declaring `ACS_ENDPOINT` or `ORPHAN_CHECK_WORKSPACE_ID` to
+ * - every workload declaring `ORPHAN_CHECK_WORKSPACE_ID` (`ACS_ENDPOINT` retired by `050`) to
  *   `entraId` through the managed identity endpoint for a token; every
  *   workload declaring `ORPHAN_CHECK_WORKSPACE_ID` to `monitor` over HTTPS
  *   (query);
@@ -2259,9 +2250,7 @@ function expectArrow(
 }
 
 const OTLP_WORKLOADS = WORKLOADS.filter(([, w]) => declares(w, 'OTEL_EXPORTER_OTLP_ENDPOINT'));
-const TOKEN_WORKLOADS = WORKLOADS.filter(
-  ([, w]) => declares(w, 'ACS_ENDPOINT') || declares(w, 'ORPHAN_CHECK_WORKSPACE_ID'),
-);
+const TOKEN_WORKLOADS = WORKLOADS.filter(([, w]) => declares(w, 'ORPHAN_CHECK_WORKSPACE_ID'));
 const QUERY_WORKLOADS = WORKLOADS.filter(([, w]) => declares(w, 'ORPHAN_CHECK_WORKSPACE_ID'));
 const MIGRATE_JOB = JOBS.find(([, w]) => databaseSecrets(w).includes('migration-database-url'));
 
@@ -2431,11 +2420,6 @@ describe('system diagram, 046 Azure deployment, declared and not deployed (task 
     expect(full.nodes.get('kv') ?? '').toMatch(/private endpoint/i);
   });
 
-  it('draws Azure Communication Services as declared by 046', () => {
-    const acs = onlyFullNode('ACS', (l) => /Communication Services/.test(l));
-    expect(full.nodes.get(acs) ?? '').toMatch(/\b046\b/);
-  });
-
   it("has the deployment workflow's OIDC path: a federated Entra ID token over HTTPS", () => {
     expect(full.container.get(DEPLOY_WORKFLOW)).toBe('delivery');
     expectArrow(DEPLOY_WORKFLOW, ENTRA_ID, (l) => /\bHTTPS\b/.test(l) && /\bOIDC\b/.test(l));
@@ -2538,5 +2522,100 @@ describe('system diagram, 046 Azure deployment, declared and not deployed (task 
     const touching = zoneBlocks.flatMap((block) => drawn046(block).edges);
     expect(touching.length).toBeGreaterThan(0);
     for (const e of touching) expect(e.label, e.text).toMatch(PROTOCOL_046);
+  });
+});
+
+/**
+ * `050` task 5.4 (SEC01; design D6, D11, Q17, Q25 and Q26): the Azure
+ * Communication Services node becomes "Email relay (SMTP submission, TLS)",
+ * keeping the id `emailProvider` in the `external` subgraph; every sender (the
+ * API's four mail routes, the pre-purge warning job, the break-glass CLI and,
+ * new, the operator path `cloudShell` running `smtp-email-smoke.ts`) reaches it
+ * over SMTP with TLS; the ACS token ("role") arrows into `entraId` from the
+ * API, the warning job and the operator CLI, and their protocol labels, are
+ * removed; no block names ACS any more. Every new or changed arrow is projected
+ * into the zone block of each of its ends, with the full diagram's label.
+ *
+ * The PNG export `docs/architecture/system-diagram-external.png` is
+ * regenerated by hand (`046` D14) and not checked here.
+ *
+ * Production symbols expected: none (the change is the Markdown document).
+ *
+ * Why this fails right now: the node still names Azure Communication Services,
+ * its inbound arrows are HTTPS with an Entra ID token, the three token arrows
+ * remain and the operator path has no arrow to the relay (assertion failures
+ * only).
+ */
+describe('system diagram, 050 email relay (task 5.4)', () => {
+  const RELAY = 'emailProvider';
+  const OPERATOR_PATH = 'cloudShell';
+  const SENDERS = [
+    'inviteApi',
+    'orgDeleteApi',
+    'resetRequestApi',
+    'resetConfirmApi',
+    'purgeWarningJob',
+    'breakGlass',
+    OPERATOR_PATH,
+  ] as const;
+
+  it('has the SMTP-over-TLS egress to the email relay from the API, the warning job and the operator path, and no ACS node', () => {
+    // The relay node, in the external subgraph, with the same label in every block.
+    const label = full.nodes.get(RELAY) ?? '';
+    expect(label, `${RELAY} label`).toContain('Email relay (SMTP submission, TLS)');
+    expect(full.container.get(RELAY), `${RELAY} subgraph`).toBe('external');
+    const differing = zoneBlocks
+      .filter((b) => b.nodes.has(RELAY) && b.nodes.get(RELAY) !== label)
+      .map((b) => `[${b.nodes.get('zone') ?? '?'}] ${b.nodes.get(RELAY) ?? ''}`);
+    expect(differing, `${RELAY} label in the zone blocks`).toEqual([]);
+
+    // No ACS node and no ACS arrow, in any block.
+    const named: string[] = [];
+    for (const { zone, block } of everyBlock()) {
+      for (const [id, l] of block.nodes) if (ACS.test(l)) named.push(`[${zone}] node ${id}: ${l}`);
+      for (const e of block.edges) if (ACS.test(e.label)) named.push(`[${zone}] ${arrow(e)}`);
+    }
+    expect(named, 'nodes and arrows naming ACS').toEqual([]);
+
+    // Each sender reaches the relay over SMTP with TLS, and only that way.
+    for (const src of SENDERS) {
+      const out = full.edges.filter((e) => e.srcId === src && e.dstId === RELAY);
+      expect(out.map(arrow), `${src} --> ${RELAY}`).not.toEqual([]);
+      for (const e of out) {
+        expect(SMTP_OVER_TLS(e.label), arrow(e)).toBe(true);
+        expect(e.label, arrow(e)).not.toMatch(HTTPS);
+        expect(ENTRA_TOKEN(e.label), arrow(e)).toBe(false);
+      }
+    }
+    expect(full.container.get(OPERATOR_PATH), `${OPERATOR_PATH} is drawn`).toBeDefined();
+
+    // The ACS token arrows are gone from every block.
+    const tokenArrows: string[] = [];
+    for (const { zone, block } of everyBlock()) {
+      for (const e of block.edges) {
+        if (e.dstId === ENTRA_ID && ['api', 'purgeWarningJob', 'breakGlass'].includes(e.srcId)) {
+          tokenArrows.push(`[${zone}] ${arrow(e)}`);
+        }
+      }
+    }
+    expect(tokenArrows, 'token arrows into entraId from the email senders').toEqual([]);
+
+    // Each sender arrow is projected into the zone block of each of its ends.
+    const missing: string[] = [];
+    for (const e of full.edges.filter(
+      (x) => x.dstId === RELAY && (SENDERS as readonly string[]).includes(x.srcId),
+    )) {
+      const srcBlock = blockOfNode(e.srcId);
+      const dstBlock = blockOfNode(e.dstId);
+      if (srcBlock !== undefined && srcBlock === dstBlock) continue;
+      for (const block of [srcBlock, dstBlock]) {
+        if (block === undefined) continue;
+        const drawn = block.edges.some(
+          (z) => z.srcId === e.srcId && z.dstId === e.dstId && z.label === e.label,
+        );
+        if (!drawn) missing.push(`[${block.nodes.get('zone') ?? '?'}] ${arrow(e)}`);
+      }
+    }
+    expect(missing, 'sender arrows missing from a zone block').toEqual([]);
   });
 });

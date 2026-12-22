@@ -148,7 +148,6 @@ import {
 import {
   loadInfraTree as loadInfraTreeAt,
   scenarios,
-  SENDER_ROLE_NAME,
   type InfraTree as EmailInfraTree,
 } from './__fixtures__/email-infra.js';
 import {
@@ -4485,16 +4484,17 @@ resource "azurerm_role_assignment" "operator_reader" {
  *
  * ## Contract (red phase: no role definition sets role_definition_id)
  *
- * - Every `azurerm_role_definition` under `infra/` is one of the five custom roles (task 10a.5
- *   adds D19's `Tayzu Orphan Marker Reader`), and each sets `role_definition_id`.
+ * - Every `azurerm_role_definition` under `infra/` is one of the four custom roles (task 10a.5
+ *   adds D19's `Tayzu Orphan Marker Reader`; `050` D9 and Q25 remove the ACS sender role), and
+ *   each sets `role_definition_id`.
  * - In both environments' variables files, with the gate off and on (and for any public host
  *   name), it evaluates to exactly `uuidv5("url", "https://tayzu.dev/<environment>/role/<key>")`,
  *   a lowercase RFC 4122 UUID string, with the role keys pinned in `Q93_ROLE_KEYS`:
- *   `acs-email-sender`, `maintenance-job-starter`, `release`, `migration-starter` and (D19)
+ *   `maintenance-job-starter`, `release`, `migration-starter` and (D19)
  *   `orphan-marker-reader`. The expected
  *   value is computed here with `node:crypto` (RFC 4122 section 4.3, SHA-1, the URL namespace),
  *   checked against OpenTofu's published `uuidv5("url", ...)` example.
- * - The five ids are distinct within an environment and differ between sandbox and
+ * - The four ids are distinct within an environment and differ between sandbox and
  *   production; each is one id per environment, whether the gate is off or on.
  * - Read statically (`__fixtures__/role-definition-ids.ts`): the id reaches no resource, data
  *   source, module output, `each`, `count` or `path`, calls no non-deterministic function
@@ -4502,7 +4502,8 @@ resource "azurerm_role_assignment" "operator_reader" {
  *   the module's locals and the root's `module` argument, is `var.environment`.
  * - Self-tests on a scratch copy of `infra/` (never `infra/` itself): the compliant shape
  *   passes, and a missing id, `uuid()`, a literal GUID shared by the environments, an id built
- *   from a resource attribute (in the module, or in the root's argument), an id that changes
+ *   from a resource attribute (in the module, or in the root's argument to the monitoring
+ *   module, `050`), an id that changes
  *   with the gate, and one role key reused for two roles are each refused.
  * - `hcl-eval.ts` evaluates `uuidv5` as OpenTofu documents it: the keywords `dns`, `url`,
  *   `oid`, `x500` or a namespace UUID, checked against RFC 9562 Appendix A.4 and OpenTofu's
@@ -4513,15 +4514,11 @@ resource "azurerm_role_assignment" "operator_reader" {
  * - In `infra/modules/containers/main.tf`, in each of the three gated definitions:
  *   `role_definition_id = uuidv5("url", "https://tayzu.dev/${var.environment}/role/<key>")`,
  *   the keys `maintenance-job-starter`, `release` and `migration-starter`.
- * - In `infra/modules/email`: a new string variable carrying the environment's name, passed
- *   by the root's `module "email"` call as `var.environment` (not a resource group or another
- *   data source's attribute), and `role_definition_id = uuidv5("url",
- *   "https://tayzu.dev/${var.<that variable>}/role/acs-email-sender")`.
  * - Task 10a.5 (D19): in the module that declares the Log Analytics workspace, the orphan
  *   marker reader's `role_definition_id = uuidv5("url",
  *   "https://tayzu.dev/${<the environment's name, from the root's var.environment>}/role/orphan-marker-reader")`.
- *   The scratch-copy self-tests rewrite the ids of the containers and email modules only, so
- *   that role keeps its own id there and must already be compliant.
+ *   The scratch-copy self-tests rewrite the ids of the containers module only, so that role
+ *   keeps its own id there and must already be compliant.
  */
 
 /** RFC 4122 Appendix C: the name space id for URLs (OpenTofu's `"url"`). */
@@ -4529,7 +4526,6 @@ const URL_NAMESPACE = '6ba7b811-9dad-11d1-80b4-00c04fd430c8';
 const LOWERCASE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 /** Q93: the role key of each custom role, pinned. */
 const Q93_ROLE_KEYS: ReadonlyMap<string, string> = new Map([
-  [SENDER_ROLE_NAME, 'acs-email-sender'],
   [MAINTENANCE_ROLE_NAME, 'maintenance-job-starter'],
   [RELEASE_ROLE_NAME, 'release'],
   [MIGRATION_STARTER_ROLE_NAME, 'migration-starter'],
@@ -4647,7 +4643,7 @@ function idsByGate(reading: RoleDefinitionIdReading, gate: boolean): Record<stri
 }
 
 describe('infra: every custom role has a deterministic id, derived from the environment and the role only (046 Q93)', () => {
-  it('every role definition under infra/ is one of the five custom roles, and each sets role_definition_id', () => {
+  it('every role definition under infra/ is one of the four custom roles, and each sets role_definition_id', () => {
     const reading = realRoleIds();
     expect(
       reading.definitions.map(({ name }) => name ?? '<no literal name>').sort(),
@@ -4701,7 +4697,7 @@ describe('infra: every custom role has a deterministic id, derived from the envi
     expect(idsByGate(reading, false), 'the ids with the gate off').toEqual(expected);
   });
 
-  it('the five ids are distinct within an environment, and each differs between sandbox and production', () => {
+  it('the four ids are distinct within an environment, and each differs between sandbox and production', () => {
     const reading = realRoleIds();
     for (const environment of Q93_ENVIRONMENTS) {
       const ids = Q93_ROLES.map(
@@ -4835,13 +4831,13 @@ describe('infra: hcl-eval evaluates uuidv5 as OpenTofu does (self-tests, 046 Q93
 
 describe("infra: the HCL reading of the custom roles' ids is not vacuous (self-tests on a scratch copy of infra/, 046 Q93)", () => {
   /**
-   * The email module has no environment variable today: the scratch copy adds its own. The
-   * orphan marker reader (D19) lives in the workspace's module, which the copy does not
-   * rewrite: it keeps its own id.
+   * The orphan marker reader (D19) lives in the workspace's module, which the copy does not
+   * rewrite: it keeps its own id, and the root's `environment` argument to that module is the
+   * one the root-argument case edits (`050` removed the ACS sender role and its module's).
    */
-  const SCRATCH_EMAIL_VARIABLE = 'scratch_environment';
+  const MONITORING_ENVIRONMENT_ARGUMENT =
+    /(module "monitoring" \{[^}]*?\n {2}environment\s*=\s*)var\.environment\n/;
   const ENVIRONMENT_REFERENCE: ReadonlyMap<string, string> = new Map([
-    [SENDER_ROLE_NAME, `var.${SCRATCH_EMAIL_VARIABLE}`],
     [MAINTENANCE_ROLE_NAME, 'var.environment'],
     [RELEASE_ROLE_NAME, 'var.environment'],
     [MIGRATION_STARTER_ROLE_NAME, 'var.environment'],
@@ -4952,32 +4948,20 @@ describe("infra: the HCL reading of the custom roles' ids is not vacuous (self-t
     const dir = mkdtempSync(join(parent, 'infra-'));
     cpSync(INFRA_DIR, dir, { recursive: true });
     const ids = new Map<string, string | null>(
-      Q93_ROLES.map((role) => [
+      Q93_ROLES.filter((role) => ENVIRONMENT_REFERENCE.has(role)).map((role) => [
         role,
         Object.hasOwn(overrides, role) ? (overrides[role] ?? null) : compliantId(role),
       ]),
     );
-    for (const module of ['containers', 'email']) {
-      const moduleDir = join(dir, 'modules', module);
-      for (const file of readdirSync(moduleDir).filter((name) => name.endsWith('.tf'))) {
-        const path = join(moduleDir, file);
-        const text = readFileSync(path, 'utf8');
-        const rewritten = rewriteDefinitions(text, ids);
-        if (rewritten !== text) writeFileSync(path, rewritten);
-      }
+    const moduleDir = join(dir, 'modules', 'containers');
+    for (const file of readdirSync(moduleDir).filter((name) => name.endsWith('.tf'))) {
+      const path = join(moduleDir, file);
+      const text = readFileSync(path, 'utf8');
+      const rewritten = rewriteDefinitions(text, ids);
+      if (rewritten !== text) writeFileSync(path, rewritten);
     }
-    writeFileSync(
-      join(dir, 'modules', 'email', 'scratch-q93.tf'),
-      `variable "${SCRATCH_EMAIL_VARIABLE}" {\n  type = string\n}\n`,
-    );
     const mainPath = join(dir, 'main.tf');
-    const main = readFileSync(mainPath, 'utf8');
-    const anchor = '  source = "./modules/email"\n';
-    if (!main.includes(anchor)) throw new Error('the scratch root has no module "email" call');
-    writeFileSync(
-      mainPath,
-      root(main.replace(anchor, `${anchor}\n  ${SCRATCH_EMAIL_VARIABLE} = var.environment\n`)),
-    );
+    writeFileSync(mainPath, root(readFileSync(mainPath, 'utf8')));
     return loadInfraTreeAt(dir);
   }
 
@@ -4985,12 +4969,12 @@ describe("infra: the HCL reading of the custom roles' ids is not vacuous (self-t
     return roleIdProblems(readRoleDefinitionIds(tree)).join('\n');
   }
 
-  it('accepts the compliant copy: five ids, each Q93 derivation, in every scenario', () => {
+  it('accepts the compliant copy: four ids, each Q93 derivation, in every scenario', () => {
     const reading = readRoleDefinitionIds(scratchTree());
     expect(roleIdProblems(reading)).toEqual([]);
     expect(reading.definitions.map(({ name }) => name).sort()).toEqual(Q93_ROLES);
     expect(reading.definitions.every(({ hasId }) => hasId)).toBe(true);
-    // 2 environments x 2 sample hosts x the gate off and on, for each of the five roles.
+    // 2 environments x 2 sample hosts x the gate off and on, for each of the four roles.
     expect(reading.values).toHaveLength(Q93_ROLES.length * Q93_ENVIRONMENTS.length * 2 * 2);
   });
 
@@ -5031,18 +5015,21 @@ describe("infra: the HCL reading of the custom roles' ids is not vacuous (self-t
       /\(Tayzu Migration Starter\): role_definition_id references azurerm_container_app_job\.this, not only the environment and the role/,
     );
     const inRoot = problemsOf(
-      scratchTree({}, (text) =>
-        text.replace(
-          `  ${SCRATCH_EMAIL_VARIABLE} = var.environment\n`,
-          `  ${SCRATCH_EMAIL_VARIABLE} = data.azurerm_resource_group.environment.name\n`,
-        ),
-      ),
+      scratchTree({}, (text) => {
+        if (!MONITORING_ENVIRONMENT_ARGUMENT.test(text)) {
+          throw new Error('the scratch root has no environment argument to module "monitoring"');
+        }
+        return text.replace(
+          MONITORING_ENVIRONMENT_ARGUMENT,
+          '$1data.azurerm_resource_group.environment.name\n',
+        );
+      }),
     );
     expect(inRoot).toMatch(
-      /\(Tayzu ACS Email Sender\): role_definition_id references data\.azurerm_resource_group \(the root's scratch_environment argument\)/,
+      /\(Tayzu Orphan Marker Reader\): role_definition_id references data\.azurerm_resource_group \(the root's environment argument\)/,
     );
     expect(inRoot).toMatch(
-      /Tayzu ACS Email Sender \(production, .*\): .* is not uuidv5\("url", "https:\/\/tayzu\.dev\/production\/role\/acs-email-sender"\)/,
+      /Tayzu Orphan Marker Reader \(production, .*\): .* is not uuidv5\("url", "https:\/\/tayzu\.dev\/production\/role\/orphan-marker-reader"\)/,
     );
   });
 
@@ -5120,7 +5107,7 @@ describe("infra: the HCL reading of the custom roles' ids is not vacuous (self-t
  * - What Checkov cannot see, read from the HCL (`__fixtures__/orphan-marker-role.ts`):
  *   - exactly one role definition with that name under `infra/`, in the module that declares
  *     the Log Analytics workspace (Checkov renders `assignable_scopes` only for a workspace of
- *     the same module, as for the ACS sender role, `TAYZU_ACS_001`);
+ *     the same module, as for any role scoped to a resource);
  *   - its actions are exactly the three, it holds no data action, and its
  *     `assignable_scopes` are exactly `[azurerm_log_analytics_workspace.<name>.id]` of its
  *     module; no other role definition under `infra/` reads a Log Analytics query;
@@ -5734,5 +5721,195 @@ resource "azurerm_role_definition" "job_starter" {
 }
 `;
     expect(read(`${MONITORING}${unrelated}`).findings).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// 050 task 4.2: the relay credential is read only by the email workloads (design D6; Q25).
+// ---------------------------------------------------------------------------------------
+
+/**
+ * `050` design D6: "`SMTP_USERNAME` and `SMTP_PASSWORD` are versionless Key Vault references to
+ * the secrets `smtp-username` and `smtp-password`, declared in `infra/workloads.json` only by
+ * `tayzu-api` and `tayzu-purge-warning`; the identities module already derives one secret-scoped
+ * `Key Vault Secrets User` assignment per declared pair". D9 and Q25: the ACS role leaves, and
+ * the apply identity's condition in `docs/security/secrets.md` names four custom roles, the
+ * operator group limited to Reader and Storage Account Key Operator Service Role.
+ *
+ * Spec scenario "The email role is narrow" (`specs/platform-deployment/spec.md`):
+ *
+ * - **WHEN** the workload definitions, role definitions and role assignments that serve email
+ *   in an environment's IaC are evaluated
+ * - **THEN** the only access is the secret-reader role on the relay username and password
+ *   secrets, declared and read only by the API and the pre-purge warning job, and no role
+ *   definition or assignment targets an email-sending Azure resource
+ *
+ * ## Contract (red phase: the email module still defines and assigns the ACS sender role)
+ *
+ * - The manifest's apps and jobs declaring `smtp-username` or `smtp-password` are exactly
+ *   `tayzu-api` and `tayzu-purge-warning`, each declaring both; with the gate on, the reads of
+ *   those secrets are exactly the four (api, purge-warning) x (username, password) pairs.
+ * - No `azurerm_role_definition` or `azurerm_role_assignment` under `infra/` names or targets
+ *   a `Microsoft.Communication` resource, read from its attributes (its `description` aside)
+ *   and, for a module variable, from the root's argument for it; `infra/modules/email`
+ *   declares neither.
+ * - The apply identity's condition (`secrets.md`, "The apply identity's role-assignment
+ *   condition") never names `Tayzu ACS Email Sender`; its bullet on fixed ids names exactly
+ *   the four custom roles; its bullet on the operator group lists exactly Reader and Storage
+ *   Account Key Operator Service Role.
+ */
+
+const RELAY_SECRETS: readonly string[] = ['smtp-password', 'smtp-username'];
+const RELAY_READERS: ReadonlyMap<string, string> = new Map([
+  ['tayzu-api', 'api'],
+  ['tayzu-purge-warning', 'purge-warning'],
+]);
+const EMAIL_DIR = join(INFRA_DIR, 'modules', 'email');
+const COMMUNICATION_TARGET = /Microsoft\.Communication|communication|\bacs(?:_|\b)|_acs\b/i;
+const SECRETS_DOC = join(REPO_ROOT, 'docs', 'security', 'secrets.md');
+const CONDITION_HEADING = "### The apply identity's role-assignment condition";
+const Q25_CUSTOM_ROLES: readonly string[] = [
+  MAINTENANCE_ROLE_NAME,
+  MIGRATION_STARTER_ROLE_NAME,
+  ORPHAN_ROLE_NAME,
+  RELEASE_ROLE_NAME,
+].sort();
+const Q25_OPERATOR_GROUP_ROLES: readonly string[] = [
+  'Reader',
+  'Storage Account Key Operator Service Role',
+];
+
+/** Every attribute of a body and its nested blocks, `description` aside. */
+function attributesDeep(body: HclBody): HclAttribute[] {
+  return [
+    ...body.attributes.filter(({ name }) => name !== 'description'),
+    ...body.blocks.flatMap((block) => attributesDeep(block.body)),
+  ];
+}
+
+/** The source of each root `module` argument that sets `var.<name>` of the module in `dir`. */
+function rootArguments(dir: string, name: string): string[] {
+  const source = `"./${relative(INFRA_DIR, dir)}"`;
+  return loadModule(INFRA_DIR)
+    .blocks.filter(
+      (block) => block.type === 'module' && attribute(block.body, 'source')?.source === source,
+    )
+    .flatMap((block) => {
+      const found = attribute(block.body, name);
+      return found === undefined ? [] : [found.source];
+    });
+}
+
+/** Each role definition or assignment under `infra/` that names or targets a Communication resource. */
+function communicationRoles(): string[] {
+  const roleTypes = new Set([ROLE_DEFINITION, ROLE_ASSIGNMENT]);
+  return infraModuleDirs().flatMap((dir) =>
+    loadModule(dir)
+      .blocks.filter((block) => block.type === 'resource' && roleTypes.has(block.labels[0] ?? ''))
+      .flatMap((block) => {
+        const sources = attributesDeep(block.body).flatMap(({ source }) => [
+          source,
+          ...[...source.matchAll(/\bvar\.([A-Za-z0-9_]+)/g)].flatMap(([, variable]) =>
+            dir === INFRA_DIR || variable === undefined ? [] : rootArguments(dir, variable),
+          ),
+        ]);
+        return sources
+          .filter((source) => COMMUNICATION_TARGET.test(source))
+          .map((source) => `${relative(REPO_ROOT, dir)}: ${address(block)}: ${source}`);
+      }),
+  );
+}
+
+/** The bullet of the condition section that starts with `start`, unwrapped. */
+function conditionBullet(section: string, start: string): string {
+  const bullet = section
+    .split(/\n(?=- )/)
+    .map((item) => item.replace(/\s+/g, ' ').trim())
+    .find((item) => item.startsWith(`- ${start}`));
+  if (bullet === undefined) throw new Error(`no condition bullet starting "${start}"`);
+  return bullet;
+}
+
+function conditionSection(): string {
+  const doc = readFileSync(SECRETS_DOC, 'utf8');
+  const start = doc.indexOf(CONDITION_HEADING);
+  if (start < 0) throw new Error(`${SECRETS_DOC} has no "${CONDITION_HEADING}"`);
+  const body = doc.slice(start + CONDITION_HEADING.length);
+  const end = body.search(/\n#{1,3} /);
+  return end < 0 ? body : body.slice(0, end);
+}
+
+describe('infra: the relay credential is read only by the email workloads (050 D6, Q25; spec scenario "The email role is narrow")', () => {
+  it('the smtp-username and smtp-password reads belong only to the api and purge-warning identities, and no role definition or assignment targets a Microsoft.Communication resource', () => {
+    const manifest = readManifest(WORKLOADS_PATH);
+    const declaring = manifest
+      .filter((entry) => entry.secrets.some((secret) => RELAY_SECRETS.includes(secret)))
+      .map(
+        (entry) =>
+          `${entry.name} declares ${[...entry.secrets]
+            .filter((secret) => RELAY_SECRETS.includes(secret))
+            .sort()
+            .join(', ')}`,
+      )
+      .sort();
+    expect(declaring, 'the apps and jobs declaring the relay secrets').toEqual(
+      [...RELAY_READERS.keys()].map((name) => `${name} declares ${RELAY_SECRETS.join(', ')}`),
+    );
+
+    const reading = readSecretReads(loadModule(IDENTITIES_DIR));
+    expect(reading.findings).toEqual([]);
+    const relayPair = new RegExp(` reads (?:${RELAY_SECRETS.join('|')})$`);
+    expect(
+      reading.pairs.filter((pair) => relayPair.test(pair)),
+      'the relay secret reads with the gate on',
+    ).toEqual(
+      [...RELAY_READERS.values()]
+        .flatMap((identity) => RELAY_SECRETS.map((secret) => pairKey(identity, secret)))
+        .sort(),
+    );
+    expect(
+      reading.pairsWithGateOff.filter((pair) => relayPair.test(pair)),
+      'no relay secret read with the gate off (N10)',
+    ).toEqual([]);
+
+    expect(
+      communicationRoles(),
+      'role definitions or assignments naming or targeting a Microsoft.Communication resource',
+    ).toEqual([]);
+    expect(
+      loadModule(EMAIL_DIR)
+        .blocks.filter(
+          (block) =>
+            block.type === 'resource' &&
+            [ROLE_DEFINITION, ROLE_ASSIGNMENT].includes(block.labels[0] ?? ''),
+        )
+        .map(address),
+      'role definitions or assignments in infra/modules/email',
+    ).toEqual([]);
+  });
+
+  it("the apply identity's condition in docs/security/secrets.md names four custom roles, no Tayzu ACS Email Sender, and allows only Reader and Storage Account Key Operator Service Role for the operator group (Q25)", () => {
+    const section = conditionSection();
+    expect(section, 'the condition names the retired ACS role').not.toMatch(
+      /Tayzu ACS Email Sender/,
+    );
+
+    const ids = conditionBullet(section, 'the role is named by its fixed id');
+    expect(ids, 'the fixed-id bullet counts four custom roles').toMatch(/\bfour custom roles\b/);
+    expect(
+      [...new Set([...ids.matchAll(/`(Tayzu [^`]+)`/g)].map(([, name]) => name))].sort(),
+      'the custom roles the fixed-id bullet names',
+    ).toEqual(Q25_CUSTOM_ROLES);
+
+    const group = conditionBullet(section, 'the principal type is `ServicePrincipal`');
+    const listed = /:\s*([^:]+?)\s*(?:\([^)]*\))?\s*;?$/.exec(group)?.[1];
+    expect(listed, 'the operator group bullet lists its roles after its last colon').toBeDefined();
+    expect(
+      (listed ?? '')
+        .split(/,\s*|\s+and\s+/)
+        .map((role) => role.replace(/`/g, '').trim())
+        .filter((role) => role !== ''),
+      "the operator group's roles in the condition",
+    ).toEqual(Q25_OPERATOR_GROUP_ROLES);
   });
 });

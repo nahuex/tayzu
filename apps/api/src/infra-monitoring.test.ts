@@ -1979,7 +1979,13 @@ describe('infra: every alerts.json entry becomes exactly one rule (046 D11; Q96,
       const rule = onlyRule(scenario, alert);
       expect(rule.type, `the type of ${alert.name}'s rule`).toBe(SCHEDULED_QUERY_RULE);
       expect(
-        scheduledRuleProblems(rule, alert, queryTextOf(alert), workspaceIdOf(scenario)),
+        scheduledRuleProblems(
+          rule,
+          alert,
+          queryTextOf(alert),
+          workspaceIdOf(scenario),
+          scenario.variables,
+        ),
       ).toEqual([]);
     },
   );
@@ -2180,7 +2186,7 @@ describe('infra: Rules that read a workload exist only with the gate on (046 Q10
         }
         const text = queryTextOf(alert);
         return [
-          ...scheduledRuleProblems(rule, alert, text, workspaceIdOf(scenario)),
+          ...scheduledRuleProblems(rule, alert, text, workspaceIdOf(scenario), scenario.variables),
           ...measureProblems(rule, text ?? ''),
         ];
       });
@@ -3025,6 +3031,36 @@ describe('infra: the alerts readings and checks are not vacuous (self-test over 
     expect(scheduledRuleProblems(rule, scheduled, INLINE_QUERY, 'other-ws').join('\n')).toMatch(
       /not the workspace/,
     );
+  });
+
+  it('scheduledRuleProblems reads a threshold_variable from the scenario, and refuses it missing or not positive (050 task 4.8)', () => {
+    const [scheduled] = INLINE_ALERTS;
+    if (scheduled === undefined) throw new Error('unreachable');
+    const rule = inlineRule(true, 'q-absent');
+    const withThreshold = (value: HclValue): RuleReading =>
+      withCriteria(rule, { threshold: value });
+    const byVariable = {
+      ...scheduled,
+      threshold_variable: 'probe_threshold',
+    } as unknown as AlertDefinition;
+    expect(
+      scheduledRuleProblems(withThreshold(7), byVariable, INLINE_QUERY, 'ws', {
+        probe_threshold: 7,
+      }),
+    ).toEqual([]);
+    expect(
+      scheduledRuleProblems(withThreshold(7), byVariable, INLINE_QUERY, 'ws', {
+        probe_threshold: 8,
+      }).join('\n'),
+    ).toMatch(/threshold is 7/);
+    expect(
+      scheduledRuleProblems(withThreshold(7), byVariable, INLINE_QUERY, 'ws', {}).join('\n'),
+    ).toMatch(/threshold variable probe_threshold is not set/);
+    expect(
+      scheduledRuleProblems(withThreshold(0), byVariable, INLINE_QUERY, 'ws', {
+        probe_threshold: 0,
+      }).join('\n'),
+    ).toMatch(/threshold variable probe_threshold is 0, not a positive number/);
   });
 
   it('metricRuleProblems refuses another aggregation, another scope and a target the scenario does not create', () => {

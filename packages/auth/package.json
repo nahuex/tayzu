@@ -15,7 +15,6 @@
     "test:unit": "vitest run --project \"*unit*\""
   },
   "dependencies": {
-    "@azure/communication-email": "1.1.0",
     "@better-auth/api-key": "1.7.7",
     "@better-auth/drizzle-adapter": "1.7.7",
     "@better-auth/utils": "0.4.2",
@@ -24,10 +23,12 @@
     "@tayzu/db": "workspace:*",
     "@tayzu/observability": "workspace:*",
     "better-auth": "1.7.7",
-    "drizzle-orm": "^0.45.3"
+    "drizzle-orm": "^0.45.3",
+    "nodemailer": "10.6.3"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
-    "pg": "^8.23.0"
+    "pg": "^8.23.0",
+    "smtp-server": "3.21.9"
   }
 }

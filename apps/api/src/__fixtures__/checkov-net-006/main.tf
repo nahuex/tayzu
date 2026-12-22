@@ -63,9 +63,8 @@ resource "azurerm_subnet" "no_location" {
   address_prefixes     = ["10.0.0.0/24"]
 }
 
-# Resolved decision Q89 (046 task 7.3): a top-level location = "global" passes
-# only on an azapi_resource of one of the four global Communication types,
-# with or without an @<api-version> suffix.
+# 050 design D7 retires Resolved decision Q89: location = "global" fails on
+# every type, the four Communication types of the former exception included.
 resource "azapi_resource" "global_communication_service" {
   type      = "Microsoft.Communication/communicationServices@2026-03-18"
   name      = "acs-global"

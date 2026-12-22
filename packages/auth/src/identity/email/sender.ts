@@ -37,9 +37,60 @@ export class InvalidRecipientError extends Error {
   }
 }
 
+/**
+ * The closed failure classes of `050` design D5 (Q8). Only the class leaves the adapter as
+ * detail; it is derived from the provider error's codes, never from its message.
+ */
+export type EmailFailureClass =
+  | 'timeout'
+  | 'connection'
+  | 'transient_rejection'
+  | 'tls'
+  | 'authentication'
+  | 'permanent_rejection'
+  | 'other';
+
+/** Whether each class could succeed on a later attempt (the D5 class table). */
+const RETRYABLE_CLASSES: ReadonlySet<EmailFailureClass> = new Set([
+  'timeout',
+  'connection',
+  'transient_rejection',
+]);
+
+/**
+ * Raised for any provider failure (`050` design D1 and D5, Resolved decision Q20). The message
+ * is fixed and there is no cause, so no address, reply text or credential leaves the adapter.
+ */
+export class EmailProviderError extends Error {
+  /** One of the closed classes of D5. */
+  readonly failureClass: EmailFailureClass;
+  /** Whether a later attempt could succeed; the adapter itself never retries. */
+  readonly retryable: boolean;
+
+  constructor(failureClass: EmailFailureClass) {
+    super('The email provider failed to send the message.');
+    this.name = 'EmailProviderError';
+    this.failureClass = failureClass;
+    this.retryable = RETRYABLE_CLASSES.has(failureClass);
+  }
+}
+
+/** True when the value holds a C0 control character, NUL included (`050` Q26). */
+function hasControlCharacter(value: string): boolean {
+  for (let index = 0; index < value.length; index += 1) {
+    if (value.charCodeAt(index) < 0x20) return true;
+  }
+  return false;
+}
+
 /** Returns the address unchanged when it is a single plain address, else throws. */
 export function validateRecipient(address: string): string {
-  if (address.length === 0 || address.length > MAX_ADDRESS_LENGTH || !PLAIN_ADDRESS.test(address)) {
+  if (
+    address.length === 0 ||
+    address.length > MAX_ADDRESS_LENGTH ||
+    hasControlCharacter(address) ||
+    !PLAIN_ADDRESS.test(address)
+  ) {
     throw new InvalidRecipientError();
   }
   return address;

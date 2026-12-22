@@ -114,7 +114,7 @@ interface ImagePin {
 
 /**
  * Task 1.2's pins, recorded in the Context of
- * `openspec/changes/046-azure-deployment-and-first-release/design.md` ("Node images for
+ * `openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md` ("Node images for
  * task 2.1"). Hard-coded so the test survives the change's archive.
  */
 const BUILD_IMAGE: ImagePin = {
@@ -1183,6 +1183,9 @@ describe('the Dockerfile reader', () => {
       'AUTH_DATABASE_URL',
       'BETTER_AUTH_SECRETS',
       'VISMA_CONNECT_CLIENT_SECRET',
+      // The SMTP relay credential (`050` design D3, Q26).
+      'SMTP_USERNAME',
+      'SMTP_PASSWORD',
       'IDENTITY_TOKEN_HMAC_SECRET',
       'OTEL_EXPORTER_OTLP_HEADERS',
       'OTEL_EXPORTER_OTLP_TRACES_HEADERS',
@@ -1194,7 +1197,7 @@ describe('the Dockerfile reader', () => {
     ]) {
       expect(names, name).toContain(name);
     }
-    for (const name of ['WEB_DIST_DIR', 'NODE_ENV', 'ACS_ENDPOINT', 'PORT']) {
+    for (const name of ['WEB_DIST_DIR', 'NODE_ENV', 'EMAIL_PROVIDER', 'PORT']) {
       expect(names, name).not.toContain(name);
     }
   });

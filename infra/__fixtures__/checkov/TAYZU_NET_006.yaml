@@ -14,19 +14,9 @@
 # the allowed list. Checkov 3.4.6 resolves the `private_link.*.location`
 # wildcard over every private_link block of the resource.
 #
-# One exception (046 task 7.3, Resolved decision Q89; amends D1 and task 4.3):
-# Azure Communication Services and its email resources are global, so a
-# top-level `location = "global"` is also accepted, but only on an
-# `azapi_resource` whose `type` is one of
-# `Microsoft.Communication/communicationServices`,
-# `Microsoft.Communication/emailServices`,
-# `Microsoft.Communication/emailServices/domains` and
-# `Microsoft.Communication/emailServices/domains/senderUsernames`, each with
-# an optional `@<api-version>` suffix (the casing as Azure documents it; any
-# other type, a longer type such as a domain's suppression list, any azurerm
-# resource and any other location still need the region). Their data location
-# stays Europe under TAYZU_ACS_002 (Q3). No Checkov skip is added and no
-# location moves into `body` (Q89).
+# No exception (050 design D7, D9; task 4.6): Resolved decision Q89's global
+# Azure Communication Services resources are gone, so `location = "global"`
+# fails like any other location outside the list, on every type.
 metadata:
   id: 'TAYZU_NET_006'
   name: "Every resource that has a location takes it from the root's region variable"
@@ -44,26 +34,6 @@ definition:
           operator: 'within'
           value:
             - 'northeurope'
-        - and:
-            - cond_type: 'attribute'
-              resource_types: 'all'
-              attribute: 'block_name_'
-              operator: 'regex_match'
-              value: '^azapi_resource\.'
-            - cond_type: 'attribute'
-              resource_types: 'all'
-              attribute: 'parent_id'
-              operator: 'exists'
-            - cond_type: 'attribute'
-              resource_types: 'all'
-              attribute: 'type'
-              operator: 'regex_match'
-              value: '^Microsoft\.Communication/(?:communicationServices|emailServices|emailServices/domains|emailServices/domains/senderUsernames)(?:@[^/]*)?$'
-            - cond_type: 'attribute'
-              resource_types: 'all'
-              attribute: 'location'
-              operator: 'equals'
-              value: 'global'
     - or:
         - cond_type: 'attribute'
           resource_types: 'all'
