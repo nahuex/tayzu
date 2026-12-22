@@ -20,17 +20,17 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 2. Icons and colors in the definition (D2, D3)
 
-- [ ] 2.1 `icon` on a property definition. Verify: `property-schema.test.ts`, length and type.
-- [ ] 2.2 `enumColors` on string and number definitions and on array items. Verify: "Colors on an
+- [x] 2.1 `icon` on a property definition. Verify: `property-schema.test.ts`, length and type.
+- [x] 2.2 `enumColors` on string and number definitions and on array items. Verify: "Colors on an
       enum", "A color for a value that is not in the enum", "An unsafe key in the colors".
-- [ ] 2.3 Neither keyword reaches the JSON Schema compiler. Verify: `entity-validator.test.ts` and
+- [x] 2.3 Neither keyword reaches the JSON Schema compiler. Verify: `entity-validator.test.ts` and
       "Colors never change what an entity may hold".
-- [ ] 2.4 The contract and the generated OpenAPI carry both. Verify: `contract:check` and a round trip
+- [x] 2.4 The contract and the generated OpenAPI carry both. Verify: `contract:check` and a round trip
       over the router.
 
 ### 3. The authored order, domain (D1)
 
-- [ ] 3.1 A pure function reads the order from a parsed definition, and another applies a stored order
+- [x] 3.1 A pure function reads the order from a parsed definition, and another applies a stored order
       to the three objects, with unknown keys last. Verify: unit tests, a missing order included.
 
 ### 4. Storage (Checkpoint 3)

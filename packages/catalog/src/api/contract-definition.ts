@@ -69,15 +69,23 @@ const relationsInputSchema = z.record(z.string(), relationDefinitionInputSchema)
 
 const stringFormatOutputSchema = z.enum(['date-time', 'url', 'email', 'markdown', 'yaml']);
 
+/** `domain/property-schema.ts`'s `EnumColors`: from an enum value, as a string, to a palette name. */
+const enumColorsOutputSchema = z.record(
+  z.string(),
+  z.enum(['blue', 'teal', 'green', 'yellow', 'orange', 'red', 'pink', 'purple', 'brown', 'gray']),
+);
+
 /** `domain/property-schema.ts`'s `StringPropertyDefinition`. */
 const stringPropertyOutputSchema = z.object({
   type: z.literal('string'),
   title: localizedTextOutputSchema,
+  icon: z.string().optional(),
   format: stringFormatOutputSchema.optional(),
   minLength: z.number().optional(),
   maxLength: z.number().optional(),
   pattern: z.string().optional(),
   enum: z.array(z.string()).optional(),
+  enumColors: enumColorsOutputSchema.optional(),
   default: z.string().optional(),
 });
 
@@ -85,9 +93,11 @@ const stringPropertyOutputSchema = z.object({
 const numberPropertyOutputSchema = z.object({
   type: z.enum(['number', 'integer']),
   title: localizedTextOutputSchema,
+  icon: z.string().optional(),
   minimum: z.number().optional(),
   maximum: z.number().optional(),
   enum: z.array(z.number()).optional(),
+  enumColors: enumColorsOutputSchema.optional(),
   default: z.number().optional(),
 });
 
@@ -95,20 +105,22 @@ const numberPropertyOutputSchema = z.object({
 const booleanPropertyOutputSchema = z.object({
   type: z.literal('boolean'),
   title: localizedTextOutputSchema,
+  icon: z.string().optional(),
   default: z.boolean().optional(),
 });
 
-/** `domain/property-schema.ts`'s `ArrayItemDefinition`: the property schemas above, minus `title`. */
+/** `domain/property-schema.ts`'s `ArrayItemDefinition`: the property schemas above, minus `title` and `icon`. */
 const arrayItemOutputSchema = z.union([
-  stringPropertyOutputSchema.omit({ title: true }),
-  numberPropertyOutputSchema.omit({ title: true }),
-  booleanPropertyOutputSchema.omit({ title: true }),
+  stringPropertyOutputSchema.omit({ title: true, icon: true }),
+  numberPropertyOutputSchema.omit({ title: true, icon: true }),
+  booleanPropertyOutputSchema.omit({ title: true, icon: true }),
 ]);
 
 /** `domain/property-schema.ts`'s `ArrayPropertyDefinition`. */
 const arrayPropertyOutputSchema = z.object({
   type: z.literal('array'),
   title: localizedTextOutputSchema,
+  icon: z.string().optional(),
   items: arrayItemOutputSchema,
   minItems: z.number().optional(),
   maxItems: z.number().optional(),
@@ -119,6 +131,7 @@ const arrayPropertyOutputSchema = z.object({
 const objectPropertyOutputSchema = z.object({
   type: z.literal('object'),
   title: localizedTextOutputSchema,
+  icon: z.string().optional(),
 });
 
 /** `domain/property-schema.ts`'s `PropertyDefinition` union. */

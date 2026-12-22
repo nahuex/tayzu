@@ -450,4 +450,71 @@ describe('catalog API router (design D2, D3, D11; task 9.1)', () => {
     expect(readElsewhereAgain.title).toEqual(read.title);
     expect(readElsewhereAgain.schema).toEqual(read.schema);
   });
+
+  it('Colors on an enum, and icons, are returned as they were sent (047 task 2.4)', async () => {
+    const context = ctx(randomTenantId());
+    const properties = {
+      tier: {
+        type: 'string',
+        title: { en: 'Tier' },
+        icon: 'gauge',
+        enum: ['low', 'high'],
+        enumColors: { high: 'red' },
+      },
+      level: {
+        type: 'integer',
+        title: { en: 'Level' },
+        icon: 'hash',
+        enum: [1, 2],
+        enumColors: { '1': 'green', '2': 'gray' },
+      },
+      ratio: {
+        type: 'number',
+        title: { en: 'Ratio' },
+        icon: 'percent',
+        enum: [0.5],
+        enumColors: { '0.5': 'teal' },
+      },
+      active: { type: 'boolean', title: { en: 'Active' }, icon: 'power' },
+      metadata: { type: 'object', title: { en: 'Metadata' }, icon: 'braces' },
+      tags: {
+        type: 'array',
+        title: { en: 'Tags' },
+        icon: 'tag',
+        items: { type: 'string', enum: ['a', 'b'], enumColors: { a: 'purple' } },
+      },
+      ports: {
+        type: 'array',
+        title: { en: 'Ports' },
+        items: { type: 'integer', enum: [80, 443], enumColors: { '443': 'blue' } },
+      },
+    };
+    const statusProperties = {
+      health: {
+        type: 'string',
+        title: { en: 'Health' },
+        icon: 'heart',
+        enum: ['ok', 'down'],
+        enumColors: { ok: 'green', down: 'red' },
+      },
+    };
+
+    const created = await client.blueprints.create(
+      {
+        identifier: 'service',
+        title: { en: 'Service' },
+        schema: { properties, required: [] },
+        statusSchema: { properties: statusProperties, required: [] },
+      },
+      { context },
+    );
+    const read = await client.blueprints.get({ identifier: 'service' }, { context });
+    const page = await client.blueprints.list({}, { context });
+    const listed = page.items.find((item) => item.identifier === 'service');
+
+    for (const output of [created, read, listed]) {
+      expect(output?.schema.properties).toEqual(properties);
+      expect(output?.statusSchema?.properties).toEqual(statusProperties);
+    }
+  });
 });
