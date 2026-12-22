@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -18,25 +19,24 @@ import { logAnalyticsBody } from './__fixtures__/log-analytics-query.js';
 import type { Telemetry } from './telemetry.js';
 
 /**
- * `048` task 11.2 (design D13, Q34): the manual ACS smoke script lives in
- * `apps/api/scripts/acs-email-smoke.ts`. Nothing here reaches Azure: `@azure/identity`'s
- * `AzureCliCredential` and `@tayzu/auth`'s Azure sender are recording fakes, and every other
- * export stays the real one, so the other scripts load as they do in production.
+ * `050` task 3.7 (design D3, the smoke bullet; D5's closed classes): the manual SMTP smoke script
+ * `apps/api/scripts/smtp-email-smoke.ts` replaces `048`'s `acs-email-smoke.ts`. Nothing here
+ * reaches a relay: `@tayzu/auth`'s `createSmtpEmailSender` is a recording fake, and every other
+ * export stays the real one (`parseSmtpEmailConfig` and `EmailProviderError` included), so the
+ * other scripts load as they do in production.
  *
  * Production symbol expected: `main(options?: { env?: Env }): Promise<void>` exported by
- * `scripts/acs-email-smoke.ts`, with an entry-point guard so that importing it runs
- * nothing. It refuses a set `ACS_CONNECTION_STRING` by rejecting with a
- * `FixedMessageError` before it builds anything; otherwise it builds `new
- * AzureCliCredential()` and `createAzureCommunicationEmailSender({ endpoint, senderAddress,
- * credential })` from `ACS_ENDPOINT` and `EMAIL_SENDER_ADDRESS`, sends the fixed
- * admin-accepted notice to `SMOKE_RECIPIENT`, and prints only `ok`, or only `failed` with
- * `process.exitCode = 1`.
+ * `scripts/smtp-email-smoke.ts`, with an entry-point guard so that importing it runs nothing.
+ * It refuses a set `ACS_CONNECTION_STRING` or `ACS_ENDPOINT`, and a missing `SMOKE_RECIPIENT`,
+ * by rejecting with a `FixedMessageError` before it builds anything; otherwise it builds
+ * `createSmtpEmailSender` from the `SMTP_*` variables and `EMAIL_SENDER_ADDRESS`, sends the fixed
+ * admin-accepted notice to `SMOKE_RECIPIENT`, and prints only `ok`, or only
+ * `failed: <failure class>` with `process.exitCode = 1`.
  */
 const smoke = vi.hoisted(() => ({
-  credentials: [] as object[],
   senderOptions: [] as Record<string, unknown>[],
   sends: [] as { to: string; template: unknown }[],
-  failSend: false,
+  failWith: undefined as Error | undefined,
 }));
 
 /**
@@ -51,15 +51,6 @@ const managedIdentity = vi.hoisted(() => ({
 
 vi.mock('@azure/identity', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@azure/identity')>()),
-  AzureCliCredential: class {
-    constructor() {
-      smoke.credentials.push(this);
-    }
-
-    getToken() {
-      return Promise.reject(new Error('stub credential: no token in tests'));
-    }
-  },
   ManagedIdentityCredential: class {
     constructor(...args: unknown[]) {
       managedIdentity.constructions.push(args);
@@ -77,14 +68,12 @@ vi.mock('@azure/identity', async (importOriginal) => ({
 
 vi.mock('@tayzu/auth', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@tayzu/auth')>()),
-  createAzureCommunicationEmailSender: (options: Record<string, unknown>) => {
+  createSmtpEmailSender: (options: Record<string, unknown>) => {
     smoke.senderOptions.push(options);
     return {
       send: (to: string, template: unknown) => {
         smoke.sends.push({ to, template });
-        return smoke.failSend
-          ? Promise.reject(new Error(`provider refused ${to}`))
-          : Promise.resolve();
+        return smoke.failWith === undefined ? Promise.resolve() : Promise.reject(smoke.failWith);
       },
     };
   },
@@ -165,21 +154,32 @@ describe('@tayzu/api maintenance scripts smoke (046)', () => {
   });
 });
 
-describe('@tayzu/api manual ACS smoke script (048 task 11.2)', () => {
-  const ENDPOINT = 'https://acs-test.communication.azure.com/';
+describe('@tayzu/api manual SMTP smoke script (050 task 3.7, design D3)', () => {
+  const HOST = 'smtp.relay.example';
   const SENDER = 'DoNotReply@mail.tayzu.example';
   const RECIPIENT = 'marker-smoke-recipient@example.com';
-  const ACCESS_KEY = Buffer.from('smoke-'.repeat(6)).toString('base64');
-  const CONNECTION_STRING = `endpoint=${ENDPOINT};accesskey=${ACCESS_KEY}`;
+  const USERNAME = 'temp-user-marker-marker-marker';
+  const PASSWORD = 'temp-pw-marker-marker-marker';
+  /** A relay reply, as `nodemailer` keeps it in `response`; it quotes the recipient. */
+  const REPLY_TEXT = `550 5.1.1 <${RECIPIENT}> mailbox unavailable marker-reply-text`;
+  const FAILURE_CLASSES = [
+    'timeout',
+    'connection',
+    'transient_rejection',
+    'tls',
+    'authentication',
+    'permanent_rejection',
+    'other',
+  ] as const;
+  const here = dirname(fileURLToPath(import.meta.url));
 
   let output: string[];
   let savedExitCode: typeof process.exitCode;
 
   beforeEach(() => {
-    smoke.credentials.length = 0;
     smoke.senderOptions.length = 0;
     smoke.sends.length = 0;
-    smoke.failSend = false;
+    smoke.failWith = undefined;
     savedExitCode = process.exitCode;
     output = [];
     const record = (...args: unknown[]) => {
@@ -203,7 +203,10 @@ describe('@tayzu/api manual ACS smoke script (048 task 11.2)', () => {
 
   function smokeEnv(overrides: Record<string, string | undefined> = {}) {
     return {
-      ACS_ENDPOINT: ENDPOINT,
+      SMTP_HOST: HOST,
+      SMTP_PORT: '587',
+      SMTP_USERNAME: USERNAME,
+      SMTP_PASSWORD: PASSWORD,
       EMAIL_SENDER_ADDRESS: SENDER,
       SMOKE_RECIPIENT: RECIPIENT,
       ...overrides,
@@ -215,67 +218,130 @@ describe('@tayzu/api manual ACS smoke script (048 task 11.2)', () => {
     return output.map((line) => line.trim()).filter((line) => line.length > 0);
   }
 
-  it('loads scripts/acs-email-smoke.ts without running it', async () => {
-    const module = await import('../scripts/acs-email-smoke.js');
-
-    expect(module).toBeTypeOf('object');
-    expect(module.main).toBeTypeOf('function');
-    expect(smoke.credentials).toHaveLength(0);
-    expect(smoke.sends).toHaveLength(0);
-  });
-
-  it('refuses a set ACS_CONNECTION_STRING with a fixed message, before building any credential or sender', async () => {
-    const { main } = await import('../scripts/acs-email-smoke.js');
-
-    const error: unknown = await main({
-      env: smokeEnv({ ACS_CONNECTION_STRING: CONNECTION_STRING }),
-    }).then(
+  function rejection(promise: Promise<void>): Promise<unknown> {
+    return promise.then(
       () => undefined,
       (reason: unknown) => reason,
     );
+  }
 
-    expect(error).toBeInstanceOf(FixedMessageError);
-    const message = (error as Error).message;
-    expect(message).toContain('ACS_CONNECTION_STRING');
-    expect(message).not.toContain(ACCESS_KEY);
-    expect(message).not.toContain('accesskey');
-    expect(smoke.credentials).toHaveLength(0);
+  /** An `EmailProviderError` of `failureClass` that also carries relay reply text. */
+  async function providerErrorWithReply(failureClass: string): Promise<Error> {
+    const { EmailProviderError } = await import('@tayzu/auth');
+    const error = new EmailProviderError(failureClass as (typeof FAILURE_CLASSES)[number]);
+    Object.assign(error, { response: REPLY_TEXT, responseCode: 550 });
+    return error;
+  }
+
+  it('loads scripts/smtp-email-smoke.ts without running it', async () => {
+    const module = await import('../scripts/smtp-email-smoke.js');
+
+    expect(module).toBeTypeOf('object');
+    expect(module.main).toBeTypeOf('function');
     expect(smoke.senderOptions).toHaveLength(0);
     expect(smoke.sends).toHaveLength(0);
-    expect(printed().join('\n')).not.toContain(ACCESS_KEY);
-    expect(printed().join('\n')).not.toContain('accesskey');
   });
 
-  it('builds an AzureCliCredential and the injected-credential adapter from ACS_ENDPOINT and the sender address, sends to SMOKE_RECIPIENT and prints only ok', async () => {
+  it.each([
+    ['ACS_CONNECTION_STRING', 'endpoint=https://marker.invalid/;accesskey=marker-retired-value'],
+    ['ACS_ENDPOINT', 'https://marker-retired-value.invalid/'],
+  ])(
+    'refuses a set %s with a fixed message naming it, before building any sender',
+    async (name, value) => {
+      const { main } = await import('../scripts/smtp-email-smoke.js');
+
+      const error = await rejection(main({ env: smokeEnv({ [name]: value }) }));
+
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toContain(name);
+      expect(message).not.toContain('marker-retired-value');
+      expect(smoke.senderOptions).toHaveLength(0);
+      expect(smoke.sends).toHaveLength(0);
+      expect(printed().join('\n')).not.toContain('marker-retired-value');
+    },
+  );
+
+  it('needs SMOKE_RECIPIENT, refusing with a fixed message before building any sender', async () => {
+    const { main } = await import('../scripts/smtp-email-smoke.js');
+
+    const error = await rejection(main({ env: smokeEnv({ SMOKE_RECIPIENT: undefined }) }));
+
+    expect(error).toBeInstanceOf(FixedMessageError);
+    expect((error as Error).message).toContain('SMOKE_RECIPIENT');
+    expect(smoke.senderOptions).toHaveLength(0);
+    expect(smoke.sends).toHaveLength(0);
+  });
+
+  it('refuses a malformed SMTP variable with a message naming only the variable', async () => {
+    const { main } = await import('../scripts/smtp-email-smoke.js');
+
+    const error = await rejection(main({ env: smokeEnv({ SMTP_PORT: '25' }) }));
+
+    expect(error).toBeInstanceOf(FixedMessageError);
+    expect((error as Error).message).toContain('SMTP_PORT');
+    expect((error as Error).message).not.toContain(PASSWORD);
+    expect(smoke.senderOptions).toHaveLength(0);
+    expect(smoke.sends).toHaveLength(0);
+  });
+
+  it('builds the SMTP sender from the SMTP variables and the sender address, sends to SMOKE_RECIPIENT and prints only ok', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
-    const { main } = await import('../scripts/acs-email-smoke.js');
+    const { main } = await import('../scripts/smtp-email-smoke.js');
 
     await main({ env: smokeEnv() });
 
-    expect(smoke.credentials).toHaveLength(1);
     expect(smoke.senderOptions).toHaveLength(1);
     const options = smoke.senderOptions[0] ?? {};
-    expect(options['endpoint']).toBe(ENDPOINT);
+    expect(options['host']).toBe(HOST);
+    expect(options['port']).toBe(587);
+    expect(options['username']).toBe(USERNAME);
+    expect(options['password']).toBe(PASSWORD);
     expect(options['senderAddress']).toBe(SENDER);
-    expect(options['credential']).toBe(smoke.credentials[0]);
-    expect('connectionString' in options).toBe(false);
-    expect('client' in options).toBe(false);
+    expect('trustedCertificates' in options).toBe(false);
+    expect('transportFactory' in options).toBe(false);
     expect(smoke.sends).toEqual([{ to: RECIPIENT, template: { kind: 'AdminAcceptedNotice' } }]);
     expect(printed()).toEqual(['ok']);
     expect(process.exitCode ?? 0).toBe(savedExitCode ?? 0);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('prints only failed, and exits non-zero, when the provider refuses the message', async () => {
-    smoke.failSend = true;
-    const { main } = await import('../scripts/acs-email-smoke.js');
+  it.each(FAILURE_CLASSES)(
+    'the SMTP smoke script prints ok or the failure class and never the reply text (%s)',
+    async (failureClass) => {
+      smoke.failWith = await providerErrorWithReply(failureClass);
+      const { main } = await import('../scripts/smtp-email-smoke.js');
+
+      await main({ env: smokeEnv() });
+
+      expect(smoke.sends).toHaveLength(1);
+      expect(printed()).toEqual([`failed: ${failureClass}`]);
+      const all = printed().join('\n');
+      expect(all).not.toContain('marker-reply-text');
+      expect(all).not.toContain('marker-smoke-recipient');
+      expect(all).not.toContain('550');
+      expect(all).not.toContain(PASSWORD);
+      expect(all).not.toContain(USERNAME);
+      expect(process.exitCode).toBe(1);
+    },
+  );
+
+  it('the SMTP smoke script prints ok or the failure class and never the reply text (an unclassified error is other)', async () => {
+    smoke.failWith = new Error(REPLY_TEXT);
+    const { main } = await import('../scripts/smtp-email-smoke.js');
 
     await main({ env: smokeEnv() });
 
-    expect(smoke.sends).toHaveLength(1);
-    expect(printed()).toEqual(['failed']);
-    expect(printed().join('\n')).not.toContain('marker-smoke-recipient');
+    expect(printed()).toEqual(['failed: other']);
+    expect(printed().join('\n')).not.toContain('marker-reply-text');
     expect(process.exitCode).toBe(1);
+  });
+
+  it('no acs-email-smoke script remains', () => {
+    expect(existsSync(resolve(here, '../scripts/acs-email-smoke.ts'))).toBe(false);
+    expect(existsSync(resolve(here, '../scripts/smtp-email-smoke.ts'))).toBe(true);
+    const manifest = readFileSync(resolve(here, '../package.json'), 'utf8');
+    expect(manifest).not.toContain('acs-email-smoke');
   });
 });
 

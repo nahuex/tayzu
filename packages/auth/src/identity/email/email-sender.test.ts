@@ -1,9 +1,13 @@
 import { beforeAll, beforeEach, describe, expect, expectTypeOf, it } from 'vitest';
 
 import { registration, type TelemetryTestHarness } from '../../__fixtures__/registered-harness.js';
-import { EmailProviderError } from './azure-communication-email.js';
 import { createNonSendingEmailSender } from './non-sending-sender.js';
-import { createRecordingEmailSender, InvalidRecipientError, validateRecipient } from './sender.js';
+import {
+  createRecordingEmailSender,
+  EmailProviderError,
+  InvalidRecipientError,
+  validateRecipient,
+} from './sender.js';
 import type { EmailSender, EmailTemplate } from './sender.js';
 
 /**

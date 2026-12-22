@@ -10,7 +10,7 @@
  * - `createAllowlistEmailSender(inner: EmailSender, allowedDomains: readonly string[]):
  *   EmailSender`. A recipient whose domain (the text after the last `@`) is on the
  *   list reaches `inner.send` unchanged; any other never reaches it and the send
- *   rejects with `EmailProviderError` (from `./azure-communication-email.js`).
+ *   rejects with `EmailProviderError` (from `./sender.js`, `050` design D1).
  *   The refusal emits `catalog.security.email_recipient_blocked` (WARN) through
  *   `emitIdentityEvent` with the attribute `tayzu.identity.email.template` =
  *   `invitation` (for `InvitationEmail`) or `admin_accepted` (for
@@ -21,8 +21,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registration, type TelemetryTestHarness } from '../../__fixtures__/registered-harness.js';
-import { EmailProviderError } from './azure-communication-email.js';
-import { EmailProviderError as PortEmailProviderError } from './sender.js';
+import { EmailProviderError, EmailProviderError as PortEmailProviderError } from './sender.js';
 import type { EmailSender, EmailTemplate } from './sender.js';
 
 type AllowlistModule = typeof import('./email-allowlist.js');

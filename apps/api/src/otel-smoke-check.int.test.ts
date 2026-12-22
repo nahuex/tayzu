@@ -73,11 +73,11 @@ import {
   authSchema,
   AuthRateLimitedError,
   createAllowlistEmailSender,
-  createAzureCommunicationEmailSender,
   createNonSendingEmailSender,
   createAuth,
   createContextResolver,
   createRecordingEmailSender,
+  createSmtpEmailSender,
   createStepUpGuard,
   type AuthInstance,
   type EmailSender,
@@ -107,7 +107,6 @@ import {
   USER_ENTITY_IDENTIFIER_PLACEHOLDER,
 } from '../../../packages/catalog/src/telemetry/contract.js';
 import * as identityContract from '../../../packages/auth/src/telemetry/identity-contract.js';
-import { createSmtpEmailSender } from '../../../packages/auth/src/identity/email/smtp-email-sender.js';
 import {
   EXPECTED_ATTRIBUTE_VALUES,
   EXPECTED_LOG_EVENTS,
@@ -6467,12 +6466,24 @@ describe('otel-smoke-check, 043: marker values never reach a signal (task 15.4)'
     const tenant = await newTenant('Provider');
     const context = adminContext(tenant);
     const email = markerEmail('provider');
-    const failing = createAzureCommunicationEmailSender({
+    // `050` task 3.9: the SMTP adapter over a fake transport whose rejection quotes the recipient.
+    const failing = createSmtpEmailSender({
+      host: 'smtp.relay.example',
+      port: 587,
+      username: 'temp-user-marker-marker-marker',
+      password: 'temp-pw-marker-marker-marker',
       senderAddress: 'noreply@tayzu.test',
-      client: {
-        beginSend: () =>
-          Promise.reject(new Error(`Invalid recipient ${email}: mailbox unavailable`)),
-      },
+      transportFactory: () => ({
+        sendMail: () =>
+          Promise.reject(
+            Object.assign(new Error(`Invalid recipient ${email}: mailbox unavailable`), {
+              code: 'EENVELOPE',
+              responseCode: 550,
+              response: `550 5.1.1 <${email}> mailbox unavailable`,
+            }),
+          ),
+        close: () => undefined,
+      }),
     });
     const router = routerWith(gateWith(failing));
 

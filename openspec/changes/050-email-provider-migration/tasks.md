@@ -137,18 +137,18 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       `AzureCliCredential`. Verify: `recover-admin-mfa.int.test.ts` "the CLI sends its notice through
       the SMTP sender built from its environment" and `recover-admin-mfa-evidence.int.test.ts` still
       passes unchanged in behaviour.
-- [ ] 3.7 `apps/api/scripts/smtp-email-smoke.ts` replaces `acs-email-smoke.ts` (D3): refuses both
+- [x] 3.7 `apps/api/scripts/smtp-email-smoke.ts` replaces `acs-email-smoke.ts` (D3): refuses both
       retired variables, needs `SMOKE_RECIPIENT`, prints only `ok` or `failed: <class>`. Verify:
       `scripts-smoke.test.ts` "the SMTP smoke script prints ok or the failure class and never the
       reply text" and "no acs-email-smoke script remains".
-- [ ] 3.8 _(setup)_ The remaining tests that name the old provider switch to `smtp` or `none` with
+- [x] 3.8 _(setup)_ The remaining tests that name the old provider switch to `smtp` or `none` with
       no production change: `dockerfile.test.ts` and `apps/web/src/build-check/check-bundle.test.ts`,
       whose secret-name list and fixture `apps/web/src/build-check/__fixtures__/secrets.md` gain
       `SMTP_USERNAME` and `SMTP_PASSWORD` (both Secret class) and lose the ACS names (Q26). The tests
       the design's Context lists as touched only if the `Config` or manifest change breaks them
       (`mount-gate.int.test.ts`, `password-reset-wiring.int.test.ts` and the others) are adjusted
       only then. Done by the `test-writer` without loosening an assertion. Verify: `pnpm test --force` is green.
-- [ ] 3.9 Remove the ACS adapter, its two test files, its exports and `@azure/communication-email`;
+- [x] 3.9 Remove the ACS adapter, its two test files, its exports and `@azure/communication-email`;
       export `createSmtpEmailSender`, `parseSmtpEmailConfig` and `EmailProviderError` from
       `packages/auth/src/index.ts`; remove the ACS SDK section of `docs/security/dependencies.md`
       (Q26). Verify: new `packages/auth/src/identity/email/no-acs.test.ts`

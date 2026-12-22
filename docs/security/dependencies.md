@@ -372,62 +372,15 @@ only for low-entropy secrets such as user passwords. Conditions:
 the key, and `defaultKeyLength` is not lowered. Re-verify on every upgrade of
 this package.
 
-## Email delivery SDK (`@azure/communication-email`)
-
-To be removed by `050-email-provider-migration` (group 3), which replaces it
-with SMTP submission ([SMTP submission](#smtp-submission-nodemailer-smtp-server)).
-
-Adopted by `043-identity-lifecycle-and-org-admin` (task 1.3, design D5) for
-invitation and notice email through Azure Communication Services. It is pinned
-exactly to `1.1.0` (published 2025-10-08) in `packages/auth/package.json`.
-Reviewed on 2026-10-09:
-
-- **License**: MIT, on the allowlist. The 16 transitive packages it adds to the
-  lockfile are MIT too (checked in each installed `package.json`; the SBOM
-  records them as `NOASSERTION` because Syft reads the lockfile):
-
-  | Package                       | Version | License |
-  | ----------------------------- | ------- | ------- |
-  | `@azure-rest/core-client`     | 2.9.0   | MIT     |
-  | `@azure/abort-controller`     | 2.2.0   | MIT     |
-  | `@azure/communication-common` | 2.5.0   | MIT     |
-  | `@azure/core-auth`            | 1.11.0  | MIT     |
-  | `@azure/core-client`          | 1.11.1  | MIT     |
-  | `@azure/core-lro`             | 2.7.2   | MIT     |
-  | `@azure/core-rest-pipeline`   | 1.25.0  | MIT     |
-  | `@azure/core-tracing`         | 1.4.0   | MIT     |
-  | `@azure/core-util`            | 1.14.0  | MIT     |
-  | `@azure/logger`               | 1.4.0   | MIT     |
-  | `@typespec/ts-http-runtime`   | 0.3.9   | MIT     |
-  | `agent-base`                  | 7.1.4   | MIT     |
-  | `events`                      | 3.3.0   | MIT     |
-  | `http-proxy-agent`            | 7.0.2   | MIT     |
-  | `https-proxy-agent`           | 7.0.6   | MIT     |
-  | `jwt-decode`                  | 4.0.0   | MIT     |
-
-- **Install scripts (`allowBuilds`)**: none of the 17 packages declares a
-  `preinstall`, `install` or `postinstall` script. `jwt-decode` declares only
-  `prepare` (`husky install`), which pnpm never runs for a registry tarball.
-  `allowBuilds` in `pnpm-workspace.yaml` is unchanged.
-- **SBOM review**: the SPDX SBOM of `scripts/ci/syft.sh` lists all 17
-  packages at the versions above.
-- **Advisories**: `pnpm audit --prod --audit-level=high` reports no known
-  vulnerabilities.
-- **Runtime notes**: the SDK sends to `ACS_ENDPOINT`, a dedicated send-only
-  resource (design Q28), with a token credential since `048` D13
-  ([Secrets](secrets.md#communication-services-access)). `@azure/core-rest-pipeline`
-  honors the standard `HTTPS_PROXY` and `NO_PROXY` variables, which is where
-  `http-proxy-agent` and `https-proxy-agent` come from. No deployed
-  environment sets them.
-
-## Azure credentials for email delivery (`@azure/identity`)
+## Azure credentials (`@azure/identity`)
 
 Adopted by `048-production-hardening` (task 1.2, design D13, Resolved decision
 Q13) as a direct dependency of `@tayzu/api`, pinned exactly to `4.14.1`
-(published 2026-10-29). Reason: the API and the jobs reach Azure
-Communication Services through a managed identity, and the operator CLI
-through the Azure CLI login, so `ACS_CONNECTION_STRING` no longer exists
-(`043` Q28). Reviewed on 2026-11-27:
+(published 2026-10-29). Reviewed on 2026-11-27. `048` adopted it for email
+delivery through Azure Communication Services; `050` (group 3, Q26) removed
+that use with the ACS adapter. It stays only for the orphan-marker check job
+(`046` design D19), which reads the Log Analytics query API through its
+managed identity:
 
 - **Age (`003` Q43)**: `@azure/identity` `^7.1.0`/`^5.5.0` ranges resolved
   `@azure/msal-node` 7.2.3, `@azure/msal-browser` 5.30.0 and
@@ -471,8 +424,6 @@ through the Azure CLI login, so `ACS_CONNECTION_STRING` no longer exists
   | `safe-buffer`                | 5.2.1   | MIT          |
   | `wsl-utils`                  | 1.0.1   | MIT          |
 
-- **Single copy**: `@azure/core-auth` stays one copy (1.11.0), shared with
-  `@azure/communication-email`.
 - **Install scripts (`allowBuilds`)**: none of the 30 packages declares a
   `preinstall`, `install` or `postinstall` script (read from the npm registry
   metadata). `allowBuilds` in `pnpm-workspace.yaml` is unchanged.
@@ -482,8 +433,8 @@ through the Azure CLI login, so `ACS_CONNECTION_STRING` no longer exists
   low and moderate advisories it lists are older ones, in `fastify`,
   `fast-uri`, `ip-address` and `@vitest/mocker`, and none of them is in these
   packages.
-- **Runtime notes**: Tayzu builds only `ManagedIdentityCredential` (API and
-  jobs) and `AzureCliCredential` (the operator CLI). `open` and the browser
+- **Runtime notes**: Tayzu builds only `ManagedIdentityCredential`, in the
+  orphan-marker check job. `open` and the browser
   packages serve the interactive browser credentials, which Tayzu never
   constructs. `@azure/msal-node` brings `jsonwebtoken` for client-assertion
   credentials, which Tayzu does not use either.
@@ -518,9 +469,6 @@ outbound email through a provider-neutral SMTP relay. Both are exact pins in
 - **Exit path**: the adapter speaks standard SMTP submission (RFC 6409) behind
   the `EmailSender` port. Replacing `nodemailer` means another SMTP client
   behind the same port, with no relay or configuration change.
-- **`@azure/communication-email`** and the email use of `@azure/identity` are
-  removed by group 3 of `050`. `@azure/identity` stays for the orphan-marker
-  check job.
 
 ## TOTP check of the reset confirmation (`@better-auth/utils`)
 
