@@ -210,7 +210,7 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       `infra-alerts.test.ts` "every alert reads only declared names" and "the email provider alerts
       exist with severities 1 and 2, reading a workspace table whose retention equals the
       security-log retention of `docs/security/data-retention.md`" (Q26); then the `observability-auditor` reports no gap.
-- [ ] 4.9 _(setup)_ Integration of the group: `bash scripts/ci/infra-check.sh` (format, validate,
+- [x] 4.9 _(setup)_ Integration of the group: `bash scripts/ci/infra-check.sh` (format, validate,
       TFLint, Checkov with the platform policies, the secrets and workload checks) runs over both
       environments. Verify: the command output, green, is attached to the PR.
 
