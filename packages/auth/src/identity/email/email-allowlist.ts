@@ -5,20 +5,9 @@
  * `email-canonical.ts`, which this package cannot import) before the comparison.
  */
 import { emitIdentityEvent } from '../../telemetry/identity-telemetry.js';
+import { emailTemplateName } from './email-template-name.js';
 import { EmailProviderError } from './sender.js';
-import type { EmailSender, EmailTemplate } from './sender.js';
-
-const TEMPLATE_NAMES: Record<EmailTemplate['kind'], string> = {
-  InvitationEmail: 'invitation',
-  AdminAcceptedNotice: 'admin_accepted',
-  PasswordResetEmail: 'password_reset',
-  PasswordChangedNotice: 'password_changed',
-  MfaChangedNotice: 'mfa_changed',
-  MfaResetNotice: 'mfa_reset',
-  AccountCreatedNotice: 'account_created',
-  OrgDeletionNotice: 'org_deletion',
-  OrgPurgeWarningNotice: 'org_deletion_warning',
-};
+import type { EmailSender } from './sender.js';
 
 function canonicalRecipient(address: string): string {
   return address.normalize('NFC').trim().toLowerCase();
@@ -48,7 +37,7 @@ export function createAllowlistEmailSender(
         emitIdentityEvent({
           name: 'catalog.security.email_recipient_blocked',
           severity: 'WARN',
-          attributes: { 'tayzu.identity.email.template': TEMPLATE_NAMES[template.kind] },
+          attributes: { 'tayzu.identity.email.template': emailTemplateName(template.kind) },
         });
         throw new EmailProviderError('other');
       }

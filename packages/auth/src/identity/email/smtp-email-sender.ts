@@ -12,9 +12,14 @@ import { createTransport } from 'nodemailer';
 import type { SendMailOptions } from 'nodemailer/lib/mailer';
 import type { SMTPTransportOptions } from 'nodemailer/lib/smtp-transport';
 
+import { recordIdentityMetric } from '../../telemetry/identity-telemetry.js';
+import { emailTemplateName } from './email-template-name.js';
 import { renderEmail } from './render-email.js';
 import { EmailProviderError, validateRecipient } from './sender.js';
 import type { EmailFailureClass, EmailSender } from './sender.js';
+
+/** The counter of failed sends (D5, "Observability contract"); recorded by this adapter only. */
+const PROVIDER_FAILURES = 'tayzu.identity.email.provider_failures';
 
 /** Submission ports only (Q5): 587 with STARTTLS required, 465 with implicit TLS. */
 export type SmtpPort = 587 | 465;
@@ -261,6 +266,15 @@ export function createSmtpEmailSender(options: SmtpEmailSenderOptions): EmailSen
       );
       try {
         await Promise.race([sending, deadline]);
+      } catch (error) {
+        // One point per failed send, with the template and class only (D5, Q9).
+        if (error instanceof EmailProviderError) {
+          recordIdentityMetric(PROVIDER_FAILURES, 1, {
+            'tayzu.identity.email.template': emailTemplateName(template.kind),
+            'tayzu.identity.email.failure_class': error.failureClass,
+          });
+        }
+        throw error;
       } finally {
         clearTimeout(timer);
         transport.close();

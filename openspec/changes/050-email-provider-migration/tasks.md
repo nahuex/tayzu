@@ -103,7 +103,7 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       that never greets, and one that stops answering after EHLO, fail as timeout and retryable
       within the deadline" with fake timers where the relay allows it (spec "A send is bounded in
       time").
-- [ ] 2.9 The counter `tayzu.identity.email.provider_failures` with `tayzu.identity.email.template`
+- [x] 2.9 The counter `tayzu.identity.email.provider_failures` with `tayzu.identity.email.template`
       and `tayzu.identity.email.failure_class` (Observability contract), declared in
       `identity-contract.ts` and `__fixtures__/identity-contract-expected.ts` and emitted once per
       failed send by the SMTP adapter only. Verify: `identity-contract.test.ts` "declares the provider

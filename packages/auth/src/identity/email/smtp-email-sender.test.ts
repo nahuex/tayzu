@@ -13,8 +13,9 @@
  *   `{ sendMail(message): Promise<unknown>; close(): void }` (the subset of a `nodemailer`
  *   transporter the adapter uses); `transportOptions` are `nodemailer` SMTP transport options.
  */
-import { describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
+import { registration, type TelemetryTestHarness } from '../../__fixtures__/registered-harness.js';
 import { renderAdminAcceptedNotice } from './admin-accepted-notice-template.js';
 import { renderInvitationEmail } from './invitation-email-template.js';
 import { renderOrgDeletionNotice } from './org-deletion-notice-template.js';
@@ -26,8 +27,10 @@ import {
   renderMfaResetNotice,
   renderPasswordChangedNotice,
 } from './recovery-notice-templates.js';
-import { EmailProviderError, InvalidRecipientError } from './sender.js';
-import type { EmailTemplate } from './sender.js';
+import { createAllowlistEmailSender } from './email-allowlist.js';
+import { createNonSendingEmailSender } from './non-sending-sender.js';
+import { createRecordingEmailSender, EmailProviderError, InvalidRecipientError } from './sender.js';
+import type { EmailSender, EmailTemplate } from './sender.js';
 import { createSmtpEmailSender } from './smtp-email-sender.js';
 
 const HOST = 'smtp.relay-vendor.example';
@@ -494,5 +497,133 @@ describe('createSmtpEmailSender failure classes (050 task 2.7, design D5)', () =
       expect(error, row.name).not.toHaveProperty('cause');
       expect(JSON.stringify(error), row.name).not.toContain(RECIPIENT);
     }
+  });
+});
+
+/*
+ * `050` task 2.9 (design D5, Resolved decision Q9, "Observability contract" -> Metrics):
+ * "`tayzu.identity.email.provider_failures` | Counter, `{failure}` |
+ * `tayzu.identity.email.template`, `tayzu.identity.email.failure_class` (`timeout`|`connection`|
+ * `transient_rejection`|`tls`|`authentication`|`permanent_rejection`|`other`) | One per failed send
+ * of the SMTP adapter". "Emitted only by the SMTP adapter (not by the allowlist refusal, which keeps
+ * `catalog.security.email_recipient_blocked`, nor by the fakes). **Forbidden**: the relay host,
+ * port, reply code or text, the recipient, the sender, the username and any tenant id."
+ *
+ * The counter is read from the registered telemetry harness, which this file imports before the
+ * adapter so that an instrument obtained at import time reaches it.
+ *
+ * ## Why this fails right now
+ *
+ * The adapter records nothing on a failed send (assertion failure: no data point).
+ */
+const PROVIDER_FAILURES = 'tayzu.identity.email.provider_failures';
+const TEMPLATE_KEY = 'tayzu.identity.email.template';
+const CLASS_KEY = 'tayzu.identity.email.failure_class';
+let harness: TelemetryTestHarness;
+
+beforeAll(() => {
+  if ('error' in registration) {
+    throw new Error(`createTelemetryTestHarness() failed: ${String(registration.error)}`, {
+      cause: registration.error,
+    });
+  }
+  harness = registration.harness;
+});
+
+beforeEach(async () => {
+  await harness.reset();
+});
+
+interface FailurePoint {
+  readonly unit: string;
+  readonly value: number;
+  readonly attributes: Record<string, unknown>;
+}
+
+async function providerFailurePoints(): Promise<FailurePoint[]> {
+  await harness.forceFlush();
+  const points: FailurePoint[] = [];
+  for (const resourceMetrics of harness.metricExporter.getMetrics()) {
+    for (const scopeMetrics of resourceMetrics.scopeMetrics) {
+      for (const metric of scopeMetrics.metrics) {
+        if (metric.descriptor.name !== PROVIDER_FAILURES) continue;
+        for (const point of metric.dataPoints) {
+          points.push({
+            unit: metric.descriptor.unit,
+            value: point.value as number,
+            attributes: { ...point.attributes },
+          });
+        }
+      }
+    }
+  }
+  return points.filter((point) => point.value !== 0);
+}
+
+function failingSender(thrown: unknown): EmailSender {
+  return createSmtpEmailSender({
+    host: HOST,
+    port: 587,
+    username: USERNAME,
+    password: PASSWORD,
+    senderAddress: SENDER,
+    transportFactory: () => ({
+      sendMail: (): Promise<unknown> =>
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors -- a thrown non-error is one of the rows.
+        Promise.reject(thrown),
+      close: (): void => undefined,
+    }),
+  });
+}
+
+describe('createSmtpEmailSender provider failure counter (050 task 2.9, design D5, Q9)', () => {
+  it('a failed send adds one to the counter with the template and class and no other attribute; a successful send, the fakes and the allowlist refusal add nothing', async () => {
+    // A failed send: exactly one point of value 1, with the template and the class only.
+    for (const row of CLASS_TABLE) {
+      for (const [template, templateName] of [
+        [NOTICE, 'admin_accepted'],
+        [INVITATION, 'invitation'],
+      ] as const) {
+        await harness.reset();
+        await expect(failingSender(row.thrown).send(RECIPIENT, template)).rejects.toBeInstanceOf(
+          EmailProviderError,
+        );
+
+        const points = await providerFailurePoints();
+        expect(points, `${row.name} / ${templateName}`).toEqual([
+          {
+            unit: '{failure}',
+            value: 1,
+            attributes: { [TEMPLATE_KEY]: templateName, [CLASS_KEY]: row.failureClass },
+          },
+        ]);
+        const serialized = JSON.stringify(points);
+        for (const forbidden of [HOST, '587', RECIPIENT, SENDER, USERNAME, PASSWORD, 'reply']) {
+          expect(serialized, `${row.name}: ${forbidden}`).not.toContain(forbidden);
+        }
+      }
+    }
+
+    // A successful send adds nothing.
+    await harness.reset();
+    const accepting = fakeFactory('accept');
+    await senderFor(587, accepting).send(RECIPIENT, NOTICE);
+    await senderFor(465, accepting).send(RECIPIENT, INVITATION);
+    expect(accepting.transports).toHaveLength(2);
+    expect(await providerFailurePoints()).toEqual([]);
+
+    // The fakes add nothing.
+    await createRecordingEmailSender().send(RECIPIENT, NOTICE);
+    await createNonSendingEmailSender().send(RECIPIENT, INVITATION);
+    expect(await providerFailurePoints()).toEqual([]);
+
+    // The allowlist refusal adds nothing, even in front of the SMTP adapter.
+    const behindAllowlist = fakeFactory('reject');
+    const allowlisted = createAllowlistEmailSender(senderFor(587, behindAllowlist), [
+      'allowed.example',
+    ]);
+    await expect(allowlisted.send(RECIPIENT, NOTICE)).rejects.toBeInstanceOf(EmailProviderError);
+    expect(behindAllowlist.transports).toHaveLength(0);
+    expect(await providerFailurePoints()).toEqual([]);
   });
 });

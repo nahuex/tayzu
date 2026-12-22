@@ -129,6 +129,8 @@ const METRIC_UNITS: Readonly<Record<string, string>> = {
   'tayzu.identity.org_deletion_warnings': '{marker}',
   // 046 D19: orphan-marker check runs by outcome, `completed` or `failed`.
   'tayzu.identity.orphan_marker_checks': '{run}',
+  // 050 D5: failed sends of the SMTP adapter, by template and failure class.
+  'tayzu.identity.email.provider_failures': '{failure}',
 };
 
 export function recordIdentityMetric(

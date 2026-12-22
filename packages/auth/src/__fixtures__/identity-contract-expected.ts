@@ -190,6 +190,13 @@ export const EXPECTED_METRICS: readonly ExpectedMetric[] = [
     name: 'tayzu.identity.orphan_marker_checks',
     attributes: ['tayzu.identity.orphan_marker_check.outcome'],
   },
+  // 050 (design D5, Q8, Q9, "Observability contract", Metrics: "Counter, `{failure}`"): one per
+  // failed send of the SMTP adapter, by template and closed failure class only. No relay host,
+  // port, reply code or text, recipient, sender, username or tenant id.
+  {
+    name: 'tayzu.identity.email.provider_failures',
+    attributes: ['tayzu.identity.email.template', 'tayzu.identity.email.failure_class'],
+  },
 ];
 
 const STATUS_TAIL = [
@@ -715,4 +722,15 @@ export const EXPECTED_ATTRIBUTE_VALUES: Readonly<Record<string, readonly string[
   // run. The span-scoped `query_failed` of `identity.organization.orphan_marker_check` is in that
   // span's `values`, not under `error.type` here.
   'tayzu.identity.orphan_marker_check.outcome': ['completed', 'failed'],
+  // 050 design D5 (Q8) and "Observability contract", Metrics: the seven closed failure classes of
+  // `tayzu.identity.email.provider_failures`.
+  'tayzu.identity.email.failure_class': [
+    'timeout',
+    'connection',
+    'transient_rejection',
+    'tls',
+    'authentication',
+    'permanent_rejection',
+    'other',
+  ],
 };
