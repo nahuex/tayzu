@@ -216,10 +216,10 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
 
 ## 5. Docs, ADR and the hand-off to `049`
 
-- [ ] 5.1 ADR-0032 "SMTP submission for outbound email" (D11), written the same day as the code it
+- [x] 5.1 ADR-0032 "SMTP submission for outbound email" (D11), written the same day as the code it
       describes. Verify: `pnpm lint` (markdownlint) passes and the ADR names Q1, D4, D6, the exit path
       and the rejected alternatives.
-- [ ] 5.2 `docs/security/secrets.md`: "Communication Services access" replaced by "Email relay
+- [x] 5.2 `docs/security/secrets.md`: "Communication Services access" replaced by "Email relay
       credential" (storage, scope, rotation and exposure procedure of D6), the operator CLI and warning
       job sections, the email controls (`EMAIL_PROVIDER` is `smtp` or `none`), the per-workload table,
       and the apply identity's role-assignment condition rewritten with four custom roles and the
@@ -229,20 +229,20 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       `check-bundle.test.ts` "reads the same Secret-class names from the real secrets.md" pass, with
       `SMTP_USERNAME` and `SMTP_PASSWORD` in its secret-name list (Q26), and `infra-identities.test.ts`
       passes against the rewritten condition (Q25).
-- [ ] 5.3 `docs/security/attack-surfaces.md`, `crypto-inventory.md` and `data-retention.md` (the
+- [x] 5.3 `docs/security/attack-surfaces.md`, `crypto-inventory.md` and `data-retention.md` (the
       outbound submission path and credential abuse, the TLS posture of D4, the vendor's retention
       left to `049`). Verify: `pnpm lint` passes, `attack-surfaces.md` records that the relay cannot
       restrict by source IP and that the credential is the only control on sending as the domain
       (Q26), and `git grep -n -i "communication services"
       docs/security` returns only historical notes that name `050`.
-- [ ] 5.4 `docs/architecture/system-diagram.md`: the ACS node becomes "Email relay (SMTP submission,
+- [x] 5.4 `docs/architecture/system-diagram.md`: the ACS node becomes "Email relay (SMTP submission,
       TLS)" with arrows from the API, the warning job and the operator path, the ACS role arrow
       and its protocol label removed, the operator path's SMTP-over-TLS arrow added, and the PNG
       export `docs/architecture/system-diagram-external.png` regenerated the same way as in `046` D14
       (Q26). Verify: `system-diagram.test.ts` "has
       the SMTP-over-TLS egress to the email relay from the API, the warning job and the operator path,
       and no ACS node".
-- [ ] 5.5 `docs/release/rehearsal-runbook.md` and `first-release-checklist.md`: the gates of the
+- [x] 5.5 `docs/release/rehearsal-runbook.md` and `first-release-checklist.md`: the gates of the
       design's "Gates handed to `049`", `G-EMAIL-RELAY-VENDOR` first among the email gates. Verify:
       `release-checklist.test.ts` "the relay vendor gate is the first email gate, every `G-EMAIL-*`
       gate has an evidence field, and no ACS gate remains" (spec "Every Azure-only gate is in the

@@ -125,7 +125,7 @@ flowchart TB
         llm["LLM API: Anthropic Claude<br/>via DecisionProvider (004/006/014)"]
         toolApis["Integration tool APIs<br/>GitHub, Jira Cloud, Azure DevOps, Aikido, Escape"]
         visma(["Visma Connect (002)<br/>external OIDC identity provider<br/>connect.visma.com"])
-        emailProvider(["Email provider (043)<br/>Azure Communication Services Email, send-only<br/>ACS resource declared in 046, deployed in 049"])
+        emailProvider(["Email relay (SMTP submission, TLS)<br/>vendor relay with EU processing, chosen in 049 (050)<br/>send-only credential per environment, sender domain only"])
         ghcr(["ghcr.io container registry<br/>Cerbos and ZAP images, pinned by digest"])
         playwrightCdn(["Playwright CDN<br/>Chromium builds for the pinned @playwright/test"])
         pwned(["Pwned Passwords (043)<br/>api.pwnedpasswords.com range API"])
@@ -198,19 +198,19 @@ flowchart TB
     agent -->|"HTTPS (Bearer machine access token): service accounts"| saApi
     admin -->|"HTTPS (browser, session cookie, step-up): credential rotation, revoke, create"| credApi
     agent -->|"HTTPS (Bearer machine access token): credential rotation, revoke, create"| credApi
-    inviteApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): invitation email"| emailProvider
+    inviteApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): invitation email"| emailProvider
     emailProvider -->|"SMTP (invitation email delivered to the mailbox)"| invitee
     invitee -->|"HTTPS (browser, public link with the invitation token)"| acceptApi
     authn -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>haveIBeenPwned plugin on the BREACH_CHECKED_PATHS"| pwned
     acceptApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>createUser of the new-account path, through Better Auth"| pwned
     %% Current interactions (045)
     admin -->|"HTTPS (browser, session cookie, step-up): organization deletion request"| orgDeleteApi
-    orgDeleteApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): org-deletion notice to the administrators"| emailProvider
+    orgDeleteApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): org-deletion notice to the administrators"| emailProvider
     %% Current interactions (044)
     user -->|"HTTPS/JSON (browser, request a reset link)"| resetRequestApi
     user -->|"HTTPS/JSON (browser, confirm the reset with the token)"| resetConfirmApi
-    resetRequestApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): reset email"| emailProvider
-    resetConfirmApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): password and MFA change notices"| emailProvider
+    resetRequestApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): reset email"| emailProvider
+    resetConfirmApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): password and MFA change notices"| emailProvider
     emailProvider -->|"SMTP (reset and notice mail delivered to the mailbox)"| mailClient
     mailClient -->|"IMAP protocol (the user fetches the mail from the mailbox)"| emailProvider
     resetRequestApi -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification writes (token digest)"| pg
@@ -218,7 +218,7 @@ flowchart TB
     resetConfirmApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only)"| pwned
     operator -->|"CLI (pnpm tsx, break-glass recover:admin-mfa)"| breakGlass
     breakGlass -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification and auth.two_factor writes"| pg
-    breakGlass -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): notice mail"| emailProvider
+    breakGlass -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): notice mail"| emailProvider
     breakGlass -->|"OTLP/HTTP over HTTPS (traces, metrics, logs) from Cloud Shell, admitted by the collector's IP restriction:<br/>the CLI refuses to start without OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled"| otelCollector
     api -->|"OTLP/HTTP over HTTPS (traces, metrics, logs) to the collector's environment-only ingress"| otelCollector
     ci -->|"HTTPS (docker pull of the Cerbos and ZAP images by digest)"| ghcr
@@ -271,11 +271,8 @@ flowchart TB
 
     purgeWarningJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_purge_warning): claims the markers due in 24 to 48 hours"| pg
     purgeWarningJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_auth): reads the administrators, holds the notice buckets"| pg
-    purgeWarningJob -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): the pre-purge warning to the administrators"| emailProvider
-    purgeWarningJob -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT), which requests an Entra ID token for ACS over HTTPS"| entraId
+    purgeWarningJob -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): the pre-purge warning to the administrators"| emailProvider
     purgeWarningJob -->|"OTLP/HTTP over HTTPS (traces, metrics, logs): the job refuses to start without<br/>OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled"| otelCollector
-    api -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT, AZURE_CLIENT_ID when user-assigned), which requests an Entra ID token for ACS over HTTPS"| entraId
-    breakGlass -->|"HTTPS (AzureCliCredential: Entra ID token of the operator's az login session, just-in-time access through PIM)"| entraId
     browserSpa -->|"HTTPS POST (same origin, browser CSP violation report): /v1/csp-reports"| cspReportsApi
     cerbos -->|"container stdout (audit backend file, path stdout): JSON decision-log records, no network protocol"| logSink
     logSink -->|"HTTPS (Container Apps log streaming of the console logs, the Cerbos decision log included)"| monitor
@@ -301,6 +298,7 @@ flowchart TB
     operator -->|"HTTPS (Azure portal, personal Entra account of the PIM operator group)"| cloudShell
     cloudShell -->|"PostgreSQL wire protocol over TLS (operator path: pre-creates tayzu_migrator, sets the role passwords)"| pg
     cloudShell -->|"HTTPS over the private endpoint (the operator sets the secret values under PIM)"| kv
+    cloudShell -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): smtp-email-smoke.ts test message from the operator path"| emailProvider
     deployWorkflow -->|"HTTPS (OIDC: the GitHub token exchanged for a federated Entra ID token of the plan, apply or release identity)"| entraId
     deployWorkflow -->|"HTTPS (OpenTofu state read and write with an Entra ID token, blob lease)"| stateStorage
     deployWorkflow -->|"HTTPS (state encryption key read through the OIDC login)"| bootstrapVault
@@ -383,7 +381,7 @@ flowchart TB
     userApi["User lifecycle routes (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>PUT /v1/users/{user}/status<br/>POST /v1/users<br/>POST /v1/users/{user}/sso-account<br/>DELETE /v1/users/{user}/sso-account"]
     saApi["Service account routes (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/service-accounts<br/>DELETE /v1/service-accounts/{user}"]
     credApi["Credential routes (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>GET /v1/credentials<br/>POST /v1/credentials<br/>POST /v1/credentials/{credential}/rotate<br/>POST /v1/credentials/{credential}/revoke"]
-    emailProvider(["Email provider (043)<br/>Azure Communication Services Email, send-only<br/>ACS resource declared in 046, deployed in 049"])
+    emailProvider(["Email relay (SMTP submission, TLS)<br/>vendor relay with EU processing, chosen in 049 (050)<br/>send-only credential per environment, sender domain only"])
     acceptApi["Public accept route (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/auth/invitations/accept<br/>unauthenticated, invitation token"]
     mcp["MCP server (013)<br/>MCP endpoint"]
     intg["Integration adapters (008/009)<br/>Integration webhook endpoints<br/>pollers (ACA Jobs), JSONata mapping"]
@@ -610,7 +608,7 @@ flowchart TB
     catalog["@tayzu/catalog (library)<br/>domain · persistence · service pipeline<br/>oRPC router + OpenAPI contract (in-process only)"]
     dast(["CI: DAST job dast-zap<br/>scripts/ci/dast.sh, throwaway stack per run<br/>ZAP baseline (authenticated, seeded session)<br/>ZAP OpenAPI API scan (safe mode, passive)"])
     admin(["Administrator (human)<br/>organization administrator role"])
-    emailProvider(["Email provider (043)<br/>Azure Communication Services Email, send-only<br/>ACS resource declared in 046, deployed in 049"])
+    emailProvider(["Email relay (SMTP submission, TLS)<br/>vendor relay with EU processing, chosen in 049 (050)<br/>send-only credential per environment, sender domain only"])
     invitee(["Invitee (human)<br/>with their mailbox"])
     pwned(["Pwned Passwords (043)<br/>api.pwnedpasswords.com range API"])
     monitor["Log Analytics workspace (declared in 046, deployed in 049)<br/>Azure Monitor, one per environment, local authentication off<br/>365 days interactive, 730 days for the security tables"]
@@ -641,7 +639,7 @@ flowchart TB
     agent -->|"HTTPS (Bearer machine access token): service accounts"| saApi
     admin -->|"HTTPS (browser, session cookie, step-up): credential rotation, revoke, create"| credApi
     agent -->|"HTTPS (Bearer machine access token): credential rotation, revoke, create"| credApi
-    inviteApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): invitation email"| emailProvider
+    inviteApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): invitation email"| emailProvider
     invitee -->|"HTTPS (browser, public link with the invitation token)"| acceptApi
     authn -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>haveIBeenPwned plugin on the BREACH_CHECKED_PATHS"| pwned
     acceptApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>createUser of the new-account path, through Better Auth"| pwned
@@ -657,13 +655,13 @@ flowchart TB
     zone -.->|"HTTPS (image pull, managed identity)"| acr
     user -->|"HTTPS/JSON (browser, request a reset link)"| resetRequestApi
     user -->|"HTTPS/JSON (browser, confirm the reset with the token)"| resetConfirmApi
-    resetRequestApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): reset email"| emailProvider
-    resetConfirmApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): password and MFA change notices"| emailProvider
+    resetRequestApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): reset email"| emailProvider
+    resetConfirmApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): password and MFA change notices"| emailProvider
     resetRequestApi -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification writes (token digest)"| pg
     resetConfirmApi -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification, auth.account, auth.session writes in one transaction"| pg
     resetConfirmApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only)"| pwned
     admin -->|"HTTPS (browser, session cookie, step-up): organization deletion request"| orgDeleteApi
-    orgDeleteApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): org-deletion notice to the administrators"| emailProvider
+    orgDeleteApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): org-deletion notice to the administrators"| emailProvider
     browserSpa(["Browser running the web app SPA (003)<br/>apps/web, loaded from the apps/api origin"])
     browserSpa -->|"HTTPS GET (same origin): /, /assets/* and the app pages"| webRoutesApi
     browserSpa -->|"HTTPS (same origin, session cookie, CSRF header): /v1"| catalogApi
@@ -711,8 +709,6 @@ flowchart TB
     class user,agent,visma,browserSpa,dast,admin,invitee,integ,kv,deployWorkflow actor
     class emailProvider,pwned,toolApis,llm externalSys
     style zone fill:#f3f8fd,stroke:#1f5f99,stroke-width:2px
-    entraId(["Microsoft Entra ID<br/>issues the workload tokens of the managed identities<br/>and the operator's az login tokens"])
-    api -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT, AZURE_CLIENT_ID when user-assigned), which requests an Entra ID token for ACS over HTTPS"| entraId
     browserSpa -->|"HTTPS POST (same origin, browser CSP violation report): /v1/csp-reports"| cspReportsApi
     logSink -->|"HTTPS (Container Apps log streaming of the console logs, the Cerbos decision log included)"| monitor
 ```
@@ -854,6 +850,7 @@ flowchart TB
     kv(["Azure Key Vault (002/046, declared in 046, deployed in 049)<br/>external secret store, private endpoint only, RBAC<br/>values set by the operator, read by the workloads' secret references"])
     owner(["Tayzu owner (human)<br/>receives the alert email"])
     gsoc(["Visma GSOC channel<br/>security operations mailbox, receives the alert email"])
+    emailProvider(["Email relay (SMTP submission, TLS)<br/>vendor relay with EU processing, chosen in 049 (050)<br/>send-only credential per environment, sender domain only"])
     orphanCheckJob["Orphan-marker check job (046)<br/>daily Container Apps Job tayzu-orphan-marker-check<br/>scripts/orphan-marker-check-job.ts, own identity, no database access"]
     user -->|"HTTPS (custom domain, TLS 1.2 or later; HTTP redirected to HTTPS)"| frontDoor
     agent -->|"HTTPS (custom domain, TLS 1.2 or later)"| frontDoor
@@ -868,6 +865,7 @@ flowchart TB
     operator -->|"HTTPS (Azure portal, personal Entra account of the PIM operator group)"| cloudShell
     cloudShell -->|"PostgreSQL wire protocol over TLS (operator path: pre-creates tayzu_migrator, sets the role passwords)"| pg
     cloudShell -->|"HTTPS over the private endpoint (the operator sets the secret values under PIM)"| kv
+    cloudShell -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): smtp-email-smoke.ts test message from the operator path"| emailProvider
     actionGroup -->|"SMTP (alert email to the owner)"| owner
     actionGroup -->|"SMTP (alert email to the Visma GSOC channel)"| gsoc
 
@@ -880,6 +878,7 @@ flowchart TB
     class redis,workers planned
     class monitor,acr,frontDoor,appInsights,stateStorage,bootstrapVault,azureDns,privateDns,actionGroup,defender,cloudShell,otelCollector declared
     class dev,user,agent,operator,kv,deployWorkflow,owner,gsoc actor
+    class emailProvider externalSys
     style zone fill:#f3f8fd,stroke:#1f5f99,stroke-width:2px
     logSink["Container Apps log sink (048, configured by 046)<br/>console logs of every container, sent to Azure Monitor"]
     logSink -->|"HTTPS (Container Apps log streaming of the console logs, the Cerbos decision log included)"| monitor
@@ -887,7 +886,7 @@ flowchart TB
 
 ### Supporting systems (external)
 
-Systems outside Tayzu's responsibility. The email provider also carries the reset and notice mail of 044 to the end user's mail client. Since 003, the browser running the web app SPA is redirected to Visma Connect for the sign-in and, as a separate round trip, for the step-up re-authorization. The CI e2e job (003) downloads Chromium from the Playwright CDN. Since 046, Entra ID also issues the deployment workflow's federated tokens and the orphan-marker check's token for the Log Analytics query API, the operator sets the Key Vault values through Cloud Shell, and the action group emails the Visma GSOC channel. PNG: `system-diagram-external.png`.
+Systems outside Tayzu's responsibility. The email relay (SMTP submission over TLS since 050, replacing Azure Communication Services) also carries the reset and notice mail of 044 to the end user's mail client. Since 003, the browser running the web app SPA is redirected to Visma Connect for the sign-in and, as a separate round trip, for the step-up re-authorization. The CI e2e job (003) downloads Chromium from the Playwright CDN. Since 046, Entra ID also issues the deployment workflow's federated tokens and the orphan-marker check's token for the Log Analytics query API, the operator sets the Key Vault values through Cloud Shell, and the action group emails the Visma GSOC channel. PNG: `system-diagram-external.png`.
 
 ```mermaid
 ---
@@ -903,7 +902,7 @@ flowchart TB
         llm["LLM API: Anthropic Claude<br/>via DecisionProvider (004/006/014)"]
         toolApis["Integration tool APIs<br/>GitHub, Jira Cloud, Azure DevOps, Aikido, Escape"]
         visma(["Visma Connect (002)<br/>external OIDC identity provider<br/>connect.visma.com"])
-        emailProvider(["Email provider (043)<br/>Azure Communication Services Email, send-only<br/>ACS resource declared in 046, deployed in 049"])
+        emailProvider(["Email relay (SMTP submission, TLS)<br/>vendor relay with EU processing, chosen in 049 (050)<br/>send-only credential per environment, sender domain only"])
         ghcr(["ghcr.io container registry<br/>Cerbos and ZAP images, pinned by digest"])
         pwned(["Pwned Passwords (043)<br/>api.pwnedpasswords.com range API"])
         kv(["Azure Key Vault (002/046, declared in 046, deployed in 049)<br/>external secret store, private endpoint only, RBAC<br/>values set by the operator, read by the workloads' secret references"])
@@ -942,7 +941,7 @@ flowchart TB
     visma -->|"inbound HTTPS GET: step-up callback with code and state<br/>(response_mode=query via the browser)"| reauthApi
     reauthApi -->|"outbound HTTPS: one token exchange<br/>(5-second timeout)"| visma
     visma -->|"inbound-only HTTPS POST: logout_token<br/>(public, no cookie, unauthenticated by design)"| bclApi
-    inviteApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): invitation email"| emailProvider
+    inviteApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): invitation email"| emailProvider
     emailProvider -->|"SMTP (invitation email delivered to the mailbox)"| invitee
     authn -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>haveIBeenPwned plugin on the BREACH_CHECKED_PATHS"| pwned
     acceptApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>createUser of the new-account path, through Better Auth"| pwned
@@ -951,13 +950,13 @@ flowchart TB
     intg -.->|"HTTPS (API polling from ACA Jobs)"| toolApis
     workers -.->|"HTTPS"| llm
     acaEnv -.->|"HTTPS (secret references, managed identity,<br/>resolved into environment variables at container start)"| kv
-    resetRequestApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): reset email"| emailProvider
-    resetConfirmApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): password and MFA change notices"| emailProvider
+    resetRequestApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): reset email"| emailProvider
+    resetConfirmApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): password and MFA change notices"| emailProvider
     emailProvider -->|"SMTP (reset and notice mail delivered to the mailbox)"| mailClient
     mailClient -->|"IMAP protocol (the user fetches the mail from the mailbox)"| emailProvider
     resetConfirmApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only)"| pwned
-    breakGlass -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): notice mail"| emailProvider
-    orgDeleteApi -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): org-deletion notice to the administrators"| emailProvider
+    breakGlass -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): notice mail"| emailProvider
+    orgDeleteApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): org-deletion notice to the administrators"| emailProvider
     browserSpa(["Browser running the web app SPA (003)<br/>apps/web, loaded from the apps/api origin"])
     browserSpa -->|"HTTPS (browser redirect to the Visma Connect sign-in)"| visma
     browserSpa -->|"HTTPS (browser redirect to the Visma Connect step-up re-authorization)"| visma
@@ -973,6 +972,7 @@ flowchart TB
     deployWorkflow -->|"HTTPS (OIDC: the GitHub token exchanged for a federated Entra ID token of the plan, apply or release identity)"| entraId
     orphanCheckJob -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT), which requests an Entra ID token for the Log Analytics query API over HTTPS"| entraId
     cloudShell -->|"HTTPS over the private endpoint (the operator sets the secret values under PIM)"| kv
+    cloudShell -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): smtp-email-smoke.ts test message from the operator path"| emailProvider
     actionGroup -->|"SMTP (alert email to the Visma GSOC channel)"| gsoc
 
     classDef current fill:#e8f1fb,stroke:#1f5f99,stroke-width:2px,color:#0b2540
@@ -988,10 +988,7 @@ flowchart TB
     style zone fill:#f3f8fd,stroke:#1f5f99,stroke-width:2px
     purgeWarningJob["Pre-purge warning job (048)<br/>daily Container Apps Job tayzu-purge-warning, scripts/purge-warning-job.ts<br/>own identity, warns the administrators 24 to 48 hours before the purge"]
     api["Fastify + oRPC API server<br/>onRequest allowlist · CORS · helmet · CSRF · body limit<br/>rate limits · resolveContext · error mapping<br/>Web UI (003)"]
-    purgeWarningJob -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): the pre-purge warning to the administrators"| emailProvider
-    purgeWarningJob -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT), which requests an Entra ID token for ACS over HTTPS"| entraId
-    api -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT, AZURE_CLIENT_ID when user-assigned), which requests an Entra ID token for ACS over HTTPS"| entraId
-    breakGlass -->|"HTTPS (AzureCliCredential: Entra ID token of the operator's az login session, just-in-time access through PIM)"| entraId
+    purgeWarningJob -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): the pre-purge warning to the administrators"| emailProvider
 ```
 
 ### Container Apps Jobs and the operator CLI (043 to 048), started by the platform operator, a workflow or a schedule
@@ -1031,7 +1028,7 @@ flowchart TB
 
     operator(["Platform operator (human)<br/>starts the identity jobs, not an Administrator"])
     pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
-    emailProvider(["Email provider (043)<br/>Azure Communication Services Email, send-only<br/>ACS resource declared in 046, deployed in 049"])
+    emailProvider(["Email relay (SMTP submission, TLS)<br/>vendor relay with EU processing, chosen in 049 (050)<br/>send-only credential per environment, sender domain only"])
     otelCollector["OpenTelemetry collector app tayzu-otel-collector (declared in 046, deployed in 049)<br/>contrib image pinned by digest, one replica, own identity<br/>environment-only OTLP ingress, redaction processors, persistent sending queue"]
     maintenanceWorkflow(["Maintenance workflow (045)<br/>GitHub Actions identity-maintenance<br/>.github/workflows/identity-maintenance.yml<br/>workflow_dispatch from master, environment with required reviewers"])
 
@@ -1041,7 +1038,7 @@ flowchart TB
     reconcileJob -->|"PostgreSQL wire protocol over TLS (roles tayzu_auth and tayzu_app)"| pg
     operator -->|"CLI (pnpm tsx, break-glass recover:admin-mfa)"| breakGlass
     breakGlass -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification and auth.two_factor writes"| pg
-    breakGlass -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): notice mail"| emailProvider
+    breakGlass -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): notice mail"| emailProvider
     breakGlass -->|"OTLP/HTTP over HTTPS (traces, metrics, logs) from Cloud Shell, admitted by the collector's IP restriction:<br/>the CLI refuses to start without OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled"| otelCollector
     purgeJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_purge): deletes only tenants with a due deletion marker"| pg
     reversalJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_deletion_admin): tombstones a pending deletion marker"| pg
@@ -1077,10 +1074,8 @@ flowchart TB
     entraId(["Microsoft Entra ID<br/>issues the workload tokens of the managed identities<br/>and the operator's az login tokens"])
     purgeWarningJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_purge_warning): claims the markers due in 24 to 48 hours"| pg
     purgeWarningJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_auth): reads the administrators, holds the notice buckets"| pg
-    purgeWarningJob -->|"HTTPS (ACS egress, Communication Services email API, Entra ID token): the pre-purge warning to the administrators"| emailProvider
-    purgeWarningJob -->|"HTTP to the managed identity endpoint (IDENTITY_ENDPOINT), which requests an Entra ID token for ACS over HTTPS"| entraId
+    purgeWarningJob -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): the pre-purge warning to the administrators"| emailProvider
     purgeWarningJob -->|"OTLP/HTTP over HTTPS (traces, metrics, logs): the job refuses to start without<br/>OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled"| otelCollector
-    breakGlass -->|"HTTPS (AzureCliCredential: Entra ID token of the operator's az login session, just-in-time access through PIM)"| entraId
 ```
 
 ## Legend
@@ -1112,8 +1107,8 @@ flowchart TB
 | `Better Auth` (`@tayzu/auth`)                                                                                                                                                                                                                                                              | Current (002)                   | In-process library on its own `auth` schema and pool (role `tayzu_auth`). Local email and password, MFA, sessions, machine credentials and Visma Connect through `genericOAuth`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `Cerbos PDP` (`policies/`)                                                                                                                                                                                                                                                                 | Current (002)                   | The only authorization engine. Sidecar in the same Container Apps revision, reached over gRPC, with TLS unless the address is `localhost`, `127.0.0.1` or `[::1]` (the sidecar case), and with no external arrow. Policies are baked into the deploy artifact.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `Visma Connect`                                                                                                                                                                                                                                                                            | Current (002), external         | Tayzu's primary human identity provider. Outside the boundary. Two interaction kinds: the sign-in and callback round trip that `apps/api` initiates, and an inbound-only back-channel logout POST that Visma Connect initiates. Since 003, the web app SPA starts the sign-in and the step-up re-authorization as browser redirects, and the callbacks come back to `/api/auth/callback/visma-connect` (`form_post`) and to the step-up callback, which answers `303 See Other` to `/step-up/complete`.                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `Identity lifecycle surfaces and jobs`                                                                                                                                                                                                                                                     | Current (043)                   | Invitation, accept, user, service-account and credential routes in `apps/api` (mounted only when `MOUNT_IDENTITY_ROUTES=true`, off by default); invitation email through Azure Communication Services over HTTPS; Pwned Passwords range query made by Better Auth (the `haveIBeenPwned` plugin and the `createUser` of the accept path); backfill and reconcile jobs started by the platform operator, each with its own loopback Cerbos sidecar (gRPC, no TLS) and the roles `tayzu_auth` and `tayzu_app`.                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `Password reset and account recovery`                                                                                                                                                                                                                                                      | Current (044)                   | The two public reset routes in `apps/api` (mounted only when `MOUNT_IDENTITY_ROUTES=true`, off by default); reset and notice mail through Azure Communication Services over HTTPS, delivered to the end user's mail client; Pwned Passwords range query from the confirm route; the break-glass CLI `recover:admin-mfa`, started by the platform operator, which connects as `tayzu_auth`, sends a notice mail and refuses to start without an OTLP endpoint (`OTEL_EXPORTER_OTLP_ENDPOINT`) or with telemetry disabled.                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `Identity lifecycle surfaces and jobs`                                                                                                                                                                                                                                                     | Current (043)                   | Invitation, accept, user, service-account and credential routes in `apps/api` (mounted only when `MOUNT_IDENTITY_ROUTES=true`, off by default); invitation email through the email relay over SMTP submission with TLS (050; Azure Communication Services until 050); Pwned Passwords range query made by Better Auth (the `haveIBeenPwned` plugin and the `createUser` of the accept path); backfill and reconcile jobs started by the platform operator, each with its own loopback Cerbos sidecar (gRPC, no TLS) and the roles `tayzu_auth` and `tayzu_app`.                                                                                                                                                                                                                                                                                                                                                                    |
+| `Password reset and account recovery`                                                                                                                                                                                                                                                      | Current (044)                   | The two public reset routes in `apps/api` (mounted only when `MOUNT_IDENTITY_ROUTES=true`, off by default); reset and notice mail through the email relay over SMTP submission with TLS (050; Azure Communication Services until 050), delivered to the end user's mail client; Pwned Passwords range query from the confirm route; the break-glass CLI `recover:admin-mfa`, started by the platform operator, which connects as `tayzu_auth`, sends a notice mail and refuses to start without an OTLP endpoint (`OTEL_EXPORTER_OTLP_ENDPOINT`) or with telemetry disabled.                                                                                                                                                                                                                                                                                                                                                       |
 | `Organization deletion and data retention`                                                                                                                                                                                                                                                 | Current (045)                   | The `DELETE /v1/organization` route in `apps/api` (mounted only when `MOUNT_IDENTITY_ROUTES=true`, off by default) and its notice mail; the purge job (`apps/api/scripts/purge-job.ts`), a scheduled Container Apps Job with its own identity and secret, whose one database connection is `tayzu_purge`; the reversal job (`apps/api/scripts/cancel-org-deletion.ts`, Container Apps Job `tayzu-cancel-org-deletion`), whose one database connection is `tayzu_deletion_admin`; and the GitHub Actions maintenance workflow `identity-maintenance` (`.github/workflows/identity-maintenance.yml`), the only way the reversal starts: a `workflow_dispatch` from `master`, approved by a required reviewer of its environment, that starts the named Container Apps Job through OIDC on Azure Resource Manager (it also starts the 043 backfill and reconcile jobs). Both jobs export telemetry over OTLP when an endpoint is set. |
 | `GitHub Actions DAST job` (`dast-zap`)                                                                                                                                                                                                                                                     | Current (002)                   | `.github/workflows/ci.yml` and `scripts/ci/dast.sh`. Per run: a throwaway PostgreSQL 18 behind verified TLS (a per-run CA), migrations as the owner, `apps/api` as the runtime roles `tayzu_app` and `tayzu_auth`. Since 003, `apps/api` also serves the web build (`WEB_DIST_DIR`). Then an authenticated ZAP baseline scan with one seeded session, which also spiders the served web app (`/`, the app pages and `/assets/*`), and a ZAP API scan of the catalog OpenAPI document in safe mode (passive). Any alert fails the job.                                                                                                                                                                                                                                                                                                                                                                                              |
 | `GitHub Actions E2E job` (`e2e`)                                                                                                                                                                                                                                                           | Current (003)                   | `.github/workflows/ci.yml` and `scripts/ci/e2e.sh`, a throwaway stack per run: the pinned Cerbos image pulled from ghcr.io by digest, Chromium downloaded from the `Playwright CDN` for the pinned `@playwright/test`, PostgreSQL 18 behind verified TLS (a per-run CA, `sslmode=verify-full`), migrations as the owner, `apps/api` serving the web build and the seed as `tayzu_app` and `tayzu_auth`, a test-only TLS proxy and the OIDC stub of `@tayzu/auth` in place of Visma Connect. Then the Playwright suite of `apps/web` on Chromium. Every secret is random per run and never printed.                                                                                                                                                                                                                                                                                                                                 |
