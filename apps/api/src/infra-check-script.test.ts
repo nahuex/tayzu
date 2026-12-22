@@ -30,12 +30,38 @@
  *   variables file, with its built-in checks (no `--check`/`-c` restricting them).
  * - Nothing passes silently: no `|| true`, `|| :`, `set +e`, `--soft-fail`,
  *   `--skip-check`, `--skip-framework` or TFLint `--force`.
+ *
+ * ## `049` task 2.8 (design D4, Q21): the one policy that reads the switch off
+ *
+ * `TAYZU_APP_006` can only be graded with `workload_secrets_ready` off, so per
+ * environment it runs alone (`--check TAYZU_APP_006`) over a temporary copy of the
+ * variables file with the switch off, and every other check (`--skip-check
+ * TAYZU_APP_006`) over the committed file. Those two options may name no other id.
+ *
+ * These cases run the script itself in a temporary repository holding a copy of
+ * `infra/` and of the script's own files. No seam is assumed: the script finds its root
+ * from its own path, and reuses the `tofu` and `tflint` it finds in `CI_TOOLS_CACHE`,
+ * which are stubs here, as `pnpm` is on PATH. `docker` is a stub that records each
+ * Checkov run, or the real one (the pinned image, as in every `infra-*.test.ts`).
  */
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { execFile } from 'node:child_process';
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const SCRIPT_PATH = join(repoRoot, 'scripts', 'ci', 'infra-check.sh');
@@ -201,6 +227,29 @@ function loopBodyWithCalls(body: string): string {
   return [body, ...called].join('\n');
 }
 
+/** 049 Q21: the policy that only a variables file with the switch off can prove. */
+const SWITCH_POLICY = 'TAYZU_APP_006';
+const SWITCH = 'workload_secrets_ready';
+
+/** Every operand of `option` in the script, a variable resolved to its assigned value. */
+function selectedIds(option: '--check' | '--skip-check'): string[] {
+  const text = script();
+  const operands = codeLines(text).flatMap((line) =>
+    [
+      ...line.matchAll(new RegExp(String.raw`(?<=^|[\s"'(])${option}(?:[= ]|["']\s+)(\S+)`, 'g')),
+    ].map((match) => (match[1] ?? '').replace(/["')]/g, '')),
+  );
+  return operands.map((operand) => {
+    const variable = /^\$\{?([A-Za-z_]\w*)\}?$/.exec(operand)?.[1];
+    if (variable === undefined) return operand;
+    const assigned = new RegExp(
+      String.raw`^\s*(?:readonly\s+|local\s+)?${variable}=["']?([\w,]+)["']?\s*$`,
+      'm',
+    ).exec(text)?.[1];
+    return assigned ?? operand;
+  });
+}
+
 // ---------------------------------------------------------------------------
 // The tests.
 // ---------------------------------------------------------------------------
@@ -351,9 +400,11 @@ describe('infra-check.sh: Checkov once per environment variables file', () => {
       );
       expect(run).toMatch(/(?:\s-d|\s--directory)[= ]"?[^\s"]*\binfra\/?"?(?=\s|$)/);
       expect(run).toMatch(/--var-file\b/);
-      // --check (or -c) would run only the listed checks and drop the built-in ones.
-      expect(run).not.toMatch(/\s(?:--check|-c)[= ]/);
+      // -c would run only the listed checks; --check may name the switch's policy alone.
+      expect(run).not.toMatch(/\s-c[= ]/);
     }
+    // 049 Q21: one scan runs only TAYZU_APP_006; no other check is ever singled out.
+    expect(selectedIds('--check')).toEqual([SWITCH_POLICY]);
   });
 });
 
@@ -364,8 +415,348 @@ describe('infra-check.sh: nothing passes silently', () => {
     expect(code).not.toMatch(/\|\|\s*(?:true|:)(?=\s|;|$)/m);
     expect(code).not.toMatch(/\bset\s+\+e\b/);
     expect(code).not.toMatch(/--soft-fail\b/);
-    expect(code).not.toMatch(/--skip-check\b/);
+    // 049 Q21: the one id left out of a scan is the one that has a scan of its own.
+    expect(selectedIds('--skip-check')).toEqual([SWITCH_POLICY]);
     expect(code).not.toMatch(/--skip-framework\b/);
     expect(code).not.toMatch(new RegExp(`${TFLINT}[^\\n]*--force\\b`));
   });
+});
+
+// ---------------------------------------------------------------------------
+// 049 task 2.8: the script run in a temporary repository.
+// ---------------------------------------------------------------------------
+
+/** A real scan starts two containers, about 10 s each. */
+const REAL_CHECKOV_TIMEOUT_MS = 180_000;
+/** Q21: the inline, justified skips of `infra/`, per environment. */
+const SKIPPED_CHECKS = 9;
+
+/**
+ * The `docker` stub: `info` succeeds, and each `run` appends one record to `runs.jsonl`:
+ * the ids it selects or leaves out, and the variables file it reads, resolved through its
+ * mounts. It fails as Checkov does when `TAYZU_APP_006` is selected with the switch on,
+ * or when `FAILING_CHECK` is among the checks it would run.
+ */
+const DOCKER_STUB = String.raw`#!/usr/bin/env node
+const { appendFileSync, readFileSync } = require('node:fs');
+const args = process.argv.slice(2);
+if (args[0] !== 'run') process.exit(0);
+const values = (...names) =>
+  args.flatMap((arg, i) => {
+    if (names.includes(arg)) return [args[i + 1]];
+    const name = names.find((n) => n.startsWith('--') && arg.startsWith(n + '='));
+    return name ? [arg.slice(name.length + 1)] : [];
+  });
+const ids = (...names) => values(...names).flatMap((v) => v.split(','));
+const mounts = values('-v', '--volume')
+  .map((v) => v.split(':'))
+  .sort((a, b) => b[1].length - a[1].length);
+const varFiles = values('--var-file').map((file) => {
+  const mount = mounts.find(([, to]) => file === to || file.startsWith(to + '/'));
+  if (!mount) throw new Error('docker stub: no mount holds ' + file);
+  return mount[0] + file.slice(mount[1].length);
+});
+const only = ids('--check', '-c');
+const without = ids('--skip-check');
+const runs = (id) => (only.length === 0 || only.includes(id)) && !without.includes(id);
+const content = readFileSync(varFiles[0], 'utf8');
+const failed =
+  (runs('TAYZU_APP_006') && JSON.parse(content).workload_secrets_ready === true) ||
+  (process.env.FAILING_CHECK !== undefined && runs(process.env.FAILING_CHECK));
+appendFileSync(
+  process.env.STUB_RUNS,
+  JSON.stringify({ only, without, varFiles, content, failed }) + '\n',
+);
+process.exit(failed ? 1 : 0);
+`;
+
+interface StubRun {
+  readonly only: readonly string[];
+  readonly without: readonly string[];
+  readonly varFiles: readonly string[];
+  readonly content: string;
+  readonly failed: boolean;
+}
+
+interface Outcome {
+  readonly code: number;
+  readonly output: string;
+  readonly runs: readonly StubRun[];
+}
+
+interface Rehearsal {
+  readonly root: string;
+  readonly environments: string;
+  /** The script's TMPDIR, outside the temporary repository. */
+  readonly temp: string;
+  run(options?: { realDocker?: boolean; failingCheck?: string }): Promise<Outcome>;
+}
+
+const scratchDirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+});
+
+function writeExecutable(path: string, text: string): void {
+  writeFileSync(path, text);
+  chmodSync(path, 0o755);
+}
+
+/** The version the script pins in `name="..."`, which names its cache directory. */
+function scriptVersion(name: string): string {
+  const version = new RegExp(`^${name}="([^"]+)"$`, 'm').exec(script())?.[1];
+  if (version === undefined) throw new Error(`infra-check.sh sets no ${name}`);
+  return version;
+}
+
+function rehearsal(tflintStub = 'exit 0'): Rehearsal {
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'tayzu-infra-check-')));
+  scratchDirs.push(scratch);
+  const root = join(scratch, 'repo');
+  const temp = join(scratch, 'tmp');
+  const bin = join(scratch, 'bin');
+  const dockerBin = join(scratch, 'docker-bin');
+  const cache = join(scratch, 'cache');
+  const record = join(scratch, 'runs.jsonl');
+  const ci = join(root, 'scripts', 'ci');
+  for (const dir of [ci, temp, bin, dockerBin]) mkdirSync(dir, { recursive: true });
+  for (const file of ['infra-check.sh', 'lib.sh', 'Dockerfile.images'])
+    cpSync(join(repoRoot, 'scripts', 'ci', file), join(ci, file));
+  cpSync(join(repoRoot, 'infra'), join(root, 'infra'), {
+    recursive: true,
+    filter: (source) => !source.endsWith('.terraform'),
+  });
+
+  writeExecutable(join(bin, 'pnpm'), '#!/bin/sh\nexit 0\n');
+  writeExecutable(join(dockerBin, 'docker'), DOCKER_STUB);
+  for (const [tool, version, binary, body] of [
+    ['opentofu', scriptVersion('TOFU_VERSION'), 'tofu', 'exit 0'],
+    ['tflint', scriptVersion('TFLINT_VERSION'), 'tflint', tflintStub],
+    [
+      'tflint-ruleset-azurerm',
+      scriptVersion('TFLINT_AZURERM_VERSION'),
+      'tflint-ruleset-azurerm',
+      'exit 0',
+    ],
+  ] as const) {
+    const dir = join(cache, tool, version);
+    mkdirSync(dir, { recursive: true });
+    writeExecutable(join(dir, binary), `#!/bin/sh\n${body}\n`);
+  }
+
+  return {
+    root,
+    temp,
+    environments: join(root, 'infra', 'environments'),
+    run: ({ realDocker = false, failingCheck } = {}) => {
+      const path = [bin, ...(realDocker ? [] : [dockerBin]), process.env.PATH ?? ''];
+      return new Promise((resolve) => {
+        execFile(
+          'bash',
+          [join(ci, 'infra-check.sh')],
+          {
+            encoding: 'utf8',
+            maxBuffer: 64 * 1024 * 1024,
+            env: {
+              ...process.env,
+              PATH: path.join(delimiter),
+              CI_TOOLS_CACHE: cache,
+              TMPDIR: temp,
+              STUB_RUNS: record,
+              // As in the `infra` job: a check that cannot run is an error, not a SKIP.
+              GITHUB_ACTIONS: 'true',
+              ...(failingCheck === undefined ? {} : { FAILING_CHECK: failingCheck }),
+            },
+          },
+          (error, stdout, stderr) => {
+            const lines = existsSync(record) ? readFileSync(record, 'utf8').trim().split('\n') : [];
+            resolve({
+              code: error === null ? 0 : typeof error.code === 'number' ? error.code : -1,
+              output: `${stdout}\n${stderr}`,
+              runs: lines.map((line) => JSON.parse(line) as StubRun),
+            });
+          },
+        );
+      });
+    },
+  };
+}
+
+function readJson(path: string): Record<string, unknown> {
+  return JSON.parse(readFileSync(path, 'utf8')) as Record<string, unknown>;
+}
+
+/** Rewrites an environment's variables file in the temporary repository. */
+function editVariables(path: string, edit: (vars: Record<string, unknown>) => void): void {
+  const vars = readJson(path);
+  edit(vars);
+  writeFileSync(path, `${JSON.stringify(vars, null, 2)}\n`);
+}
+
+function enableWorkloads({ environments }: Rehearsal, files = readdirSync(environments)): void {
+  for (const file of files) {
+    editVariables(join(environments, file), (vars) => {
+      expect(vars, `${file} sets ${SWITCH}`).toHaveProperty(SWITCH);
+      vars[SWITCH] = true;
+    });
+  }
+}
+
+/** Every file under `dir` with its content, to show the script leaves the tree alone. */
+function snapshot(dir: string): Record<string, string> {
+  return Object.fromEntries(
+    readdirSync(dir, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name))
+      .map((path) => [relative(dir, path), readFileSync(path, 'utf8')]),
+  );
+}
+
+/** The `Skipped checks: N` and `Failed checks: N` totals over every scan of a real run. */
+function total(output: string, kind: 'Failed' | 'Skipped'): number {
+  const counts = [...output.matchAll(new RegExp(`${kind} checks: (\\d+)`, 'g'))];
+  expect(counts, `the script prints Checkov's "${kind} checks" summary`).not.toEqual([]);
+  return counts.reduce((sum, match) => sum + Number(match[1]), 0);
+}
+
+/** `<check id> <resource>` of each failed check of a real run. */
+function failures(output: string): string[] {
+  return [...output.matchAll(/Check: (\w+):[^\n]*\n\s*FAILED for resource: (\S+)/g)].map(
+    (match) => `${match[1] ?? ''} ${match[2] ?? ''}`,
+  );
+}
+
+describe('The static checks pass with the workloads enabled (049 task 2.8, D4, Q21)', () => {
+  it.each([
+    ['every environment', undefined],
+    ['the sandbox only', ['sandbox.tfvars.json']],
+    ['no environment', []],
+  ])(
+    'enabled in %s: TAYZU_APP_006 reads a copy with the switch off, every other check the committed file',
+    async (_, enabled) => {
+      const repo = rehearsal();
+      enableWorkloads(repo, enabled);
+      const before = snapshot(repo.root);
+
+      const { code, output, runs } = await repo.run();
+
+      expect(code, output).toBe(0);
+      const files = readdirSync(repo.environments).sort();
+      expect(files.length).toBeGreaterThan(0);
+      expect(runs, 'two scans per environment').toHaveLength(2 * files.length);
+      for (const run of runs) expect(run.varFiles).toHaveLength(1);
+      for (const file of files) {
+        const path = join(repo.environments, file);
+        const committed = readJson(path);
+        const ofFile = runs.filter(
+          (run) =>
+            (JSON.parse(run.content) as Record<string, unknown>).environment ===
+            committed.environment,
+        );
+        const own = ofFile.filter((run) => run.only.length > 0);
+        const rest = ofFile.filter((run) => run.only.length === 0);
+
+        expect(own, `one scan of the policy alone for ${file}`).toHaveLength(1);
+        expect(own[0]?.only).toEqual([SWITCH_POLICY]);
+        expect(own[0]?.without).toEqual([]);
+        // The copy differs from the committed file in the switch and nothing else.
+        expect(JSON.parse(own[0]?.content ?? '')).toEqual({ ...committed, [SWITCH]: false });
+        expect(own[0]?.varFiles[0]).not.toBe(path);
+
+        expect(rest, `one scan of every other check for ${file}`).toHaveLength(1);
+        expect(rest[0]?.without).toEqual([SWITCH_POLICY]);
+        expect(rest[0]?.varFiles).toEqual([path]);
+        expect(rest[0]?.content).toBe(before[relative(repo.root, path)]);
+      }
+      // No copy is left behind, and the repository is as it was.
+      expect(readdirSync(repo.temp)).toEqual([]);
+      expect(snapshot(repo.root)).toEqual(before);
+    },
+  );
+
+  it.each([
+    ['TAYZU_APP_006, in its own scan', SWITCH_POLICY, [SWITCH_POLICY], []],
+    ['any other check, in the scan of the committed file', 'CKV_AZURE_1', [], [SWITCH_POLICY]],
+  ])('still fails on a finding of %s', async (_, failingCheck, only, without) => {
+    const repo = rehearsal();
+    enableWorkloads(repo);
+
+    const { code, output, runs } = await repo.run({ failingCheck });
+
+    expect(code).not.toBe(0);
+    expect(output).not.toContain('infra-check: passed');
+    const failed = runs.filter((run) => run.failed);
+    expect(failed).not.toEqual([]);
+    for (const run of failed) {
+      expect(run.only).toEqual(only);
+      expect(run.without).toEqual(without);
+    }
+  });
+
+  it('fails closed when a variables file does not set the switch', async () => {
+    const repo = rehearsal();
+    editVariables(join(repo.environments, 'sandbox.tfvars.json'), (vars) => {
+      Reflect.deleteProperty(vars, SWITCH);
+    });
+
+    const { code, output } = await repo.run();
+
+    expect(code).not.toBe(0);
+    expect(output).not.toContain('infra-check: passed');
+    expect(output, 'the error names the missing switch').toContain(SWITCH);
+  });
+
+  it('fails closed when the copy cannot be written', async () => {
+    // The last tool before Checkov replaces TMPDIR with a file, so nothing can be written
+    // there, not even by root.
+    const repo = rehearsal('rm -rf "$TMPDIR" && : > "$TMPDIR"');
+
+    const { code, output } = await repo.run();
+
+    expect(code).not.toBe(0);
+    expect(output).not.toContain('infra-check: passed');
+  });
+
+  it.concurrent(
+    'passes the pinned Checkov over infra/ with the workloads enabled, with nine skipped checks',
+    async () => {
+      const repo = rehearsal();
+      rmSync(join(repo.environments, 'production.tfvars.json'));
+      enableWorkloads(repo);
+
+      const { code, output } = await repo.run({ realDocker: true });
+
+      expect(failures(output)).toEqual([]);
+      expect(code, output.slice(-2000)).toBe(0);
+      expect(total(output, 'Failed')).toBe(0);
+      expect(total(output, 'Skipped')).toBe(SKIPPED_CHECKS);
+    },
+    REAL_CHECKOV_TIMEOUT_MS,
+  );
+
+  it.concurrent(
+    'fails the pinned Checkov for an app no longer counted on the switch, and for that app only',
+    async () => {
+      const repo = rehearsal();
+      rmSync(join(repo.environments, 'production.tfvars.json'));
+      enableWorkloads(repo);
+      const module = join(repo.root, 'infra', 'modules', 'containers', 'main.tf');
+      const source = readFileSync(module, 'utf8');
+      const ungated = source.replace(
+        /(resource "azurerm_container_app" "api" \{\n\s*count\s*=\s*)var\.workload_secrets_ready \? 1 : 0/,
+        '$11',
+      );
+      expect(ungated, 'the api app is counted on the switch in infra/').not.toBe(source);
+      writeFileSync(module, ungated);
+
+      const { code, output } = await repo.run({ realDocker: true });
+
+      expect(code).not.toBe(0);
+      expect(failures(output)).toEqual([
+        expect.stringMatching(/^TAYZU_APP_006 module\.containers\.azurerm_container_app\.api\b/),
+      ]);
+    },
+    REAL_CHECKOV_TIMEOUT_MS,
+  );
 });

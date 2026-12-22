@@ -51,7 +51,7 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
       today. Verify: `infra-environments.test.ts` "A switch changed alone is refused" and "The
       identity routes wait for the workloads".
 
-- [ ] 2.8 `infra-check.sh` passes at every stage of D4: the policy that reads the switch off runs over
+- [x] 2.8 `infra-check.sh` passes at every stage of D4: the policy that reads the switch off runs over
       a copy with it off, every other check over the committed file (Q21). Verify: a script test
       "The static checks pass with the workloads enabled", which also shows that an app no longer
       counted on the switch still fails.

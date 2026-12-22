@@ -9,7 +9,8 @@
 #      against the committed .terraform.lock.hcl), then tofu validate;
 #   3. TFLint with the azurerm ruleset;
 #   4. Checkov's built-in checks plus the platform's own policies
-#      (infra/__fixtures__/checkov), once per environment variables file.
+#      (infra/__fixtures__/checkov), over each environment variables file,
+#      in two scans that together run every check (049 Q21).
 #
 # OpenTofu, TFLint and the ruleset are release binaries downloaded once into
 # CI_TOOLS_CACHE (outside the repo) and verified by SHA-256 before they are
@@ -156,25 +157,57 @@ CHECKOV_IMAGE="$(pinned_image checkov)"
 [ -n "$CHECKOV_IMAGE" ] || { echo "ERROR: infra-check: no checkov stage in Dockerfile.images" >&2; exit 1; }
 [ -d infra/__fixtures__/checkov ] || { echo "ERROR: infra-check: infra/__fixtures__/checkov is missing" >&2; exit 1; }
 
-# Checkov over the whole root with one environment's variables file. The
-# container has no network and reads the repository read-only;
-# --skip-download only stops Checkov fetching Prisma Cloud guideline links,
-# and every built-in check still runs.
+# Checkov over the whole root with one variables file (an absolute path);
+# further arguments go to Checkov. The container has no network and reads the
+# repository and the variables file read-only; --skip-download only stops
+# Checkov fetching Prisma Cloud guideline links.
 checkov_scan() {
   local var_file="$1"
+  shift
   docker run --rm --network none --user "$(id -u):$(id -g)" -e HOME=/tmp \
-    -v "$REPO_ROOT:/src:ro" -w /src "$CHECKOV_IMAGE" \
-    -d /src/infra --var-file "/src/$var_file" \
+    -v "$REPO_ROOT:/src:ro" -v "$var_file:/environment.tfvars.json:ro" -w /src "$CHECKOV_IMAGE" \
+    -d /src/infra --var-file /environment.tfvars.json \
     --external-checks-dir /src/infra/__fixtures__/checkov \
-    --framework terraform --compact --skip-download
+    --framework terraform --compact --skip-download "$@"
 }
 
+# Copies a variables file with workload_secrets_ready off. It fails when the
+# file does not set the switch or the copy cannot be written. Node is already
+# required by the tsx check above.
+write_switch_off_copy() {
+  node -e '
+    const { readFileSync, writeFileSync } = require("node:fs");
+    const [source, copy] = process.argv.slice(1);
+    const vars = JSON.parse(readFileSync(source, "utf8"));
+    if (typeof vars.workload_secrets_ready !== "boolean") {
+      console.error("workload_secrets_ready is missing or not a boolean");
+      process.exit(1);
+    }
+    writeFileSync(copy, JSON.stringify({ ...vars, workload_secrets_ready: false }));
+  ' "$1" "$2"
+}
+
+# TAYZU_APP_006 proves that every app, job and secret read is counted on
+# workload_secrets_ready, which it can only see with the switch off (049 D4,
+# Q21). So each environment has two scans: --skip-check leaves that one policy
+# out of the scan of the committed file, and --check runs it alone over a copy
+# with the switch off. Together they run every check: nothing is skipped.
+SWITCH_POLICY="TAYZU_APP_006"
 scanned=0
 for env_file in infra/environments/*.tfvars.json; do
   # Fail closed: no variables file means nothing was scanned.
   [ -f "$env_file" ] || { echo "ERROR: infra-check: no infra/environments/*.tfvars.json" >&2; exit 1; }
   echo "-- Checkov with $env_file"
-  checkov_scan "$env_file"
+  checkov_scan "$REPO_ROOT/$env_file" --skip-check "$SWITCH_POLICY"
+
+  # Under TF_DATA_DIR, so the trap above removes it.
+  switch_off_file="$TF_DATA_DIR/switch-off-${env_file##*/}"
+  write_switch_off_copy "$env_file" "$switch_off_file" || {
+    echo "ERROR: infra-check: no copy of $env_file with workload_secrets_ready off" >&2
+    exit 1
+  }
+  echo "-- Checkov $SWITCH_POLICY with $env_file, workload_secrets_ready off"
+  checkov_scan "$switch_off_file" --check "$SWITCH_POLICY"
   scanned=$((scanned + 1))
 done
 echo "infra-check: passed (Checkov over $scanned environment variables files)"
