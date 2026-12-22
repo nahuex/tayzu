@@ -266,7 +266,7 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       with zero open blocking gaps.
 - [x] 6.4 Run `/security-review` on the branch and fix or justify every finding. Verify: the review
       output is attached to the PR.
-- [ ] 6.5 `npx -y @fission-ai/openspec@1.13.2 validate 050-email-provider-migration --strict` passes
+- [x] 6.5 `npx -y @fission-ai/openspec@1.13.2 validate 050-email-provider-migration --strict` passes
       and design, specs and code agree (the design updated only where an implementation finding forced
       it, noted in the PR); then the PR moves from draft to ready for review for Checkpoint 2 with the
       evidence of 6.1 to 6.4, the statement that no migration or policy change exists, and the gates
