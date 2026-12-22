@@ -42,7 +42,7 @@ keyword MUST affect the validation of an entity.
 #### Scenario: A color for a value that is not in the enum
 
 - **WHEN** `enumColors` names the value `medium`, which the `enum` does not have
-- **THEN** it fails with `CATALOG_VALIDATION_FAILED`
+- **THEN** it fails with `CATALOG_VALIDATION_FAILED`, and the error does not repeat the value
 
 #### Scenario: An unsafe key in the colors
 

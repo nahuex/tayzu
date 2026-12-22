@@ -55,13 +55,26 @@ if the user is enabled.
 #### Scenario: A personal view of another user is not found
 
 - **GIVEN** a personal view of user `a`
-- **WHEN** user `b`, or an administrator, reads, changes or deletes it by its id
-- **THEN** it fails with `CATALOG_NOT_FOUND`
+- **WHEN** user `b`, a moderator of the blueprint or an administrator reads, changes or deletes it by
+  its id
+- **THEN** it fails with `CATALOG_NOT_FOUND`, exactly like an id that does not exist
+
+#### Scenario: A list never shows another person's view
+
+- **GIVEN** personal views of users `a` and `b`, and a shared view, of one blueprint
+- **WHEN** `b`, or an administrator, lists the views of the blueprint
+- **THEN** the list holds the shared view and their own, and nothing of `a`
+
+#### Scenario: A moderator of another blueprint
+
+- **GIVEN** a `member` who moderates `service` only, and a shared view of `deployment`
+- **WHEN** they change that view
+- **THEN** it fails with `AUTH_FORBIDDEN`
 
 #### Scenario: A member cannot share a view
 
 - **GIVEN** a `member` who does not moderate the blueprint
-- **WHEN** they create a shared view, or turn a personal one into a shared one
+- **WHEN** they create a shared view, or share a copy of a personal one
 - **THEN** it fails with `AUTH_FORBIDDEN`
 
 #### Scenario: The limit of views

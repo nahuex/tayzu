@@ -46,13 +46,14 @@ Not in this change:
 - `catalog-ui-core`: the table and the entity page follow the layout and the view, and draw icons
   and colors.
 - `org-deletion-and-data-retention`: the purge deletes the new tables.
+- `auth-and-rbac`: the Moderator grant also covers how a moderated blueprint is shown (Q9).
 
 ## Impact
 
 - **Database (Checkpoint 3)**: two migrations. One nullable column on `catalog_blueprint`, and three
   tenant tables with forced row-level security, grants and purge policies.
-- **Cerbos (Checkpoint 3)**: three resources: `blueprint_layout`, `saved_view` and
-  `organization_appearance`.
+- **Cerbos (Checkpoint 3)**: three resource policies (`blueprint_layout`, `saved_view` and
+  `organization_appearance`), and the `admin` and `member` role policies, which name each resource.
 - **Code**: `@tayzu/catalog` (domain, persistence, service, API and telemetry), `@tayzu/web`, the
   purge job of `@tayzu/api`, and the OpenAPI contract, with additions only.
 - **Dependencies**: none added. Icons come from `lucide-react`, already in the bundle.

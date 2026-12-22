@@ -13,7 +13,9 @@
 - `catalog_change_event` accepts only the kinds `blueprint` and `entity`, and always needs a
   blueprint identifier.
 - The Moderator grant covers entity-level actions only (`auth-and-rbac`).
-- A user can be disabled and enabled, never deleted. `userSync.deleteUser` only undoes a failed
+- A person can be disabled and enabled, and no operation deletes one; the purge deletes the users
+  left with no organization. A service account can be deleted, and rotating its key changes its actor id.
+  `userSync.deleteUser` only undoes a failed
   invitation acceptance.
 - The router strips the default sort, order and page size from the URL (`003` Q68), so today a URL
   cannot tell "nothing chosen" from "the default chosen".
@@ -43,7 +45,8 @@
 `catalog_blueprint` gains a nullable `display_order jsonb`:
 `{ "schema": [...], "statusSchema": [...], "relations": [...] }`, written by every create and update
 from the key order of the parsed input. Reads rebuild the three objects in that order, so the contract
-does not change. A key the order does not know comes last; a row with no order behaves as today.
+does not change. A key the order does not know comes last; a row with no order behaves as today (`jsonb` order for properties, identifier order for relations).
+The snapshots of change events keep the `jsonb` order.
 The parser already refuses keys that look like integers, which JavaScript would move to the front.
 
 _Alternatives_: a `position` keyword on each property (rejected: every author would have to number
@@ -91,7 +94,15 @@ foreign key that cascades), `layout jsonb`, `version`, and who changed it and wh
 - Unknown ids are refused on write. On read, ids the blueprint no longer has are left out and new ones
   go last, shown. A blueprint update therefore never fails or rewrites a layout.
 - `identifier` cannot be hidden, because it is the link to the entity.
-- Limits: 256 columns, 32 KiB, checked before any database work.
+- `details` covers the spec and the status properties, whose keys are unique across both; each region
+  keeps its own.
+- Whether the caller may change the layout is asked with a check that records no denial, like
+  `redactUnreadable`. An enforced check would log `catalog.security.authz_denied` for every member who
+  opens a table and fire its alert.
+- Two first writes at the same time: the unique violation becomes `CATALOG_VERSION_CONFLICT`. The same
+  holds for the appearance.
+- Limits: 256 columns and 64 KiB, with unsafe keys refused, through `parseSafeInput` and
+  `validateInput`: inside the span, before authorization and the database.
 
 ### D5. Saved views
 
@@ -105,13 +116,24 @@ the `table` part of D4 plus `pageSize`, with a `formatVersion`, so `005` can add
 - The owner is the actor of the trusted context, never an input.
 - **Isolation between users is in the query and in the policy.** The query filters by tenant and by
   "shared or mine", so another person's view is `CATALOG_NOT_FOUND` for everyone, administrators
-  included. Cerbos repeats the rule. As in the entity operations, the pipeline loads
-  the view's attributes first, then authorizes, and the handler checks them again under its lock.
-- A name is unique for its owner and blueprint, and has 1 to 80 characters.
-- Limits: 50 personal views per owner and blueprint, 50 shared ones per blueprint, counted under a
-  lock on the blueprint row so that two requests cannot pass together.
+  included. Cerbos repeats the rule. The pipeline's loader filters by tenant and by
+  "shared or mine", comparing both `owner_type` and `owner_id` in SQL, and **throws
+  `CATALOG_NOT_FOUND` itself** when there is no row; the check under the lock does the same. Returning
+  nothing, as the entity loaders do, would answer `AUTH_FORBIDDEN` and reveal which views exist.
+- The blueprint, the visibility and the owner sent to Cerbos come from the stored row, never from the
+  input, so a moderator of one blueprint cannot name it to change a view of another.
+- A view id is a UUID, checked in `validateInput`.
+- A name is unique for its owner and blueprint (`NULLS NOT DISTINCT`, for the shared ones), and has 1
+  to 80 characters. A duplicate is `CATALOG_ALREADY_EXISTS`. A check keeps both owner columns null or
+  both set.
+- `config` has the size, column and unsafe-key limits of D4, checked at the same point.
+- Limits: 50 personal views per owner and blueprint, 50 shared ones per blueprint, counted under
+  an advisory transaction lock so that two requests cannot pass together. A lock on the blueprint row
+  would block entity writes.
 - A disabled user's personal views are kept, because enabling the user gives everything back. They go
   with the organization's purge. A future change that deletes a person must also delete them (T4).
+- A machine's personal views belong to its API key. They are out of reach after a rotation, and stay
+  until the purge (T4).
 
 ### D6. The organization's appearance
 
@@ -120,6 +142,7 @@ the `table` part of D4 plus `pageSize`, with a `formatVersion`, so `005` can add
 `warning` or `critical`, optional `endsAt`), `version`, and who changed it and when. Operations:
 `appearance.get` and `appearance.set`.
 
+- Input is limited to 8 KiB, with unsafe keys refused, checked at the same point as in D4.
 - The header shows "Tayzu" next to the display name, never instead of it, and the sign-in page never
   shows either: before sign-in the tenant is not known.
 - The banner is React text in a live region. It has no link, so it cannot carry a phishing address
@@ -135,7 +158,19 @@ the `table` part of D4 plus `pageSize`, with a `formatVersion`, so `005` can add
 | `saved_view`, personal | its owner | its owner |
 | `organization_appearance` | `admin`, `member` | `admin` |
 
-Each policy denies another tenant first, like the existing ones. None needs step-up: nothing here
+Each policy denies another tenant first, like the existing ones. The usual `'*'` rule for `admin` and
+for the moderator is limited to shared views in `saved_view`.
+
+- **Role policies.** `role_policies/admin.yaml` and `member.yaml` are ceilings that name each resource,
+  so both change. The `member` one allows the writes of `blueprint_layout` and `saved_view`, because a
+  moderator is a member, and only `view` of `organization_appearance`.
+- **Closed lists.** `@tayzu/authz` gains the three resource kinds and the attribute keys `visibility`,
+  `viewOwnerId` and `viewOwnerType`. The guard that keeps raw caller text out of the Cerbos decision
+  log covers each new kind: a blueprint identifier for a layout, a UUID for a view, a literal for the
+  appearance.
+- **Reserved blueprints** (`_user`, `_team`): OQ4.
+
+None needs step-up: nothing here
 gives access or destroys catalog data. The policies and the matrix stop at Checkpoint 3.
 
 ### D8. The app
@@ -159,7 +194,16 @@ gives access or destroys catalog data. The policies and the matrix stop at Check
 
 Layouts, views and the appearance do not write to `catalog_change_event`: it records catalog data,
 needs a blueprint, and its consumers (`006`, `015`) would react to a change of columns. They emit the
-existing audit log event with new resource kinds, kept as long as the others. A history on screen is Ticket T2.
+audit log event `catalog.audit.mutation`, kept as long as the others, whose type must grow: today it
+always carries a blueprint and a change-event sequence.
+
+- `tayzu.catalog.change_event.seq` is present only for `blueprint` and `entity`.
+- `tayzu.catalog.blueprint.identifier` is absent for `appearance`.
+- A reset of a layout is a `deleted`.
+- The resource identifier is the blueprint's for a layout, the UUID for a view and the literal
+  `appearance` for the appearance.
+
+A history on screen is Ticket T2.
 
 ## Observability contract
 
@@ -172,7 +216,7 @@ All in `packages/catalog/src/telemetry/contract.ts`. Names, texts and icon names
 | Spans | `catalog.appearance.get`, `catalog.appearance.set` | — |
 | Metric | `tayzu.catalog.operation.duration` | Existing; `tayzu.catalog.operation` gains the ten values above |
 | Metric | `tayzu.catalog.validation.failures` | Existing, unchanged |
-| Log event | `catalog.audit.mutation` | Existing; the resource kind gains `layout`, `saved_view` and `appearance`. A view's resource identifier is its id |
+| Log event | `catalog.audit.mutation` | Existing; the resource kind gains `layout`, `saved_view` and `appearance`, with the attributes of D9 |
 
 No browser telemetry (`003`).
 
@@ -190,7 +234,8 @@ No browser telemetry (`003`).
 | SEC09, SEC10 Secrets | N/A | None |
 | SEC11 Phishing | Yes | The banner is plain text with no link; "Tayzu" always stays in the header; nothing before sign-in |
 | SEC12 Testing | Yes | Isolation, parity and policy tests; DAST covers the new routes |
-| SEC13 to SEC15 | No | No infrastructure or pipeline change |
+| SEC13, SEC15 | No | No infrastructure or pipeline change |
+| SEC14 Permissions | Yes | `tayzu_app` gets only what its operations use (no `DELETE` on the appearance); `tayzu_purge` gets `SELECT` and `DELETE` with the due-tenant policies on the three tables |
 | SEC16 Logging | Yes | Every write emits the audit event; free text never does |
 
 Personal data: a personal view holds a user id and a name the person wrote. It is deleted by
@@ -204,9 +249,12 @@ its owner or with the organization; Tayzu does not delete single users yet (T4).
   audited.
 - **[The bundle grows with the icons]** → A separate chunk with named imports; the existing bundle
   check gets a limit for it.
-- **[A forgotten table in the purge]** → A test compares the tables that have `tenant_id` with the
-  ones the purge names.
-- **[Size: 52 tasks]** → Inside the budget because uploads leave (Q8). If it grows past 80,
+- **[A forgotten table in the purge]** → `apps/api/src/purge-coverage.int.test.ts` already compares the
+  tables that have `tenant_id` with the ones the purge names; this change extends its list.
+- **[A rollback orphans the appearance]** → An older purge job does not name the new tables. Layouts
+  and views go with their blueprint, the appearance does not, and it is out of reach once the marker
+  is `purged`. After a rollback, the purge job stays on the new image or is paused.
+- **[Size: 54 tasks]** → Inside the budget because uploads leave (Q8). If it grows past 80,
   the appearance (groups 8 and 13) is the part that can leave.
 
 ## Migration Plan
@@ -226,7 +274,7 @@ repository.
 | T1: a screen to create and edit blueprints, with icon and color pickers | No roadmap row owns it (parity row 1.1) |
 | T2: the history of layouts, shared views and the appearance on screen | Belongs with `015-platform-admin-audit-log` |
 | T3: `051-custom-images`: a logo and custom icons | Q8 |
-| T4: the change that deletes a person must delete their personal views | No operation deletes a user today |
+| T4: delete the personal views of a person who is deleted, and of a machine whose key is rotated, revoked or deleted | No operation deletes a person today; for machines they are only unused rows |
 
 ## Resolved decisions
 
@@ -243,6 +291,13 @@ repository.
 | Q9 | OQ2, who changes a layout and the shared views | Administrators, and moderators for the blueprints they moderate. It widens the Moderator grant. **The human, 2026-12-22.** |
 | Q10 | OQ3, Checkpoint 1 | Approved with Q2 to Q7. Migrations and policies still stop at Checkpoint 3. **The human, 2026-12-22.** |
 
+| Q11 | Task 1.1, the pre-assessment of 2026-12-22 | Five blocking gaps, closed in D4 to D9: the not-found answer of a view, the role policies, the guard of the Cerbos decision log, the type of the audit event, and the limits of views and of the appearance. Its non-blocking findings are in D1 to D9, the risks and T4. |
+
 ## Open Questions
 
-None. OQ1 to OQ3 were answered in chat on 2026-12-22 (Q8 to Q10).
+OQ1 to OQ3 were answered in chat on 2026-12-22 (Q8 to Q10).
+
+- **OQ4. Layouts and shared views of the reserved blueprints** (`_user`, `_team`), whose definition
+  only the system writes. (a) _Recommended_: the same people as for any other blueprint, because a
+  layout is presentation and people read these tables too. (b) Administrators only. (c) Nobody: they
+  keep the default table.

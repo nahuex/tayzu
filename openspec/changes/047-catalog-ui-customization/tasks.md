@@ -13,7 +13,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 1. Pre-assessment
 
-- [ ] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over these artifacts, with a drift check of
+- [x] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over these artifacts, with a drift check of
       the design's Context against `master`. Verify: zero open blocking gaps.
 - [x] 1.2 _(setup)_ Amend `openspec/project.md`: `051-custom-images` as Q8 decides, and the missing
       blueprint screen (T1). Verify: the amendment is dated and names the decision.
@@ -43,17 +43,22 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       deleting a blueprint deletes its layout and views.
 - [ ] 4.4 Row-level security and grants. Verify: for each table, `tayzu_app` without a tenant sees
       nothing and cannot write another tenant's row.
-- [ ] 4.5 The purge. Verify: "Nothing is left after a purge", "Another tenant is untouched", and a test
-      that every table with `tenant_id` is named by the purge.
+- [ ] 4.5 The purge. Verify: "Nothing is left after a purge", "Another tenant is untouched", and
+      `purge-coverage.int.test.ts` with the three tables.
 
 ### 5. Policies (Checkpoint 3)
 
 - [ ] 5.1 _(setup)_ **Checkpoint 3**: show the policies and their matrix in chat. Verify: the approval
-      is a Resolved decision.
-- [ ] 5.2 `blueprint_layout`. Verify: `pnpm policy:compile` with the matrix of D7.
-- [ ] 5.3 `saved_view`, personal and shared. Verify: the same, an administrator on another person's
-      view included.
+      is a Resolved decision. Both role policies are part of what is shown.
+- [ ] 5.2 `blueprint_layout`, with its lines in both role policies. Verify: `pnpm policy:compile` with the matrix of D7.
+- [ ] 5.3 `saved_view`, personal and shared. Verify: the same, with an administrator and a moderator on
+      another person's view, and a moderator of another blueprint.
 - [ ] 5.4 `organization_appearance`. Verify: the same.
+
+- [ ] 5.5 The resource kinds, the attribute keys and the identifier guard of the three resources (D7).
+      Verify: the existing tests of the guard and of the closed key list, extended.
+- [ ] 5.6 The audit event for resources with no change event or no blueprint (D9). Verify: the
+      pipeline's tests, and `docs/catalog/catalog-core.md` describes it.
 
 ### 6. Layout operations (D4)
 
@@ -61,24 +66,29 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       included.
 - [ ] 6.2 The pure resolution of a stored layout against a blueprint. Verify: "A property removed from
       the blueprint".
-- [ ] 6.3 `layouts.get`. Verify: with and without a layout, and whether the caller may change it.
-- [ ] 6.4 `layouts.set`. Verify: "A moderator sets the layout", "A member cannot set the layout", "Two
-      writes from the same version".
+- [ ] 6.3 `layouts.get`. Verify: with and without a layout, and whether the
+      caller may change it, which logs no denial.
+- [ ] 6.4 `layouts.set`. Verify: "A moderator sets the layout", "A member cannot set the layout", "Two writes from the same version", and two first
+      writes at the same time.
 - [ ] 6.5 `layouts.reset`. Verify: the next read has no layout; the audit event is emitted.
 
 ### 7. Saved view operations (D5)
 
-- [ ] 7.1 The view's parser: name, `config` and `formatVersion`. Verify: unit tests.
+- [ ] 7.1 The view's parser: id, name, `config` and `formatVersion`. Verify: unit tests, with unsafe
+      keys, the limits of D4 and an id that is not a UUID.
 - [ ] 7.2 `views.create`, personal and shared. Verify: "A member cannot share a view", and the owner
       never comes from the input.
 - [ ] 7.3 The limits. Verify: "The limit of views", with two requests at the same time.
-- [ ] 7.4 `views.list` and `views.get`. Verify: "A personal view of another user is not found".
+- [ ] 7.4 `views.list` and `views.get`. Verify: "A list never shows another person's view", and "A
+      personal view of another user is not found" with a missing id, another person's and another
+      tenant's, as a member, a moderator and an administrator.
 - [ ] 7.5 `views.update` and `views.delete`. Verify: versions, the same not-found answer for
-      another person's view, and "A disabled user".
+      another person's view, "A moderator of another blueprint" and "A disabled user".
 
 ### 8. Appearance operations (D6)
 
-- [ ] 8.1 The parser: display name, icon and banner. Verify: unit tests.
+- [ ] 8.1 The parser: display name, icon and banner. Verify: unit tests, with unsafe keys and the
+      size limit.
 - [ ] 8.2 `appearance.get`. Verify: a tenant with none gets an empty one; a member can read it.
 - [ ] 8.3 `appearance.set`. Verify: "A member cannot change the appearance", versions and the audit
       event.
