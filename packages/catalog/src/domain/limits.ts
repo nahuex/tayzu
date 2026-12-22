@@ -34,6 +34,12 @@ export interface CatalogLimits {
     defaultLimit: number;
     maxLimit: number;
   };
+  /** 047 design D4; a saved view's config has the same two limits (D5). */
+  layout: { maxItems: number; maxBytes: number };
+  /** 047 design D5. */
+  savedViews: { maxPersonalPerBlueprint: number; maxSharedPerBlueprint: number };
+  /** 047 design D6. */
+  appearance: { maxBytes: number };
 }
 
 /** A deep-partial override tree, `RegExp` leaves left as-is (never recursed into). */
@@ -60,6 +66,9 @@ export const defaultCatalogLimits: CatalogLimits = {
   detach: { maxReferrers: 1000 },
   cursor: { maxLength: 512 },
   search: { minQueryLength: 2, maxQueryLength: 100, defaultLimit: 20, maxLimit: 50 },
+  layout: { maxItems: 256, maxBytes: 64 * KIB },
+  savedViews: { maxPersonalPerBlueprint: 50, maxSharedPerBlueprint: 50 },
+  appearance: { maxBytes: 8 * KIB },
 };
 
 function isPositiveInteger(value: unknown): value is number {

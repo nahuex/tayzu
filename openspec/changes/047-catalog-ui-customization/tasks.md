@@ -62,9 +62,9 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 6. Layout operations (D4)
 
-- [ ] 6.1 The layout document's parser and limits. Verify: unit tests, unsafe keys and unknown ids
+- [x] 6.1 The layout document's parser and limits. Verify: unit tests, unsafe keys and unknown ids
       included.
-- [ ] 6.2 The pure resolution of a stored layout against a blueprint. Verify: "A property removed from
+- [x] 6.2 The pure resolution of a stored layout against a blueprint. Verify: "A property removed from
       the blueprint".
 - [ ] 6.3 `layouts.get`. Verify: with and without a layout, and whether the
       caller may change it, which logs no denial.
@@ -74,7 +74,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 7. Saved view operations (D5)
 
-- [ ] 7.1 The view's parser: id, name, `config` and `formatVersion`. Verify: unit tests, with unsafe
+- [x] 7.1 The view's parser: id, name, `config` and `formatVersion`. Verify: unit tests, with unsafe
       keys, the limits of D4 and an id that is not a UUID.
 - [ ] 7.2 `views.create`, personal and shared. Verify: "A member cannot share a view", and the owner
       never comes from the input.
@@ -87,7 +87,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 8. Appearance operations (D6)
 
-- [ ] 8.1 The parser: display name, icon and banner. Verify: unit tests, with unsafe keys and the
+- [x] 8.1 The parser: display name, icon and banner. Verify: unit tests, with unsafe keys and the
       size limit.
 - [ ] 8.2 `appearance.get`. Verify: a tenant with none gets an empty one; a member can read it.
 - [ ] 8.3 `appearance.set`. Verify: "A member cannot change the appearance", versions and the audit

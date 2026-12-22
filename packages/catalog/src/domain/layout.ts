@@ -1,0 +1,225 @@
+/**
+ * The page layout of a blueprint (047 design D4): the parser of the document,
+ * the check of its ids against the blueprint, and the resolution of a stored
+ * layout on read. Every function here is pure.
+ */
+import type { ParsedBlueprintDefinition } from './blueprint-definition.js';
+import {
+  invalidField,
+  isRecord,
+  limitExceeded,
+  parseDocument,
+  parseObject,
+} from './customization-document.js';
+import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
+import type { EntitySortField, EntitySortOrder } from './pagination.js';
+
+export interface LayoutItem {
+  id: string;
+  hidden: boolean;
+}
+
+export interface LayoutSort {
+  field: string;
+  order: EntitySortOrder;
+}
+
+/** A layout as written: every part is optional. */
+export interface CatalogLayout {
+  table?: { columns?: LayoutItem[]; sort?: LayoutSort };
+  details?: { properties?: LayoutItem[]; hideEmpty?: boolean };
+}
+
+/** A layout as read: every column and property the blueprint has, once. */
+export interface ResolvedLayout {
+  table: { columns: LayoutItem[]; sort?: LayoutSort };
+  details: { properties: LayoutItem[]; hideEmpty: boolean };
+}
+
+/** The part of a blueprint that layout ids refer to. */
+export type LayoutBlueprint = Pick<
+  ParsedBlueprintDefinition,
+  'schema' | 'statusSchema' | 'relations'
+>;
+
+/** The link to the entity, so it is always shown. */
+const IDENTIFIER_COLUMN = 'identifier';
+
+const SORT_FIELDS: readonly string[] = [
+  'identifier',
+  'title',
+  'updatedAt',
+] satisfies EntitySortField[];
+
+function isSortOrder(value: unknown): value is EntitySortOrder {
+  return value === 'asc' || value === 'desc';
+}
+
+/** Parses a list of items. Whether the blueprint has the ids is not known here. */
+export function parseLayoutItems(
+  value: unknown,
+  path: string,
+  limits: CatalogLimits,
+): LayoutItem[] {
+  if (!Array.isArray(value)) invalidField(path, 'Value must be a list');
+  if (value.length > limits.layout.maxItems) {
+    limitExceeded('layout.maxItems', 'List exceeds the item limit');
+  }
+
+  const seen = new Set<string>();
+  return value.map((raw: unknown, index) => {
+    const itemPath = `${path}/${String(index)}`;
+    const { id, hidden } = parseObject(raw, itemPath, ['id', 'hidden']);
+    if (typeof id !== 'string') invalidField(`${itemPath}/id`, 'Id must be text');
+    if (seen.has(id)) invalidField(`${itemPath}/id`, 'Id is repeated');
+    seen.add(id);
+    if (typeof hidden !== 'boolean') {
+      invalidField(`${itemPath}/hidden`, 'Hidden must be true or false');
+    }
+    if (hidden && id === IDENTIFIER_COLUMN) {
+      invalidField(`${itemPath}/hidden`, 'The identifier cannot be hidden');
+    }
+    return { id, hidden };
+  });
+}
+
+/** Parses a sort. `assertLayoutIds` checks that its field can be sorted by. */
+export function parseLayoutSort(value: unknown, path: string): LayoutSort {
+  const { field, order } = parseObject(value, path, ['field', 'order']);
+  if (typeof field !== 'string') invalidField(`${path}/field`, 'Sort field must be text');
+  if (!isSortOrder(order)) invalidField(`${path}/order`, 'Sort order must be asc or desc');
+  return { field, order };
+}
+
+function parseTable(value: unknown, limits: CatalogLimits): CatalogLayout['table'] {
+  const { columns, sort } = parseObject(value, '/table', ['columns', 'sort']);
+  return {
+    ...(columns !== undefined && { columns: parseLayoutItems(columns, '/table/columns', limits) }),
+    ...(sort !== undefined && { sort: parseLayoutSort(sort, '/table/sort') }),
+  };
+}
+
+function parseDetails(value: unknown, limits: CatalogLimits): CatalogLayout['details'] {
+  const { properties, hideEmpty } = parseObject(value, '/details', ['properties', 'hideEmpty']);
+  if (hideEmpty !== undefined && typeof hideEmpty !== 'boolean') {
+    invalidField('/details/hideEmpty', 'hideEmpty must be true or false');
+  }
+  return {
+    ...(properties !== undefined && {
+      properties: parseLayoutItems(properties, '/details/properties', limits),
+    }),
+    ...(hideEmpty !== undefined && { hideEmpty }),
+  };
+}
+
+/** Parses an untrusted layout document; `assertLayoutIds` checks its ids. */
+export function parseLayout(
+  input: unknown,
+  limits: CatalogLimits = defaultCatalogLimits,
+): CatalogLayout {
+  const document = parseDocument(input, 'layout', limits);
+  const { table, details } = parseObject(document, '', ['table', 'details']);
+  return {
+    ...(table !== undefined && { table: parseTable(table, limits) }),
+    ...(details !== undefined && { details: parseDetails(details, limits) }),
+  };
+}
+
+function prefixed(prefix: string, record: Readonly<Record<string, unknown>> = {}): string[] {
+  return Object.keys(record).map((name) => `${prefix}:${name}`);
+}
+
+/** The column ids of a blueprint, in the default order. */
+function columnIds(blueprint: LayoutBlueprint): string[] {
+  return [
+    IDENTIFIER_COLUMN,
+    'title',
+    ...prefixed('property', blueprint.schema.properties),
+    ...prefixed('relation', blueprint.relations),
+    'updatedAt',
+  ];
+}
+
+/** The ids of the details of a blueprint, in the default order. */
+function detailIds(blueprint: LayoutBlueprint): string[] {
+  return [
+    ...prefixed('property', blueprint.schema.properties),
+    ...prefixed('status', blueprint.statusSchema?.properties),
+  ];
+}
+
+function assertKnownIds(
+  items: readonly LayoutItem[] | undefined,
+  known: readonly string[],
+  path: string,
+): void {
+  const ids = new Set(known);
+  for (const [index, { id }] of (items ?? []).entries()) {
+    if (!ids.has(id)) {
+      invalidField(`${path}/${String(index)}/id`, 'Id is not in the blueprint');
+    }
+  }
+}
+
+/** Refuses an id or a sort field the blueprint does not have (on write only). */
+export function assertLayoutIds(layout: CatalogLayout, blueprint: LayoutBlueprint): void {
+  const { table, details } = layout;
+  assertKnownIds(table?.columns, columnIds(blueprint), '/table/columns');
+  if (table?.sort !== undefined && !SORT_FIELDS.includes(table.sort.field)) {
+    invalidField('/table/sort/field', 'Entities cannot be sorted by this field');
+  }
+  assertKnownIds(details?.properties, detailIds(blueprint), '/details/properties');
+}
+
+/**
+ * The stored items the blueprint still has, in their order, then the ones the
+ * layout does not name, shown. The first of two items with the same id wins.
+ */
+function resolveItems(stored: unknown, known: readonly string[]): LayoutItem[] {
+  const pending = new Set(known);
+  const items: LayoutItem[] = [];
+  for (const item of Array.isArray(stored) ? (stored as unknown[]) : []) {
+    if (!isRecord(item)) continue;
+    const { id, hidden } = item;
+    if (typeof id !== 'string' || typeof hidden !== 'boolean' || !pending.delete(id)) continue;
+    items.push({ id, hidden: hidden && id !== IDENTIFIER_COLUMN });
+  }
+  return [...items, ...Array.from(pending, (id) => ({ id, hidden: false }))];
+}
+
+function resolveSort(stored: unknown): LayoutSort | undefined {
+  if (!isRecord(stored)) return undefined;
+  const { field, order } = stored;
+  if (typeof field !== 'string' || !SORT_FIELDS.includes(field) || !isSortOrder(order)) {
+    return undefined;
+  }
+  return { field, order };
+}
+
+/**
+ * Applies a stored layout to the blueprint as it is now. It never throws: a
+ * layout is presentation only, so any part that is malformed or that the
+ * blueprint no longer has counts as absent.
+ */
+export function resolveLayout(
+  layout: CatalogLayout | undefined,
+  blueprint: LayoutBlueprint,
+): ResolvedLayout {
+  // The type is what was written; the row is read as untrusted.
+  const stored: unknown = layout;
+  const document = isRecord(stored) ? stored : {};
+  const table = isRecord(document['table']) ? document['table'] : {};
+  const details = isRecord(document['details']) ? document['details'] : {};
+
+  const sort = resolveSort(table['sort']);
+  return {
+    table: {
+      columns: resolveItems(table['columns'], columnIds(blueprint)),
+      ...(sort && { sort }),
+    },
+    details: {
+      properties: resolveItems(details['properties'], detailIds(blueprint)),
+      hideEmpty: details['hideEmpty'] === true,
+    },
+  };
+}

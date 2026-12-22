@@ -93,6 +93,10 @@ foreign key that cascades), `layout jsonb`, `version`, and who changed it and wh
   the server decides again on the write.
 - Unknown ids are refused on write. On read, ids the blueprint no longer has are left out and new ones
   go last, shown. A blueprint update therefore never fails or rewrites a layout.
+- Column ids are `identifier`, `title`, `property:<name>`, `relation:<identifier>` and `updatedAt`.
+  Details ids are `property:<name>` and `status:<name>`. A status property is not a column, as in
+  `003`. The sort fields are `identifier`, `title` and `updatedAt`. **Orchestrator choice, open to
+  Checkpoint 2.**
 - `identifier` cannot be hidden, because it is the link to the entity.
 - `details` covers the spec and the status properties, whose keys are unique across both; each region
   keeps its own.
