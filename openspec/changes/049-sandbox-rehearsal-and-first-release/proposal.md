@@ -1,6 +1,7 @@
 # Proposal: 049-sandbox-rehearsal-and-first-release
 
-**Status:** waiting for Checkpoint 1. The open questions OQ1 to OQ3 of `design.md` are asked in chat.
+**Status:** Checkpoint 1 approved by the human in chat on 2026-12-22, with OQ1 to OQ3 answered
+(`design.md` Q11 to Q14).
 
 ## Why
 

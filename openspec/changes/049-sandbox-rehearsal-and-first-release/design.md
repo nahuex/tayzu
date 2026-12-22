@@ -286,26 +286,17 @@ previous year's improvement items that `046` handed over.
 | Q2 | Who is the second human | Not named yet. Part B's first gate, as `046` Q49 says. Answered by the human in chat on 2026-12-22. |
 | Q3 | Is the relay vendor chosen | Not yet. An entry condition of Part B; the owner chooses from Visma's contracted vendors (`050` Q22). Answered by the human in chat on 2026-12-22. |
 | Q4 | What comes next if the inputs take time | `047-catalog-ui-customization`, which needs no Azure. Answered by the human in chat on 2026-12-22, recommended option. Whether Part A goes before it is OQ3. |
-| Q5 | How the first apply runs without a registry (B1, B2) | An `infrastructure_only` dispatch (D2). **Orchestrator choice, open to Checkpoint 1.** |
-| Q6 | How the relay's values reach the plan (B3) | GitHub environment variables, removed from the committed files, with one channel per variable enforced by a test (D3). **Orchestrator choice, open to Checkpoint 1.** |
-| Q7 | How the switches are turned (B4) | Committed per environment, changed by reviewed pull request, with their order enforced (D3, D4). **Orchestrator choice, open to Checkpoint 1.** |
-| Q8 | The runbook's order (B5) | Each environment's apply split into two gates; the sandbox mounted before the gates that need its identity routes, which narrows `046` Q18 for the sandbox only (D5). **Orchestrator choice, open to Checkpoint 1.** |
-| Q9 | Rehearsal tools | Small `tsx` scripts and committed queries, no load-testing dependency (D8). **Orchestrator choice, open to Checkpoint 1.** |
-| Q10 | The `050` G4 ticket | Closed here (D9). **Orchestrator choice, open to Checkpoint 1.** |
+| Q5 | How the first apply runs without a registry (B1, B2) | An `infrastructure_only` dispatch (D2). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-22.** |
+| Q6 | How the relay's values reach the plan (B3) | GitHub environment variables, removed from the committed files, with one channel per variable enforced by a test (D3). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-22.** |
+| Q7 | How the switches are turned (B4) | Committed per environment, changed by reviewed pull request, with their order enforced (D3, D4). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-22.** |
+| Q8 | The runbook's order (B5) | Each environment's apply split into two gates; the sandbox mounted before the gates that need its identity routes, which narrows `046` Q18 for the sandbox only (D5). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-22.** |
+| Q9 | Rehearsal tools | Small `tsx` scripts and committed queries, no load-testing dependency (D8). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-22.** |
+| Q10 | The `050` G4 ticket | Closed here (D9). **Orchestrator choice, accepted at Checkpoint 1 on 2026-12-22.** |
+| Q11 | Where the evidence goes (OQ1) | A private location in Visma's Microsoft 365 or another store the owner controls, with only the index in this repository, which stays public (D7). Answered by the human in chat on 2026-12-22, recommended option. |
+| Q12 | One subscription or two (OQ2) | Two, sandbox and production, so `defender_plans_enabled` stays on in both files. Answered by the human in chat on 2026-12-22, recommended option. |
+| Q13 | The order of Part A and `047` (OQ3) | Part A now, then `047` until the entry conditions hold, then Part B; `openspec/project.md` is amended (task 6.1). Answered by the human in chat on 2026-12-22, recommended option. |
+| Q14 | Checkpoint 1 | Approved by the human in chat on 2026-12-22, with Q5 to Q10 and the earlier sandbox mount of D5. |
 
 ## Open Questions
 
-- **OQ1. Where does the evidence go, given that the repository is public?** (a) A private location in
-  Visma's Microsoft 365 or another store the owner controls, with only the index here
-  (recommended: nothing about the deployed platform is published, and the reviewers of a public
-  repository's environments keep working); (b) a separate private GitHub repository; (c) make this
-  repository private, which first needs a check that its GitHub plan offers required reviewers for
-  private repositories, since every approval gate depends on them.
-- **OQ2. One subscription or two?** (a) Two, sandbox and production (recommended: it isolates the
-  sandbox's rights and spending, and the subscription-wide Defender plans and budget have one owner
-  each, as `openspec/project.md` assumes); (b) one, with `defender_plans_enabled` turned off in the
-  sandbox (`046` Q107).
-- **OQ3. In which order do Part A and `047` run?** (a) Part A now, then `047` until the entry
-  conditions hold (recommended: Part A is short, its findings are fresh, and the first apply is then
-  ready on the day the inputs exist); (b) `047` first, and all of `049` when the inputs exist. Either
-  way the execution order in `openspec/project.md` is amended.
+None. OQ1 to OQ3 were answered by the human in chat on 2026-12-22 (Q11 to Q13).

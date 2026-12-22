@@ -87,7 +87,7 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
 
 ### 6. Close Part A
 
-- [ ] 6.1 _(setup)_ Amend `openspec/project.md` with the execution order OQ3 decides. Verify: the
+- [x] 6.1 _(setup)_ Amend `openspec/project.md` with the execution order OQ3 decides. Verify: the
       amendment is dated and names the Resolved decision.
 - [ ] 6.2 _(setup)_ `pnpm ci:local`, the full test suite and `infra-check.sh` (still nine skipped
       checks), the `observability-auditor` (no new name), Mode A again and `/security-review`.

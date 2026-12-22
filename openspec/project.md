@@ -424,7 +424,12 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 `049-sandbox-rehearsal-and-first-release`
 (`002 -> 043 -> 044 -> 045 -> 003 -> 048 -> 046 -> 050 -> 049`; `044` was added on the
 same day, see D10, `045` on 2026-10-07, see D12, and `046` and `047` on 2026-11-18,
-see D13, `048` on 2026-11-27, see D14, `049` on 2026-11-30, see D15, and `050` before `049` on 2026-12-21, see D16). `047-catalog-ui-customization` runs later, after `003`. The numeric IDs in this table are
+see D13, `048` on 2026-11-27, see D14, `049` on 2026-11-30, see D15, and `050` before `049` on 2026-12-21, see D16). **Amended 2026-12-22 (`049` Q13, approved by the
+human):** `049` runs in two parts. Its Part A, which needs no Azure, runs first; then
+`047-catalog-ui-customization`, which depends only on `003`; then `049`'s Part B, the rehearsal and
+the release, once the Azure subscriptions, the second human and the relay vendor exist
+(`050 -> 049 Part A -> 047 -> 049 Part B`). If those exist earlier, Part B may start before `047`
+ends. The numeric IDs in this table are
 labels, not a sequencing rule — `043` was deliberately given a new id instead
 of renumbering the rest of the roadmap, and its real execution order is this
 dependency chain, not its position in the table.
