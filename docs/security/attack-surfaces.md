@@ -752,6 +752,11 @@ and DMARC.
 - **Downgrade.** A network attacker cannot strip STARTTLS or read the
   credential: on port 587 TLS is required before `AUTH`, and the certificate
   and host name are verified ([Cryptographic inventory](crypto-inventory.md)).
+- **Smoke script.** `smtp-email-smoke.ts` sends to the `SMOKE_RECIPIENT` the
+  operator names, without the recipient-domain allowlist. It runs only from the
+  operator path under PIM, sends one fixed template with no link, and prints
+  only `ok` or the failure class, so it cannot carry tenant content (`050` D3,
+  SSA re-run G3).
 
 ## Email and phishing (SEC11)
 

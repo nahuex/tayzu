@@ -735,7 +735,7 @@ sets once that person is named (Q49).
   `Microsoft.Authorization/roleDefinitions/read`, `/write` and `/delete`
   (Q92), because Contributor excludes `Microsoft.Authorization/*/Write` and
   Role Based Access Control Administrator writes only assignments, so without
-  it the apply could not create the five custom roles of the IaC. Its
+  it the apply could not create the four custom roles of the IaC. Its
   bootstrap rights also cover the subscription-level resources of D16 (the
   Defender for Cloud plans, the Activity Log diagnostic setting and the
   budget); the design names no role for them, so the bootstrap records the
