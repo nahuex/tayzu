@@ -247,7 +247,7 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       `release-checklist.test.ts` "the relay vendor gate is the first email gate, every `G-EMAIL-*`
       gate has an evidence field, and no ACS gate remains" (spec "Every Azure-only gate is in the
       checklist").
-- [ ] 5.6 _(setup)_ Per Q24 (OQ3 answered on 2026-12-21): amend `openspec/project.md` D16, `049`'s row
+- [x] 5.6 _(setup)_ Per Q24 (OQ3 answered on 2026-12-21): amend `openspec/project.md` D16, `049`'s row
       (depends on `046`, `050`) and the execution order (`... -> 046 -> 050 -> 049`) with the date and
       the approval. Verify: the diff of `openspec/project.md` is limited to those lines and quoted in
       the PR description with the approval.
