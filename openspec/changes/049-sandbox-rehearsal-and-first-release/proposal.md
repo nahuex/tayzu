@@ -19,9 +19,11 @@ split into a part that needs none of them (Part A) and a part that waits for all
 
 **Part A, offline, built and merged first:**
 
-- **The first apply of an environment can run.** The deployment workflow gains an
-  infrastructure-only dispatch that builds no image and makes no release, because the registry the
-  images are pushed to is created by that same apply.
+- **The first apply of an environment can run.** The deployment workflow gains a dispatch scope:
+  infrastructure only, images only, or everything. The registry the images are pushed to is created
+  by the first apply, so that apply needs no image.
+- **The public logs show less.** The notification addresses and the budget become masked secrets, and
+  the update commands discard their output.
 - **Every environment input has exactly one channel.** The relay host, SPF include, DKIM records,
   domain-verification values and recipient allowlist leave the committed variables files, where the
   repository's own rule forbids host names and where a committed empty value overrides the
@@ -57,7 +59,8 @@ None.
 - `platform-deployment`: the infrastructure-only first apply; one channel per environment input;
   the relay values' channel; the staged switches; the order, the production repeats and the
   evidence index of the release checklist; the outside-in verification of a deployed environment.
-- `identity-lifecycle-and-org-admin`: outbound email accepts only plain ASCII addresses.
+- `identity-lifecycle-and-org-admin`: outbound email accepts only plain ASCII addresses; the
+  rehearsal sandbox may mount the identity routes while only the checks that need them are open.
 
 ## Impact
 

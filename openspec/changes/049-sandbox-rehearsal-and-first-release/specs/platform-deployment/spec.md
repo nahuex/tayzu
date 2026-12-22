@@ -87,8 +87,10 @@ identity that applies MUST NOT be able to grant roles to people or to the pipeli
 identities. A release MUST build and push the images, run the migrations as the migration role
 from inside the environment's network and stop if they fail, and only then update the jobs and the
 API revision. The first apply of an environment creates the registry its images need, so the
-workflow MUST offer a dispatch that only plans and applies, with the same approvals, and that
-builds no image and makes no release. The workflow MUST do nothing until it is explicitly enabled.
+workflow MUST offer a dispatch that only plans and applies and one that only pushes images, each
+with the same approvals. A dispatched plan MUST run only for a commit whose IaC checks passed. The
+workflow's public output MUST NOT show a notification address, a budget amount or a deployed
+resource's full definition. The workflow MUST do nothing until it is explicitly enabled.
 
 #### Scenario: An apply waits for a human
 
@@ -112,8 +114,18 @@ builds no image and makes no release. The workflow MUST do nothing until it is e
 
 #### Scenario: The first apply needs no image
 
-- **WHEN** the workflow is dispatched for infrastructure only
+- **WHEN** the workflow is dispatched with the infrastructure scope
 - **THEN** the image and release jobs are skipped, the plan sets no image, and the apply still waits for its approval and applies that plan file
+
+#### Scenario: The first images are pushed without a deployment
+
+- **WHEN** the workflow is dispatched with the images scope
+- **THEN** only the image job runs, and no plan, apply or release does
+
+#### Scenario: The public logs show no address and no resource definition
+
+- **WHEN** the deployment workflow's text is checked
+- **THEN** the notification addresses and the budget come from secrets, and every command that updates an app or a job discards its output
 
 #### Scenario: A failed plan never reaches the apply
 
@@ -125,8 +137,10 @@ builds no image and makes no release. The workflow MUST do nothing until it is e
 The repository MUST hold a release checklist and a rehearsal runbook that list every gate that can
 only be verified in a deployed environment, each with the evidence to record, the person who
 records it and the order in which it runs, ending with the identity mount switch. The order MUST be
-one a person can follow: no gate MAY depend on a later one, so the apply that creates the workloads
-comes after the steps that create their secrets and database role. Every gate whose result depends
+one a person can follow: no gate MAY need evidence that a later gate produces, so the apply that
+creates the workloads comes after the steps that create their secrets and database role. In the
+sandbox, the mount switch MUST come after every gate that can be proven with the identity routes
+unmounted. Every gate whose result depends
 on the environment MUST appear for production too, with its own evidence. Evidence MUST be kept
 outside the public repository; the repository MUST hold an index with each gate's result, date and
 an opaque reference, and no detail of the deployed platform.
@@ -140,6 +154,11 @@ an opaque reference, and no detail of the deployed platform.
 
 - **WHEN** the order of the runbook's gates is checked
 - **THEN** in each environment the infrastructure apply comes first, then the database role and secret gates, then the workloads apply
+
+#### Scenario: Only the gates that need the routes follow the sandbox mount
+
+- **WHEN** the gates after the sandbox's mount switch are listed
+- **THEN** they are the received invitation, the password-reset timing and the scan of the deployed sandbox, and no other
 
 #### Scenario: Production repeats the per-environment gates
 

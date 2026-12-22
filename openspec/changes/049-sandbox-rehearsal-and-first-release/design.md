@@ -73,30 +73,39 @@ runnable, and the specs would be split over two changes. (OQ3)
 | The second human's GitHub account, and their agreement to review every plan and apply | Owner | Group 7 |
 | The relay vendor, accepted against `G-EMAIL-RELAY-VENDOR` | Owner | Group 7 |
 | The public host name of each environment, and who delegates its DNS zone | Owner | Group 7 |
-| The Visma Connect test client, then the production client | Owner | Groups 8 and 9 |
+| The Visma Connect test client, then the production client | Owner | Group 7, then task 9.1 |
 | The PIM operator group and a second approver for its activation | Owner | Group 7 |
 | The date the owner completed the annual security training (`046` Q120) | Owner | Group 10 |
 
-### D2. An infrastructure-only dispatch (B1, B2)
+### D2. The scope of a dispatch (B1, B2)
 
-`deploy.yml` gains a boolean input `infrastructure_only`, default `false`. When it is `true`:
+`deploy.yml` gains a choice input `scope`:
 
-- `images` and `release` are skipped, and the plan's "Take the pushed images" step does not run, so
-  the three image variables stay unset, as `046` Q116 already allows;
-- `plan` and `apply` run unchanged, with the same environments, reviewers and encrypted plan file.
+| Scope | Jobs that run | Used for |
+| --- | --- | --- |
+| `full` (default) | `images`, `plan`, `apply`, `release` | Every normal deployment, as today |
+| `infrastructure` | `plan`, `apply` | The first apply of an environment. The three image variables stay unset, as `046` Q116 allows |
+| `images` | `images` | The first push to the new registry, so that the pull request that turns on `workload_secrets_ready` finds the `master` tag and its plan can pass |
 
-GitHub skips a job when any job earlier in its `needs` chain was skipped, unless its condition says
-otherwise. `apply` therefore requires `needs.plan.result == 'success'` explicitly behind a status
-function, so it runs after a skipped `images` job and never after a failed or cancelled plan.
+Every scope keeps the same GitHub environments, reviewers, `master`-only rule and encrypted plan file.
 
-The input is compared in `if:` expressions only and never reaches a shell (`046` D9, N5).
+GitHub skips a job when any job earlier in its `needs` chain was skipped, unless its condition uses a
+status function. The conditions are therefore explicit: `plan` runs on a dispatch only when `images`
+succeeded (`full`) or was skipped by `infrastructure`; `apply` requires
+`!cancelled() && needs.plan.result == 'success'`; `release` requires both the apply and the images to
+have succeeded.
 
-An apply with `infrastructure_only` in an environment that already runs is harmless: OpenTofu
-ignores image changes, and the plan is reviewed as always.
+Skipping `images` would also skip the only check that CI passed for the commit (`046` Q117 F3), so on
+a dispatch the plan job itself requires CI's IaC job to have concluded `success` for that commit.
+
+The input is compared in `if:` expressions only and never reaches a shell (`046` D9, N5). An
+`infrastructure` dispatch in an environment whose workloads are on fails its plan, because the module
+preconditions require the images; it fails closed and changes nothing.
 
 _Alternatives_: create the registry in the bootstrap (rejected: it would leave the IaC, its policies
 and its drift detection); make the push tolerate a missing registry (rejected: it would hide a real
-push failure in every later release).
+push failure in every later release); a boolean input (rejected: the pull request that turns on the
+workloads would always show a failed plan).
 
 ### D3. One channel per input (B3, B4)
 
@@ -105,19 +114,23 @@ Every root variable reaches a plan through exactly one channel:
 | Channel | Which variables | Rule |
 | --- | --- | --- |
 | The committed variables file | Sizes, thresholds, switches: nothing that names a host, an address or an identity | Set in both files; the workflow passes no `TF_VAR_*` for it |
-| A variable of the `plan-<env>` GitHub environment | Everything `046` D1 calls uncommitted, and now the relay's values | No default, absent from both files, passed by the workflow |
+| A variable of the `plan-<env>` GitHub environment | Identifiers and host names: everything `046` D1 calls uncommitted except the next row, and now the relay's values | No default, absent from both files, passed by the workflow |
+| A secret of the `plan-<env>` GitHub environment | `alert_owner_email`, `alert_gsoc_email`, `monthly_budget_amount` | As above, but masked in the public logs (D7) |
 | A secret of the `deploy-<env>` GitHub environment | `database_administrator_password` only (`046` Q74) | Unchanged |
 | Written by the workflow | The three image digests (`046` Q116) | Unchanged |
 
 - `smtp_host`, `email_recipient_domain_allowlist`, `email_spf_include`, `email_dkim_records` and
   `email_domain_verification_values` move to the second channel and lose their defaults. A value
-  missing in GitHub arrives as an empty string: the host's validation refuses it and a list or map
-  does not parse, so the plan fails closed. "None" is written explicitly, as `[]` or `{}`.
+  missing in GitHub arrives as an empty string: the validations of the host and of the SPF include
+  refuse it (the second stops accepting an empty value), and a list or map does not parse, so the
+  plan fails closed. "None" is written explicitly, as `[]` or `{}`.
 - `smtp_port` and `email_provider_failure_threshold` stay committed.
 - `mount_identity_routes` (`false`) and the new `password_reset_min_response_ms` (`400`) are
   committed in both files. The API receives the second as `PASSWORD_RESET_MIN_RESPONSE_MS`.
 - The exemption `050` gave the relay's key names in `infra-environments.test.ts` shrinks to
-  `smtp_port`.
+  `smtp_port`. The static checks read only the variables files, so the task that moves the values
+  confirms that the relay's Checkov policy still sees its records and that the skipped checks stay
+  at nine.
 
 A test reads the root variables, both files and the workflow, and fails when a variable has no
 channel or two. This is what would have caught B3 and B4.
@@ -128,42 +141,71 @@ the repository, and the repository is public.
 ### D4. Staged switches
 
 `workload_secrets_ready`, `mount_identity_routes` and `purge_job_enabled` change during Part B, each
-through a reviewed pull request that touches one environment's file. The test that pins them today
-to `false` becomes a table of the expected stage of each environment, so a change of a switch needs
-a change of the table in the same pull request. The order is an invariant: `mount_identity_routes`
-and `purge_job_enabled` are refused while `workload_secrets_ready` is false.
+through a reviewed pull request that touches one environment's file. One table holds the expected
+stage of each environment, and every test that pins a switch to `false` today
+(`infra-environments.test.ts`, `infra-workloads.test.ts`) reads it, so a change of a switch needs a
+change of the table in the same pull request. The order is an invariant: `mount_identity_routes` and
+`purge_job_enabled` are refused while `workload_secrets_ready` is false.
 
 ### D5. The order of the runbook (B5)
 
-`G-APPLY-SANDBOX` becomes two gates, and the global order becomes:
+A gate whose evidence comes from two moments becomes two gates:
 
-1. The second human, the bootstrap, the state controls, the GitHub settings, the relay vendor.
-2. `G-APPLY-SANDBOX-INFRASTRUCTURE`: the infrastructure-only dispatch, `workload_secrets_ready`
-   false. Then the checks that need only the infrastructure (state, DNS, encryption, Defender,
-   Entra administrator, operator path).
-3. Through the operator path: `tayzu_migrator` pre-created, the role passwords generated and stored,
-   the relay credential and the other secrets set.
-4. `G-APPLY-SANDBOX-WORKLOADS`: `workload_secrets_ready` true by pull request, then a full dispatch,
-   which also makes the first release and runs the migrations.
-5. The runtime roles' passwords set by `tayzu_migrator`, then every gate that needs a running
-   platform.
-6. `G-MOUNT-SANDBOX`.
+| Today | Before | After |
+| --- | --- | --- |
+| `G-APPLY-SANDBOX` | `G-APPLY-SANDBOX-INFRASTRUCTURE` | `G-APPLY-SANDBOX-WORKLOADS` |
+| `G-DB-CREATEROLE-REHEARSAL` | the same id: `tayzu_migrator` pre-created | `G-DB-FIRST-MIGRATION` |
+| `G-DB-ROLE-PASSWORDS` | the same id: generated and stored | `G-DB-ROLE-PASSWORDS-SET`: set on the roles by `tayzu_migrator` |
+| `G-EMAIL-SMTP-CREDENTIAL` | the same id: the secrets set | `G-EMAIL-SMTP-ROTATION`: one rotation with a confirmed send |
+| `G-EMAIL-SMTP-SMOKE` | the same id: the smoke script prints `ok` | `G-EMAIL-INVITATION`: an invitation received, and the revoked-credential alert |
 
-`G-DB-ROLE-PASSWORDS` keeps its id and covers both moments: values in Key Vault before the second
-apply, set on the roles after the first migration. `G-APPLY-PRODUCTION` is split in the same way.
-Gates that only the identity routes can prove (an invitation that reaches a mailbox, the
-password-reset timing, the Visma Connect run) need the routes mounted, so the sandbox is mounted
-before them, while it holds synthetic users only and accepts only allowlisted recipient domains.
-`G-MOUNT-SANDBOX` then moves ahead of those gates. This narrows `046` Q18, which mounted the
-sandbox after all the evidence; production keeps Q18 exactly.
+`G-APPLY-PRODUCTION` is split like the sandbox's. The sandbox order:
+
+1. **Inputs**: the second human, the bootstrap, the state controls, the GitHub settings, the relay
+   vendor, the Visma Connect test client.
+2. **Infrastructure**: the plan identity's check, `G-APPLY-SANDBOX-INFRASTRUCTURE`, then what it
+   created (rule set version, plan decryption, encryption drift, Entra administrator, decrypted
+   state, DNS and certificate, Private Link approval, Defender, Activity Log, operator path).
+3. **Secrets**: `tayzu_migrator`, the role passwords, the relay credential and every other secret,
+   through the operator path.
+4. **Workloads**: the `images` dispatch; `workload_secrets_ready` on by pull request;
+   `G-APPLY-SANDBOX-WORKLOADS`, a `full` dispatch that also releases; the first migration; the
+   passwords set on the roles; then the ingress, release, job, database and collector gates.
+5. **Everything provable with the routes unmounted**: edge, negative and telemetry gates; the smoke,
+   the rotation, SPF, DKIM and DMARC, and tracking off; the bootstrap CLI, the backfill and the
+   reconcile; the Visma Connect run and the SSO gates, which do not depend on the switch; `044`
+   gates 1 and 3; the unfilled items of task 1.2.
+6. **`G-MOUNT-SANDBOX`.**
+7. **Only what needs the routes**: `G-EMAIL-INVITATION`, `G-LOAD-I5` and `G-DAST-ZAP-SANDBOX`.
+
+Step 7 after step 6 narrows, **for the sandbox only**, `046` Q18, `044` gates 4 and 7, the note in
+`docs/security/dependencies.md` and the main spec's rule that every hand-off item is closed first.
+The reason is that a reset time, a scan of the routes and a real invitation cannot be observed while
+the routes do not exist; `043` and `044` already asked for the scan with the switch on. The sandbox
+then holds synthetic users only and sends only to allowlisted domains. Production keeps the rule
+exactly: its mount is the last step (Q15).
+
+Production starts with `G-ID-VISMA-PRODUCTION-CLIENT`, because the client id is an input of its first
+plan and its secret is needed before the workloads.
 
 ### D6. Production repeats
 
 The checklist gains one row per gate that must be proven again in production, instead of a list
-inside one row, so that each has its own evidence. It includes
-`G-EMAIL-SMTP-CREDENTIAL`, `G-EMAIL-SPF-DKIM-DMARC`, `G-EMAIL-TRACKING-OFF`, the edge probe of D8,
-`G-DB-RUNTIME-ROLE-ATTRIBUTES` and `G-TEL-ALERT-QUERIES-TEST-ALERT`. A repeated gate's id is the
-sandbox gate's with the suffix `-PROD`.
+inside one row, so that each has its own evidence. A repeated gate's id is the sandbox gate's with
+the suffix `-PROD`:
+
+- **Infrastructure**: `G-STATE-DECRYPTED-INSPECTION`, `G-PEER-ENCRYPTION-NO-DRIFT`,
+  `G-ENTRA-DB-ADMIN`, `G-DNS-CERTIFICATE`, `G-PRIVATE-LINK-APPROVAL`, `G-PLAT-DEFENDER`,
+  `G-TEL-ACTIVITY-LOG-EXPORT` (each subscription has its own, Q12), `G-PLAT-OPERATOR-PATH-PIM`.
+- **Database and jobs**: `G-DB-CREATEROLE-REHEARSAL`, `G-DB-ROLE-PASSWORDS`,
+  `G-DB-ROLE-PASSWORDS-SET`, `G-DB-RUNTIME-ROLE-ATTRIBUTES`, `G-PLAT-BOOTSTRAP-CLI-JIT`,
+  `G-DB-USER-BACKFILL-RECONCILE`. The first migration is `G-REL-MIGRATIONS-0016-0018`.
+- **Email**: `G-EMAIL-SMTP-CREDENTIAL`, `G-EMAIL-SMTP-SMOKE`, `G-EMAIL-SPF-DKIM-DMARC`,
+  `G-EMAIL-TRACKING-OFF`.
+- **Edge**: `G-INGRESS-N8`, `G-EDGE-TLS-HSTS`, `G-EDGE-DNS-DDOS`, `G-EDGE-XFF-SPOOF`,
+  `G-EDGE-HEADERS` and the four `G-NEG-*` gates.
+- **Telemetry**: `G-COLLECTOR-INGESTION`, `G-TEL-RECORDS-RETENTION`,
+  `G-TEL-ALERT-QUERIES-TEST-ALERT`.
 
 ### D7. Evidence stays private, its index is public (OQ1)
 
@@ -174,9 +216,14 @@ sandbox gate's with the suffix `-PROD`.
   opaque reference such as `EV-018`. It never holds a resource id, a host name or an output.
 - A test keeps the index and the two gate tables in step: the same gates in the same order, no row
   `pass` without a date and a reference, and no row `pass` while an earlier one is `pending`.
-- The workflow logs stay public, so the plan text is visible: resource names, identifiers and the
-  public host name, with sensitive variables masked. None of it is a secret, and the IaC is public
-  already. Recorded as a residual in `attack-surfaces.md`.
+- **The deployed-state SSA record** lists open weaknesses, so it is evidence: it goes to the private
+  location and only its index row is public (Q16).
+- **The workflow logs stay public.** The runner prints a job's `env` block in every step, and masks
+  secrets only; `sensitive = true` hides a value from the plan text, not from that block. The two
+  notification addresses and the budget therefore become secrets (D3), and every
+  `az containerapp ... update` runs with `--output none`, because it would print the whole resource.
+  What stays visible is resource names, identifiers, the public host name and the relay's public DNS
+  values. None is a secret; it is recorded as a residual in `attack-surfaces.md`.
 
 ### D8. Rehearsal tools
 
@@ -191,7 +238,8 @@ print names, status codes and durations, never a cookie, a token, an address or 
 | `queries/*.kql` | `G-TEL-*`, `G-COLLECTOR-*` | One query per telemetry gate, with what a pass looks like in its first comment. A test checks that each reads only declared tables and names, like the alert queries (`046` D11) |
 
 `dast.sh` gains `remote-scan`: the same pinned ZAP image, rules and passive scan against
-`DAST_REMOTE_URL`, without the local stack. It scans what an anonymous visitor reaches; the
+`DAST_REMOTE_URL`, without the local stack, followed by the probe of `044` D17, which `044` gate 4
+requires against the sandbox with the switch on. It scans what an anonymous visitor reaches; the
 authenticated API scan stays in CI, against the same commit.
 
 The timing of `G-LOAD-I5` is measured with `password_reset_min_response_ms` set to 1 in the sandbox,
@@ -227,7 +275,7 @@ telemetry. The evidence queries read only names the existing contracts declare.
 | Section | Applies | Part A | Part B |
 | --- | --- | --- | --- |
 | SEC01 Diagram | Yes | No component changes | The Azure components marked current, PNG exports regenerated |
-| SEC02 Attack surfaces | Yes | Public workflow logs recorded as a residual (D7) | The edge and negative probes, in both environments |
+| SEC02 Attack surfaces | Yes | Addresses and the budget masked in the public logs; the rest recorded as a residual (D7) | The edge and negative probes, in both environments |
 | SEC03 Access control | Yes | No policy change; no new role | PIM group, access review, refusals of non-members |
 | SEC04 Password storage | N/A | Unchanged | — |
 | SEC05 Cryptography | Yes | Unchanged | TLS report, `verify-full` against the real server |
@@ -250,12 +298,12 @@ previous year's improvement items that `046` handed over.
 
 - [The entry conditions may take weeks] → Part A does not wait for them, and the roadmap can continue
   with `047` meanwhile (OQ3).
-- [Part A changes a workflow that cannot be run] → Its text tests cover each condition, including the
-  skipped `images` job; the first dispatch proves it, and it only plans until a human approves.
+- [Part A changes a workflow that cannot be run] → Its text tests cover each condition, for every
+  scope and result; the first dispatch proves it, and it only plans until a human approves.
 - [Relay values typed into GitHub are not reviewed in a pull request] → The plan shows the DNS records
   and the relay host, and the second human approves that plan.
-- [The sandbox's identity routes are mounted before all the evidence] → Synthetic users only, an
-  allowlist of recipient domains, and the edge and database gates already passed (D5).
+- [The sandbox's identity routes are mounted before three gates] → Only the gates that need the
+  routes come after; synthetic users only and an allowlist of recipient domains (D5).
 - [The API runs before its database roles have passwords] → `/healthz` reads no database, so the
   release completes; until the operator sets the passwords every query fails closed. No user has the
   address yet.
@@ -296,6 +344,12 @@ previous year's improvement items that `046` handed over.
 | Q12 | One subscription or two (OQ2) | Two, sandbox and production, so `defender_plans_enabled` stays on in both files. Answered by the human in chat on 2026-12-22, recommended option. |
 | Q13 | The order of Part A and `047` (OQ3) | Part A now, then `047` until the entry conditions hold, then Part B; `openspec/project.md` is amended (task 6.1). Answered by the human in chat on 2026-12-22, recommended option. |
 | Q14 | Checkpoint 1 | Approved by the human in chat on 2026-12-22, with Q5 to Q10 and the earlier sandbox mount of D5. |
+| Q15 | Which gates may follow the sandbox's mount (SSA Mode A, gap 4) | The mount needs every gate that can be proven with the routes unmounted, among them TLS and HSTS, DDoS, the backfill and the reconcile, `044` gates 1 and 3, tracking off and DMARC. After it come only the reset timing, the DAST and the real invitation (D5). The option the human chose also listed the Visma Connect run after the mount; it does not depend on the switch, so it stays before it, which is stricter. Sandbox only. Answered by the human in chat on 2026-12-22, recommended option. |
+| Q16 | Where the deployed-state SSA record goes | The private location, with only its index row here (D7). Answered by the human in chat on 2026-12-22, recommended option. |
+| Q17 | Addresses in the public logs (SSA Mode A, gap 1) | `alert_owner_email`, `alert_gsoc_email` and `monthly_budget_amount` become secrets of `plan-<env>`, and the `az` updates print nothing (D3, D7). Amends `046` Q74's "only secret" and D9 b8 in the stricter direction. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q18 | Gates with evidence from two moments, and gates placed before what they read (SSA Mode A, gaps 2 and 3) | Split in two, and the order of D5. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q19 | A boolean or a scope for the dispatch (SSA Mode A, non-blocking) | A `scope` of `full`, `infrastructure` or `images`, and the plan checks CI's IaC job itself (D2). Refines Q5. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q20 | Tasks done as one cycle | 2.1, 2.2 and 2.4 edit one workflow and one test file, and their conditions depend on each other, so they are one red-green cycle and one commit; so are 2.3, 2.5, 2.6 and 2.7, which share the variables files. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 
 ## Open Questions
 

@@ -22,45 +22,50 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
 
 ### 1. Pre-assessment
 
-- [ ] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over this change's artifacts, and a drift
+- [x] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over this change's artifacts, and a drift
       check of the design's Context against `origin/master`. Ask every scope conflict in chat and
       record each answer as a Resolved decision. Verify: the report has zero open blocking gaps, or
       an explicit deferral.
 
 ### 2. Pipeline and inputs
 
-- [ ] 2.1 The `infrastructure_only` input (D2): `images` and `release` are skipped, the plan sets no
-      image, and the input appears in `if:` expressions only. Verify: `deploy-workflow.test.ts` "The
-      first apply needs no image", with a mutation for each condition.
-- [ ] 2.2 `apply` runs after a skipped `images` job and never after a failed, cancelled or skipped
-      plan; `release` never runs without a successful apply and pushed images (D2). Verify:
-      `deploy-workflow.test.ts` "A failed plan never reaches the apply", evaluating each job's
-      condition over every combination of results.
+- [ ] 2.1 The `scope` input (D2): which jobs each scope runs, no image set by `infrastructure`, and the
+      input in `if:` expressions only. Verify: `deploy-workflow.test.ts` "The first apply needs no
+      image" and "The first images are pushed without a deployment", with a mutation per condition.
+- [ ] 2.2 The jobs' conditions over every scope and every result of the earlier jobs, and the plan's
+      own check of CI's IaC job on a dispatch (D2). Verify: `deploy-workflow.test.ts` "A failed plan
+      never reaches the apply", evaluating each condition over the full table.
 - [ ] 2.3 The relay's five values leave both variables files, lose their defaults and are passed to
-      the plan from the environment's variables (D3). Verify: `infra-environments.test.ts` and
-      `deploy-workflow.test.ts` "supplies every uncommitted root variable", and `infra-email.test.ts`
-      "A missing relay value stops the plan" for an empty host.
-- [ ] 2.4 `mount_identity_routes` and `password_reset_min_response_ms` are committed in both files,
-      and the API receives the second (D3). Verify: the workloads tests' "The API receives the reset
-      response time", with the bounds of `apps/api/src/config.ts` (1 to 5000).
-- [ ] 2.5 The channel check over all root variables (D3). Verify: new `infra-input-channels.test.ts`
+      the plan from the environment's variables; an empty SPF include is refused (D3). Verify:
+      `infra-environments.test.ts` and `deploy-workflow.test.ts` "supplies every uncommitted root
+      variable", and `infra-email.test.ts` "A missing relay value stops the plan".
+- [ ] 2.4 The notification addresses and the budget come from secrets of `plan-<env>`, and every `az
+      containerapp ... update` discards its output (D3, D7). Verify: `deploy-workflow.test.ts` "The
+      public logs show no address and no resource definition".
+- [ ] 2.5 `mount_identity_routes` and `password_reset_min_response_ms` are committed in both files,
+      and the API receives the second (D3). Verify: `infra-workloads.test.ts` "The API receives the
+      reset response time", with the bounds of `apps/api/src/config.ts` (1 to 5000).
+- [ ] 2.6 The channel check over all root variables (D3). Verify: new `infra-input-channels.test.ts`
       "No input has two channels or none", which fails on copies that reproduce B3 and B4.
-- [ ] 2.6 The stage table and the order of the switches (D4). Verify: `infra-environments.test.ts` "A
-      switch changed alone is refused" and "The identity routes wait for the workloads".
+- [ ] 2.7 The stage table and the order of the switches (D4), read by every test that pins a switch
+      today. Verify: `infra-environments.test.ts` "A switch changed alone is refused" and "The
+      identity routes wait for the workloads".
 
 ### 3. Runbook, checklist and evidence index
 
-- [ ] 3.1 The runbook's new order: the sandbox apply split into two gates, the database and secret
-      gates between them, the mount before the gates that need it (D5). Verify:
-      `release-checklist.test.ts` "The workloads are applied after their secrets exist".
-- [ ] 3.2 The checklist's production rows, one per repeated gate, the email gates included (D6).
-      Verify: `release-checklist.test.ts` "Production repeats the per-environment gates".
+- [ ] 3.1 The runbook's new order and its split gates (D5), and gate 2 without the resource-group lock
+      that `046` Q94 forbids. The test holds the dependencies as data: which gate produces what each
+      later gate reads. Verify: `release-checklist.test.ts` "The workloads are applied after their
+      secrets exist" and "Only the gates that need the routes follow the sandbox mount".
+- [ ] 3.2 The checklist's production rows, one per repeated gate, the email gates included (D6),
+      with the production client first. Verify: `release-checklist.test.ts` "Production repeats the per-environment gates".
 - [ ] 3.3 `docs/release/evidence-index.md` with every gate `pending`, and the runbook's evidence rule
       pointing to the location OQ1 decides (D7). Verify: new `evidence-index.test.ts` "The index
       follows the order", which also refuses a host name, a resource id or a URL in the index.
-- [ ] 3.4 `docs/security/secrets.md` lists the relay inputs, `PUBLIC_HOST` and the
-      infrastructure-only dispatch; `attack-surfaces.md` records the public workflow logs. Verify: a
-      test that every `vars.*` and `secrets.*` name of `deploy.yml` is documented in `secrets.md`.
+- [ ] 3.4 `docs/security/secrets.md` lists the relay inputs, the new secrets, `PUBLIC_HOST` and the
+      dispatch scopes; `attack-surfaces.md` records what the public workflow logs show;
+      `dependencies.md` states the sandbox exception of D5. Verify: a test that every `vars.*` and
+      `secrets.*` name of `deploy.yml` is documented in `secrets.md`.
 
 ### 4. Rehearsal tools
 
@@ -76,7 +81,8 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
 - [ ] 4.4 `scripts/rehearsal/queries/*.kql`, one per telemetry gate (D8). Verify: "Evidence queries
       read only declared names", with the checker of the alert queries.
 - [ ] 4.5 `dast.sh remote-scan` (D8). Verify: a script test with a stub `docker` that checks the
-      image, the passive command, the target, and the refusal of a target that is not HTTPS.
+      image, the passive command, the target, the `044` probe's target, and the
+      refusal of a target that is not HTTPS.
 
 ### 5. Address validation
 
@@ -97,46 +103,48 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
 
 ## Part B: with the human, once every entry condition of design D1 holds
 
-### 7. Bootstrap
+### 7. Inputs and bootstrap
 
 - [ ] 7.1 _(human)_ `G-SECOND-HUMAN`. This also closes task 1.5 of `046`. Verify: its evidence is
       indexed and the pull request to `CODEOWNERS` is merged.
-- [ ] 7.2 _(human)_ `G-BOOTSTRAP` and `G-STATE-STORAGE-CONTROLS`, for the subscriptions OQ2 decides.
-      Verify: both indexed.
-- [ ] 7.3 _(human)_ `G-EMAIL-RELAY-VENDOR`, then the inputs of each `plan-<env>` environment. Verify:
-      the gate is indexed and every input `secrets.md` lists is set.
+- [ ] 7.2 _(human)_ `G-BOOTSTRAP` and `G-STATE-STORAGE-CONTROLS`, in both subscriptions (Q12). Verify:
+      both indexed.
+- [ ] 7.3 _(human)_ `G-EMAIL-RELAY-VENDOR`, the Visma Connect test client, then the inputs of
+      `plan-sandbox`. Verify: the gate is indexed and every input `secrets.md` lists is set.
 - [ ] 7.4 _(human)_ `G-DEPLOY-ENABLED`, last of the group. Verify: indexed.
 
 ### 8. Sandbox rehearsal
 
-- [ ] 8.1 _(human)_ `G-APPLY-SANDBOX-INFRASTRUCTURE` and the gates that need only the
-      infrastructure. Verify: every runbook gate up to the database gates is indexed `pass`.
-- [ ] 8.2 _(human)_ The operator path, the database role and every secret value. Verify: the gates
-      before `G-APPLY-SANDBOX-WORKLOADS` are indexed `pass`.
-- [ ] 8.3 _(human)_ `workload_secrets_ready` on in the sandbox by pull request, then
-      `G-APPLY-SANDBOX-WORKLOADS` with the first release, and the runtime roles' passwords. Verify:
-      the release, collector, job and database gates are indexed `pass`.
-- [ ] 8.4 _(human)_ The edge, negative and telemetry gates. Verify: indexed `pass`.
-- [ ] 8.5 _(human)_ `G-MOUNT-SANDBOX` by pull request, then the email, identity, load and DAST gates.
-      Verify: indexed `pass`, and `password_reset_min_response_ms` is above the measured p99 in both
-      files.
-- [ ] 8.6 _(setup)_ Every remaining runbook gate, and a review of every ticket or residual the
-      rehearsal produced. Verify: no runbook row of the index is `pending` or `fail`.
+- [ ] 8.1 _(human)_ Step 2 of D5: the `infrastructure` dispatch and what it created. Verify: indexed
+      `pass`.
+- [ ] 8.2 _(human)_ Step 3 of D5: `tayzu_migrator`, the role passwords, the relay credential and every
+      other secret. Verify: indexed `pass`.
+- [ ] 8.3 _(human)_ Step 4 of D5: the `images` dispatch, `workload_secrets_ready` on by pull request,
+      `G-APPLY-SANDBOX-WORKLOADS`, the first migration and the gates of a running platform. Verify:
+      indexed `pass`.
+- [ ] 8.4 _(human)_ Step 5 of D5: everything provable with the routes unmounted. Verify: every gate
+      before `G-MOUNT-SANDBOX` is indexed `pass`.
+- [ ] 8.5 _(human)_ `G-MOUNT-SANDBOX` by pull request, then `G-EMAIL-INVITATION`, `G-LOAD-I5` and
+      `G-DAST-ZAP-SANDBOX`. Verify: indexed `pass`, and `password_reset_min_response_ms` is above the
+      measured p99 in both files.
+- [ ] 8.6 _(setup)_ A review of every ticket and residual the rehearsal produced. Verify: no runbook
+      row of the index is `pending` or `fail`.
 
 ### 9. Production release
 
-- [ ] 9.1 _(human)_ `G-HA-ZONE-REDUNDANT-RETRY` and the production infrastructure apply. Verify:
+- [ ] 9.1 _(human)_ `G-ID-VISMA-PRODUCTION-CLIENT`, the inputs of `plan-production`,
+      `G-HA-ZONE-REDUNDANT-RETRY` and the production infrastructure apply with its repeats. Verify:
       indexed `pass`.
-- [ ] 9.2 _(human)_ Production's database role and secrets, the workloads apply with its first
-      release, and every production repeat. Verify: indexed `pass`.
-- [ ] 9.3 _(human)_ Break-glass and off-boarding, the Visma Connect production client, the
-      pre-purge warning, then the purge schedule on by pull request. Verify: indexed `pass`.
+- [ ] 9.2 _(human)_ Production's database role and secrets, the workloads apply with its first release
+      (`G-REL-MIGRATIONS-0016-0018`), and every other repeat of D6. Verify: indexed `pass`.
+- [ ] 9.3 _(human)_ `G-PLAT-BREAK-GLASS-OFFBOARDING`, `G-REL-WARNING-BEFORE-PURGE`,
+      `G-REL-PURGE-WINDOW`, then the purge schedule on by pull request. Verify: indexed `pass`.
 
 ### 10. Close
 
 - [ ] 10.1 _(human)_ `G-REL-FULL-SSA`: the SSA in Mode B over the deployed state, with the training
-      date and the previous year's items. Verify: the record is in this change's folder, without
-      personal data, and every gap has a ticket.
+      date and the previous year's items. Its record goes to the private location (Q16). Verify:
+      indexed `pass`, and every gap has a ticket that names no exploitable detail.
 - [ ] 10.2 _(human)_ `G-MOUNT-PRODUCTION` by pull request, the last release step. Verify: indexed
       `pass`, with every other gate already `pass` or `not applicable`.
 - [ ] 10.3 _(setup)_ `docs/architecture/system-diagram.md` marks the Azure components as current, with
