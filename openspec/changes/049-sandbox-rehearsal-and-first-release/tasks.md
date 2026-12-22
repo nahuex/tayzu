@@ -125,7 +125,7 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
 - [x] 6.2 _(setup)_ `pnpm ci:local`, the full test suite and `infra-check.sh` (still nine skipped
       checks), the `observability-auditor` (no new name), Mode A again and `/security-review`.
       Verify: the results are in the pull request's description.
-- [ ] 6.3 _(setup)_ Checkpoint 2 of Part A. Verify: the human's approval in chat is a Resolved
+- [x] 6.3 _(setup)_ Checkpoint 2 of Part A. Verify: the human's approval in chat is a Resolved
       decision, and the pull request is merged. The change stays open.
 
 ## Part B: with the human, once every entry condition of design D1 holds
