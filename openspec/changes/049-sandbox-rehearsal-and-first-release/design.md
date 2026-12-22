@@ -173,9 +173,9 @@ A gate whose evidence comes from two moments becomes two gates:
 4. **Workloads**: the `images` dispatch; `workload_secrets_ready` on by pull request;
    `G-APPLY-SANDBOX-WORKLOADS`, a `full` dispatch that also releases; the first migration;
    then the ingress, release, job, database and collector gates.
-5. **Everything provable with the routes unmounted**: edge, negative and telemetry gates; the smoke,
-   the rotation, SPF, DKIM and DMARC, and tracking off; the bootstrap CLI, the backfill and the
-   reconcile; the Visma Connect run and the SSO gates, which do not depend on the switch; `044`
+5. **Everything provable with the routes unmounted**: first the bootstrap CLI, the backfill and the
+   reconcile, because two telemetry gates need a signed-in user (Q30); edge, negative and telemetry
+   gates; the smoke, the rotation, SPF, DKIM and DMARC, and tracking off; the Visma Connect run and the SSO gates, which do not depend on the switch; `044`
    gates 1 and 3; the unfilled items of task 1.2.
 6. **`G-MOUNT-SANDBOX`.**
 7. **Only what needs the routes**: `G-EMAIL-INVITATION`, `G-LOAD-I5` and `G-DAST-ZAP-SANDBOX`.
@@ -277,13 +277,18 @@ before any workload exists:
   `tayzu_migrator` with `CREATEROLE`, and grants it `CREATE` on the database and `USAGE` (with the
   grant option) and `CREATE` on the schema `public`. Nothing else.
 - `database-roles.sql`, run by `tayzu_migrator`: creates the six runtime roles with exactly the
-  attributes the migrations give them, and sets their passwords from environment variables of the
-  operator's shell, never from an argument. `tayzu_migrator` stays the role that administers them.
+  attributes the migrations give them, and sets their passwords. `tayzu_migrator` stays the role that administers them.
 
 So step 3 runs in this order: `G-DB-ROLE-PASSWORDS` generates the seven passwords and stores them in
 Key Vault, `G-DB-CREATEROLE-REHEARSAL` runs the first file, and `G-DB-ROLE-PASSWORDS-SET` runs the
 second. `046` asks for the `CREATEROLE` rehearsal before any other database step; it still is the
 first one that touches the server.
+
+**The server never receives a password in clear (Q29).** `pg_stat_statements`, Query Store and the
+server log can keep the text of `ALTER ROLE … PASSWORD`. So `scripts/rehearsal/scram-verifier.mjs`
+(`node:crypto` only) reads a password from the environment and prints its SCRAM-SHA-256 verifier,
+and the files take verifiers, from environment variables and never from an argument. A verifier of a
+256-bit random password does not give the password back. A rotation uses the same script.
 
 The names are fixed in the files and the passwords never are. Tests keep the role list and the
 attributes equal to those of the migrations, and apply every migration as a role that has only the
@@ -391,6 +396,13 @@ previous year's improvement items that `046` handed over.
 | Q26 | The delete locks of `046` D4 (found in the group 3 red phase) | `G-BOOTSTRAP` asked for locks on the workspace, the Key Vault and the database server, which only the first apply creates. The bootstrap keeps the locks of the state account and its own vault, and a new gate, `G-DELETE-LOCKS`, right after the infrastructure apply, covers the other three in each environment (`G-DELETE-LOCKS-PROD`). **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 | Q27 | Two gates and one order D5 left open (found in the group 3 red phase) | `G-JOB-BACKFILL-SIDECAR` and `G-EMAIL-DATA-LOCATION-RETENTION` go in step 5, before the mount. `G-DEPLOY-ENABLED` closes step 1, as task 7.4 says, so nothing can be dispatched before every input exists. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 | Q28 | The first start of the API, the first migration and the database (B6, B7, B8; found while writing the runbook) | The database, `tayzu_migrator` and the runtime roles are created before the workloads apply, by two reviewed SQL files (D11, task 3.5). The passwords are set in the same step, so `G-DB-ROLE-PASSWORDS-SET` moves before the apply and the second `full` dispatch goes away. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q29 | Role passwords reach the server in clear (second SSA run, blocking) | The operator's shell computes SCRAM-SHA-256 verifiers and only those reach the server (D11). Confirmed on 2026-12-22 with a local PostgreSQL 18: `pg_stat_statements` kept the text of `ALTER ROLE` with the password. That Azure accepts a verifier is not verified offline; if it does not, the step fails closed and nothing is created. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q30 | Two telemetry gates come before any user exists (blocking) | `G-PLAT-BOOTSTRAP-CLI-JIT` and `G-DB-USER-BACKFILL-RECONCILE` open step 5. `G-TEL-NO-THIRD-PARTY-ERROR-TEXT` forces both errors at once with the routes unmounted: `tayzu_migrator` adds a `CHECK (false) NOT VALID` constraint to `auth.session`, a synthetic user signs in, and the constraint is dropped. In the sandbox only. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q31 | The operator group has no documented Key Vault role (blocking) | Key Vault Secrets Officer, eligible through PIM and scoped to that environment's vault, assigned by hand after the infrastructure apply, with its evidence in `G-PLAT-OPERATOR-PATH-PIM` of each environment. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q32 | Three release gates ask for evidence the workflow never prints | The release job prints the `yq` version, each new status name of the migration execution, and the HTTP status of the smoke request instead of its body. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q33 | `remote-scan` can be pointed at production; `CODEOWNERS` does not cover `scripts/` | `remote-scan` requires `DAST_REMOTE_ENVIRONMENT=sandbox`, like the timing probe. `/scripts/** @nahuex` joins `CODEOWNERS`. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q34 | The apply job cannot mask the two addresses; a masked budget equal to a public number can be inferred | Both are recorded in `docs/security/`, with the advice to choose a budget that appears nowhere in `infra/`. Not masked in the apply: it would copy two more secrets into another environment for a provider error that has not been seen. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q35 | The client address query reads only the properties | It also counts the older keys the collector deletes, the `ClientIP` column (other than the masked `0.0.0.0`) and a `Url` with a query string. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 
 ## Open Questions
 

@@ -78,6 +78,12 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
       first file; a unit test "The role file matches the migrations"; `release-checklist.test.ts`
       "The workloads are applied after their secrets exist".
 
+- [ ] 3.6 The gaps of the second SSA run (Q29 to Q35): SCRAM verifiers, the order of step 5, the
+      operator's Key Vault role, the release evidence, the `remote-scan` guard, `CODEOWNERS` and the
+      client address query. Verify: a unit test "The server never receives a password in clear";
+      `release-checklist.test.ts` "Gates that need a user follow the bootstrap"; the workflow, DAST,
+      query and `CODEOWNERS` tests cover the rest.
+
 ### 4. Rehearsal tools
 
 - [x] 4.1 `scripts/rehearsal/edge-probe.ts`: target validation and the header checks (D8). Verify:
