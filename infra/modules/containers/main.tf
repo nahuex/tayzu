@@ -357,14 +357,16 @@ locals {
 
   # The API's own values (design D3, D6; Q18, Q25): the one public origin,
   # the infrastructure subnet's range its proxy trust admits, the Visma
-  # Connect client and the identity routes' mount switch.
+  # Connect client, the identity routes' mount switch and the password
+  # reset's minimum response time (`049` D3).
   api_values = merge(local.platform_values, {
-    client_id                   = var.workload_identities[local.api.identity].client_id
-    public_host_name            = var.public_host_name
-    infrastructure_subnet_cidr  = var.infrastructure_subnet_cidr
-    visma_connect_discovery_url = var.visma_connect_discovery_url
-    visma_connect_client_id     = var.visma_connect_client_id
-    mount_identity_routes       = var.mount_identity_routes
+    client_id                      = var.workload_identities[local.api.identity].client_id
+    public_host_name               = var.public_host_name
+    infrastructure_subnet_cidr     = var.infrastructure_subnet_cidr
+    visma_connect_discovery_url    = var.visma_connect_discovery_url
+    visma_connect_client_id        = var.visma_connect_client_id
+    mount_identity_routes          = var.mount_identity_routes
+    password_reset_min_response_ms = var.password_reset_min_response_ms
   })
 
   collector_values = merge(local.base_values, {

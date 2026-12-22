@@ -14,7 +14,7 @@ variable "dns_zone_name" {
 }
 
 variable "spf_include" {
-  description = "The relay vendor's SPF include domain, from the root's email_spf_include (`050` D7, D9). Empty until `049` sets it."
+  description = "The relay vendor's SPF include domain, from the root's email_spf_include (`050` D7, D9)."
   type        = string
 }
 

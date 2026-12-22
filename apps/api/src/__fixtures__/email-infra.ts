@@ -271,6 +271,13 @@ const ROOT_SENTINELS: Readonly<Record<string, HclValue>> = {
   visma_connect_client_id: 'visma-connect-client-id-sentinel',
   state_encryption_vault_uri: 'https://state-vault.example.test/',
   state_encryption_key_name: 'state-key-sentinel',
+  // `049` D3: the relay's values have no default and are in no variables file. The explicit "none"
+  // of each collection; `withVendorValues` sets the vendor's sample values.
+  smtp_host: 'relay.example.test',
+  email_recipient_domain_allowlist: [],
+  email_spf_include: 'spf-include-sentinel.example.test',
+  email_dkim_records: new Map(),
+  email_domain_verification_values: [],
 };
 
 /** Every (environment, host, gate) scenario of the given environment files. */

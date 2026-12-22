@@ -163,6 +163,11 @@ jobs:
       TF_VAR_release_identity_principal_id: ${{ vars.TF_VAR_RELEASE_IDENTITY_PRINCIPAL_ID }}
       TF_VAR_maintenance_identity_principal_id: ${{ vars.TF_VAR_MAINTENANCE_IDENTITY_PRINCIPAL_ID }}
       TF_VAR_container_instance_principal_object_id: ${{ vars.TF_VAR_CONTAINER_INSTANCE_PRINCIPAL_OBJECT_ID }}
+      TF_VAR_smtp_host: ${{ vars.TF_VAR_SMTP_HOST }}
+      TF_VAR_email_recipient_domain_allowlist: ${{ vars.TF_VAR_EMAIL_RECIPIENT_DOMAIN_ALLOWLIST }}
+      TF_VAR_email_spf_include: ${{ vars.TF_VAR_EMAIL_SPF_INCLUDE }}
+      TF_VAR_email_dkim_records: ${{ vars.TF_VAR_EMAIL_DKIM_RECORDS }}
+      TF_VAR_email_domain_verification_values: ${{ vars.TF_VAR_EMAIL_DOMAIN_VERIFICATION_VALUES }}
       TF_VAR_alert_owner_email: ${{ secrets.TF_VAR_ALERT_OWNER_EMAIL }}
       TF_VAR_alert_gsoc_email: ${{ secrets.TF_VAR_ALERT_GSOC_EMAIL }}
       TF_VAR_monthly_budget_amount: ${{ secrets.TF_VAR_MONTHLY_BUDGET_AMOUNT }}

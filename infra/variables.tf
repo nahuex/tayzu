@@ -57,9 +57,20 @@ variable "public_host_name" {
 }
 
 variable "mount_identity_routes" {
-  description = "Mounts the API's identity routes (MOUNT_IDENTITY_ROUTES). Off by default; 049 turns it on in the sandbox during the rehearsal and in production as the last step of the release checklist, never in a committed variables file (design D6, D14; Q18)."
+  description = "Mounts the API's identity routes (MOUNT_IDENTITY_ROUTES). Off by default and committed in each variables file; only a reviewed pull request that also changes the environment's declared stage turns it on, and never before workload_secrets_ready (design D6, D14; Q18; `049` D3, D4)."
   type        = bool
   default     = false
+}
+
+variable "password_reset_min_response_ms" {
+  description = "The password-reset request route's minimum response time in milliseconds, the API's PASSWORD_RESET_MIN_RESPONSE_MS, committed in each variables file (`049` D3); the bounds are the API's own."
+  type        = number
+  nullable    = false
+
+  validation {
+    condition     = var.password_reset_min_response_ms >= 1 && var.password_reset_min_response_ms <= 5000 && floor(var.password_reset_min_response_ms) == var.password_reset_min_response_ms
+    error_message = "password_reset_min_response_ms must be a whole number of milliseconds from 1 to 5000 (049 design D3)."
+  }
 }
 
 variable "purge_job_enabled" {
@@ -230,11 +241,12 @@ variable "otel_collector_image" {
 # ---- The SMTP relay (`050` D3, D7, D8, D9) ----
 
 variable "smtp_host" {
-  description = "The SMTP relay's host name, SMTP_HOST of the API and of the warning job (`050` D8). No default: each variables file sets it, null until `049` chooses the relay, and while null an email workload fails its precondition."
+  description = "The SMTP relay's host name, SMTP_HOST of the API and of the warning job (`050` D8). Never committed: supplied as TF_VAR_smtp_host, and an unset value arrives empty and is refused (`049` D3)."
   type        = string
+  nullable    = false
 
   validation {
-    condition     = var.smtp_host == null || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.smtp_host))
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.smtp_host))
     error_message = "smtp_host must be a lowercase DNS host name (050 design D8)."
   }
 }
@@ -251,7 +263,7 @@ variable "smtp_port" {
 }
 
 variable "email_recipient_domain_allowlist" {
-  description = "The recipient domains the email workloads may send to, EMAIL_RECIPIENT_DOMAIN_ALLOWLIST joined by commas; empty sends to any domain (`050` D8, Q15). The sandbox's plan fails with an empty list once its workloads are enabled."
+  description = "The recipient domains the email workloads may send to, EMAIL_RECIPIENT_DOMAIN_ALLOWLIST joined by commas; an explicit [] sends to any domain (`050` D8, Q15). Never committed: supplied as TF_VAR_email_recipient_domain_allowlist (`049` D3). The sandbox's plan fails with an empty list once its workloads are enabled."
   type        = list(string)
   nullable    = false
 
@@ -264,24 +276,22 @@ variable "email_recipient_domain_allowlist" {
 }
 
 variable "email_spf_include" {
-  description = "The relay vendor's SPF include domain, published as v=spf1 include:<value> -all at the sending domain (`050` D7, D9). Empty until `049` sets it; the plan fails while it is empty once workload_secrets_ready is on."
+  description = "The relay vendor's SPF include domain, published as v=spf1 include:<value> -all at the sending domain (`050` D7, D9). Never committed: supplied as TF_VAR_email_spf_include, and an unset value arrives empty and is refused (`049` D3)."
   type        = string
-  default     = ""
   nullable    = false
 
   validation {
-    condition     = var.email_spf_include == "" || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.email_spf_include))
-    error_message = "email_spf_include must be empty or a lowercase DNS domain (050 design D7)."
+    condition     = can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.email_spf_include))
+    error_message = "email_spf_include must be a lowercase DNS domain (050 design D7)."
   }
 }
 
 variable "email_dkim_records" {
-  description = "The relay vendor's DKIM records, a map from selector to its record type (CNAME or TXT) and value, created at <selector>._domainkey.<sending label> (`050` D7, D9). Empty until `049` sets it; the plan fails while it is empty once workload_secrets_ready is on."
+  description = "The relay vendor's DKIM records, a map from selector to its record type (CNAME or TXT) and value, created at <selector>._domainkey.<sending label> (`050` D7, D9). Never committed: supplied as TF_VAR_email_dkim_records, {} for none (`049` D3); the plan fails with {} once workload_secrets_ready is on."
   type = map(object({
     type  = string
     value = string
   }))
-  default  = {}
   nullable = false
 
   validation {
@@ -291,9 +301,8 @@ variable "email_dkim_records" {
 }
 
 variable "email_domain_verification_values" {
-  description = "The relay vendor's optional domain-ownership TXT values, published at the sending domain beside the SPF record (`050` D7, D9). Empty until `049` sets them."
+  description = "The relay vendor's optional domain-ownership TXT values, published at the sending domain beside the SPF record (`050` D7, D9). Never committed: supplied as TF_VAR_email_domain_verification_values, [] for none (`049` D3)."
   type        = list(string)
-  default     = []
   nullable    = false
 }
 

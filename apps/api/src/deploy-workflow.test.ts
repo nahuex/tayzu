@@ -148,6 +148,14 @@ const PASSWORD_VARIABLE = 'database_administrator_password';
 const PASSWORD_SECRET = 'TF_VAR_DATABASE_ADMINISTRATOR_PASSWORD';
 /** 049 Q17: masked in the public logs, so secrets of `plan-<env>`, not variables. */
 const SECRET_PLAN_VARIABLES = ['alert_owner_email', 'alert_gsoc_email', 'monthly_budget_amount'];
+/** 049 D3: the relay's values, variables of `plan-<env>`. */
+const RELAY_PLAN_VARIABLES = [
+  'email_dkim_records',
+  'email_domain_verification_values',
+  'email_recipient_domain_allowlist',
+  'email_spf_include',
+  'smtp_host',
+];
 
 interface ManifestJob {
   name: string;
@@ -3056,6 +3064,8 @@ describe('task 9.3 plans in a reviewed environment', () => {
     expect(REQUIRED_ROOT_VARIABLES).toEqual(
       expect.arrayContaining(['alert_gsoc_email', 'alert_owner_email', 'monthly_budget_amount']),
     );
+    // 049 D3: the relay's values left the variables files.
+    expect(REQUIRED_ROOT_VARIABLES).toEqual(expect.arrayContaining(RELAY_PLAN_VARIABLES));
     expect(REQUIRED_ROOT_VARIABLES).not.toContain(PASSWORD_VARIABLE);
     expect(onRealFile(planVariablesViolations)).toEqual([]);
   });

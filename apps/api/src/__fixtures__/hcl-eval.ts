@@ -13,7 +13,8 @@
  * expressions (with `if` and `...` grouping), conditionals, `==`, `!=`, `&&`, `||`, `!`, and
  * the functions `jsondecode`, `file`, `merge`, `flatten`, `concat`, `toset`, `tolist`,
  * `tomap`, `keys`, `values`, `distinct`, `length`, `contains`, `lookup` and `uuidv5` (046
- * Q93). Anything else throws with its name, never guesses: a rule built on it then fails
+ * Q93), and, for the variables' validations (`049` task 2.3), `floor`, `regex` (its whole match, not its groups) and
+ * `can`, which turns only a failed match into `false`. Anything else throws with its name, never guesses: a rule built on it then fails
  * with that message.
  *
  * Objects are `Map`s (iterated in lexical key order, as Terraform does), so a manifest key
@@ -870,6 +871,19 @@ function uuidv5(namespace: string, name: string): string {
   ].join('-');
 }
 
+/** A failure OpenTofu's `can` would catch; an unsupported construct is never one. */
+class FailedMatch extends Error {}
+
+/** `regex(pattern, text)` for the plain patterns RE2 and JavaScript read alike; the groups are ignored. */
+function regexMatch(pattern: string, text: string): string {
+  if (/\[\[:|\\[AzCpPQ]|\(\?(?!:)/.test(pattern)) {
+    throw new Error('hcl-eval: the regex syntax is not supported');
+  }
+  const match = new RegExp(pattern, 'u').exec(text);
+  if (match === null) throw new FailedMatch('hcl-eval: the regex does not match');
+  return match[0];
+}
+
 function callFunction(name: string, args: HclValue[]): HclValue {
   switch (name) {
     case 'uuidv5': {
@@ -946,6 +960,16 @@ function callFunction(name: string, args: HclValue[]): HclValue {
       if (typeof value === 'number' || typeof value === 'boolean') return String(value);
       throw new Error(`hcl-eval: tostring of a ${typeName(value)}`);
     }
+    case 'floor': {
+      const value = args[0] ?? null;
+      if (typeof value !== 'number') throw new Error(`hcl-eval: floor of a ${typeName(value)}`);
+      return Math.floor(value);
+    }
+    case 'regex':
+      return regexMatch(
+        asString(args[0] ?? null, 'a regex pattern'),
+        asString(args[1] ?? null, 'a regex text'),
+      );
     case 'trimspace':
       return asString(args[0] ?? null, 'trimspace argument').trim();
     case 'contains':
@@ -1041,6 +1065,17 @@ function evaluateIn(state: State, expr: Expr): HclValue {
     case 'splat':
       throw new Error('hcl-eval: splat expressions are not supported');
     case 'call': {
+      if (expr.name === 'can') {
+        const [argument] = expr.args;
+        if (argument === undefined) throw new Error('hcl-eval: can without an argument');
+        try {
+          evaluateIn(state, argument);
+          return true;
+        } catch (error) {
+          if (error instanceof FailedMatch) return false;
+          throw error;
+        }
+      }
       const args = expr.args.map((arg) => evaluateIn(state, arg));
       if (expr.spread) {
         const last = args.pop() ?? null;

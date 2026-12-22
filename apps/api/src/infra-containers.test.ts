@@ -1097,8 +1097,8 @@ resource "azurerm_container_app_environment" "this" {
  *   no `event_trigger_config`, and a `cron_expression` that is not a literal cron.
  * - `TAYZU_APP_006`, every `azurerm_container_app`, `azurerm_container_app_job` and
  *   `azurerm_role_assignment` of `Key Vault Secrets User` (by name or by the built-in id): its
- *   `count` renders to 0 or its `for_each` to an empty collection with the gate off (every
- *   environment file). Only `count = var.workload_secrets_ready ? 1 : 0` and
+ *   `count` renders to 0 or its `for_each` to an empty collection with the gate off (a copy of
+ *   each environment file, whatever its stage: `049` D4). Only `count = var.workload_secrets_ready ? 1 : 0` and
  *   `for_each = var.workload_secrets_ready ? <collection> : {}` render; a `for` expression
  *   filtered by `if var.workload_secrets_ready` (the jobs today) does not, and Checkov then
  *   reports the resource under neither result.
@@ -1158,10 +1158,10 @@ function jobFixtureDir(policy: JobPolicyId): string {
   return join(FIXTURES_ROOT, `checkov-app-${policy.slice(-3)}`);
 }
 
-/** A copy of a variables file with the gate on, written under `dir`. */
-function writeGateOnVarFile(source: string, dir: string, tag: string): string {
-  const target = join(dir, `${tag}.gate-on.tfvars.json`);
-  writeFileSync(target, JSON.stringify({ ...readJsonObject(source), [GATE_VARIABLE]: true }));
+/** A copy of a variables file with the gate on or off, written under `dir`. */
+function writeGateVarFile(source: string, dir: string, tag: string, on: boolean): string {
+  const target = join(dir, `${tag}.gate-${on ? 'on' : 'off'}.tfvars.json`);
+  writeFileSync(target, JSON.stringify({ ...readJsonObject(source), [GATE_VARIABLE]: on }));
   return target;
 }
 
@@ -1242,10 +1242,14 @@ describe('infra: the jobs take their trigger from the manifest and every workloa
     jobScratch = mkdtempSync(join(tmpdir(), 'tayzu-checkov-jobs-'));
     const environmentRuns = ENVIRONMENTS.map(async ({ environment, path }) => {
       const [real, gateOn] = await Promise.all([
-        runCheckov({ checks: JOB_POLICY_IDS, varFile: path }),
+        runCheckov({
+          checks: JOB_POLICY_IDS,
+          // The gate off, whatever stage the environment is in (049 D4).
+          varFile: writeGateVarFile(path, jobScratch, environment, false),
+        }),
         runCheckov({
           checks: [GATE_POLICY],
-          varFile: writeGateOnVarFile(path, jobScratch, environment),
+          varFile: writeGateVarFile(path, jobScratch, environment, true),
         }),
       ]);
       jobRuns.set(environment, real);
@@ -1266,7 +1270,12 @@ describe('infra: the jobs take their trigger from the manifest and every workloa
       const directory = jobFixtureDir(GATE_POLICY);
       gateOnFixtureRun = await runCheckov({
         checks: [GATE_POLICY],
-        varFile: writeGateOnVarFile(join(directory, 'fixture.tfvars.json'), jobScratch, 'fixture'),
+        varFile: writeGateVarFile(
+          join(directory, 'fixture.tfvars.json'),
+          jobScratch,
+          'fixture',
+          true,
+        ),
         directory,
       });
     })();

@@ -35,21 +35,26 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
 - [x] 2.2 The jobs' conditions over every scope and every result of the earlier jobs, and the plan's
       own check of CI's IaC job on a dispatch (D2). Verify: `deploy-workflow.test.ts` "A failed plan
       never reaches the apply", evaluating each condition over the full table.
-- [ ] 2.3 The relay's five values leave both variables files, lose their defaults and are passed to
+- [x] 2.3 The relay's five values leave both variables files, lose their defaults and are passed to
       the plan from the environment's variables; an empty SPF include is refused (D3). Verify:
       `infra-environments.test.ts` and `deploy-workflow.test.ts` "supplies every uncommitted root
       variable", and `infra-email.test.ts` "A missing relay value stops the plan".
 - [x] 2.4 The notification addresses and the budget come from secrets of `plan-<env>`, and every `az
       containerapp ... update` discards its output (D3, D7). Verify: `deploy-workflow.test.ts` "The
       public logs show no address and no resource definition".
-- [ ] 2.5 `mount_identity_routes` and `password_reset_min_response_ms` are committed in both files,
+- [x] 2.5 `mount_identity_routes` and `password_reset_min_response_ms` are committed in both files,
       and the API receives the second (D3). Verify: `infra-workloads.test.ts` "The API receives the
       reset response time", with the bounds of `apps/api/src/config.ts` (1 to 5000).
-- [ ] 2.6 The channel check over all root variables (D3). Verify: new `infra-input-channels.test.ts`
+- [x] 2.6 The channel check over all root variables (D3). Verify: new `infra-input-channels.test.ts`
       "No input has two channels or none", which fails on copies that reproduce B3 and B4.
-- [ ] 2.7 The stage table and the order of the switches (D4), read by every test that pins a switch
+- [x] 2.7 The stage table and the order of the switches (D4), read by every test that pins a switch
       today. Verify: `infra-environments.test.ts` "A switch changed alone is refused" and "The
       identity routes wait for the workloads".
+
+- [ ] 2.8 `infra-check.sh` passes at every stage of D4: the policy that reads the switch off runs over
+      a copy with it off, every other check over the committed file (Q21). Verify: a script test
+      "The static checks pass with the workloads enabled", which also shows that an app no longer
+      counted on the switch still fails.
 
 ### 3. Runbook, checklist and evidence index
 

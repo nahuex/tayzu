@@ -121,6 +121,8 @@ import {
   readEmailWiring,
   scenarios,
 } from './__fixtures__/email-infra.js';
+import { attribute, childBlocks, evaluate, loadModule } from './__fixtures__/hcl-eval.js';
+import { stageOf } from './__fixtures__/rollout-stages.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const INFRA_DIR = join(repoRoot, 'infra');
@@ -1352,8 +1354,8 @@ describe('infra/workloads.json: Secret-class variables reach workloads only as r
  *     `azurerm_virtual_network.this` (or an `azurerm_subnet`), with no IPv4 literal there or in the
  *     containers mapping;
  *   - mount switch: `<input> = var.<root variable>`, a root variable with `type = bool` and
- *     `default = false` (the containers variable is `bool` with no default or `false`), which no
- *     `environments/*.tfvars.json` sets to `true`.
+ *     `default = false` (the containers variable is `bool` with no default or `false`), which each
+ *     `environments/*.tfvars.json` sets to its declared stage (`049` D4, `rollout-stages.ts`).
  * - **The checks**, pure functions added to `scripts/ci/workloads-check.ts`:
  *
  *   ```ts
@@ -1522,6 +1524,7 @@ function resolvedApiEnvironment(host: string): Record<string, string> {
   const hostName = hostPlaceholder(api);
   const cidrName = solePlaceholder(envValue(api, 'TRUST_PROXY_CIDRS'));
   const mountName = solePlaceholder(envValue(api, 'MOUNT_IDENTITY_ROUTES'));
+  const resetName = solePlaceholder(envValue(api, 'PASSWORD_RESET_MIN_RESPONSE_MS'));
   // 050 D3: the relay and sender placeholders resolve to values of their variable's shape.
   const shaped = new Map<string, string>();
   for (const variable of RELAY_SAMPLE_VARIABLES) {
@@ -1532,6 +1535,7 @@ function resolvedApiEnvironment(host: string): Record<string, string> {
     if (name === hostName) return host;
     if (name === cidrName) return SAMPLE_CIDR;
     if (name === mountName) return 'false';
+    if (name === resetName) return '400';
     return shaped.get(name) ?? GENERIC_SAMPLE;
   };
   const resolved: Record<string, string> = {};
@@ -1990,9 +1994,10 @@ describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3
       'sandbox.tfvars.json',
     ]);
     for (const { file, values } of files) {
-      expect([undefined, false], `${file} leaves the mount switch off`).toContain(
+      expect(
         values[rootVariable ?? '<variable>'],
-      );
+        `${file} sets the mount switch to its declared stage`,
+      ).toBe(stageOf(file).mount_identity_routes);
     }
   });
 
@@ -2362,7 +2367,8 @@ describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3
  *   job resource resolves its `env` with, `local.job_values` today), which maps it exactly once
  *   from exactly one `containers` input; that input is a `bool` (default `false` if it has one),
  *   set by the root's `module "containers"` from a root variable that is a `bool` with
- *   `default = false`, and each environment file sets that variable to `false`, explicitly.
+ *   `default = false`, and each environment file sets that variable, explicitly, to its declared
+ *   stage (`049` D4, `rollout-stages.ts`).
  * - **The migration role's connection string**: `MIGRATION_DATABASE_URL` is in the `secrets` of
  *   `tayzu-migrate` and of no other job or app (in no `env`, `secrets` or `startEnv`), and the
  *   Key Vault secret that `tayzu-migrate` reads it from is referenced by no other workload.
@@ -2656,7 +2662,7 @@ describe("infra/workloads.json: Sidecars and schedules follow each job's design 
     ).toBeDefined();
   });
 
-  it('the purge job is disabled: its switch is a root bool variable defaulting to false that every environment file sets to false, through the jobs values map and one containers input', () => {
+  it('the purge job is disabled: its switch is a root bool variable defaulting to false that every environment file sets to its declared stage, through the jobs values map and one containers input', () => {
     const enabled = scheduleOf(manifestJobRecords()[PURGE_JOB])?.['enabled'];
     const switchName = solePlaceholder(typeof enabled === 'string' ? enabled : undefined);
     expect(switchName, `${PURGE_JOB}: enabled is exactly one placeholder`).toBeDefined();
@@ -2718,8 +2724,8 @@ describe("infra/workloads.json: Sidecars and schedules follow each job's design 
     for (const { file, values } of files) {
       expect(
         values[rootVariable ?? '<variable>'],
-        `${file} sets the purge switch, a per-environment variable, to false`,
-      ).toBe(false);
+        `${file} sets the purge switch, a per-environment variable, to its declared stage`,
+      ).toBe(stageOf(file).purge_job_enabled);
     }
   });
 
@@ -4315,7 +4321,7 @@ describe('infra/workloads.json: the email workloads use the SMTP relay (050 task
     }
   });
 
-  it('retired variables and the test environment are never configured: the mount switch defaults to off, one placeholder from a root variable that no environment file turns on', () => {
+  it('retired variables and the test environment are never configured: the mount switch defaults to off, one placeholder from a root variable that each environment file sets to its declared stage', () => {
     const mountName = solePlaceholder(envValue(apiApp(), 'MOUNT_IDENTITY_ROUTES'));
     expect(mountName, 'tayzu-api: MOUNT_IDENTITY_ROUTES is one placeholder').toBeDefined();
     const source = apiPlaceholderSource(mountName ?? '<mount>');
@@ -4324,9 +4330,69 @@ describe('infra/workloads.json: the email workloads use the SMTP relay (050 task
     const declared = blockOf(moduleBlocks(''), 'variable', rootVariable ?? '<variable>');
     expect(squash(assignments(declared?.body ?? '').get('default') ?? '')).toBe('false');
     for (const { file, values } of tfvarsFiles()) {
-      expect([undefined, false], `${file} leaves the mount switch off`).toContain(
+      expect(
         values[rootVariable ?? '<variable>'],
+        `${file} sets the mount switch to its declared stage`,
+      ).toBe(stageOf(file).mount_identity_routes);
+    }
+  });
+});
+
+/**
+ * `049` task 2.5 (design D3), scenario "The API receives the reset response time": **WHEN** an
+ * environment's API configuration is evaluated **THEN** it receives that environment's
+ * password-reset minimum response time. The bounds are `loadConfig`'s, an integer in 1..5000.
+ */
+const RESET_RESPONSE = 'PASSWORD_RESET_MIN_RESPONSE_MS';
+const RESET_RESPONSE_ROOT_VARIABLE = 'password_reset_min_response_ms';
+
+describe("infra/workloads.json: the reset route's minimum response time (049 task 2.5, D3)", () => {
+  it('The API receives the reset response time', async () => {
+    const template = envValue(apiApp(), RESET_RESPONSE);
+    const name = solePlaceholder(template);
+    expect(name, `${API_APP}: ${RESET_RESPONSE} is exactly one placeholder`).toBeDefined();
+    const source = apiPlaceholderSource(name ?? '<placeholder>');
+    expect(source?.mapping, 'mapped unchanged').toBe(`var.${source?.input ?? '<input>'}`);
+    expect(source?.rootExpression).toBe(`var.${RESET_RESPONSE_ROOT_VARIABLE}`);
+    const input = blockOf(moduleBlocks(CONTAINERS_DIR), 'variable', source?.input ?? '<input>');
+    expect(assignments(input?.body ?? '').get('type'), 'the containers input').toBe('number');
+
+    const { loadConfig } = await import('./config.js');
+    for (const { file, values } of tfvarsFiles()) {
+      const expected = values[RESET_RESPONSE_ROOT_VARIABLE];
+      expect(typeof expected, `${file} sets ${RESET_RESPONSE_ROOT_VARIABLE}`).toBe('number');
+      const config = loadConfig({
+        ...resolvedApiEnvironment(SAMPLE_HOST),
+        [RESET_RESPONSE]: String(expected),
+      });
+      expect(config.passwordResetMinResponseMs, file).toBe(expected);
+    }
+  });
+
+  it('the root variable refuses what loadConfig refuses: anything but an integer in 1..5000', async () => {
+    const { loadConfig } = await import('./config.js');
+    const root = loadModule(INFRA_DIR);
+    const body = root.blocks.find(
+      ({ type, labels }) => type === 'variable' && labels[0] === RESET_RESPONSE_ROOT_VARIABLE,
+    )?.body;
+    if (body === undefined) throw new Error(`no root variable ${RESET_RESPONSE_ROOT_VARIABLE}`);
+    expect(attribute(body, 'type')?.source).toBe('number');
+    const conditions = childBlocks(body, 'validation').flatMap(
+      (validation) => attribute(validation.body, 'condition') ?? [],
+    );
+    for (const value of [-1, 0, 1, 1.5, 400, 5000, 5001]) {
+      const accepted = conditions.every(
+        ({ expression }) =>
+          evaluate(expression, {
+            module: root,
+            variables: { [RESET_RESPONSE_ROOT_VARIABLE]: value },
+          }) === true,
       );
+      expect(accepted, String(value)).toBe([1, 400, 5000].includes(value));
+      const load = (): unknown =>
+        loadConfig({ ...resolvedApiEnvironment(SAMPLE_HOST), [RESET_RESPONSE]: String(value) });
+      if (accepted) expect(load, String(value)).not.toThrow();
+      else expect(load, String(value)).toThrow(RESET_RESPONSE);
     }
   });
 });
