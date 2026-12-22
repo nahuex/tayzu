@@ -416,6 +416,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `048-production-hardening` | Production hardening: the code gates that `002` to `045` and `003` require before the first deployment (migration role wiring, configurable proxy trust, SSO step-up binding, password-hash cost, versioned auth secrets, CSP violation reports, the Cerbos audit backend, rate limits shared across replicas, the atomic back-channel replay guard, the pre-purge warning and related telemetry), split from `046` (decision D14) | 002, 043, 044, 045, 003 |
 | `049-sandbox-rehearsal-and-first-release` | Sandbox rehearsal and first release: the first `apply` of `046`'s IaC to the sandbox and production subscriptions, the rehearsal of every Azure-only gate with recorded evidence, the identity mount switch, and the release checklist (decision D15) | 046, 050 |
 | `050-email-provider-migration` | Email provider migration: move the email adapter of `@tayzu/auth` (the invitation, notice, reset and deletion messages of `043` to `048`) off Azure Communication Services Email, which Microsoft lists as retired, before its migration date of 2028-09-30 (decision D16) | 046 |
+| `051-custom-images` | Custom images: an uploaded organization logo and custom icons, with their storage, content checks and the SEC08 review (decision D17); runs on demand after `047` | 047 |
 
 **Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27, 2026-11-30 and 2026-12-21):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
@@ -546,3 +547,9 @@ dependency chain, not its position in the table.
   **Amended 2026-12-21 (`050` Q2 and Q24, approved by the human):** `050` moves the adapter to
   provider-neutral SMTP submission (`050` Q1) and runs before `049`, so `049` rehearses and
   releases the SMTP relay instead of ACS Email; `049` depends on `046` and `050`.
+- **D17. Custom images leave `047`: approved (2026-12-22, `047` Q8).** Uploading an organization
+  logo and custom icons needs its own storage, content checks and security review, once for
+  both uses, so it moves from `047` to a new change, `051-custom-images` (a new id, not a
+  renumbering). `047` offers a fixed icon library instead. Found while proposing `047`: no row
+  of the table owns a screen to create and edit blueprints (parity row 1.1). It is a ticket of
+  `047` (T1) and gets its row when it is prioritized.

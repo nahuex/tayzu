@@ -130,8 +130,8 @@ the `table` part of D4 plus `pageSize`, with a `formatVersion`, so `005` can add
 
 | Resource | Read | Write |
 | --- | --- | --- |
-| `blueprint_layout` | `admin`, `member` | `admin`; a moderator of the blueprint (OQ2) |
-| `saved_view`, shared | `admin`, `member` | `admin`; a moderator of the blueprint (OQ2) |
+| `blueprint_layout` | `admin`, `member` | `admin`; a moderator of the blueprint (Q9) |
+| `saved_view`, shared | `admin`, `member` | `admin`; a moderator of the blueprint (Q9) |
 | `saved_view`, personal | its owner | its owner |
 | `organization_appearance` | `admin`, `member` | `admin` |
 
@@ -186,7 +186,7 @@ No browser telemetry (`003`).
 | SEC04, SEC05 | N/A | Unchanged |
 | SEC06 Misuse | Yes | Limits before any work, view count under a lock, the shared rate limit |
 | SEC07 Dependencies | N/A | None added |
-| SEC08 File upload | N/A here | No upload; `051` (OQ1) |
+| SEC08 File upload | N/A here | No upload; `051` (Q8) |
 | SEC09, SEC10 Secrets | N/A | None |
 | SEC11 Phishing | Yes | The banner is plain text with no link; "Tayzu" always stays in the header; nothing before sign-in |
 | SEC12 Testing | Yes | Isolation, parity and policy tests; DAST covers the new routes |
@@ -206,7 +206,7 @@ its owner or with the organization; Tayzu does not delete single users yet (T4).
   check gets a limit for it.
 - **[A forgotten table in the purge]** → A test compares the tables that have `tenant_id` with the
   ones the purge names.
-- **[Size: 52 tasks]** → Inside the budget because uploads leave (OQ1). If it grows past 80,
+- **[Size: 52 tasks]** → Inside the budget because uploads leave (Q8). If it grows past 80,
   the appearance (groups 8 and 13) is the part that can leave.
 
 ## Migration Plan
@@ -225,7 +225,7 @@ repository.
 | --- | --- |
 | T1: a screen to create and edit blueprints, with icon and color pickers | No roadmap row owns it (parity row 1.1) |
 | T2: the history of layouts, shared views and the appearance on screen | Belongs with `015-platform-admin-audit-log` |
-| T3: `051-custom-images`: a logo and custom icons | OQ1 |
+| T3: `051-custom-images`: a logo and custom icons | Q8 |
 | T4: the change that deletes a person must delete their personal views | No operation deletes a user today |
 
 ## Resolved decisions
@@ -233,24 +233,16 @@ repository.
 | # | Question | Decision |
 | --- | --- | --- |
 | Q1 | Scope and order | From decision D13 and `049` Q13: page layouts, saved views, branding, banner, icons, enum colors and the authored order, after Part A of `049`. |
-| Q2 | Where the order is stored | One nullable column, no contract change (D1). **Orchestrator choice, open to Checkpoint 1.** |
-| Q3 | Unknown icon names | Accepted by the API, drawn as a default (D2). **Orchestrator choice, open to Checkpoint 1.** |
-| Q4 | Sharing a personal view | It creates a copy (D5). **Orchestrator choice, open to Checkpoint 1.** |
-| Q5 | An administrator and other people's personal views | Not visible to them (D5). **Orchestrator choice, open to Checkpoint 1.** |
-| Q6 | History | The audit log event only (D9). **Orchestrator choice, open to Checkpoint 1.** |
-| Q7 | The Overview tab with widgets | Stays with `020`; the layout covers the Details tab. **Orchestrator choice, open to Checkpoint 1.** |
+| Q2 | Where the order is stored | One nullable column, no contract change (D1). **Orchestrator choice, approved at Checkpoint 1.** |
+| Q3 | Unknown icon names | Accepted by the API, drawn as a default (D2). **Orchestrator choice, approved at Checkpoint 1.** |
+| Q4 | Sharing a personal view | It creates a copy (D5). **Orchestrator choice, approved at Checkpoint 1.** |
+| Q5 | An administrator and other people's personal views | Not visible to them (D5). **Orchestrator choice, approved at Checkpoint 1.** |
+| Q6 | History | The audit log event only (D9). **Orchestrator choice, approved at Checkpoint 1.** |
+| Q7 | The Overview tab with widgets | Stays with `020`; the layout covers the Details tab. **Orchestrator choice, approved at Checkpoint 1.** |
+| Q8 | OQ1, uploaded images | Not here: `051-custom-images`, a new change for the logo and the custom icons, with its own storage, content checks and security review. **The human, 2026-12-22.** |
+| Q9 | OQ2, who changes a layout and the shared views | Administrators, and moderators for the blueprints they moderate. It widens the Moderator grant. **The human, 2026-12-22.** |
+| Q10 | OQ3, Checkpoint 1 | Approved with Q2 to Q7. Migrations and policies still stop at Checkpoint 3. **The human, 2026-12-22.** |
 
 ## Open Questions
 
-Each is asked in chat, and nothing is implemented before the answers.
-
-- **OQ1. Uploaded images.** Port lets an organization upload a logo and custom icons. (a)
-  _Recommended_: not here. Both go to a new change, `051-custom-images`, because file upload needs
-  its own storage, content checks and security review (SEC08), once for both uses. Here the
-  organization picks an icon from the library. (b) The logo here, as a PNG or WebP of at most 256 KiB
-  in the database. (c) No upload at all, ever.
-- **OQ2. Who changes a layout and the shared views.** (a) _Recommended_: administrators, and
-  moderators for the blueprints they moderate. A moderator already manages every entity of the
-  blueprint, and today can change nothing in how it is shown. It widens the Moderator grant. (b)
-  Administrators only.
-- **OQ3. Checkpoint 1.** Approve this proposal, with Q2 to Q7.
+None. OQ1 to OQ3 were answered in chat on 2026-12-22 (Q8 to Q10).

@@ -15,7 +15,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 - [ ] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over these artifacts, with a drift check of
       the design's Context against `master`. Verify: zero open blocking gaps.
-- [ ] 1.2 _(setup)_ Amend `openspec/project.md`: `051-custom-images` as OQ1 decides, and the missing
+- [x] 1.2 _(setup)_ Amend `openspec/project.md`: `051-custom-images` as Q8 decides, and the missing
       blueprint screen (T1). Verify: the amendment is dated and names the decision.
 
 ### 2. Icons and colors in the definition (D2, D3)

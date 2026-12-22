@@ -1,6 +1,6 @@
 # Proposal: 047-catalog-ui-customization
 
-**Status:** waiting for Checkpoint 1. OQ1 to OQ3 of `design.md` are asked in chat.
+**Status:** Checkpoint 1 approved by the human in chat on 2026-12-22 (`design.md` Q8 to Q10).
 
 ## Why
 
@@ -27,7 +27,7 @@ copies, offers all of it (inventory sections 1, 22, 23 and 28).
 
 Not in this change:
 
-- **Uploaded images** (a logo, custom icons): a new change, `051-custom-images` (OQ1).
+- **Uploaded images** (a logo, custom icons): a new change, `051-custom-images` (Q8).
 - Filters, group-by and full-text search in a view (`005-search-and-query`), export (`024`), the
   Overview tab with widgets, extra tabs, extra pages and sidebar folders (`020`), page permissions and
   locking (`014`).
