@@ -72,6 +72,12 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
       `dependencies.md` states the sandbox exception of D5. Verify: a test that every `vars.*` and
       `secrets.*` name of `deploy.yml` is documented in `secrets.md`.
 
+- [ ] 3.5 `scripts/rehearsal/database-admin.sql` and `database-roles.sql` (D11, Q28), and the runbook
+      and checklist with the runtime roles and their passwords before the workloads apply. Verify: an
+      integration test "A migrator without superuser applies every migration" with the grants of the
+      first file; a unit test "The role file matches the migrations"; `release-checklist.test.ts`
+      "The workloads are applied after their secrets exist".
+
 ### 4. Rehearsal tools
 
 - [x] 4.1 `scripts/rehearsal/edge-probe.ts`: target validation and the header checks (D8). Verify:

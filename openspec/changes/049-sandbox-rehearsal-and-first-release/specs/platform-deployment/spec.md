@@ -155,6 +155,11 @@ an opaque reference, and no detail of the deployed platform.
 - **WHEN** the order of the runbook's gates is checked
 - **THEN** in each environment the infrastructure apply comes first, then the database role and secret gates, then the workloads apply
 
+#### Scenario: A migrator without superuser applies every migration
+
+- **WHEN** the database is prepared with the committed role files and no superuser is used
+- **THEN** the migration role applies every migration to the empty database, and the runtime roles exist before the first apply that creates the API
+
 #### Scenario: Only the gates that need the routes follow the sandbox mount
 
 - **WHEN** the gates after the sandbox's mount switch are listed

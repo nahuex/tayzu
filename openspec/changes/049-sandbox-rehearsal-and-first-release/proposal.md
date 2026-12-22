@@ -7,7 +7,7 @@
 
 `046` and `050` built everything the first release needs that can be verified without Azure, and
 handed this change 77 gates that cannot (roadmap decision D15, `openspec/project.md`). Nothing has
-been applied yet. Preparing the rehearsal found that the first apply would not get that far: five
+been applied yet. Preparing the rehearsal found that the first apply would not get that far: eight
 defects in the pipeline and its runbook block it, and each one can be fixed and tested now, before
 a subscription exists (`design.md`, Context).
 

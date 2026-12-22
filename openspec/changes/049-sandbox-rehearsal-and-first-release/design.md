@@ -20,6 +20,9 @@ Found by reading the workflow, the IaC and the runbook together. Each is fixed i
 | B3 | The relay's values have no way in. The variables files set them to null or empty; `-var-file` takes precedence over `TF_VAR_*`, so an environment variable is ignored; and `infra-environments.test.ts` refuses a host-shaped value in those files. The workflow passes none of them | A test with the pinned OpenTofu on 2026-12-22: with the key in the file, the environment's value is ignored; without it, the value is used |
 | B4 | Two gates turn switches that cannot be turned. `mount_identity_routes` is set in no variables file and passed by no workflow, and `PASSWORD_RESET_MIN_RESPONSE_MS` is not in `infra/` at all, so it is always 400 ms | `infra/variables.tf`, `infra/workloads.json`; gates `G-MOUNT-SANDBOX`, `G-MOUNT-PRODUCTION`, `G-LOAD-I5` |
 | B5 | The runbook cannot be followed in order. Gate 8 holds both applies, but the second needs the secrets and the `tayzu_migrator` role that gates 17 to 19 create, and no step starts before every earlier one has its evidence | `docs/release/rehearsal-runbook.md`, gates 8, 17, 18 and 19 |
+| B6 | The API cannot start in the apply that creates it. At startup it checks both of its database roles, but those roles come from the first migration, which runs in the release after that apply, and they have no password yet. The new revision never becomes healthy, so the apply may fail before any migration | `apps/api/src/bootstrap.ts`, `assertRuntimeRole`; found while writing the runbook on 2026-12-22 |
+| B7 | The first migration fails. `tayzu_migrator` gets `CREATE` on the database only, and since PostgreSQL 15 that does not allow a table in the schema `public`. CI does not see it, because it migrates as a superuser | A local PostgreSQL 18 on 2026-12-22, as a role without superuser: `permission denied for schema public` |
+| B8 | Nothing creates the database `tayzu`, and no document names it | No `azurerm_postgresql_flexible_server_database` in `infra/`, and no step in the runbook |
 
 Two smaller gaps go with them: the checklist's production repeats omit every email gate, although
 the credential, the DNS records and the tracking setting are per environment; and
@@ -29,9 +32,9 @@ the credential, the DNS records and the tracking setting are per environment; an
 
 - The repository is **public**. Issues, workflow logs, job summaries and artifacts can be read by
   anyone (artifacts by any signed-in user). The runbook puts evidence in "the rehearsal issue".
-- `/healthz` reads no database, so the API revision becomes healthy before the first migration. The
-  runtime roles are created by the migrations without a password, so the API cannot query until the
-  operator sets their passwords after the first migration.
+- `/healthz` reads no database and the migrations create a role only when it does not exist. So with
+  the runtime roles created before the apply, with their passwords, the API becomes healthy on an
+  empty database (D11). Without them it does not start (B6).
 - Workflow dispatch runs only from `master`, so every pipeline fix must be merged before it can be
   rehearsed.
 - A Defender plan and the monthly budget are subscription-wide (`046` Q107).
@@ -42,7 +45,7 @@ the credential, the DNS records and the tracking setting are per environment; an
 
 **Goals:**
 
-- Fix B1 to B5 offline, with tests, so that the first apply is limited by the entry conditions only.
+- Fix B1 to B8 offline, with tests, so that the first apply is limited by the entry conditions only.
 - Record the evidence of every gate without publishing anything about the deployed platform.
 - Release production with the identity routes mounted as the last step.
 
@@ -154,8 +157,7 @@ A gate whose evidence comes from two moments becomes two gates:
 | Today | Before | After |
 | --- | --- | --- |
 | `G-APPLY-SANDBOX` | `G-APPLY-SANDBOX-INFRASTRUCTURE` | `G-APPLY-SANDBOX-WORKLOADS` |
-| `G-DB-CREATEROLE-REHEARSAL` | the same id: `tayzu_migrator` pre-created | `G-DB-FIRST-MIGRATION` |
-| `G-DB-ROLE-PASSWORDS` | the same id: generated and stored | `G-DB-ROLE-PASSWORDS-SET`: set on the roles by `tayzu_migrator` |
+| `G-DB-CREATEROLE-REHEARSAL` | the same id: the database, `tayzu_migrator` and the runtime roles created (D11) | `G-DB-FIRST-MIGRATION` |
 | `G-EMAIL-SMTP-CREDENTIAL` | the same id: the secrets set | `G-EMAIL-SMTP-ROTATION`: one rotation with a confirmed send |
 | `G-EMAIL-SMTP-SMOKE` | the same id: the smoke script prints `ok` | `G-EMAIL-INVITATION`: an invitation received, and the revoked-credential alert |
 
@@ -166,11 +168,11 @@ A gate whose evidence comes from two moments becomes two gates:
 2. **Infrastructure**: the plan identity's check, `G-APPLY-SANDBOX-INFRASTRUCTURE`, then what it
    created (rule set version, plan decryption, the delete locks (Q26), encryption drift, Entra
    administrator, decrypted state, DNS and certificate, Private Link approval, Defender, Activity Log, operator path).
-3. **Secrets**: `tayzu_migrator`, the role passwords, the relay credential and every other secret,
-   through the operator path.
+3. **Secrets**: the database, `tayzu_migrator`, the runtime roles with their passwords (D11), the
+   relay credential and every other secret, through the operator path.
 4. **Workloads**: the `images` dispatch; `workload_secrets_ready` on by pull request;
-   `G-APPLY-SANDBOX-WORKLOADS`, a `full` dispatch that also releases; the first migration; the
-   passwords set on the roles; then the ingress, release, job, database and collector gates.
+   `G-APPLY-SANDBOX-WORKLOADS`, a `full` dispatch that also releases; the first migration;
+   then the ingress, release, job, database and collector gates.
 5. **Everything provable with the routes unmounted**: edge, negative and telemetry gates; the smoke,
    the rotation, SPF, DKIM and DMARC, and tracking off; the bootstrap CLI, the backfill and the
    reconcile; the Visma Connect run and the SSO gates, which do not depend on the switch; `044`
@@ -266,6 +268,30 @@ request, and fixes defects in the repository. The harness deny rules (`046` Q52)
 A gate that fails stops the sequence. Its fix is a reviewed pull request, and the gates it affects
 are run again.
 
+### D11. The database before the workloads (B6, B7, B8)
+
+Two SQL files in `scripts/rehearsal/` prepare the database through the operator path, in step 3,
+before any workload exists:
+
+- `database-admin.sql`, run by the server administrator: creates the database `tayzu` and
+  `tayzu_migrator` with `CREATEROLE`, and grants it `CREATE` on the database and `USAGE` (with the
+  grant option) and `CREATE` on the schema `public`. Nothing else.
+- `database-roles.sql`, run by `tayzu_migrator`: creates the six runtime roles with exactly the
+  attributes the migrations give them, and sets their passwords from environment variables of the
+  operator's shell, never from an argument. `tayzu_migrator` stays the role that administers them.
+
+The names are fixed in the files and the passwords never are. Tests keep the role list and the
+attributes equal to those of the migrations, and apply every migration as a role that has only the
+grants of the first file. The API then starts on the empty database, the release migrates it, and
+one `full` dispatch is enough. This was run once by hand on a local PostgreSQL 18 with the real API:
+healthy on the empty database, migrated while it was running, and answering afterwards.
+
+_Alternatives_: a separate switch for the API, or a dispatch scope that only migrates (rejected: a
+new stage and more workflow for a problem that ordering solves); the API tolerating a missing role
+at startup (rejected: that check is a security control and fails closed on purpose); the database
+as an IaC resource (rejected for now: its roles and grants are not in the IaC either, and the two
+belong together).
+
 ## Observability contract
 
 No new span, metric or log event, and no change to an existing one. The rehearsal scripts emit no
@@ -359,6 +385,7 @@ previous year's improvement items that `046` handed over.
 | Q25 | The `044` probe follows redirects (found in the group 4 green phase) | It never follows one: `remote-scan` now points it at a deployed host, where a `307` would forward the known address to another server. A redirect counts as the answer it is, so the coverage check judges it (task 4.6). **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 | Q26 | The delete locks of `046` D4 (found in the group 3 red phase) | `G-BOOTSTRAP` asked for locks on the workspace, the Key Vault and the database server, which only the first apply creates. The bootstrap keeps the locks of the state account and its own vault, and a new gate, `G-DELETE-LOCKS`, right after the infrastructure apply, covers the other three in each environment (`G-DELETE-LOCKS-PROD`). **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 | Q27 | Two gates and one order D5 left open (found in the group 3 red phase) | `G-JOB-BACKFILL-SIDECAR` and `G-EMAIL-DATA-LOCATION-RETENTION` go in step 5, before the mount. `G-DEPLOY-ENABLED` closes step 1, as task 7.4 says, so nothing can be dispatched before every input exists. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q28 | The first start of the API, the first migration and the database (B6, B7, B8; found while writing the runbook) | The database, `tayzu_migrator` and the runtime roles are created before the workloads apply, by two reviewed SQL files (D11, task 3.5). The passwords are set in the same step, so `G-DB-ROLE-PASSWORDS-SET` moves before the apply and the second `full` dispatch goes away. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 
 ## Open Questions
 
