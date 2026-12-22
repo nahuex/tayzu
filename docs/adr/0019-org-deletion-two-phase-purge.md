@@ -103,6 +103,8 @@ not due, whatever the request path does.
      `catalog_tenant_sequence`, `machine_credential_revocation`), it holds
      `SELECT, DELETE` under `purge_due_select` and `purge_due_delete`
      policies that restate the due predicate. The tables stay `FORCE`d.
+     `0020` (`047`) adds `catalog_blueprint_layout`, `catalog_saved_view` and
+     `catalog_organization_appearance` with the same grants and policies.
    - The append-only trigger of `0001` is amended: a `DELETE` passes only when
      `current_user = 'tayzu_purge'`, a real identity rather than a settable
      flag. `UPDATE` and `TRUNCATE` still raise for every role, and a `DELETE`
@@ -142,7 +144,8 @@ not due, whatever the request path does.
    flushes telemetry (Q79). Each pass lists the due tenants and runs two
    idempotent steps per tenant, with progress on the marker:
    - **Step 1, catalog**: deletes in foreign-key order (entity relations,
-     entities, relation definitions, blueprints, change events, the tenant
+     entities, relation definitions, page layouts, saved views, the
+     organization's appearance, blueprints, change events, the tenant
      sequence, credential revocations), each delete committed on its own,
      then `catalog_purged_at = now()`.
    - **Step 2, Better Auth**: refused unless step 1 is recorded. First the

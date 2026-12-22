@@ -134,6 +134,20 @@
       "when": 1796837843311,
       "tag": "0018_rate_limit_prune_role",
       "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1797977478105,
+      "tag": "0019_blueprint_display_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1797977478943,
+      "tag": "0020_catalog_customization",
+      "breakpoints": true
     }
   ]
 }

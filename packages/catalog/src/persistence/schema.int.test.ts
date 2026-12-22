@@ -323,10 +323,13 @@ async function readIndexDefs(db: Db, table: string): Promise<string[]> {
  */
 const CATALOG_TABLES = [
   'catalog_blueprint',
+  'catalog_blueprint_layout',
   'catalog_change_event',
   'catalog_entity',
   'catalog_entity_relation',
+  'catalog_organization_appearance',
   'catalog_relation_definition',
+  'catalog_saved_view',
   'catalog_tenant_sequence',
 ] as const;
 
@@ -410,7 +413,7 @@ describe('0000_catalog_core migration (design D4)', () => {
     await endQuietly(admin.$client);
   }, 60_000);
 
-  it('creates exactly the eight catalog tables in the public schema', async () => {
+  it('creates exactly the eleven catalog tables in the public schema', async () => {
     const result = await db.execute<{ name: string }>(sql`
       select table_name as name
         from information_schema.tables
@@ -425,13 +428,19 @@ describe('0000_catalog_core migration (design D4)', () => {
     // `revocation-schema.int.test.ts`, not here. Change 045 (task 2.1,
     // migration `0012_tenant_deletion`) adds `tenant_deletion_marker` as an
     // eighth; its CHECK, defaults and partial unique index are asserted in
-    // `tenant-deletion-migration.int.test.ts`.
+    // `tenant-deletion-migration.int.test.ts`. Change 047 (task 4.3, migration
+    // `0020_catalog_customization`) adds the layout, the saved views and the
+    // appearance; their columns and constraints are asserted in `@tayzu/db`'s
+    // `catalog-customization.int.test.ts`.
     expect(result.rows.map((row) => row.name)).toEqual([
       'catalog_blueprint',
+      'catalog_blueprint_layout',
       'catalog_change_event',
       'catalog_entity',
       'catalog_entity_relation',
+      'catalog_organization_appearance',
       'catalog_relation_definition',
+      'catalog_saved_view',
       'catalog_tenant_sequence',
       'machine_credential_revocation',
       'tenant_deletion_marker',
@@ -451,6 +460,8 @@ describe('0000_catalog_core migration (design D4)', () => {
         icon: { type: 'text', nullable: true },
         schema: { type: 'jsonb', nullable: false },
         status_schema: { type: 'jsonb', nullable: true },
+        // 047 design D1, migration `0019_blueprint_display_order`.
+        display_order: { type: 'jsonb', nullable: true },
         version: { type: 'integer', nullable: false },
         created_at: { type: 'timestamp with time zone', nullable: false },
         created_by_type: { type: 'text', nullable: false },

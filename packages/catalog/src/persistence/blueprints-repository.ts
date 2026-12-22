@@ -11,6 +11,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import type { CompatibilityEntitySnapshot } from '../domain/compatibility.js';
 import type { Principal } from '../domain/context.js';
+import type { DisplayOrder } from '../domain/display-order.js';
 import type { LocalizedText } from '../domain/localized-text.js';
 
 /**
@@ -43,6 +44,8 @@ export type BlueprintRow = {
   readonly icon: string | null;
   readonly schema: unknown;
   readonly status_schema: unknown;
+  /** The stored `DisplayOrder`, null on a row written before migration `0019`. */
+  readonly display_order: unknown;
   readonly version: number;
   readonly created_at: string;
   readonly created_by_type: string;
@@ -52,8 +55,8 @@ export type BlueprintRow = {
   readonly updated_by_id: string;
 };
 
-const BLUEPRINT_COLUMNS = sql`id, identifier, title, description, icon, schema, status_schema, version,
-       created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id`;
+const BLUEPRINT_COLUMNS = sql`id, identifier, title, description, icon, schema, status_schema, display_order,
+       version, created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id`;
 
 /**
  * The `catalog_blueprint` row of `identifier` in `tenantId`, or `undefined`
@@ -129,6 +132,7 @@ export interface InsertBlueprintRowParams {
   readonly icon?: string;
   readonly schema: unknown;
   readonly statusSchema?: unknown;
+  readonly displayOrder: DisplayOrder;
   readonly version: number;
   readonly now: Date;
   readonly actor: Principal;
@@ -141,14 +145,14 @@ export async function insertBlueprintRow(
 ): Promise<void> {
   await tx.execute(sql`
     insert into catalog_blueprint
-      (id, tenant_id, identifier, title, description, icon, schema, status_schema, version,
-       created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+      (id, tenant_id, identifier, title, description, icon, schema, status_schema, display_order,
+       version, created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
     values
       (${row.id}, ${row.tenantId}, ${row.identifier}, ${JSON.stringify(row.title)}::jsonb,
        ${row.description === undefined ? null : JSON.stringify(row.description)}::jsonb,
        ${row.icon ?? null}, ${JSON.stringify(row.schema)}::jsonb,
        ${row.statusSchema === undefined ? null : JSON.stringify(row.statusSchema)}::jsonb,
-       ${row.version}, ${row.now}, ${row.actor.type}, ${row.actor.id}, ${row.now}, ${row.actor.type}, ${row.actor.id})
+       ${JSON.stringify(row.displayOrder)}::jsonb, ${row.version}, ${row.now}, ${row.actor.type}, ${row.actor.id}, ${row.now}, ${row.actor.type}, ${row.actor.id})
   `);
 }
 
@@ -160,6 +164,7 @@ export interface UpdateBlueprintRowParams {
   readonly icon?: string;
   readonly schema: unknown;
   readonly statusSchema?: unknown;
+  readonly displayOrder: DisplayOrder;
   readonly version: number;
   readonly now: Date;
   readonly actor: Principal;
@@ -177,6 +182,7 @@ export async function updateBlueprintRow(
       icon = ${row.icon ?? null},
       schema = ${JSON.stringify(row.schema)}::jsonb,
       status_schema = ${row.statusSchema === undefined ? null : JSON.stringify(row.statusSchema)}::jsonb,
+      display_order = ${JSON.stringify(row.displayOrder)}::jsonb,
       version = ${row.version},
       updated_at = ${row.now},
       updated_by_type = ${row.actor.type},

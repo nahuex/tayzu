@@ -21,6 +21,12 @@ state (`spec`) separate from its observed state (`status`).
 Schema changes on a blueprint that already has entities are accepted only if
 every entity stays valid. See [ADR-0010](../adr/0010-safe-schema-evolution.md).
 
+A blueprint keeps the order in which its properties and relations were written,
+and every read returns them in that order. An update that changes only the order
+is a new version. The order is for display: it never affects validation. A
+blueprint saved before the order was stored returns its properties in the
+database's order and its relations by identifier, until its next update.
+
 ## API
 
 The API is an oRPC router described by the OpenAPI 3.1 document

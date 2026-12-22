@@ -119,13 +119,13 @@ on nine Better Auth tables. Everything else above still holds: no role has
 
 1. **Five roles.**
 
-   | Role                   | Added by | Purpose                                                                                                                                                                                                  | RLS                                                                                                |
-   | ---------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-   | `tayzu_migrator`       | `002`    | Owns the catalog and `auth` tables, including `tenant_deletion_marker`, and runs DDL. Unchanged.                                                                                                         | As before. No policy names it, so it reads no marker row either.                                   |
-   | `tayzu_app`            | `002`    | As before, plus `SELECT` and a column-level `INSERT` (`tenant_id`, `purge_after`, `requested_by`) on `tenant_deletion_marker`. No `UPDATE` or `DELETE` on it.                                            | Subject to RLS, and `FORCE`d, on the marker too (`tenant_isolation`).                              |
-   | `tayzu_auth`           | `002`    | Runtime role for Better Auth. Unchanged.                                                                                                                                                                 | A permissive `auth_full_access` policy (`USING (true) WITH CHECK (true)`) on nine `auth` tables.   |
-   | `tayzu_purge`          | `045`    | The purge job only. `SELECT, DELETE` on the seven tenant tables and nine `auth` tables, named one by one; `SELECT` and an `UPDATE` of the progress columns and `state` on the marker; `USAGE` on `auth`. | Policies limited to tenants with a due marker (`state = 'pending' AND purge_after <= now()`).      |
-   | `tayzu_deletion_admin` | `045`    | The reversal job only. `SELECT` and an `UPDATE` of `state`, `cancelled_at` and `cancelled_by` on the marker. No tenant data, no `USAGE` on `auth`.                                                       | Reads pending markers; may only tombstone one with no recorded purge step and a future purge date. |
+   | Role                   | Added by | Purpose                                                                                                                                                                                                | RLS                                                                                                |
+   | ---------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------- |
+   | `tayzu_migrator`       | `002`    | Owns the catalog and `auth` tables, including `tenant_deletion_marker`, and runs DDL. Unchanged.                                                                                                       | As before. No policy names it, so it reads no marker row either.                                   |
+   | `tayzu_app`            | `002`    | As before, plus `SELECT` and a column-level `INSERT` (`tenant_id`, `purge_after`, `requested_by`) on `tenant_deletion_marker`. No `UPDATE` or `DELETE` on it.                                          | Subject to RLS, and `FORCE`d, on the marker too (`tenant_isolation`).                              |
+   | `tayzu_auth`           | `002`    | Runtime role for Better Auth. Unchanged.                                                                                                                                                               | A permissive `auth_full_access` policy (`USING (true) WITH CHECK (true)`) on nine `auth` tables.   |
+   | `tayzu_purge`          | `045`    | The purge job only. `SELECT, DELETE` on the ten tenant tables and nine `auth` tables, named one by one; `SELECT` and an `UPDATE` of the progress columns and `state` on the marker; `USAGE` on `auth`. | Policies limited to tenants with a due marker (`state = 'pending' AND purge_after <= now()`).      |
+   | `tayzu_deletion_admin` | `045`    | The reversal job only. `SELECT` and an `UPDATE` of `state`, `cancelled_at` and `cancelled_by` on the marker. No tenant data, no `USAGE` on `auth`.                                                     | Reads pending markers; may only tombstone one with no recorded purge step and a future purge date. |
 
    Both new roles are created guarded, with `LOGIN`, `NOSUPERUSER`,
    `NOCREATEDB`, `NOCREATEROLE`, `NOREPLICATION`, `NOBYPASSRLS` and no
@@ -163,7 +163,10 @@ on nine Better Auth tables. Everything else above still holds: no role has
    keep their `tenant_isolation` policy and `FORCE`, and gain the
    `tayzu_purge` policies. The append-only trigger on `catalog_change_event`
    now admits a `DELETE` only when `current_user = 'tayzu_purge'`; `tayzu_app`
-   still cannot alter or delete those rows.
+   still cannot alter or delete those rows. `0020` (`047`) adds three tenant
+   tables with the same policies: `catalog_blueprint_layout`,
+   `catalog_saved_view` and `catalog_organization_appearance`. `tayzu_app` has
+   no `DELETE` on the last one, because no operation deletes an appearance.
 
 5. **The migrations that carry the grants.** Each is its own Checkpoint 3
    review and has a `down` script next to it: `0012_tenant_deletion` (the

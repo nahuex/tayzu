@@ -19,11 +19,14 @@ const ORG_DELETIONS_METRIC = 'tayzu.identity.org_deletions';
 const PURGE_SPAN = 'identity.organization.purge';
 const ENTITIES_REMOVED = 'tayzu.identity.org_deletion.entities_removed';
 
-/** The seven tenant tables step 1 empties (migration `0013` names them one by one). */
+/** The ten tenant tables step 1 empties (migrations `0013` and `0020` name them one by one). */
 export type CatalogPurgeTable =
   | 'catalog_entity_relation'
   | 'catalog_entity'
   | 'catalog_relation_definition'
+  | 'catalog_blueprint_layout'
+  | 'catalog_saved_view'
+  | 'catalog_organization_appearance'
   | 'catalog_blueprint'
   | 'catalog_change_event'
   | 'catalog_tenant_sequence'
@@ -45,8 +48,10 @@ export interface CatalogPurgeResult {
 /**
  * The deletes of step 1, in an order that respects the `RESTRICT` foreign keys: entity
  * relations reference entities and relation definitions, and entities and relation
- * definitions reference blueprints. The last three tables reference nothing. Every
- * statement is a fixed literal; `0013`'s policies limit it to a tenant with a due marker.
+ * definitions reference blueprints. Layouts and views would cascade from the blueprint;
+ * they are named so that no row depends on a cascade. The other tables reference nothing.
+ * Every statement is a fixed literal; the policies of `0013` and `0020` limit it to a
+ * tenant with a due marker.
  */
 const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sql: string }[] = [
   {
@@ -57,6 +62,15 @@ const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sq
   {
     table: 'catalog_relation_definition',
     sql: 'delete from catalog_relation_definition where tenant_id = $1',
+  },
+  {
+    table: 'catalog_blueprint_layout',
+    sql: 'delete from catalog_blueprint_layout where tenant_id = $1',
+  },
+  { table: 'catalog_saved_view', sql: 'delete from catalog_saved_view where tenant_id = $1' },
+  {
+    table: 'catalog_organization_appearance',
+    sql: 'delete from catalog_organization_appearance where tenant_id = $1',
   },
   { table: 'catalog_blueprint', sql: 'delete from catalog_blueprint where tenant_id = $1' },
   { table: 'catalog_change_event', sql: 'delete from catalog_change_event where tenant_id = $1' },

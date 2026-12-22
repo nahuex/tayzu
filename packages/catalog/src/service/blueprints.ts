@@ -30,6 +30,7 @@ import {
   type ParsedPropertySchema,
 } from '../domain/blueprint-definition.js';
 import type { ActorType, CatalogContext, Principal } from '../domain/context.js';
+import { applyDisplayOrder, displayOrderOf, parseDisplayOrder } from '../domain/display-order.js';
 import { CatalogError, isCatalogError } from '../domain/errors.js';
 import { defaultCatalogLimits, type CatalogLimits } from '../domain/limits.js';
 import type { LocalizedText } from '../domain/localized-text.js';
@@ -397,6 +398,31 @@ function toParsedDefinition(
   };
 }
 
+/**
+ * `definition` with its keys in the order `row` stores (047 design D1). Only what a
+ * caller reads is ordered: validation and change-event snapshots never depend on it.
+ * The spreads keep the plain objects a read has always returned: a caller that compares
+ * definitions strictly (the `_user` backfill) also compares prototypes.
+ */
+function inAuthoredOrder(
+  definition: ParsedBlueprintDefinition,
+  row: BlueprintRow,
+): ParsedBlueprintDefinition {
+  const order = parseDisplayOrder(row.display_order);
+  if (order === undefined) return definition;
+
+  const { schema, statusSchema, relations } = definition;
+  return {
+    ...definition,
+    schema: { ...schema, properties: { ...applyDisplayOrder(schema.properties, order.schema) } },
+    statusSchema: statusSchema && {
+      ...statusSchema,
+      properties: { ...applyDisplayOrder(statusSchema.properties, order.statusSchema) },
+    },
+    relations: { ...applyDisplayOrder(relations, order.relations) },
+  };
+}
+
 async function mapBlueprintRowToOutput(
   tx: BlueprintRepositoryTx,
   tenantId: string,
@@ -404,7 +430,7 @@ async function mapBlueprintRowToOutput(
 ): Promise<BlueprintOutput> {
   const { relations } = await loadRelations(tx, tenantId, row.id);
   return buildBlueprintOutput(
-    toParsedDefinition(row, relations),
+    inAuthoredOrder(toParsedDefinition(row, relations), row),
     row.version,
     new Date(row.created_at),
     { type: row.created_by_type as ActorType, id: row.created_by_id },
@@ -552,6 +578,7 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
           icon: definition.icon,
           schema: definition.schema,
           statusSchema: definition.statusSchema,
+          displayOrder: displayOrderOf(definition),
           version: 1,
           now,
           actor: ctx.actor,
@@ -746,6 +773,7 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
         icon: definition.icon,
         schema: definition.schema,
         statusSchema: definition.statusSchema,
+        displayOrder: displayOrderOf(definition),
         version: newVersion,
         now,
         actor: ctx.actor,

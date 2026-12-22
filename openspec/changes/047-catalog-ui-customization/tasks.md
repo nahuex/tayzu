@@ -37,13 +37,13 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 - [x] 4.1 _(setup)_ **Checkpoint 3**: show both migrations and their `down` files in chat. Verify: the
       approval is a Resolved decision.
-- [ ] 4.2 `0019_blueprint_display_order.sql`. Verify: "The order survives a write and a read", "Only the
+- [x] 4.2 `0019_blueprint_display_order.sql`. Verify: "The order survives a write and a read", "Only the
       order changes" and "A blueprint without a stored order" against PostgreSQL.
-- [ ] 4.3 `0020_catalog_customization.sql`: tables, checks and foreign keys. Verify: a schema test, and
+- [x] 4.3 `0020_catalog_customization.sql`: tables, checks and foreign keys. Verify: a schema test, and
       deleting a blueprint deletes its layout and views.
-- [ ] 4.4 Row-level security and grants. Verify: for each table, `tayzu_app` without a tenant sees
+- [x] 4.4 Row-level security and grants. Verify: for each table, `tayzu_app` without a tenant sees
       nothing and cannot write another tenant's row.
-- [ ] 4.5 The purge. Verify: "Nothing is left after a purge", "Another tenant is untouched", and
+- [x] 4.5 The purge. Verify: "Nothing is left after a purge", "Another tenant is untouched", and
       `purge-coverage.int.test.ts` with the three tables.
 
 ### 5. Policies (Checkpoint 3)

@@ -12,7 +12,7 @@
  * privileges: it seeds markers that only the database could write (a due
  * marker needs a `requested_at` in the past) and reads back what really
  * happened. "The table owner" is `tayzu_migrator` (`SET LOCAL ROLE` on an
- * owner connection, a fixed literal), which owns the seven tables and is
+ * owner connection, a fixed literal), which owns the ten tables and is
  * subject to `FORCE ROW LEVEL SECURITY`.
  *
  * `SET ROLE` is checked against the session user, and the four application
@@ -60,7 +60,10 @@ const NON_PURGE_ROLES = [
   'tayzu_rate_limit_prune',
 ];
 
-/** The tenant's tables `tayzu_purge` deletes from, named one by one (task 2.2). */
+/**
+ * The tenant's tables `tayzu_purge` deletes from, named one by one (task 2.2;
+ * the last three are 047's, migration `0020`).
+ */
 const TENANT_TABLES = [
   'catalog_blueprint',
   'catalog_relation_definition',
@@ -69,16 +72,25 @@ const TENANT_TABLES = [
   'catalog_change_event',
   'catalog_tenant_sequence',
   'machine_credential_revocation',
+  'catalog_blueprint_layout',
+  'catalog_saved_view',
+  'catalog_organization_appearance',
 ] as const;
 
 type TenantTable = (typeof TENANT_TABLES)[number];
 
-/** A deletion order that respects the `RESTRICT` foreign keys. */
+/**
+ * A deletion order that respects the `RESTRICT` foreign keys, with the tables
+ * that cascade from the blueprint before it, so that each delete is counted.
+ */
 const DELETE_ORDER: readonly TenantTable[] = [
   'catalog_entity_relation',
   'catalog_entity',
   'catalog_relation_definition',
+  'catalog_blueprint_layout',
+  'catalog_saved_view',
   'catalog_blueprint',
+  'catalog_organization_appearance',
   'catalog_change_event',
   'catalog_tenant_sequence',
   'machine_credential_revocation',
@@ -93,6 +105,9 @@ const SEEDED: Record<TenantTable, number> = {
   catalog_change_event: 2,
   catalog_tenant_sequence: 1,
   machine_credential_revocation: 2,
+  catalog_blueprint_layout: 1,
+  catalog_saved_view: 2,
+  catalog_organization_appearance: 1,
 };
 
 const ALL_TABLE_PRIVILEGES = [
@@ -233,7 +248,7 @@ async function expectSeededRowsIntact(tenantId: string, label: string): Promise<
   }
 }
 
-/** Writes rows in each of the seven tables for `tenantId`, as `tayzu_app` in its own tenant. */
+/** Writes rows in each of the ten tables for `tenantId`, as `tayzu_app` in its own tenant. */
 async function seedTenantData(tenantId: string): Promise<void> {
   const blueprintId = randomUUID();
   const definitionId = randomUUID();
@@ -293,6 +308,31 @@ async function seedTenantData(tenantId: string): Promise<void> {
         [credentialId, tenantId],
       );
     }
+    await client.query(
+      `insert into catalog_blueprint_layout
+         (tenant_id, blueprint_id, layout, version, updated_at, updated_by_type, updated_by_id)
+       values ($1, $2, '{}'::jsonb, 1, now(), 'user', $3)`,
+      [tenantId, blueprintId, actorId],
+    );
+    // A shared view (no owner) and a personal one.
+    for (const [ownerType, ownerId] of [
+      [null, null],
+      ['user', actorId],
+    ]) {
+      await client.query(
+        `insert into catalog_saved_view
+           (id, tenant_id, blueprint_id, owner_type, owner_id, name, config, version,
+            created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+         values ($1, $2, $3, $4, $5, 'View', '{}'::jsonb, 1, now(), 'user', $6, now(), 'user', $6)`,
+        [randomUUID(), tenantId, blueprintId, ownerType, ownerId, actorId],
+      );
+    }
+    await client.query(
+      `insert into catalog_organization_appearance
+         (tenant_id, display_name, version, updated_at, updated_by_type, updated_by_id)
+       values ($1, 'Acme', 1, now(), 'user', $2)`,
+      [tenantId, actorId],
+    );
   });
 }
 
@@ -615,7 +655,7 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     expect(rows).toEqual([{ usage: true }]);
   });
 
-  it('tayzu_purge holds exactly SELECT and DELETE on each of the seven tenant tables', async () => {
+  it('tayzu_purge holds exactly SELECT and DELETE on each of the ten tenant tables', async () => {
     await expectRoleExists(PURGE_ROLE);
     for (const table of TENANT_TABLES) {
       expect(await tablePrivileges(PURGE_ROLE, table), table).toEqual(['DELETE', 'SELECT']);
@@ -737,7 +777,7 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     await expectSeededRowsIntact(notDue, 'tenant without a due marker');
   });
 
-  it("tayzu_purge reads and deletes a due tenant's rows on each of the seven tables", async () => {
+  it("tayzu_purge reads and deletes a due tenant's rows on each of the ten tables", async () => {
     const due = newTenantId();
     await seedMarker(due, { state: 'pending', due: true });
     await seedTenantData(due);
@@ -762,7 +802,7 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     }
   });
 
-  it('a direct DELETE by tayzu_app, by the table owner and by tayzu_purge outside a due tenant is still refused by the trigger or the policy, on each of the seven tables', async () => {
+  it('a direct DELETE by tayzu_app, by the table owner and by tayzu_purge outside a due tenant is still refused by the trigger or the policy, on each of the ten tables', async () => {
     const due = newTenantId();
     const notDue = newTenantId();
     await seedMarker(due, { state: 'pending', due: true });
@@ -777,7 +817,7 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
         order by c.relname`,
       [[...TENANT_TABLES]],
     );
-    expect(ownership.rows, 'tayzu_migrator owns the seven tables').toEqual(
+    expect(ownership.rows, 'tayzu_migrator owns the ten tables').toEqual(
       [...TENANT_TABLES].sort().map((relname) => ({ relname, owner: MIGRATOR_ROLE })),
     );
 

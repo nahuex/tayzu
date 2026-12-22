@@ -21,7 +21,8 @@
  * export type CatalogPurgeTable =
  *   | 'catalog_entity_relation' | 'catalog_entity' | 'catalog_relation_definition'
  *   | 'catalog_blueprint' | 'catalog_change_event' | 'catalog_tenant_sequence'
- *   | 'machine_credential_revocation';
+ *   | 'machine_credential_revocation'
+ *   | 'catalog_blueprint_layout' | 'catalog_saved_view' | 'catalog_organization_appearance';
  * export interface PurgeCatalogOptions {
  *   // Failure seam (design "Failure seams ... after step 1"): awaited after the
  *   // tenant's rows of `table` are deleted; a throw interrupts the step.
@@ -38,7 +39,7 @@
  * ): Promise<CatalogPurgeResult>;
  * ```
  *
- * Step 1 deletes the tenant's rows of the seven tenant tables in an order that
+ * Step 1 deletes the tenant's rows of the ten tenant tables in an order that
  * respects the `RESTRICT` foreign keys, records `catalog_purged_at` on the
  * pending marker (and nothing else: `auth_purged_at` and `state = 'purged'` are
  * step 2's, Q161), is a no-op once recorded, and resumes after an interruption.
@@ -61,7 +62,7 @@ import {
 } from '../../../packages/db/src/harness.js';
 import { purgeCatalogStep } from '../scripts/purge-job.js';
 
-/** The seven tenant tables of `0013`, named one by one. */
+/** The seven tenant tables of `0013` and the three of `0020` (047), named one by one. */
 const TENANT_TABLES = [
   'catalog_blueprint',
   'catalog_relation_definition',
@@ -70,6 +71,9 @@ const TENANT_TABLES = [
   'catalog_change_event',
   'catalog_tenant_sequence',
   'machine_credential_revocation',
+  'catalog_blueprint_layout',
+  'catalog_saved_view',
+  'catalog_organization_appearance',
 ] as const;
 
 type TenantTable = (typeof TENANT_TABLES)[number];
@@ -83,6 +87,9 @@ const SEEDED: Record<TenantTable, number> = {
   catalog_change_event: 3,
   catalog_tenant_sequence: 1,
   machine_credential_revocation: 2,
+  catalog_blueprint_layout: 1,
+  catalog_saved_view: 2,
+  catalog_organization_appearance: 1,
 };
 
 /**
@@ -180,6 +187,31 @@ async function seedTenantData(tenantId: string): Promise<void> {
         [credentialId, tenantId],
       );
     }
+    await client.query(
+      `insert into catalog_blueprint_layout
+         (tenant_id, blueprint_id, layout, version, updated_at, updated_by_type, updated_by_id)
+       values ($1, $2, '{}'::jsonb, 1, now(), 'user', $3)`,
+      [tenantId, serviceId, actorId],
+    );
+    // A shared view (no owner) and a personal one.
+    for (const [ownerType, ownerId] of [
+      [null, null],
+      ['user', actorId],
+    ]) {
+      await client.query(
+        `insert into catalog_saved_view
+           (id, tenant_id, blueprint_id, owner_type, owner_id, name, config, version,
+            created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+         values ($1, $2, $3, $4, $5, 'View', '{}'::jsonb, 1, now(), 'user', $6, now(), 'user', $6)`,
+        [randomUUID(), tenantId, serviceId, ownerType, ownerId, actorId],
+      );
+    }
+    await client.query(
+      `insert into catalog_organization_appearance
+         (tenant_id, display_name, version, updated_at, updated_by_type, updated_by_id)
+       values ($1, 'Acme', 1, now(), 'user', $2)`,
+      [tenantId, actorId],
+    );
     await client.query('commit');
   } catch (error) {
     await client.query('rollback');
