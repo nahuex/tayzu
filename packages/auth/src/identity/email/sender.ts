@@ -7,8 +7,13 @@
 /** Maximum length of an email address (RFC 5321). */
 const MAX_ADDRESS_LENGTH = 254;
 
-/** One local part, one `@`, one domain: no whitespace, quotes, angle brackets or list separators. */
-const PLAIN_ADDRESS = /^[^\s@<>,;"]+@[^\s@<>,;"]+$/;
+/**
+ * One local part, one `@`, one domain (`049` design D9). The local part is printable ASCII without
+ * spaces, quotes, angle brackets or list separators; the domain is made of DNS labels. There is no
+ * `i` or `u` flag on purpose: together they fold U+212A to `k` and U+017F to `s`.
+ */
+const PLAIN_ADDRESS =
+  /^[!#-+\--:=?A-~]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 
 /**
  * The closed union of fixed templates; `045` adds `OrgDeletionNotice` and `048` (design D14)
@@ -75,22 +80,9 @@ export class EmailProviderError extends Error {
   }
 }
 
-/** True when the value holds a C0 control character, NUL included (`050` Q26). */
-function hasControlCharacter(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    if (value.charCodeAt(index) < 0x20) return true;
-  }
-  return false;
-}
-
 /** Returns the address unchanged when it is a single plain address, else throws. */
 export function validateRecipient(address: string): string {
-  if (
-    address.length === 0 ||
-    address.length > MAX_ADDRESS_LENGTH ||
-    hasControlCharacter(address) ||
-    !PLAIN_ADDRESS.test(address)
-  ) {
+  if (address.length > MAX_ADDRESS_LENGTH || !PLAIN_ADDRESS.test(address)) {
     throw new InvalidRecipientError();
   }
   return address;

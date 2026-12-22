@@ -91,9 +91,9 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
 
 ### 5. Address validation
 
-- [ ] 5.1 The stricter address rule for recipients (D9). Verify: `sender.test.ts` "A non-ASCII or DEL
+- [x] 5.1 The stricter address rule for recipients (D9). Verify: `sender.test.ts` "A non-ASCII or DEL
       recipient is refused".
-- [ ] 5.2 The same rule for the sender address at startup (D9). Verify: the SMTP configuration's test
+- [x] 5.2 The same rule for the sender address at startup (D9). Verify: the SMTP configuration's test
       "The sender address yields a valid host name".
 
 ### 6. Close Part A

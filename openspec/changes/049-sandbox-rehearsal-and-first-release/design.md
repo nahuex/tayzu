@@ -243,7 +243,8 @@ requires against the sandbox with the switch on. It scans what an anonymous visi
 authenticated API scan stays in CI, against the same commit.
 
 The timing of `G-LOAD-I5` is measured with `password_reset_min_response_ms` set to 1 in the sandbox,
-because the padding hides the work it must cover, and then set above the measured p99 in both files.
+because the padding hides the work it must cover, and then set above the slowest answer of at least
+four runs in both files (Q23).
 
 _Alternative_: a load-testing tool such as k6. Rejected: a new dependency for one route whose own
 rate limits rule out a high request rate.
@@ -351,6 +352,9 @@ previous year's improvement items that `046` handed over.
 | Q19 | A boolean or a scope for the dispatch (SSA Mode A, non-blocking) | A `scope` of `full`, `infrastructure` or `images`, and the plan checks CI's IaC job itself (D2). Refines Q5. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 | Q20 | Tasks done as one cycle | 2.1, 2.2 and 2.4 edit one workflow and one test file, and their conditions depend on each other, so they are one red-green cycle and one commit; so are 2.3, 2.5, 2.6 and 2.7, which share the variables files. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 | Q21 | `TAYZU_APP_006` refuses a file with `workload_secrets_ready` on (found in the 2.7 red phase) | The policy proves that every app, job and secret read is counted on the switch, which it can only see with the switch off, so the pull request of task 8.3 would fail CI. `infra-check.sh` runs that one policy over a copy of each environment's file with the switch off, and every other check over the committed file. No check is skipped and the count of skipped checks stays at nine (task 2.8). **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q22 | A character whose lower-case form is ASCII, such as the Kelvin sign U+212A (found in the 5.1 red phase) | No change. The allowlist wrapper canonicalizes first and sends to the canonical address, so the message goes to the owner of the ASCII address and never to the submitted form; an address that is not canonicalized is refused by D9. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q23 | How many samples the timing probe takes (found in the 4.3 red phase) | At most 5 per address and run. The sixth reset for one address in an hour, and the eleventh from one client address, silently take the cheaper suppressed path, so a longer run would measure a value that is too low. The caps are a security control and stay as they are. `G-LOAD-I5` therefore records at least four runs, each an hour or more apart, and sets the response time above the slowest answer of all of them, which is never below the p99. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q24 | `remote-scan` without its origin or known address (found in the 4.5 red phase) | Refused before the scan starts, naming the variable, so a run never passes with half of the evidence. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 
 ## Open Questions
 
