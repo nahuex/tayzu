@@ -276,6 +276,48 @@ tests:
         actions:
           delete: EFFECT_DENY
 
+  # 047 tasks 5.2 to 5.4 (design D7). The member ceiling lists the writes of a
+  # layout and of a view for the Moderator grant and for personal views. The
+  # ceiling is not a grant: by role alone, a member only reads. The appearance
+  # ceiling has `view` only for a member, and no `delete` for anyone.
+  - name: Member cannot write a layout, a shared view or the appearance by role alone
+    input:
+      principals: [member_t1]
+      resources: [layout_deployment_t1, view_shared_deployment_t1, appearance_t1]
+      actions: [view, create, update, delete]
+    expected:
+      - principal: member_t1
+        resource: layout_deployment_t1
+        actions: &customization_read
+          view: EFFECT_ALLOW
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: member_t1
+        resource: view_shared_deployment_t1
+        actions: *customization_read
+      - principal: member_t1
+        resource: appearance_t1
+        actions: *customization_read
+
+  - name: Admin can update a layout, a shared view and the appearance
+    input:
+      principals: [admin_t1]
+      resources: [layout_deployment_t1, view_shared_deployment_t1, appearance_t1]
+      actions: [view, update]
+    expected:
+      - principal: admin_t1
+        resource: layout_deployment_t1
+        actions: &customization_update
+          view: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+      - principal: admin_t1
+        resource: view_shared_deployment_t1
+        actions: *customization_update
+      - principal: admin_t1
+        resource: appearance_t1
+        actions: *customization_update
+
   - name: Member cannot delete an entity by role alone
     input:
       principals: [member_t1]

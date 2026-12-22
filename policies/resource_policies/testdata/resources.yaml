@@ -265,6 +265,124 @@ resources:
     id: t2
     attr:
       tenantId: t2
+  # 047 tasks 5.2 to 5.4 (design D7). The resource id of a layout is its
+  # blueprint identifier; of a view, an opaque id; of the appearance, a literal.
+  layout_service_t1:
+    kind: blueprint_layout
+    id: service
+    attr:
+      tenantId: t1
+      blueprintId: service
+  layout_deployment_t1:
+    kind: blueprint_layout
+    id: deployment
+    attr:
+      tenantId: t1
+      blueprintId: deployment
+  # Shared views. The first one names a plain member as its owner.
+  view_shared_service_t1:
+    kind: saved_view
+    id: view-shared-service
+    attr:
+      tenantId: t1
+      blueprintId: service
+      visibility: shared
+      viewOwnerId: member_t1
+  view_shared_deployment_t1:
+    kind: saved_view
+    id: view-shared-deployment
+    attr:
+      tenantId: t1
+      blueprintId: deployment
+      visibility: shared
+      viewOwnerId: someone_else
+  # Personal views, each owned by one of the test principals.
+  view_personal_admin_t1:
+    kind: saved_view
+    id: view-personal-admin
+    attr:
+      tenantId: t1
+      blueprintId: service
+      visibility: personal
+      viewOwnerId: admin_t1
+  view_personal_member_t1:
+    kind: saved_view
+    id: view-personal-member
+    attr:
+      tenantId: t1
+      blueprintId: service
+      visibility: personal
+      viewOwnerId: member_t1
+  view_personal_moderator_t1:
+    kind: saved_view
+    id: view-personal-moderator
+    attr:
+      tenantId: t1
+      blueprintId: deployment
+      visibility: personal
+      viewOwnerId: member_moderator_service_t1
+  view_personal_unknown_role_t1:
+    kind: saved_view
+    id: view-personal-unknown-role
+    attr:
+      tenantId: t1
+      blueprintId: service
+      visibility: personal
+      viewOwnerId: unknown_role_t1
+  # Personal views of someone who is not a test principal.
+  view_personal_other_service_t1:
+    kind: saved_view
+    id: view-personal-other-service
+    attr:
+      tenantId: t1
+      blueprintId: service
+      visibility: personal
+      viewOwnerId: someone_else
+  view_personal_other_deployment_t1:
+    kind: saved_view
+    id: view-personal-other-deployment
+    attr:
+      tenantId: t1
+      blueprintId: deployment
+      visibility: personal
+      viewOwnerId: someone_else
+  # A view of tenant t1 whose owner id is that of a t2 principal.
+  view_personal_owner_t2_t1:
+    kind: saved_view
+    id: view-personal-owner-t2
+    attr:
+      tenantId: t1
+      blueprintId: service
+      visibility: personal
+      viewOwnerId: admin_t2
+  # Incomplete or unknown attributes (fail closed).
+  view_no_visibility_t1:
+    kind: saved_view
+    id: view-no-visibility
+    attr:
+      tenantId: t1
+      blueprintId: service
+      viewOwnerId: member_t1
+  view_unknown_visibility_t1:
+    kind: saved_view
+    id: view-unknown-visibility
+    attr:
+      tenantId: t1
+      blueprintId: service
+      visibility: public
+      viewOwnerId: member_t1
+  view_personal_no_owner_t1:
+    kind: saved_view
+    id: view-personal-no-owner
+    attr:
+      tenantId: t1
+      blueprintId: service
+      visibility: personal
+  appearance_t1:
+    kind: organization_appearance
+    id: appearance
+    attr:
+      tenantId: t1
   # No ownership configured.
   entity_service_unowned_t1:
     kind: catalog_entity

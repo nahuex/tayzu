@@ -1,0 +1,83 @@
+---
+name: OrganizationAppearanceTest
+description: >-
+  047 task 5.4 (design D7). Every admin and member of the tenant reads the
+  organization's appearance (display name and banner). Only an admin changes
+  it; a Moderator grant adds nothing. Nobody deletes it.
+tests:
+  # Scenario: An administrator publishes a banner
+  - name: Admin can view and update the appearance, and cannot delete it
+    input:
+      principals: [admin_t1]
+      resources: [appearance_t1]
+      actions: [view, update, delete]
+    expected:
+      - principal: admin_t1
+        resource: appearance_t1
+        actions:
+          view: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_DENY
+
+  # Scenario: A member cannot change the appearance. The appearance has no
+  # blueprint, so a moderator of any blueprint is a plain member here.
+  - name: Members, moderators included, can only view the appearance
+    input:
+      principals: [member_t1, member_moderator_service_t1]
+      resources: [appearance_t1]
+      actions: [view, update, delete]
+    expected:
+      - principal: member_t1
+        resource: appearance_t1
+        actions: &view_only
+          view: EFFECT_ALLOW
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: member_moderator_service_t1
+        resource: appearance_t1
+        actions: *view_only
+
+  # Scenario: Another tenant's customization is not found
+  - name: Callers of another tenant, or with no tenant, are denied every appearance action
+    input:
+      principals: [admin_t2, member_platform_t2, member_moderator_service_t2, admin_no_tenant]
+      resources: [appearance_t1]
+      actions: [view, update, delete]
+    expected:
+      - principal: admin_t2
+        resource: appearance_t1
+        actions: &all_denied
+          view: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: member_platform_t2
+        resource: appearance_t1
+        actions: *all_denied
+      - principal: member_moderator_service_t2
+        resource: appearance_t1
+        actions: *all_denied
+      - principal: admin_no_tenant
+        resource: appearance_t1
+        actions: *all_denied
+
+  - name: Caller with no known role is denied every appearance action
+    input:
+      principals: [unknown_role_t1]
+      resources: [appearance_t1]
+      actions: [view, update, delete]
+    expected:
+      - principal: unknown_role_t1
+        resource: appearance_t1
+        actions: *all_denied
+
+  - name: An appearance action the design does not name stays denied, even for the admin
+    input:
+      principals: [admin_t1]
+      resources: [appearance_t1]
+      actions: [list, create]
+    expected:
+      - principal: admin_t1
+        resource: appearance_t1
+        actions:
+          list: EFFECT_DENY
+          create: EFFECT_DENY

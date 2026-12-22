@@ -35,3 +35,12 @@ rolePolicy:
     # check and the explicit cross-tenant deny.
     - resource: organization
       allowActions: [delete]
+    # 047 tasks 5.2 to 5.4 (design D7, Q14): each kind with its named actions. The
+    # allows live in the resource policies; saved_view.yaml denies an admin on
+    # another person's personal view.
+    - resource: blueprint_layout
+      allowActions: [view, update, delete]
+    - resource: saved_view
+      allowActions: [view, list, create, update, delete]
+    - resource: organization_appearance
+      allowActions: [view, update]

@@ -1,0 +1,67 @@
+# Resource kind `saved_view` (047 design D7, Q9, Q14, task 5.3). Attributes:
+# `tenantId`, `blueprintId`, `visibility` (`shared` or `personal`) and
+# `viewOwnerId`. The principal has no actor type in Cerbos, so the owner's type
+# is compared in SQL, not here.
+#
+# The first rule is the explicit cross-tenant deny of 002 D8. Every other rule
+# except `list` states the visibility it applies to, so a view whose
+# `visibility` is absent or unknown grants nothing (fail closed). There is no
+# `'*'` allow for the admin or the moderator: it would reach personal views.
+---
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  resource: saved_view
+  version: default
+  importDerivedRoles:
+    - same_tenant
+    - moderates_blueprint
+  rules:
+    - actions: ['*']
+      effect: EFFECT_DENY
+      roles: ['*']
+      condition:
+        match:
+          expr: R.attr.tenantId != P.attr.tenantId
+    # The query returns only shared views and the caller's own.
+    - actions: [list]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"admin" in P.roles || "member" in P.roles'
+    # Shared views.
+    - actions: [view]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"admin" in P.roles || "member" in P.roles'
+              - expr: 'has(R.attr.visibility) && R.attr.visibility == "shared"'
+    - actions: [create, update, delete]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"admin" in P.roles'
+              - expr: 'has(R.attr.visibility) && R.attr.visibility == "shared"'
+    - actions: [create, update, delete]
+      effect: EFFECT_ALLOW
+      derivedRoles: [moderates_blueprint]
+      condition:
+        match:
+          expr: 'has(R.attr.visibility) && R.attr.visibility == "shared"'
+    # Personal views: the owner only, administrators and moderators included.
+    - actions: [view, create, update, delete]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"admin" in P.roles || "member" in P.roles'
+              - expr: 'has(R.attr.visibility) && R.attr.visibility == "personal"'
+              - expr: has(R.attr.viewOwnerId) && R.attr.viewOwnerId == P.id

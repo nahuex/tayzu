@@ -19,6 +19,10 @@ tests:
         - service_account_t1
         - service_account_new_t1
         - organization_t1
+        - layout_service_t1
+        - view_shared_service_t1
+        - view_personal_owner_t2_t1
+        - appearance_t1
       actions: [view, list, create, update, delete, rotate, revoke]
     expected:
       - principal: admin_t2
@@ -58,6 +62,19 @@ tests:
       - principal: admin_t2
         resource: organization_t1
         actions: *all_denied
+      - principal: admin_t2
+        resource: layout_service_t1
+        actions: *all_denied
+      - principal: admin_t2
+        resource: view_shared_service_t1
+        actions: *all_denied
+      # Names admin_t2 as its owner: the tenant check comes first.
+      - principal: admin_t2
+        resource: view_personal_owner_t2_t1
+        actions: *all_denied
+      - principal: admin_t2
+        resource: appearance_t1
+        actions: *all_denied
 
   - name: Member of the owning team's name in another tenant is denied
     input:
@@ -77,17 +94,23 @@ tests:
   - name: Moderator of the same blueprint id in another tenant is denied
     input:
       principals: [member_moderator_service_t2]
-      resources: [entity_service_other_team_t1]
+      resources: [entity_service_other_team_t1, layout_service_t1, view_shared_service_t1]
       actions: [view, list, create, update, delete]
     expected:
       - principal: member_moderator_service_t2
         resource: entity_service_other_team_t1
-        actions:
+        actions: &moderator_denied
           view: EFFECT_DENY
           list: EFFECT_DENY
           create: EFFECT_DENY
           update: EFFECT_DENY
           delete: EFFECT_DENY
+      - principal: member_moderator_service_t2
+        resource: layout_service_t1
+        actions: *moderator_denied
+      - principal: member_moderator_service_t2
+        resource: view_shared_service_t1
+        actions: *moderator_denied
 
   - name: Control, the same admin role inside its own tenant is allowed
     input:

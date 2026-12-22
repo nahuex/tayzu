@@ -50,10 +50,10 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 - [x] 5.1 _(setup)_ **Checkpoint 3**: show the policies and their matrix in chat. Verify: the approval
       is a Resolved decision. Both role policies are part of what is shown.
-- [ ] 5.2 `blueprint_layout`, with its lines in both role policies. Verify: `pnpm policy:compile` with the matrix of D7.
-- [ ] 5.3 `saved_view`, personal and shared. Verify: the same, with an administrator and a moderator on
+- [x] 5.2 `blueprint_layout`, with its lines in both role policies. Verify: `pnpm policy:compile` with the matrix of D7.
+- [x] 5.3 `saved_view`, personal and shared. Verify: the same, with an administrator and a moderator on
       another person's view, and a moderator of another blueprint.
-- [ ] 5.4 `organization_appearance`. Verify: the same.
+- [x] 5.4 `organization_appearance`. Verify: the same.
 
 - [ ] 5.5 The resource kinds, the attribute keys and the identifier guard of the three resources (D7).
       Verify: the existing tests of the guard and of the closed key list, extended.
