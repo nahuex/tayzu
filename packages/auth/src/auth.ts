@@ -243,7 +243,7 @@ function normalizedRequestPath(request: Request): string {
 }
 
 /**
- * Byte-identical to `better-call@1.4.0`'s own unmatched-route response
+ * Byte-identical to `better-call@1.4.5`'s own unmatched-route response
  * (`dist/router.mjs`, `processRequest`: every "no route" branch returns
  * `new Response(null, { status: 404, statusText: "Not Found" })`) -- so a
  * request to `SIGN_UP_EMAIL_PATH` cannot be told apart from a request to a
@@ -252,6 +252,11 @@ function normalizedRequestPath(request: Request): string {
  */
 function unmatchedRouteResponse(): Response {
   return new Response(null, { status: 404, statusText: 'Not Found' });
+}
+
+/** The answer to an unexpected Better Auth error: a bare 500, with nothing about the cause. */
+function internalErrorResponse(): Response {
+  return new Response(null, { status: 500, statusText: 'Internal Server Error' });
 }
 
 /** A single `auth.member` row: the shape `databaseHooks.session.create.before` needs. */
@@ -1025,14 +1030,10 @@ export function createAuth(options: CreateAuthOptions): AuthInstance {
         /* intentionally empty: raw error text never reaches a sink */
       },
     },
-    // The router would `console.error` any non-API error with its raw text, so
-    // an unexpected error becomes a bare 500 (no message) before it gets there.
-    onAPIError: {
-      onError: (error: unknown) => {
-        if (isAPIError(error)) throw error;
-        throw new APIError('INTERNAL_SERVER_ERROR');
-      },
-    },
+    // The router would `console.error` any non-API error with its raw text. With
+    // `throw` it rethrows instead, and `baseHandler` below answers a bare 500.
+    // An `onError` that throws is not enough: since 1.7.16 Better Auth catches it.
+    onAPIError: { throw: true },
     ...(options.baseURL === undefined ? {} : { baseURL: options.baseURL }),
     ...(options.trustedOrigins === undefined
       ? {}
@@ -1781,7 +1782,16 @@ export function createAuth(options: CreateAuthOptions): AuthInstance {
   // exists. `auth.api.signUpEmail` (in-process, bypassing this wrapper
   // entirely) still reaches that same `disableSignUp` guard directly and is
   // refused there.
-  const { handler: baseHandler } = auth as unknown as AuthHandlerSurface;
+  const { handler: rawHandler } = auth as unknown as AuthHandlerSurface;
+  // The only place an unexpected Better Auth error surfaces (`onAPIError.throw`): it becomes
+  // the bare 500 of an `APIError` with no message, and its text never reaches a sink.
+  const baseHandler = async (request: Request): Promise<Response> => {
+    try {
+      return await rawHandler(request);
+    } catch {
+      return internalErrorResponse();
+    }
+  };
   const signUpGuardedHandler = async (request: Request): Promise<Response> => {
     if (normalizedRequestPath(request) === SIGN_UP_EMAIL_PATH) {
       return unmatchedRouteResponse();

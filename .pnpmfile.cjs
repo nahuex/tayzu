@@ -15,7 +15,7 @@
 
 /** Package name to [version predicate, optional peers to delete]. */
 const REMOVED_PEERS = {
-  'better-auth': [(version) => version === '1.7.7', ['vitest', 'drizzle-kit']],
+  'better-auth': [(version) => version === '1.7.16', ['vitest', 'drizzle-kit']],
   'drizzle-orm': [(version) => version.startsWith('0.45.'), ['@types/pg']],
 };
 
