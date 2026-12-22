@@ -63,17 +63,18 @@
  *
  * If the real names differ, the adaptation is `runCommand` below, in one place.
  *
- * `048` task 11.4 (design D13, Resolved decision Q13) adds the scenario "The command authenticates
- * to the email provider as the operator": GIVEN a real email provider configured for the command;
- * WHEN the command sends its notice; THEN the provider is reached with a token from the operator's
- * own signed-in cloud identity, and the command refuses to start when a connection string variable
- * is set. Production behaviour assumed: with `EMAIL_PROVIDER=acs` and no injected sender, the
- * command builds exactly one `new AzureCliCredential()` (never a `ManagedIdentityCredential`) and
- * hands it to `createAzureCommunicationEmailSender` with `ACS_ENDPOINT` and the sender address
- * (through `createEmailSender(config, { credential })`); a set `ACS_CONNECTION_STRING` makes
- * `recoverAdminMfa` and `main` reject with a `FixedMessageError` naming only the variable, before
- * any database, credential or email work. `@azure/identity` and the provider adapter are stubbed,
- * so nothing leaves the process.
+ * `048` task 11.4 (design D13) added the scenario "The command authenticates to the email provider
+ * as the operator". `050` removes that requirement (the provider is an SMTP submission relay, not a
+ * managed identity) and task 3.6 (design D3) replaces its test with "the CLI sends its notice
+ * through the SMTP sender built from its environment": with `EMAIL_PROVIDER=smtp` and no injected
+ * sender, the command checks its `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and
+ * `EMAIL_SENDER_ADDRESS` through `parseSmtpEmailConfig` and sends through `createSmtpEmailSender`
+ * built from exactly those values, with no Azure credential of any kind. A set
+ * `ACS_CONNECTION_STRING` still makes `recoverAdminMfa` and `main` reject with a
+ * `FixedMessageError` naming only the variable, before any database, credential or email work (D3:
+ * the retired names are refused whatever the provider). Both `@tayzu/auth` functions are spied at
+ * the package boundary (the relay adapter is replaced by a recorder) and `@azure/identity` records
+ * every credential, so nothing leaves the process.
  *
  * Harness: the shared test database. Every organization, user, slug, email and id is random per
  * test, the command touches only the user it is given, and the HTTP flows use the real server
@@ -105,10 +106,11 @@ import { enrollTotp } from './__fixtures__/fresh-mfa.js';
 import { harnessPools } from './__fixtures__/pools.js';
 import { createApp, type App } from './server.js';
 
-// ---- 048 task 11.4: the provider adapter and the identity library are stubbed --------------
+// ---- 050 task 3.6: the relay adapter is spied at the `@tayzu/auth` boundary ----------------
 
-/** What the stubbed ACS adapter was built with, and what it was asked to send. */
-const acs = vi.hoisted(() => ({
+/** What `parseSmtpEmailConfig` was given, what the relay adapter was built with, and its sends. */
+const smtp = vi.hoisted(() => ({
+  parsed: [] as Record<string, unknown>[],
   adapterOptions: [] as Record<string, unknown>[],
   sends: [] as { readonly to: string; readonly template: unknown }[],
 }));
@@ -117,19 +119,26 @@ const credentialsBuilt = vi.hoisted(
   () => [] as { readonly name: string; readonly args: unknown[]; readonly instance: object }[],
 );
 
-// Only the provider's sender is replaced; everything else is the real `@tayzu/auth`.
-vi.mock('@tayzu/auth', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@tayzu/auth')>()),
-  createAzureCommunicationEmailSender: (options: Record<string, unknown>) => {
-    acs.adapterOptions.push(options);
-    return {
-      send: (to: string, template: unknown) => {
-        acs.sends.push({ to, template });
-        return Promise.resolve();
-      },
-    };
-  },
-}));
+// The relay check is the real one, observed; only the relay adapter is replaced by a recorder.
+vi.mock('@tayzu/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@tayzu/auth')>();
+  return {
+    ...original,
+    parseSmtpEmailConfig: (env: Parameters<typeof original.parseSmtpEmailConfig>[0]) => {
+      smtp.parsed.push({ ...env });
+      return original.parseSmtpEmailConfig(env);
+    },
+    createSmtpEmailSender: (options: Record<string, unknown>) => {
+      smtp.adapterOptions.push({ ...options });
+      return {
+        send: (to: string, template: unknown) => {
+          smtp.sends.push({ to, template });
+          return Promise.resolve();
+        },
+      };
+    },
+  };
+});
 
 // No identity endpoint and no `az` process is ever reached: every credential class records itself.
 vi.mock('@azure/identity', () => {
@@ -752,19 +761,24 @@ describe('The recover-admin-mfa command (task 11.2, design D12)', () => {
     }, 120_000);
   });
 
-  // ---- 048 task 11.4 ---------------------------------------------------------------------
+  // ---- 050 task 3.6 (replaces 048 task 11.4) ----------------------------------------------
 
-  describe('The command authenticates to the email provider as the operator', () => {
-    const ACS_ENDPOINT = 'https://recover-acs.invalid/';
+  describe('The command sends its notice through the SMTP relay', () => {
+    const SMTP_HOST = 'smtp.relay.recover.invalid';
+    const SMTP_USERNAME = 'recover-relay-user';
+    const SMTP_PASSWORD = 'recover-relay-password-value-0123456789';
     const SENDER_ADDRESS = 'donotreply@mail.recover.invalid';
     const ACCESS_KEY = 'recover-acs-access-key-value-0123456789';
-    const CONNECTION_STRING = `endpoint=${ACS_ENDPOINT};accesskey=${ACCESS_KEY}`;
+    const CONNECTION_STRING = `endpoint=https://recover-acs.invalid/;accesskey=${ACCESS_KEY}`;
 
-    function acsEnv(extra: Record<string, string> = {}): Record<string, string> {
+    function smtpEnv(extra: Record<string, string> = {}): Record<string, string> {
       return {
         ...commandEnv(),
-        EMAIL_PROVIDER: 'acs',
-        ACS_ENDPOINT,
+        EMAIL_PROVIDER: 'smtp',
+        SMTP_HOST,
+        SMTP_PORT: '587',
+        SMTP_USERNAME,
+        SMTP_PASSWORD,
         EMAIL_SENDER_ADDRESS: SENDER_ADDRESS,
         // The seeded addresses are `@example.test`.
         EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'example.test',
@@ -777,18 +791,19 @@ describe('The recover-admin-mfa command (task 11.2, design D12)', () => {
     }
 
     beforeEach(() => {
-      acs.adapterOptions.length = 0;
-      acs.sends.length = 0;
+      smtp.parsed.length = 0;
+      smtp.adapterOptions.length = 0;
+      smtp.sends.length = 0;
       credentialsBuilt.length = 0;
     });
 
-    it('with EMAIL_PROVIDER=acs it builds one AzureCliCredential, no managed identity, and the adapter sends the notice with it', async () => {
-      silenceOutput();
+    it('the CLI sends its notice through the SMTP sender built from its environment', async () => {
+      const output = silenceOutput();
       const fetchSpy = vi.spyOn(globalThis, 'fetch');
       const admin = await seedTarget('admin');
 
       const result = await recoverAdminMfa({
-        env: acsEnv(),
+        env: smtpEnv(),
         args: argsFor(admin, newApprover()),
         authPool,
       });
@@ -796,28 +811,37 @@ describe('The recover-admin-mfa command (task 11.2, design D12)', () => {
       expect(result).toEqual({ userId: admin.userId, sessionsRevoked: 1, notice: 'sent' });
       expect(await twoFactorRows(admin.userId), 'the factor is gone').toBe(0);
 
+      // The relay variables are checked by `parseSmtpEmailConfig` (D3).
+      expect(smtp.parsed.length, 'the relay configuration is checked').toBeGreaterThanOrEqual(1);
+      for (const parsed of smtp.parsed) {
+        expect(parsed, 'checked from the command’s environment').toMatchObject({
+          SMTP_HOST,
+          SMTP_PORT: '587',
+          SMTP_USERNAME,
+          SMTP_PASSWORD,
+          EMAIL_SENDER_ADDRESS: SENDER_ADDRESS,
+        });
+      }
+      // One relay adapter, built from exactly those values: no credential object, no CA option.
+      expect(smtp.adapterOptions, 'one relay adapter, from the environment alone').toEqual([
+        {
+          host: SMTP_HOST,
+          port: 587,
+          username: SMTP_USERNAME,
+          password: SMTP_PASSWORD,
+          senderAddress: SENDER_ADDRESS,
+        },
+      ]);
       expect(
         credentialsBuilt.map((built) => built.name),
-        'exactly one credential, the operator’s own az login',
-      ).toEqual(['AzureCliCredential']);
-      expect(
-        credentialsBuilt.filter((built) => built.name === 'ManagedIdentityCredential'),
-        'no managed identity',
-      ).toHaveLength(0);
-      expect(credentialsBuilt[0]?.args, 'new AzureCliCredential()').toEqual([]);
+        'no Azure credential of any kind: no AzureCliCredential, no managed identity',
+      ).toEqual([]);
 
-      expect(acs.adapterOptions, 'one adapter').toHaveLength(1);
-      const options = acs.adapterOptions[0] ?? {};
-      expect(options['credential'], 'the adapter holds the operator’s credential').toBe(
-        credentialsBuilt[0]?.instance,
-      );
-      expect(options['endpoint']).toBe(ACS_ENDPOINT);
-      expect(options['senderAddress']).toBe(SENDER_ADDRESS);
-      expect('connectionString' in options).toBe(false);
-      expect('client' in options).toBe(false);
-
-      expect(acs.sends).toEqual([{ to: admin.email, template: { kind: 'MfaResetNotice' } }]);
+      expect(smtp.sends, 'the notice goes through the relay sender').toEqual([
+        { to: admin.email, template: { kind: 'MfaResetNotice' } },
+      ]);
       expect(fetchSpy, 'nothing leaves the process').not.toHaveBeenCalled();
+      expect(output.printed(), 'the relay password is never printed').not.toContain(SMTP_PASSWORD);
     }, 60_000);
 
     it('recoverAdminMfa refuses a set ACS_CONNECTION_STRING with a fixed message before any database, credential or email work', async () => {
@@ -829,7 +853,7 @@ describe('The recover-admin-mfa command (task 11.2, design D12)', () => {
       });
 
       const failure = await recoverAdminMfa({
-        env: acsEnv({ ACS_CONNECTION_STRING: CONNECTION_STRING }),
+        env: smtpEnv({ ACS_CONNECTION_STRING: CONNECTION_STRING }),
         args: argsFor(target, newApprover()),
         authPool: pool,
       }).then(
@@ -844,8 +868,8 @@ describe('The recover-admin-mfa command (task 11.2, design D12)', () => {
       expect(message).not.toContain('accesskey');
       expect(uses, 'no database work').toBe(0);
       expect(credentialsBuilt, 'no credential').toHaveLength(0);
-      expect(acs.adapterOptions, 'no adapter').toHaveLength(0);
-      expect(acs.sends, 'no email').toHaveLength(0);
+      expect(smtp.adapterOptions, 'no adapter').toHaveLength(0);
+      expect(smtp.sends, 'no email').toHaveLength(0);
       await expectUntouched(target, 1);
       expect(output.printed()).not.toContain(ACCESS_KEY);
     }, 60_000);
@@ -860,7 +884,7 @@ describe('The recover-admin-mfa command (task 11.2, design D12)', () => {
       const telemetry = { shutdown: vi.fn<() => Promise<void>>(() => Promise.resolve()) };
 
       const failure = await main({
-        env: acsEnv({
+        env: smtpEnv({
           NODE_ENV: 'test',
           OTEL_EXPORTER_OTLP_ENDPOINT: 'http://127.0.0.1:1',
           ACS_CONNECTION_STRING: CONNECTION_STRING,
@@ -879,8 +903,8 @@ describe('The recover-admin-mfa command (task 11.2, design D12)', () => {
       expect(message).not.toContain(ACCESS_KEY);
       expect(uses, 'no database work').toBe(0);
       expect(credentialsBuilt, 'no credential').toHaveLength(0);
-      expect(acs.adapterOptions, 'no adapter').toHaveLength(0);
-      expect(acs.sends, 'no email').toHaveLength(0);
+      expect(smtp.adapterOptions, 'no adapter').toHaveLength(0);
+      expect(smtp.sends, 'no email').toHaveLength(0);
       await expectUntouched(target, 1);
       expect(output.printed()).not.toContain(ACCESS_KEY);
     }, 60_000);

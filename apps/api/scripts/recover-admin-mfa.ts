@@ -10,12 +10,11 @@ import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { AzureCliCredential } from '@azure/identity';
-import type { EmailSender } from '@tayzu/auth';
+import { parseSmtpEmailConfig, type EmailSender } from '@tayzu/auth';
 import { createPool } from '@tayzu/db';
 import type { Pool } from 'pg';
 
-import { createEmailSender } from '../src/email-sender.js';
+import { createEmailSender, relaySenderFields } from '../src/email-sender.js';
 import { canonicalEmail } from '../src/identity/email-canonical.js';
 import { createAuthRepository } from '../src/identity/auth-repository.js';
 import {
@@ -87,22 +86,17 @@ function createSenderNoticePort(deps: {
 }
 
 /**
- * The sender the environment selects. For `acs` the CLI authenticates as the operator (048 D13):
- * one `AzureCliCredential` over the operator's own `az login` session, never a managed identity.
+ * The sender the environment selects (050 D3): for `smtp`, the relay sender built from the CLI's
+ * relay variables, with no Azure credential; for `none`, the non-sending one.
  */
 function createCliEmailSender(config: RecoverAdminMfaConfig): EmailSender {
   const provider = config.EMAIL_PROVIDER;
-  return createEmailSender(
-    {
-      ...(provider === 'acs' || provider === 'none' ? { emailProvider: provider } : {}),
-      ...(config.ACS_ENDPOINT === undefined ? {} : { acsEndpoint: config.ACS_ENDPOINT }),
-      ...(config.EMAIL_SENDER_ADDRESS === undefined
-        ? {}
-        : { emailSenderAddress: config.EMAIL_SENDER_ADDRESS }),
-      emailRecipientDomainAllowlist: splitList(config.EMAIL_RECIPIENT_DOMAIN_ALLOWLIST),
-    },
-    provider === 'acs' ? { credential: new AzureCliCredential() } : {},
-  );
+  const relay = provider === 'smtp' ? parseSmtpEmailConfig(config) : undefined;
+  return createEmailSender({
+    ...(provider === 'smtp' || provider === 'none' ? { emailProvider: provider } : {}),
+    ...(relay === undefined ? {} : relaySenderFields(relay)),
+    emailRecipientDomainAllowlist: splitList(config.EMAIL_RECIPIENT_DOMAIN_ALLOWLIST),
+  });
 }
 
 export async function recoverAdminMfa(

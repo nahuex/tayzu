@@ -24,8 +24,10 @@ export type ScriptVariable =
   | 'EMAIL_PROVIDER'
   | 'EMAIL_SENDER_ADDRESS'
   | 'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST'
-  | 'ACS_ENDPOINT'
-  | 'AZURE_CLIENT_ID'
+  | 'SMTP_HOST'
+  | 'SMTP_PORT'
+  | 'SMTP_USERNAME'
+  | 'SMTP_PASSWORD'
   | 'EMAIL_DISABLED_TENANT_IDS'
   | 'INVITATION_EMAIL_KILL_SWITCH'
   | 'ORPHAN_CHECK_WORKSPACE_ID';
@@ -43,14 +45,15 @@ export type ScriptVariable =
  * `tayzu_deletion_admin` (`REVERSAL_DATABASE_URL`) and the operator's opaque
  * id; no other script reads either URL. Like every database URL here, neither
  * is ever printed, and `createPool` (`@tayzu/db`) refuses one without
- * `sslmode=verify-full` before connecting. `048` D13: the email-sending CLI
- * declares the non-secret `ACS_ENDPOINT`; no script declares the retired
- * `ACS_CONNECTION_STRING`, which `loadScriptConfig` reads only to refuse it.
+ * `sslmode=verify-full` before connecting. `050` D3: the email-sending
+ * scripts declare the relay variables `SMTP_HOST`, `SMTP_PORT`,
+ * `SMTP_USERNAME` and `SMTP_PASSWORD`; no script declares the retired
+ * `ACS_CONNECTION_STRING` or `ACS_ENDPOINT`, which `loadScriptConfig` reads
+ * only to refuse them.
  * `048` D14 (task 12.2): the pre-purge warning job holds `tayzu_purge_warning`
  * (`PURGE_WARNING_DATABASE_URL`, read by no other script) and `tayzu_auth`,
- * the notice key `IDENTITY_TOKEN_HMAC_SECRET`, the email variables of D13
- * (with the optional `AZURE_CLIENT_ID` of its managed identity) and the two
- * controls. Its telemetry refusal lives in its entry point, not here.
+ * the notice key `IDENTITY_TOKEN_HMAC_SECRET`, the email variables (`050` D3)
+ * and the two controls. Its telemetry refusal lives in its entry point, not here.
  * `046` D12 (task 10.4, Q31, b5): the rate-limit prune job holds
  * `tayzu_rate_limit_prune` (`RATE_LIMIT_PRUNE_DATABASE_URL`, read by no other
  * script) and nothing else: not `tayzu_auth`, and no rate-limit window
@@ -62,6 +65,9 @@ export type ScriptVariable =
  * identity's `AZURE_CLIENT_ID` and its telemetry refusal live in its entry
  * point.
  */
+/** The relay variables of the `smtp` provider (`050` D3). */
+const SMTP_RELAY = ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USERNAME', 'SMTP_PASSWORD'] as const;
+
 export const SCRIPT_VARIABLES = {
   'backfill-user-blueprint': ['DATABASE_URL', 'AUTH_DATABASE_URL', 'CERBOS_ADDRESS'],
   'reconcile-users': ['DATABASE_URL', 'AUTH_DATABASE_URL', 'CERBOS_ADDRESS', 'TAYZU_OPERATOR_ID'],
@@ -78,7 +84,7 @@ export const SCRIPT_VARIABLES = {
     'EMAIL_PROVIDER',
     'EMAIL_SENDER_ADDRESS',
     'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
-    'ACS_ENDPOINT',
+    ...SMTP_RELAY,
     'EMAIL_DISABLED_TENANT_IDS',
     'INVITATION_EMAIL_KILL_SWITCH',
   ],
@@ -91,8 +97,7 @@ export const SCRIPT_VARIABLES = {
     'EMAIL_PROVIDER',
     'EMAIL_SENDER_ADDRESS',
     'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
-    'ACS_ENDPOINT',
-    'AZURE_CLIENT_ID',
+    ...SMTP_RELAY,
     'EMAIL_DISABLED_TENANT_IDS',
     'INVITATION_EMAIL_KILL_SWITCH',
   ],
@@ -104,23 +109,21 @@ export type ScriptName = keyof typeof SCRIPT_VARIABLES;
 
 /**
  * Variables a script may leave unset (a blank value counts as unset). The two
- * kill switches and the managed identity's client id are always optional; the
- * ACS pair is required only for `EMAIL_PROVIDER=acs` (see
- * `ACS_PROVIDER_REQUIRED`).
+ * controls are always optional; the relay variables and the sender address
+ * are required only for `EMAIL_PROVIDER=smtp` (see `SMTP_PROVIDER_REQUIRED`).
  */
 const OPTIONAL_VARIABLES = {
   'recover-admin-mfa': [
     'EMAIL_SENDER_ADDRESS',
     'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
-    'ACS_ENDPOINT',
+    ...SMTP_RELAY,
     'EMAIL_DISABLED_TENANT_IDS',
     'INVITATION_EMAIL_KILL_SWITCH',
   ],
   'purge-warning-job': [
     'EMAIL_SENDER_ADDRESS',
     'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
-    'ACS_ENDPOINT',
-    'AZURE_CLIENT_ID',
+    ...SMTP_RELAY,
     'EMAIL_DISABLED_TENANT_IDS',
     'INVITATION_EMAIL_KILL_SWITCH',
   ],
@@ -129,17 +132,17 @@ const OPTIONAL_VARIABLES = {
 const OPTIONAL_LISTS: Partial<Record<ScriptName, readonly ScriptVariable[]>> = OPTIONAL_VARIABLES;
 
 const REAL_PROVIDER_REQUIRED: readonly ScriptVariable[] = ['EMAIL_RECIPIENT_DOMAIN_ALLOWLIST'];
-const ACS_REQUIRED: readonly ScriptVariable[] = ['ACS_ENDPOINT', 'EMAIL_SENDER_ADDRESS'];
+const SMTP_REQUIRED: readonly ScriptVariable[] = [...SMTP_RELAY, 'EMAIL_SENDER_ADDRESS'];
 
 /**
  * The email-sending scripts, each with the optional variables it requires
- * for `EMAIL_PROVIDER=acs`. Such a script requires `EMAIL_PROVIDER` itself to
- * be `acs` or `none`. The break-glass CLI also requires the recipient
+ * for `EMAIL_PROVIDER=smtp`. Such a script requires `EMAIL_PROVIDER` itself to
+ * be `smtp` or `none`; the retired `acs` is refused like any other value. The break-glass CLI also requires the recipient
  * allowlist for the real provider (design D12, Q14); the warning job does not.
  */
-const ACS_PROVIDER_REQUIRED: Partial<Record<ScriptName, readonly ScriptVariable[]>> = {
-  'recover-admin-mfa': [...ACS_REQUIRED, ...REAL_PROVIDER_REQUIRED],
-  'purge-warning-job': ACS_REQUIRED,
+const SMTP_PROVIDER_REQUIRED: Partial<Record<ScriptName, readonly ScriptVariable[]>> = {
+  'recover-admin-mfa': [...SMTP_REQUIRED, ...REAL_PROVIDER_REQUIRED],
+  'purge-warning-job': SMTP_REQUIRED,
 };
 
 type OptionalOf<S extends ScriptName> = S extends keyof typeof OPTIONAL_VARIABLES
@@ -174,17 +177,19 @@ function required(env: Env, name: ScriptVariable): string {
 }
 
 const RETIRED_BETTER_AUTH_SECRET = 'BETTER_AUTH_SECRET';
-const RETIRED_ACS_CONNECTION_STRING = 'ACS_CONNECTION_STRING';
+const RETIRED_ACS_VARIABLES = ['ACS_CONNECTION_STRING', 'ACS_ENDPOINT'] as const;
 
 /**
- * Refuses the retired ACS connection string (048 D13) for every script, before
- * any other variable is read: when set (non-blank), no script starts, and the
- * fixed message names only the variable.
+ * Refuses the retired ACS variables (050 D3, Q11) for every script, before any
+ * other variable is read: when one is set (non-blank), no script starts, and
+ * the fixed message names only that variable.
  */
-function refuseAcsConnectionString(env: Env): void {
-  const retired = env[RETIRED_ACS_CONNECTION_STRING];
-  if (retired !== undefined && retired.trim() !== '') {
-    throw new FixedMessageError('ACS_CONNECTION_STRING is retired and must not be set.');
+function refuseRetiredAcsVariables(env: Env): void {
+  for (const name of RETIRED_ACS_VARIABLES) {
+    const retired = env[name];
+    if (retired !== undefined && retired.trim() !== '') {
+      throw new FixedMessageError(`${name} is retired and must not be set.`);
+    }
   }
 }
 
@@ -232,7 +237,7 @@ function optional(env: Env, name: ScriptVariable): string | undefined {
 
 /** Reads exactly the variables `script` declares and no other. */
 export function loadScriptConfig<S extends ScriptName>(script: S, env: Env): ScriptConfig<S> {
-  refuseAcsConnectionString(env);
+  refuseRetiredAcsVariables(env);
   const optionals = new Set<ScriptVariable>(OPTIONAL_LISTS[script] ?? []);
   const config: Partial<Record<ScriptVariable, string>> = {};
   for (const name of SCRIPT_VARIABLES[script]) {
@@ -240,14 +245,14 @@ export function loadScriptConfig<S extends ScriptName>(script: S, env: Env): Scr
       config[name] = read(env, name);
     }
   }
-  const acsRequired = ACS_PROVIDER_REQUIRED[script];
-  if (acsRequired !== undefined) {
+  const smtpRequired = SMTP_PROVIDER_REQUIRED[script];
+  if (smtpRequired !== undefined) {
     const provider = config.EMAIL_PROVIDER;
-    if (provider !== 'acs' && provider !== 'none') {
-      throw new FixedMessageError('EMAIL_PROVIDER is malformed (acs or none).');
+    if (provider !== 'smtp' && provider !== 'none') {
+      throw new FixedMessageError('EMAIL_PROVIDER is malformed (smtp or none).');
     }
-    if (provider === 'acs') {
-      for (const name of acsRequired) {
+    if (provider === 'smtp') {
+      for (const name of smtpRequired) {
         required(env, name);
       }
     }

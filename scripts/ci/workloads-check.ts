@@ -358,18 +358,33 @@ export const API_ORIGIN_VARIABLES: readonly string[] = [
   'PASSWORD_RESET_LINK_BASE_URL',
 ];
 
-/** The retired variables no workload may set (048 D4, D13); `config.ts` refuses both. */
-export const RETIRED_VARIABLES: readonly string[] = ['BETTER_AUTH_SECRET', 'ACS_CONNECTION_STRING'];
+/**
+ * The retired variables no workload may set (048 D4, D13; 050 D9): `config.ts`
+ * refuses the first two, and `ACS_ENDPOINT` left with the ACS provider.
+ */
+export const RETIRED_VARIABLES: readonly string[] = [
+  'BETTER_AUTH_SECRET',
+  'ACS_CONNECTION_STRING',
+  'ACS_ENDPOINT',
+];
 
-/** The API's fixed plain settings (D3, D6): outside test, acs, two hops. */
+/** The API's fixed plain settings (D3, D6; 050 D9): outside test, smtp, two hops. */
 const API_FIXED_VALUES: Readonly<Record<string, string>> = {
   NODE_ENV: 'production',
-  EMAIL_PROVIDER: 'acs',
+  EMAIL_PROVIDER: 'smtp',
   TRUST_PROXY_HOPS: '2',
 };
 
-/** The API variables that are exactly one `${placeholder}`, resolved by the IaC (D3, Q18, Q25). */
-const API_PLACEHOLDER_VARIABLES: readonly string[] = ['TRUST_PROXY_CIDRS', 'MOUNT_IDENTITY_ROUTES'];
+/**
+ * The API variables that are exactly one `${placeholder}`, resolved by the IaC
+ * (D3, Q18, Q25; 050 D9 adds the relay host and port).
+ */
+const API_PLACEHOLDER_VARIABLES: readonly string[] = [
+  'TRUST_PROXY_CIDRS',
+  'MOUNT_IDENTITY_ROUTES',
+  'SMTP_HOST',
+  'SMTP_PORT',
+];
 
 const SOLE_PLACEHOLDER = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/;
 
@@ -446,10 +461,11 @@ function originProblems(env: ReadonlyMap<string, string>, problems: string[]): v
  * One line per problem, naming tayzu-api and the variable, never a value;
  * `[]` when the API app of `manifest` receives every name of
  * `requiredVariables` (what `loadConfig` requires outside test) in env or
- * secrets, has `NODE_ENV=production`, `EMAIL_PROVIDER=acs` and
- * `TRUST_PROXY_HOPS=2`, `TRUST_PROXY_CIDRS` and `MOUNT_IDENTITY_ROUTES` each
- * exactly one `${placeholder}`, and the four origin variables in env naming
- * one same host placeholder (task 6.3, design D3, D6; Q18, Q25).
+ * secrets, has `NODE_ENV=production`, `EMAIL_PROVIDER=smtp` and
+ * `TRUST_PROXY_HOPS=2`, `TRUST_PROXY_CIDRS`, `MOUNT_IDENTITY_ROUTES`,
+ * `SMTP_HOST` and `SMTP_PORT` each exactly one `${placeholder}`, and the four
+ * origin variables in env naming one same host placeholder (task 6.3, design
+ * D3, D6; Q18, Q25; 050 D9).
  */
 export function checkApiConfiguration(
   manifest: unknown,

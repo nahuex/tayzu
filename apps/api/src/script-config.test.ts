@@ -38,15 +38,18 @@ function recordingEnv(values: Record<string, string>): {
 }
 
 /**
- * 048 D13: every script reads the retired `ACS_CONNECTION_STRING` only to refuse it, so it is the
- * one name a script may read without declaring it.
+ * 050 D3 (Q11): every script reads the two retired ACS variables only to refuse them, so they are
+ * the names a script may read without declaring them.
  */
-const RETIRED_ACS = 'ACS_CONNECTION_STRING';
+const RETIRED_ACS: ReadonlySet<string> = new Set(['ACS_CONNECTION_STRING', 'ACS_ENDPOINT']);
 
-/** The names read, without the retired one each script reads only to refuse it (048 D13). */
+/** The names read, without the retired ones each script reads only to refuse them (050 D3). */
 function declaredReads(reads: ReadonlySet<string>): string[] {
-  return [...reads].filter((name) => name !== RETIRED_ACS).sort();
+  return [...reads].filter((name) => !RETIRED_ACS.has(name)).sort();
 }
+
+/** 050 D3: the relay variables an email-sending script declares, required only for `smtp`. */
+const SMTP_VARIABLES = ['SMTP_HOST', 'SMTP_PORT', 'SMTP_USERNAME', 'SMTP_PASSWORD'] as const;
 
 /**
  * `046` task 10a.4: a sample Log Analytics workspace customer id (`ORPHAN_CHECK_WORKSPACE_ID`), a
@@ -165,11 +168,14 @@ describe('recover-admin-mfa script configuration (044 task 11.1)', () => {
   const RECOVER_ENV = {
     AUTH_DATABASE_URL: 'postgres://auth-recover@localhost:5432/recover-db',
     TAYZU_OPERATOR_ID: 'gh:recover-operator',
-    EMAIL_PROVIDER: 'acs',
+    EMAIL_PROVIDER: 'smtp',
     EMAIL_SENDER_ADDRESS: 'sender-recover@mail.example.test',
     EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'allowed-recover.example.test',
-    // 048 D13: the endpoint replaces the retired connection string.
-    ACS_ENDPOINT: 'https://recover.example.test/',
+    // 050 D3: the relay variables replace the retired endpoint.
+    SMTP_HOST: 'relay-recover.mail.example.test',
+    SMTP_PORT: '587',
+    SMTP_USERNAME: 'relay-user-recover',
+    SMTP_PASSWORD: 'relay-password-recover',
   } as const;
 
   function recoverWithout(name: string): Record<string, string> {
@@ -186,7 +192,7 @@ describe('recover-admin-mfa script configuration (044 task 11.1)', () => {
   }
 
   describe('The command holds no signing key', () => {
-    it('declares exactly the eight variables and none of the signing or app ones', () => {
+    it('declares exactly the eleven variables and none of the signing or app ones', () => {
       const declared = SCRIPT_VARIABLES['recover-admin-mfa'] as readonly string[];
       expect([...declared].sort()).toEqual(
         [
@@ -195,14 +201,14 @@ describe('recover-admin-mfa script configuration (044 task 11.1)', () => {
           'EMAIL_PROVIDER',
           'EMAIL_SENDER_ADDRESS',
           'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
-          'ACS_ENDPOINT',
+          ...SMTP_VARIABLES,
           'EMAIL_DISABLED_TENANT_IDS',
           'INVITATION_EMAIL_KILL_SWITCH',
         ].sort(),
       );
-      // 048 D13: the provider's endpoint is declared; the retired connection string is not, and
-      // the CLI authenticates as the operator, so it needs no managed-identity client id.
-      expect(declared).toContain('ACS_ENDPOINT');
+      // 050 D3: the relay variables are declared; neither retired ACS variable is, and the
+      // sender needs no managed-identity client id.
+      expect(declared).not.toContain('ACS_ENDPOINT');
       expect(declared).not.toContain('ACS_CONNECTION_STRING');
       expect(declared).not.toContain('AZURE_CLIENT_ID');
       expect(declared).not.toContain('BETTER_AUTH_SECRETS');
@@ -243,30 +249,30 @@ describe('recover-admin-mfa script configuration (044 task 11.1)', () => {
     expect(config['INVITATION_EMAIL_KILL_SWITCH']).toBe('true');
   });
 
-  describe('the ACS variables are required only for `acs` and the allowlist only for a real provider', () => {
+  describe('the SMTP variables are required only for `smtp` and the allowlist only for a real provider', () => {
     const NONE_ENV = {
       AUTH_DATABASE_URL: RECOVER_ENV.AUTH_DATABASE_URL,
       TAYZU_OPERATOR_ID: RECOVER_ENV.TAYZU_OPERATOR_ID,
       EMAIL_PROVIDER: 'none',
     };
 
-    it('provider none needs no ACS variable, no sender address and no allowlist', () => {
+    it('provider none needs no SMTP variable, no sender address and no allowlist', () => {
       expect(() => loadScriptConfig('recover-admin-mfa', NONE_ENV)).not.toThrow();
     });
 
-    it.each(['ACS_ENDPOINT', 'EMAIL_SENDER_ADDRESS'])('provider acs requires %s', (name) => {
+    it.each([...SMTP_VARIABLES, 'EMAIL_SENDER_ADDRESS'])('provider smtp requires %s', (name) => {
       expect(() => loadScriptConfig('recover-admin-mfa', recoverWithout(name))).toThrow(
         `${name} is required`,
       );
     });
 
-    it('provider acs requires the recipient allowlist', () => {
+    it('provider smtp requires the recipient allowlist', () => {
       expect(() =>
         loadScriptConfig('recover-admin-mfa', recoverWithout('EMAIL_RECIPIENT_DOMAIN_ALLOWLIST')),
       ).toThrow('EMAIL_RECIPIENT_DOMAIN_ALLOWLIST is required');
     });
 
-    it('provider acs succeeds with all three present', () => {
+    it('provider smtp succeeds with every variable present', () => {
       expect(() => loadScriptConfig('recover-admin-mfa', RECOVER_ENV)).not.toThrow();
     });
   });
@@ -549,22 +555,34 @@ describe('the scripts read BETTER_AUTH_SECRETS (048 task 4.4, design D4)', () =>
 });
 
 /**
- * `048` task 11.4 (design D13, Resolved decision Q13): `ACS_ENDPOINT` (non-secret) replaces
- * `ACS_CONNECTION_STRING` in the lists of the scripts that send email, and a set
- * `ACS_CONNECTION_STRING` fails the start of every script in every environment with a fixed
- * message that names only the variable. The operator CLI builds an `AzureCliCredential`, so it
- * declares no `AZURE_CLIENT_ID`.
+ * `050` task 3.4 (design D3, Resolved decision Q11): `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME` and
+ * `SMTP_PASSWORD` replace `ACS_ENDPOINT` and `AZURE_CLIENT_ID` in the declarations of
+ * `recover-admin-mfa` and `purge-warning-job`, optional unless `EMAIL_PROVIDER=smtp`; both
+ * retired names, `ACS_CONNECTION_STRING` and `ACS_ENDPOINT`, are refused for every script. This
+ * replaces the `048` task 11.4 suite, whose requirement `050` removes.
+ *
+ * Spec (identity-lifecycle-and-org-admin), scenario "The retired provider is refused": WHEN the
+ * platform or a job starts with `EMAIL_PROVIDER=acs`, or with `ACS_CONNECTION_STRING` or
+ * `ACS_ENDPOINT` set, whatever the provider and the environment, THEN startup fails, naming only
+ * the variable.
  *
  * Production behaviour assumed: `loadScriptConfig(script, env)` throws a `FixedMessageError` for
- * any script whose env holds a non-blank `ACS_CONNECTION_STRING`; the message is the same text
- * for every script and every value, names `ACS_CONNECTION_STRING`, and never holds the value. A
- * blank value counts as unset. No script declares `ACS_CONNECTION_STRING`.
+ * any script whose env holds a non-blank retired variable, before reading any other variable; the
+ * message is one text per variable for every script and every value, names only that variable,
+ * and never holds the value. A blank value counts as unset. No script declares a retired name.
  */
-describe('the scripts refuse the retired ACS connection string (048 task 11.4, design D13)', () => {
+describe('email scripts declare the SMTP variables, require them only for smtp and refuse both retired variables', () => {
   const ACCESS_KEY = 'scripts-acs-access-key-value-0123456789';
-  const CONNECTION_STRING = `endpoint=https://scripts.example.test/;accesskey=${ACCESS_KEY}`;
-  const OTHER_ACCESS_KEY = 'other-acs-access-key-value-9876543210';
-  const OTHER_CONNECTION_STRING = `endpoint=https://other.example.test/;accesskey=${OTHER_ACCESS_KEY}`;
+  const RETIRED_VALUES = {
+    ACS_CONNECTION_STRING: `endpoint=https://scripts-retired.example.test/;accesskey=${ACCESS_KEY}`,
+    ACS_ENDPOINT: 'https://scripts-retired-endpoint.example.test/',
+  } as const;
+  const OTHER_RETIRED_VALUES = {
+    ACS_CONNECTION_STRING: 'endpoint=https://other.example.test/;accesskey=other-key-marker-marker',
+    ACS_ENDPOINT: 'https://other-retired-endpoint.example.test/',
+  } as const;
+  const RETIRED = ['ACS_CONNECTION_STRING', 'ACS_ENDPOINT'] as const;
+  const EMAIL_SCRIPTS = ['recover-admin-mfa', 'purge-warning-job'] as const;
   /** Every variable any script declares, valid, with the real email provider. */
   const EVERY_ENV = {
     ...FULL_ENV,
@@ -573,10 +591,13 @@ describe('the scripts refuse the retired ACS connection string (048 task 11.4, d
     // 048 task 12.2: the warning job's own variables.
     PURGE_WARNING_DATABASE_URL: 'postgres://purge-warning@localhost:5432/purge-warning-db',
     IDENTITY_TOKEN_HMAC_SECRET: 'scripts-identity-hmac-secret-0123456789',
-    EMAIL_PROVIDER: 'acs',
+    EMAIL_PROVIDER: 'smtp',
     EMAIL_SENDER_ADDRESS: 'sender-scripts@mail.example.test',
     EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'allowed-scripts.example.test',
-    ACS_ENDPOINT: 'https://scripts.example.test/',
+    SMTP_HOST: 'relay-scripts.mail.example.test',
+    SMTP_PORT: '465',
+    SMTP_USERNAME: 'relay-user-scripts',
+    SMTP_PASSWORD: 'relay-password-scripts',
     // 046 task 10.4: the rate-limit prune job's own variable.
     RATE_LIMIT_PRUNE_DATABASE_URL: 'postgres://rate-limit-prune@localhost:5432/prune-db',
     // 046 task 10a.4: the orphan-marker check's own variable.
@@ -594,7 +615,7 @@ describe('the scripts refuse the retired ACS connection string (048 task 11.4, d
     return undefined;
   }
 
-  it('the email-sending scripts declare ACS_ENDPOINT and no script declares the connection string', () => {
+  it('the email-sending scripts declare the SMTP variables and no script declares a retired name', () => {
     expect(SCRIPTS).toEqual(
       expect.arrayContaining([
         'backfill-user-blueprint',
@@ -608,104 +629,148 @@ describe('the scripts refuse the retired ACS connection string (048 task 11.4, d
         'orphan-marker-check-job',
       ]),
     );
-    expect(SCRIPT_VARIABLES['recover-admin-mfa'] as readonly string[]).toContain('ACS_ENDPOINT');
-    expect(SCRIPT_VARIABLES['purge-warning-job'] as readonly string[]).toContain('ACS_ENDPOINT');
+    for (const script of EMAIL_SCRIPTS) {
+      const declared = SCRIPT_VARIABLES[script] as readonly string[];
+      for (const name of SMTP_VARIABLES) expect(declared, `${script} ${name}`).toContain(name);
+      expect(declared, script).not.toContain('AZURE_CLIENT_ID');
+    }
     for (const script of SCRIPTS) {
       const declared = SCRIPT_VARIABLES[script] as readonly string[];
-      expect(declared, script).not.toContain('ACS_CONNECTION_STRING');
-      // A script sends email exactly when it declares the provider; then it declares the endpoint.
-      expect(declared.includes('ACS_ENDPOINT'), script).toBe(declared.includes('EMAIL_PROVIDER'));
+      for (const name of RETIRED) expect(declared, `${script} ${name}`).not.toContain(name);
+      // A script sends email exactly when it declares the provider; then it declares the relay.
+      for (const name of SMTP_VARIABLES) {
+        expect(declared.includes(name), `${script} ${name}`).toBe(
+          declared.includes('EMAIL_PROVIDER'),
+        );
+      }
     }
   });
 
-  it('every script starts with the endpoint configuration and no connection string', () => {
+  it('every script starts with the SMTP configuration and no retired variable', () => {
     for (const script of SCRIPTS) {
       expect(() => loadScriptConfig(script, { ...EVERY_ENV }), script).not.toThrow();
     }
   });
 
-  it('recover-admin-mfa carries ACS_ENDPOINT for provider acs', () => {
-    const config: Record<string, string | undefined> = loadScriptConfig('recover-admin-mfa', {
-      ...EVERY_ENV,
-    });
-    expect(config['ACS_ENDPOINT']).toBe(EVERY_ENV.ACS_ENDPOINT);
-    expect(config['ACS_CONNECTION_STRING']).toBeUndefined();
+  it.each(EMAIL_SCRIPTS)('%s carries the SMTP variables for provider smtp', (script) => {
+    const config: Record<string, string | undefined> = loadScriptConfig(script, { ...EVERY_ENV });
+    for (const name of SMTP_VARIABLES) expect(config[name], name).toBe(EVERY_ENV[name]);
+    for (const name of RETIRED) expect(config[name], name).toBeUndefined();
+    expect(config['AZURE_CLIENT_ID']).toBeUndefined();
   });
 
-  it('recover-admin-mfa with provider none needs no ACS_ENDPOINT', () => {
-    expect(() =>
-      loadScriptConfig('recover-admin-mfa', {
-        AUTH_DATABASE_URL: EVERY_ENV.AUTH_DATABASE_URL,
-        TAYZU_OPERATOR_ID: EVERY_ENV.TAYZU_OPERATOR_ID,
-        EMAIL_PROVIDER: 'none',
-      }),
-    ).not.toThrow();
+  it.each(
+    EMAIL_SCRIPTS.flatMap((script) =>
+      SMTP_VARIABLES.flatMap((name) =>
+        [undefined, '   '].map((value) => [script, name, value] as const),
+      ),
+    ),
+  )('%s with provider smtp requires %s (%j)', (script, name, value) => {
+    const error = errorOf(() => loadScriptConfig(script, { ...EVERY_ENV, [name]: value }));
+    expect(error).toBeInstanceOf(FixedMessageError);
+    const message = (error as Error).message;
+    expect(message).toContain(`${name} is required`);
+    for (const other of SMTP_VARIABLES.filter((candidate) => candidate !== name)) {
+      expect(message).not.toContain(other);
+    }
   });
 
-  it.each(SCRIPTS)(
-    '%s refuses a set ACS_CONNECTION_STRING with a fixed message that never holds the value',
-    (script) => {
+  it.each(EMAIL_SCRIPTS)('%s with provider none needs no SMTP variable', (script) => {
+    const env: Record<string, string> = Object.fromEntries(
+      Object.entries(EVERY_ENV).filter(
+        ([name]) => !(SMTP_VARIABLES as readonly string[]).includes(name),
+      ),
+    );
+    expect(() => loadScriptConfig(script, { ...env, EMAIL_PROVIDER: 'none' })).not.toThrow();
+  });
+
+  it.each(EMAIL_SCRIPTS)('%s refuses EMAIL_PROVIDER=acs with a fixed message', (script) => {
+    const error = errorOf(() => loadScriptConfig(script, { ...EVERY_ENV, EMAIL_PROVIDER: 'acs' }));
+    expect(error).toBeInstanceOf(FixedMessageError);
+    const message = (error as Error).message;
+    expect(message).toContain('EMAIL_PROVIDER');
+    for (const name of [...RETIRED, ...SMTP_VARIABLES]) expect(message).not.toContain(name);
+  });
+
+  const retiredCases = RETIRED.flatMap((name) => SCRIPTS.map((script) => [script, name] as const));
+
+  it.each(retiredCases)(
+    '%s refuses a set %s with a fixed message that names only it and never holds the value',
+    (script, name) => {
       const error = errorOf(() =>
-        loadScriptConfig(script, { ...EVERY_ENV, ACS_CONNECTION_STRING: CONNECTION_STRING }),
+        loadScriptConfig(script, { ...EVERY_ENV, [name]: RETIRED_VALUES[name] }),
       );
       expect(error).toBeInstanceOf(FixedMessageError);
       const message = (error as Error).message;
-      expect(message).toContain('ACS_CONNECTION_STRING');
-      expect(message).not.toContain(ACCESS_KEY);
-      expect(message).not.toContain(CONNECTION_STRING);
-      expect(message).not.toContain('accesskey');
-      expect(message).not.toContain('scripts.example.test');
-    },
-  );
-
-  it.each(SCRIPTS)(
-    '%s refuses a set ACS_CONNECTION_STRING even when its other variables are missing',
-    (script) => {
-      const error = errorOf(() =>
-        loadScriptConfig(script, { ACS_CONNECTION_STRING: CONNECTION_STRING }),
-      );
-      expect(error).toBeInstanceOf(FixedMessageError);
-      const message = (error as Error).message;
-      expect(message).toContain('ACS_CONNECTION_STRING');
-      expect(message).not.toContain(ACCESS_KEY);
-    },
-  );
-
-  it('the refusal is one fixed text for every script and every value', () => {
-    const messages = new Set<string>();
-    for (const script of SCRIPTS) {
-      for (const value of [CONNECTION_STRING, OTHER_CONNECTION_STRING, 'x']) {
-        const error = errorOf(() =>
-          loadScriptConfig(script, { ...EVERY_ENV, ACS_CONNECTION_STRING: value }),
-        );
-        expect(
-          error,
-          `${script} refuses ${value === 'x' ? 'a short value' : 'a value'}`,
-        ).toBeInstanceOf(FixedMessageError);
-        messages.add((error as Error).message);
+      expect(message).toContain(name);
+      for (const other of RETIRED.filter((candidate) => candidate !== name)) {
+        expect(message).not.toContain(other);
       }
-    }
-    expect(messages.size).toBe(1);
-    const [message] = [...messages];
-    expect(message).not.toContain(OTHER_ACCESS_KEY);
-  });
+      expect(message).not.toContain('EMAIL_PROVIDER');
+      expect(message).not.toContain('SMTP_');
+      expect(message).not.toContain(RETIRED_VALUES[name]);
+      expect(message).not.toContain(ACCESS_KEY);
+      expect(message).not.toContain('accesskey');
+      expect(message).not.toContain('example.test');
+    },
+  );
 
-  it.each(['', '   '])('a blank ACS_CONNECTION_STRING (%j) is unset and accepted', (blank) => {
-    for (const script of SCRIPTS) {
-      expect(
-        () => loadScriptConfig(script, { ...EVERY_ENV, ACS_CONNECTION_STRING: blank }),
-        script,
-      ).not.toThrow();
-    }
-  });
+  it.each(retiredCases)(
+    '%s refuses a set %s even when its other variables are missing',
+    (script, name) => {
+      const error = errorOf(() => loadScriptConfig(script, { [name]: RETIRED_VALUES[name] }));
+      expect(error).toBeInstanceOf(FixedMessageError);
+      const message = (error as Error).message;
+      expect(message).toContain(name);
+      expect(message).not.toContain(RETIRED_VALUES[name]);
+    },
+  );
 
-  it('the retired name is never returned in a configuration', () => {
+  it.each(RETIRED)(
+    'the refusal of %s is one fixed text for every script and every value',
+    (name) => {
+      const messages = new Set<string>();
+      for (const script of SCRIPTS) {
+        for (const provider of ['smtp', 'none']) {
+          for (const value of [RETIRED_VALUES[name], OTHER_RETIRED_VALUES[name], 'x']) {
+            const error = errorOf(() =>
+              loadScriptConfig(script, { ...EVERY_ENV, EMAIL_PROVIDER: provider, [name]: value }),
+            );
+            expect(
+              error,
+              `${script} refuses ${value === 'x' ? 'a short value' : 'a value'}`,
+            ).toBeInstanceOf(FixedMessageError);
+            messages.add((error as Error).message);
+          }
+        }
+      }
+      expect(messages.size).toBe(1);
+      const [message] = [...messages];
+      expect(message).not.toContain(OTHER_RETIRED_VALUES[name]);
+    },
+  );
+
+  it.each(RETIRED.flatMap((name) => ['', '   '].map((blank) => [name, blank] as const)))(
+    'a blank %s (%j) is unset and accepted',
+    (name, blank) => {
+      for (const script of SCRIPTS) {
+        expect(
+          () => loadScriptConfig(script, { ...EVERY_ENV, [name]: blank }),
+          script,
+        ).not.toThrow();
+      }
+    },
+  );
+
+  it('a retired name is never returned in a configuration', () => {
     for (const script of SCRIPTS) {
       const config: Record<string, string | undefined> = loadScriptConfig(script, {
         ...EVERY_ENV,
         ACS_CONNECTION_STRING: '  ',
+        ACS_ENDPOINT: '  ',
       });
-      expect(Object.keys(config), script).not.toContain('ACS_CONNECTION_STRING');
+      for (const name of RETIRED)
+        expect(Object.keys(config), `${script} ${name}`).not.toContain(name);
     }
   });
 });
@@ -715,14 +780,13 @@ describe('the scripts refuse the retired ACS connection string (048 task 11.4, d
  * job `purge-warning-job` holds `tayzu_purge_warning` (`PURGE_WARNING_DATABASE_URL`, read by no
  * other script) and `tayzu_auth` (`AUTH_DATABASE_URL`, the administrators' addresses and the
  * notice buckets), the per-recipient notice key `IDENTITY_TOKEN_HMAC_SECRET`, the email
- * variables of D13 (an API-side job builds `new ManagedIdentityCredential({ clientId })` when
- * `AZURE_CLIENT_ID` is set, so it declares that optional id), `EMAIL_DISABLED_TENANT_IDS` and
- * `INVITATION_EMAIL_KILL_SWITCH`. It reads only those variables.
+ * variables (`050` D3: the four `SMTP_*` variables replace `ACS_ENDPOINT` and `AZURE_CLIENT_ID`),
+ * `EMAIL_DISABLED_TENANT_IDS` and `INVITATION_EMAIL_KILL_SWITCH`. It reads only those variables.
  *
  * Production behaviour assumed: the two database URLs, the HMAC secret and `EMAIL_PROVIDER`
- * (`acs` or `none`) are required; `ACS_ENDPOINT` and `EMAIL_SENDER_ADDRESS` are required for
- * `acs` only; `AZURE_CLIENT_ID`, the allowlist, the disabled tenants and the kill switch may be
- * unset (a blank value counts as unset). Every refusal is a `FixedMessageError` that names the
+ * (`smtp` or `none`) are required; the `SMTP_*` variables and `EMAIL_SENDER_ADDRESS` are required
+ * for `smtp` only; the allowlist, the disabled tenants and the kill switch may be unset (a blank
+ * value counts as unset). Every refusal is a `FixedMessageError` that names the
  * variable and never a value.
  *
  * The telemetry refusal of D14 (`TAYZU_TELEMETRY_DISABLED=true` or no OTLP endpoint, under any
@@ -738,14 +802,16 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
     PURGE_WARNING_DATABASE_URL: 'postgres://purge-warning@localhost:5432/warning-db',
     AUTH_DATABASE_URL: 'postgres://auth-warning@localhost:5432/warning-auth-db',
     IDENTITY_TOKEN_HMAC_SECRET: HMAC_SECRET,
-    EMAIL_PROVIDER: 'acs',
+    EMAIL_PROVIDER: 'smtp',
     EMAIL_SENDER_ADDRESS: 'sender-warning@mail.example.test',
     EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'allowed-warning.example.test',
-    ACS_ENDPOINT: 'https://warning.example.test/',
+    SMTP_HOST: 'relay-warning.mail.example.test',
+    SMTP_PORT: '587',
+    SMTP_USERNAME: 'relay-user-warning',
+    SMTP_PASSWORD: 'relay-password-warning',
   } as const;
   /** The optional controls, set. */
   const WARNING_OPTIONALS = {
-    AZURE_CLIENT_ID: '00000000-0000-4000-8000-00000000c11d',
     EMAIL_DISABLED_TENANT_IDS: 'warning-tenant-a,warning-tenant-b',
     INVITATION_EMAIL_KILL_SWITCH: 'true',
   } as const;
@@ -765,7 +831,7 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
 
   /**
    * In the order the job's needs read: the database URLs, the secret, the email variables of
-   * D13, then the two controls.
+   * `050` D3, then the two controls.
    */
   const EXPECTED_VARIABLES = [
     'PURGE_WARNING_DATABASE_URL',
@@ -774,8 +840,7 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
     'EMAIL_PROVIDER',
     'EMAIL_SENDER_ADDRESS',
     'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
-    'ACS_ENDPOINT',
-    'AZURE_CLIENT_ID',
+    ...SMTP_VARIABLES,
     'EMAIL_DISABLED_TENANT_IDS',
     'INVITATION_EMAIL_KILL_SWITCH',
   ] as const;
@@ -795,9 +860,13 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
     return undefined;
   }
 
-  /** The enumerated words (`acs`, `true`, `false`, `production`) may name an allowed value. */
+  /**
+   * The enumerated words (`smtp`, `true`, `false`, `production`, the ports `587` and `465`) may
+   * name an allowed value.
+   */
   const ENUMERATED = new Set([
     'EMAIL_PROVIDER',
+    'SMTP_PORT',
     'INVITATION_EMAIL_KILL_SWITCH',
     'TAYZU_TELEMETRY_DISABLED',
     'NODE_ENV',
@@ -832,6 +901,8 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
         'CERBOS_ADDRESS',
         'TAYZU_OPERATOR_ID',
         'ACS_CONNECTION_STRING',
+        'ACS_ENDPOINT',
+        'AZURE_CLIENT_ID',
       ]) {
         expect(declared, name).not.toContain(name);
       }
@@ -933,8 +1004,8 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
     });
   });
 
-  describe('the ACS variables are required only for `acs`', () => {
-    it('provider none needs no endpoint, sender address, allowlist or client id', () => {
+  describe('the SMTP variables are required only for `smtp`', () => {
+    it('provider none needs no relay variable, sender address or allowlist', () => {
       const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
         PURGE_WARNING_DATABASE_URL: WARNING_ENV.PURGE_WARNING_DATABASE_URL,
         AUTH_DATABASE_URL: WARNING_ENV.AUTH_DATABASE_URL,
@@ -949,8 +1020,8 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
       });
     });
 
-    it.each(['ACS_ENDPOINT', 'EMAIL_SENDER_ADDRESS'] as const)(
-      'provider acs requires %s and never echoes a value',
+    it.each([...SMTP_VARIABLES, 'EMAIL_SENDER_ADDRESS'] as const)(
+      'provider smtp requires %s and never echoes a value',
       (name) => {
         const error = errorOf(() => loadScriptConfig(WARNING_SCRIPT, warningWithout(name)));
         expect(error).toBeInstanceOf(FixedMessageError);
@@ -960,15 +1031,15 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
       },
     );
 
-    it('provider acs succeeds with the endpoint and the sender address', () => {
+    it('provider smtp succeeds with the relay variables and the sender address', () => {
       const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
         ...WARNING_ENV,
       });
-      expect(config['ACS_ENDPOINT']).toBe(WARNING_ENV.ACS_ENDPOINT);
+      for (const name of SMTP_VARIABLES) expect(config[name], name).toBe(WARNING_ENV[name]);
       expect(config['EMAIL_SENDER_ADDRESS']).toBe(WARNING_ENV.EMAIL_SENDER_ADDRESS);
     });
 
-    it.each(['smtp', 'ACS', ''])(
+    it.each(['resend', 'ACS', 'SMTP', ''])(
       'refuses the provider %j with a fixed message that never echoes it',
       (provider) => {
         const error = errorOf(() =>
@@ -983,12 +1054,11 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
     );
   });
 
-  describe('the client id and the two controls are optional', () => {
+  describe('the two controls are optional', () => {
     it('unset, they do not fail and are not returned', () => {
       const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
         ...WARNING_ENV,
       });
-      expect(config['AZURE_CLIENT_ID']).toBeUndefined();
       expect(config['EMAIL_DISABLED_TENANT_IDS']).toBeUndefined();
       expect(config['INVITATION_EMAIL_KILL_SWITCH']).toBeUndefined();
     });
@@ -998,7 +1068,6 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
         ...WARNING_ENV,
         ...WARNING_OPTIONALS,
       });
-      expect(config['AZURE_CLIENT_ID']).toBe(WARNING_OPTIONALS.AZURE_CLIENT_ID);
       expect(config['EMAIL_DISABLED_TENANT_IDS']).toBe(WARNING_OPTIONALS.EMAIL_DISABLED_TENANT_IDS);
       expect(config['INVITATION_EMAIL_KILL_SWITCH']).toBe(
         WARNING_OPTIONALS.INVITATION_EMAIL_KILL_SWITCH,
@@ -1008,11 +1077,9 @@ describe('purge-warning-job script configuration (048 task 12.2, design D14)', (
     it.each(['', '   '])('a blank value (%j) counts as unset', (blank) => {
       const config: Record<string, string | undefined> = loadScriptConfig(WARNING_SCRIPT, {
         ...WARNING_ENV,
-        AZURE_CLIENT_ID: blank,
         EMAIL_DISABLED_TENANT_IDS: blank,
         INVITATION_EMAIL_KILL_SWITCH: blank,
       });
-      expect(config['AZURE_CLIENT_ID']).toBeUndefined();
       expect(config['EMAIL_DISABLED_TENANT_IDS']).toBeUndefined();
       expect(config['INVITATION_EMAIL_KILL_SWITCH']).toBeUndefined();
     });

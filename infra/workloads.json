@@ -105,17 +105,23 @@
           "value": "deployment.environment.name=${environment}"
         },
         { "name": "AZURE_CLIENT_ID", "value": "${client_id}" },
-        { "name": "EMAIL_PROVIDER", "value": "acs" },
+        { "name": "EMAIL_PROVIDER", "value": "smtp" },
         { "name": "EMAIL_SENDER_ADDRESS", "value": "${email_sender_address}" },
-        { "name": "EMAIL_RECIPIENT_DOMAIN_ALLOWLIST", "value": "" },
-        { "name": "ACS_ENDPOINT", "value": "${acs_endpoint}" },
+        {
+          "name": "EMAIL_RECIPIENT_DOMAIN_ALLOWLIST",
+          "value": "${email_recipient_domain_allowlist}"
+        },
+        { "name": "SMTP_HOST", "value": "${smtp_host}" },
+        { "name": "SMTP_PORT", "value": "${smtp_port}" },
         { "name": "EMAIL_DISABLED_TENANT_IDS", "value": "" },
         { "name": "INVITATION_EMAIL_KILL_SWITCH", "value": "false" }
       ],
       "secrets": [
         { "name": "PURGE_WARNING_DATABASE_URL", "keyVaultSecret": "purge-warning-database-url" },
         { "name": "AUTH_DATABASE_URL", "keyVaultSecret": "auth-database-url" },
-        { "name": "IDENTITY_TOKEN_HMAC_SECRET", "keyVaultSecret": "identity-token-hmac-secret" }
+        { "name": "IDENTITY_TOKEN_HMAC_SECRET", "keyVaultSecret": "identity-token-hmac-secret" },
+        { "name": "SMTP_USERNAME", "keyVaultSecret": "smtp-username" },
+        { "name": "SMTP_PASSWORD", "keyVaultSecret": "smtp-password" }
       ]
     },
     "tayzu-rate-limit-prune": {
@@ -179,9 +185,14 @@
         { "name": "TRUST_PROXY_HOPS", "value": "2" },
         { "name": "TRUST_PROXY_CIDRS", "value": "${infrastructure_subnet_cidr}" },
         { "name": "CERBOS_ADDRESS", "value": "127.0.0.1:3593" },
-        { "name": "EMAIL_PROVIDER", "value": "acs" },
+        { "name": "EMAIL_PROVIDER", "value": "smtp" },
         { "name": "EMAIL_SENDER_ADDRESS", "value": "${email_sender_address}" },
-        { "name": "ACS_ENDPOINT", "value": "${acs_endpoint}" },
+        {
+          "name": "EMAIL_RECIPIENT_DOMAIN_ALLOWLIST",
+          "value": "${email_recipient_domain_allowlist}"
+        },
+        { "name": "SMTP_HOST", "value": "${smtp_host}" },
+        { "name": "SMTP_PORT", "value": "${smtp_port}" },
         { "name": "VISMA_CONNECT_DISCOVERY_URL", "value": "${visma_connect_discovery_url}" },
         { "name": "VISMA_CONNECT_CLIENT_ID", "value": "${visma_connect_client_id}" },
         { "name": "MOUNT_IDENTITY_ROUTES", "value": "${mount_identity_routes}" }
@@ -191,7 +202,9 @@
         { "name": "AUTH_DATABASE_URL", "keyVaultSecret": "auth-database-url" },
         { "name": "BETTER_AUTH_SECRETS", "keyVaultSecret": "better-auth-secrets" },
         { "name": "VISMA_CONNECT_CLIENT_SECRET", "keyVaultSecret": "visma-connect-client-secret" },
-        { "name": "IDENTITY_TOKEN_HMAC_SECRET", "keyVaultSecret": "identity-token-hmac-secret" }
+        { "name": "IDENTITY_TOKEN_HMAC_SECRET", "keyVaultSecret": "identity-token-hmac-secret" },
+        { "name": "SMTP_USERNAME", "keyVaultSecret": "smtp-username" },
+        { "name": "SMTP_PASSWORD", "keyVaultSecret": "smtp-password" }
       ]
     },
     "tayzu-otel-collector": {

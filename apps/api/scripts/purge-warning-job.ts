@@ -12,6 +12,7 @@ import {
   createBucketStoreAdapter,
   createRateLimitBucketStore,
   emitIdentityEvent,
+  parseSmtpEmailConfig,
   recordIdentityMetric,
   withIdentitySpan,
   type EmailSender,
@@ -20,7 +21,7 @@ import { createPool } from '@tayzu/db';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Pool } from 'pg';
 
-import { createEmailSender } from '../src/email-sender.js';
+import { createEmailSender, relaySenderFields } from '../src/email-sender.js';
 import { createAuthRepository } from '../src/identity/auth-repository.js';
 import { createDbEmailCapStore } from '../src/identity/email-cap-store.js';
 import type { EmailCapStore } from '../src/identity/email-tenant-gate.js';
@@ -248,17 +249,14 @@ function parseKillSwitch(value: string | undefined): boolean {
 type PurgeWarningConfig = ReturnType<typeof loadScriptConfig<'purge-warning-job'>>;
 
 /**
- * The sender the environment selects (048 D13): for `acs`, the job's own managed identity
- * (`AZURE_CLIENT_ID` when set), built by `createEmailSender`; for `none`, the non-sending one.
+ * The sender the environment selects (050 D3): for `smtp`, the relay sender built by
+ * `createEmailSender` from the job's relay variables; for `none`, the non-sending one.
  */
 function createJobEmailSender(config: PurgeWarningConfig): EmailSender {
+  const relay = config.EMAIL_PROVIDER === 'smtp' ? parseSmtpEmailConfig(config) : undefined;
   return createEmailSender({
-    emailProvider: config.EMAIL_PROVIDER === 'acs' ? 'acs' : 'none',
-    ...(config.ACS_ENDPOINT === undefined ? {} : { acsEndpoint: config.ACS_ENDPOINT }),
-    ...(config.EMAIL_SENDER_ADDRESS === undefined
-      ? {}
-      : { emailSenderAddress: config.EMAIL_SENDER_ADDRESS }),
-    ...(config.AZURE_CLIENT_ID === undefined ? {} : { azureClientId: config.AZURE_CLIENT_ID }),
+    emailProvider: relay === undefined ? 'none' : 'smtp',
+    ...(relay === undefined ? {} : relaySenderFields(relay)),
     emailRecipientDomainAllowlist: splitList(config.EMAIL_RECIPIENT_DOMAIN_ALLOWLIST),
   });
 }

@@ -1396,8 +1396,11 @@ const ORIGIN_VARIABLES: readonly string[] = [
   'PASSWORD_RESET_LINK_BASE_URL',
 ];
 
-/** The retired variables (`config.ts`: `RETIRED_BETTER_AUTH_SECRET`, `RETIRED_ACS_CONNECTION_STRING`). */
-const RETIRED: readonly string[] = ['BETTER_AUTH_SECRET', 'ACS_CONNECTION_STRING'];
+/**
+ * The retired variables (`config.ts`: `RETIRED_BETTER_AUTH_SECRET`, `RETIRED_ACS_VARIABLES`);
+ * `050` D9 adds `ACS_ENDPOINT` to the check's retired list.
+ */
+const RETIRED: readonly string[] = ['BETTER_AUTH_SECRET', 'ACS_CONNECTION_STRING', 'ACS_ENDPOINT'];
 
 /** Two sample public host names: the origins must follow whichever the environment has. */
 const SAMPLE_HOST = 'tayzu.example.test';
@@ -1418,9 +1421,14 @@ const PROBE_VALUES: Readonly<Record<string, string>> = {
   BETTER_AUTH_URL: `https://${SAMPLE_HOST}`,
   INVITATION_LINK_BASE_URL: `https://${SAMPLE_HOST}`,
   PASSWORD_RESET_LINK_BASE_URL: `https://${SAMPLE_HOST}`,
-  // D6: the provider is acs, so the probe names it and loadConfig then demands its settings.
-  EMAIL_PROVIDER: 'acs',
+  // 050 D3, D9: the provider is smtp, so the probe names it and loadConfig then demands the relay.
+  EMAIL_PROVIDER: 'smtp',
   EMAIL_SENDER_ADDRESS: 'probe@example.test',
+  EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: 'example.test',
+  SMTP_HOST: 'smtp.probe.example.test',
+  SMTP_PORT: '587',
+  SMTP_USERNAME: 'probe-smtp-username',
+  SMTP_PASSWORD: 'probe-smtp-password',
   TRUST_PROXY_HOPS: '2',
   TRUST_PROXY_CIDRS: SAMPLE_CIDR,
   VISMA_CONNECT_CLIENT_ID: 'probe-client-id',
@@ -1500,16 +1508,30 @@ function hostPlaceholder(api: Workload | undefined): string | undefined {
  * `false`, any other to the generic sample) and each Key Vault reference given a probe value.
  * `WEB_DIST_DIR` is left out: the image sets it and `loadConfig` checks it on the image's disk.
  */
+/** The email variables whose placeholder resolves to their probe value (050 D3). */
+const RELAY_SAMPLE_VARIABLES: readonly string[] = [
+  'SMTP_HOST',
+  'SMTP_PORT',
+  'EMAIL_SENDER_ADDRESS',
+  'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
+];
+
 function resolvedApiEnvironment(host: string): Record<string, string> {
   const api = apiApp();
   const hostName = hostPlaceholder(api);
   const cidrName = solePlaceholder(envValue(api, 'TRUST_PROXY_CIDRS'));
   const mountName = solePlaceholder(envValue(api, 'MOUNT_IDENTITY_ROUTES'));
+  // 050 D3: the relay and sender placeholders resolve to values of their variable's shape.
+  const shaped = new Map<string, string>();
+  for (const variable of RELAY_SAMPLE_VARIABLES) {
+    const found = solePlaceholder(envValue(api, variable));
+    if (found !== undefined) shaped.set(found, probeValue(variable));
+  }
   const sample = (name: string): string => {
     if (name === hostName) return host;
     if (name === cidrName) return SAMPLE_CIDR;
     if (name === mountName) return 'false';
-    return GENERIC_SAMPLE;
+    return shaped.get(name) ?? GENERIC_SAMPLE;
   };
   const resolved: Record<string, string> = {};
   for (const entry of api?.env ?? []) {
@@ -1718,7 +1740,9 @@ function scratchApiEnv(
   const base: Record<string, string | undefined> = {
     OTEL_SERVICE_NAME: API_APP,
     NODE_ENV: 'production',
-    EMAIL_PROVIDER: 'acs',
+    EMAIL_PROVIDER: 'smtp',
+    SMTP_HOST: placeholder('smtp_host'),
+    SMTP_PORT: placeholder('smtp_port'),
     TRUST_PROXY_HOPS: '2',
     TRUST_PROXY_CIDRS: placeholder('infrastructure_subnet_cidr'),
     MOUNT_IDENTITY_ROUTES: placeholder('mount_identity_routes'),
@@ -1869,7 +1893,7 @@ describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3
     );
   });
 
-  it('Retired variables and the test environment are never configured: no workload sets BETTER_AUTH_SECRET or ACS_CONNECTION_STRING, and neither the manifest, the IaC nor the Dockerfile names them', () => {
+  it('Retired variables and the test environment are never configured: no workload sets BETTER_AUTH_SECRET, ACS_CONNECTION_STRING or ACS_ENDPOINT, and neither the manifest, the IaC nor the Dockerfile names them', () => {
     for (const workload of manifestWorkloads()) {
       const received = [...names(workload.env), ...names(workload.secrets), ...workload.startEnv];
       for (const name of RETIRED) {
@@ -1886,6 +1910,10 @@ describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3
     }
     const retiredPattern = /\b(?:BETTER_AUTH_SECRET|ACS_CONNECTION_STRING)\b/;
     expect(retiredPattern.test(readFileSync(WORKLOADS_PATH, 'utf8')), 'workloads.json').toBe(false);
+    // 050 D9: ACS_ENDPOINT leaves the manifest now; the IaC drops it with the ACS module (task 4.3).
+    expect(/\bACS_ENDPOINT\b/.test(readFileSync(WORKLOADS_PATH, 'utf8')), 'workloads.json').toBe(
+      false,
+    );
     for (const { file, text } of infraTexts()) {
       expect(retiredPattern.test(text), `${file} names a retired variable`).toBe(false);
     }
@@ -1909,14 +1937,14 @@ describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3
     }
   });
 
-  it('Retired variables and the test environment are never configured: the email provider is named explicitly, EMAIL_PROVIDER=acs in the API and in every workload that sets it', () => {
+  it('Retired variables and the test environment are never configured: the email provider is named explicitly, EMAIL_PROVIDER=smtp in the API and in every workload that sets it', () => {
     const api = apiApp();
-    expect(envValue(api, 'EMAIL_PROVIDER'), 'tayzu-api: EMAIL_PROVIDER').toBe('acs');
+    expect(envValue(api, 'EMAIL_PROVIDER'), 'tayzu-api: EMAIL_PROVIDER').toBe('smtp');
     for (const workload of manifestWorkloads()) {
       for (const entry of workload.env.filter(
         (candidate) => candidate['name'] === 'EMAIL_PROVIDER',
       )) {
-        expect(entry['value'], `${workload.name}: EMAIL_PROVIDER`).toBe('acs');
+        expect(entry['value'], `${workload.name}: EMAIL_PROVIDER`).toBe('smtp');
       }
     }
   });
@@ -1977,7 +2005,10 @@ describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3
       'PASSWORD_RESET_LINK_BASE_URL',
       'IDENTITY_TOKEN_HMAC_SECRET',
       'EMAIL_PROVIDER',
-      'ACS_ENDPOINT',
+      'SMTP_HOST',
+      'SMTP_PORT',
+      'SMTP_USERNAME',
+      'SMTP_PASSWORD',
       'EMAIL_SENDER_ADDRESS',
       'TRUST_PROXY_HOPS',
       'TRUST_PROXY_CIDRS',
@@ -1992,7 +2023,7 @@ describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3
     ).toEqual([]);
   });
 
-  it("the API's variables, their placeholders resolved, start loadConfig under NODE_ENV=production: one origin from the host name, two hops from the subnet range, acs and the mount switch off", async () => {
+  it("the API's variables, their placeholders resolved, start loadConfig under NODE_ENV=production: one origin from the host name, two hops from the subnet range, smtp and the mount switch off", async () => {
     const { loadConfig } = await import('./config.js');
     for (const sample of [SAMPLE_HOST, OTHER_SAMPLE_HOST]) {
       const environment = resolvedApiEnvironment(sample);
@@ -2016,12 +2047,14 @@ describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3
         expect(url === undefined ? '' : new URL(url).origin).toBe(origin);
       }
       expect(config?.trustProxy).toEqual({ hops: 2, cidrs: [SAMPLE_CIDR] });
-      expect(config?.emailProvider).toBe('acs');
+      expect(config?.emailProvider).toBe('smtp');
+      expect(config?.smtpHost).toBe(PROBE_VALUES['SMTP_HOST']);
+      expect(config?.smtpPort).toBe(587);
       expect(config?.mountIdentityRoutes).toBe(false);
     }
   });
 
-  it('the checks pass the real manifest, with the four origin variables and the two retired variables', async () => {
+  it('the checks pass the real manifest, with the four origin variables and the three retired variables', async () => {
     const check = await loadCheck();
     expect(sorted(check.API_ORIGIN_VARIABLES)).toEqual(sorted(ORIGIN_VARIABLES));
     expect(sorted(check.RETIRED_VARIABLES)).toEqual(sorted(RETIRED));
@@ -2126,7 +2159,7 @@ describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3
     }
   });
 
-  it('a scratch API without NODE_ENV=production, EMAIL_PROVIDER=acs or the mount switch from a placeholder fails the check, naming the variable, never a value', async () => {
+  it('a scratch API without NODE_ENV=production, EMAIL_PROVIDER=smtp, the relay host and port or the mount switch from a placeholder fails the check, naming the variable, never a value', async () => {
     const { checkApiConfiguration } = await loadCheck();
     const cases: { variable: string; env: Record<string, string | undefined> }[] = [
       { variable: 'NODE_ENV', env: { NODE_ENV: 'test' } },
@@ -2134,7 +2167,13 @@ describe("infra/workloads.json: the API's configuration (046 task 6.3, design D3
       { variable: 'NODE_ENV', env: { NODE_ENV: '' } },
       { variable: 'NODE_ENV', env: { NODE_ENV: undefined } },
       { variable: 'EMAIL_PROVIDER', env: { EMAIL_PROVIDER: 'none' } },
+      { variable: 'EMAIL_PROVIDER', env: { EMAIL_PROVIDER: 'acs' } },
       { variable: 'EMAIL_PROVIDER', env: { EMAIL_PROVIDER: undefined } },
+      { variable: 'SMTP_HOST', env: { SMTP_HOST: 'smtp.example.test' } },
+      { variable: 'SMTP_HOST', env: { SMTP_HOST: undefined } },
+      { variable: 'SMTP_HOST', env: { SMTP_HOST: `${placeholder('a')}${placeholder('b')}` } },
+      { variable: 'SMTP_PORT', env: { SMTP_PORT: '587' } },
+      { variable: 'SMTP_PORT', env: { SMTP_PORT: undefined } },
       { variable: 'MOUNT_IDENTITY_ROUTES', env: { MOUNT_IDENTITY_ROUTES: 'false' } },
       { variable: 'MOUNT_IDENTITY_ROUTES', env: { MOUNT_IDENTITY_ROUTES: 'true' } },
       { variable: 'MOUNT_IDENTITY_ROUTES', env: { MOUNT_IDENTITY_ROUTES: undefined } },
@@ -3698,12 +3737,19 @@ describe('infra/workloads.json: the collector app runs the configuration of grou
  * manifest cases pass (task 6.3 already declares the two variables).
  */
 
-const EMAIL_VARIABLES: readonly string[] = ['ACS_ENDPOINT', 'EMAIL_SENDER_ADDRESS'];
+/*
+ * `050` D9 (Q27): `ACS_ENDPOINT` leaves the manifest in task 4.1, so the email variable this
+ * block follows is the sender address; the relay variables are asserted by "the email workloads
+ * name the SMTP relay". The ACS role and its root wiring stay until tasks 4.2 to 4.4 remove them,
+ * so the root's endpoint is still read from the containers input `acs_endpoint` until then.
+ */
+const EMAIL_VARIABLES: readonly string[] = ['EMAIL_SENDER_ADDRESS'];
 const EMAIL_SENDING_WORKLOADS: readonly string[] = [API_APP, WARNING_JOB];
 const EMAIL_WIRING_VARIABLES = {
-  endpoint: 'ACS_ENDPOINT',
   address: 'EMAIL_SENDER_ADDRESS',
 } as const;
+/** The containers input of the retired ACS endpoint, read until task 4.3 removes it. */
+const ACS_ENDPOINT_INPUT = 'acs_endpoint';
 
 /** Every name a workload receives, from env, secrets or startEnv. */
 function receivedNames(workload: Workload): string[] {
@@ -3760,7 +3806,7 @@ const SAMPLE_PRINCIPALS =
   '    "purge-warning" = module.identities.workload_identities["purge-warning"].principal_id\n';
 
 describe('infra/workloads.json: The email role is narrow: its assignees are exactly the email-sending workloads and the operator group (spec scenario; 046 task 7.3, design D5, D6; Q55, Q80)', () => {
-  it('the email-sending workloads are exactly the API and the warning job, with the identities api and purge-warning, each receiving both email variables', () => {
+  it('the email-sending workloads are exactly the API and the warning job, with the identities api and purge-warning, each receiving the email variables', () => {
     const sending = emailSendingWorkloads();
     expect(sorted(sending.map(({ name }) => name))).toEqual(sorted(EMAIL_SENDING_WORKLOADS));
     expect(sorted(sending.map(({ identity }) => String(identity)))).toEqual([
@@ -3819,14 +3865,11 @@ describe('infra/workloads.json: The email role is narrow: its assignees are exac
 
   it('the root sets the endpoint and the sender address the workloads receive from the ACS resource and the single sender, built from root locals, never a module.email output or a credential', () => {
     const inputs = {
-      endpoint: apiPlaceholderSource(
-        solePlaceholder(envValue(apiApp(), EMAIL_WIRING_VARIABLES.endpoint)) ?? '<none>',
-      )?.input,
+      endpoint: ACS_ENDPOINT_INPUT,
       address: apiPlaceholderSource(
         solePlaceholder(envValue(apiApp(), EMAIL_WIRING_VARIABLES.address)) ?? '<none>',
       )?.input,
     };
-    expect(inputs.endpoint, 'the containers input of ACS_ENDPOINT').toBeDefined();
     expect(inputs.address, 'the containers input of EMAIL_SENDER_ADDRESS').toBeDefined();
     const tree = loadInfraTree();
     const email = readEmailResources(tree, scenarios(tree));
@@ -3837,7 +3880,7 @@ describe('infra/workloads.json: The email role is narrow: its assignees are exac
       readEmailWiring(
         tree,
         {
-          endpoint: inputs.endpoint ?? 'acs_endpoint',
+          endpoint: inputs.endpoint,
           address: inputs.address ?? 'email_sender_address',
         },
         email.values,
@@ -4163,6 +4206,158 @@ describe('infra/workloads.json: the orphan-marker check joins the manifest (046 
         blockOf(monitoring, 'resource', WORKSPACE_DATA_SOURCE, resource?.[1] ?? ''),
         'the output reads the workspace resource of the monitoring module',
       ).toBeDefined();
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 050 task 4.1: the email workloads use the SMTP relay; ACS_ENDPOINT is retired.
+// ---------------------------------------------------------------------------
+
+/*
+ * `050` task 4.1 (design D6, D9; Q27). Spec scenarios (`specs/platform-deployment/spec.md`):
+ *
+ * "The email workloads name the SMTP relay"
+ * - **WHEN** the configuration of the API and of the pre-purge warning job is evaluated
+ * - **THEN** each sets the SMTP provider with the environment's relay host and port as plain
+ *   values and the relay username and password as Key Vault references
+ *
+ * "Retired variables and the test environment are never configured"
+ * - **WHEN** every workload's configuration is evaluated
+ * - **THEN** none sets `BETTER_AUTH_SECRET`, `ACS_CONNECTION_STRING`, `ACS_ENDPOINT` or
+ *   `NODE_ENV=test`, and the mount switch defaults to off
+ *
+ * D9: the API and the warning job set `EMAIL_PROVIDER=smtp`, `SMTP_HOST`, `SMTP_PORT`, the
+ * allowlist placeholder and the two Key Vault references; `ACS_ENDPOINT` leaves; the check
+ * expects `smtp` and lists `ACS_ENDPOINT` as retired. D6: no other workload declares an `SMTP_*`
+ * variable, and only these two declare the `smtp-username` and `smtp-password` secrets.
+ */
+
+const SMTP_WORKLOADS: readonly string[] = [API_APP, 'tayzu-purge-warning'];
+const SMTP_PLAIN_VALUES: Readonly<Record<string, string>> = {
+  EMAIL_PROVIDER: 'smtp',
+  SMTP_HOST: '${smtp_host}',
+  SMTP_PORT: '${smtp_port}',
+  EMAIL_RECIPIENT_DOMAIN_ALLOWLIST: '${email_recipient_domain_allowlist}',
+};
+const SMTP_REFERENCES: Readonly<Record<string, string>> = {
+  SMTP_USERNAME: 'smtp-username',
+  SMTP_PASSWORD: 'smtp-password',
+};
+
+describe('infra/workloads.json: the email workloads use the SMTP relay (050 task 4.1, design D6, D9)', () => {
+  it('the email workloads name the SMTP relay: the API and the warning job set EMAIL_PROVIDER=smtp, the relay host and port and the allowlist as placeholders, and the relay username and password as Key Vault references', () => {
+    const workloads = manifestWorkloads();
+    for (const name of SMTP_WORKLOADS) {
+      const workload = workloads.find((candidate) => candidate.name === name);
+      expect(workload, `infra/workloads.json holds ${name}`).toBeDefined();
+      for (const [variable, value] of Object.entries(SMTP_PLAIN_VALUES)) {
+        expect(envValue(workload, variable), `${name}: ${variable} is a plain value`).toBe(value);
+      }
+      for (const [variable, secret] of Object.entries(SMTP_REFERENCES)) {
+        const references = (workload?.secrets ?? []).filter((entry) => entry['name'] === variable);
+        expect(
+          references.map((entry) => entry['keyVaultSecret']),
+          `${name}: ${variable} is the Key Vault reference ${secret}`,
+        ).toEqual([secret]);
+        expect(names(workload?.env ?? []), `${name}: ${variable} is never plain`).not.toContain(
+          variable,
+        );
+        expect(
+          workload?.startEnv ?? [],
+          `${name}: ${variable} is never a start value`,
+        ).not.toContain(variable);
+      }
+      expect(
+        [...names(workload?.env ?? []), ...names(workload?.secrets ?? [])],
+        `${name} receives no ACS_ENDPOINT`,
+      ).not.toContain('ACS_ENDPOINT');
+    }
+  });
+
+  it('the email workloads name the SMTP relay: no other workload declares an SMTP variable or reads the relay secrets (D6)', () => {
+    for (const workload of manifestWorkloads().filter(
+      ({ name }) => !SMTP_WORKLOADS.includes(name),
+    )) {
+      const received = [...names(workload.env), ...names(workload.secrets), ...workload.startEnv];
+      expect(
+        received.filter((name) => name.startsWith('SMTP_')),
+        `${workload.name} declares no SMTP variable`,
+      ).toEqual([]);
+      expect(
+        workload.secrets
+          .map((entry) => entry['keyVaultSecret'])
+          .filter((secret) => Object.values(SMTP_REFERENCES).includes(String(secret))),
+        `${workload.name} reads no relay secret`,
+      ).toEqual([]);
+    }
+  });
+
+  it('the email workloads name the SMTP relay: the check expects smtp and the relay host and port as placeholders, and passes the real manifest', async () => {
+    const { checkApiConfiguration } = await loadCheck();
+    expect(checkApiConfiguration(readManifest(), await requiredOutsideTest())).toEqual([]);
+    const required = SCRATCH_REQUIRED.filter((name) => name !== 'EMAIL_PROVIDER');
+    expect(checkApiConfiguration(scratchApiManifest(), required), 'the look-alike').toEqual([]);
+    for (const [variable, value] of [
+      ['EMAIL_PROVIDER', 'acs'],
+      ['SMTP_HOST', SCRATCH_VALUE],
+      ['SMTP_PORT', SCRATCH_VALUE],
+    ] as const) {
+      const problems = checkApiConfiguration(scratchApiManifest({ [variable]: value }), required);
+      expectProblem(problems, API_APP, variable);
+      expectNoValue(problems);
+    }
+  });
+
+  it('retired variables and the test environment are never configured: no workload sets BETTER_AUTH_SECRET, ACS_CONNECTION_STRING, ACS_ENDPOINT or NODE_ENV=test, and the check retires ACS_ENDPOINT', async () => {
+    for (const workload of manifestWorkloads()) {
+      const received = [...names(workload.env), ...names(workload.secrets), ...workload.startEnv];
+      for (const name of ['BETTER_AUTH_SECRET', 'ACS_CONNECTION_STRING', 'ACS_ENDPOINT']) {
+        expect(received, `${workload.name} does not receive ${name}`).not.toContain(name);
+      }
+      for (const entry of workload.env.filter((candidate) => candidate['name'] === 'NODE_ENV')) {
+        expect(entry['value'], `${workload.name}: NODE_ENV`).not.toBe('test');
+      }
+    }
+    const check = await loadCheck();
+    expect(check.RETIRED_VARIABLES).toContain('ACS_ENDPOINT');
+    expect(check.checkRetiredVariables(readManifest())).toEqual([]);
+    const cases: { where: string; field: string; manifest: unknown }[] = [
+      {
+        where: SCRATCH_JOB,
+        field: 'env',
+        manifest: scratchWorkloads({ env: env('OTEL_SERVICE_NAME', 'ACS_ENDPOINT') }),
+      },
+      {
+        where: SCRATCH_APP,
+        field: 'secrets',
+        manifest: scratchWorkloads({}, { secrets: secrets('BETTER_AUTH_SECRETS', 'ACS_ENDPOINT') }),
+      },
+      {
+        where: SCRATCH_JOB,
+        field: 'startEnv',
+        manifest: scratchWorkloads({ startEnv: ['ACS_ENDPOINT'] }),
+      },
+    ];
+    for (const { where, field, manifest } of cases) {
+      const problems = check.checkRetiredVariables(manifest);
+      expectProblem(problems, where, 'ACS_ENDPOINT', field);
+      expectNoValue(problems);
+    }
+  });
+
+  it('retired variables and the test environment are never configured: the mount switch defaults to off, one placeholder from a root variable that no environment file turns on', () => {
+    const mountName = solePlaceholder(envValue(apiApp(), 'MOUNT_IDENTITY_ROUTES'));
+    expect(mountName, 'tayzu-api: MOUNT_IDENTITY_ROUTES is one placeholder').toBeDefined();
+    const source = apiPlaceholderSource(mountName ?? '<mount>');
+    const rootVariable = /^var\.([A-Za-z_][\w-]*)$/.exec(squash(source?.rootExpression ?? ''))?.[1];
+    expect(rootVariable, 'the root sets the mount input from a root variable').toBeDefined();
+    const declared = blockOf(moduleBlocks(''), 'variable', rootVariable ?? '<variable>');
+    expect(squash(assignments(declared?.body ?? '').get('default') ?? '')).toBe('false');
+    for (const { file, values } of tfvarsFiles()) {
+      expect([undefined, false], `${file} leaves the mount switch off`).toContain(
+        values[rootVariable ?? '<variable>'],
+      );
     }
   });
 });

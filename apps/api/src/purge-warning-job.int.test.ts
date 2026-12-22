@@ -272,6 +272,63 @@ vi.mock('./email-sender.js', async (importOriginal) => {
   };
 });
 
+/**
+ * `050` task 3.5 (design D3): `parseSmtpEmailConfig` and `createSmtpEmailSender` of
+ * `@tayzu/auth`, spied at the package boundary. The relay check is the real one, observed; the
+ * relay adapter is replaced by a recorder that hands back `next` (or throws if a send reaches it
+ * without one). No other test of this file selects `EMAIL_PROVIDER=smtp`.
+ */
+const smtp = vi.hoisted(() => ({
+  parsed: [] as Record<string, unknown>[],
+  adapterOptions: [] as Record<string, unknown>[],
+  next: undefined as EmailSender | undefined,
+}));
+
+vi.mock('@tayzu/auth', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@tayzu/auth')>();
+  return {
+    ...original,
+    parseSmtpEmailConfig: (env: Parameters<typeof original.parseSmtpEmailConfig>[0]) => {
+      smtp.parsed.push({ ...env });
+      return original.parseSmtpEmailConfig(env);
+    },
+    createSmtpEmailSender: (options: Record<string, unknown>): EmailSender => {
+      smtp.adapterOptions.push({ ...options });
+      return (
+        smtp.next ?? {
+          send: () => Promise.reject(new Error('the relay recorder has no sender')),
+        }
+      );
+    },
+  };
+});
+
+/** Every `@azure/identity` credential constructed (050 task 3.5: there must be none). */
+const credentialsBuilt = vi.hoisted(() => [] as string[]);
+
+vi.mock('@azure/identity', () => {
+  function recordingCredential(name: string) {
+    return class {
+      constructor() {
+        credentialsBuilt.push(name);
+      }
+
+      getToken() {
+        return Promise.resolve({ token: 'stub-token', expiresOnTimestamp: 0 });
+      }
+    };
+  }
+  return {
+    ManagedIdentityCredential: recordingCredential('ManagedIdentityCredential'),
+    AzureCliCredential: recordingCredential('AzureCliCredential'),
+    ChainedTokenCredential: recordingCredential('ChainedTokenCredential'),
+    ClientSecretCredential: recordingCredential('ClientSecretCredential'),
+    DefaultAzureCredential: recordingCredential('DefaultAzureCredential'),
+    EnvironmentCredential: recordingCredential('EnvironmentCredential'),
+    WorkloadIdentityCredential: recordingCredential('WorkloadIdentityCredential'),
+  };
+});
+
 const SEEN_EVENT = 'catalog.audit.org_deletion_marker_seen';
 const SUPPRESSED_EVENT = 'catalog.security.notice_suppressed';
 const BLOCKED_EVENT = 'catalog.security.email_tenant_blocked';
@@ -2118,5 +2175,90 @@ describe('the warning job needs telemetry and its own role, and flushes before i
       await expectWarnedOnce(sender.sent, tenant);
       expect((await readMarker(tenant.tenantId)).warnedAt, 'the marker is claimed').not.toBeNull();
     });
+  });
+});
+
+// ---- 050 task 3.5 (design D3) ------------------------------------------------------------
+
+describe('the warning job sends through the SMTP relay (050 task 3.5, D3)', () => {
+  const SMTP_HOST = 'smtp.relay.warning.invalid';
+  const SMTP_USERNAME = 'warning-relay-user';
+  const SMTP_PASSWORD = 'warning-relay-password-value-0123456789';
+  const SENDER_ADDRESS = 'donotreply@mail.warning.invalid';
+  let harness: TelemetryTestHarness;
+
+  beforeEach(async () => {
+    harness = registeredHarness();
+    await harness.reset();
+    emailSenders.built = 0;
+    emailSenders.next = undefined;
+    smtp.parsed.length = 0;
+    smtp.adapterOptions.length = 0;
+    smtp.next = undefined;
+    credentialsBuilt.length = 0;
+  });
+
+  afterEach(() => {
+    createPoolMock.mockReset();
+    smtp.next = undefined;
+  });
+
+  it('the warning job builds the SMTP sender from its declared variables and never a managed-identity credential', async () => {
+    const tenant = await seedTenant(30, 'pending');
+    const sender = recordingSender(harness, [tenant]);
+    // The relay adapter hands back the recorder; `main` builds its sender from the environment.
+    smtp.next = sender;
+    const warning = await warningPool();
+    // The claim scoped to this file's tenant: `main` has no `tenantIds` seam.
+    const scoped = claimHooked(warning, () => warning.query(SCOPED_CLAIM_SQL, [[tenant.tenantId]]));
+    const auth = unended(await authPool());
+    createPoolMock.mockImplementation((url: string) => {
+      if (url === WARNING_URL_SENTINEL) return scoped;
+      if (url === AUTH_URL_SENTINEL) return auth;
+      throw new Error('an unexpected pool URL');
+    });
+
+    await main({
+      env: jobEnv({
+        NODE_ENV: 'production',
+        EMAIL_PROVIDER: 'smtp',
+        SMTP_HOST,
+        SMTP_PORT: '465',
+        SMTP_USERNAME,
+        SMTP_PASSWORD,
+        EMAIL_SENDER_ADDRESS: SENDER_ADDRESS,
+        // A platform variable set on every workload (D3): the job must not turn it into a
+        // managed-identity credential.
+        AZURE_CLIENT_ID: randomUUID(),
+      }),
+      telemetry: harnessTelemetry(harness),
+    });
+
+    expect(emailSenders.built, 'one sender, built by createEmailSender').toBe(1);
+    // The relay variables are checked by `parseSmtpEmailConfig` (D3).
+    expect(smtp.parsed.length, 'the relay configuration is checked').toBeGreaterThanOrEqual(1);
+    for (const parsed of smtp.parsed) {
+      expect(parsed, 'checked from the job’s declared variables').toMatchObject({
+        SMTP_HOST,
+        SMTP_PORT: '465',
+        SMTP_USERNAME,
+        SMTP_PASSWORD,
+        EMAIL_SENDER_ADDRESS: SENDER_ADDRESS,
+      });
+    }
+    // One relay adapter, built from exactly those values: no credential object, no CA option.
+    expect(smtp.adapterOptions, 'one relay adapter, from the declared variables alone').toEqual([
+      {
+        host: SMTP_HOST,
+        port: 465,
+        username: SMTP_USERNAME,
+        password: SMTP_PASSWORD,
+        senderAddress: SENDER_ADDRESS,
+      },
+    ]);
+    expect(credentialsBuilt, 'no Azure credential of any kind, no managed identity').toEqual([]);
+    // The warning goes out through the relay sender.
+    await expectWarnedOnce(sender.sent, tenant);
+    expect((await readMarker(tenant.tenantId)).warnedAt, 'the marker is claimed').not.toBeNull();
   });
 });

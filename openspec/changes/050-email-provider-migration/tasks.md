@@ -113,27 +113,27 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
 
 ## 3. The host switches to SMTP and ACS is removed
 
-- [ ] 3.1 `apps/api/src/config.ts` loads `EMAIL_PROVIDER=smtp` with `SMTP_HOST`, `SMTP_PORT`,
+- [x] 3.1 `apps/api/src/config.ts` loads `EMAIL_PROVIDER=smtp` with `SMTP_HOST`, `SMTP_PORT`,
       `SMTP_USERNAME`, `SMTP_PASSWORD` and `EMAIL_SENDER_ADDRESS` under D3's rules; the allowlist rule
       under test is unchanged; `acsEndpoint` and `azureClientId` leave `Config`. Verify:
       `config.test.ts` "the smtp provider requires and validates its five variables, naming only the
       variable".
-- [ ] 3.2 The retired configuration (Q11): `ACS_ENDPOINT` and `ACS_CONNECTION_STRING` set fail startup
+- [x] 3.2 The retired configuration (Q11): `ACS_ENDPOINT` and `ACS_CONNECTION_STRING` set fail startup
       whatever the provider, and `EMAIL_PROVIDER=acs` fails with the fixed message. Verify:
       `config.test.ts` "the retired provider is refused" (spec "The retired provider is refused").
-- [ ] 3.3 `apps/api/src/email-sender.ts` builds the SMTP sender through `parseSmtpEmailConfig`, passes
+- [x] 3.3 `apps/api/src/email-sender.ts` builds the SMTP sender through `parseSmtpEmailConfig`, passes
       no trusted-certificate option, keeps the recording fake, `none` and the allowlist wrapper, and
       imports nothing from `@azure/identity`. Verify: `email-sender.test.ts` "smtp builds the SMTP
       sender with no CA option and wraps the allowlist when set".
-- [ ] 3.4 `apps/api/scripts/script-config.ts`: the SMTP variables replace `ACS_ENDPOINT` and
+- [x] 3.4 `apps/api/scripts/script-config.ts`: the SMTP variables replace `ACS_ENDPOINT` and
       `AZURE_CLIENT_ID` in the declarations of `recover-admin-mfa` and `purge-warning-job`, required
       only for `smtp`; both retired names refused for every script. Verify: `script-config.test.ts`
       "email scripts declare the SMTP variables, require them only for smtp and refuse both retired
       variables".
-- [ ] 3.5 `purge-warning-job.ts` builds its sender from its SMTP configuration with no Azure
+- [x] 3.5 `purge-warning-job.ts` builds its sender from its SMTP configuration with no Azure
       credential. Verify: `purge-warning-job.int.test.ts` "the warning job builds the SMTP sender from
       its declared variables and never a managed-identity credential".
-- [ ] 3.6 `recover-admin-mfa.ts` builds its sender from the SMTP variables with no
+- [x] 3.6 `recover-admin-mfa.ts` builds its sender from the SMTP variables with no
       `AzureCliCredential`. Verify: `recover-admin-mfa.int.test.ts` "the CLI sends its notice through
       the SMTP sender built from its environment" and `recover-admin-mfa-evidence.int.test.ts` still
       passes unchanged in behaviour.
@@ -158,7 +158,7 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
 
 ## 4. Infrastructure as code
 
-- [ ] 4.1 `infra/workloads.json` and `scripts/ci/workloads-check.ts` (D9): the API and the warning job
+- [x] 4.1 `infra/workloads.json` and `scripts/ci/workloads-check.ts` (D9): the API and the warning job
       set `EMAIL_PROVIDER=smtp`, `SMTP_HOST=${smtp_host}`, `SMTP_PORT=${smtp_port}`,
       `EMAIL_RECIPIENT_DOMAIN_ALLOWLIST=${email_recipient_domain_allowlist}` and the Key Vault
       references `smtp-username` and `smtp-password`; `ACS_ENDPOINT` leaves; the check expects `smtp`

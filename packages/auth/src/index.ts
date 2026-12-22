@@ -20,9 +20,16 @@ export {
 export { createNonSendingEmailSender } from './identity/email/non-sending-sender.js';
 export {
   createRecordingEmailSender,
+  EmailProviderError,
+  validateRecipient,
   type EmailSender,
   type EmailTemplate,
 } from './identity/email/sender.js';
+export {
+  createSmtpEmailSender,
+  parseSmtpEmailConfig,
+  type SmtpEmailConfig,
+} from './identity/email/smtp-email-sender.js';
 export {
   createAzureCommunicationEmailSender,
   parseAzureEmailConfig,

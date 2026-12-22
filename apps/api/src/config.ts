@@ -8,7 +8,7 @@ import { accessSync, constants, statSync } from 'node:fs';
 import { BlockList, isIP } from 'node:net';
 import { isAbsolute, join } from 'node:path';
 
-import { RATE_LIMIT_PRUNE_AGE_SECONDS } from '@tayzu/auth';
+import { RATE_LIMIT_PRUNE_AGE_SECONDS, validateRecipient } from '@tayzu/auth';
 
 import { parseAuthSecrets, type AuthSecret } from './auth-secrets.js';
 import { TEST_TRUST_PROXY } from './trust-proxy.js';
@@ -30,12 +30,16 @@ export interface Config {
   /** Key of the per-recipient caps (Q93): at least 32 bytes outside test; undefined only in test when unset. */
   readonly identityTokenHmacSecret?: string;
   /** Email provider (Q96): required outside test; undefined only under test when unset. */
-  readonly emailProvider?: 'acs' | 'none';
-  /** `ACS_ENDPOINT` (048 D13): absolute `https` URL of Communication Services; set only for `acs`. */
-  readonly acsEndpoint?: string;
-  /** `AZURE_CLIENT_ID` (048 D13): the user-assigned identity of the `acs` sender; optional. */
-  readonly azureClientId?: string;
-  /** Sender address of the `acs` provider; set only for `acs`. */
+  readonly emailProvider?: 'smtp' | 'none';
+  /** `SMTP_HOST` (050 D3): the relay's DNS host name; set only for `smtp`. */
+  readonly smtpHost?: string;
+  /** `SMTP_PORT` (050 D3, Q5): 587 (STARTTLS required) or 465 (implicit TLS); set only for `smtp`. */
+  readonly smtpPort?: 587 | 465;
+  /** `SMTP_USERNAME` (050 D3): a secret; set only for `smtp`. */
+  readonly smtpUsername?: string;
+  /** `SMTP_PASSWORD` (050 D3): a secret; set only for `smtp`. */
+  readonly smtpPassword?: string;
+  /** Sender address of the `smtp` provider; set only for `smtp`. */
   readonly emailSenderAddress?: string;
   /** Recipient domains a real sender may reach (Q67, Q99); empty when unset. */
   readonly emailRecipientDomainAllowlist: readonly string[];
@@ -368,57 +372,82 @@ function validateAllowedOrigins(env: Env, origins: readonly string[]): void {
   }
 }
 
-interface EmailSettings {
-  readonly emailProvider?: 'acs' | 'none';
-  readonly acsEndpoint?: string;
-  readonly azureClientId?: string;
-  readonly emailSenderAddress?: string;
-  readonly emailRecipientDomainAllowlist: readonly string[];
-}
+type EmailSettings = Pick<
+  Config,
+  | 'emailProvider'
+  | 'smtpHost'
+  | 'smtpPort'
+  | 'smtpUsername'
+  | 'smtpPassword'
+  | 'emailSenderAddress'
+  | 'emailRecipientDomainAllowlist'
+>;
 
-const ACS_ENDPOINT = 'ACS_ENDPOINT';
-const RETIRED_ACS_CONNECTION_STRING = 'ACS_CONNECTION_STRING';
+const RETIRED_ACS_VARIABLES = ['ACS_CONNECTION_STRING', 'ACS_ENDPOINT'] as const;
 
 /**
- * The retired connection string (048 D13, Q13): when set (non-blank) it fails startup in
- * every environment, whatever the provider, so no access key is ever read.
+ * The retired ACS variables (050 D3, Q11): either one set (non-blank) fails startup in every
+ * environment, whatever the provider; the message names only that variable.
  */
-function refuseAcsConnectionString(env: Env): void {
-  const retired = env[RETIRED_ACS_CONNECTION_STRING];
-  if (retired !== undefined && retired.trim() !== '') {
-    throw new Error(
-      'ACS_CONNECTION_STRING is retired: the email provider is reached through a managed identity.',
-    );
+function refuseRetiredAcsVariables(env: Env): void {
+  for (const name of RETIRED_ACS_VARIABLES) {
+    const retired = env[name];
+    if (retired !== undefined && retired.trim() !== '') {
+      throw new Error(`${name} is retired and must not be set.`);
+    }
   }
 }
 
-/** `ACS_ENDPOINT` (048 D13): an absolute `https` URL with a host in every environment; never echoed. */
-function loadAcsEndpoint(env: Env): string {
-  const value = required(env, ACS_ENDPOINT).trim();
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new Error(`${ACS_ENDPOINT} is malformed (an absolute https URL is required).`);
-  }
-  if (url.protocol !== 'https:' || url.hostname === '') {
-    throw new Error(`${ACS_ENDPOINT} is malformed (an absolute https URL is required).`);
+const MAX_SMTP_HOST_LENGTH = 253;
+const MAX_SMTP_SECRET_BYTES = 512;
+/** Dot-separated DNS labels of letters, digits and inner hyphens, at least two labels (050 D3). */
+const SMTP_HOST_NAME =
+  /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/;
+
+/** `SMTP_HOST` (050 D3): a DNS host name, never a scheme, port, path, user info or IP literal. */
+function loadSmtpHost(env: Env): string {
+  const value = required(env, 'SMTP_HOST');
+  if (value.length > MAX_SMTP_HOST_LENGTH || !SMTP_HOST_NAME.test(value) || isIP(value) !== 0) {
+    throw new Error('SMTP_HOST is malformed (a DNS host name is required).');
   }
   return value;
 }
 
-/** `AZURE_CLIENT_ID` (048 D13): optional; a blank value is unset. */
-function loadAzureClientId(env: Env): { azureClientId?: string } {
-  const value = env['AZURE_CLIENT_ID']?.trim();
-  return value === undefined || value === '' ? {} : { azureClientId: value };
+/** `SMTP_PORT` (050 D3, Q5): exactly 587 (STARTTLS required) or 465 (implicit TLS). */
+function loadSmtpPort(env: Env): 587 | 465 {
+  const value = required(env, 'SMTP_PORT');
+  if (value === '587') return 587;
+  if (value === '465') return 465;
+  throw new Error('SMTP_PORT is malformed (587 or 465 is required).');
+}
+
+/** `SMTP_USERNAME`, `SMTP_PASSWORD` (050 D3): at most 512 bytes, no CR, LF or NUL. */
+function loadSmtpSecret(env: Env, name: 'SMTP_USERNAME' | 'SMTP_PASSWORD'): string {
+  const value = required(env, name);
+  if (Buffer.byteLength(value, 'utf8') > MAX_SMTP_SECRET_BYTES || /[\r\n\0]/.test(value)) {
+    throw new Error(`${name} is malformed (at most 512 bytes without line breaks or NUL).`);
+  }
+  return value;
+}
+
+/** `EMAIL_SENDER_ADDRESS` (050 D3): a single plain address, `validateRecipient`'s rule. */
+function loadSenderAddress(env: Env): string {
+  const value = required(env, 'EMAIL_SENDER_ADDRESS');
+  try {
+    return validateRecipient(value);
+  } catch {
+    // No cause: the error names only the variable.
+    throw new Error('EMAIL_SENDER_ADDRESS is malformed (a single plain address is required).');
+  }
 }
 
 /**
- * `EMAIL_PROVIDER` (Q96, Q67, Q99): unset fails closed outside test; values are never echoed.
- * The retired connection string is refused before the provider is read (048 D13).
+ * `EMAIL_PROVIDER` (Q96, Q67, Q99, 050 D3): `smtp` or `none`; unset fails closed outside test,
+ * the retired `acs` fails with a fixed message, and values are never echoed. The retired ACS
+ * variables are refused before the provider is read (Q11).
  */
 function loadEmail(env: Env): EmailSettings {
-  refuseAcsConnectionString(env);
+  refuseRetiredAcsVariables(env);
   const isTest = (env['NODE_ENV'] ?? process.env['NODE_ENV']) === 'test';
   const allowlist = (env['EMAIL_RECIPIENT_DOMAIN_ALLOWLIST'] ?? '')
     .split(',')
@@ -431,21 +460,24 @@ function loadEmail(env: Env): EmailSettings {
   if (provider === 'none') {
     return { emailProvider: 'none', emailRecipientDomainAllowlist: allowlist };
   }
-  if (provider !== 'acs') {
-    throw new Error('EMAIL_PROVIDER is required and must be acs or none.');
+  if (provider === 'acs') {
+    throw new Error('EMAIL_PROVIDER=acs is retired: the email provider is smtp or none.');
   }
-  const acsEndpoint = loadAcsEndpoint(env);
-  const emailSenderAddress = required(env, 'EMAIL_SENDER_ADDRESS');
+  if (provider !== 'smtp') {
+    throw new Error('EMAIL_PROVIDER is required and must be smtp or none.');
+  }
+  // Each check names only its variable; `email-sender.ts` checks again independently (050 D3).
+  const relay = {
+    smtpHost: loadSmtpHost(env),
+    smtpPort: loadSmtpPort(env),
+    smtpUsername: loadSmtpSecret(env, 'SMTP_USERNAME'),
+    smtpPassword: loadSmtpSecret(env, 'SMTP_PASSWORD'),
+    emailSenderAddress: loadSenderAddress(env),
+  };
   if (isTest && allowlist.length === 0) {
     throw new Error('EMAIL_RECIPIENT_DOMAIN_ALLOWLIST is required for a real email provider.');
   }
-  return {
-    emailProvider: 'acs',
-    acsEndpoint,
-    ...loadAzureClientId(env),
-    emailSenderAddress,
-    emailRecipientDomainAllowlist: allowlist,
-  };
+  return { emailProvider: 'smtp', ...relay, emailRecipientDomainAllowlist: allowlist };
 }
 
 const TENANT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
