@@ -30,6 +30,12 @@
  *     placeholder.
  * - Every id of `GATES` appears in exactly one row across the two tables, and no
  *   row carries an id outside `GATES`.
+ * - The sandbox gates are in the runbook and the production gates in the checklist
+ *   (`PRODUCTION_GATES`), and the checklist continues the runbook's order.
+ * - A runbook gate that production repeats says so with the sentence
+ *   "Per environment." in its Gate cell; no other gate does.
+ * - An `Evidence` cell never names a gate that runs later, and an `Evidence` cell of
+ *   the checklist names no other gate: each production row has its own evidence.
  * - Ordering rules (by `Order`): `G-SECOND-HUMAN` is the first gate of all (Q49:
  *   "first, before the workflow is enabled or any `plan-*` or `deploy-*` run");
  *   `G-DB-CREATEROLE-REHEARSAL` is the first of the `G-DB-*` gates (Risks:
@@ -56,25 +62,38 @@
  * email group keeps the archived `046` bullet heading as its key, because the
  * guard test reads the archived design.
  *
- * Production symbols expected: none (the change is the two Markdown documents).
+ * `049` (tasks 3.1 and 3.2, its design D5 and D6) amends that list without editing
+ * it: `SPLITS` replaces a gate whose evidence comes from two moments with two gates,
+ * `ADDED` holds the gates `046` did not hand over, and `REPEATED` adds one `-PROD`
+ * gate per gate production proves again. The order
+ * is held as data in `DEPENDENCIES`: which gates a gate needs first, and why.
  *
- * Why this fails right now: neither document exists (assertion failures only).
+ * Production symbols expected: none (the change is the two Markdown documents).
  */
 import { existsSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-const repoFile = (path: string): string =>
-  fileURLToPath(new URL(`../../../${path}`, import.meta.url));
+import {
+  allRows,
+  CHECKLIST,
+  DOCS,
+  gateIdsIn,
+  gateTables,
+  PLACEHOLDER,
+  repoFile,
+  type Row,
+  RUNBOOK,
+  toRow,
+} from './__fixtures__/release-tables.js';
 
-const CHECKLIST = 'docs/release/first-release-checklist.md';
-const RUNBOOK = 'docs/release/rehearsal-runbook.md';
-const DOCS = [RUNBOOK, CHECKLIST] as const;
 const DESIGN =
   'openspec/changes/archive/2026-12-21-046-azure-deployment-and-first-release/design.md';
 
-/** Design bullet heading (bold text, whitespace collapsed) to the gate ids it yields. */
+/**
+ * Design bullet heading of `046` (bold text, whitespace collapsed) to the gate ids it
+ * yields, before the amendments of `049` (`SPLITS`, `ADDED`, `REPEATED`).
+ */
 const GROUPS: Record<string, readonly string[]> = {
   // design.md:1043-1047
   'The second human (Q49), first, before the workflow is enabled or any `plan-*` or `deploy-*` run':
@@ -197,7 +216,335 @@ const GROUPS: Record<string, readonly string[]> = {
   ],
 };
 
-const GATES: readonly string[] = Object.values(GROUPS).flat();
+/** `049` D5: a gate whose evidence comes from two moments becomes two gates. */
+const SPLITS: Record<string, readonly [string, string]> = {
+  'G-APPLY-SANDBOX': ['G-APPLY-SANDBOX-INFRASTRUCTURE', 'G-APPLY-SANDBOX-WORKLOADS'],
+  'G-APPLY-PRODUCTION': ['G-APPLY-PRODUCTION-INFRASTRUCTURE', 'G-APPLY-PRODUCTION-WORKLOADS'],
+  'G-DB-CREATEROLE-REHEARSAL': ['G-DB-CREATEROLE-REHEARSAL', 'G-DB-FIRST-MIGRATION'],
+  'G-DB-ROLE-PASSWORDS': ['G-DB-ROLE-PASSWORDS', 'G-DB-ROLE-PASSWORDS-SET'],
+  'G-EMAIL-SMTP-CREDENTIAL': ['G-EMAIL-SMTP-CREDENTIAL', 'G-EMAIL-SMTP-ROTATION'],
+  'G-EMAIL-SMTP-SMOKE': ['G-EMAIL-SMTP-SMOKE', 'G-EMAIL-INVITATION'],
+};
+
+/**
+ * Gates that are not in `046`'s "Gates handed to `049`": they come from `049` itself.
+ * `G-DELETE-LOCKS` is `049` Q26: the locks of `046` D4 on what the first apply creates.
+ */
+const ADDED: readonly string[] = ['G-DELETE-LOCKS'];
+
+const prod = (ids: readonly string[]): string[] => ids.map((id) => `${id}-PROD`);
+
+/** The gates of `049` D6 that production repeats, by its groups. */
+const REPEATED_INFRASTRUCTURE = [
+  'G-DELETE-LOCKS',
+  'G-STATE-DECRYPTED-INSPECTION',
+  'G-PEER-ENCRYPTION-NO-DRIFT',
+  'G-ENTRA-DB-ADMIN',
+  'G-DNS-CERTIFICATE',
+  'G-PRIVATE-LINK-APPROVAL',
+  'G-PLAT-DEFENDER',
+  'G-TEL-ACTIVITY-LOG-EXPORT',
+  'G-PLAT-OPERATOR-PATH-PIM',
+];
+/** Step 3 of D5, the same in both environments. */
+const SECRETS = ['G-DB-CREATEROLE-REHEARSAL', 'G-DB-ROLE-PASSWORDS', 'G-EMAIL-SMTP-CREDENTIAL'];
+/** What D6 repeats once the workloads run and the roles have their passwords. */
+const REPEATED_RUNNING = [
+  'G-INGRESS-N8',
+  'G-DB-RUNTIME-ROLE-ATTRIBUTES',
+  'G-COLLECTOR-INGESTION',
+  'G-PLAT-BOOTSTRAP-CLI-JIT',
+  'G-DB-USER-BACKFILL-RECONCILE',
+  'G-EMAIL-SMTP-SMOKE',
+  'G-EMAIL-SPF-DKIM-DMARC',
+  'G-EMAIL-TRACKING-OFF',
+  'G-EDGE-TLS-HSTS',
+  'G-EDGE-DNS-DDOS',
+  'G-EDGE-XFF-SPOOF',
+  'G-EDGE-HEADERS',
+  'G-NEG-VAULT-PG-REGISTRY',
+  'G-NEG-HOST-SPOOF-COLLECTOR',
+  'G-NEG-DEFAULT-DOMAIN',
+  'G-NEG-WAF-PAYLOAD',
+  'G-TEL-RECORDS-RETENTION',
+  'G-TEL-ALERT-QUERIES-TEST-ALERT',
+];
+const REPEATED: readonly string[] = [
+  ...REPEATED_INFRASTRUCTURE,
+  ...SECRETS,
+  'G-DB-ROLE-PASSWORDS-SET',
+  ...REPEATED_RUNNING,
+];
+
+/** Every gate: `046`'s, split by `049`, the ones `049` adds, and the production repeats. */
+const GATES: readonly string[] = [
+  ...Object.values(GROUPS)
+    .flat()
+    .flatMap((id) => SPLITS[id] ?? [id]),
+  ...ADDED,
+  ...prod(REPEATED),
+];
+
+/** The gates of the checklist; every other gate is the runbook's. A valid order. */
+const PRODUCTION_GATES: readonly string[] = [
+  'G-ID-VISMA-PRODUCTION-CLIENT',
+  'G-HA-ZONE-REDUNDANT-RETRY',
+  'G-APPLY-PRODUCTION-INFRASTRUCTURE',
+  ...prod(REPEATED_INFRASTRUCTURE),
+  ...prod(SECRETS),
+  'G-APPLY-PRODUCTION-WORKLOADS',
+  'G-REL-MIGRATIONS-0016-0018',
+  'G-DB-ROLE-PASSWORDS-SET-PROD',
+  ...prod(REPEATED_RUNNING),
+  'G-PLAT-BREAK-GLASS-OFFBOARDING',
+  'G-REL-WARNING-BEFORE-PURGE',
+  'G-REL-PURGE-WINDOW',
+  'G-REL-FULL-SSA',
+  'G-MOUNT-PRODUCTION',
+];
+
+/** The steps of D5's sandbox order; the lists hold the gates D5 places in each step. */
+const INPUTS = [
+  'G-SECOND-HUMAN',
+  'G-BOOTSTRAP',
+  'G-STATE-STORAGE-CONTROLS',
+  'G-EMAIL-RELAY-VENDOR',
+  'G-DEPLOY-ENABLED',
+];
+const CREATED_BY_INFRASTRUCTURE = [
+  ...REPEATED_INFRASTRUCTURE,
+  'G-T12-DRS-2-2',
+  'G-RWF-PLAN-DECRYPT',
+];
+const RUNNING = [
+  'G-INGRESS-N8',
+  'G-RWF-YQ-V4',
+  'G-RWF-ARTIFACT-VERSIONS',
+  'G-RWF-DIGEST-MATCH',
+  'G-RWF-RELEASE-IDENTITY-ROLES',
+  'G-RWF-EXECUTION-STATUS-NAMES',
+  'G-RWF-YAML-UPDATE-KEEPS-SECRETS',
+  'G-RWF-HEALTHZ-FRONT-DOOR',
+  'G-DB-ROLE-ROTATION',
+  'G-DB-MIGRATE-REFUSES-RUNTIME-URL',
+  'G-DB-RUNTIME-ROLE-ATTRIBUTES',
+  'G-JOB-MAINTENANCE-NO-OVERRIDE',
+  'G-JOB-ENV-VARS-CONTAINER-NAME',
+  'G-JOB-ENV-VARS-MERGE',
+  'G-COLLECTOR-INGESTION',
+  'G-COLLECTOR-OUTAGE-QUEUE',
+];
+const UNMOUNTED = [
+  'G-EDGE-TLS-HSTS',
+  'G-EDGE-DNS-DDOS',
+  'G-EDGE-XFF-SPOOF',
+  'G-EDGE-HEADERS',
+  'G-EDGE-REPLICA-BUDGETS',
+  'G-NEG-VAULT-PG-REGISTRY',
+  'G-NEG-HOST-SPOOF-COLLECTOR',
+  'G-NEG-DEFAULT-DOMAIN',
+  'G-NEG-WAF-PAYLOAD',
+  'G-TEL-NO-THIRD-PARTY-ERROR-TEXT',
+  'G-TEL-NO-CLIENT-ADDRESS-URL-QUERY',
+  'G-TEL-RECORDS-RETENTION',
+  'G-TEL-COLLECTOR-ABSENCE-ALERT',
+  'G-TEL-ALERT-QUERIES-TEST-ALERT',
+  'G-TEL-KQL-EXPORT-TIMED',
+  'G-EMAIL-SMTP-SMOKE',
+  'G-EMAIL-SMTP-ROTATION',
+  'G-EMAIL-SPF-DKIM-DMARC',
+  'G-EMAIL-TRACKING-OFF',
+  'G-PLAT-BOOTSTRAP-CLI-JIT',
+  'G-DB-USER-BACKFILL-RECONCILE',
+  'G-ID-TEST-ENVIRONMENT-RUN',
+  'G-ID-LOGOUT-JWT-TYP',
+  'G-ID-SID-SUB-DECISION',
+  'G-ID-SSO-BACKCHANNEL-SCANS',
+  'G-ID-044-GATE-1',
+  'G-ID-044-GATE-3',
+  'G-T12-UNFILLED-ITEMS',
+];
+/** D5 names no step for these two: they are only bound by `DEPENDENCIES` and the mount. */
+const ANY_STEP = ['G-JOB-BACKFILL-SIDECAR', 'G-EMAIL-DATA-LOCATION-RETENTION'];
+const ROUTE_BOUND = ['G-EMAIL-INVITATION', 'G-LOAD-I5', 'G-DAST-ZAP-SANDBOX'];
+
+/** One valid global order. The documents may use another one that keeps `DEPENDENCIES`. */
+const REFERENCE_ORDER: readonly string[] = [
+  ...INPUTS,
+  'G-T12-PLAN-IDENTITY-READER',
+  'G-APPLY-SANDBOX-INFRASTRUCTURE',
+  ...CREATED_BY_INFRASTRUCTURE,
+  ...SECRETS,
+  'G-APPLY-SANDBOX-WORKLOADS',
+  'G-DB-FIRST-MIGRATION',
+  'G-DB-ROLE-PASSWORDS-SET',
+  ...RUNNING,
+  ...UNMOUNTED,
+  ...ANY_STEP,
+  'G-MOUNT-SANDBOX',
+  ...ROUTE_BOUND,
+  ...PRODUCTION_GATES,
+];
+
+interface Dependency {
+  gates: readonly string[];
+  after: readonly string[];
+  why: string;
+}
+
+/** `049` D5 and D6: each of `gates` comes after every one of `after`. */
+const DEPENDENCIES: readonly Dependency[] = [
+  // Step 1, inputs.
+  {
+    gates: ['G-STATE-STORAGE-CONTROLS'],
+    after: ['G-BOOTSTRAP'],
+    why: 'the bootstrap creates the state storage',
+  },
+  {
+    gates: ['G-DEPLOY-ENABLED'],
+    after: INPUTS.filter((id) => id !== 'G-DEPLOY-ENABLED'),
+    why: 'the workflow is enabled last, once its identities, state and inputs exist',
+  },
+  // Step 2, infrastructure.
+  {
+    gates: ['G-T12-PLAN-IDENTITY-READER'],
+    after: INPUTS,
+    why: 'the plan job runs only in an enabled workflow, with its inputs',
+  },
+  {
+    gates: ['G-APPLY-SANDBOX-INFRASTRUCTURE'],
+    after: ['G-T12-PLAN-IDENTITY-READER'],
+    why: 'the apply applies the file the plan identity produced',
+  },
+  {
+    gates: CREATED_BY_INFRASTRUCTURE,
+    after: ['G-APPLY-SANDBOX-INFRASTRUCTURE'],
+    why: 'they inspect what the infrastructure apply created',
+  },
+  // Step 3, secrets.
+  {
+    gates: SECRETS,
+    after: CREATED_BY_INFRASTRUCTURE,
+    why: 'the role and the secrets need the server, the vault and a verified operator path',
+  },
+  // Step 4, workloads.
+  {
+    gates: ['G-APPLY-SANDBOX-WORKLOADS'],
+    after: SECRETS,
+    why: 'the workloads read their secrets and the migration role at start',
+  },
+  {
+    gates: ['G-DB-FIRST-MIGRATION'],
+    after: ['G-APPLY-SANDBOX-WORKLOADS'],
+    why: 'the migration job is a workload',
+  },
+  {
+    gates: ['G-DB-ROLE-PASSWORDS-SET'],
+    after: ['G-DB-FIRST-MIGRATION'],
+    why: 'the first migration creates the runtime roles',
+  },
+  {
+    gates: [...RUNNING, 'G-JOB-BACKFILL-SIDECAR'],
+    after: ['G-DB-ROLE-PASSWORDS-SET'],
+    why: 'they observe a release whose API and jobs can connect with those passwords',
+  },
+  // Step 5, everything provable with the routes unmounted.
+  { gates: UNMOUNTED, after: RUNNING, why: 'they observe a platform that already runs' },
+  {
+    gates: ['G-EMAIL-SMTP-ROTATION', 'G-EMAIL-SPF-DKIM-DMARC', 'G-EMAIL-TRACKING-OFF'],
+    after: ['G-EMAIL-SMTP-SMOKE'],
+    why: 'the smoke is the first send, and the received message is their evidence',
+  },
+  {
+    gates: ['G-DB-USER-BACKFILL-RECONCILE'],
+    after: ['G-PLAT-BOOTSTRAP-CLI-JIT'],
+    why: 'the bootstrap CLI creates the first organization and user',
+  },
+  {
+    gates: ['G-ID-SID-SUB-DECISION'],
+    after: ['G-ID-TEST-ENVIRONMENT-RUN'],
+    why: 'the decision is taken from the evidence of that run',
+  },
+  // Step 6, the mount.
+  {
+    gates: ['G-MOUNT-SANDBOX'],
+    after: [
+      ...INPUTS,
+      'G-T12-PLAN-IDENTITY-READER',
+      'G-APPLY-SANDBOX-INFRASTRUCTURE',
+      ...CREATED_BY_INFRASTRUCTURE,
+      ...SECRETS,
+      'G-APPLY-SANDBOX-WORKLOADS',
+      'G-DB-FIRST-MIGRATION',
+      'G-DB-ROLE-PASSWORDS-SET',
+      ...RUNNING,
+      ...UNMOUNTED,
+      ...ANY_STEP,
+    ],
+    why: 'the mount needs every gate that can be proven with the routes unmounted (Q15)',
+  },
+  // Step 7, only what needs the routes.
+  { gates: ROUTE_BOUND, after: ['G-MOUNT-SANDBOX'], why: 'they call routes the mount creates' },
+  // Production.
+  {
+    gates: ['G-APPLY-PRODUCTION-INFRASTRUCTURE'],
+    after: ['G-ID-VISMA-PRODUCTION-CLIENT', 'G-HA-ZONE-REDUNDANT-RETRY'],
+    why: 'the client id and the high-availability mode are inputs of its plan',
+  },
+  {
+    gates: prod(REPEATED_INFRASTRUCTURE),
+    after: ['G-APPLY-PRODUCTION-INFRASTRUCTURE'],
+    why: 'they inspect what the infrastructure apply created',
+  },
+  {
+    gates: prod(SECRETS),
+    after: prod(REPEATED_INFRASTRUCTURE),
+    why: 'the role and the secrets need the server, the vault and a verified operator path',
+  },
+  {
+    gates: ['G-APPLY-PRODUCTION-WORKLOADS'],
+    after: prod(SECRETS),
+    why: 'the workloads read their secrets and the migration role at start',
+  },
+  {
+    gates: ['G-REL-MIGRATIONS-0016-0018'],
+    after: ['G-APPLY-PRODUCTION-WORKLOADS'],
+    why: 'the migration job is a workload; this is the first one of production (D6)',
+  },
+  {
+    gates: ['G-DB-ROLE-PASSWORDS-SET-PROD'],
+    after: ['G-REL-MIGRATIONS-0016-0018'],
+    why: 'the first migration creates the runtime roles',
+  },
+  {
+    gates: [...prod(REPEATED_RUNNING), 'G-REL-WARNING-BEFORE-PURGE'],
+    after: ['G-DB-ROLE-PASSWORDS-SET-PROD'],
+    why: 'the API and the jobs connect with those passwords',
+  },
+  {
+    gates: prod(['G-EMAIL-SPF-DKIM-DMARC', 'G-EMAIL-TRACKING-OFF']),
+    after: ['G-EMAIL-SMTP-SMOKE-PROD'],
+    why: 'the received message is their evidence',
+  },
+  {
+    gates: ['G-DB-USER-BACKFILL-RECONCILE-PROD'],
+    after: ['G-PLAT-BOOTSTRAP-CLI-JIT-PROD'],
+    why: 'the bootstrap CLI creates the first organization and user',
+  },
+  {
+    gates: ['G-REL-FULL-SSA'],
+    after: PRODUCTION_GATES.filter((id) => id !== 'G-REL-FULL-SSA' && id !== 'G-MOUNT-PRODUCTION'),
+    why: 'it assesses the deployed state, with only the mount left',
+  },
+];
+
+/** Evidence a gate cannot show at its place, because a later gate produces it (D5). */
+const LATER_EVIDENCE: [string, RegExp, string][] = [
+  ['G-DB-CREATEROLE-REHEARSAL', /\bmigration\b/i, 'G-DB-FIRST-MIGRATION'],
+  ['G-EMAIL-SMTP-CREDENTIAL', /\brotation\b|\brevoked\b/i, 'G-EMAIL-SMTP-ROTATION'],
+  ['G-EMAIL-SMTP-SMOKE', /\binvitation\b|\brevoked\b/i, 'G-EMAIL-INVITATION'],
+  ['G-EMAIL-TRACKING-OFF', /\binvitation\b/i, 'G-EMAIL-INVITATION'],
+];
 
 /** What some rows must say in their own text (Gate, Owner and Evidence cells joined). */
 const ROW_TEXT: [string, string, RegExp[]][] = [
@@ -220,6 +567,29 @@ const ROW_TEXT: [string, string, RegExp[]][] = [
     'the zone-redundant HA retry (Q53)',
     'G-HA-ZONE-REDUNDANT-RETRY',
     [/zone-redundant/i, /retr(?:y|ies)/i],
+  ],
+  // `049` D2, D4 and D5: the two applies of each environment and the split gates.
+  ...['SANDBOX', 'PRODUCTION'].flatMap((env): [string, string, RegExp[]][] => [
+    [
+      'the infrastructure dispatch, with the workloads off',
+      `G-APPLY-${env}-INFRASTRUCTURE`,
+      [/`infrastructure`/, /\bworkload_secrets_ready\b/, /\bfalse\b/],
+    ],
+    [
+      'the full dispatch, with the workloads on',
+      `G-APPLY-${env}-WORKLOADS`,
+      [/`full`/, /\bworkload_secrets_ready\b/, /\btrue\b/],
+    ],
+  ]),
+  [
+    'the runtime passwords set by the migration role',
+    'G-DB-ROLE-PASSWORDS-SET',
+    [/\btayzu_migrator\b/],
+  ],
+  [
+    'the received invitation and the revoked-credential alert',
+    'G-EMAIL-INVITATION',
+    [/invitation/i, /revoked/i, /alert/i],
   ],
   [
     'the decrypted-state inspection (Q41)',
@@ -254,70 +624,6 @@ const ROW_TEXT: [string, string, RegExp[]][] = [
   ],
 ];
 
-const HEADER = ['Order', 'Gate', 'Owner', 'Evidence'] as const;
-const PLACEHOLDER = /^(?:|-+|—|TBD|TODO|\?+|n\/a)$/i;
-
-interface Row {
-  file: string;
-  order: number;
-  orderCell: string;
-  id: string | undefined;
-  gate: string;
-  owner: string;
-  evidence: string;
-  text: string;
-}
-
-function readDoc(path: string): string {
-  const abs = repoFile(path);
-  return existsSync(abs) ? readFileSync(abs, 'utf8') : '';
-}
-
-function cells(line: string): string[] {
-  return line
-    .trim()
-    .replace(/^\|/, '')
-    .replace(/\|$/, '')
-    .split(/(?<!\\)\|/)
-    .map((c) => c.trim());
-}
-
-/** The gate tables of a document: one array of rows per table with the gate header. */
-function gateTables(file: string): Row[][] {
-  const lines = readDoc(file).split('\n');
-  const tables: Row[][] = [];
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i] ?? '';
-    if (!line.trim().startsWith('|')) continue;
-    const head = cells(line);
-    const isGateHeader =
-      head.length === HEADER.length && HEADER.every((name, k) => head[k] === name);
-    if (!isGateHeader) continue;
-    const rows: Row[] = [];
-    let j = i + 2; // skip the separator row
-    for (; j < lines.length && (lines[j] ?? '').trim().startsWith('|'); j += 1) {
-      const [orderCell = '', gate = '', owner = '', evidence = ''] = cells(lines[j] ?? '');
-      rows.push({
-        file,
-        orderCell,
-        order: /^\d+$/.test(orderCell) ? Number(orderCell) : Number.NaN,
-        id: /^`(G-[A-Z0-9-]+)`/.exec(gate)?.[1],
-        gate,
-        owner,
-        evidence,
-        text: `${gate} ${owner} ${evidence}`,
-      });
-    }
-    tables.push(rows);
-    i = j;
-  }
-  return tables;
-}
-
-function allRows(): Row[] {
-  return DOCS.flatMap((file) => gateTables(file).flat());
-}
-
 function rowsOf(id: string): Row[] {
   return allRows().filter((r) => r.id === id);
 }
@@ -331,13 +637,110 @@ function orderOf(id: string): number {
   return rows[0]?.order ?? Number.NaN;
 }
 
+const EMAIL_GATES = GATES.filter((id) => id.startsWith('G-EMAIL-'));
+
 /** The gate ids of `046` that `050` removes (ACS onboarding, the ACS role, the ACS smoke test). */
 const ACS_GATES = ['G-EMAIL-ACS-ONBOARDING', 'G-EMAIL-SENDER-ROLE', 'G-EMAIL-ACS-SMOKE'] as const;
-const EMAIL_GROUP = 'Email (C1, E1 to E4, Q55, Q57)';
-
 const show = (r: Row): string => `${r.file}: | ${r.orderCell} | ${r.gate} |`;
 
-describe('release checklist and rehearsal runbook (046 task 12.1, design D14)', () => {
+/** `gate` before a gate it needs, or either one missing, with the reason. */
+function dependencyViolations(rows: readonly Row[]): string[] {
+  const order = new Map(rows.map((r) => [r.id, r.order]));
+  return DEPENDENCIES.flatMap(({ gates, after, why }) =>
+    gates.flatMap((gate) =>
+      after
+        .filter((needed) => !((order.get(needed) ?? Number.NaN) < (order.get(gate) ?? Number.NaN)))
+        .map((needed) => `${gate} must come after ${needed}: ${why}`),
+    ),
+  );
+}
+
+/** The runbook's gates after the sandbox mount; `undefined` when the mount is missing. */
+function afterSandboxMount(rows: readonly Row[]): (string | undefined)[] | undefined {
+  const mount = rows.find((r) => r.id === 'G-MOUNT-SANDBOX');
+  return mount && rows.filter((r) => r.file === RUNBOOK && r.order > mount.order).map((r) => r.id);
+}
+
+/** Evidence that a later gate produces: named by its id, or by what it shows. */
+function laterEvidence(rows: readonly Row[]): string[] {
+  const order = new Map(rows.map((r) => [r.id, r.order]));
+  const byId = rows.flatMap((r) =>
+    gateIdsIn(r.evidence)
+      .filter((id) => (order.get(id) ?? 0) > r.order)
+      .map((id) => `${r.id ?? '?'} reads ${id}`),
+  );
+  const byText = LATER_EVIDENCE.flatMap(([id, pattern, producer]) =>
+    rows
+      .filter((r) => (r.id === id || r.id === `${id}-PROD`) && pattern.test(r.evidence))
+      .map((r) => `${r.id ?? '?'} reads ${producer}`),
+  );
+  return [...byId, ...byText];
+}
+
+/** The production rows whose evidence is another row's: a named gate or "each repeated step". */
+function delegatedEvidence(rows: readonly Row[]): string[] {
+  return rows
+    .filter(
+      (r) =>
+        r.file === CHECKLIST &&
+        (gateIdsIn(r.evidence).some((id) => id !== r.id) ||
+          /\brepeated (?:step|gate|row)s?\b|\bthe (?:rehearsal )?runbook\b/i.test(r.evidence)),
+    )
+    .map((r) => r.id ?? show(r));
+}
+
+/** The clauses that put a lock on a resource group without denying it (`046` Q94). */
+function resourceGroupLocks(text: string): string[] {
+  return text
+    .split(/[.;:]\s|\),?\s/)
+    .filter((c) => /resource groups?\b/i.test(c) && /\block\b/i.test(c))
+    .filter((c) => !/\b(?:no|not|none|never|without)\b/i.test(c));
+}
+
+/**
+ * The clauses that ask the bootstrap for a lock it cannot set (`049` Q26): on anything the
+ * first apply creates, or "of D4". Only the state storage account and the bootstrap key
+ * vault exist by then. A denial, or a pointer to `G-DELETE-LOCKS`, is accepted.
+ */
+function locksBeforeTheirResource(text: string): string[] {
+  return text
+    .split(/[.;:]\s|\),?\s/)
+    .filter((c) => /\blocks?\b/i.test(c) && !/\b(?:no|not|none|never|without)\b/i.test(c))
+    .filter((c) => !gateIdsIn(c).includes('G-DELETE-LOCKS'))
+    .filter((c) =>
+      /\bworkspace\b|\bLog Analytics\b|\bPostgreSQL\b|\bdatabase\b|\bvault\b|\bD4\b/i.test(
+        c.replace(/\bbootstrap(?:'s)?(?: own)? key vault\b/gi, ''),
+      ),
+    );
+}
+
+/** The gates whose Gate cell carries the sentence "Per environment.". */
+const perEnvironment = (rows: readonly Row[]): (string | undefined)[] =>
+  rows.filter((r) => /(?:^|[.\s])Per environment\.(?:\s|$)/.test(r.gate)).map((r) => r.id);
+
+/** Synthetic documents: one row per id, in the given order. */
+const rowsFor = (ids: readonly string[]): Row[] =>
+  ids.map((id, i) =>
+    toRow(PRODUCTION_GATES.includes(id) ? CHECKLIST : RUNBOOK, [
+      String(i + 1),
+      `\`${id}\` What it proves.`,
+      'Owner',
+      'The command output.',
+    ]),
+  );
+
+/** `ids` with `id` moved right before `target`. */
+function movedBefore(ids: readonly string[], id: string, target: string): string[] {
+  const rest = ids.filter((other) => other !== id);
+  rest.splice(rest.indexOf(target), 0, id);
+  return rest;
+}
+
+/** Synthetic rows with the evidence of one gate replaced. */
+const withEvidence = (id: string, evidence: string): Row[] =>
+  rowsFor(REFERENCE_ORDER).map((r) => (r.id === id ? { ...r, evidence } : r));
+
+describe('release checklist and rehearsal runbook (046 task 12.1, amended by 049 tasks 3.1 and 3.2)', () => {
   it('keeps the hard-coded gate groups in step with the bullets of the design\'s "Gates handed to `049`"', () => {
     const design = readFileSync(repoFile(DESIGN), 'utf8');
     const start = design.indexOf('## Gates handed to `049`');
@@ -351,6 +754,11 @@ describe('release checklist and rehearsal runbook (046 task 12.1, design D14)', 
     // Ids are unique and well formed.
     expect(new Set(GATES).size).toBe(GATES.length);
     for (const id of GATES) expect(id).toMatch(/^G-[A-Z0-9-]+$/);
+    // Every split of `049` amends a gate `046` handed over.
+    const handed = Object.values(GROUPS).flat();
+    expect(Object.keys(SPLITS).filter((id) => !handed.includes(id))).toEqual([]);
+    // Every gate `049` adds is really absent from what `046` handed over.
+    expect(ADDED.filter((id) => handed.includes(id) || section.includes(id))).toEqual([]);
   });
 
   it.each(DOCS)('%s exists and holds exactly one gate table with at least one gate', (file) => {
@@ -409,15 +817,15 @@ describe('release checklist and rehearsal runbook (046 task 12.1, design D14)', 
     const db = allRows().filter(
       (r) => r.id?.startsWith('G-DB-') && r.id !== 'G-DB-CREATEROLE-REHEARSAL',
     );
-    expect(db.length).toBe((GROUPS['Database (B1 to B3, B6)']?.length ?? 0) - 1);
+    expect(db.length).toBe(GATES.filter((id) => id.startsWith('G-DB-')).length - 1);
     for (const r of db) expect(first, show(r)).toBeLessThan(r.order);
   });
 
   it('the relay vendor gate is the first email gate, every `G-EMAIL-*` gate has an evidence field, and no ACS gate remains', () => {
     const first = orderOf('G-EMAIL-RELAY-VENDOR');
     const email = allRows().filter((r) => r.id?.startsWith('G-EMAIL-'));
-    // Exactly the email gates of `050`'s "Gates handed to `049`", each once.
-    expect(email.map((r) => r.id).sort()).toEqual([...(GROUPS[EMAIL_GROUP] ?? [])].sort());
+    // Exactly the email gates of `050`, split and repeated by `049`, each once.
+    expect(email.map((r) => r.id).sort()).toEqual([...EMAIL_GATES].sort());
     for (const r of email) {
       if (r.id !== 'G-EMAIL-RELAY-VENDOR') expect(first, show(r)).toBeLessThan(r.order);
       expect(PLACEHOLDER.test(r.evidence), `${show(r)} evidence`).toBe(false);
@@ -444,10 +852,163 @@ describe('release checklist and rehearsal runbook (046 task 12.1, design D14)', 
     expect(orderOf('G-MOUNT-SANDBOX')).toBeLessThan(last);
   });
 
+  it('keeps the sandbox gates in the runbook and the production gates in the checklist, which continues the order', () => {
+    const production = gateTables(CHECKLIST).flat();
+    const sandbox = gateTables(RUNBOOK).flat();
+    expect(production.map((r) => r.id).sort()).toEqual([...PRODUCTION_GATES].sort());
+    expect(Math.max(...sandbox.map((r) => r.order))).toBeLessThan(
+      Math.min(...production.map((r) => r.order)),
+    );
+  });
+
+  it.each(['SANDBOX', 'PRODUCTION'])(
+    'The workloads are applied after their secrets exist (%s)',
+    (env) => {
+      const secrets = env === 'SANDBOX' ? SECRETS : prod(SECRETS);
+      const infrastructure = orderOf(`G-APPLY-${env}-INFRASTRUCTURE`);
+      const workloads = orderOf(`G-APPLY-${env}-WORKLOADS`);
+      for (const id of secrets) {
+        expect(infrastructure, `the infrastructure apply before ${id}`).toBeLessThan(orderOf(id));
+        expect(orderOf(id), `${id} before the workloads apply`).toBeLessThan(workloads);
+      }
+    },
+  );
+
+  it('orders every gate after the gates it needs (049 D5), and no evidence comes from a later gate', () => {
+    const rows = allRows();
+    expect(dependencyViolations(rows)).toEqual([]);
+    expect(laterEvidence(rows)).toEqual([]);
+  });
+
+  it('Only the gates that need the routes follow the sandbox mount', () => {
+    expect(afterSandboxMount(allRows())?.sort()).toEqual([...ROUTE_BOUND].sort());
+  });
+
+  it('starts production with its Visma Connect client (049 D5)', () => {
+    expect(gateTables(CHECKLIST).flat()[0]?.id).toBe('G-ID-VISMA-PRODUCTION-CLIENT');
+  });
+
+  it('asks for no delete lock on the resource group of an environment (046 Q94)', () => {
+    const [row] = rowsOf('G-BOOTSTRAP');
+    expect(row).toBeDefined();
+    expect(resourceGroupLocks(row?.gate ?? '')).toEqual([]);
+    expect(resourceGroupLocks(row?.evidence ?? '')).toEqual([]);
+  });
+
+  it('asks the bootstrap for no lock on what the first apply creates (049 Q26)', () => {
+    const [row] = rowsOf('G-BOOTSTRAP');
+    expect(row).toBeDefined();
+    expect(locksBeforeTheirResource(row?.gate ?? '')).toEqual([]);
+    expect(locksBeforeTheirResource(row?.evidence ?? '')).toEqual([]);
+  });
+
+  it.each(['G-DELETE-LOCKS', 'G-DELETE-LOCKS-PROD'])(
+    '%s names the workspace, the Key Vault and the database server in its Gate cell (049 Q26)',
+    (id) => {
+      const rows = rowsOf(id);
+      expect(rows.map(show), `${id} appears in one row`).toHaveLength(1);
+      const gate = rows[0]?.gate ?? '';
+      for (const p of [
+        /Log Analytics workspace/i,
+        /Key Vault/i,
+        /PostgreSQL (?:Flexible )?server/i,
+      ])
+        expect(gate, `${id} matches ${String(p)}`).toMatch(p);
+    },
+  );
+
+  it('Production repeats the per-environment gates', () => {
+    const rows = allRows();
+    const repeats = rows.filter((r) => r.id?.endsWith('-PROD'));
+    expect(repeats.map((r) => r.id).sort()).toEqual(prod(REPEATED).sort());
+    expect(repeats.filter((r) => r.file !== CHECKLIST).map(show)).toEqual([]);
+    expect(repeats.filter((r) => PLACEHOLDER.test(r.evidence)).map(show)).toEqual([]);
+    expect(repeats.filter((r) => !/\bproduction\b/i.test(r.text)).map(show)).toEqual([]);
+    expect(delegatedEvidence(rows), 'evidence delegated to another row').toEqual([]);
+    // The runbook marks exactly the gates the checklist repeats.
+    expect(perEnvironment(gateTables(RUNBOOK).flat()).sort()).toEqual([...REPEATED].sort());
+  });
+
   it.each(ROW_TEXT)('has %s (%s) saying what the design requires', (_name, id, patterns) => {
     const rows = rowsOf(id);
     expect(rows.map(show), `${id} appears in one row`).toHaveLength(1);
     const text = rows[0]?.text ?? '';
     for (const p of patterns) expect(text, `${id} matches ${String(p)}`).toMatch(p);
+  });
+});
+
+describe('the order checks find a wrong order', () => {
+  it('accepts the reference order, which holds every gate once', () => {
+    expect([...REFERENCE_ORDER].sort()).toEqual([...GATES].sort());
+    const rows = rowsFor(REFERENCE_ORDER);
+    expect(dependencyViolations(rows)).toEqual([]);
+    expect(laterEvidence(rows)).toEqual([]);
+    expect(delegatedEvidence(rows)).toEqual([]);
+    expect(afterSandboxMount(rows)).toEqual(ROUTE_BOUND);
+  });
+
+  it.each([
+    ['G-APPLY-SANDBOX-WORKLOADS', 'G-DB-ROLE-PASSWORDS'],
+    ['G-APPLY-PRODUCTION-WORKLOADS', 'G-EMAIL-SMTP-CREDENTIAL-PROD'],
+    ['G-DELETE-LOCKS', 'G-APPLY-SANDBOX-INFRASTRUCTURE'],
+    ['G-DB-ROLE-PASSWORDS', 'G-DELETE-LOCKS'],
+    ['G-DELETE-LOCKS-PROD', 'G-APPLY-PRODUCTION-INFRASTRUCTURE'],
+    ['G-DB-ROLE-PASSWORDS-PROD', 'G-DELETE-LOCKS-PROD'],
+    ['G-T12-DRS-2-2', 'G-APPLY-SANDBOX-INFRASTRUCTURE'],
+    ['G-RWF-PLAN-DECRYPT', 'G-APPLY-SANDBOX-INFRASTRUCTURE'],
+    ['G-INGRESS-N8', 'G-DB-ROLE-PASSWORDS-SET'],
+    ['G-DB-FIRST-MIGRATION', 'G-APPLY-SANDBOX-WORKLOADS'],
+    ['G-DB-ROLE-PASSWORDS-SET', 'G-DB-FIRST-MIGRATION'],
+    ['G-APPLY-PRODUCTION-INFRASTRUCTURE', 'G-ID-VISMA-PRODUCTION-CLIENT'],
+    ['G-MOUNT-SANDBOX', 'G-ID-TEST-ENVIRONMENT-RUN'],
+    ['G-MOUNT-SANDBOX', 'G-ID-SSO-BACKCHANNEL-SCANS'],
+    ['G-MOUNT-SANDBOX', 'G-ID-044-GATE-1'],
+    ['G-MOUNT-SANDBOX', 'G-ID-044-GATE-3'],
+    ['G-LOAD-I5', 'G-MOUNT-SANDBOX'],
+  ])('refuses %s placed before %s', (gate, needed) => {
+    const violations = dependencyViolations(rowsFor(movedBefore(REFERENCE_ORDER, gate, needed)));
+    expect(violations.some((v) => v.startsWith(`${gate} must come after ${needed}:`))).toBe(true);
+  });
+
+  it('refuses a missing gate and a fourth gate after the sandbox mount', () => {
+    const without = REFERENCE_ORDER.filter((id) => id !== 'G-DB-ROLE-PASSWORDS');
+    expect(dependencyViolations(rowsFor(without))).not.toEqual([]);
+    const late = movedBefore(REFERENCE_ORDER, 'G-ID-044-GATE-1', 'G-LOAD-I5');
+    expect(afterSandboxMount(rowsFor(late))).toContain('G-ID-044-GATE-1');
+  });
+
+  it('refuses evidence of a later gate and evidence delegated to another row', () => {
+    const invitation = withEvidence('G-EMAIL-TRACKING-OFF', 'The received invitation.');
+    expect(laterEvidence(invitation)).toEqual(['G-EMAIL-TRACKING-OFF reads G-EMAIL-INVITATION']);
+    const named = withEvidence('G-T12-DRS-2-2', 'The output of `G-INGRESS-N8`.');
+    expect(laterEvidence(named)).toEqual(['G-T12-DRS-2-2 reads G-INGRESS-N8']);
+    for (const evidence of ['As `G-INGRESS-N8`.', 'The evidence of each repeated step.']) {
+      expect(delegatedEvidence(withEvidence('G-INGRESS-N8-PROD', evidence))).toEqual([
+        'G-INGRESS-N8-PROD',
+      ]);
+    }
+  });
+
+  it('finds a lock asked for on a resource group, and accepts its denial', () => {
+    const group =
+      'one resource group per environment (`tayzu-<environment>`, with its role assignments';
+    expect(resourceGroupLocks(`${group} and \`CanNotDelete\` lock), the vault`)).toHaveLength(1);
+    expect(resourceGroupLocks(`${group} and no lock), the vault`)).toEqual([]);
+    expect(resourceGroupLocks(`${group}), the vault with its \`CanNotDelete\` lock`)).toEqual([]);
+  });
+
+  it('finds a bootstrap lock on what the first apply creates, and accepts the two of the bootstrap', () => {
+    const own = '`CanNotDelete` locks on the state storage account and the bootstrap key vault';
+    expect(locksBeforeTheirResource(`the identities (Q116), and ${own}.`)).toEqual([]);
+    expect(locksBeforeTheirResource(`${own}; the workspace has no lock yet.`)).toEqual([]);
+    expect(locksBeforeTheirResource('the delete locks of D2 and D4.')).toHaveLength(1);
+    for (const other of [
+      'the Log Analytics workspace',
+      'the Key Vault',
+      'the PostgreSQL server',
+      'the database server',
+    ]) {
+      expect(locksBeforeTheirResource(`${own} and ${other}.`), other).toHaveLength(1);
+    }
   });
 });

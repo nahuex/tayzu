@@ -703,8 +703,10 @@ locks, and the apply identity cannot delete a resource group.
 | Each environment's Key Vault (`tayzu-<environment>-kv`) | `CanNotDelete` | D4, N24 |
 | Each environment's PostgreSQL server                    | `CanNotDelete` | D4, N24 |
 
-The last three resources are created by the first `apply`, so their locks are
-set once it has run.
+The bootstrap (`G-BOOTSTRAP`) sets the first two. The first `apply` creates the
+other three resources, so their locks are set right after it: gate
+`G-DELETE-LOCKS` in the sandbox and `G-DELETE-LOCKS-PROD` in production (`049`
+Q26).
 
 ### Pipeline identities and their federated credentials
 
@@ -722,13 +724,13 @@ sets once that person is named (Q49).
 | Maintenance                  | `identity-maintenance` | `repo:<owner>/<repository>:environment:identity-maintenance` | None                                                                                                                                                                                                          | `Tayzu Maintenance Job Starter` on the three maintenance jobs                                                 |
 
 - **Plan** runs `tofu plan -out` on a pull request that touches `infra/**` and,
-  on a dispatch, after the `images` job, with the digests that job pushed as
+  on a `full` dispatch, after the `images` job, with the digests that job pushed as
   `application_image`, `cerbos_image` and `otel_collector_image` (Q116). On a
   pull request it resolves each image to the digest running now
   (`az containerapp show`, through its Reader) or, for an app or job that does
   not exist yet, to the digest of the `master` tag in the registry, which is
   why it holds `AcrPull`; with neither, the variable stays unset and no app is
-  created. It is read-only on Azure resources.
+  created. An `infrastructure` dispatch leaves the three variables unset. It is read-only on Azure resources.
 - **Apply** applies exactly the encrypted plan file that the plan job
   uploaded, after the `deploy-<env>` review. The apply identity also holds a
   custom role on the environment's resource group with only
@@ -740,7 +742,8 @@ sets once that person is named (Q49).
   Defender for Cloud plans, the Activity Log diagnostic setting and the
   budget); the design names no role for them, so the bootstrap records the
   one it grants.
-- **Release** runs two jobs of a dispatch in `release-<env>`. The first,
+- **Release** runs two jobs of a `full` dispatch in `release-<env>`; an `images`
+  dispatch runs only the first. The first,
   `images`, builds the three images (application, Cerbos sidecar, collector,
   Q114) and pushes them tagged by commit and `master`, and hands their digests
   to the plan and the release (Q116); it holds an OIDC token, so it runs no
@@ -756,12 +759,13 @@ sets once that person is named (Q49).
 
 The release and maintenance identities get every role from the IaC, under
 drift detection, never from the bootstrap (Q75). Their principal ids reach the
-root through required, uncommitted variables:
+root through required, uncommitted variables. All but the password reach the
+plan only: the apply reads them from the plan file.
 
 | Root variable                            | Supplied as                                                                                           | Decision |
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------- | -------- |
-| `release_identity_principal_id`          | `TF_VAR_release_identity_principal_id` on the `plan-<env>` and `deploy-<env>` environments            | Q76      |
-| `maintenance_identity_principal_id`      | `TF_VAR_maintenance_identity_principal_id` on the `plan-<env>` and `deploy-<env>` environments        | Q76      |
+| `release_identity_principal_id`          | `TF_VAR_release_identity_principal_id` on the `plan-<env>` environment                                | Q76      |
+| `maintenance_identity_principal_id`      | `TF_VAR_maintenance_identity_principal_id` on the `plan-<env>` environment                            | Q76      |
 | `operator_group_object_id`               | `TF_VAR_operator_group_object_id`, as the two above                                                   | Q72      |
 | `container_instance_principal_object_id` | `TF_VAR_container_instance_principal_object_id`, as the two above                                     | Q79      |
 | `database_administrator_password`        | `TF_VAR_database_administrator_password`, a secret of the `deploy-<env>` environment only (see below) | Q74      |
@@ -769,15 +773,61 @@ root through required, uncommitted variables:
 No data source looks the identities up, so the plan identity needs no read on
 the bootstrap resource group (Q76).
 
-The alerting inputs are required, uncommitted variables too, declared
-`sensitive = true` so the plan masks them (D1, D11; N5). They are not
-secrets, but the repository must not hold an address or a cost figure:
+The alerting inputs are required and uncommitted too, declared
+`sensitive = true` so the plan text hides them (D1, D11; N5). That does not
+hide them from the `env` block that the runner prints in the public logs, so
+they are GitHub secrets, which the runner masks (`049` D3, D7, Q17):
 
-| Root variable           | Supplied as                                                                                | Used by                                                    | Decision |
-| ----------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------- | -------- |
-| `alert_owner_email`     | `TF_VAR_alert_owner_email`, a variable of the `plan-<env>` and `deploy-<env>` environments | The action group's owner receiver (`infra/modules/alerts`) | Q13      |
-| `alert_gsoc_email`      | `TF_VAR_alert_gsoc_email`, as the one above                                                | The action group's Visma GSOC receiver                     | Q13      |
-| `monthly_budget_amount` | `TF_VAR_monthly_budget_amount`, as the two above                                           | The subscription's monthly budget (`infra/modules/budget`) | Q11      |
+| Root variable           | Supplied as                                                               | Used by                                                    | Decision |
+| ----------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------- | -------- |
+| `alert_owner_email`     | `TF_VAR_alert_owner_email`, a secret of the `plan-<env>` environment only | The action group's owner receiver (`infra/modules/alerts`) | Q13      |
+| `alert_gsoc_email`      | `TF_VAR_alert_gsoc_email`, as the one above                               | The action group's Visma GSOC receiver                     | Q13      |
+| `monthly_budget_amount` | `TF_VAR_monthly_budget_amount`, as the two above                          | The subscription's monthly budget (`infra/modules/budget`) | Q11      |
+
+### Variables and secrets of the deployment workflow
+
+Every name `.github/workflows/deploy.yml` reads from GitHub, and where to set
+it (`049` D3). An environment-scoped name is set in both the sandbox and the
+production environment. The channel is `vars.*` for a variable, which the public
+logs show, and `secrets.*` for a secret, which they mask.
+
+| Name                                                                                                                                                                   | GitHub environment                            | Channel  | Value                                                       |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- | -------- | ----------------------------------------------------------- |
+| `TAYZU_DEPLOY_ENABLED`                                                                                                                                                 | None: the repository                          | Variable | `true` turns the workflow on                                |
+| `AZURE_CLIENT_ID`                                                                                                                                                      | `plan-<env>`, `deploy-<env>`, `release-<env>` | Variable | The identity of that GitHub environment                     |
+| `AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`                                                                                                                             | `plan-<env>`, `deploy-<env>`, `release-<env>` | Variable | The Entra tenant and the subscription                       |
+| `STATE_STORAGE_ACCOUNT`, `STATE_CONTAINER`                                                                                                                             | `plan-<env>`, `deploy-<env>`                  | Variable | Where the encrypted state is                                |
+| `TF_VAR_STATE_ENCRYPTION_VAULT_URI`, `TF_VAR_STATE_ENCRYPTION_KEY_NAME`                                                                                                | `plan-<env>`, `deploy-<env>`                  | Variable | The bootstrap key vault and the key's name, never the key   |
+| `REGISTRY_LOGIN_SERVER`, `RESOURCE_GROUP`                                                                                                                              | `plan-<env>`, `release-<env>`                 | Variable | The container registry and the resource group               |
+| `PUBLIC_HOST`                                                                                                                                                          | `release-<env>`                               | Variable | The public host name, for the smoke request after a release |
+| `TF_VAR_PUBLIC_HOST_NAME`                                                                                                                                              | `plan-<env>`                                  | Variable | The same public host name, for the plan                     |
+| `TF_VAR_VISMA_CONNECT_DISCOVERY_URL`, `TF_VAR_VISMA_CONNECT_CLIENT_ID`                                                                                                 | `plan-<env>`                                  | Variable | The Visma Connect client; its secret is in Key Vault        |
+| `TF_VAR_OPERATOR_GROUP_OBJECT_ID`, `TF_VAR_RELEASE_IDENTITY_PRINCIPAL_ID`, `TF_VAR_MAINTENANCE_IDENTITY_PRINCIPAL_ID`, `TF_VAR_CONTAINER_INSTANCE_PRINCIPAL_OBJECT_ID` | `plan-<env>`                                  | Variable | Entra object ids (see the table above)                      |
+| `TF_VAR_SMTP_HOST`                                                                                                                                                     | `plan-<env>`                                  | Variable | The relay's submission host                                 |
+| `TF_VAR_EMAIL_RECIPIENT_DOMAIN_ALLOWLIST`                                                                                                                              | `plan-<env>`                                  | Variable | A JSON list of recipient domains                            |
+| `TF_VAR_EMAIL_SPF_INCLUDE`                                                                                                                                             | `plan-<env>`                                  | Variable | The relay's SPF include                                     |
+| `TF_VAR_EMAIL_DKIM_RECORDS`                                                                                                                                            | `plan-<env>`                                  | Variable | A JSON map of the relay's DKIM records                      |
+| `TF_VAR_EMAIL_DOMAIN_VERIFICATION_VALUES`                                                                                                                              | `plan-<env>`                                  | Variable | A JSON list of the relay's verification values              |
+| `TF_VAR_ALERT_OWNER_EMAIL`, `TF_VAR_ALERT_GSOC_EMAIL`                                                                                                                  | `plan-<env>`                                  | Secret   | The two notification addresses                              |
+| `TF_VAR_MONTHLY_BUDGET_AMOUNT`                                                                                                                                         | `plan-<env>`                                  | Secret   | The monthly budget                                          |
+| `TF_VAR_DATABASE_ADMINISTRATOR_PASSWORD`                                                                                                                               | `deploy-<env>` only                           | Secret   | The database administrator password (Q74)                   |
+
+The five relay values are not in the committed variables files and have no
+default. A missing value fails the plan. An empty list or map is written as
+`[]` or `{}`; the DKIM records cannot stay `{}` once `workload_secrets_ready` is
+on.
+`smtp_port` stays committed.
+
+### Scope of a dispatch
+
+A manual run takes a `scope` (`049` D2). Every scope keeps the same GitHub
+environments, reviewers and `master`-only rule.
+
+| Scope            | Jobs that run                        | When to use it                                                                                             |
+| ---------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| `full` (default) | `images`, `plan`, `apply`, `release` | Every normal deployment, and the first one with workloads                                                  |
+| `infrastructure` | `plan`, `apply`                      | The first apply of an environment, before its registry exists. It fails its plan once the workloads are on |
+| `images`         | `images`                             | The first push to the new registry, before the pull request that turns on `workload_secrets_ready`         |
 
 ### GitHub settings checklist of the deployment workflow
 
@@ -787,17 +837,17 @@ by code (D9; N4). The workflow's text tests (`deploy-workflow.test.ts`) cover
 only the file. Each item is a first-deployment gate for `049`, after the
 second human is named (Q49).
 
-| Item                | Setting                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Where                                     | Decision                |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ----------------------- |
-| 1                   | The environments `plan-sandbox`, `plan-production`, `deploy-sandbox`, `deploy-production`, `release-sandbox` and `release-production` exist, each with the **second human** as required reviewer and "prevent self-review" on                                                                                                                                                                                                                                                                                             | GitHub, environment settings              | Q12, Q42                |
-| 2                   | Deployment branches of every `deploy-*` and `release-*` environment, and of `plan-production`, limited to `master`. `plan-sandbox` also accepts pull requests, because a pull request touching `infra/**` plans the sandbox (Q109); production's state is never decrypted for an unmerged branch, since a branch can rewrite the workflow's own guard (Q118)                                                                                                                                                              | GitHub, environment settings              | Q12, Q109, Q118         |
-| 3                   | Administrator bypass **off** on all six environments ("Allow administrators to bypass configured protection rules" unchecked), as for `identity-maintenance`                                                                                                                                                                                                                                                                                                                                                              | GitHub, environment settings              | Q12, Q42                |
-| 4                   | Each identity's federated credential subject bound to its own environment only: `repo:<owner>/<repository>:environment:plan-<env>`, `...:deploy-<env>` and `...:release-<env>`, one identity per environment, see [Pipeline identities and their federated credentials](#pipeline-identities-and-their-federated-credentials)                                                                                                                                                                                             | Azure, federated identity                 | Q46                     |
-| 5                   | Environment-scoped variables (`vars.*`), since they are identifiers, not secrets (D9 b8): `AZURE_CLIENT_ID` (the identity of that environment), `AZURE_TENANT_ID` and `AZURE_SUBSCRIPTION_ID` on all six; `STATE_STORAGE_ACCOUNT`, `STATE_CONTAINER` and the `TF_VAR_*` inputs of the tables above on `plan-<env>` and `deploy-<env>`; `REGISTRY_LOGIN_SERVER` and `RESOURCE_GROUP` on `plan-<env>` (Q116) and `release-<env>`. The only secret is `TF_VAR_DATABASE_ADMINISTRATOR_PASSWORD`, on `deploy-<env>` only (Q74) | GitHub, environment variables and secrets | D9 (b8), Q74, Q76, Q116 |
-| 6                   | The repository variable `TAYZU_DEPLOY_ENABLED` set to `true` last, once items 1 to 5 hold. Until then every job that reaches Azure is skipped                                                                                                                                                                                                                                                                                                                                                                             | GitHub, repository variables              | Q29, Q49                |
-| Plan artifact       | The encrypted plan file is a workflow artifact kept one day (the allowed range is 1 to 7). The apply job downloads it and applies exactly that file; no step prints `tofu show -json`                                                                                                                                                                                                                                                                                                                                     | `deploy.yml`                              | Q46, Q109; N5           |
-| One revision        | Each app and job is updated once per release with `--yaml`, both images by `@sha256:` digest, so the application and its sidecar never run from different commits                                                                                                                                                                                                                                                                                                                                                         | `deploy.yml`                              | Q109                    |
-| CODEOWNERS coverage | `.github/workflows/**`, `/infra/**`, `/config/**`, `/Dockerfile` and `/.dockerignore` covered by `CODEOWNERS`, with the second human added as code owner (task 1.5)                                                                                                                                                                                                                                                                                                                                                       | GitHub, `.github/CODEOWNERS`              | Q49                     |
+| Item                | Setting                                                                                                                                                                                                                                                                                                                                                      | Where                                     | Decision                               |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- | -------------------------------------- |
+| 1                   | The environments `plan-sandbox`, `plan-production`, `deploy-sandbox`, `deploy-production`, `release-sandbox` and `release-production` exist, each with the **second human** as required reviewer and "prevent self-review" on                                                                                                                                | GitHub, environment settings              | Q12, Q42                               |
+| 2                   | Deployment branches of every `deploy-*` and `release-*` environment, and of `plan-production`, limited to `master`. `plan-sandbox` also accepts pull requests, because a pull request touching `infra/**` plans the sandbox (Q109); production's state is never decrypted for an unmerged branch, since a branch can rewrite the workflow's own guard (Q118) | GitHub, environment settings              | Q12, Q109, Q118                        |
+| 3                   | Administrator bypass **off** on all six environments ("Allow administrators to bypass configured protection rules" unchecked), as for `identity-maintenance`                                                                                                                                                                                                 | GitHub, environment settings              | Q12, Q42                               |
+| 4                   | Each identity's federated credential subject bound to its own environment only: `repo:<owner>/<repository>:environment:plan-<env>`, `...:deploy-<env>` and `...:release-<env>`, one identity per environment, see [Pipeline identities and their federated credentials](#pipeline-identities-and-their-federated-credentials)                                | Azure, federated identity                 | Q46                                    |
+| 5                   | Every environment-scoped variable and secret of [Variables and secrets of the deployment workflow](#variables-and-secrets-of-the-deployment-workflow), on the environments and in the channel that table names                                                                                                                                               | GitHub, environment variables and secrets | D9 (b8), Q74, Q76, Q116; `049` D3, Q17 |
+| 6                   | The repository variable `TAYZU_DEPLOY_ENABLED` set to `true` last, once items 1 to 5 hold. Until then every job that reaches Azure is skipped                                                                                                                                                                                                                | GitHub, repository variables              | Q29, Q49                               |
+| Plan artifact       | The encrypted plan file is a workflow artifact kept one day (the allowed range is 1 to 7). The apply job downloads it and applies exactly that file; no step prints `tofu show -json`                                                                                                                                                                        | `deploy.yml`                              | Q46, Q109; N5                          |
+| One revision        | Each app and job is updated once per release with `--yaml`, both images by `@sha256:` digest, so the application and its sidecar never run from different commits                                                                                                                                                                                            | `deploy.yml`                              | Q109                                   |
+| CODEOWNERS coverage | `.github/workflows/**`, `/infra/**`, `/config/**`, `/Dockerfile` and `/.dockerignore` covered by `CODEOWNERS`, with the second human added as code owner (task 1.5)                                                                                                                                                                                          | GitHub, `.github/CODEOWNERS`              | Q49                                    |
 
 ### The apply identity's role-assignment condition
 

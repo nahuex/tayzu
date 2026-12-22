@@ -161,11 +161,11 @@ A gate whose evidence comes from two moments becomes two gates:
 
 `G-APPLY-PRODUCTION` is split like the sandbox's. The sandbox order:
 
-1. **Inputs**: the second human, the bootstrap, the state controls, the GitHub settings, the relay
-   vendor, the Visma Connect test client.
+1. **Inputs**: the second human, the bootstrap, the state controls, the relay vendor, the Visma
+   Connect test client, and last the GitHub settings (Q27).
 2. **Infrastructure**: the plan identity's check, `G-APPLY-SANDBOX-INFRASTRUCTURE`, then what it
-   created (rule set version, plan decryption, encryption drift, Entra administrator, decrypted
-   state, DNS and certificate, Private Link approval, Defender, Activity Log, operator path).
+   created (rule set version, plan decryption, the delete locks (Q26), encryption drift, Entra
+   administrator, decrypted state, DNS and certificate, Private Link approval, Defender, Activity Log, operator path).
 3. **Secrets**: `tayzu_migrator`, the role passwords, the relay credential and every other secret,
    through the operator path.
 4. **Workloads**: the `images` dispatch; `workload_secrets_ready` on by pull request;
@@ -194,7 +194,7 @@ The checklist gains one row per gate that must be proven again in production, in
 inside one row, so that each has its own evidence. A repeated gate's id is the sandbox gate's with
 the suffix `-PROD`:
 
-- **Infrastructure**: `G-STATE-DECRYPTED-INSPECTION`, `G-PEER-ENCRYPTION-NO-DRIFT`,
+- **Infrastructure**: `G-DELETE-LOCKS`, `G-STATE-DECRYPTED-INSPECTION`, `G-PEER-ENCRYPTION-NO-DRIFT`,
   `G-ENTRA-DB-ADMIN`, `G-DNS-CERTIFICATE`, `G-PRIVATE-LINK-APPROVAL`, `G-PLAT-DEFENDER`,
   `G-TEL-ACTIVITY-LOG-EXPORT` (each subscription has its own, Q12), `G-PLAT-OPERATOR-PATH-PIM`.
 - **Database and jobs**: `G-DB-CREATEROLE-REHEARSAL`, `G-DB-ROLE-PASSWORDS`,
@@ -357,6 +357,8 @@ previous year's improvement items that `046` handed over.
 | Q23 | How many samples the timing probe takes (found in the 4.3 red phase) | At most 5 per address and run. The sixth reset for one address in an hour, and the eleventh from one client address, silently take the cheaper suppressed path, so a longer run would measure a value that is too low. The caps are a security control and stay as they are. `G-LOAD-I5` therefore records at least four runs, each an hour or more apart, and sets the response time above the slowest answer of all of them, which is never below the p99. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 | Q24 | `remote-scan` without its origin or known address (found in the 4.5 red phase) | Refused before the scan starts, naming the variable, so a run never passes with half of the evidence. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 | Q25 | The `044` probe follows redirects (found in the group 4 green phase) | It never follows one: `remote-scan` now points it at a deployed host, where a `307` would forward the known address to another server. A redirect counts as the answer it is, so the coverage check judges it (task 4.6). **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q26 | The delete locks of `046` D4 (found in the group 3 red phase) | `G-BOOTSTRAP` asked for locks on the workspace, the Key Vault and the database server, which only the first apply creates. The bootstrap keeps the locks of the state account and its own vault, and a new gate, `G-DELETE-LOCKS`, right after the infrastructure apply, covers the other three in each environment (`G-DELETE-LOCKS-PROD`). **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
+| Q27 | Two gates and one order D5 left open (found in the group 3 red phase) | `G-JOB-BACKFILL-SIDECAR` and `G-EMAIL-DATA-LOCATION-RETENTION` go in step 5, before the mount. `G-DEPLOY-ENABLED` closes step 1, as task 7.4 says, so nothing can be dispatched before every input exists. **Orchestrator choice under the human's standing instruction to take the recommended option, open to Checkpoint 2.** |
 
 ## Open Questions
 

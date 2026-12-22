@@ -58,16 +58,16 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
 
 ### 3. Runbook, checklist and evidence index
 
-- [ ] 3.1 The runbook's new order and its split gates (D5), and gate 2 without the resource-group lock
+- [x] 3.1 The runbook's new order and its split gates (D5), and gate 2 without the resource-group lock
       that `046` Q94 forbids. The test holds the dependencies as data: which gate produces what each
       later gate reads. Verify: `release-checklist.test.ts` "The workloads are applied after their
       secrets exist" and "Only the gates that need the routes follow the sandbox mount".
-- [ ] 3.2 The checklist's production rows, one per repeated gate, the email gates included (D6),
+- [x] 3.2 The checklist's production rows, one per repeated gate, the email gates included (D6),
       with the production client first. Verify: `release-checklist.test.ts` "Production repeats the per-environment gates".
-- [ ] 3.3 `docs/release/evidence-index.md` with every gate `pending`, and the runbook's evidence rule
+- [x] 3.3 `docs/release/evidence-index.md` with every gate `pending`, and the runbook's evidence rule
       pointing to the location OQ1 decides (D7). Verify: new `evidence-index.test.ts` "The index
       follows the order", which also refuses a host name, a resource id or a URL in the index.
-- [ ] 3.4 `docs/security/secrets.md` lists the relay inputs, the new secrets, `PUBLIC_HOST` and the
+- [x] 3.4 `docs/security/secrets.md` lists the relay inputs, the new secrets, `PUBLIC_HOST` and the
       dispatch scopes; `attack-surfaces.md` records what the public workflow logs show;
       `dependencies.md` states the sandbox exception of D5. Verify: a test that every `vars.*` and
       `secrets.*` name of `deploy.yml` is documented in `secrets.md`.
