@@ -1,0 +1,19 @@
+// Gate G-COLLECTOR-OUTAGE-QUEUE (049 design D8). A pass is no missing minute and no drop in the
+// counts across the outage window, with a LongestDelay about as long as the outage in its minutes:
+// the queue held the telemetry and sent it afterwards. A gap means it was dropped; record which.
+// Keep a steady load on the API, set the range from ten minutes before the outage to ten after
+// it, and run the query once the queue is empty. TimeGenerated is when the telemetry was made,
+// ingestion_time() when it arrived. Only counts, times and delays leave the query.
+let From = ago(1h);
+let To = now();
+union withsource=SourceTable AppRequests, AppDependencies, AppTraces, AppMetrics
+| where TimeGenerated between (From .. To)
+| where AppRoleName == "tayzu-api"
+| extend Delay = ingestion_time() - TimeGenerated
+| summarize
+    Spans = countif(SourceTable in ("AppRequests", "AppDependencies")),
+    LogRecords = countif(SourceTable == "AppTraces"),
+    MetricPoints = countif(SourceTable == "AppMetrics"),
+    LongestDelay = max(Delay)
+    by Minute = bin(TimeGenerated, 1m)
+| order by Minute asc

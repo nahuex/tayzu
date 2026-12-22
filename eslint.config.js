@@ -150,9 +150,9 @@ export default defineConfig(
     extends: [js.configs.recommended, tseslint.configs.strictTypeChecked],
     languageOptions: {
       parserOptions: {
-        // scripts/ci/*.ts belong to no tsconfig; the default (8) is below their count.
+        // These scripts belong to no tsconfig; the default (8) is below their count.
         projectService: {
-          allowDefaultProject: ['scripts/ci/*.ts'],
+          allowDefaultProject: ['scripts/ci/*.ts', 'scripts/rehearsal/*.ts'],
           maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 16,
         },
         tsconfigRootDir: import.meta.dirname,

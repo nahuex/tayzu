@@ -1,0 +1,18 @@
+// Gate G-TEL-NO-THIRD-PARTY-ERROR-TEXT (049 design D8). A pass is ErrorRows above zero for the
+// forced errors and RowsWithErrorText at zero in every row. No row at all is not a pass: either
+// ErrorTexts still holds its placeholder or nothing arrived.
+// First force the adapter error and the value-bearing PostgreSQL error, with synthetic values.
+// Then set ErrorTexts to words of those errors: the value PostgreSQL would quote and a phrase of
+// each message. Every column is searched, and only counts leave the query.
+let ErrorTexts = dynamic(["<error text>"]);
+let From = ago(1h);
+let To = now();
+union withsource=SourceTable AppRequests, AppDependencies, AppTraces, AppExceptions
+| where TimeGenerated between (From .. To)
+| where tostring(ErrorTexts) !has "<error text>"
+| summarize
+    TotalRows = count(),
+    ErrorRows = countif(Success == false or SeverityLevel >= 3),
+    RowsWithErrorText = countif(tostring(pack_all()) has_any (ErrorTexts))
+    by SourceTable
+| order by SourceTable asc

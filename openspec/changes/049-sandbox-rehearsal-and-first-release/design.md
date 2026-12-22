@@ -326,6 +326,7 @@ previous year's improvement items that `046` handed over.
 | --- | --- |
 | Authenticated DAST of the deployed sandbox | `remote-scan` is anonymous (D8); the authenticated scan needs a seeded session in Azure |
 | A ZAP port clash in CI | The API scan of master's run on 54ab0d8 failed once because ZAP could not bind its proxy port; a single retry on that error alone would avoid a red run |
+| A ZAP false alarm on the temporary password | `POST /v1/users` answers with a random temporary password, and about 1 in 580 contains `$#` and four letters or digits, which ZAP's rule 10099 reads as Perl source (seen on 04e3ee9). Leaving `#` out of the generator's symbols ends it and costs about half a bit of roughly 147; ignoring the rule would hide real findings |
 
 ## Resolved decisions
 

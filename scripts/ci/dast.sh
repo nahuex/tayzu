@@ -11,6 +11,12 @@
 #                  a passive ZAP API scan of every catalog and identity
 #                  OpenAPI operation that is not excluded
 #   dast.sh probe  the DAST probe of change 044 (design D17) against the same stack
+#   dast.sh remote-scan
+#                  the baseline scan and the probe against a deployed sandbox
+#                  (049 design D8), as an anonymous visitor and without the
+#                  local stack. Needs DAST_REMOTE_URL and DAST_REMOTE_ORIGIN
+#                  (https origins) and DAST_REMOTE_KNOWN_EMAIL (an address with
+#                  an account, never printed)
 #   dast.sh down   stops the API and the database
 #   dast.sh all    up, scan, api-scan, probe and down (the local equivalent of the CI job)
 #
@@ -246,14 +252,31 @@ up() {
   log "stack is up at http://localhost:${API_PORT}"
 }
 
+# Creates ZAP's work directory with the rules file.
+prepare_zap_work() {
+  ZAP_WORK="$1"
+  mkdir -p "$ZAP_WORK/.zap"
+  # Same relative path as in CI, where the action mounts the workspace.
+  cp "$REPO_ROOT/$RULES_FILE" "$ZAP_WORK/$RULES_FILE"
+}
+
+# Opens the work directory to the container's user and gets the image.
+finish_zap_work() {
+  chmod -R a+rwX "$ZAP_WORK"
+
+  # zap-*.py first install the beta passive rules from the ZAP marketplace,
+  # as in CI; where the marketplace is unreachable (a sandbox with a
+  # restrictive network policy), ZAP runs its bundled rules only.
+  # A digest-pinned image already present locally is the same image.
+  docker pull -q "$ZAP_IMAGE" >/dev/null 2>&1 || docker image inspect "$ZAP_IMAGE" >/dev/null ||
+    fail "cannot pull $ZAP_IMAGE"
+}
+
 # Loads the seeded session header and prepares ZAP's work directory.
 prepare_zap() {
   local env_file="$STATE_DIR/zap.env"
   [ -f "$env_file" ] || fail "run 'dast.sh up' first (no seeded session)"
-  ZAP_WORK="$STATE_DIR/zap"
-  mkdir -p "$ZAP_WORK/.zap"
-  # Same relative path as in CI, where the action mounts the workspace.
-  cp "$REPO_ROOT/$RULES_FILE" "$ZAP_WORK/$RULES_FILE"
+  prepare_zap_work "$STATE_DIR/zap"
 
   # KEY=value lines in the GITHUB_ENV format. A cookie header holds `; `, so
   # the file is parsed, never sourced.
@@ -273,14 +296,7 @@ prepare_zap() {
   (cd "$REPO_ROOT" && pnpm exec tsx scripts/ci/dast-openapi.ts "$EXCLUSIONS_FILE" "$OPENAPI_FILE" "$ZAP_WORK/catalog.openapi.json")
   (cd "$REPO_ROOT" && ZAP_TARGET_USER_ID="$ZAP_TARGET_USER_ID" pnpm exec tsx scripts/ci/dast-openapi.ts "$EXCLUSIONS_FILE" "$IDENTITY_OPENAPI_FILE" "$ZAP_WORK/identity.openapi.json" "$IDENTITY_BODIES_FILE")
   cp "$REPO_ROOT/$HOOK_FILE" "$ZAP_WORK/zap-api-hook.py"
-  chmod -R a+rwX "$ZAP_WORK"
-
-  # zap-*.py first install the beta passive rules from the ZAP marketplace,
-  # as in CI; where the marketplace is unreachable (a sandbox with a
-  # restrictive network policy), ZAP runs its bundled rules only.
-  # A digest-pinned image already present locally is the same image.
-  docker pull -q "$ZAP_IMAGE" >/dev/null 2>&1 || docker image inspect "$ZAP_IMAGE" >/dev/null ||
-    fail "cannot pull $ZAP_IMAGE"
+  finish_zap_work
 }
 
 # Runs one ZAP script; exit 1 = a FAIL alert, 2 = a WARN alert, 3 = the scan
@@ -301,10 +317,14 @@ run_zap() {
 }
 
 # The baseline scan, as the pinned zaproxy/action-baseline runs it in CI.
+baseline() {
+  run_zap "baseline scan" zap-baseline.py -t "$1" \
+    -J report_json.json -w report_md.md -r report_html.html
+}
+
 scan() {
   prepare_zap
-  run_zap "baseline scan" zap-baseline.py -t "http://localhost:${API_PORT}" \
-    -J report_json.json -w report_md.md -r report_html.html
+  baseline "http://localhost:${API_PORT}"
 }
 
 # Task 24.9: every operation of the catalog OpenAPI document, requested with
@@ -362,15 +382,46 @@ api_scan() {
 }
 
 # 044 design D17: hostile and well-formed requests against the accept route and
-# both reset routes of the `up` stack; its responses are then counted.
+# both reset routes of the `up` stack; its responses are then counted. With a
+# result file as its argument, the target is the one already in the environment.
 probe() {
-  [ -f "$STATE_DIR/seed.env" ] || fail "run 'dast.sh up' first"
-  local line result="$STATE_DIR/probe.json"
-  while IFS= read -r line; do
-    export "${line%%=*}=${line#*=}"
-  done <"$STATE_DIR/seed.env"
+  local line result="${1:-}"
+  if [ -z "$result" ]; then
+    [ -f "$STATE_DIR/seed.env" ] || fail "run 'dast.sh up' first"
+    result="$STATE_DIR/probe.json"
+    while IFS= read -r line; do
+      export "${line%%=*}=${line#*=}"
+    done <"$STATE_DIR/seed.env"
+  fi
   (cd "$REPO_ROOT" && DAST_PROBE_RESULT_FILE="$result" pnpm exec tsx scripts/ci/dast-probe.ts)
   (cd "$REPO_ROOT" && pnpm exec tsx scripts/ci/dast-coverage.ts --probe "$result")
+}
+
+# Fails, naming the variable and never its value, unless it holds an https origin.
+require_https_origin() {
+  [[ "${!1:-}" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]] ||
+    fail "$1 must be an https origin, with no credentials, path or query"
+}
+
+# 049 design D8: what an anonymous visitor of the deployed sandbox reaches. The
+# input is checked first, so a run never passes with half of the evidence (Q24).
+remote_scan() {
+  require_https_origin DAST_REMOTE_URL
+  require_https_origin DAST_REMOTE_ORIGIN
+  [ -n "${DAST_REMOTE_KNOWN_EMAIL:-}" ] || fail "DAST_REMOTE_KNOWN_EMAIL is required"
+
+  # A session of the local stack never leaves for the remote target.
+  unset ZAP_AUTH_HEADER ZAP_AUTH_HEADER_VALUE ZAP_AUTH_HEADER_SITE
+  export ZAP_TARGET_URL="$DAST_REMOTE_URL"
+  export ZAP_SEED_ORIGIN="$DAST_REMOTE_ORIGIN"
+  export ZAP_SEED_ADMIN_EMAIL="$DAST_REMOTE_KNOWN_EMAIL"
+
+  mkdir -p "$STATE_DIR"
+  chmod 700 "$STATE_DIR"
+  prepare_zap_work "$STATE_DIR/remote-zap"
+  finish_zap_work
+  baseline "$DAST_REMOTE_URL"
+  probe "$STATE_DIR/remote-probe.json"
 }
 
 down() {
@@ -395,6 +446,7 @@ case "${1:-}" in
   scan) scan ;;
   api-scan) api_scan ;;
   probe) probe ;;
+  remote-scan) remote_scan ;;
   down) down ;;
   all)
     trap down EXIT
@@ -404,7 +456,7 @@ case "${1:-}" in
     probe
     ;;
   *)
-    echo "usage: dast.sh up|scan|api-scan|probe|down|all" >&2
+    echo "usage: dast.sh up|scan|api-scan|probe|remote-scan|down|all" >&2
     exit 2
     ;;
 esac

@@ -1,0 +1,14 @@
+// Gate G-TEL-NO-CLIENT-ADDRESS-URL-QUERY (049 design D8). A pass is WithClientAddress and
+// WithUrlQuery at zero in every row, with a row for each table the rehearsal wrote to: TotalRows
+// shows that telemetry arrived, so an empty result is not a pass.
+// Set the range to the rehearsal window. Only counts leave the query.
+let From = ago(1d);
+let To = now();
+union withsource=SourceTable AppRequests, AppDependencies, AppTraces, AppExceptions, AppMetrics
+| where TimeGenerated between (From .. To)
+| summarize
+    TotalRows = count(),
+    WithClientAddress = countif(isnotempty(tostring(Properties["client.address"]))),
+    WithUrlQuery = countif(isnotempty(tostring(Properties["url.query"])))
+    by SourceTable
+| order by SourceTable asc

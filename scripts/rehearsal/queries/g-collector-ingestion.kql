@@ -1,0 +1,11 @@
+// Gate G-COLLECTOR-INGESTION (049 design D8). A pass is a row for AppRequests with Spans above
+// zero and a Newest within minutes of the last request sent, while local authentication is off on
+// the component: the spans can then only have come in through the collector's managed identity.
+// The API's service name lands in AppRoleName. Counts and times leave the query.
+let From = ago(1h);
+let To = now();
+union withsource=SourceTable AppRequests, AppDependencies
+| where TimeGenerated between (From .. To)
+| where AppRoleName == "tayzu-api"
+| summarize Spans = count(), Newest = max(TimeGenerated) by SourceTable
+| order by SourceTable asc

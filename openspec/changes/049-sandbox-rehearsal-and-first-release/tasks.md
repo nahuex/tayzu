@@ -74,18 +74,18 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
 
 ### 4. Rehearsal tools
 
-- [ ] 4.1 `scripts/rehearsal/edge-probe.ts`: target validation and the header checks (D8). Verify:
+- [x] 4.1 `scripts/rehearsal/edge-probe.ts`: target validation and the header checks (D8). Verify:
       `rehearsal-edge-probe.test.ts` "The edge probe reports each check" against a local TLS server,
       and that a non-HTTPS target or a redirect to another host is refused.
-- [ ] 4.2 The probe's forged `X-Forwarded-For`, forged `Host`, default domain and blocked payload
+- [x] 4.2 The probe's forged `X-Forwarded-For`, forged `Host`, default domain and blocked payload
       checks (D8). Verify: the same file, "A forged client address changes nothing" and one failing
       case for each check.
-- [ ] 4.3 `scripts/rehearsal/reset-timing-probe.ts` (D8). Verify: `rehearsal-reset-timing.test.ts`
+- [x] 4.3 `scripts/rehearsal/reset-timing-probe.ts` (D8). Verify: `rehearsal-reset-timing.test.ts`
       "The timing probe refuses production", the percentiles of a known series, the stop at the first
       `429`, and no address in the output.
-- [ ] 4.4 `scripts/rehearsal/queries/*.kql`, one per telemetry gate (D8). Verify: "Evidence queries
+- [x] 4.4 `scripts/rehearsal/queries/*.kql`, one per telemetry gate (D8). Verify: "Evidence queries
       read only declared names", with the checker of the alert queries.
-- [ ] 4.5 `dast.sh remote-scan` (D8). Verify: a script test with a stub `docker` that checks the
+- [x] 4.5 `dast.sh remote-scan` (D8). Verify: a script test with a stub `docker` that checks the
       image, the passive command, the target, the `044` probe's target, and the
       refusal of a target that is not HTTPS.
 
