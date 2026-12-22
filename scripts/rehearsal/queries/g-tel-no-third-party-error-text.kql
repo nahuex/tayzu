@@ -1,0 +1,32 @@
+// Gate G-TEL-NO-THIRD-PARTY-ERROR-TEXT (049 design D8, Q36). A pass is RowsWithErrorText at zero in
+// every row, with ErrorRows above zero for the forced errors in the application's tables and in
+// PGSQLServerLogs. That last row shows that the server's log arrived with the forced error: without
+// it, its zero proves nothing. No row at all is not a pass: either ErrorTexts still holds its
+// placeholder or nothing arrived.
+// First force the adapter error and the value-bearing PostgreSQL error, with synthetic values.
+// Then set ErrorTexts to words of those errors: the constraint and a phrase of each message.
+// In the application's tables every column is searched for them. The server's log holds the
+// message of an error by design, and must not hold its detail, which quotes the row.
+// Only counts leave the query.
+let ErrorTexts = dynamic(["<error text>"]);
+let From = ago(1h);
+let To = now();
+union
+    (union withsource=SourceTable AppRequests, AppDependencies, AppTraces, AppExceptions
+    | where TimeGenerated between (From .. To)
+    | where tostring(ErrorTexts) !has "<error text>"
+    | summarize
+        TotalRows = count(),
+        ErrorRows = countif(Success == false or SeverityLevel >= 3),
+        RowsWithErrorText = countif(tostring(pack_all()) has_any (ErrorTexts))
+        by SourceTable),
+    (PGSQLServerLogs
+    | where TimeGenerated between (From .. To)
+    | where tostring(ErrorTexts) !has "<error text>"
+    | summarize
+        TotalRows = count(),
+        ErrorRows = countif(Message has "violates check constraint"),
+        RowsWithErrorText = countif(tostring(pack_all()) has "Failing row contains")
+    | extend SourceTable = "PGSQLServerLogs")
+| project SourceTable, TotalRows, ErrorRows, RowsWithErrorText
+| order by SourceTable asc

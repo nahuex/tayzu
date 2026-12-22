@@ -12,7 +12,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { parseSmtpEmailConfig } from './smtp-email-sender.js';
+import { createSmtpEmailSender, parseSmtpEmailConfig } from './smtp-email-sender.js';
 
 const VARIABLES = [
   'SMTP_HOST',
@@ -304,6 +304,66 @@ describe('parseSmtpEmailConfig (050 task 2.2, design D3)', () => {
       // The valid values of the other variables never leak either.
       expect(text).not.toContain(VALID.SMTP_PASSWORD);
       expect(text).not.toContain(VALID.SMTP_USERNAME);
+    },
+  );
+});
+
+/**
+ * `049` task 5.2 (design D9; spec "The sender address yields a valid host name"): the sender
+ * address follows the recipient rule, because the EHLO name is derived from its domain. A
+ * domain of one label and an all-numeric domain are left open by the design.
+ */
+const INVALID_SENDERS: readonly (readonly [string, string])[] = [
+  ['an underscore in the domain', 'marker-local@marker_domain.example'],
+  ['a label that starts with a hyphen', 'marker-local@-marker-domain.example'],
+  ['a label that ends with a hyphen', 'marker-local@marker-domain-.example'],
+  ['an empty label', 'marker-local@marker-domain..example'],
+  ['a leading dot', 'marker-local@.marker-domain.example'],
+  ['a trailing dot', 'marker-local@marker-domain.example.'],
+  ['a label of 64 characters', `marker-local@${'a'.repeat(64)}.marker-domain.example`],
+  ['a bracketed IP literal', 'marker-local@[192.0.2.10]'],
+  ['a port', 'marker-local@marker-domain.example:25'],
+  ['an IDN domain in Unicode form', 'marker-local@marker-b\u00fccher.example'],
+  ['a homoglyph in the domain', 'marker-local@marker-dom\u0430in.example'],
+  ['DEL in the domain', 'marker-local@marker-domain\u007f.example'],
+  ['DEL in the local part', 'marker-local\u007f@marker-domain.example'],
+  ['a non-ASCII local part', 'marker-local-\u00e9@marker-domain.example'],
+];
+
+describe('the sender address rule (049 task 5.2, design D9)', () => {
+  it.each(INVALID_SENDERS)(
+    'The sender address yields a valid host name: startup refuses %s, naming only the variable',
+    (_name, value) => {
+      const error = errorOf(() => parseSmtpEmailConfig(envWith({ EMAIL_SENDER_ADDRESS: value })));
+
+      expect(error.message).toContain('EMAIL_SENDER_ADDRESS');
+      for (const other of VARIABLES.filter((name) => name !== 'EMAIL_SENDER_ADDRESS')) {
+        expect(error.message).not.toContain(other);
+      }
+      const text = everythingAbout(error);
+      expect(text).not.toContain('marker');
+      expect(text).not.toContain(value.slice(value.indexOf('@') + 1));
+    },
+  );
+
+  it.each(['mail.tayzu.example', `${'a'.repeat(63)}.example`, 'xn--bcher-kva.example'])(
+    'The sender address yields a valid host name: %s is accepted and is the EHLO name',
+    async (domain) => {
+      const config = parseSmtpEmailConfig(
+        envWith({ EMAIL_SENDER_ADDRESS: `DoNotReply@${domain}` }),
+      );
+      const names: unknown[] = [];
+      const sender = createSmtpEmailSender({
+        ...config,
+        transportFactory: (options) => {
+          names.push(options.name);
+          return { sendMail: () => Promise.resolve({}), close: () => undefined };
+        },
+      });
+
+      await sender.send('person@example.com', { kind: 'AdminAcceptedNotice' });
+
+      expect(names).toEqual([domain]);
     },
   );
 });

@@ -96,11 +96,12 @@ module "containers" {
   email_recipient_domain_allowlist = var.email_recipient_domain_allowlist
 
   # The API's configuration (design D3, D6; Q18, Q25).
-  public_host_name            = var.public_host_name
-  infrastructure_subnet_cidr  = module.network.container_apps_subnet_cidr
-  visma_connect_discovery_url = var.visma_connect_discovery_url
-  visma_connect_client_id     = var.visma_connect_client_id
-  mount_identity_routes       = var.mount_identity_routes
+  public_host_name               = var.public_host_name
+  infrastructure_subnet_cidr     = module.network.container_apps_subnet_cidr
+  visma_connect_discovery_url    = var.visma_connect_discovery_url
+  visma_connect_client_id        = var.visma_connect_client_id
+  mount_identity_routes          = var.mount_identity_routes
+  password_reset_min_response_ms = var.password_reset_min_response_ms
 
   # The purge job's switch, per environment (design D6, H2; Q87).
   purge_job_enabled = var.purge_job_enabled

@@ -326,8 +326,16 @@ step named in each row, and record the outcome in the tables below:
 
 Since `044` (Q25, Gate 9) these checks are also a gate for turning on
 `MOUNT_IDENTITY_ROUTES`, because the password-reset routes are public:
-`G-MOUNT-SANDBOX` and `G-MOUNT-PRODUCTION` come after every row above. Record
-in the same way the DDoS posture of everything the public host name and the
+`G-MOUNT-SANDBOX` and `G-MOUNT-PRODUCTION` come after every row above, and
+after every other hand-off item.
+
+**Sandbox exception** (`049` D5). Three gates follow `G-MOUNT-SANDBOX`, because
+they cannot be observed while the routes do not exist: `G-EMAIL-INVITATION`,
+`G-LOAD-I5` and `G-DAST-ZAP-SANDBOX`. The sandbox then holds synthetic users
+only and sends only to allowlisted domains. Production has no exception: every
+item is closed before `G-MOUNT-PRODUCTION`, its last step.
+
+Record in the same way the DDoS posture of everything the public host name and the
 sender domain depend on. The origin of `PASSWORD_RESET_LINK_BASE_URL` is the
 public host name (`infra/workloads.json`), and the sender domain is one label
 under it, with its SPF, DKIM and DMARC records in the same Azure DNS zone

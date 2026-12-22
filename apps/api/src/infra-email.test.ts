@@ -10,7 +10,7 @@
  * `v=spf1 include:<var.email_spf_include> -all` (the `-all` a literal); the DKIM records from
  * `var.email_dkim_records` (a map from selector to `{ type = "CNAME" | "TXT", value }`, created as
  * `<selector>._domainkey.mail`); DMARC `v=DMARC1; p=reject` as a literal [...]. The vendor values
- * are per-environment variables with empty defaults, set in `049`. A `terraform_data`
+ * are per-environment variables with empty defaults, set in `049` (whose D3 removes the defaults). A `terraform_data`
  * precondition in the module fails the plan when `workload_secrets_ready` is on and the SPF
  * include or every DKIM record is missing [...]. Policy `TAYZU_ACS_003` becomes
  * `TAYZU_MAIL_001` [...]. `TAYZU_ACS_001` [...] and `TAYZU_ACS_002` [...] and their fixtures are
@@ -598,6 +598,58 @@ function expectCases(tree: InfraTree): void {
     }
   }
 }
+
+/** `049` D3: the relay values that arrive as a string, and those that arrive as HCL text. */
+const RELAY_STRINGS = { smtp_host: 'relay.example.test', email_spf_include: SAMPLE_SPF_INCLUDE };
+const RELAY_COLLECTIONS = {
+  email_recipient_domain_allowlist: /^list\(string\)$/,
+  email_dkim_records: /^map\(object\(/,
+  email_domain_verification_values: /^list\(string\)$/,
+};
+
+/** The `error_message` sources of a root variable's validations that refuse `value`. */
+function refusals(root: HclModule, name: string, value: HclValue): string[] {
+  const block = root.blocks.find(({ type, labels }) => type === 'variable' && labels[0] === name);
+  if (block === undefined) throw new Error(`the root declares no variable "${name}"`);
+  return childBlocks(block.body, 'validation').flatMap(({ body }) => {
+    const condition = attribute(body, 'condition');
+    if (condition === undefined) throw new Error(`a validation of "${name}" has no condition`);
+    return evaluate(condition.expression, { module: root, variables: { [name]: value } }) === true
+      ? []
+      : [attribute(body, 'error_message')?.source ?? '<no error_message>'];
+  });
+}
+
+/**
+ * `049` task 2.3 (design D3), scenario "A missing relay value stops the plan": **WHEN** a plan runs
+ * and the environment's relay host is not set **THEN** the plan fails and names the variable.
+ *
+ * GitHub gives an unset variable as an empty string. A string variable receives it as `""`, so its
+ * validation must refuse it. A list or a map is parsed as HCL, and an empty text does not parse, so
+ * its type is what refuses it; "none" is written `[]` or `{}`.
+ */
+describe('infra: the relay values have no silent absence (049 task 2.3, D3)', () => {
+  it('A missing relay value stops the plan', () => {
+    const { root } = loadInfraTree();
+    for (const [name, sample] of Object.entries(RELAY_STRINGS)) {
+      const messages = refusals(root, name, '');
+      expect(messages.length, `an empty ${name} is refused`).toBeGreaterThan(0);
+      expect(messages.join('\n'), 'the refusal names the variable').toContain(name);
+      expect(refusals(root, name, sample), `a set ${name} is accepted`).toEqual([]);
+    }
+    for (const [name, type] of Object.entries(RELAY_COLLECTIONS)) {
+      const body = root.blocks.find(
+        (block) => block.type === 'variable' && block.labels[0] === name,
+      )?.body;
+      if (body === undefined) throw new Error(`the root declares no variable "${name}"`);
+      expect(
+        (attribute(body, 'type')?.source ?? '').replace(/\s+/g, ''),
+        `${name} is a collection, so an empty text does not parse`,
+      ).toMatch(type);
+      expect(attribute(body, 'default'), `${name} has no default`).toBeUndefined();
+    }
+  });
+});
 
 const DKIM_CONDITION = '!var.workload_secrets_ready || length(var.dkim_records) > 0';
 

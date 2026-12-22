@@ -10,7 +10,7 @@
  *   locals;
  * - the root declares D9's vendor variables `email_spf_include`, `email_dkim_records` (a map from
  *   selector to `{ type = "CNAME" | "TXT", value }`) and `email_domain_verification_values`, each
- *   with an empty default, and passes them and `workload_secrets_ready` to `module "email"`;
+ *   with no default (`049` D3), and passes them and `workload_secrets_ready` to `module "email"`;
  * - `modules/email` holds only the domain's records in the zone of the public host name (D7):
  *   one TXT record set at the label with the ownership values and the SPF value
  *   `v=spf1 include:<include> -all` (the `-all` a literal), the DKIM records from the map at
@@ -42,8 +42,7 @@ variable "workload_secrets_ready" {
 }
 
 variable "email_spf_include" {
-  type    = string
-  default = ""
+  type = string
 }
 
 variable "email_dkim_records" {
@@ -51,12 +50,10 @@ variable "email_dkim_records" {
     type  = string
     value = string
   }))
-  default = {}
 }
 
 variable "email_domain_verification_values" {
-  type    = list(string)
-  default = []
+  type = list(string)
 }
 
 data "azurerm_resource_group" "environment" {

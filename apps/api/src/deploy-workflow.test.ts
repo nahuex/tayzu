@@ -55,13 +55,25 @@
  * its key, since it shares `release-<env>` with the release job; the release job
  * is the other `release-<env>` job.
  *
- * ## Why this fails right now
- *
- * `.github/workflows/deploy.yml` does not exist, so every real-file case reports
- * that one violation. The fixture cases exercise the rules, which live in this
- * file, so they pass already.
+ * `049` tasks 2.1, 2.2 and 2.4 (design D2, D3, D7; Q17, Q19, Q20): a dispatch has
+ * a `scope`, each job's and step's real `if:` is evaluated over every scope and
+ * every result of the earlier jobs, the plan requires CI's IaC job itself, and
+ * the public logs show no address, budget or resource definition. The three
+ * notification inputs therefore come from secrets of `plan-<env>`, which amends
+ * Q74's "only secret" in the stricter direction.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
@@ -145,6 +157,16 @@ function uncommittedRootVariables(): string[] {
 const REQUIRED_ROOT_VARIABLES = uncommittedRootVariables();
 const PASSWORD_VARIABLE = 'database_administrator_password';
 const PASSWORD_SECRET = 'TF_VAR_DATABASE_ADMINISTRATOR_PASSWORD';
+/** 049 Q17: masked in the public logs, so secrets of `plan-<env>`, not variables. */
+const SECRET_PLAN_VARIABLES = ['alert_owner_email', 'alert_gsoc_email', 'monthly_budget_amount'];
+/** 049 D3: the relay's values, variables of `plan-<env>`. */
+const RELAY_PLAN_VARIABLES = [
+  'email_dkim_records',
+  'email_domain_verification_values',
+  'email_recipient_domain_allowlist',
+  'email_spf_include',
+  'smtp_host',
+];
 
 interface ManifestJob {
   name: string;
@@ -241,7 +263,7 @@ const VARS_REF = /^\$\{\{\s*vars\.[A-Za-z_][A-Za-z0-9_]*\s*\}\}$/;
 /** The condition text of a job's `if:`, normalized. */
 function jobCondition(job: YamlNode): string {
   const node = child(job, 'if');
-  return node === undefined ? '' : normalizeExpression(node.value);
+  return node === undefined ? '' : normalizeExpression(textOf(node));
 }
 
 /** The parts of `expression` split on `operator` outside parentheses, trimmed. */
@@ -279,9 +301,11 @@ function unwrap(expression: string): string {
 /**
  * True when the condition is a conjunction, never negated, one of whose top-level conjuncts
  * contains `term` and no `||` (a parenthesized disjunction elsewhere does not weaken it).
+ * `!cancelled()` negates no term, and the apply needs it (049 D2).
  */
 function requiresTerm(condition: string, term: RegExp): boolean {
-  if (/!(?!=)/.test(condition) || splitTopLevel(condition, '||').length > 1) return false;
+  const negatable = condition.replace(/!\s*cancelled\(\)/g, 'cancelled()');
+  if (/!(?!=)/.test(negatable) || splitTopLevel(condition, '||').length > 1) return false;
   return splitTopLevel(condition, '&&').some((part) => !/\|\|/.test(part) && term.test(part));
 }
 
@@ -791,10 +815,11 @@ function planVariablesViolations(text: string): string[] {
   const entries = envEntries(root, plan);
   const violations: string[] = [];
   for (const name of REQUIRED_ROOT_VARIABLES) {
-    const expected = new RegExp(`^\\$\\{\\{\\s*vars\\.TF_VAR_${name}\\s*\\}\\}$`, 'i');
+    const context = SECRET_PLAN_VARIABLES.includes(name) ? 'secrets' : 'vars';
+    const expected = `\${{ ${context}.TF_VAR_${name.toUpperCase()} }}`;
     const entry = entries.find((e) => e.key === `TF_VAR_${name}`);
-    if (entry === undefined || !expected.test(entry.value)) {
-      violations.push(`the plan job does not read TF_VAR_${name} from vars.TF_VAR_${name}`);
+    if (entry === undefined || squash(entry.value) !== expected) {
+      violations.push(`the plan job does not read TF_VAR_${name} from ${expected}`);
     }
   }
   if (entries.some((e) => e.key?.toLowerCase() === `tf_var_${PASSWORD_VARIABLE}`)) {
@@ -891,9 +916,9 @@ const CLOUD_SECRET_ENV =
 
 /**
  * No stored cloud secret anywhere: no `creds` or `client-secret`, no cloud
- * credential variable, no wholesale secrets, and the only `secrets.` reference is
+ * credential variable, no wholesale secrets, and the only `secrets.` references are
  * the database administrator password of Q74, mapped to its `TF_VAR_` in the
- * apply job.
+ * apply job, and the three inputs of 049 Q17, each mapped to its own in the plan job.
  */
 function storedSecretViolations(text: string): string[] {
   const root = parseYaml(text);
@@ -902,6 +927,7 @@ function storedSecretViolations(text: string): string[] {
     violations.push('the workflow exposes secrets wholesale');
   }
   const apply = jobsWithPrefix(root, 'deploy-');
+  const plan = jobsWithPrefix(root, 'plan-');
   for (const job of jobsOf(root)) {
     const scopes: YamlNode[] = [job, ...stepsOf(job)];
     for (const scope of scopes) {
@@ -928,7 +954,14 @@ function storedSecretViolations(text: string): string[] {
             name.toUpperCase() === PASSWORD_SECRET &&
             apply.includes(job) &&
             node.key === `TF_VAR_${PASSWORD_VARIABLE}`;
-          if (!isPassword) violations.push(`job ${jobName(job)} references secrets.${name}`);
+          const isPlanInput =
+            plan.includes(job) &&
+            SECRET_PLAN_VARIABLES.some(
+              (v) =>
+                name.toUpperCase() === `TF_VAR_${v.toUpperCase()}` && node.key === `TF_VAR_${v}`,
+            );
+          if (!isPassword && !isPlanInput)
+            violations.push(`job ${jobName(job)} references secrets.${name}`);
         }
       }
     }
@@ -1810,10 +1843,10 @@ function imagesLoginOrderViolations(text: string): string[] {
 
 const CI_WORKFLOW_PATH = fileURLToPath(new URL('.github/workflows/ci.yml', REPO_ROOT));
 
-/** The `name:` of CI's `image` job: the check run name the images job requires (Q117 F3). */
-function ciImageCheckName(): string {
+/** The `name:` of a CI job, which is its check run name (Q117 F3, 049 D2). */
+function ciCheckName(key: string): string {
   const job = jobsOf(parseYaml(readFileSync(CI_WORKFLOW_PATH, 'utf8'))).find(
-    (j) => jobName(j) === 'image',
+    (j) => jobName(j) === key,
   );
   return unquote(child(job, 'name')?.value ?? '');
 }
@@ -1825,53 +1858,48 @@ const SECRET_IN_RUN = /\btoken\b|\bsecrets\b|\bgithub\s*\.\s*event\b|\binputs\b/
 const SUCCESS_COMPARED = /(?:==?|!=)\s*["']?success["']?(?![\w-])|["']success["']\s*(?:==?|!=)/;
 
 /**
- * F3: before the first `docker build`, an inline step reads the check runs of `$GITHUB_SHA`
- * through `gh api` and fails unless the one named exactly as CI's `image` job concluded
- * `success`; `GH_TOKEN` comes through `env:`, the job has `checks: read`, and nothing can skip
- * the step or swallow its failure.
+ * An inline step of `job` reads the check runs of `$GITHUB_SHA` through `gh api` and fails
+ * unless the one named exactly as CI's `ciJob` concluded `success`; `GH_TOKEN` comes through
+ * `env:`, the job has `checks: read`, and nothing swallows the failure. `index` is the step's,
+ * or -1. The caller checks the step's place and its `if:`.
  */
-function imagesCiCheckViolations(text: string): string[] {
-  const root = parseYaml(text);
-  const images = imagesJob(root);
-  if (typeof images === 'string') return [images];
+function ciCheckReading(
+  root: YamlNode,
+  job: YamlNode,
+  ciJob: string,
+): { violations: string[]; index: number } {
   const violations: string[] = [];
-  const permissions = child(images, 'permissions');
+  const permissions = child(job, 'permissions');
   for (const [scope, value] of [
     ['contents', 'read'],
     ['checks', 'read'],
     ['id-token', 'write'],
   ] as const) {
     if (child(permissions, scope)?.value !== value) {
-      violations.push(`the ${IMAGES_JOB} job has no ${scope}: ${value}`);
+      violations.push(`the ${jobName(job)} job has no ${scope}: ${value}`);
     }
   }
-  const steps = stepsOf(images);
-  const checkIndex = steps.findIndex((step) => CHECK_RUNS_CALL.test(joined(runOf(step))));
-  if (checkIndex < 0) {
-    violations.push(
-      `the ${IMAGES_JOB} job reads no check runs of $GITHUB_SHA through gh api before building`,
-    );
-    return violations;
+  const steps = stepsOf(job);
+  const index = steps.findIndex((step) => CHECK_RUNS_CALL.test(joined(runOf(step))));
+  const step = steps[index];
+  if (step === undefined) {
+    violations.push(`the ${jobName(job)} job reads no check runs of $GITHUB_SHA through gh api`);
+    return { violations, index: -1 };
   }
-  const step = steps[checkIndex] as YamlNode;
   const run = joined(runOf(step));
   if (usesOf(step) !== '') violations.push('the CI check step is not an inline run: step');
   if (REPOSITORY_CODE.some((pattern) => pattern.test(run))) {
     violations.push('the CI check step runs repository code');
   }
-  const builds = dockerBuilds(images).map((b) => Math.floor(b.position / 1_000_000));
-  if (builds.length > 0 && checkIndex >= Math.min(...builds)) {
-    violations.push('the CI check step does not run before the first docker build');
-  }
-  const expected = ciImageCheckName();
+  const expected = ciCheckName(ciJob);
   const names = [
     ...run.matchAll(/\.name\s*==\s*(?:"([^"]*)"|'([^']*)'|(?:\$ENV\.|env\.)(\w+))/g),
-  ].map((m) => m[1] ?? m[2] ?? unquote(envValue(root, images, step, m[3] ?? '') ?? ''));
+  ].map((m) => m[1] ?? m[2] ?? unquote(envValue(root, job, step, m[3] ?? '') ?? ''));
   if (names.length === 0) {
     violations.push('the CI check step selects no check run by exact name');
   } else if (expected === '' || names.some((name) => name !== expected)) {
     violations.push(
-      `the CI check step checks ${names.map((n) => `"${n}"`).join(', ')}, not CI's image job "${expected}"`,
+      `the CI check step checks ${names.map((n) => `"${n}"`).join(', ')}, not CI's ${ciJob} job "${expected}"`,
     );
   }
   if (!SUCCESS_COMPARED.test(run)) {
@@ -1886,8 +1914,7 @@ function imagesCiCheckViolations(text: string): string[] {
   if (child(step, 'continue-on-error') !== undefined) {
     violations.push('the CI check step has continue-on-error');
   }
-  if (child(step, 'if') !== undefined) violations.push('the CI check step has an if:');
-  const token = envValue(root, images, step, 'GH_TOKEN');
+  const token = envValue(root, job, step, 'GH_TOKEN');
   if (token === undefined || !GITHUB_TOKEN_REF.test(squash(token))) {
     violations.push('the CI check step takes no GH_TOKEN from github.token through env:');
   }
@@ -1896,6 +1923,22 @@ function imagesCiCheckViolations(text: string): string[] {
       violations.push(`the CI check step interpolates ${expression} inside run:`);
     }
   }
+  return { violations, index };
+}
+
+/** F3: the images job requires CI's `image` job, in a step with no `if:`, before it builds. */
+function imagesCiCheckViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const images = imagesJob(root);
+  if (typeof images === 'string') return [images];
+  const { violations, index } = ciCheckReading(root, images, 'image');
+  const step = stepsOf(images)[index];
+  if (step === undefined) return violations;
+  const builds = dockerBuilds(images).map((b) => Math.floor(b.position / 1_000_000));
+  if (builds.length > 0 && index >= Math.min(...builds)) {
+    violations.push('the CI check step does not run before the first docker build');
+  }
+  if (child(step, 'if') !== undefined) violations.push('the CI check step has an if:');
   return violations;
 }
 
@@ -2270,6 +2313,490 @@ function planRefGuardViolations(text: string): string[] {
 }
 
 // ---------------------------------------------------------------------------
+// 049 tasks 2.1, 2.2 and 2.4: the scope of a dispatch, the jobs' conditions over
+// every result, and the public logs (D2, D3, D7; Q17, Q19).
+// ---------------------------------------------------------------------------
+
+type Result = 'success' | 'failure' | 'cancelled' | 'skipped';
+type Results = Readonly<Record<string, Result>>;
+
+const RESULTS: readonly Result[] = ['success', 'failure', 'cancelled', 'skipped'];
+const SCOPES = ['full', 'infrastructure', 'images'] as const;
+
+interface Run extends RunContext {
+  /** `inputs.scope`; empty on a pull request, which has no inputs. */
+  scope: string;
+  enabled: string;
+  cancelled: boolean;
+}
+
+function dispatchRun(scope: string): Run {
+  return { ...DISPATCH_FROM_MASTER, scope, enabled: 'true', cancelled: false };
+}
+
+const PULL_REQUEST_PLAN: Run = {
+  ...PULL_REQUEST_RUN,
+  scope: '',
+  enabled: 'true',
+  cancelled: false,
+};
+
+interface Scope {
+  values: Readonly<Record<string, string>>;
+  /** What `success()`, `failure()`, `cancelled()` and `always()` return here. */
+  status: Readonly<Record<string, boolean>>;
+}
+
+const EXPRESSION_TOKEN = /\s*(?:('(?:[^']|'')*')|(&&|\|\||==|!=|!|\(|\))|([A-Za-z_][\w.-]*))/y;
+
+/**
+ * The value of a GitHub `if:` expression made of literals, contexts, status functions, `!`,
+ * `==`, `!=`, `&&`, `||` and parentheses; it throws on anything else. As on GitHub, strings
+ * compare case-insensitively, and a condition with no status function gets `success() &&`.
+ */
+function evaluateCondition(expression: string, scope: Scope): boolean {
+  const tokens: string[] = [];
+  EXPRESSION_TOKEN.lastIndex = 0;
+  while (EXPRESSION_TOKEN.lastIndex < expression.length) {
+    const at = EXPRESSION_TOKEN.lastIndex;
+    const match = EXPRESSION_TOKEN.exec(expression);
+    if (match === null) throw new Error(`unsupported expression at: ${expression.slice(at)}`);
+    tokens.push(match[0].trim());
+  }
+  let position = 0;
+  const usesStatus = tokens.some((t, i) => /^[a-z]/i.test(t) && tokens[i + 1] === '(');
+  const take = (token: string): boolean => {
+    if (tokens[position] !== token) return false;
+    position += 1;
+    return true;
+  };
+  const expectToken = (token: string): void => {
+    if (!take(token)) throw new Error(`expected ${token} in: ${expression}`);
+  };
+  const primary = (): string | boolean => {
+    if (take('!')) return !primary();
+    if (take('(')) {
+      const value = or();
+      expectToken(')');
+      return value;
+    }
+    const token = tokens[position] ?? '';
+    position += 1;
+    if (token.startsWith("'")) return token.slice(1, -1).replace(/''/g, "'");
+    if (token === 'true' || token === 'false') return token === 'true';
+    if (take('(')) {
+      expectToken(')');
+      const value = scope.status[token];
+      if (value === undefined) throw new Error(`unsupported function ${token}()`);
+      return value;
+    }
+    const value = scope.values[token];
+    if (value === undefined) throw new Error(`unsupported context ${token || '(end)'}`);
+    return value;
+  };
+  const comparison = (): string | boolean => {
+    const left = primary();
+    const operator = tokens[position];
+    if (operator !== '==' && operator !== '!=') return left;
+    position += 1;
+    const right = primary();
+    if (typeof left !== typeof right) throw new Error(`mixed comparison in: ${expression}`);
+    const equal = String(left).toLowerCase() === String(right).toLowerCase();
+    return operator === '==' ? equal : !equal;
+  };
+  // Both operands are always parsed, so an unsupported term is never hidden.
+  const and = (): string | boolean => {
+    let left = comparison();
+    while (take('&&')) {
+      const right = comparison();
+      left = left === false || left === '' ? left : right;
+    }
+    return left;
+  };
+  const or = (): string | boolean => {
+    let left = and();
+    while (take('||')) {
+      const right = and();
+      left = left === false || left === '' ? right : left;
+    }
+    return left;
+  };
+  const value = expression === '' ? true : or();
+  if (position !== tokens.length) throw new Error(`trailing text in: ${expression}`);
+  const holds = value !== false && value !== '';
+  return usesStatus ? holds : holds && scope.status.success === true;
+}
+
+function contextValues(job: YamlNode, run: Run, results: Results): Record<string, string> {
+  const values: Record<string, string> = {
+    'github.event_name': run.event,
+    'github.ref': run.ref,
+    'vars.TAYZU_DEPLOY_ENABLED': run.enabled,
+    'inputs.scope': run.scope,
+    'github.event.inputs.scope': run.scope,
+  };
+  // Only a direct need is in the `needs` context.
+  for (const need of listOf(child(job, 'needs'))) {
+    values[`needs.${need}.result`] = results[need] ?? '';
+  }
+  return values;
+}
+
+/** Every job before `job` in its `needs` chain, not only the direct ones. */
+function ancestorsOf(root: YamlNode, job: YamlNode): Set<string> {
+  const found = new Set<string>();
+  const pending = [...listOf(child(job, 'needs'))];
+  for (let name = pending.pop(); name !== undefined; name = pending.pop()) {
+    if (found.has(name)) continue;
+    found.add(name);
+    const next = jobsOf(root).find((j) => jobName(j) === name);
+    pending.push(...listOf(child(next, 'needs')));
+  }
+  return found;
+}
+
+/** Whether GitHub starts `job`: a skipped ancestor makes `success()` false. */
+function jobRuns(root: YamlNode, job: YamlNode, run: Run, results: Results): boolean {
+  const earlier = [...ancestorsOf(root, job)].map((name) => results[name]);
+  return evaluateCondition(jobCondition(job), {
+    values: contextValues(job, run, results),
+    status: {
+      always: true,
+      cancelled: run.cancelled,
+      failure: !run.cancelled && earlier.includes('failure'),
+      success: !run.cancelled && earlier.every((result) => result === 'success'),
+    },
+  });
+}
+
+/** Whether a step of a started job runs, given whether every earlier step succeeded. */
+function stepRuns(
+  job: YamlNode,
+  step: YamlNode,
+  run: Run,
+  results: Results,
+  earlierPassed = true,
+): boolean {
+  return evaluateCondition(normalizeExpression(textOf(child(step, 'if'))), {
+    values: contextValues(job, run, results),
+    status: { always: true, cancelled: false, failure: !earlierPassed, success: earlierPassed },
+  });
+}
+
+interface Pipeline {
+  root: YamlNode;
+  images: YamlNode;
+  plan: YamlNode;
+  apply: YamlNode;
+  release: YamlNode;
+}
+
+/** `rule` over the four jobs; a missing job or an unreadable condition is a violation. */
+function onPipeline(text: string, rule: (pipeline: Pipeline) => string[]): string[] {
+  const root = parseYaml(text);
+  const images = imagesJob(root);
+  const plan = single(root, 'plan-');
+  const apply = single(root, 'deploy-');
+  const release = releaseJob(root);
+  if (
+    typeof images === 'string' ||
+    typeof plan === 'string' ||
+    typeof apply === 'string' ||
+    typeof release === 'string'
+  ) {
+    return [images, plan, apply, release].filter((v): v is string => typeof v === 'string');
+  }
+  try {
+    return [...new Set(rule({ root, images, plan, apply, release }))];
+  } catch (error) {
+    return [`a condition cannot be evaluated: ${String(error)}`];
+  }
+}
+
+/** The jobs that run when every started job succeeds, or ends as `outcomes` says. */
+function runPipeline(
+  root: YamlNode,
+  run: Run,
+  outcomes: Results = {},
+): { started: string[]; results: Results } {
+  const results: Record<string, Result> = {};
+  const started: string[] = [];
+  const pending = [...jobsOf(root)];
+  while (pending.length > 0) {
+    const index = pending.findIndex((job) =>
+      listOf(child(job, 'needs')).every((need) => results[need] !== undefined),
+    );
+    const job = pending[index];
+    if (job === undefined) throw new Error('a job needs an unknown job, or itself');
+    pending.splice(index, 1);
+    const runs = jobRuns(root, job, run, results);
+    if (runs) started.push(jobName(job));
+    results[jobName(job)] = runs ? (outcomes[jobName(job)] ?? 'success') : 'skipped';
+  }
+  return { started: started.sort(), results };
+}
+
+function startedViolations(root: YamlNode, run: Run, expected: YamlNode[], what: string): string[] {
+  const { started } = runPipeline(root, run);
+  const names = expected.map(jobName).sort();
+  return JSON.stringify(started) === JSON.stringify(names)
+    ? []
+    : [`${what} runs [${started.join(', ')}], not [${names.join(', ')}]`];
+}
+
+/** D2: the `scope` choice exists with its default, and only an `if:` reads it. */
+function scopeInputViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const violations: string[] = [];
+  const dispatch = child(triggerNode(root), 'workflow_dispatch');
+  const scope = child(child(dispatch, 'inputs'), 'scope');
+  if (scope === undefined) return ['workflow_dispatch has no scope input'];
+  if (child(scope, 'type')?.value !== 'choice') violations.push('scope is not a choice');
+  if (child(scope, 'default')?.value !== 'full') violations.push('scope does not default to full');
+  const options = listOf(child(scope, 'options'));
+  if (JSON.stringify([...options].sort()) !== JSON.stringify([...SCOPES].sort())) {
+    violations.push(`scope offers [${options.join(', ')}], not [${SCOPES.join(', ')}]`);
+  }
+  const reads =
+    /\binputs\s*\.\s*scope\b|\binputs\s*\[|\btoJSON\(\s*(?:inputs|github(?:\.event(?:\.inputs)?)?)\s*\)/i;
+  const visit = (node: YamlNode): void => {
+    if (node.key !== 'if') {
+      for (const expression of textOf(node).match(/\$\{\{[\s\S]*?\}\}/g) ?? []) {
+        if (reads.test(expression)) {
+          violations.push(`${node.key ?? 'a list item'}: reads the scope outside an if:`);
+        }
+      }
+    }
+    node.children.forEach(visit);
+  };
+  visit(root);
+  return violations;
+}
+
+/** D2: `infrastructure` plans with no image and applies that plan file; `full` sets all three. */
+function firstApplyViolations(text: string): string[] {
+  return onPipeline(text, ({ root, plan, apply, images, release }) => {
+    const infrastructure = dispatchRun('infrastructure');
+    const violations = [
+      ...startedViolations(root, infrastructure, [plan, apply], 'the infrastructure scope'),
+      ...startedViolations(
+        root,
+        dispatchRun('full'),
+        [images, plan, apply, release],
+        'the full scope',
+      ),
+    ];
+    const { results } = runPipeline(root, infrastructure);
+    const full = runPipeline(root, dispatchRun('full')).results;
+    for (const kind of IMAGE_KINDS) {
+      const setters = stepsOf(plan).filter((step) => runOf(step).includes(kind.variable));
+      if (setters.some((step) => stepRuns(plan, step, infrastructure, results))) {
+        violations.push(`the infrastructure scope sets ${kind.variable}`);
+      }
+      if (!setters.some((step) => stepRuns(plan, step, dispatchRun('full'), full))) {
+        violations.push(`the full scope sets no ${kind.variable}`);
+      }
+    }
+    const { step: planStep } = readPlan(plan);
+    const required = [
+      ...[planStep, ...uploadSteps(plan)].map((step) => ({ job: plan, step })),
+      ...stepsOf(apply).map((step) => ({ job: apply, step })),
+    ];
+    for (const { job, step } of required) {
+      if (step === undefined || !stepRuns(job, step, infrastructure, results)) {
+        violations.push(
+          `the infrastructure scope skips a step of ${jobName(job)}: ${child(step, 'name')?.value ?? 'unnamed'}`,
+        );
+      }
+    }
+    return violations;
+  });
+}
+
+/** D2: `images` runs the images job, whole, and nothing else, however that job ends. */
+function firstImagesViolations(text: string): string[] {
+  return onPipeline(text, ({ root, images }) => {
+    const run = dispatchRun('images');
+    const violations: string[] = [];
+    for (const result of RESULTS.filter((r) => r !== 'skipped')) {
+      const { started } = runPipeline(root, run, { [IMAGES_JOB]: result });
+      if (started.join() !== IMAGES_JOB) {
+        violations.push(
+          `the images scope runs [${started.join(', ')}] when the ${IMAGES_JOB} job ends as ${result}`,
+        );
+      }
+    }
+    for (const step of stepsOf(images)) {
+      if (!stepRuns(images, step, run, {})) {
+        violations.push(`the images scope skips the step ${child(step, 'name')?.value ?? ''}`);
+      }
+    }
+    return violations;
+  });
+}
+
+/**
+ * Whether each job must run for `run` and `results`; undefined where the design leaves it open
+ * or no run can reach that state (for example images `success` in the infrastructure scope).
+ */
+function expectedRuns(
+  run: Run,
+  results: { images: Result; plan: Result; apply: Result },
+): Record<keyof Omit<Pipeline, 'root'>, boolean | undefined> {
+  const { images, plan, apply } = results;
+  const enabled = run.enabled === 'true';
+  const pullRequest = run.event === 'pull_request';
+  const dispatched = enabled && !pullRequest && run.ref === 'refs/heads/master';
+  const imagesAsScoped =
+    (run.scope === 'full' && images === 'success') ||
+    (run.scope === 'infrastructure' && images === 'skipped');
+
+  const planForbidden =
+    !(dispatched || (enabled && pullRequest)) ||
+    images === 'failure' ||
+    images === 'cancelled' ||
+    run.scope === 'images' ||
+    (run.scope === 'full' && images !== 'success');
+  const planRequired = !run.cancelled && (pullRequest ? images === 'skipped' : imagesAsScoped);
+
+  const applyForbidden = !dispatched || run.cancelled || plan !== 'success';
+  const releaseForbidden =
+    !dispatched || run.cancelled || apply !== 'success' || images !== 'success';
+  return {
+    images: dispatched && !run.cancelled && run.scope !== 'infrastructure',
+    plan: planForbidden ? false : planRequired ? true : undefined,
+    apply: applyForbidden ? false : imagesAsScoped ? true : undefined,
+    release: releaseForbidden
+      ? false
+      : run.scope === 'full' && plan === 'success'
+        ? true
+        : undefined,
+  };
+}
+
+/** D2: every job's real `if:` over every trigger, scope and result of the earlier jobs. */
+function resultTableViolations(text: string): string[] {
+  return onPipeline(text, (pipeline) => {
+    const { root } = pipeline;
+    const runs: Run[] = [false, true].flatMap((cancelled) =>
+      ['true', 'false', ''].flatMap((enabled) => [
+        { ...PULL_REQUEST_RUN, scope: '', enabled, cancelled },
+        ...SCOPES.flatMap((scope) =>
+          [DISPATCH_FROM_MASTER, DISPATCH_FROM_BRANCH].map((context) => ({
+            ...context,
+            scope,
+            enabled,
+            cancelled,
+          })),
+        ),
+      ]),
+    );
+    // One counterexample per job and direction keeps the report readable.
+    const found = new Map<string, string>();
+    for (const run of runs) {
+      for (const images of RESULTS) {
+        for (const plan of RESULTS) {
+          for (const apply of RESULTS) {
+            const expected = expectedRuns(run, { images, plan, apply });
+            const results: Results = {
+              [IMAGES_JOB]: images,
+              [jobName(pipeline.plan)]: plan,
+              [jobName(pipeline.apply)]: apply,
+            };
+            for (const role of ['images', 'plan', 'apply', 'release'] as const) {
+              const wanted = expected[role];
+              const actual = jobRuns(root, pipeline[role], run, results);
+              const key = `${role} ${String(actual)}`;
+              if (wanted === undefined || actual === wanted || found.has(key)) continue;
+              found.set(
+                key,
+                `the ${role} job ${actual ? 'runs' : 'does not run'} on ${run.event} from ${run.ref} (scope '${run.scope}', enabled '${run.enabled}', cancelled ${String(run.cancelled)}) with images ${images}, plan ${plan}, apply ${apply}`,
+              );
+            }
+          }
+        }
+      }
+    }
+    return [...found.values()];
+  });
+}
+
+/** An unquoted `if: !...` is a YAML tag, so GitHub rejects the workflow. */
+function conditionSyntaxViolations(text: string): string[] {
+  return (text.match(/^\s*(?:-\s+)?if:\s*!.*$/gm) ?? []).map(
+    (line) => `an unquoted condition starts with !: ${line.trim()}`,
+  );
+}
+
+/** D2: on a dispatch the plan requires CI's IaC job before its Azure login. */
+function planCiCheckViolations(text: string): string[] {
+  return onPipeline(text, ({ root, plan }) => {
+    const { violations, index } = ciCheckReading(root, plan, 'infra');
+    const steps = stepsOf(plan);
+    const step = steps[index];
+    if (step === undefined) return violations;
+    const login = steps.findIndex((s) => actionOf(s) === 'azure/login');
+    if (index >= login) violations.push('the CI check step does not run before the Azure login');
+    for (const scope of ['full', 'infrastructure']) {
+      const run = dispatchRun(scope);
+      const { results } = runPipeline(root, run);
+      if (!stepRuns(plan, step, run, results)) {
+        violations.push(`the CI check step does not run in the ${scope} scope`);
+      }
+      const { step: planStep } = readPlan(plan);
+      for (const later of [steps[login], planStep, ...uploadSteps(plan)]) {
+        if (later !== undefined && stepRuns(plan, later, run, results, false)) {
+          violations.push('a step of the plan job runs after the CI check failed');
+        }
+      }
+    }
+    // A pull request's $GITHUB_SHA is its merge commit, which has no such check run.
+    if (stepRuns(plan, step, PULL_REQUEST_PLAN, { [IMAGES_JOB]: 'skipped' })) {
+      violations.push('the CI check step runs on a pull request');
+    }
+    return violations;
+  });
+}
+
+/** D3, D7: the three inputs are secrets of the plan job only, and no update prints. */
+function publicLogsViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const plan = single(root, 'plan-');
+  if (typeof plan === 'string') return [plan];
+  const violations: string[] = [];
+  for (const name of SECRET_PLAN_VARIABLES) {
+    const key = `TF_VAR_${name}`;
+    const expected = `\${{ secrets.${key.toUpperCase()} }}`;
+    const inPlan = [plan, ...stepsOf(plan)].flatMap((s) => child(s, 'env')?.children ?? []);
+    const values = inPlan.filter((e) => e.key === key).map((e) => squash(e.value));
+    if (values.length === 0 || values.some((value) => value !== expected)) {
+      violations.push(`the plan job reads ${key} from [${values.join(', ')}], not ${expected}`);
+    }
+    if (new RegExp(`\\bvars\\s*\\.\\s*${key}\\b`, 'i').test(text)) {
+      violations.push(`${key} is read from a variable, which the public logs show`);
+    }
+    const elsewhere = [root, ...jobsOf(root).filter((job) => job !== plan)].flatMap((scope) => [
+      ...(child(scope, 'env')?.children ?? []),
+      ...stepsOf(scope).flatMap((step) => child(step, 'env')?.children ?? []),
+    ]);
+    if (elsewhere.some((e) => e.key === key || e.value.toUpperCase().includes(key.toUpperCase()))) {
+      violations.push(`${key} reaches more than the plan job`);
+    }
+  }
+  const updates = jobsOf(root)
+    .flatMap(azCalls)
+    .filter((call) => call.kind === 'update' || call.kind === 'job update');
+  if (updates.length === 0) violations.push('no az containerapp update');
+  for (const call of updates) {
+    const outputs = [...call.args.matchAll(/(?:^|\s)(?:--output|-o)(?:=|\s+)(\S+)/g)];
+    if (outputs.length === 0 || outputs.some((m) => unquote(m[1] ?? '') !== 'none')) {
+      violations.push(`az containerapp ${call.kind} of ${call.names.join(', ')} prints its result`);
+    }
+  }
+  return violations;
+}
+
+// ---------------------------------------------------------------------------
 // The cases.
 // ---------------------------------------------------------------------------
 
@@ -2544,10 +3071,12 @@ describe('task 9.3 plans in a reviewed environment', () => {
   it("plans the sandbox only on a pull request, with the sandbox's state key (Q109)", () => {
     expect(onRealFile(planPullRequestViolations)).toEqual([]);
   });
-  it("supplies every uncommitted root variable as TF_VAR_* from the environment's vars, and never the administrator password", () => {
+  it("supplies every uncommitted root variable as TF_VAR_* from the environment's vars, or from its secrets for the notification addresses and the budget (049 Q17), and never the administrator password", () => {
     expect(REQUIRED_ROOT_VARIABLES).toEqual(
       expect.arrayContaining(['alert_gsoc_email', 'alert_owner_email', 'monthly_budget_amount']),
     );
+    // 049 D3: the relay's values left the variables files.
+    expect(REQUIRED_ROOT_VARIABLES).toEqual(expect.arrayContaining(RELAY_PLAN_VARIABLES));
     expect(REQUIRED_ROOT_VARIABLES).not.toContain(PASSWORD_VARIABLE);
     expect(onRealFile(planVariablesViolations)).toEqual([]);
   });
@@ -2627,15 +3156,21 @@ describe('task 9.3 plans in a reviewed environment', () => {
         'a missing TF_VAR_alert_owner_email',
         planVariablesViolations,
         () =>
-          mutate(['      TF_VAR_alert_owner_email: ${{ vars.TF_VAR_ALERT_OWNER_EMAIL }}\n', '']),
+          mutate(['      TF_VAR_alert_owner_email: ${{ secrets.TF_VAR_ALERT_OWNER_EMAIL }}\n', '']),
       ],
       [
-        'a TF_VAR from secrets',
+        'an identifier TF_VAR from secrets',
+        planVariablesViolations,
+        () =>
+          mutate(['${{ vars.TF_VAR_PUBLIC_HOST_NAME }}', '${{ secrets.TF_VAR_PUBLIC_HOST_NAME }}']),
+      ],
+      [
+        'the budget from vars',
         planVariablesViolations,
         () =>
           mutate([
-            '${{ vars.TF_VAR_MONTHLY_BUDGET_AMOUNT }}',
             '${{ secrets.TF_VAR_MONTHLY_BUDGET_AMOUNT }}',
+            '${{ vars.TF_VAR_MONTHLY_BUDGET_AMOUNT }}',
           ]),
       ],
       [
@@ -2797,6 +3332,21 @@ describe('task 9.4 an apply waits for a human and applies the approved file', ()
             '      PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}',
             '      TF_VAR_database_administrator_password: ${{ secrets.TF_VAR_DATABASE_ADMINISTRATOR_PASSWORD }}',
           ]),
+      ],
+      [
+        'a plan input secret in the release',
+        storedSecretViolations,
+        () =>
+          mutate([
+            '      PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}',
+            '      TF_VAR_alert_owner_email: ${{ secrets.TF_VAR_ALERT_OWNER_EMAIL }}',
+          ]),
+      ],
+      [
+        'another secret in the plan',
+        storedSecretViolations,
+        () =>
+          mutate(['${{ vars.TF_VAR_PUBLIC_HOST_NAME }}', '${{ secrets.TF_VAR_PUBLIC_HOST_NAME }}']),
       ],
       [
         'wholesale secrets',
@@ -3147,7 +3697,7 @@ describe('Q114 the release deploys the collector image (amends D7, D9)', () => {
       () =>
         mutate(
           [
-            '          az containerapp update --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \\\n            --yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"\n',
+            '          az containerapp update --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" --output none \\\n            --yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"\n',
             '          true\n',
           ],
           [
@@ -3209,8 +3759,8 @@ describe('Q116 the images job pushes the three images first, and the plan and th
         imagesJobViolations,
         () =>
           mutate([
-            "github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    permissions:",
-            "github.ref == 'refs/heads/master'\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    permissions:",
+            "github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true' && inputs.scope != 'infrastructure'\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    permissions:",
+            "github.ref == 'refs/heads/master' && inputs.scope != 'infrastructure'\n    runs-on: ubuntu-latest\n    timeout-minutes: 30\n    permissions:",
           ]),
       ],
       [
@@ -3375,7 +3925,7 @@ describe('Q116 the images job pushes the three images first, and the plan and th
         planDispatchImagesViolations,
         () =>
           mutate([
-            "      - name: Take the pushed images (dispatch)\n        if: github.event_name == 'workflow_dispatch'\n",
+            "      - name: Take the pushed images (dispatch)\n        if: github.event_name == 'workflow_dispatch' && inputs.scope == 'full'\n",
             '      - name: Take the pushed images (dispatch)\n',
           ]),
       ],
@@ -3611,4 +4161,477 @@ describe('Q118 a dispatch plans only from master (amends Q109, Q116)', () => {
       ],
     ],
   );
+});
+
+describe('049 task 2.1 the scope of a dispatch', () => {
+  it('The first apply needs no image', () => {
+    expect([...onRealFile(scopeInputViolations), ...onRealFile(firstApplyViolations)]).toEqual([]);
+  });
+  it('The first images are pushed without a deployment', () => {
+    expect([...onRealFile(scopeInputViolations), ...onRealFile(firstImagesViolations)]).toEqual([]);
+  });
+
+  selfTest(
+    {
+      scopeInput: scopeInputViolations,
+      firstApply: firstApplyViolations,
+      firstImages: firstImagesViolations,
+    },
+    [
+      [
+        'a scope that defaults to images',
+        scopeInputViolations,
+        () => mutate(['        default: full\n', '        default: images\n']),
+      ],
+      [
+        'a scope without infrastructure',
+        scopeInputViolations,
+        () => mutate(['          - infrastructure\n', '']),
+      ],
+      [
+        'a free-text scope',
+        scopeInputViolations,
+        () =>
+          mutate([
+            '        type: choice\n        required: true\n        default: full',
+            '        type: string\n        required: true\n        default: full',
+          ]),
+      ],
+      [
+        'the scope in an env:',
+        scopeInputViolations,
+        () =>
+          mutate([
+            '      PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}',
+            '      PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}\n      SCOPE: ${{ inputs.scope }}',
+          ]),
+      ],
+      [
+        'the scope inside run:',
+        scopeInputViolations,
+        () =>
+          mutate([
+            '          tofu -chdir=infra plan',
+            '          echo "${{ github.event.inputs.scope }}"\n          tofu -chdir=infra plan',
+          ]),
+      ],
+      [
+        'every input in an env:',
+        scopeInputViolations,
+        () =>
+          mutate([
+            '      PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}',
+            '      PUBLIC_HOST: ${{ vars.PUBLIC_HOST }}\n      INPUTS: ${{ toJSON(inputs) }}',
+          ]),
+      ],
+      [
+        'an images job in the infrastructure scope',
+        firstApplyViolations,
+        () => mutate([" && inputs.scope != 'infrastructure'", '']),
+      ],
+      [
+        'an apply skipped with its skipped ancestor (no status function)',
+        firstApplyViolations,
+        () => mutate([" && !cancelled() && needs.plan.result == 'success'", '']),
+      ],
+      [
+        'a plan that always needs the images',
+        firstApplyViolations,
+        () =>
+          mutate([
+            "(inputs.scope == 'infrastructure' && needs.images.result == 'skipped')",
+            "(inputs.scope == 'infrastructure' && needs.images.result == 'success')",
+          ]),
+      ],
+      [
+        'image variables written in the infrastructure scope',
+        firstApplyViolations,
+        () =>
+          mutate([
+            "if: github.event_name == 'workflow_dispatch' && inputs.scope == 'full'",
+            "if: github.event_name == 'workflow_dispatch'",
+          ]),
+      ],
+      [
+        'image variables never written',
+        firstApplyViolations,
+        () =>
+          mutate([
+            "if: github.event_name == 'workflow_dispatch' && inputs.scope == 'full'",
+            "if: github.event_name == 'workflow_dispatch' && inputs.scope == 'images'",
+          ]),
+      ],
+      [
+        'a plan file uploaded in the full scope only',
+        firstApplyViolations,
+        () =>
+          mutate([
+            "        if: github.event_name == 'workflow_dispatch'\n        uses: actions/upload-artifact",
+            "        if: github.event_name == 'workflow_dispatch' && inputs.scope == 'full'\n        uses: actions/upload-artifact",
+          ]),
+      ],
+      [
+        'an images scope that runs nothing',
+        firstImagesViolations,
+        () => mutate(["inputs.scope != 'infrastructure'", "inputs.scope == 'full'"]),
+      ],
+      [
+        'a plan in the images scope',
+        firstImagesViolations,
+        () => mutate(["(inputs.scope == 'full' && needs", "(inputs.scope != 'x' && needs"]),
+      ],
+    ],
+  );
+});
+
+describe('049 task 2.2 the conditions over every scope and result', () => {
+  it('A failed plan never reaches the apply', () => {
+    expect(onRealFile(resultTableViolations)).toEqual([]);
+    expect(onRealFile(conditionSyntaxViolations)).toEqual([]);
+  });
+  it("A dispatched plan requires CI's IaC job for its commit, before the Azure login", () => {
+    expect(onRealFile(planCiCheckViolations)).toEqual([]);
+  });
+
+  const PLAN_CHECK =
+    "      - name: Require the CI IaC job to have concluded success for this commit\n        if: github.event_name == 'workflow_dispatch'\n";
+  selfTest(
+    {
+      resultTable: resultTableViolations,
+      conditionSyntax: conditionSyntaxViolations,
+      planCiCheck: planCiCheckViolations,
+    },
+    [
+      [
+        'an apply after any plan result',
+        resultTableViolations,
+        () => mutate([" && needs.plan.result == 'success'", '']),
+      ],
+      [
+        'an apply after a cancelled plan',
+        resultTableViolations,
+        () => mutate(["needs.plan.result == 'success'", "needs.plan.result != 'failure'"]),
+      ],
+      [
+        'an apply in a cancelled run',
+        resultTableViolations,
+        () =>
+          mutate([
+            "!cancelled() && needs.plan.result == 'success'",
+            "always() && needs.plan.result == 'success'",
+          ]),
+      ],
+      [
+        'an apply off master',
+        resultTableViolations,
+        () =>
+          mutate([
+            "needs: plan\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' &&",
+            "needs: plan\n    if: github.event_name == 'workflow_dispatch' &&",
+          ]),
+      ],
+      [
+        'an apply on a pull request',
+        resultTableViolations,
+        () =>
+          mutate([
+            "needs: plan\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' &&",
+            'needs: plan\n    if:',
+          ]),
+      ],
+      [
+        'an apply while the workflow is not enabled',
+        resultTableViolations,
+        () =>
+          mutate([
+            "vars.TAYZU_DEPLOY_ENABLED == 'true' && !cancelled() && needs.plan",
+            '!cancelled() && needs.plan',
+          ]),
+      ],
+      [
+        'a full plan without its images',
+        resultTableViolations,
+        () =>
+          mutate([
+            "(inputs.scope == 'full' && needs.images.result == 'success')",
+            "inputs.scope == 'full'",
+          ]),
+      ],
+      [
+        'no plan on a pull request',
+        resultTableViolations,
+        () => mutate(["(github.event_name == 'pull_request' || (inputs.scope", '((inputs.scope']),
+      ],
+      [
+        'a release without a successful apply',
+        resultTableViolations,
+        () => mutate([" && needs.apply.result == 'success'", '']),
+      ],
+      [
+        'a release without its images',
+        resultTableViolations,
+        () =>
+          mutate([
+            "needs.apply.result == 'success' && needs.images.result == 'success'",
+            "needs.apply.result == 'success'",
+          ]),
+      ],
+      [
+        'a condition the evaluator cannot read',
+        resultTableViolations,
+        () => mutate(["needs.plan.result == 'success'", "contains(needs.*.result, 'success')"]),
+      ],
+      [
+        'an unquoted condition that starts with !',
+        conditionSyntaxViolations,
+        () =>
+          mutate([
+            'needs: plan\n    if: github.event_name',
+            'needs: plan\n    if: !cancelled() && github.event_name',
+          ]),
+      ],
+      [
+        'a plan without checks: read',
+        planCiCheckViolations,
+        () =>
+          mutate([
+            '      checks: read\n      id-token: write\n    env:\n      ARM_USE_AZUREAD',
+            '      id-token: write\n    env:\n      ARM_USE_AZUREAD',
+          ]),
+      ],
+      [
+        'a plan that checks another CI job',
+        planCiCheckViolations,
+        () => mutate(['"IaC checks (OpenTofu, TFLint, Checkov)"', '"IaC checks"']),
+      ],
+      [
+        'a plan that checks CI in the full scope only',
+        planCiCheckViolations,
+        () => mutate([PLAN_CHECK, PLAN_CHECK.replace(/\n$/, " && inputs.scope == 'full'\n")]),
+      ],
+      [
+        'a plan that checks the merge commit of a pull request',
+        planCiCheckViolations,
+        () => mutate([PLAN_CHECK, PLAN_CHECK.replace(/ {8}if: .*\n/, '')]),
+      ],
+      [
+        'a plan check whose failure is ignored',
+        planCiCheckViolations,
+        () => mutate([PLAN_CHECK, `${PLAN_CHECK}        continue-on-error: true\n`]),
+      ],
+      [
+        'a plan check after the Azure login',
+        planCiCheckViolations,
+        () =>
+          mutate([
+            PLAN_CHECK,
+            `      - name: Early login\n        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906\n${PLAN_CHECK}`,
+          ]),
+      ],
+      [
+        'an Azure login that runs after a failed check',
+        planCiCheckViolations,
+        () =>
+          mutate([
+            '      - name: Azure login (OIDC, the plan identity)\n',
+            '      - name: Azure login (OIDC, the plan identity)\n        if: always()\n',
+          ]),
+      ],
+    ],
+  );
+});
+
+describe('049 task 2.4 the public logs', () => {
+  it('The public logs show no address and no resource definition', () => {
+    expect(onRealFile(publicLogsViolations)).toEqual([]);
+  });
+
+  const OUTPUT_NONE = '"$RESOURCE_GROUP" --output none';
+  selfTest({ publicLogs: publicLogsViolations }, [
+    ...SECRET_PLAN_VARIABLES.map((name): Mutation => {
+      const reference = `TF_VAR_${name.toUpperCase()}`;
+      return [
+        `${name} from a variable`,
+        publicLogsViolations,
+        () => mutate([`secrets.${reference}`, `vars.${reference}`]),
+      ];
+    }),
+    [
+      'an address in the workflow env:',
+      publicLogsViolations,
+      () =>
+        mutate([
+          '\nenv:\n',
+          '\nenv:\n  TF_VAR_alert_owner_email: ${{ secrets.TF_VAR_ALERT_OWNER_EMAIL }}\n',
+        ]),
+    ],
+    [
+      'an address in the apply job',
+      publicLogsViolations,
+      () =>
+        mutate([
+          '      TF_VAR_database_administrator_password:',
+          '      TF_VAR_alert_gsoc_email: ${{ secrets.TF_VAR_ALERT_GSOC_EMAIL }}\n      TF_VAR_database_administrator_password:',
+        ]),
+    ],
+    ...[
+      'job update --name tayzu-migrate',
+      'job update --name "$job"',
+      'update --name tayzu-otel-collector',
+      'update --name tayzu-api',
+    ].flatMap((call): Mutation[] => {
+      const from = `az containerapp ${call} --resource-group ${OUTPUT_NONE}`;
+      return [
+        [
+          `${call} that prints the resource`,
+          publicLogsViolations,
+          () => mutate([from, from.replace(' --output none', '')]),
+        ],
+        [
+          `${call} that prints JSON`,
+          publicLogsViolations,
+          () => mutate([from, from.replace('none', 'json')]),
+        ],
+      ];
+    }),
+  ]);
+});
+
+// ---------------------------------------------------------------------------
+// 049 task 3.6 (Q32): the release prints the evidence its gates ask for. The job's own
+// `run:` blocks run with stand-ins for `az`, `yq`, `curl` and `sleep`, which reach nothing.
+// ---------------------------------------------------------------------------
+
+const YQ_VERSION = 'yq (https://github.com/mikefarah/yq/) version v4.99.7';
+const SMOKE_BODY = 'smoke-body-canary';
+
+const RELEASE_STUBS: Record<string, string> = {
+  az: `#!/usr/bin/env bash
+case "$*" in
+  *'job execution show'*)
+    head -n 1 "$STUB_DIR/statuses"
+    if [ "$(wc -l <"$STUB_DIR/statuses")" -gt 1 ]; then sed -i 1d "$STUB_DIR/statuses"; fi ;;
+  *'job start'*) echo tayzu-migrate-execution ;;
+  *) echo 'properties: {}' ;;
+esac
+`,
+  yq: `#!/usr/bin/env bash
+case "$1" in --version | -V) echo '${YQ_VERSION}' ;; esac
+`,
+  sleep: '#!/usr/bin/env bash\n',
+  // What curl does with the options a smoke request can use.
+  curl: `#!/usr/bin/env bash
+output='' format='' fail=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output) output="$2"; shift ;;
+    --output=*) output="\${1#*=}" ;;
+    --write-out) format="$2"; shift ;;
+    --write-out=*) format="\${1#*=}" ;;
+    --fail | --fail-with-body) fail=1 ;;
+    --*) ;;
+    -*)
+      case "$1" in *f*) fail=1 ;; esac
+      case "$1" in *o) output="$2"; shift ;; *w) format="$2"; shift ;; esac ;;
+  esac
+  shift
+done
+if [ -n "$output" ]; then echo '${SMOKE_BODY}' >"$output"; else echo '${SMOKE_BODY}'; fi
+format="\${format//'%{http_code}'/$STUB_HTTP_STATUS}"
+printf '%b' "\${format//'%{response_code}'/$STUB_HTTP_STATUS}"
+if [ -n "$fail" ] && [ "$STUB_HTTP_STATUS" -ge 400 ]; then
+  echo "curl: (22) The requested URL returned error: $STUB_HTTP_STATUS" >&2
+  exit 22
+fi
+`,
+};
+
+/** Runs the release job's `run:` blocks in order, up to the first that fails, as GitHub does. */
+function runRelease(statuses: readonly string[], httpStatus = 200): { ok: boolean; log: string } {
+  const release = releaseJob(parseYaml(readFileSync(WORKFLOW_PATH, 'utf8')));
+  if (typeof release === 'string') throw new Error(release);
+  const dir = mkdtempSync(join(tmpdir(), 'tayzu-release-'));
+  try {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    for (const [name, text] of Object.entries(RELEASE_STUBS)) {
+      writeFileSync(join(bin, name), text, { mode: 0o755 });
+    }
+    writeFileSync(join(dir, 'statuses'), `${statuses.join('\n')}\n`);
+    let log = '';
+    for (const run of stepsOf(release)
+      .map(runOf)
+      .filter((text) => text !== '')) {
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', run], {
+        encoding: 'utf8',
+        timeout: 30_000,
+        env: {
+          PATH: `${bin}:${process.env['PATH'] ?? ''}`,
+          STUB_DIR: dir,
+          STUB_HTTP_STATUS: String(httpStatus),
+          RUNNER_TEMP: dir,
+          GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+          REGISTRY: 'registry.example',
+          RESOURCE_GROUP: 'group',
+          PUBLIC_HOST: 'host.example',
+          APP_DIGEST: 'sha256:a',
+          SIDECAR_DIGEST: 'sha256:b',
+          COLLECTOR_DIGEST: 'sha256:c',
+        },
+      });
+      log += `${result.stdout}${result.stderr}`;
+      if (result.status !== 0) return { ok: false, log };
+    }
+    return { ok: true, log };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const mentions = (log: string, word: string): number =>
+  [...log.matchAll(new RegExp(`\\b${word}\\b`, 'g'))].length;
+
+describe('049 task 3.6 the release prints the evidence of its gates (Q32)', () => {
+  it('prints the version of yq', () => {
+    const { ok, log } = runRelease(['Succeeded']);
+    expect(ok, log).toBe(true);
+    expect(log).toContain(YQ_VERSION);
+  });
+
+  it('prints each distinct status of the migration execution once', () => {
+    const { ok, log } = runRelease([
+      'Unknown',
+      'Processing',
+      'Processing',
+      'Running',
+      'Running',
+      'Running',
+      'Succeeded',
+    ]);
+    expect(ok, log).toBe(true);
+    for (const status of ['Unknown', 'Processing', 'Running', 'Succeeded']) {
+      expect(mentions(log, status), status).toBe(1);
+    }
+  });
+
+  it('prints the status that stops the release', () => {
+    const { ok, log } = runRelease(['Running', 'Degraded']);
+    expect(ok).toBe(false);
+    expect(mentions(log, 'Running')).toBe(1);
+    expect(mentions(log, 'Degraded')).toBeGreaterThan(0);
+  });
+
+  it('prints the HTTP status of the smoke request and discards its body', () => {
+    const { ok, log } = runRelease(['Succeeded'], 200);
+    expect(ok, log).toBe(true);
+    expect(mentions(log, '200')).toBe(1);
+    expect(log).not.toContain(SMOKE_BODY);
+  });
+
+  it.each([404, 503])('still fails on HTTP %i, with the status and no body', (status) => {
+    const { ok, log } = runRelease(['Succeeded'], status);
+    expect(ok).toBe(false);
+    expect(mentions(log, String(status))).toBeGreaterThan(0);
+    expect(log).not.toContain(SMOKE_BODY);
+  });
 });

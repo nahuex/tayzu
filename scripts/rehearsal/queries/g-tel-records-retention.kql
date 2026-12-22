@@ -1,0 +1,30 @@
+// Gate G-TEL-RECORDS-RETENTION (049 design D8). A pass is four rows, each with TotalRows above
+// zero and a recent Newest: the Cerbos decision log, the ingress (Front Door access log), the
+// PostgreSQL connections and the Activity Log. A kind that never arrived shows zero.
+// The retention itself (365 days, 730 in total) is not in the data: it is read per table with
+// `az monitor log-analytics workspace table show`.
+// Matching log text is a filter only; counts and times leave the query.
+let From = ago(1d);
+let To = now();
+union
+    (ContainerAppConsoleLogs
+    | where TimeGenerated between (From .. To)
+    | where ContainerName == "cerbos" and Log has "decision"
+    | summarize TotalRows = count(), Newest = max(TimeGenerated)
+    | extend Records = "Cerbos decision log"),
+    (AzureDiagnostics
+    | where TimeGenerated between (From .. To)
+    | where Category == "FrontDoorAccessLog"
+    | summarize TotalRows = count(), Newest = max(TimeGenerated)
+    | extend Records = "Front Door access log"),
+    (PGSQLServerLogs
+    | where TimeGenerated between (From .. To)
+    | where Message has_any ("connection received", "connection authorized", "disconnection")
+    | summarize TotalRows = count(), Newest = max(TimeGenerated)
+    | extend Records = "PostgreSQL connections"),
+    (AzureActivity
+    | where TimeGenerated between (From .. To)
+    | summarize TotalRows = count(), Newest = max(TimeGenerated)
+    | extend Records = "Activity Log")
+| project Records, TotalRows, Newest
+| order by Records asc

@@ -33,7 +33,8 @@
  * - Each file names exactly one region in `region`, a single string from the allowed list,
  *   and no other key names a region or location. D1 and Q53: "one EU region for every
  *   resource, **North Europe** (`northeurope`)".
- * - `workload_secrets_ready` is `false` in both. D5: the secret-scoped assignments, apps
+ * - `workload_secrets_ready` is what `__fixtures__/rollout-stages.ts` declares for each
+ *   environment (`049` D4), `false` in both until `049` Part B. D5: the secret-scoped assignments, apps
  *   and jobs are created "only when the per-environment variable `workload_secrets_ready`
  *   is true (default `false`, N10), so the first apply builds the network, the data stores
  *   and the vault, and `049` flips it after setting the secret values".
@@ -82,6 +83,13 @@ import {
   type HclModule,
   type HclValue,
 } from './__fixtures__/hcl-eval.js';
+import {
+  ROLLOUT_STAGES,
+  STAGE_SWITCHES,
+  stageOf,
+  stageViolations,
+  switchOrderViolations,
+} from './__fixtures__/rollout-stages.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const INFRA_DIR = join(repoRoot, 'infra');
@@ -113,31 +121,32 @@ const DECLARED_DIFFERENCES: ReadonlySet<string> = new Set([
   'database_high_availability_enabled',
   // Task 6.4: the API's replica ceiling (D1 "replica ceilings"; D6, Q33 "3 [...] and 2").
   'api_max_replicas',
-  // `050` task 4.3: the relay host and port and the recipient-domain allowlist are
-  // per-environment values (D8; spec "The sandbox sends only to allowlisted domains").
-  'smtp_host',
+  // `050` task 4.3: the relay port (D8). The relay's other values left the files (`049` D3).
   'smtp_port',
-  'email_recipient_domain_allowlist',
-  // `050` task 4.4 (D7, D9): the relay vendor's DNS values, per environment, set in `049`.
-  'email_spf_include',
-  'email_dkim_records',
-  'email_domain_verification_values',
+  // `049` D3, D4: the other two staged switches, each turned on in one environment at a time, and
+  // the reset's minimum response time, a per-environment value.
+  'mount_identity_routes',
+  'purge_job_enabled',
+  'password_reset_min_response_ms',
 ]);
 
 /**
- * `050` D7, D8, D9: the relay's per-environment keys are committed in both files, so their names
- * (`host`, `email`, `domain`) are not D1's uncommitted inputs. Only the key-name rule skips
- * them, at the top level: their values are still scanned by value shape.
+ * `049` D3: of the relay's values only the port is committed. The exemption `050` gave the other
+ * five from the key-name rule is gone: in a variables file, each is an uncommitted input.
  */
-const COMMITTED_RELAY_KEYS: ReadonlySet<string> = new Set([
+const COMMITTED_RELAY_KEYS: ReadonlySet<string> = new Set(['smtp_port']);
+
+/**
+ * `049` D3: the relay's values that a variable of `plan-<env>` supplies, never a variables file.
+ * They name hosts and domains, not a person's address, so they are not N5's sensitive addresses.
+ */
+const UNCOMMITTED_RELAY_VARIABLES = [
   'smtp_host',
-  'smtp_port',
   'email_recipient_domain_allowlist',
-  // `050` task 4.4 (D7, D9): the relay vendor's DNS values, per environment, set in `049`.
   'email_spf_include',
   'email_dkim_records',
   'email_domain_verification_values',
-]);
+] as const;
 
 /**
  * `050` task 4.8 (design "Observability contract"): the Sev 2 email provider alert's
@@ -310,11 +319,14 @@ describe('infra/environments: both environments validate from the same root (046
     expect(otherRegionKeys, 'no other key names a region or location').toEqual([]);
   });
 
-  it.each(ENVIRONMENTS)('%s: workload_secrets_ready is false (D5, N10)', (environment) => {
-    const record = readEnvironment(environment);
-    expect(Object.keys(record)).toContain('workload_secrets_ready');
-    expect(record.workload_secrets_ready).toBe(false);
-  });
+  it.each(ENVIRONMENTS)(
+    '%s: workload_secrets_ready is its declared stage (D5, N10; 049 D4)',
+    (environment) => {
+      const record = readEnvironment(environment);
+      expect(Object.keys(record)).toContain('workload_secrets_ready');
+      expect(record.workload_secrets_ready).toBe(stageOf(environment).workload_secrets_ready);
+    },
+  );
 
   it.each(ENVIRONMENTS)('%s: activity_log_export_enabled is true (D10, Q45)', (environment) => {
     const record = readEnvironment(environment);
@@ -408,17 +420,21 @@ describe('infra/environments: the checks are not vacuous', () => {
     ).toEqual([]);
   });
 
-  it('skips the relay keys by name only, at the top level, and still scans their values (050 D8)', () => {
-    expect(
-      uncommittedInputFindings({
-        smtp_host: null,
-        smtp_port: 587,
-        email_recipient_domain_allowlist: [],
-        email_spf_include: '',
-        email_dkim_records: {},
-        email_domain_verification_values: [],
-      }),
-    ).toEqual([]);
+  it('accepts the relay port, and refuses each other relay key by name, even empty, and by value (049 D3)', () => {
+    expect(uncommittedInputFindings({ smtp_port: 587 })).toEqual([]);
+    const empty = uncommittedInputFindings({
+      smtp_host: null,
+      email_recipient_domain_allowlist: [],
+      email_spf_include: '',
+      email_dkim_records: {},
+      email_domain_verification_values: [],
+    });
+    for (const name of UNCOMMITTED_RELAY_VARIABLES) {
+      expect(
+        empty.some((finding) => finding.startsWith(`${name}: key names a `)),
+        name,
+      ).toBe(true);
+    }
     const findings = uncommittedInputFindings({
       smtp_host: 'relay.example.test',
       email_recipient_domain_allowlist: ['example.test'],
@@ -682,11 +698,13 @@ const ADDRESS_WORDS = /^(email|emails|address|addresses)$/;
 const BUDGET_WORDS = /^(budget|budgets|amount|amounts)$/;
 
 /**
- * `050` D8: the recipient-domain allowlist names domains, not an address (`COMMITTED_RELAY_KEYS`);
+ * `050` D8, `049` D3: the relay's values name hosts and domains, not an address
+ * (`UNCOMMITTED_RELAY_VARIABLES`);
  * `050` task 4.8: the email provider failure threshold is a number (`COMMITTED_ALERT_KEYS`).
  */
 function isAddressVariable(name: string): boolean {
   if (isCommittedKey(name)) return false;
+  if (UNCOMMITTED_RELAY_VARIABLES.some((relay) => relay === name)) return false;
   return nameWords(name).some((word) => ADDRESS_WORDS.test(word));
 }
 
@@ -868,7 +886,7 @@ describe('infra/environments: the address rule is not vacuous', () => {
  *
  * - **WHEN** the sandbox's email configuration is evaluated
  * - **THEN** the API and the warning job receive a non-empty recipient-domain allowlist, and
- *   the production value is set explicitly in its variables file
+ *   the production value is supplied explicitly by its environment, an empty list written as such
  *
  * ## Contract (red phase: no relay variable exists, and the containers module maps acs_endpoint)
  *
@@ -877,8 +895,8 @@ describe('infra/environments: the address rule is not vacuous', () => {
  * - The root declares `smtp_host` with no `default`, `smtp_port` with at least one
  *   `validation` whose conditions all hold for 587 and 465 and one fails for 25 and 2525, and
  *   `email_recipient_domain_allowlist`.
- * - Both variables files set the three keys explicitly; `smtp_port` is 587 or 465; the
- *   allowlist is a string or a list of strings. Their values may differ (`DECLARED_DIFFERENCES`).
+ * - Both variables files set `smtp_port`, 587 or 465, and neither sets the host or the allowlist,
+ *   which each environment supplies as `TF_VAR_*` (`049` D3).
  * - The root's `module "containers"` sets one input to exactly `var.smtp_host`, one to
  *   `var.smtp_port` and one to `var.email_recipient_domain_allowlist`, and no `acs_endpoint`;
  *   the root has no `acs_endpoint` local and the containers module no `acs_endpoint` variable.
@@ -1042,6 +1060,106 @@ function failingAllowlistPreconditions(
   return failing;
 }
 
+describe("infra/environments: the relay's values are never committed (049 task 2.3, D3)", () => {
+  it.each(UNCOMMITTED_RELAY_VARIABLES)(
+    '%s is in no variables file, and is required and never null',
+    (name) => {
+      for (const environment of ENVIRONMENTS) {
+        expect(keysOf(readEnvironment(environment)), environment).not.toContain(name);
+      }
+      const body = variableBlock(loadModule(INFRA_DIR), name)?.body;
+      if (body === undefined) throw new Error(`the root declares no variable "${name}"`);
+      expect(attribute(body, 'default'), 'no default: a missing value fails the plan').toBe(
+        undefined,
+      );
+      expect(attribute(body, 'nullable')?.source, 'nullable').toBe('false');
+    },
+  );
+});
+
+/**
+ * `049` tasks 2.5 and 2.7 (design D3, D4; Q7). Requirement "An environment's switches follow their
+ * order": the switches "MUST be committed per environment and MUST change only through a reviewed
+ * change that also states the environment's new stage. The identity routes and the purge schedule
+ * MUST NOT be enabled in an environment whose workloads are not. The minimum response time of the
+ * password-reset request route MUST be a committed per-environment value."
+ */
+const RESET_RESPONSE_VARIABLE = 'password_reset_min_response_ms';
+/** D3: 400 in both files until `G-LOAD-I5` measures the route in `049` Part B. */
+const RESET_RESPONSE_MS: Readonly<Record<Environment, number>> = { production: 400, sandbox: 400 };
+
+describe('infra/environments: the staged switches (049 D3, D4)', () => {
+  it('A switch changed alone is refused', () => {
+    expect(Object.keys(ROLLOUT_STAGES).sort(), 'one stage per environment').toEqual([
+      ...ENVIRONMENTS,
+    ]);
+    for (const environment of ENVIRONMENTS) {
+      const record = readEnvironment(environment);
+      expect(stageViolations(environment, record)).toEqual([]);
+      // Copies: the file changes one switch, or drops it, and the declared stage does not.
+      const stage = stageOf(environment);
+      for (const name of STAGE_SWITCHES) {
+        const declared = { ...record, ...stage };
+        expect(stageViolations(environment, { ...declared, [name]: !stage[name] })).toEqual([
+          `${environment}: ${name} is not its declared stage (${String(stage[name])})`,
+        ]);
+        const dropped = Object.fromEntries(
+          Object.entries(declared).filter(([key]) => key !== name),
+        );
+        expect(stageViolations(environment, dropped)).toEqual([
+          `${environment}: ${name} is not set`,
+        ]);
+        // The same change with its stage is accepted.
+        expect(
+          stageViolations(
+            environment,
+            { ...declared, [name]: !stage[name] },
+            { ...stage, [name]: !stage[name] },
+          ),
+        ).toEqual([]);
+      }
+    }
+  });
+
+  it('The identity routes wait for the workloads', () => {
+    for (const environment of ENVIRONMENTS) {
+      const record = readEnvironment(environment);
+      expect(switchOrderViolations(environment, record)).toEqual([]);
+      expect(switchOrderViolations(environment, stageOf(environment))).toEqual([]);
+      // Copies: each dependent switch on, with the workloads off and then on.
+      for (const name of ['mount_identity_routes', 'purge_job_enabled'] as const) {
+        const off = {
+          ...record,
+          workload_secrets_ready: false,
+          mount_identity_routes: false,
+          purge_job_enabled: false,
+        };
+        const refusal = [`${environment}: ${name} is on while workload_secrets_ready is off`];
+        expect(switchOrderViolations(environment, off)).toEqual([]);
+        expect(switchOrderViolations(environment, { ...off, [name]: true })).toEqual(refusal);
+        // OpenTofu converts the string "true" to a bool.
+        expect(switchOrderViolations(environment, { ...off, [name]: 'true' })).toEqual(refusal);
+        expect(
+          switchOrderViolations(environment, {
+            ...off,
+            workload_secrets_ready: true,
+            [name]: true,
+          }),
+        ).toEqual([]);
+      }
+    }
+  });
+
+  it.each(ENVIRONMENTS)(
+    '%s: commits the minimum response time of the reset route',
+    (environment) => {
+      expect(readEnvironment(environment)[RESET_RESPONSE_VARIABLE]).toBe(
+        RESET_RESPONSE_MS[environment],
+      );
+    },
+  );
+});
+
 describe('infra/environments: the relay values and the sandbox allowlist (050 D8; spec scenario "The sandbox sends only to allowlisted domains")', () => {
   it('the relay host, port and allowlist are per-environment values, port 25 is refused, and the sandbox needs a non-empty allowlist once enabled', () => {
     const root = loadModule(INFRA_DIR);
@@ -1080,15 +1198,11 @@ describe('infra/environments: the relay values and the sandbox allowlist (050 D8
     for (const environment of ENVIRONMENTS) {
       const record = readEnvironment(environment);
       for (const variable of RELAY_VARIABLES) {
-        expect(Object.hasOwn(record, variable), `${environment} sets ${variable}`).toBe(true);
+        expect(Object.hasOwn(record, variable), `${environment} sets ${variable}`).toBe(
+          variable === 'smtp_port',
+        );
       }
       expect(SUBMISSION_PORTS, `${environment}: smtp_port`).toContain(record.smtp_port);
-      const allowlist = record.email_recipient_domain_allowlist;
-      expect(
-        typeof allowlist === 'string' ||
-          (Array.isArray(allowlist) && allowlist.every((item) => typeof item === 'string')),
-        `${environment}: email_recipient_domain_allowlist is a string or a list of strings`,
-      ).toBe(true);
     }
 
     // The root passes them to the containers module, and acs_endpoint is gone.

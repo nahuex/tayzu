@@ -2264,6 +2264,11 @@ describe('the smtp provider and the retired ACS configuration (050 tasks 3.1, 3.
       ['EMAIL_SENDER_ADDRESS', 'two addresses', 'a@z8qv.example, b@z8qv.example'],
       ['EMAIL_SENDER_ADDRESS', 'no domain', 'sender-z8qv'],
       ['EMAIL_SENDER_ADDRESS', 'an injected header', 'a@z8qv.example\r\nBcc: b@z8qv.example'],
+      // 049 task 5.2 (D9), "The sender address yields a valid host name".
+      ['EMAIL_SENDER_ADDRESS', 'a domain with an underscore', 'sender@mail_z8qv.example'],
+      ['EMAIL_SENDER_ADDRESS', 'a domain with an empty label', 'sender@z8qv..example'],
+      ['EMAIL_SENDER_ADDRESS', 'a non-ASCII domain', 'sender@z8qv-b\u00fccher.example'],
+      ['EMAIL_SENDER_ADDRESS', 'DEL', 'sender\u007f@z8qv.example'],
     ];
 
     it.each(

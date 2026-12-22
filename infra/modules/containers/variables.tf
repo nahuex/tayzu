@@ -120,6 +120,11 @@ variable "mount_identity_routes" {
   type        = bool
 }
 
+variable "password_reset_min_response_ms" {
+  description = "The password-reset request route's minimum response time in milliseconds, PASSWORD_RESET_MIN_RESPONSE_MS, from the root (`049` D3)."
+  type        = number
+}
+
 variable "purge_job_enabled" {
   description = "Turns the purge job's manifest schedule into its schedule trigger; while false the job has a manual trigger nothing starts (design D6, H2; Q87)."
   type        = bool

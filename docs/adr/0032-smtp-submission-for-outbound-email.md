@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-22
-- **Change**: [`050-email-provider-migration`](../../openspec/changes/050-email-provider-migration/design.md) (design D1 to D11; Resolved decisions Q1, Q2, Q3, Q5, Q10, Q17, Q22 and Q23; replaces `048` D13's managed identity for email)
+- **Change**: [`050-email-provider-migration`](../../openspec/changes/archive/2026-12-22-050-email-provider-migration/design.md) (design D1 to D11; Resolved decisions Q1, Q2, Q3, Q5, Q10, Q17, Q22 and Q23; replaces `048` D13's managed identity for email)
 
 ## Context
 

@@ -296,7 +296,7 @@ flowchart TB
     migrateJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_migrator): applies the migrations"| pg
     rateLimitPruneJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_rate_limit_prune): deletes expired auth.rate_limit rows"| pg
     operator -->|"HTTPS (Azure portal, personal Entra account of the PIM operator group)"| cloudShell
-    cloudShell -->|"PostgreSQL wire protocol over TLS (operator path: pre-creates tayzu_migrator, sets the role passwords)"| pg
+    cloudShell -->|"PostgreSQL wire protocol over TLS (operator path: creates the database, tayzu_migrator and the runtime roles, sets the role passwords)"| pg
     cloudShell -->|"HTTPS over the private endpoint (the operator sets the secret values under PIM)"| kv
     cloudShell -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): smtp-email-smoke.ts test message from the operator path"| emailProvider
     deployWorkflow -->|"HTTPS (OIDC: the GitHub token exchanged for a federated Entra ID token of the plan, apply or release identity)"| entraId
@@ -776,7 +776,7 @@ flowchart TB
     cloudShell["Cloud Shell with VNET isolation (declared in 046, deployed in 049)<br/>operator path: PIM operator group only, own subnet<br/>relay and storage behind private endpoints"]
     migrateJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_migrator): applies the migrations"| pg
     rateLimitPruneJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_rate_limit_prune): deletes expired auth.rate_limit rows"| pg
-    cloudShell -->|"PostgreSQL wire protocol over TLS (operator path: pre-creates tayzu_migrator, sets the role passwords)"| pg
+    cloudShell -->|"PostgreSQL wire protocol over TLS (operator path: creates the database, tayzu_migrator and the runtime roles, sets the role passwords)"| pg
 
     classDef current fill:#e8f1fb,stroke:#1f5f99,stroke-width:2px,color:#0b2540
     classDef planned fill:#f6f6f6,stroke:#777777,stroke-width:1.5px,stroke-dasharray:6 4,color:#333333
@@ -863,7 +863,7 @@ flowchart TB
     deployWorkflow -->|"HTTPS (state encryption key read through the OIDC login)"| bootstrapVault
     deployWorkflow -->|"HTTPS (image push by the release identity, AcrPush)"| acr
     operator -->|"HTTPS (Azure portal, personal Entra account of the PIM operator group)"| cloudShell
-    cloudShell -->|"PostgreSQL wire protocol over TLS (operator path: pre-creates tayzu_migrator, sets the role passwords)"| pg
+    cloudShell -->|"PostgreSQL wire protocol over TLS (operator path: creates the database, tayzu_migrator and the runtime roles, sets the role passwords)"| pg
     cloudShell -->|"HTTPS over the private endpoint (the operator sets the secret values under PIM)"| kv
     cloudShell -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): smtp-email-smoke.ts test message from the operator path"| emailProvider
     actionGroup -->|"SMTP (alert email to the owner)"| owner

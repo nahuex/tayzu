@@ -106,6 +106,14 @@ resource "azurerm_postgresql_flexible_server_configuration" "log_disconnections"
   value     = "on"
 }
 
+# An error never logs its DETAIL, which quotes the whole row it refused, with
+# session tokens and personal data (049 Q36; policy TAYZU_DB_008).
+resource "azurerm_postgresql_flexible_server_configuration" "log_error_verbosity" {
+  name      = "log_error_verbosity"
+  server_id = azurerm_postgresql_flexible_server.this.id
+  value     = "terse"
+}
+
 # The server's logs, the connection logging above included (D4), to the
 # environment's workspace (design D10; Q45; policy TAYZU_MON_003).
 # PostgreSQLLogs has the resource-specific table PGSQLServerLogs, so the

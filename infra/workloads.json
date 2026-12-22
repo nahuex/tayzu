@@ -195,7 +195,11 @@
         { "name": "SMTP_PORT", "value": "${smtp_port}" },
         { "name": "VISMA_CONNECT_DISCOVERY_URL", "value": "${visma_connect_discovery_url}" },
         { "name": "VISMA_CONNECT_CLIENT_ID", "value": "${visma_connect_client_id}" },
-        { "name": "MOUNT_IDENTITY_ROUTES", "value": "${mount_identity_routes}" }
+        { "name": "MOUNT_IDENTITY_ROUTES", "value": "${mount_identity_routes}" },
+        {
+          "name": "PASSWORD_RESET_MIN_RESPONSE_MS",
+          "value": "${password_reset_min_response_ms}"
+        }
       ],
       "secrets": [
         { "name": "DATABASE_URL", "keyVaultSecret": "database-url" },

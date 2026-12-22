@@ -1,0 +1,12 @@
+// Gate G-TEL-ACTIVITY-LOG-EXPORT (049 design D8). A pass is a row for each category that had an
+// event in the range, Administrative always among them (every deployment writes some). Security,
+// Policy and Alert may have had none: compare with the Activity Log in the portal, and read the
+// four enabled categories from `az monitor diagnostic-settings subscription list`.
+// Counts and times per category leave the query, never who did what.
+let From = ago(30d);
+let To = now();
+AzureActivity
+| where TimeGenerated between (From .. To)
+| where CategoryValue in ("Administrative", "Security", "Policy", "Alert")
+| summarize TotalRows = count(), Newest = max(TimeGenerated) by CategoryValue
+| order by CategoryValue asc
