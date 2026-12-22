@@ -103,6 +103,7 @@ import {
   type CheckovReport,
   type CheckovResult,
 } from './__fixtures__/checkov-runner.js';
+import { codeLines, selectedIds, SWITCH_POLICY } from './__fixtures__/infra-check-selection.js';
 
 const REGISTRY_TYPE = 'azurerm_container_registry';
 const ROLE_ASSIGNMENT = 'azurerm_role_assignment';
@@ -197,6 +198,14 @@ const PRINCIPAL_CHECKS_DIR = join(FIXTURES_ROOT, 'checkov-acr-002', 'sentinel-ch
 const NAME_CHECKS_DIR = join(FIXTURES_ROOT, 'checkov-acr-003', 'probe-checks');
 
 const INFRA_CHECK_SCRIPT = join(REPO_ROOT, 'scripts', 'ci', 'infra-check.sh');
+
+/** 049 Q21: the one policy left out of a scan is the one that has a scan of its own. */
+const SKIP_SWITCH = '--skip-check "$SWITCH_POLICY"';
+const SWITCH_SELECTION = { skipped: [SWITCH_POLICY], alone: [SWITCH_POLICY] };
+
+function checkovSelection(script: string): { skipped: string[]; alone: string[] } {
+  return { skipped: selectedIds(script, '--skip-check'), alone: selectedIds(script, '--check') };
+}
 const IDENTITIES_DIR = join(INFRA_DIR, 'modules', 'identities');
 
 /** Each Checkov container takes about 10 s to start; the runs go in parallel. */
@@ -683,15 +692,34 @@ describe('infra: the registry accepts only Entra tokens (046 D5, Q39, Q77, TAYZU
     }
   });
 
-  it('no Checkov configuration file or command-line flag skips a check', () => {
+  it('no Checkov configuration file or command-line flag loses a check (049 Q21)', () => {
     for (const dir of [REPO_ROOT, INFRA_DIR]) {
       for (const name of ['.checkov.yaml', '.checkov.yml']) {
         expect(existsSync(join(dir, name)), `${join(dir, name)} exists`).toBe(false);
       }
     }
     const script = readFileSync(INFRA_CHECK_SCRIPT, 'utf8');
-    expect(script).not.toMatch(/--skip-check\b/);
+    // 049 Q21: the scan of the committed file leaves out TAYZU_APP_006 alone, and a second
+    // scan, with workload_secrets_ready off, runs exactly that policy: no check is lost.
+    expect(checkovSelection(script)).toEqual(SWITCH_SELECTION);
     expect(script).not.toMatch(/--soft-fail\b/);
+  });
+
+  it.each([
+    [
+      'a second policy in the same skip',
+      SKIP_SWITCH,
+      `--skip-check "${SWITCH_POLICY},CKV_AZURE_1"`,
+    ],
+    ['a second skip', SKIP_SWITCH, `${SKIP_SWITCH} --skip-check CKV_AZURE_1`],
+    ['a skip without its matching --check', ' --check "$SWITCH_POLICY"', ''],
+  ])('049 Q21: %s is refused', (_case, from, to) => {
+    const script = readFileSync(INFRA_CHECK_SCRIPT, 'utf8');
+    const mutated = codeLines(script)
+      .join('\n')
+      .replace(from, () => to);
+    expect(mutated, 'the mutation changed the script').not.toEqual(codeLines(script).join('\n'));
+    expect(checkovSelection(mutated)).not.toEqual(SWITCH_SELECTION);
   });
 });
 

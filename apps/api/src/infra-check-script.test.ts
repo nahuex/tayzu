@@ -63,6 +63,8 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { codeLines, selectedIds, SWITCH_POLICY } from './__fixtures__/infra-check-selection.js';
+
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const SCRIPT_PATH = join(repoRoot, 'scripts', 'ci', 'infra-check.sh');
 const IMAGES_PATH = join(repoRoot, 'scripts', 'ci', 'Dockerfile.images');
@@ -75,18 +77,6 @@ function read(path: string): string {
 
 function script(): string {
   return read(SCRIPT_PATH);
-}
-
-/**
- * The lines the shell runs: comments and blank lines dropped, `\` continuations and
- * pipelines broken after a trailing `|` joined into one line.
- */
-function codeLines(text: string): string[] {
-  return text
-    .replace(/\\\n\s*/g, ' ')
-    .replace(/\|\n\s*/g, '| ')
-    .split('\n')
-    .filter((line) => line.trim() !== '' && !line.trim().startsWith('#'));
 }
 
 function escapeRegExp(text: string): string {
@@ -227,28 +217,7 @@ function loopBodyWithCalls(body: string): string {
   return [body, ...called].join('\n');
 }
 
-/** 049 Q21: the policy that only a variables file with the switch off can prove. */
-const SWITCH_POLICY = 'TAYZU_APP_006';
 const SWITCH = 'workload_secrets_ready';
-
-/** Every operand of `option` in the script, a variable resolved to its assigned value. */
-function selectedIds(option: '--check' | '--skip-check'): string[] {
-  const text = script();
-  const operands = codeLines(text).flatMap((line) =>
-    [
-      ...line.matchAll(new RegExp(String.raw`(?<=^|[\s"'(])${option}(?:[= ]|["']\s+)(\S+)`, 'g')),
-    ].map((match) => (match[1] ?? '').replace(/["')]/g, '')),
-  );
-  return operands.map((operand) => {
-    const variable = /^\$\{?([A-Za-z_]\w*)\}?$/.exec(operand)?.[1];
-    if (variable === undefined) return operand;
-    const assigned = new RegExp(
-      String.raw`^\s*(?:readonly\s+|local\s+)?${variable}=["']?([\w,]+)["']?\s*$`,
-      'm',
-    ).exec(text)?.[1];
-    return assigned ?? operand;
-  });
-}
 
 // ---------------------------------------------------------------------------
 // The tests.
@@ -404,7 +373,7 @@ describe('infra-check.sh: Checkov once per environment variables file', () => {
       expect(run).not.toMatch(/\s-c[= ]/);
     }
     // 049 Q21: one scan runs only TAYZU_APP_006; no other check is ever singled out.
-    expect(selectedIds('--check')).toEqual([SWITCH_POLICY]);
+    expect(selectedIds(script(), '--check')).toEqual([SWITCH_POLICY]);
   });
 });
 
@@ -416,7 +385,7 @@ describe('infra-check.sh: nothing passes silently', () => {
     expect(code).not.toMatch(/\bset\s+\+e\b/);
     expect(code).not.toMatch(/--soft-fail\b/);
     // 049 Q21: the one id left out of a scan is the one that has a scan of its own.
-    expect(selectedIds('--skip-check')).toEqual([SWITCH_POLICY]);
+    expect(selectedIds(script(), '--skip-check')).toEqual([SWITCH_POLICY]);
     expect(code).not.toMatch(/--skip-framework\b/);
     expect(code).not.toMatch(new RegExp(`${TFLINT}[^\\n]*--force\\b`));
   });
