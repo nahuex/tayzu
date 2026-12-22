@@ -254,17 +254,17 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
 
 ## 6. Integration checks (Checkpoint 2 readiness)
 
-- [ ] 6.1 `git grep -n -i -E "communication-email|AzureCommunication|ACS_ENDPOINT|acs-email|EMAIL_PROVIDER=acs"`
+- [x] 6.1 `git grep -n -i -E "communication-email|AzureCommunication|ACS_ENDPOINT|acs-email|EMAIL_PROVIDER=acs"`
       over `apps`, `packages`, `infra`, `scripts`, `docs` and `.github` finds only the retired-variable
       refusals, their tests, the secrets check's guard (Q18), ADRs and historical notes. Verify: the
       output is attached to the PR with each remaining line justified.
-- [ ] 6.2 `pnpm ci:local` is fully green (lint, typecheck, unit and integration tests, contract-check,
+- [x] 6.2 `pnpm ci:local` is fully green (lint, typecheck, unit and integration tests, contract-check,
       otel-smoke-check, cerbos compile, audit, gitleaks, semgrep, the IaC checks, the image build,
       smoke test and scan, DAST, e2e, SBOM). Verify: the command output is attached to the PR.
-- [ ] 6.3 Re-run the `vcdm-ssa-validator` pre-assessment in Mode A against the implemented change and
+- [x] 6.3 Re-run the `vcdm-ssa-validator` pre-assessment in Mode A against the implemented change and
       resolve or explicitly defer every blocking gap (Q21). Verify: the report is attached to the PR
       with zero open blocking gaps.
-- [ ] 6.4 Run `/security-review` on the branch and fix or justify every finding. Verify: the review
+- [x] 6.4 Run `/security-review` on the branch and fix or justify every finding. Verify: the review
       output is attached to the PR.
 - [ ] 6.5 `npx -y @fission-ai/openspec@1.13.2 validate 050-email-provider-migration --strict` passes
       and design, specs and code agree (the design updated only where an implementation finding forced
