@@ -1281,7 +1281,7 @@ describe('the identity contract declares the 046 orphan-marker check names (task
 });
 
 /*
- * Task 2.9 of openspec/changes/050-email-provider-migration (design D5, Resolved decisions Q8 and
+ * Task 2.9 of openspec/changes/archive/2026-12-22-050-email-provider-migration (design D5, Resolved decisions Q8 and
  * Q9, "Observability contract" -> Metrics): "`tayzu.identity.email.provider_failures` | Counter,
  * `{failure}` | `tayzu.identity.email.template`, `tayzu.identity.email.failure_class`
  * (`timeout`|`connection`|`transient_rejection`|`tls`|`authentication`|`permanent_rejection`|

@@ -49,7 +49,7 @@
  * the bullets of the design, so a new or renamed bullet fails here.
  *
  * `050` (task 5.5, design D11 and "Gates handed to `049`",
- * `openspec/changes/050-email-provider-migration/design.md`) replaces the three
+ * `openspec/changes/archive/2026-12-22-050-email-provider-migration/design.md`) replaces the three
  * ACS gates of the email group (`G-EMAIL-ACS-ONBOARDING`, `G-EMAIL-SENDER-ROLE`,
  * `G-EMAIL-ACS-SMOKE`) with `G-EMAIL-RELAY-VENDOR`, `G-EMAIL-SMTP-CREDENTIAL`
  * and `G-EMAIL-SMTP-SMOKE`; the other `G-EMAIL-*` gates keep their ids. The
