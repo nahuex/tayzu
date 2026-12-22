@@ -15,6 +15,10 @@
 # sandbox only (Q109). Each app and job is updated once, with --yaml, from a
 # YAML read from Azure and given both images by digest with yq (Q109).
 #
+# 049 D2, D3, D7: a dispatch has a scope, the plan checks CI's IaC job, the
+# notification addresses and the budget are secrets of plan-<env>, and every
+# update discards its output.
+#
 # Q116: on a dispatch, the images job builds and pushes the three images by
 # commit (also tagged master) and hands their digests to the plan, which
 # creates the apps and jobs with them, and to the release, which builds
@@ -36,6 +40,15 @@ on:
         options:
           - sandbox
           - production
+      scope:
+        description: The jobs to run
+        type: choice
+        required: true
+        default: full
+        options:
+          - full
+          - infrastructure
+          - images
 
 permissions:
   contents: read
@@ -52,7 +65,7 @@ env:
 jobs:
   images:
     name: Build and push the images
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true' && inputs.scope != 'infrastructure'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -128,12 +141,13 @@ jobs:
     needs: images
     # A pull request skips the images job; the plan still runs then (Q116).
     # A dispatch plans only from master: production's state is never decrypted for unmerged code (Q118).
-    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/master')
+    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/master') && (github.event_name == 'pull_request' || (inputs.scope == 'full' && needs.images.result == 'success') || (inputs.scope == 'infrastructure' && needs.images.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: plan-${{ inputs.environment || 'sandbox' }}
     permissions:
       contents: read
+      checks: read
       id-token: write
     env:
       ARM_USE_AZUREAD: 'true'
@@ -149,9 +163,9 @@ jobs:
       TF_VAR_release_identity_principal_id: ${{ vars.TF_VAR_RELEASE_IDENTITY_PRINCIPAL_ID }}
       TF_VAR_maintenance_identity_principal_id: ${{ vars.TF_VAR_MAINTENANCE_IDENTITY_PRINCIPAL_ID }}
       TF_VAR_container_instance_principal_object_id: ${{ vars.TF_VAR_CONTAINER_INSTANCE_PRINCIPAL_OBJECT_ID }}
-      TF_VAR_alert_owner_email: ${{ vars.TF_VAR_ALERT_OWNER_EMAIL }}
-      TF_VAR_alert_gsoc_email: ${{ vars.TF_VAR_ALERT_GSOC_EMAIL }}
-      TF_VAR_monthly_budget_amount: ${{ vars.TF_VAR_MONTHLY_BUDGET_AMOUNT }}
+      TF_VAR_alert_owner_email: ${{ secrets.TF_VAR_ALERT_OWNER_EMAIL }}
+      TF_VAR_alert_gsoc_email: ${{ secrets.TF_VAR_ALERT_GSOC_EMAIL }}
+      TF_VAR_monthly_budget_amount: ${{ secrets.TF_VAR_MONTHLY_BUDGET_AMOUNT }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,6 +183,20 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/tofu" tofu
           echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
 
+      # 049 D2: the infrastructure scope skips the images job and its check.
+      - name: Require the CI IaC job to have concluded success for this commit
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          conclusion="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" --jq '.check_runs[] | select(.name == "IaC checks (OpenTofu, TFLint, Checkov)") | .conclusion')"
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::the CI IaC job did not conclude success for $GITHUB_SHA"
+            exit 1
+          fi
+
       - name: Azure login (OIDC, the plan identity)
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
@@ -178,7 +206,7 @@ jobs:
 
       # Q116: a dispatch plans with the digests the images job pushed.
       - name: Take the pushed images (dispatch)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.scope == 'full'
         shell: bash
         env:
           REGISTRY: ${{ vars.REGISTRY_LOGIN_SERVER }}
@@ -262,7 +290,7 @@ jobs:
   apply:
     name: Apply the approved plan
     needs: plan
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true' && !cancelled() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: deploy-${{ inputs.environment || 'sandbox' }}
@@ -321,7 +349,7 @@ jobs:
   release:
     name: Release
     needs: [apply, images]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true' && !cancelled() && needs.apply.result == 'success' && needs.images.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: release-${{ inputs.environment || 'sandbox' }}
@@ -391,7 +419,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          az containerapp job update --name tayzu-migrate --resource-group "$RESOURCE_GROUP" \
+          az containerapp job update --name tayzu-migrate --resource-group "$RESOURCE_GROUP" --output none \
             --yaml "$RUNNER_TEMP/revisions/tayzu-migrate.yaml"
           execution="$(az containerapp job start --name tayzu-migrate \
             --resource-group "$RESOURCE_GROUP" --query name --output tsv)"
@@ -418,7 +446,7 @@ jobs:
           for job in tayzu-backfill-user-blueprint tayzu-cancel-org-deletion \
             tayzu-orphan-marker-check tayzu-purge tayzu-purge-warning \
             tayzu-rate-limit-prune tayzu-reconcile-users; do
-            az containerapp job update --name "$job" --resource-group "$RESOURCE_GROUP" \
+            az containerapp job update --name "$job" --resource-group "$RESOURCE_GROUP" --output none \
               --yaml "$RUNNER_TEMP/revisions/$job.yaml"
           done
 
@@ -427,14 +455,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          az containerapp update --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \
+          az containerapp update --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" --output none \
             --yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
 
       - name: Update the API revision
         shell: bash
         run: |
           set -euo pipefail
-          az containerapp update --name tayzu-api --resource-group "$RESOURCE_GROUP" \
+          az containerapp update --name tayzu-api --resource-group "$RESOURCE_GROUP" --output none \
             --yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"
 
       - name: Smoke request through Front Door

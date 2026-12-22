@@ -1,5 +1,6 @@
 # The deployment workflow (change 046, design D9; Resolved decisions Q12, Q29,
-# Q42, Q46, Q74, Q91, Q108, Q109, Q116 and Q117; tasks 9.1 to 9.5).
+# Q42, Q46, Q74, Q91, Q108, Q109, Q116 and Q117; tasks 9.1 to 9.5), amended by
+# change 049 (design D2, D3 and D7).
 #
 # A pull request that touches infra/** plans the sandbox only (Q109), so the
 # production state is never decrypted for unmerged code (Q118). A dispatch first
@@ -12,14 +13,20 @@
 # (N3) and a smoke request goes through Front Door. A pull request plans with
 # the digests running now, else the master tag's digest, else none (Q116).
 #
+# That is the `full` scope of a dispatch (049 D2). `infrastructure` only plans and
+# applies, with no image set: the first apply, before the registry exists.
+# `images` only builds and pushes. The scope is read in `if:` expressions only.
+#
 # Each job runs with its own identity (D5, Q46): plan, apply and release, each
 # with its client id in its own GitHub environment (plan-<env>, deploy-<env>,
 # release-<env>) as a variable, since a client id is an identifier, not a secret
-# (b8). The only secret is the database administrator password, and only the
-# apply reads it (Q74). No job that holds an OIDC token runs the setup action or
-# a repository script: the shell text below is the reviewed code, and images are
-# built only inside `docker build` (b7). Inputs reach the steps only through
-# `env`, never as an expression inside `run:` (N5).
+# (b8). The secrets are the database administrator password, which only the
+# apply reads (Q74), and the two notification addresses and the budget, which only
+# the plan reads: the logs are public and mask secrets only (049 D3, D7). No job
+# that holds an OIDC token runs the setup action or a repository script: the
+# shell text below is the reviewed code, and images are built only inside
+# `docker build` (b7). Inputs reach the steps only through `env`, never as an
+# expression inside `run:` (N5).
 #
 # Every job that logs in to Azure is inert until vars.TAYZU_DEPLOY_ENABLED is
 # 'true' (Q29); 049 sets it once the second human reviews the environments.
@@ -39,6 +46,15 @@ on:
         options:
           - sandbox
           - production
+      scope:
+        description: The jobs to run (infrastructure and images are for a first deployment)
+        type: choice
+        required: true
+        default: full
+        options:
+          - full
+          - infrastructure
+          - images
 
 permissions:
   contents: read
@@ -58,7 +74,7 @@ env:
 jobs:
   images:
     name: Build and push the images
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true' && inputs.scope != 'infrastructure'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -141,15 +157,18 @@ jobs:
   plan:
     name: Plan
     needs: images
-    # A pull request skips the images job; the plan still runs then (Q116).
+    # A pull request and the infrastructure scope skip the images job; always() lets
+    # the plan run then (Q116, 049 D2), and `cancelled() == false` keeps it out of a
+    # cancelled run. The full scope needs the images pushed; the images scope never plans.
     # A dispatch plans only from master: production's state is never decrypted for unmerged code (Q118).
-    if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/master')
+    if: always() && cancelled() == false && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/master') && (github.event_name == 'pull_request' || (inputs.scope == 'full' && needs.images.result == 'success') || (inputs.scope == 'infrastructure' && needs.images.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     # Q42: the second human reviews every plan, "prevent self-review" on.
     environment: plan-${{ inputs.environment || 'sandbox' }}
     permissions:
       contents: read
+      checks: read
       id-token: write
     env:
       ARM_USE_AZUREAD: 'true'
@@ -157,8 +176,10 @@ jobs:
       STATE_STORAGE_ACCOUNT: ${{ vars.STATE_STORAGE_ACCOUNT }}
       STATE_CONTAINER: ${{ vars.STATE_CONTAINER }}
       # The root variables with no default that no tfvars file sets: they are
-      # never committed and come from the plan-<env> environment's variables.
-      # The administrator password is not among them (Q74).
+      # never committed and come from the plan-<env> environment's variables, or
+      # from its secrets for the addresses and the budget, because the runner prints
+      # this block in the public logs (049 D3, D7). The administrator password is
+      # not among them (Q74).
       TF_VAR_state_encryption_vault_uri: ${{ vars.TF_VAR_STATE_ENCRYPTION_VAULT_URI }}
       TF_VAR_state_encryption_key_name: ${{ vars.TF_VAR_STATE_ENCRYPTION_KEY_NAME }}
       TF_VAR_public_host_name: ${{ vars.TF_VAR_PUBLIC_HOST_NAME }}
@@ -168,9 +189,9 @@ jobs:
       TF_VAR_release_identity_principal_id: ${{ vars.TF_VAR_RELEASE_IDENTITY_PRINCIPAL_ID }}
       TF_VAR_maintenance_identity_principal_id: ${{ vars.TF_VAR_MAINTENANCE_IDENTITY_PRINCIPAL_ID }}
       TF_VAR_container_instance_principal_object_id: ${{ vars.TF_VAR_CONTAINER_INSTANCE_PRINCIPAL_OBJECT_ID }}
-      TF_VAR_alert_owner_email: ${{ vars.TF_VAR_ALERT_OWNER_EMAIL }}
-      TF_VAR_alert_gsoc_email: ${{ vars.TF_VAR_ALERT_GSOC_EMAIL }}
-      TF_VAR_monthly_budget_amount: ${{ vars.TF_VAR_MONTHLY_BUDGET_AMOUNT }}
+      TF_VAR_alert_owner_email: ${{ secrets.TF_VAR_ALERT_OWNER_EMAIL }}
+      TF_VAR_alert_gsoc_email: ${{ secrets.TF_VAR_ALERT_GSOC_EMAIL }}
+      TF_VAR_monthly_budget_amount: ${{ secrets.TF_VAR_MONTHLY_BUDGET_AMOUNT }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -188,6 +209,21 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/tofu" tofu
           echo "$RUNNER_TEMP/tofu" >> "$GITHUB_PATH"
 
+      # 049 D2: the infrastructure scope skips the images job and its CI check
+      # (Q117 F3), so every dispatched plan requires CI's IaC job for this commit.
+      - name: Require the CI IaC job to have concluded success for this commit
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          conclusion="$(gh api --paginate "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" --jq '.check_runs[] | select(.name == "IaC checks (OpenTofu, TFLint, Checkov)") | .conclusion')"
+          if [ "$conclusion" != "success" ]; then
+            echo "::error::the CI IaC job did not conclude success for $GITHUB_SHA"
+            exit 1
+          fi
+
       - name: Azure login (OIDC, the plan identity)
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
         with:
@@ -195,9 +231,10 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
 
-      # Q116: a dispatch plans with the digests the images job pushed.
+      # Q116: a full dispatch plans with the digests the images job pushed; the
+      # infrastructure scope leaves the three variables unset (049 D2).
       - name: Take the pushed images (dispatch)
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.scope == 'full'
         shell: bash
         env:
           REGISTRY: ${{ vars.REGISTRY_LOGIN_SERVER }}
@@ -287,7 +324,9 @@ jobs:
   apply:
     name: Apply the approved plan
     needs: plan
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'
+    # 049 D2: a skipped images job would skip this one too, so the condition names a
+    # status function and requires the plan's success itself.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true' && !cancelled() && needs.plan.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # Q12: the second human approves the apply, "prevent self-review" on; the
@@ -354,7 +393,8 @@ jobs:
   release:
     name: Release
     needs: [apply, images]
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true'
+    # 049 D2: only after both the apply and the images succeeded (the full scope).
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true' && !cancelled() && needs.apply.result == 'success' && needs.images.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # The release identity: AcrPush, `Tayzu Release` on the apps and jobs, and
@@ -435,13 +475,14 @@ jobs:
           done
 
       # J1: the migrations run first; anything but success stops the release
-      # before any job or the API moves to the new image.
+      # before any job or the API moves to the new image. Every update below
+      # discards its output, which is the whole resource (049 D7).
       - name: Run the migrations and wait for them
         shell: bash
         run: |
           set -euo pipefail
           az containerapp job update --name tayzu-migrate --resource-group "$RESOURCE_GROUP" \
-            --yaml "$RUNNER_TEMP/revisions/tayzu-migrate.yaml"
+            --output none --yaml "$RUNNER_TEMP/revisions/tayzu-migrate.yaml"
           execution="$(az containerapp job start --name tayzu-migrate \
             --resource-group "$RESOURCE_GROUP" --query name --output tsv)"
           for _ in $(seq 1 120); do
@@ -468,7 +509,7 @@ jobs:
             tayzu-orphan-marker-check tayzu-purge tayzu-purge-warning \
             tayzu-rate-limit-prune tayzu-reconcile-users; do
             az containerapp job update --name "$job" --resource-group "$RESOURCE_GROUP" \
-              --yaml "$RUNNER_TEMP/revisions/$job.yaml"
+              --output none --yaml "$RUNNER_TEMP/revisions/$job.yaml"
           done
 
       # Q114: the collector moves first, so it runs before the new API sends to it.
@@ -477,14 +518,14 @@ jobs:
         run: |
           set -euo pipefail
           az containerapp update --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" \
-            --yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
+            --output none --yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
 
       - name: Update the API revision
         shell: bash
         run: |
           set -euo pipefail
           az containerapp update --name tayzu-api --resource-group "$RESOURCE_GROUP" \
-            --yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"
+            --output none --yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"
 
       - name: Smoke request through Front Door
         shell: bash

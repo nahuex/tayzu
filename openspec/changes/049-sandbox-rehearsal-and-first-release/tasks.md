@@ -29,17 +29,17 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
 
 ### 2. Pipeline and inputs
 
-- [ ] 2.1 The `scope` input (D2): which jobs each scope runs, no image set by `infrastructure`, and the
+- [x] 2.1 The `scope` input (D2): which jobs each scope runs, no image set by `infrastructure`, and the
       input in `if:` expressions only. Verify: `deploy-workflow.test.ts` "The first apply needs no
       image" and "The first images are pushed without a deployment", with a mutation per condition.
-- [ ] 2.2 The jobs' conditions over every scope and every result of the earlier jobs, and the plan's
+- [x] 2.2 The jobs' conditions over every scope and every result of the earlier jobs, and the plan's
       own check of CI's IaC job on a dispatch (D2). Verify: `deploy-workflow.test.ts` "A failed plan
       never reaches the apply", evaluating each condition over the full table.
 - [ ] 2.3 The relay's five values leave both variables files, lose their defaults and are passed to
       the plan from the environment's variables; an empty SPF include is refused (D3). Verify:
       `infra-environments.test.ts` and `deploy-workflow.test.ts` "supplies every uncommitted root
       variable", and `infra-email.test.ts` "A missing relay value stops the plan".
-- [ ] 2.4 The notification addresses and the budget come from secrets of `plan-<env>`, and every `az
+- [x] 2.4 The notification addresses and the budget come from secrets of `plan-<env>`, and every `az
       containerapp ... update` discards its output (D3, D7). Verify: `deploy-workflow.test.ts` "The
       public logs show no address and no resource definition".
 - [ ] 2.5 `mount_identity_routes` and `password_reset_min_response_ms` are committed in both files,
