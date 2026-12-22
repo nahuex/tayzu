@@ -1,0 +1,193 @@
+/**
+ * The whole app (session gate, shell and real pages) over a fake `fetch` that plays the
+ * API for a signed-in member, for the tests of the 047 catalog customization.
+ */
+import { QueryClientProvider } from '@tanstack/react-query';
+import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
+import { render } from '@testing-library/react';
+import { I18nextProvider } from 'react-i18next';
+import { vi } from 'vitest';
+
+import { AuthClientProvider } from '../api/auth-client-context.js';
+import { createAuthClient } from '../api/auth-client.js';
+import { createApiClient } from '../api/client.js';
+import { createQueryClient } from '../api/query-client.js';
+import { createAppRouter } from '../app/router.js';
+import { createI18n } from '../i18n/i18n.js';
+import { createThemeStore } from '../state/theme.js';
+
+const ACTOR = { type: 'user', id: 'u_1' } as const;
+const TIME = '2026-11-01T10:00:00.000Z';
+
+const ME = {
+  user: { id: 'u_1', name: 'Mia Moreno', email: 'mia@example.com' },
+  organization: { id: 'org_1', name: 'Acme' },
+  role: 'member',
+  signInMethod: 'password',
+  mfa: { enrolled: false },
+  gate: 'none',
+} as const;
+
+export function blueprintFixture(
+  identifier: string,
+  title: string,
+  extra: {
+    icon?: string;
+    properties?: Record<string, unknown>;
+    statusProperties?: Record<string, unknown>;
+  } = {},
+) {
+  return {
+    identifier,
+    title: { en: title },
+    ...(extra.icon === undefined ? {} : { icon: extra.icon }),
+    schema: { properties: extra.properties ?? {}, required: [] },
+    ...(extra.statusProperties === undefined
+      ? {}
+      : { statusSchema: { properties: extra.statusProperties, required: [] } }),
+    relations: {},
+    version: 1,
+    createdAt: TIME,
+    createdBy: ACTOR,
+    updatedAt: TIME,
+    updatedBy: ACTOR,
+  };
+}
+
+export function entityFixture(
+  blueprint: string,
+  identifier: string,
+  title: string,
+  extra: {
+    icon?: string;
+    properties?: Record<string, unknown>;
+    statusProperties?: Record<string, unknown>;
+  } = {},
+) {
+  return {
+    blueprint,
+    identifier,
+    title,
+    ...(extra.icon === undefined ? {} : { icon: extra.icon }),
+    spec: { properties: extra.properties ?? {}, relations: {} },
+    status:
+      extra.statusProperties === undefined
+        ? null
+        : {
+            properties: extra.statusProperties,
+            relations: {},
+            observedGeneration: 1,
+            observedAt: TIME,
+            source: 'github-actions',
+          },
+    generation: 1,
+    version: 1,
+    createdAt: TIME,
+    createdBy: ACTOR,
+    updatedAt: TIME,
+    updatedBy: ACTOR,
+  };
+}
+
+export interface CatalogFixture {
+  readonly blueprints: readonly ReturnType<typeof blueprintFixture>[];
+  readonly entities: readonly ReturnType<typeof entityFixture>[];
+  /** The answer to every `search.entities` call. */
+  readonly searchItems?: readonly {
+    blueprint: string;
+    identifier: string;
+    title: string;
+    match: 'identifier' | 'title';
+  }[];
+}
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+/** The fake `fetch`, and the URL of every request it was sent. */
+export function createCatalogServer(catalog: CatalogFixture) {
+  const urls: string[] = [];
+
+  const answer = (pathname: string): unknown => {
+    if (pathname === '/v1/me') return ME;
+    if (pathname === '/v1/blueprints') return { items: catalog.blueprints };
+    if (pathname === '/v1/search/entities') return { items: catalog.searchItems ?? [] };
+    const match = /^\/v1\/blueprints\/([^/]+)(?:\/entities(?:\/([^/]+))?)?$/.exec(pathname);
+    const blueprint = catalog.blueprints.find((item) => item.identifier === match?.[1]);
+    if (match === null || blueprint === undefined) return undefined;
+    if (!pathname.includes('/entities')) return blueprint;
+    const items = catalog.entities.filter((item) => item.blueprint === blueprint.identifier);
+    return match[2] === undefined ? { items } : items.find((item) => item.identifier === match[2]);
+  };
+
+  const fetch = async (input: Request, init?: RequestInit): Promise<Response> => {
+    await Promise.resolve();
+    const request = new Request(input, init);
+    urls.push(request.url);
+    const body = request.method === 'GET' ? answer(new URL(request.url).pathname) : undefined;
+    return body === undefined
+      ? jsonResponse(404, {
+          defined: false,
+          code: 'CATALOG_NOT_FOUND',
+          status: 404,
+          message: 'Not found',
+        })
+      : jsonResponse(200, body);
+  };
+
+  return { fetch, urls: (): readonly string[] => urls };
+}
+
+/** Renders the app at `path`, with every page in its default slot. */
+export async function renderCatalogApp(
+  path: string,
+  server: ReturnType<typeof createCatalogServer>,
+): Promise<void> {
+  const queryClient = createQueryClient();
+  const authClient = createAuthClient({ fetch: server.fetch });
+  const apiClient = createApiClient({ fetch: server.fetch });
+  const router = createAppRouter({
+    history: createMemoryHistory({ initialEntries: [path] }),
+    session: { authClient, queryClient },
+    shell: { apiClient, authClient, themeStore: createThemeStore() },
+  });
+  const i18n = await createI18n();
+  render(
+    <I18nextProvider i18n={i18n}>
+      <QueryClientProvider client={queryClient}>
+        <AuthClientProvider client={authClient}>
+          <RouterProvider router={router} />
+        </AuthClientProvider>
+      </QueryClientProvider>
+    </I18nextProvider>,
+  );
+}
+
+const nothing = (): void => undefined;
+
+/**
+ * Fills the jsdom gaps the app needs, for one test. The caller restores them with
+ * `vi.unstubAllGlobals()` and `vi.restoreAllMocks()`; `scrollIntoView` stays defined.
+ */
+export function stubBrowser(): void {
+  window.localStorage.clear();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe = nothing;
+      unobserve = nothing;
+      disconnect = nothing;
+    },
+  );
+  Object.defineProperty(Element.prototype, 'scrollIntoView', {
+    configurable: true,
+    writable: true,
+    value: nothing,
+  });
+  vi.spyOn(navigator, 'language', 'get').mockReturnValue('en-US');
+  vi.spyOn(window, 'scrollTo').mockImplementation(nothing);
+}

@@ -34,6 +34,7 @@ import { NotFoundPage } from '../app/not-found-page.js';
 import { ENTITY_TABS, entitySearchSchema, type EntitySearch } from '../app/search-params.js';
 import { currentLocale, localizedText } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
+import { IconText } from '../lib/icons/icon-text.js';
 
 import { EntityDelete } from './entity-delete.js';
 import { EntityDetails } from './entity-details.js';
@@ -146,7 +147,9 @@ function EntityPageContent(): React.JSX.Element | null {
   return (
     <div className="flex flex-col gap-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">{item.title}</h1>
+        <h1 className="min-w-0 text-xl font-semibold">
+          <IconText icon={item.icon ?? definition.icon}>{item.title}</IconText>
+        </h1>
         <EntityDelete blueprint={blueprint} entity={entity} />
       </div>
       <dl className="grid grid-cols-2 gap-4 text-sm md:grid-cols-4">

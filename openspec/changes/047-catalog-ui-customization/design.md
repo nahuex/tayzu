@@ -186,7 +186,8 @@ gives access or destroys catalog data. The policies and the matrix stop at Check
   `003`. The URL gains `view=<id>`; the paging cursor resets when it changes. An absent sort, order or
   page size now means "from the view or the layout", and one the user chose stays in the URL even when
   it equals a default. This amends `003` Q68 for this page; existing links keep their meaning while
-  the blueprint has no layout.
+  the blueprint has no layout. A URL with a sort and no order means ascending, because the
+  order of a view or a layout belongs to its own sort. **Orchestrator choice, open to Checkpoint 2.**
 - **Column menu**: checkboxes and "move up" and "move down" buttons, with an announcement. No
   drag-and-drop, which would need a dependency and a keyboard alternative anyway.
 - Changes in the menu stay in memory until they are saved, as a view or, for who may, as the layout.

@@ -48,6 +48,7 @@ import { NotFoundPage } from '../app/not-found-page.js';
 import { PAGE_SIZES, tableSearchSchema, type TableSearch } from '../app/search-params.js';
 import { currentLocale, localizedText, type Locale } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
+import { IconText, PropertyLabel } from '../lib/icons/icon-text.js';
 
 import { PropertyCell } from './cells.js';
 import {
@@ -144,7 +145,14 @@ function ColumnHeader(props: {
 }): React.JSX.Element {
   const { column, search, onSort } = props;
   const field = SORTABLE[column.kind];
-  if (field === undefined) return <TableHead>{column.header}</TableHead>;
+  if (field === undefined) {
+    const icon = column.kind === 'property' ? column.definition.icon : undefined;
+    return (
+      <TableHead>
+        <PropertyLabel icon={icon}>{column.header}</PropertyLabel>
+      </TableHead>
+    );
+  }
   const sorted = search.sort === field;
   return (
     <TableHead aria-sort={sorted ? ARIA_SORT[search.order] : undefined}>
@@ -191,14 +199,16 @@ function IdentifierCell(props: {
 function EntityCell(props: {
   readonly column: CatalogColumn;
   readonly entity: Entity;
+  /** The blueprint's icon, for an entity with none of its own. */
+  readonly fallbackIcon: string | undefined;
   readonly locale: Locale;
 }): React.JSX.Element {
-  const { column, entity, locale } = props;
+  const { column, entity, fallbackIcon, locale } = props;
   switch (column.kind) {
     case 'identifier':
       return <IdentifierCell blueprint={entity.blueprint} identifier={entity.identifier} />;
     case 'title':
-      return <>{entity.title}</>;
+      return <IconText icon={entity.icon ?? fallbackIcon}>{entity.title}</IconText>;
     case 'property':
       return (
         <PropertyCell
@@ -362,7 +372,12 @@ function CatalogTableContent(): React.JSX.Element | null {
             <TableRow key={entity.identifier}>
               {columns.map((column) => (
                 <TableCell key={column.id}>
-                  <EntityCell column={column} entity={entity} locale={locale} />
+                  <EntityCell
+                    column={column}
+                    entity={entity}
+                    fallbackIcon={definition.icon}
+                    locale={locale}
+                  />
                 </TableCell>
               ))}
             </TableRow>

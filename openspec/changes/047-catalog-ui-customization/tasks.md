@@ -103,15 +103,15 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 10. Icons and colors in the app
 
-- [ ] 10.1 The icon map and its component, in its own chunk. Verify: "An unknown icon name", and the
+- [x] 10.1 The icon map and its component, in its own chunk. Verify: "An unknown icon name", and the
       bundle check's limit.
-- [ ] 10.2 Icons in the sidebar, the table, the entity header and the search. Verify: component tests.
-- [ ] 10.3 The enum label and its ten colors. Verify: "A colored enum value", and a contrast test of
+- [x] 10.2 Icons in the sidebar, the table, the entity header and the search. Verify: component tests.
+- [x] 10.3 The enum label and its ten colors. Verify: "A colored enum value", and a contrast test of
       every color in both themes.
 
 ### 11. Layout in the app (D8)
 
-- [ ] 11.1 The function that resolves view, layout and blueprint into columns. Verify: unit tests of
+- [x] 11.1 The function that resolves view, layout and blueprint into columns. Verify: unit tests of
       the precedence and of stale ids.
 - [ ] 11.2 The table follows the layout. Verify: "A layout hides a column".
 - [ ] 11.3 The column menu. Verify: "Reorder with the keyboard".

@@ -118,6 +118,55 @@ Tailwind's `dark` variant, with the color tokens in `src/index.css`.
 Storage that throws never breaks the theme or the locale: the choice then
 holds for the session only.
 
+## Icons and enum colors
+
+A blueprint, an entity and a property can have an `icon`: a name from the
+list below. The icon shows in the sidebar, on the home page, in the table, on
+the entity page and in the search.
+
+- The API accepts any name. A name that is not in this list draws the default
+  icon, a box.
+- An entity with no icon shows the icon of its blueprint. A search result
+  always shows the icon of its blueprint.
+- A property with no icon shows none.
+
+The names (from [Lucide](https://lucide.dev/icons/), in
+`apps/web/src/lib/icons/icon-map.ts`):
+
+- **Building blocks**: `box`, `boxes`, `package`, `package-open`, `archive`, `component`, `blocks`, `puzzle`, `layers`, `layout-grid`, `layout-dashboard`, `shapes`, `tag`, `tags`, `folder`, `bookmark`, `star`.
+- **Infrastructure**: `server`, `server-cog`, `database`, `database-zap`, `hard-drive`, `cpu`, `container`, `cloud`, `cloud-cog`, `network`, `router`, `ethernet-port`, `cable`, `plug`, `globe`, `wifi`, `satellite`, `rss`, `waypoints`, `share-2`.
+- **Code and applications**: `code`, `code-xml`, `braces`, `terminal`, `binary`, `bug`, `git-branch`, `git-merge`, `git-pull-request`, `git-fork`, `flask-conical`, `function-square`, `webhook`, `app-window`, `monitor`, `laptop`, `smartphone`.
+- **Delivery and operations**: `rocket`, `workflow`, `hammer`, `wrench`, `settings`, `settings-2`, `sliders-horizontal`, `cog`, `infinity`, `repeat`, `refresh-cw`, `play`, `timer`, `clock`, `calendar`, `history`, `milestone`, `flag`, `construction`, `toggle-left`, `ship`, `truck`.
+- **Health and observability**: `activity`, `gauge`, `bell`, `bell-ring`, `siren`, `triangle-alert`, `circle-alert`, `circle-check`, `circle-help`, `info`, `chart-line`, `chart-bar`, `chart-pie`, `trending-up`, `heart-pulse`, `life-buoy`, `eye`, `search`, `scroll-text`, `list-checks`, `target`.
+- **Security**: `shield`, `shield-check`, `shield-alert`, `lock`, `lock-open`, `key`, `key-round`, `fingerprint`, `file-key`, `user-check`, `scale`.
+- **People and organization**: `user`, `users`, `user-cog`, `contact`, `building`, `building-2`, `briefcase`, `house`, `handshake`, `id-card`, `headset`.
+- **Documents and content**: `file`, `file-text`, `file-code`, `file-json`, `book`, `book-open`, `newspaper`, `image`, `video`, `link`, `paperclip`, `clipboard-list`, `clipboard-check`.
+- **Messages**: `mail`, `message-square`, `send`, `phone`, `megaphone`, `inbox`.
+- **Data and intelligence**: `table`, `funnel`, `bot`, `brain`, `sparkles`, `lightbulb`, `zap`.
+- **Business**: `credit-card`, `wallet`, `receipt`, `coins`, `shopping-cart`, `store`, `factory`, `warehouse`, `map`, `map-pin`, `graduation-cap`, `languages`, `palette`, `leaf`.
+
+A property with an `enum` can also have `enumColors`: an object from an enum
+value, written as a string, to a color. The value then shows as a label in
+that color, in the table and on the entity page. A value with no color shows
+as plain text.
+
+The colors are `blue`, `teal`, `green`, `yellow`, `orange`, `red`, `pink`,
+`purple`, `brown` and `gray`.
+
+```json
+{
+  "type": "string",
+  "title": { "en": "Priority" },
+  "icon": "flag",
+  "enum": ["high", "low"],
+  "enumColors": { "high": "red", "low": "gray" }
+}
+```
+
+Each color is a pair of tokens in `src/index.css`, `--enum-<color>-bg` and
+`--enum-<color>-fg`, for the light and the dark theme. A test checks that
+every pair has a contrast of 4.5:1 or more.
+
 ## Content Security Policy
 
 `apps/api` sends one policy on every response
@@ -194,14 +243,18 @@ runs after the build in CI and in `pnpm ci:local`. It fails when:
 - the initial JavaScript is over **350 kB gzip**: every `<script src>` and
   `<link rel="modulepreload">` that `index.html` references, summed (lazy
   chunks, such as the locale files, do not count);
+- the icon library is not in a chunk of its own (`assets/icon-map-*.js`), or
+  `index.html` loads or preloads that chunk;
+- the icon chunk is over **20 kB gzip**;
 - `index.html` has an inline `<script>` or a `<style>` element, or references
   an `http:` or `https:` origin;
 - any file of `dist/` names a Secret-class variable of
   [Secrets](../security/secrets.md);
 - a source file reads `import.meta.env.VITE_*`.
 
-A gitleaks scan of `dist/` runs next to it. The build of 2026-11-21 has about
-287 kB gzip of initial JavaScript, almost all of it the one entry chunk.
+A gitleaks scan of `dist/` runs next to it. The build of 2026-12-22 has about
+292 kB gzip of initial JavaScript, almost all of it the one entry chunk, and
+an icon chunk of about 16 kB gzip.
 
 ## Entity identifiers in URLs
 

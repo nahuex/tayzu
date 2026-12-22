@@ -5,7 +5,8 @@
  * A value renders one raw JSON property value by its blueprint property definition.
  * Every server string is React text, except `url`, `email` and `markdown` values, which
  * go through the safe renderers of `lib/`. A value whose JSON type does not match its
- * definition is shown as JSON text, so it never throws on unexpected data.
+ * definition is shown as JSON text, so it never throws on unexpected data. An enum value
+ * with a color is shown inside its label (047 design D3).
  *
  * Two modes. A table cell (`PropertyCell`) cuts long text to `TRUNCATE_AT` code points,
  * with the full text in a keyboard-reachable tooltip, shows a markdown value as its first
@@ -23,6 +24,7 @@ import { Markdown } from '../lib/markdown.js';
 import { SafeEmailLink, SafeLink } from '../lib/safe-link.js';
 
 import type { PropertyDefinition } from './columns.js';
+import { EnumLabel, enumColorOf } from './enum-label.js';
 
 /** The longest text, in code points, shown without truncation. */
 const TRUNCATE_AT = 100;
@@ -46,8 +48,6 @@ type ScalarKind =
   | 'boolean'
   | 'object'
   | 'unknown';
-
-type CellKind = ScalarKind | { readonly array: ScalarKind };
 
 const STRING_FORMATS: Readonly<Record<string, ScalarKind | undefined>> = Object.assign(
   Object.create(null) as Record<string, ScalarKind | undefined>,
@@ -83,12 +83,11 @@ function scalarKind(schema: unknown): ScalarKind {
   }
 }
 
-function cellKind(schema: unknown): CellKind {
-  if (typeof schema === 'object' && schema !== null) {
-    const { type, items } = schema as { type?: unknown; items?: unknown };
-    if (type === 'array') return { array: scalarKind(items) };
-  }
-  return scalarKind(schema);
+/** The `items` of an array definition, in an object of its own; `undefined` for any other. */
+function arrayItemSchema(schema: unknown): { readonly items: unknown } | undefined {
+  if (typeof schema !== 'object' || schema === null) return undefined;
+  const { type, items } = schema as { type?: unknown; items?: unknown };
+  return type === 'array' ? { items } : undefined;
 }
 
 /** Compact JSON, or an empty string for a value JSON cannot encode. Never throws. */
@@ -171,7 +170,7 @@ function MoreCount({ count }: { readonly count: number }): JSX.Element {
 }
 
 /** One non-array value by its scalar kind; a type mismatch is JSON text. */
-function ScalarValue(props: {
+function PlainValue(props: {
   readonly value: unknown;
   readonly kind: ScalarKind;
   readonly locale: Locale;
@@ -219,6 +218,39 @@ function ScalarValue(props: {
   return <Monospace text={toJson(value)} full={full} />;
 }
 
+/** One non-array value, inside its label when `schema` gives it an enum color. */
+function ScalarValue(props: {
+  readonly value: unknown;
+  readonly schema: unknown;
+  readonly locale: Locale;
+  readonly full: boolean;
+}): JSX.Element {
+  const { value, schema, locale, full } = props;
+  const kind = scalarKind(schema);
+  const color = enumColorOf(schema, value);
+  if (color === undefined) {
+    return <PlainValue value={value} kind={kind} locale={locale} full={full} />;
+  }
+  // A label is inline, so it holds a markdown value as its source text, not as blocks.
+  const inlineKind = kind === 'markdown' ? 'text' : kind;
+  return (
+    <EnumLabel
+      value={<PlainValue value={value} kind={inlineKind} locale={locale} full={full} />}
+      color={color}
+    />
+  );
+}
+
+/** What goes between two array items: a comma, seen only where neither one is a label. */
+function ArraySeparator({ labelled }: { readonly labelled: boolean }): JSX.Element {
+  if (!labelled) return <>{ARRAY_SEPARATOR}</>;
+  return (
+    <>
+      <span className="sr-only">,</span>{' '}
+    </>
+  );
+}
+
 interface PropertyValueProps {
   readonly value: unknown;
   readonly schema: PropertyDefinition;
@@ -234,9 +266,9 @@ export function PropertyValue(
 ): JSX.Element {
   const { value, locale } = props;
   const full = props.full ?? false;
-  const kind = cellKind(props.schema);
-  if (typeof kind === 'string') {
-    return <ScalarValue value={value} kind={kind} locale={locale} full={full} />;
+  const itemSchema = arrayItemSchema(props.schema);
+  if (itemSchema === undefined) {
+    return <ScalarValue value={value} schema={props.schema} locale={locale} full={full} />;
   }
   if (value === null || value === undefined) return <EmptyMarker />;
   if (!Array.isArray(value)) return <Monospace text={toJson(value)} full={full} />;
@@ -244,13 +276,16 @@ export function PropertyValue(
   const items: readonly unknown[] = value;
   const shownCount = full ? items.length : MAX_ARRAY_ITEMS;
   const hidden = items.length - shownCount;
+  const isLabelled = (item: unknown): boolean => enumColorOf(itemSchema.items, item) !== undefined;
   return (
     <>
       {items.slice(0, shownCount).map((item, index) => (
         // Items have no identity of their own, and the list never reorders.
         <span key={index}>
-          {index > 0 && ARRAY_SEPARATOR}
-          <ScalarValue value={item} kind={kind.array} locale={locale} full={full} />
+          {index > 0 && (
+            <ArraySeparator labelled={isLabelled(item) || isLabelled(items[index - 1])} />
+          )}
+          <ScalarValue value={item} schema={itemSchema.items} locale={locale} full={full} />
         </span>
       ))}
       {hidden > 0 && (

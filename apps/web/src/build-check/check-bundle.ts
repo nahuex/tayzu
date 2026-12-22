@@ -10,7 +10,9 @@
  *   replaces those expressions at build time);
  * - `index.html` references an `http:` or `https:` origin (same origin only);
  * - the initial JavaScript, every `<script src>` and `<link rel="modulepreload">` of
- *   `index.html`, exceeds the gzip budget. Lazy chunks do not count.
+ *   `index.html`, exceeds the gzip budget. Lazy chunks do not count;
+ * - the icon library (047 design D2) is not a chunk of its own, `index.html` loads or
+ *   preloads it, or it exceeds its gzip budget.
  *
  * Violations carry a rule and a file path only, never file contents. Run directly
  * (`pnpm --filter @tayzu/web check:bundle`), it checks `apps/web/dist` and exits 1 on
@@ -28,7 +30,9 @@ export type BundleRule =
   | 'secret-name'
   | 'vite-env'
   | 'external-origin'
-  | 'initial-js-size';
+  | 'initial-js-size'
+  | 'icon-chunk'
+  | 'icon-chunk-size';
 
 export interface BundleViolation {
   rule: BundleRule;
@@ -59,7 +63,13 @@ const BYTES_PER_KB = 1000;
 export const INITIAL_JS_BUDGET_KB = 350;
 const INITIAL_JS_BUDGET_BYTES = INITIAL_JS_BUDGET_KB * BYTES_PER_KB;
 
+/** The icon chunk budget, gzip (047 design D2): about 150 icons of `lucide-react`. */
+const ICON_CHUNK_BUDGET_BYTES = 20 * BYTES_PER_KB;
+
 const INDEX_HTML = 'index.html';
+const ASSETS_DIR = 'assets';
+/** The name Vite gives the dynamic import of `src/lib/icons/icon-map.ts`. */
+const ICON_CHUNK = /^assets\/icon-map-[^/]+\.js$/;
 const SECRET_CLASS = 'Secret';
 const CLASS_HEADER = 'Class';
 
@@ -277,6 +287,10 @@ async function isFile(path: string): Promise<boolean> {
   }
 }
 
+async function gzipSize(file: string): Promise<number> {
+  return (await gzipAsync(await readFile(file))).length;
+}
+
 /**
  * The gzip size of the initial JavaScript, summed over distinct files. A reference
  * that cannot be measured (outside the build, or missing) fails closed as a
@@ -299,11 +313,33 @@ async function checkInitialJavaScript(
 
   let totalBytes = 0;
   for (const file of files) {
-    totalBytes += (await gzipAsync(await readFile(file))).length;
+    totalBytes += await gzipSize(file);
   }
   return unmeasurable || totalBytes > INITIAL_JS_BUDGET_BYTES
     ? [{ rule: 'initial-js-size', file: INDEX_HTML }]
     : [];
+}
+
+/** The icon library: a chunk of its own, only loaded on demand, within its budget. */
+async function checkIconChunk(
+  distDir: string,
+  elements: readonly HtmlElement[],
+): Promise<BundleViolation[]> {
+  const chunks = (await listFiles(distDir)).filter((file) => ICON_CHUNK.test(file));
+  if (chunks.length === 0) return [{ rule: 'icon-chunk', file: ASSETS_DIR }];
+
+  const initial = new Set(
+    initialScriptReferences(elements).map((reference) => referencedFile(distDir, reference)),
+  );
+  const violations: BundleViolation[] = [];
+  for (const file of chunks) {
+    const path = resolve(distDir, file);
+    if (initial.has(path)) violations.push({ rule: 'icon-chunk', file: INDEX_HTML });
+    if ((await gzipSize(path)) > ICON_CHUNK_BUDGET_BYTES) {
+      violations.push({ rule: 'icon-chunk-size', file });
+    }
+  }
+  return violations;
 }
 
 async function checkIndexHtml(distDir: string): Promise<BundleViolation[]> {
@@ -321,6 +357,7 @@ async function checkIndexHtml(distDir: string): Promise<BundleViolation[]> {
   if (EXTERNAL_SCHEME.test(html)) violations.push({ rule: 'external-origin', file: INDEX_HTML });
 
   violations.push(...(await checkInitialJavaScript(distDir, elements)));
+  violations.push(...(await checkIconChunk(distDir, elements)));
   return violations;
 }
 

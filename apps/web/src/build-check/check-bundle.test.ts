@@ -11,7 +11,9 @@
  *   | 'secret-name'      // a file of the build names a Secret-class variable of secrets.md
  *   | 'vite-env'         // a source file uses import.meta.env.VITE_*
  *   | 'external-origin'  // index.html references an http: or https: origin
- *   | 'initial-js-size'; // the initial JavaScript exceeds 350 kB gzip
+ *   | 'initial-js-size' // the initial JavaScript exceeds 350 kB gzip
+ *   | 'icon-chunk'      // the icon library is not a chunk of its own, loaded on demand
+ *   | 'icon-chunk-size'; // the icon chunk exceeds 20 kB gzip
  *
  * export interface BundleViolation {
  *   rule: BundleRule;
@@ -38,6 +40,12 @@
  * The initial JavaScript is every script that `index.html` loads: each
  * `<script src>` and each `<link rel="modulepreload" href>`, gzip sizes summed.
  * A chunk only reached through a dynamic `import()` is not initial.
+ *
+ * The icon chunk (`047-catalog-ui-customization` task 10.1, design D2) is
+ * `assets/icon-map-<hash>.js`, the name Vite gives the dynamic import of
+ * `src/lib/icons/icon-map.ts`. A build without it, or whose `index.html` loads it, breaks
+ * `icon-chunk`. Its budget is 20 kB gzip: 150 icons of lucide-react 1.68.0 measured
+ * 15.3 kB in a production build of this app, and 170 icons 17.2 kB.
  *
  * Fixtures (`__fixtures__/`): `clean/` is a whole build (`bundle/`, named so
  * because `.gitignore` drops every `dist/`) plus its sources (`src/`). Every
@@ -108,6 +116,7 @@ const NOT_SECRET_NAMES = [
 const ENTRY_CHUNK = 'assets/index-C1eanAaa.js';
 const PRELOADED_CHUNK = 'assets/vendor-C1eanBbb.js';
 const LAZY_CHUNK = 'assets/route-C1eanDdd.js';
+const ICON_CHUNK = 'assets/icon-map-C1eanEee.js';
 
 /** Comfortably above 350 kB gzip, whether a kB is 1000 or 1024 bytes. */
 const OVER_BUDGET_RANDOM_BYTES = 600_000;
@@ -116,6 +125,9 @@ const UNDER_BUDGET_RANDOM_BYTES = 250_000;
 /** Two of these are over the budget together, while each is under it alone. */
 const HALF_BUDGET_RANDOM_BYTES = 200_000;
 const BUDGET_UPPER_BOUND_BYTES = 350 * 1024;
+/** Just above 20 kB gzip, whether a kB is 1000 or 1024 bytes, and just below it. */
+const ICONS_OVER_BUDGET_RANDOM_BYTES = 22_000;
+const ICONS_UNDER_BUDGET_RANDOM_BYTES = 18_500;
 
 const tempRoots: string[] = [];
 
@@ -315,6 +327,47 @@ describe('checkBundle', () => {
       const lazy = incompressibleModule(OVER_BUDGET_RANDOM_BYTES);
       expect(gzipSize(lazy)).toBeGreaterThan(BUDGET_UPPER_BOUND_BYTES);
       await writeFile(join(tree.distDir, LAZY_CHUNK), lazy);
+
+      expectPass(await check(tree));
+    });
+  });
+
+  describe('the icon chunk (20 kB gzip)', () => {
+    it('fails when the icons are not in a chunk of their own', async () => {
+      const tree = await materialize();
+      await rm(join(tree.distDir, ICON_CHUNK));
+
+      expectOnlyRule(await check(tree), 'icon-chunk');
+    });
+
+    it.each([
+      ['preloads', `<link rel="modulepreload" crossorigin href="/${ICON_CHUNK}" />`],
+      ['loads', `<script type="module" crossorigin src="/${ICON_CHUNK}"></script>`],
+    ])('fails when index.html %s it', async (_verb, element) => {
+      const tree = await materialize();
+      const indexPath = join(tree.distDir, 'index.html');
+      const html = await readFile(indexPath, 'utf8');
+      await writeFile(indexPath, html.replace('</head>', `${element}\n  </head>`));
+
+      expectOnlyRule(await check(tree), 'icon-chunk');
+    });
+
+    it('fails when it exceeds its budget', async () => {
+      const tree = await materialize();
+      const icons = incompressibleModule(ICONS_OVER_BUDGET_RANDOM_BYTES);
+      expect(gzipSize(icons)).toBeGreaterThan(20 * 1024);
+      expect(gzipSize(icons)).toBeLessThan(25_000);
+      await writeFile(join(tree.distDir, ICON_CHUNK), icons);
+
+      expectOnlyRule(await check(tree), 'icon-chunk-size', ICON_CHUNK);
+    });
+
+    it('passes when it is under its budget', async () => {
+      const tree = await materialize();
+      const icons = incompressibleModule(ICONS_UNDER_BUDGET_RANDOM_BYTES);
+      expect(gzipSize(icons)).toBeGreaterThan(17_500);
+      expect(gzipSize(icons)).toBeLessThan(20_000);
+      await writeFile(join(tree.distDir, ICON_CHUNK), icons);
 
       expectPass(await check(tree));
     });

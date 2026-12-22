@@ -16,6 +16,7 @@ import { useTranslation } from 'react-i18next';
 import type { ApiClient } from '../api/client.js';
 import { localizedText, type Locale } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
+import { PropertyLabel } from '../lib/icons/icon-text.js';
 
 import { PropertyValue } from './cells.js';
 import type { PropertyDefinition } from './columns.js';
@@ -39,7 +40,14 @@ function PropertyFields(props: {
   return (
     <>
       {Object.entries(properties).map(([key, definition]) => (
-        <Field key={key} label={localizedText(definition.title, locale)}>
+        <Field
+          key={key}
+          label={
+            <PropertyLabel icon={definition.icon}>
+              {localizedText(definition.title, locale)}
+            </PropertyLabel>
+          }
+        >
           <PropertyValue value={valueOf(values, key)} schema={definition} locale={locale} full />
         </Field>
       ))}

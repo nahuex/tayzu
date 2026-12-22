@@ -23,6 +23,7 @@ import { useApiClient } from '../api/api-client-context.js';
 import { toApiError, type ApiError } from '../api/errors.js';
 import { sidebarBlueprintsQuery, systemLast } from '../app/blueprint-sidebar.js';
 import { currentLocale, localizedText } from '../i18n/i18n.js';
+import { IconText } from '../lib/icons/icon-text.js';
 
 type ErrorMessageKey = 'home.error.forbidden' | 'home.error.server' | 'home.error.rateLimited';
 
@@ -75,7 +76,7 @@ function BlueprintList(): React.JSX.Element | null {
             params={{ blueprint: blueprint.identifier }}
             className="block rounded-md px-2 py-1 hover:bg-muted"
           >
-            {localizedText(blueprint.title, locale)}
+            <IconText icon={blueprint.icon}>{localizedText(blueprint.title, locale)}</IconText>
           </Link>
         </li>
       ))}

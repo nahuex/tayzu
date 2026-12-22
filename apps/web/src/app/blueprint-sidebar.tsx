@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 
 import type { ApiClient } from '../api/client.js';
 import { currentLocale, localizedText } from '../i18n/i18n.js';
+import { IconText } from '../lib/icons/icon-text.js';
 
 /** The page size of the single sidebar call: the catalog's maximum. */
 const SIDEBAR_PAGE_SIZE = 500;
@@ -64,7 +65,7 @@ export function BlueprintSidebar({
               params={{ blueprint: blueprint.identifier }}
               className="block rounded-md px-2 py-1 text-sm hover:bg-muted data-[status=active]:bg-muted data-[status=active]:font-medium"
             >
-              {localizedText(blueprint.title, locale)}
+              <IconText icon={blueprint.icon}>{localizedText(blueprint.title, locale)}</IconText>
             </Link>
           </li>
         ))}
