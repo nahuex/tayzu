@@ -296,3 +296,15 @@ variable "email_domain_verification_values" {
   default     = []
   nullable    = false
 }
+
+variable "email_provider_failure_threshold" {
+  description = "Failures in 15 minutes of tayzu.identity.email.provider_failures, every class but authentication and tls, above which the Sev 2 alert email-provider-failures fires (`050` Observability contract, Q30); tuned in 049."
+  type        = number
+  default     = 5
+  nullable    = false
+
+  validation {
+    condition     = var.email_provider_failure_threshold > 0 && floor(var.email_provider_failure_threshold) == var.email_provider_failure_threshold
+    error_message = "email_provider_failure_threshold must be a positive whole number of failures (050 Observability contract, Q30)."
+  }
+}

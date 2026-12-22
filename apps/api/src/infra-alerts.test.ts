@@ -151,6 +151,10 @@ import {
   alertField,
   BASELINE_2D,
   CSP_QUERY_TIME_RANGE,
+  EMAIL_FAILURE_THRESHOLD_DEFAULT,
+  EMAIL_FAILURE_THRESHOLD_VARIABLE,
+  EMAIL_PROVIDER_ALERTS,
+  EMAIL_PROVIDER_FAILURES,
   GATE_IDS,
   GATE_ROWS,
   ORPHAN_CHECK_JOB,
@@ -195,7 +199,13 @@ import {
   type CollectorRule,
   type CollectorTargets,
 } from './__fixtures__/collector-alerts.js';
-import { loadInfraTree, scenarios, type Scenario } from './__fixtures__/email-infra.js';
+import {
+  environmentFiles,
+  loadInfraTree,
+  moduleCall,
+  scenarios,
+  type Scenario,
+} from './__fixtures__/email-infra.js';
 import {
   JOB_RULES,
   JOB_SCRIPTS,
@@ -210,7 +220,12 @@ import {
   type JobRule,
 } from './__fixtures__/job-alerts.js';
 import { kqlTables, markdownKqlBlocks } from './__fixtures__/kql-tables.js';
-import { REQUIRED_TABLES, retainedTableNames } from './__fixtures__/monitoring-infra.js';
+import {
+  INTERACTIVE_DAYS,
+  REQUIRED_TABLES,
+  TOTAL_DAYS,
+  retainedTableNames,
+} from './__fixtures__/monitoring-infra.js';
 
 const ALERTS_DIR = join(INFRA_DIR, 'alerts');
 const RUNBOOK_PATH = join(REPO_ROOT, 'docs', 'security', 'incident-log-export.md');
@@ -742,6 +757,7 @@ const TASK_GATES = [
   'D8',
   'Q44',
   'Platform',
+  '050-EMAIL',
 ] as const;
 
 function alertsOfGate(gate: string): AlertDefinition[] {
@@ -911,7 +927,10 @@ describe('infra: the gate coverage check is not vacuous (self-test, 046 task 8.5
     expect(new Set(GATE_ROWS.map(({ id }) => id)).size).toBe(GATE_ROWS.length);
     expect(GATE_ROWS.filter(({ requirements }) => requirements.length === 0)).toEqual([]);
     expect(GATE_ROWS.map(({ id }) => id)).toContain('G10 purge failures');
-    expect(GATE_ROWS, 'the 27 rows of "Alert rules (D11)"').toHaveLength(27);
+    expect(
+      GATE_ROWS,
+      'the 27 rows of "Alert rules (D11)" and the two of 050\'s "Alert rules"',
+    ).toHaveLength(29);
   });
 
   it('every name a row requires is declared by a contract module, and every metric a row requires is allowlisted', () => {
@@ -2310,5 +2329,164 @@ describe('infra: the collector loss check is not vacuous (self-test, 046 task 8.
       problems.some((line) => line.includes(problem)),
       `expected a problem containing ${JSON.stringify(problem)}, got:\n${problems.join('\n')}`,
     ).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------------------
+// 050 task 4.8: the email provider alerts (design "Observability contract", Q26 N5).
+// ---------------------------------------------------------------------------------------
+
+/**
+ * `050` task 4.8. The "Alert rules" table of the design's "Observability contract":
+ *
+ * | Signal | Condition | Sev |
+ * | `tayzu.identity.email.provider_failures` with class `authentication` or `tls` | any in 15
+ *   min | 1 |
+ * | `tayzu.identity.email.provider_failures`, any other class | volume above a per-environment
+ *   threshold in 15 min (orchestrator default 5, tuned in `049`) | 2 |
+ *
+ * Q26 (N5): "alert retention equal to the security-log retention".
+ *
+ * ## Contract
+ *
+ * - `infra/alerts/alerts.json` holds `email-provider-authentication` (Sev 1) and
+ *   `email-provider-failures` (Sev 2), both `scheduled_query` alerts of gate `050-EMAIL`
+ *   (`__fixtures__/alert-gates.ts`), with a `PT15M` window, over
+ *   `infra/alerts/email-provider-authentication.kql` and `email-provider-failures.kql`. Their
+ *   rows in `GATE_ROWS` fix the KQL shape: the counter and its
+ *   `tayzu.identity.email.failure_class` attribute read from `AppMetrics` (Q95), the Sev 1
+ *   query holding the literals `"authentication"` and `"tls"`, the Sev 2 query either
+ *   excluding them with `!in (...)` or naming the five other classes.
+ * - "Any": the Sev 1 rule fires on any failure, `GreaterThan` 0.
+ * - "A per-environment threshold": the Sev 2 entry names the root variable
+ *   `email_provider_failure_threshold` in `threshold_variable`; the root declares it, each
+ *   environment's variables file sets it to a positive whole number (the orchestrator default,
+ *   5, until `049` tunes it), the root's `module "alerts"` passes it, and the alerts module
+ *   reads `threshold_variable`.
+ * - "Reads only declared names": every telemetry name of the two entries and their queries is
+ *   declared by a contract module (the 8.4 check, run over the real manifest with the two
+ *   alerts in it), the counter among them.
+ * - Retention: every table the two queries read is, in every scenario of each environment,
+ *   a table the HCL keeps at the 365/730 days of `monitoring-infra.ts`, and those are the days
+ *   of "Security log retention" in `docs/security/data-retention.md` ("365 days interactive
+ *   and 730 days in total").
+ */
+
+const DATA_RETENTION_DOC = join(REPO_ROOT, 'docs', 'security', 'data-retention.md');
+const EMAIL_ALERT_ROWS = Object.values(EMAIL_PROVIDER_ALERTS);
+
+/** The interactive and total days of "Security log retention" in data-retention.md. */
+function securityLogRetention(): { interactive: number; total: number } {
+  const text = readFileSync(DATA_RETENTION_DOC, 'utf8');
+  const start = text.indexOf('\n## Security log retention\n');
+  if (start < 0) throw new Error(`${DATA_RETENTION_DOC} has no "## Security log retention"`);
+  const next = text.indexOf('\n## ', start + 1);
+  const section = (next < 0 ? text.slice(start) : text.slice(start, next)).replace(/\s+/g, ' ');
+  const found = /(\d+) days interactive and (\d+) days in total/.exec(section);
+  if (found === null)
+    throw new Error('"Security log retention" states no interactive and total days');
+  return { interactive: Number(found[1]), total: Number(found[2]) };
+}
+
+function emailAlert(name: string): AlertDefinition | undefined {
+  return realAlerts().alerts.find((alert) => alert.name === name);
+}
+
+describe('infra: the email provider alerts (050 Observability contract, task 4.8)', () => {
+  it('every alert reads only declared names', () => {
+    const directory = realAlerts();
+    expect(
+      directory.alerts.map(({ name }) => name),
+      'the email provider alerts in infra/alerts/alerts.json',
+    ).toEqual(expect.arrayContaining(EMAIL_ALERT_ROWS.map(({ name }) => name)));
+    for (const { name } of EMAIL_ALERT_ROWS) {
+      const alert = emailAlert(name);
+      expect(alert?.signals, `signals of ${name}`).toContain(EMAIL_PROVIDER_FAILURES);
+      expect(
+        telemetryNamesIn(alert === undefined ? '' : queryOf(alert, directory)),
+        `telemetry names of the query of ${name}`,
+      ).toContain(EMAIL_PROVIDER_FAILURES);
+    }
+    expect(
+      undeclaredTelemetryNames(directory, contractVocabulary()),
+      'alerts that reference an undeclared telemetry name',
+    ).toEqual([]);
+    expect(signalTableProblems(directory), 'signals read outside their table (Q95)').toEqual([]);
+  });
+
+  it.each(environmentNames)(
+    '%s: the email provider alerts exist with severities 1 and 2, reading a workspace table whose retention equals the security-log retention of `docs/security/data-retention.md`',
+    (environment) => {
+      const directory = realAlerts();
+      for (const { name, severity } of EMAIL_ALERT_ROWS) {
+        const alert = emailAlert(name);
+        expect(alert, `alert ${name} in infra/alerts/alerts.json`).toBeDefined();
+        if (alert === undefined) continue;
+        expect(
+          {
+            severity: alert.severity,
+            kind: alert.kind,
+            gate: alert.gate,
+            window: alertField(alert, 'window'),
+          },
+          `settings of ${name}`,
+        ).toEqual({ severity, kind: 'scheduled_query', gate: '050-EMAIL', window: 'PT15M' });
+        expect(alert.kind === 'scheduled_query' ? alert.query : '').toBe(`${name}.kql`);
+        expect(alertSettingsProblems(alert), `settings problems of ${name}`).toEqual([]);
+        const tables = kqlTables(queryOf(alert, directory));
+        expect(tables, `tables the query of ${name} reads`).not.toHaveLength(0);
+        expect(
+          tables.filter((table) => !retentionList(environment).has(table)),
+          `tables of ${name} not kept at ${String(INTERACTIVE_DAYS)}/${String(TOTAL_DAYS)} days in ${environment}`,
+        ).toEqual([]);
+      }
+      expect(securityLogRetention(), 'the security-log retention of data-retention.md').toEqual({
+        interactive: INTERACTIVE_DAYS,
+        total: TOTAL_DAYS,
+      });
+    },
+  );
+
+  it('the Sev 1 rule fires on any failure, and its two rows of the gate table are covered', () => {
+    const alert = emailAlert(EMAIL_PROVIDER_ALERTS.authentication.name);
+    expect(alert === undefined ? undefined : alertField(alert, 'operator')).toBe('GreaterThan');
+    expect(alert === undefined ? undefined : alertField(alert, 'threshold')).toBe(0);
+    for (const row of GATE_ROWS.filter(({ gate }) => gate === '050-EMAIL')) {
+      expect(uncoveredRequirements(row, realAlerts()), `row "${row.id}"`).toEqual([]);
+    }
+  });
+
+  it('the Sev 2 rule reads the per-environment threshold variable email_provider_failure_threshold', () => {
+    const alert = emailAlert(EMAIL_PROVIDER_ALERTS.failures.name);
+    expect(alert === undefined ? undefined : alertField(alert, 'threshold_variable')).toBe(
+      EMAIL_FAILURE_THRESHOLD_VARIABLE,
+    );
+    expect(
+      TREE.root.blocks.filter(
+        (block) =>
+          block.type === 'variable' && block.labels[0] === EMAIL_FAILURE_THRESHOLD_VARIABLE,
+      ),
+      `variable "${EMAIL_FAILURE_THRESHOLD_VARIABLE}" of the root`,
+    ).toHaveLength(1);
+    const files = environmentFiles();
+    expect(files.map(({ environment }) => environment)).not.toHaveLength(0);
+    for (const { environment, values } of files) {
+      const value = values[EMAIL_FAILURE_THRESHOLD_VARIABLE];
+      expect(
+        typeof value === 'number' && Number.isInteger(value) && value > 0,
+        `${environment} sets ${EMAIL_FAILURE_THRESHOLD_VARIABLE} to a positive whole number (default ${String(EMAIL_FAILURE_THRESHOLD_DEFAULT)})`,
+      ).toBe(true);
+    }
+    const call = moduleCall(TREE, './modules/alerts');
+    expect(
+      call?.body.attributes.some(({ source }) =>
+        source.includes(`var.${EMAIL_FAILURE_THRESHOLD_VARIABLE}`),
+      ),
+      `module "alerts" is passed var.${EMAIL_FAILURE_THRESHOLD_VARIABLE}`,
+    ).toBe(true);
+    expect(
+      readFileSync(join(INFRA_DIR, 'modules', 'alerts', 'main.tf'), 'utf8'),
+      'the alerts module reads threshold_variable',
+    ).toContain('threshold_variable');
   });
 });

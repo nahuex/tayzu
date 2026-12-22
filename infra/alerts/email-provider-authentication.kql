@@ -1,0 +1,11 @@
+// 050 Observability contract (Sev 1, gate 050-EMAIL): any tayzu.identity.email.provider_failures
+// of class "authentication" or "tls" in the window (PT15M, evaluated every PT5M). The relay
+// refused Tayzu's credentials or its certificate, so no email leaves until someone acts: a page.
+// The counter reaches AppMetrics by its name and its tayzu.identity.email.failure_class
+// attribute as a property (Q95); the query sums the points of the two classes and returns one
+// number, which the rule compares with 0. No attribute value leaves the query.
+AppMetrics
+| where Name == "tayzu.identity.email.provider_failures"
+| extend FailureClass = tostring(Properties["tayzu.identity.email.failure_class"])
+| where FailureClass in ("authentication", "tls")
+| summarize Failures = sum(Sum)

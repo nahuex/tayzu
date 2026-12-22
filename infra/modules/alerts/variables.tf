@@ -49,3 +49,8 @@ variable "metric_target_names" {
   description = "The name of the one resource of each metric namespace a metric alert reads without naming its resource, keyed by namespace (design D11: platform health)."
   type        = map(string)
 }
+
+variable "alert_thresholds" {
+  description = "The per-environment thresholds of the manifest entries that name one in `threshold_variable`, keyed by the root variable's name (`050` Q30)."
+  type        = map(number)
+}

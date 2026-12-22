@@ -75,6 +75,8 @@ import {
   type CheckovReport,
   type CheckovResult,
 } from './__fixtures__/checkov-runner.js';
+import { loadInfraTree, treeFromText, type InfraTree } from './__fixtures__/email-infra.js';
+import { attribute, childBlocks, type Expr, type HclBody } from './__fixtures__/hcl-eval.js';
 
 const POLICY = 'TAYZU_NET_006';
 
@@ -1502,5 +1504,312 @@ describe('infra: the database and the key vault are private (046 D4, Q8, Q70, ta
         links: [],
       });
     });
+  });
+});
+
+/**
+ * `050` task 4.7 (design D8, Resolved decision Q14): egress to the SMTP relay. Scenario
+ * "Submission traffic is not blocked" (`specs/platform-deployment/spec.md`):
+ *
+ * - **WHEN** the network security rules and route tables of an environment's IaC are
+ *   statically checked
+ * - **THEN** no rule denies outbound TCP 587 or 465 from the Container Apps or operator
+ *   subnets, and no workload is configured with port 25
+ *
+ * D8: "no network module change. A static test pins that no NSG rule denies outbound TCP 587
+ * or 465 and that the `container-apps` and `cloud-shell` subnets have no route table, so a
+ * later egress change must update the test deliberately." The port-25 half of the scenario is
+ * D3's and `infra-environments.test.ts`'s (`smtp_port` validation).
+ *
+ * ## Contract (a guard: the current root already meets it)
+ *
+ * - The reading is static, over the parsed root and every module under `infra/modules/`
+ *   (`loadInfraTree`), so it is the same for both environments: no NSG rule depends on a
+ *   variables file.
+ * - A rule is an inline `security_rule` block of an `azurerm_network_security_group`, or an
+ *   `azurerm_network_security_rule` resource. It blocks submission when its `direction` is
+ *   `Outbound` and its `access` is `Deny` (case-insensitive), its `protocol` is `Tcp` or `*`,
+ *   and some `destination_port_range` or `destination_port_ranges` item is `*`, `587`, `465`,
+ *   or a `low-high` range that holds either. Any of those arguments that is not a literal
+ *   string (a variable, an expression) is read as blocking: the reading fails closed. Rules
+ *   are not tied to subnets (an NSG's association is not always static), so any such rule
+ *   anywhere in the tree is a finding.
+ * - A route table on a target subnet: a `route_table_id` on an inline `subnet` block (of an
+ *   `azurerm_virtual_network`) or an `azurerm_subnet` resource whose `name` is
+ *   `container-apps` or `cloud-shell`, or whose name is not a literal; or an
+ *   `azurerm_subnet_route_table_association` whose `subnet_id` names either subnet
+ *   (`container-apps`, `container_apps`, `cloud-shell`, `cloud_shell` in its source text) or
+ *   names neither of the other two (`database`, `private-endpoints`), which fails closed.
+ * - Not vacuous: the real tree holds both target subnets as inline blocks with those literal
+ *   names, and at least one `security_rule` is read; a self-test over inline HCL
+ *   (`treeFromText`) shows each kind of finding and each near miss.
+ */
+
+const SUBMISSION_PORTS = [587, 465] as const;
+const TARGET_SUBNETS = ['container-apps', 'cloud-shell'] as const;
+const NSG = 'azurerm_network_security_group';
+const NSG_RULE = 'azurerm_network_security_rule';
+const VNET = 'azurerm_virtual_network';
+const SUBNET = 'azurerm_subnet';
+const ROUTE_ASSOCIATION = 'azurerm_subnet_route_table_association';
+
+/** The literal string of an expression (a quoted string with no interpolation), or undefined. */
+function literalString(expr: Expr | undefined): string | undefined {
+  if (expr?.kind === 'literal' && typeof expr.value === 'string') return expr.value;
+  if (expr?.kind !== 'template') return undefined;
+  let text = '';
+  for (const part of expr.parts) {
+    if (part.kind !== 'literal') return undefined;
+    text += part.text;
+  }
+  return text;
+}
+
+/** The port expressions a rule reads, each as a literal string or undefined (not literal). */
+function destinationPorts(body: HclBody): (string | undefined)[] {
+  const single = attribute(body, 'destination_port_range');
+  const many = attribute(body, 'destination_port_ranges');
+  const ports: (string | undefined)[] = [];
+  if (single !== undefined) ports.push(literalString(single.expression));
+  if (many !== undefined) {
+    if (many.expression.kind === 'tuple') {
+      ports.push(...many.expression.items.map((item) => literalString(item)));
+    } else {
+      ports.push(undefined);
+    }
+  }
+  return ports;
+}
+
+function coversSubmission(port: string | undefined): boolean {
+  if (port === undefined) return true;
+  const text = port.trim();
+  if (text === '*') return true;
+  const range = /^(\d+)\s*-\s*(\d+)$/.exec(text);
+  if (range !== null) {
+    const low = Number(range[1]);
+    const high = Number(range[2]);
+    return SUBMISSION_PORTS.some((p) => p >= low && p <= high);
+  }
+  return SUBMISSION_PORTS.some((p) => String(p) === text);
+}
+
+/** Literal equal to one of `values` (case-insensitive), or not a literal (fails closed). */
+function mayBe(body: HclBody, name: string, values: readonly string[]): boolean {
+  const found = attribute(body, name);
+  if (found === undefined) return false;
+  const text = literalString(found.expression);
+  return text === undefined || values.includes(text.toLowerCase());
+}
+
+function blocksSubmission(rule: HclBody): boolean {
+  return (
+    mayBe(rule, 'direction', ['outbound']) &&
+    mayBe(rule, 'access', ['deny']) &&
+    mayBe(rule, 'protocol', ['tcp', '*']) &&
+    destinationPorts(rule).some(coversSubmission)
+  );
+}
+
+interface EgressReading {
+  /** Every rule read, `<module>: <resource address> <rule name>`. */
+  readonly rules: string[];
+  /** The rules that deny outbound TCP 587 or 465. */
+  readonly denying: string[];
+  /** The target subnets found, `<module>: <subnet name>`. */
+  readonly targetSubnets: string[];
+  /** Route tables on, or possibly on, a target subnet. */
+  readonly routeTables: string[];
+}
+
+function where(source: string): string {
+  return source === '' ? 'infra (root)' : source;
+}
+
+function readEgress(tree: InfraTree): EgressReading {
+  const reading: EgressReading = { rules: [], denying: [], targetSubnets: [], routeTables: [] };
+  const modules: [string, InfraTree['root']][] = [['', tree.root], ...tree.children];
+  for (const [source, module] of modules) {
+    for (const block of module.blocks) {
+      if (block.type !== 'resource') continue;
+      const [type, name = ''] = block.labels;
+      const address = `${where(source)}: ${type ?? ''}.${name}`;
+      const rules: [string, HclBody][] =
+        type === NSG
+          ? childBlocks(block.body, 'security_rule').map((rule) => [
+              `${address} ${literalString(attribute(rule.body, 'name')?.expression) ?? '(unnamed)'}`,
+              rule.body,
+            ])
+          : type === NSG_RULE
+            ? [[address, block.body]]
+            : [];
+      for (const [label, body] of rules) {
+        reading.rules.push(label);
+        if (blocksSubmission(body)) reading.denying.push(label);
+      }
+      const subnets: [string | undefined, HclBody][] =
+        type === VNET
+          ? childBlocks(block.body, 'subnet').map((subnet) => [
+              literalString(attribute(subnet.body, 'name')?.expression),
+              subnet.body,
+            ])
+          : type === SUBNET
+            ? [[literalString(attribute(block.body, 'name')?.expression), block.body]]
+            : [];
+      for (const [subnetName, body] of subnets) {
+        const target =
+          subnetName === undefined || (TARGET_SUBNETS as readonly string[]).includes(subnetName);
+        if (subnetName !== undefined && target) {
+          reading.targetSubnets.push(`${where(source)}: ${subnetName}`);
+        }
+        if (target && attribute(body, 'route_table_id') !== undefined) {
+          reading.routeTables.push(`${address} subnet ${subnetName ?? '(name not a literal)'}`);
+        }
+      }
+      if (type === ROUTE_ASSOCIATION) {
+        const subnetId = attribute(block.body, 'subnet_id')?.source ?? '';
+        const namesTarget = /container[-_]apps|cloud[-_]shell/.test(subnetId);
+        const namesOther = /database|private[-_]endpoints/.test(subnetId);
+        if (namesTarget || !namesOther) reading.routeTables.push(`${address} (${subnetId})`);
+      }
+    }
+  }
+  return reading;
+}
+
+describe('infra: Submission traffic is not blocked (050 D8, Q14, task 4.7)', () => {
+  const reading = readEgress(loadInfraTree());
+
+  it('no NSG rule denies outbound TCP 587 or 465 and the container-apps and cloud-shell subnets have no route table', () => {
+    expect(reading.denying, 'NSG rules that deny outbound TCP 587 or 465').toEqual([]);
+    expect(reading.routeTables, 'route tables on the container-apps or cloud-shell subnet').toEqual(
+      [],
+    );
+  });
+
+  it('the reading is not vacuous over the real root: it finds both target subnets and reads NSG rules', () => {
+    expect(reading.targetSubnets.map((found) => found.replace(/^.*: /, '')).sort()).toEqual([
+      'cloud-shell',
+      'container-apps',
+    ]);
+    expect(reading.rules, 'NSG rules read from infra/').not.toHaveLength(0);
+  });
+});
+
+describe('infra: the egress reading is not vacuous (self-test over inline HCL, 050 task 4.7)', () => {
+  interface RuleCase {
+    readonly why: string;
+    readonly settings: Readonly<Record<string, string>>;
+  }
+
+  function rule(name: string, settings: Readonly<Record<string, string>>): string {
+    const lines = Object.entries({
+      name: `"${name}"`,
+      priority: '100',
+      direction: '"Outbound"',
+      access: '"Deny"',
+      protocol: '"Tcp"',
+      source_port_range: '"*"',
+      destination_port_range: '"587"',
+      source_address_prefix: '"*"',
+      destination_address_prefix: '"*"',
+      ...settings,
+    })
+      .filter(([, value]) => value !== '')
+      .map(([key, value]) => `    ${key} = ${value}`);
+    return `  security_rule {\n${lines.join('\n')}\n  }`;
+  }
+
+  function nsg(...rules: string[]): string {
+    return `resource "${NSG}" "probe" {\n  name = "probe-nsg"\n${rules.join('\n')}\n}\n`;
+  }
+
+  function denying(root: string, children: Readonly<Record<string, string>> = {}): string[] {
+    return readEgress(treeFromText(root, children)).denying;
+  }
+
+  function routed(root: string): string[] {
+    return readEgress(treeFromText(root, {})).routeTables;
+  }
+
+  it.each<RuleCase>([
+    { why: 'outbound TCP 587', settings: {} },
+    { why: 'outbound TCP 465', settings: { destination_port_range: '"465"' } },
+    { why: 'any port', settings: { destination_port_range: '"*"' } },
+    { why: 'a range that holds 587', settings: { destination_port_range: '"500-600"' } },
+    { why: 'a range that holds 465', settings: { destination_port_range: '"400-470"' } },
+    {
+      why: 'a list that holds 465',
+      settings: { destination_port_range: '', destination_port_ranges: '["443", "465"]' },
+    },
+    { why: 'any protocol', settings: { protocol: '"*"' } },
+    { why: 'lower-case values', settings: { direction: '"outbound"', access: '"deny"' } },
+    { why: 'a port that is not a literal', settings: { destination_port_range: 'var.port' } },
+    { why: 'an access that is not a literal', settings: { access: 'var.access' } },
+  ])('finds a rule that denies $why', ({ settings }) => {
+    expect(denying(nsg(rule('probe', settings)))).toEqual([
+      'infra (root): azurerm_network_security_group.probe probe',
+    ]);
+  });
+
+  it.each<RuleCase>([
+    { why: 'an inbound deny on 587', settings: { direction: '"Inbound"' } },
+    { why: 'an outbound allow on 587', settings: { access: '"Allow"' } },
+    { why: 'an outbound UDP deny on 587', settings: { protocol: '"Udp"' } },
+    { why: 'an outbound deny on 443', settings: { destination_port_range: '"443"' } },
+    {
+      why: 'an outbound deny on a range without 587 or 465',
+      settings: { destination_port_range: '"588-1000"' },
+    },
+    { why: 'an outbound deny on port 25', settings: { destination_port_range: '"25"' } },
+  ])('passes $why', ({ settings }) => {
+    expect(denying(nsg(rule('probe', settings)))).toEqual([]);
+  });
+
+  it('finds a standalone azurerm_network_security_rule in a module', () => {
+    const text = `resource "${NSG_RULE}" "deny_smtp" {\n  name = "deny-smtp"\n  direction = "Outbound"\n  access = "Deny"\n  protocol = "Tcp"\n  destination_port_range = "465"\n}\n`;
+    expect(denying('', { './modules/network': text })).toEqual([
+      './modules/network: azurerm_network_security_rule.deny_smtp',
+    ]);
+  });
+
+  it.each(TARGET_SUBNETS)('finds a route table on the inline %s subnet', (name) => {
+    const text = `resource "${VNET}" "this" {\n  subnet {\n    name = "${name}"\n    route_table_id = azurerm_route_table.egress.id\n  }\n}\n`;
+    expect(routed(text)).toEqual([`infra (root): azurerm_virtual_network.this subnet ${name}`]);
+  });
+
+  it('finds a route table on an azurerm_subnet named cloud-shell, and on a subnet whose name is not a literal', () => {
+    const text = [
+      `resource "${SUBNET}" "shell" {\n  name = "cloud-shell"\n  route_table_id = "rt"\n}\n`,
+      `resource "${SUBNET}" "other" {\n  name = var.subnet_name\n  route_table_id = "rt"\n}\n`,
+    ].join('\n');
+    expect(routed(text)).toHaveLength(2);
+  });
+
+  it('finds a route table association to a target subnet, or to a subnet it cannot tell', () => {
+    const text = [
+      `resource "${ROUTE_ASSOCIATION}" "apps" {\n  subnet_id = module.network.container_apps_subnet_id\n  route_table_id = "rt"\n}\n`,
+      `resource "${ROUTE_ASSOCIATION}" "unknown" {\n  subnet_id = var.subnet_id\n  route_table_id = "rt"\n}\n`,
+    ].join('\n');
+    expect(routed(text)).toHaveLength(2);
+  });
+
+  it('passes a route table on the database or private-endpoints subnet, and the target subnets without one', () => {
+    const text = [
+      `resource "${VNET}" "this" {`,
+      '  subnet {\n    name = "container-apps"\n  }',
+      '  subnet {\n    name = "cloud-shell"\n  }',
+      '  subnet {\n    name = "database"\n    route_table_id = "rt"\n  }',
+      '}',
+      `resource "${ROUTE_ASSOCIATION}" "db" {\n  subnet_id = module.network.database_subnet_id\n  route_table_id = "rt"\n}`,
+      `resource "${ROUTE_ASSOCIATION}" "pe" {\n  subnet_id = module.network.private_endpoints_subnet_id\n  route_table_id = "rt"\n}`,
+      '',
+    ].join('\n');
+    const result = readEgress(treeFromText(text, {}));
+    expect(result.routeTables).toEqual([]);
+    expect(result.targetSubnets).toEqual([
+      'infra (root): container-apps',
+      'infra (root): cloud-shell',
+    ]);
   });
 });

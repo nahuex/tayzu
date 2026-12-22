@@ -344,6 +344,12 @@ module "alerts" {
   # local.workspace_name (design D10, D11).
   log_analytics_workspace_id = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.OperationalInsights/workspaces/${local.workspace_name}"
 
+  # The thresholds a manifest entry names in `threshold_variable`, by the
+  # root variable's name (050 Q30).
+  alert_thresholds = {
+    email_provider_failure_threshold = var.email_provider_failure_threshold
+  }
+
   # The metric alerts' targets that the manifest does not name, by namespace:
   # names, not module outputs, for the same Checkov rendering reason as the
   # vault's id. The Front Door profile's name is the edge module's.

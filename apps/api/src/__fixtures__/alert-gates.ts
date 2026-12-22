@@ -25,7 +25,9 @@
  *     https://registry.terraform.io/providers/hashicorp/azurerm/latest/docs/resources/monitor_metric_alert
  * - `gate`: one of `GATE_IDS`. The prune row of the table, "Q41 of `048`", is the gate
  *   `048-Q41` (Q98; this change has a Q41 of its own); "Platform" is `Platform`; every other
- *   gate is written as in the table (`G7` ... `G13`, `H2`, `N16`, `D8`, `Q44`).
+ *   gate is written as in the table (`G7` ... `G13`, `H2`, `N16`, `D8`, `Q44`). The two
+ *   rules of `050`'s "Observability contract" (its "Alert rules" table names no gate) are the
+ *   gate `050-EMAIL`.
  * - `query_time_range_override` (optional, scheduled queries only): the rule's query time
  *   range when it differs from its window (Q97: the CSP rule's `P2D`), an ISO 8601 duration the
  *   provider accepts (`PT5M` ... `PT6H`, `P1D`, `P2D`), not shorter than the window.
@@ -101,6 +103,7 @@ export const GATE_IDS = [
   'D8',
   'Q44',
   'Platform',
+  '050-EMAIL',
 ] as const;
 
 export type GateId = (typeof GATE_IDS)[number];
@@ -170,6 +173,18 @@ export const CSP_QUERY_TIME_RANGE = 'P2D';
 export const ORPHAN_MARKER_EVENT = 'catalog.security.org_deletion_orphan_marker';
 /** The D19 job, as `infra/workloads.json` names it. */
 export const ORPHAN_CHECK_JOB = 'tayzu-orphan-marker-check';
+
+/** `050` "Observability contract": the SMTP adapter's failure counter and its class attribute. */
+export const EMAIL_PROVIDER_FAILURES = 'tayzu.identity.email.provider_failures';
+export const EMAIL_FAILURE_CLASS = 'tayzu.identity.email.failure_class';
+/** `050`: the two alert rules, by manifest name, and the Sev 2 rule's per-environment threshold. */
+export const EMAIL_PROVIDER_ALERTS = {
+  authentication: { name: 'email-provider-authentication', severity: 1 },
+  failures: { name: 'email-provider-failures', severity: 2 },
+} as const;
+export const EMAIL_FAILURE_THRESHOLD_VARIABLE = 'email_provider_failure_threshold';
+/** The orchestrator default of the threshold (tuned in `049`). */
+export const EMAIL_FAILURE_THRESHOLD_DEFAULT = 5;
 
 /** The actor attribute key of `auth.security.active_organization_rejected` (G13, Q98). */
 export const ACTOR_ATTRIBUTE: string = (() => {
@@ -532,6 +547,45 @@ export const GATE_ROWS: readonly GateRow[] = [
         ],
       },
       { label: 'Front Door origin health', anyOf: [metric(FRONT_DOOR, 'OriginHealthPercentage')] },
+    ],
+  },
+  // `050` "Observability contract", "Alert rules": the two rules on the SMTP adapter's counter.
+  {
+    id: '050 email provider authentication or TLS',
+    gate: '050-EMAIL',
+    severity: 1,
+    condition: `${EMAIL_PROVIDER_FAILURES} with class authentication or tls, any in 15 min`,
+    window: 'PT15M',
+    requirements: [
+      {
+        label: `${EMAIL_PROVIDER_FAILURES} {${EMAIL_FAILURE_CLASS}=authentication, tls}`,
+        anyOf: [signals([EMAIL_PROVIDER_FAILURES, EMAIL_FAILURE_CLASS], ['authentication', 'tls'])],
+      },
+    ],
+  },
+  {
+    id: '050 email provider failures',
+    gate: '050-EMAIL',
+    severity: 2,
+    condition: `${EMAIL_PROVIDER_FAILURES}, any other class, volume above a per-environment threshold in 15 min`,
+    window: 'PT15M',
+    requirements: [
+      {
+        label: `${EMAIL_PROVIDER_FAILURES}, every class but authentication and tls`,
+        anyOf: [
+          // Excludes the Sev 1 classes: `!in ("authentication", "tls")`.
+          signals(
+            [EMAIL_PROVIDER_FAILURES, EMAIL_FAILURE_CLASS],
+            ['authentication', 'tls'],
+            /!in~?\s*\(/,
+          ),
+          // Or names every other class.
+          signals(
+            [EMAIL_PROVIDER_FAILURES, EMAIL_FAILURE_CLASS],
+            ['timeout', 'connection', 'transient_rejection', 'permanent_rejection', 'other'],
+          ),
+        ],
+      },
     ],
   },
 ];

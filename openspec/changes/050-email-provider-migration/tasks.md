@@ -201,10 +201,10 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       `infra-network.test.ts` "every resource of the root is in the environment's region, with no
       exception" and `infra-email.test.ts` "no Microsoft.Communication resource and no ACS policy
       remain".
-- [ ] 4.7 Egress (D8, Q14). Verify: `infra-network.test.ts` "no NSG rule denies outbound TCP 587 or
+- [x] 4.7 Egress (D8, Q14). Verify: `infra-network.test.ts` "no NSG rule denies outbound TCP 587 or
       465 and the container-apps and cloud-shell subnets have no route table" (spec "Submission
       traffic is not blocked").
-- [ ] 4.8 The two alert rules of the Observability contract in `infra/alerts/alerts.json`,
+- [x] 4.8 The two alert rules of the Observability contract in `infra/alerts/alerts.json`,
       `email-provider-authentication.kql` and `email-provider-failures.kql`, with their entries in
       `apps/api/src/__fixtures__/alert-gates.ts` and the threshold variable. Verify:
       `infra-alerts.test.ts` "every alert reads only declared names" and "the email provider alerts

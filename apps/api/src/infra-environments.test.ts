@@ -140,6 +140,18 @@ const COMMITTED_RELAY_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * `050` task 4.8 (design "Observability contract"): the Sev 2 email provider alert's
+ * per-environment threshold is a committed number, not a notification address, although its name
+ * holds `email`. Exactly this key is exempt from the key-name and address-variable rules; its
+ * value is still scanned by value shape.
+ */
+const COMMITTED_ALERT_KEYS: ReadonlySet<string> = new Set(['email_provider_failure_threshold']);
+
+function isCommittedKey(name: string): boolean {
+  return COMMITTED_RELAY_KEYS.has(name) || COMMITTED_ALERT_KEYS.has(name);
+}
+
+/**
  * Key names that name an input D1 says is supplied at plan time and never committed: the
  * public host name, the notification addresses, the budget amounts and the Visma Connect
  * client id. Matched on the snake_case key split into words.
@@ -234,7 +246,7 @@ function uncommittedInputFindings(record: Record<string, unknown>): string[] {
     record,
     '',
     (key, path) => {
-      if (path === key && COMMITTED_RELAY_KEYS.has(key)) return;
+      if (path === key && isCommittedKey(key)) return;
       const words = key.toLowerCase().split(/[_-]+/);
       for (const { input, words: pattern } of UNCOMMITTED_KEY_WORDS) {
         if (words.some((word) => pattern.test(word)))
@@ -669,9 +681,12 @@ function nameWords(name: string): string[] {
 const ADDRESS_WORDS = /^(email|emails|address|addresses)$/;
 const BUDGET_WORDS = /^(budget|budgets|amount|amounts)$/;
 
-/** `050` D8: the recipient-domain allowlist names domains, not an address (`COMMITTED_RELAY_KEYS`). */
+/**
+ * `050` D8: the recipient-domain allowlist names domains, not an address (`COMMITTED_RELAY_KEYS`);
+ * `050` task 4.8: the email provider failure threshold is a number (`COMMITTED_ALERT_KEYS`).
+ */
 function isAddressVariable(name: string): boolean {
-  if (COMMITTED_RELAY_KEYS.has(name)) return false;
+  if (isCommittedKey(name)) return false;
   return nameWords(name).some((word) => ADDRESS_WORDS.test(word));
 }
 
@@ -787,6 +802,21 @@ describe('infra/environments: the address rule is not vacuous', () => {
     expect(isAddressVariable('email_domain_verification_values')).toBe(false);
     expect(isAddressVariable('email_recipient_address')).toBe(true);
     expect(isBudgetVariable('api_max_replicas')).toBe(false);
+  });
+
+  it('exempts exactly the email provider failure threshold, and still catches an email-named address (050 task 4.8)', () => {
+    expect(isAddressVariable('email_provider_failure_threshold')).toBe(false);
+    expect(isAddressVariable('email_provider_failure_address')).toBe(true);
+    expect(isAddressVariable('email_provider_owner_email')).toBe(true);
+    expect(isAddressVariable('email_failure_threshold')).toBe(true);
+    expect(uncommittedInputFindings({ email_provider_failure_threshold: 5 })).toEqual([]);
+    expect(uncommittedInputFindings({ email_provider_failure_contact: 'x' })).toEqual([
+      'email_provider_failure_contact: key names a notification address',
+    ]);
+    expect(
+      uncommittedInputFindings({ nested: { email_provider_failure_threshold: 5 } }),
+      'the exemption is for the top-level key only',
+    ).toEqual(['nested.email_provider_failure_threshold: key names a notification address']);
   });
 
   it('refuses a variable that is not sensitive, or that has a default', () => {
