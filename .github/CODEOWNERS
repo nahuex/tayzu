@@ -4,6 +4,9 @@
 /.github/CODEOWNERS @nahuex
 /apps/api/scripts/** @nahuex
 
+# The CI and rehearsal scripts, and the SQL files that prepare the database (049 Q33).
+/scripts/** @nahuex
+
 # The IaC, the runtime configuration, the application image (046 task 1.4) and the
 # install hook that shapes its dependency tree (046 Q61).
 /infra/** @nahuex

@@ -1,6 +1,8 @@
-// Gate G-TEL-NO-CLIENT-ADDRESS-URL-QUERY (049 design D8). A pass is WithClientAddress and
-// WithUrlQuery at zero in every row, with a row for each table the rehearsal wrote to: TotalRows
-// shows that telemetry arrived, so an empty result is not a pass.
+// Gate G-TEL-NO-CLIENT-ADDRESS-URL-QUERY (049 design D8). A pass is every With* count at
+// zero in every row, with a row for each table the rehearsal wrote to: TotalRows shows that
+// telemetry arrived, so an empty result is not a pass.
+// The counts cover the attributes the collector deletes, with their older names, and what Azure
+// Monitor fills by itself: ClientIP (0.0.0.0 is its masked value) and the query of a Url (Q35).
 // Set the range to the rehearsal window. Only counts leave the query.
 let From = ago(1d);
 let To = now();
@@ -9,6 +11,9 @@ union withsource=SourceTable AppRequests, AppDependencies, AppTraces, AppExcepti
 | summarize
     TotalRows = count(),
     WithClientAddress = countif(isnotempty(tostring(Properties["client.address"]))),
-    WithUrlQuery = countif(isnotempty(tostring(Properties["url.query"])))
+    WithOlderClientAddress = countif(isnotempty(tostring(Properties["http.client_ip"])) or isnotempty(tostring(Properties["net.sock.peer.addr"]))),
+    WithClientIP = countif(isnotempty(ClientIP) and ClientIP != "0.0.0.0"),
+    WithUrlQuery = countif(isnotempty(tostring(Properties["url.query"]))),
+    WithQueryInUrl = countif(Url contains "?")
     by SourceTable
 | order by SourceTable asc

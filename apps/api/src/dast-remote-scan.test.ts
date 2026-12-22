@@ -11,6 +11,7 @@
  *
  * - `DAST_REMOTE_URL`: an https origin; anything else is refused, naming the variable and not
  *   its value, before any container or probe runs.
+ * - `DAST_REMOTE_ENVIRONMENT`: exactly `sandbox` (design Q33), checked before anything runs.
  * - `DAST_REMOTE_ORIGIN`: required (design Q24), the allowed browser origin the probe sends (`ZAP_SEED_ORIGIN`).
  * - `DAST_REMOTE_KNOWN_EMAIL`: required, given to the probe as `ZAP_SEED_ADMIN_EMAIL`
  *   (`dast-probe.ts` falls back to the local seed's address without it); never an argument,
@@ -97,6 +98,7 @@ function dast(
       HOME: dir,
       STUB_DIR: dir,
       DAST_STATE_DIR: state,
+      DAST_REMOTE_ENVIRONMENT: 'sandbox',
       DAST_REMOTE_URL: REMOTE,
       DAST_REMOTE_ORIGIN: ORIGIN,
       DAST_REMOTE_KNOWN_EMAIL: EMAIL,
@@ -213,6 +215,17 @@ describe('dast.sh remote-scan (049 task 4.5)', () => {
     expect(run.output).toContain('DAST_REMOTE_URL');
     expect(run.output).not.toContain('remote-canary');
   });
+
+  it.each([undefined, '', 'production', 'Sandbox', 'sandbox ', 'sandbox-production'])(
+    'refuses to start unless DAST_REMOTE_ENVIRONMENT is exactly sandbox (%j, Q33)',
+    (value) => {
+      const run = dast('remote-scan', { DAST_REMOTE_ENVIRONMENT: value });
+
+      expect(run.status).not.toBe(0);
+      expect(run.calls).toEqual([]);
+      expect(run.output).toContain('DAST_REMOTE_ENVIRONMENT');
+    },
+  );
 
   it.each(
     ['DAST_REMOTE_ORIGIN', 'DAST_REMOTE_KNOWN_EMAIL'].flatMap((name) => [

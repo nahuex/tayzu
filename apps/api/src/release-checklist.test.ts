@@ -333,7 +333,12 @@ const RUNNING = [
   'G-COLLECTOR-INGESTION',
   'G-COLLECTOR-OUTAGE-QUEUE',
 ];
+/** They open step 5: they create the first organization and user (Q30). */
+const FIRST_USER = ['G-PLAT-BOOTSTRAP-CLI-JIT', 'G-DB-USER-BACKFILL-RECONCILE'];
+/** The two telemetry gates that need a user: a sign-in, and a Cerbos decision (Q30). */
+const NEED_A_USER = ['G-TEL-NO-THIRD-PARTY-ERROR-TEXT', 'G-TEL-RECORDS-RETENTION'];
 const UNMOUNTED = [
+  ...FIRST_USER,
   'G-EDGE-TLS-HSTS',
   'G-EDGE-DNS-DDOS',
   'G-EDGE-XFF-SPOOF',
@@ -353,8 +358,6 @@ const UNMOUNTED = [
   'G-EMAIL-SMTP-ROTATION',
   'G-EMAIL-SPF-DKIM-DMARC',
   'G-EMAIL-TRACKING-OFF',
-  'G-PLAT-BOOTSTRAP-CLI-JIT',
-  'G-DB-USER-BACKFILL-RECONCILE',
   'G-ID-TEST-ENVIRONMENT-RUN',
   'G-ID-LOGOUT-JWT-TYP',
   'G-ID-SID-SUB-DECISION',
@@ -454,6 +457,16 @@ const DEPENDENCIES: readonly Dependency[] = [
   // Step 5, everything provable with the routes unmounted.
   { gates: UNMOUNTED, after: RUNNING, why: 'they observe a platform that already runs' },
   {
+    gates: NEED_A_USER,
+    after: FIRST_USER,
+    why: 'one forces a sign-in, the other reads a decision no anonymous request produces (Q30)',
+  },
+  {
+    gates: UNMOUNTED.filter((id) => ![...FIRST_USER, ...NEED_A_USER].includes(id)),
+    after: FIRST_USER,
+    why: 'the bootstrap CLI, the backfill and the reconcile open step 5 (Q30)',
+  },
+  {
     gates: ['G-EMAIL-SMTP-ROTATION', 'G-EMAIL-SPF-DKIM-DMARC', 'G-EMAIL-TRACKING-OFF'],
     after: ['G-EMAIL-SMTP-SMOKE'],
     why: 'the smoke is the first send, and the received message is their evidence',
@@ -539,6 +552,11 @@ const DEPENDENCIES: readonly Dependency[] = [
     why: 'the bootstrap CLI creates the first organization and user',
   },
   {
+    gates: ['G-TEL-RECORDS-RETENTION-PROD'],
+    after: ['G-PLAT-BOOTSTRAP-CLI-JIT-PROD'],
+    why: 'it reads a decision no anonymous request produces (Q30)',
+  },
+  {
     gates: ['G-REL-FULL-SSA'],
     after: PRODUCTION_GATES.filter((id) => id !== 'G-REL-FULL-SSA' && id !== 'G-MOUNT-PRODUCTION'),
     why: 'it assesses the deployed state, with only the mount left',
@@ -580,6 +598,17 @@ const ROW_TEXT: [string, string, RegExp[]][] = [
     'the role passwords generated in the operator path at 128 bits or more and never pasted (N22)',
     'G-DB-ROLE-PASSWORDS',
     [/operator path/i, /\b128\b/, /never pasted/i, /Key Vault/],
+  ],
+  [
+    'the forced constraint and its removal, in the sandbox only (049 Q30)',
+    'G-TEL-NO-THIRD-PARTY-ERROR-TEXT',
+    [
+      /CHECK \(false\) NOT VALID/,
+      /\bauth\.session\b/,
+      /\btayzu_migrator\b/,
+      /\bdrop(?:s|ped)?\b|\bremov(?:e|es|ed|al)\b/i,
+      /\bsandbox only\b|\bonly in the sandbox\b/i,
+    ],
   ],
   [
     'the relay vendor acceptance (050 OQ1)',
@@ -928,6 +957,43 @@ describe('release checklist and rehearsal runbook (046 task 12.1, amended by 049
     expect(rolesAfterMigration(allRows())).toEqual([]);
   });
 
+  it('Gates that need a user follow the bootstrap', () => {
+    const [bootstrap = Number.NaN, backfill = Number.NaN] = FIRST_USER.map(orderOf);
+    expect(bootstrap).toBeLessThan(backfill);
+    for (const id of UNMOUNTED.filter((gate) => !FIRST_USER.includes(gate))) {
+      expect(backfill, `${id} after the first user`).toBeLessThan(orderOf(id));
+    }
+  });
+
+  it('the client address gate asks for every count at zero (049 Q35)', () => {
+    const evidence = rowsOf('G-TEL-NO-CLIENT-ADDRESS-URL-QUERY')[0]?.evidence;
+    expect(evidence).toMatch(/\bevery count\b[^.]*\bzero\b/i);
+    expect(evidence).not.toMatch(/\bboth counts\b/i);
+  });
+
+  it('forces no database error in production (049 Q30)', () => {
+    const production = gateTables(CHECKLIST).flat();
+    expect(production.length).toBeGreaterThan(0);
+    expect(production.filter((r) => /CHECK \(false\)/i.test(r.text)).map(show)).toEqual([]);
+  });
+
+  it.each(['G-PLAT-OPERATOR-PATH-PIM', 'G-PLAT-OPERATOR-PATH-PIM-PROD'])(
+    "%s records the operator group's role on the vault of its environment (049 Q31)",
+    (id) => {
+      expect(rowsOf(id)[0]?.evidence).toMatch(/\bKey Vault Secrets Officer\b[^.]*\bvault\b/i);
+    },
+  );
+
+  it('docs/security/secrets.md lists the Key Vault role of the operator group (049 Q31)', () => {
+    const assignments = readFileSync(repoFile('docs/security/secrets.md'), 'utf8')
+      .split('\n')
+      .filter((line) => line.startsWith('|'))
+      .map((line) => line.split('|').map((cell) => cell.trim()))
+      .filter(([, who = '', role = '']) => /operator group/i.test(who) && /Key Vault/.test(role));
+    expect(assignments.map(([, , role]) => role)).toEqual(['Key Vault Secrets Officer']);
+    expect(assignments[0]?.[3]).toMatch(/\bvault\b/i);
+  });
+
   it('Only the gates that need the routes follow the sandbox mount', () => {
     expect(afterSandboxMount(allRows())?.sort()).toEqual([...ROUTE_BOUND].sort());
   });
@@ -1014,6 +1080,11 @@ describe('the order checks find a wrong order', () => {
     ['G-INGRESS-N8', 'G-DB-FIRST-MIGRATION'],
     ['G-INGRESS-N8-PROD', 'G-REL-MIGRATIONS-0016-0018'],
     ['G-APPLY-PRODUCTION-INFRASTRUCTURE', 'G-ID-VISMA-PRODUCTION-CLIENT'],
+    ['G-DB-USER-BACKFILL-RECONCILE', 'G-PLAT-BOOTSTRAP-CLI-JIT'],
+    ['G-TEL-NO-THIRD-PARTY-ERROR-TEXT', 'G-DB-USER-BACKFILL-RECONCILE'],
+    ['G-TEL-RECORDS-RETENTION', 'G-DB-USER-BACKFILL-RECONCILE'],
+    ['G-TEL-RECORDS-RETENTION-PROD', 'G-PLAT-BOOTSTRAP-CLI-JIT-PROD'],
+    ['G-EDGE-TLS-HSTS', 'G-DB-USER-BACKFILL-RECONCILE'],
     ['G-MOUNT-SANDBOX', 'G-ID-TEST-ENVIRONMENT-RUN'],
     ['G-MOUNT-SANDBOX', 'G-ID-SSO-BACKCHANNEL-SCANS'],
     ['G-MOUNT-SANDBOX', 'G-ID-044-GATE-1'],

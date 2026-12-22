@@ -428,7 +428,7 @@ jobs:
       # digest, so that a single `--yaml` update makes one revision run both
       # (J2); the collector app's YAML gets its one image the same way (Q114).
       # `yq` is the mikefarah v4 binary preinstalled on GitHub's Ubuntu runners;
-      # nothing is installed for it.
+      # nothing is installed for it, and its version is printed for G-RWF-YQ-V4.
       #
       # `show` returns the secrets without their values, so
       # `.properties.configuration.secrets` is removed and the update leaves the
@@ -439,6 +439,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          yq --version
           export APP_IMAGE="$REGISTRY/tayzu-api@${APP_DIGEST}"
           export SIDECAR_IMAGE="$REGISTRY/tayzu-cerbos@${SIDECAR_DIGEST}"
           export COLLECTOR_IMAGE="$REGISTRY/tayzu-otel-collector@${COLLECTOR_DIGEST}"
@@ -481,7 +482,8 @@ jobs:
 
       # J1: the migrations run first; anything but success stops the release
       # before any job or the API moves to the new image. Every update below
-      # discards its output, which is the whole resource (049 D7).
+      # discards its output, which is the whole resource (049 D7). Each new status
+      # is printed once, the evidence of G-RWF-EXECUTION-STATUS-NAMES (049 Q32).
       - name: Run the migrations and wait for them
         shell: bash
         run: |
@@ -490,10 +492,15 @@ jobs:
             --output none --yaml "$RUNNER_TEMP/revisions/tayzu-migrate.yaml"
           execution="$(az containerapp job start --name tayzu-migrate \
             --resource-group "$RESOURCE_GROUP" --query name --output tsv)"
+          previous=''
           for _ in $(seq 1 120); do
             status="$(az containerapp job execution show --name tayzu-migrate \
               --resource-group "$RESOURCE_GROUP" --job-execution-name "$execution" \
               --query properties.status --output tsv)"
+            if [ "$status" != "$previous" ]; then
+              echo "Migration status: $status"
+              previous="$status"
+            fi
             case "$status" in
               Succeeded) exit 0 ;;
               Running | Processing | Unknown) sleep 10 ;;
@@ -532,6 +539,9 @@ jobs:
           az containerapp update --name tayzu-api --resource-group "$RESOURCE_GROUP" \
             --output none --yaml "$RUNNER_TEMP/revisions/tayzu-api.yaml"
 
+      # The log gets the HTTP status and never the body (049 Q32).
       - name: Smoke request through Front Door
         shell: bash
-        run: curl --fail --silent --show-error --max-time 30 "https://${PUBLIC_HOST}/healthz"
+        run: |
+          curl --fail --silent --show-error --max-time 30 --output /dev/null \
+            --write-out 'HTTP %{http_code}\n' "https://${PUBLIC_HOST}/healthz"

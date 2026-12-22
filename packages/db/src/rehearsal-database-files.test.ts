@@ -12,8 +12,14 @@
  * grant option) and `CREATE` on the schema `public`. Nothing else."
  *
  * PostgreSQL logs a failed statement with its text, so roles are created first, and a
- * password appears only in the `ALTER ROLE` that sets it.
+ * verifier appears only in the `ALTER ROLE` that sets it.
+ *
+ * Task 3.6 (Q29), "The server never receives a password in clear": both files take SCRAM
+ * verifiers (`TAYZU_*_VERIFIER`), which `scram-verifier.mjs` computes in the operator's shell
+ * with `node:crypto` only.
  */
+import { spawnSync } from 'node:child_process';
+import { createHash, createHmac, pbkdf2Sync, randomUUID } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,7 +91,8 @@ function migrationRoles(): Map<string, string> {
 }
 
 /** What both files share: the stop on error and how each role gets its password. */
-function commonProblems(sql: string, roles: ReadonlyMap<string, string>): string[] {
+function commonProblems(text: string, roles: ReadonlyMap<string, string>): string[] {
+  const sql = withoutComments(text);
   const problems: string[] = [];
   const created = createdRoles(sql);
   const firstChange = sql.search(/\bCREATE\s+(?:ROLE|DATABASE)\b/i);
@@ -116,6 +123,8 @@ function commonProblems(sql: string, roles: ReadonlyMap<string, string>): string
   const known = [...roles.values()];
   for (const v of variables) if (!known.includes(v.env)) problems.push(`unknown ${v.env}`);
 
+  if (/\bTAYZU_\w+_PASSWORD\b/.test(text)) problems.push('it names a password variable');
+
   // A password is a psql variable, never a literal, and appears only where it is set. The one
   // exception is a `SELECT ... \gset` that checks for an empty value: it cannot fail.
   if (/\b(?:CREATE|ALTER)\s+(?:ROLE|USER)\b[^;]*\bPASSWORD\s+(?!:'\w+'\s*;)/i.test(sql)) {
@@ -138,13 +147,13 @@ function commonProblems(sql: string, roles: ReadonlyMap<string, string>): string
   return problems;
 }
 
-const envOf = (role: string): string => `${role.toUpperCase()}_PASSWORD`;
+const envOf = (role: string): string => `${role.toUpperCase()}_VERIFIER`;
 
 /** Everything wrong in `database-roles.sql`. */
 function roleFileProblems(text: string, expected: ReadonlyMap<string, string>): string[] {
   const sql = withoutComments(text);
   const created = createdRoles(sql);
-  const problems = commonProblems(sql, new Map([...expected.keys()].map((r) => [r, envOf(r)])));
+  const problems = commonProblems(text, new Map([...expected.keys()].map((r) => [r, envOf(r)])));
   for (const [name, wanted] of expected) {
     const own = created.filter((r) => r.name === name);
     if (own.length !== 1) problems.push(`${name} is not created once`);
@@ -173,7 +182,7 @@ const ADMIN_GRANTS = [
 function adminFileProblems(text: string): string[] {
   const sql = withoutComments(text);
   const role = ':"migrator"';
-  const problems = commonProblems(sql, new Map([[role, envOf(MIGRATOR)]]));
+  const problems = commonProblems(text, new Map([[role, envOf(MIGRATOR)]]));
 
   // The fixed names, which only an explicit psql variable replaces.
   for (const [variable, name] of [
@@ -245,17 +254,146 @@ describe('The role file matches the migrations (049 D11)', () => {
   });
 });
 
+const SCRIPT = join(REHEARSAL_DIR, 'scram-verifier.mjs');
+const VERIFIER =
+  /^SCRAM-SHA-256\$(\d+):([A-Za-z0-9+/]+=*)\$([A-Za-z0-9+/]+=*):([A-Za-z0-9+/]+=*)\n?$/;
+
+function scramVerifier(args: readonly string[], env: Readonly<Record<string, string>>) {
+  expect(existsSync(SCRIPT), 'scripts/rehearsal/scram-verifier.mjs exists').toBe(true);
+  return spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8', env, timeout: 30_000 });
+}
+
+/** The shell blocks of a document, each with its continued lines joined. */
+const shellBlocks = (markdown: string): string[] =>
+  [...markdown.matchAll(/^```(?:sh|bash)\n([\s\S]*?)^```$/gm)].map((m) =>
+    (m[1] ?? '').replace(/\\\n\s*/g, ' '),
+  );
+
+/** Every way a runbook's commands could hand the server a password in clear. */
+function clearPasswordProblems(markdown: string): string[] {
+  const problems: string[] = [];
+  const blocks = shellBlocks(markdown);
+  for (const line of blocks.flatMap((block) => block.split('\n'))) {
+    if (/\b(?:ALTER|CREATE)\s+(?:ROLE|USER)\b.*\bPASSWORD\b/i.test(line)) {
+      problems.push('a statement that sets a password');
+    }
+    const args = /\bpsql\b(.*)$/.exec(line)?.[1] ?? '';
+    if (/PASSWORD|\s(?:-v|--set|--variable)\b/i.test(args)) {
+      problems.push('a password or a variable in the arguments of psql');
+    }
+  }
+  const commands = blocks.join('\n');
+  const file = commands.search(/\bpsql\b.*\bdatabase-(?:admin|roles)\.sql\b/);
+  const computed = commands.search(/\bnode\s+\S*scripts\/rehearsal\/scram-verifier\.mjs\s/);
+  if (file === -1) problems.push('no command runs the files');
+  if (computed === -1 || computed > file) problems.push('the verifiers are not computed first');
+  if (!/_VERIFIER\b/.test(commands)) problems.push('no verifier variable is set');
+  return problems;
+}
+
+describe('The server never receives a password in clear (049 Q29)', () => {
+  const password = `it's-${randomUUID()}`;
+
+  it('The server never receives a password in clear: the script prints the verifier of the password', () => {
+    const salts = new Set<string>();
+    for (let run = 0; run < 2; run += 1) {
+      const { status, stdout, stderr } = scramVerifier(['TAYZU_A_PASSWORD'], {
+        TAYZU_A_PASSWORD: password,
+      });
+      expect(status, stderr).toBe(0);
+      expect(stdout).toMatch(VERIFIER);
+      expect(`${stdout}${stderr}`).not.toContain(password);
+      const [, iterations = '', salt = '', stored, server] = VERIFIER.exec(stdout) ?? [];
+      expect(Number(iterations)).toBeGreaterThanOrEqual(4096);
+      expect(Buffer.from(salt, 'base64')).toHaveLength(16);
+      salts.add(salt);
+
+      // RFC 5802 and RFC 7677, computed here and not taken from the script.
+      const salted = pbkdf2Sync(
+        password,
+        Buffer.from(salt, 'base64'),
+        Number(iterations),
+        32,
+        'sha256',
+      );
+      const key = (label: string): Buffer => createHmac('sha256', salted).update(label).digest();
+      expect(stored).toBe(createHash('sha256').update(key('Client Key')).digest('base64'));
+      expect(server).toBe(key('Server Key').toString('base64'));
+    }
+    expect(salts.size, 'a random salt in each run').toBe(2);
+  });
+
+  it.each([
+    ['missing', {}],
+    ['empty', { TAYZU_A_PASSWORD: '' }],
+  ])(
+    'the script fails with the name only when the variable is %s',
+    (_state, env: Record<string, string>) => {
+      const { status, stdout, stderr } = scramVerifier(['TAYZU_A_PASSWORD'], {
+        ...env,
+        TAYZU_B_PASSWORD: password,
+      });
+      expect(status).not.toBe(0);
+      expect(stdout).toBe('');
+      expect(stderr).toContain('TAYZU_A_PASSWORD');
+      expect(stderr).not.toContain(password);
+    },
+  );
+
+  it('the script imports node:crypto and nothing else', () => {
+    const source = rehearsalFile('scram-verifier.mjs');
+    const modules = [
+      ...source.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)(['"])(.+?)\1/g),
+    ];
+    expect([...new Set(modules.map((m) => m[2]))]).toEqual(['node:crypto']);
+  });
+
+  it('no command block of the runbook sends a password', () => {
+    const runbook = readFileSync(
+      fileURLToPath(new URL('../../../docs/release/rehearsal-runbook.md', import.meta.url)),
+      'utf8',
+    );
+    expect(clearPasswordProblems(runbook)).toEqual([]);
+  });
+
+  const COMMANDS = [
+    '```sh',
+    'export "TAYZU_A_VERIFIER=$(node scripts/rehearsal/scram-verifier.mjs TAYZU_A_PASSWORD)"',
+    'PGPASSWORD="$token" psql -X "host=$server" \\',
+    '  -f scripts/rehearsal/database-admin.sql',
+    '```',
+    '',
+  ].join('\n');
+
+  it('accepts commands that send a verifier', () => {
+    expect(clearPasswordProblems(COMMANDS)).toEqual([]);
+  });
+
+  it.each([
+    ['a password in an argument', '  -f', '  -v a="$TAYZU_A_PASSWORD" -f'],
+    ['a statement', '  -f', `  -c "ALTER ROLE a PASSWORD '$secret'" -f`],
+    ['no verifier', 'node scripts/rehearsal/scram-verifier.mjs', 'printenv'],
+    [
+      'the password under the name of the verifier',
+      '$(node scripts/rehearsal/scram-verifier.mjs TAYZU_A_PASSWORD)',
+      '$TAYZU_A_PASSWORD',
+    ],
+  ])('refuses commands with %s', (_name, from, to) => {
+    expect(clearPasswordProblems(mutated(COMMANDS, from, to))).not.toEqual([]);
+  });
+});
+
 /** The smallest texts the checks accept, so that each mutation has one cause. */
 const DENIED = 'NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS';
 const ROLES_SAMPLE = [
   String.raw`\set ON_ERROR_STOP on`,
-  String.raw`\getenv a_password TAYZU_A_PASSWORD`,
-  String.raw`\getenv b_password TAYZU_B_PASSWORD`,
-  String.raw`SELECT :'a_password' = '' AS a_empty \gset`,
+  String.raw`\getenv a_verifier TAYZU_A_VERIFIER`,
+  String.raw`\getenv b_verifier TAYZU_B_VERIFIER`,
+  String.raw`SELECT :'a_verifier' = '' AS a_empty \gset`,
   `CREATE ROLE tayzu_a LOGIN ${DENIED};`,
   `CREATE ROLE tayzu_b LOGIN ${DENIED};`,
-  `ALTER ROLE tayzu_a PASSWORD :'a_password';`,
-  `ALTER ROLE tayzu_b PASSWORD :'b_password';`,
+  `ALTER ROLE tayzu_a PASSWORD :'a_verifier';`,
+  `ALTER ROLE tayzu_b PASSWORD :'b_verifier';`,
   '',
 ].join('\n');
 const SAMPLE_ROLES = new Map([
@@ -272,11 +410,11 @@ const ADMIN_SAMPLE = [
   String.raw`\else`,
   String.raw`\set migrator tayzu_migrator`,
   String.raw`\endif`,
-  String.raw`\getenv migrator_password TAYZU_MIGRATOR_PASSWORD`,
+  String.raw`\getenv migrator_verifier TAYZU_MIGRATOR_VERIFIER`,
   'CREATE DATABASE :"database";',
   String.raw`\connect :"database"`,
   'CREATE ROLE :"migrator" LOGIN CREATEROLE NOSUPERUSER NOCREATEDB NOREPLICATION NOBYPASSRLS;',
-  `ALTER ROLE :"migrator" PASSWORD :'migrator_password';`,
+  `ALTER ROLE :"migrator" PASSWORD :'migrator_verifier';`,
   'GRANT CREATE ON DATABASE :"database" TO :"migrator";',
   'GRANT USAGE ON SCHEMA public TO :"migrator" WITH GRANT OPTION;',
   'GRANT CREATE ON SCHEMA public TO :"migrator";',
@@ -300,19 +438,20 @@ describe('the checks find a wrong file', () => {
     ['a role with more than the migrations give', 'NOBYPASSRLS', 'BYPASSRLS'],
     ['a role that cannot sign in', 'tayzu_a LOGIN', 'tayzu_a NOLOGIN'],
     ['an attribute left to the default', ' NOSUPERUSER', ''],
-    ['a literal password', `PASSWORD :'a_password'`, `PASSWORD 'secret'`],
-    ['a literal value', 'SELECT :', String.raw`\set a_password secret` + '\nSELECT :'],
-    ['a password in CREATE ROLE', 'NOBYPASSRLS;', `NOBYPASSRLS PASSWORD :'a_password';`],
-    ['a role without a password', `ALTER ROLE tayzu_b PASSWORD :'b_password';\n`, ''],
+    ['a literal password', `PASSWORD :'a_verifier'`, `PASSWORD 'secret'`],
+    ['a literal value', 'SELECT :', String.raw`\set a_verifier secret` + '\nSELECT :'],
+    ['a password in CREATE ROLE', 'NOBYPASSRLS;', `NOBYPASSRLS PASSWORD :'a_verifier';`],
+    ['a role without a password', `ALTER ROLE tayzu_b PASSWORD :'b_verifier';\n`, ''],
     ['the password of another role', `tayzu_b PASSWORD :'b_`, `tayzu_b PASSWORD :'a_`],
-    ['no variable', String.raw`\getenv b_password TAYZU_B_PASSWORD` + '\n', ''],
+    ['no variable', String.raw`\getenv b_verifier TAYZU_B_VERIFIER` + '\n', ''],
     ['a password in a statement that can fail', String.raw`\gset`, ', 1/0;'],
     ['no stop on error', String.raw`\set ON_ERROR_STOP on`, ''],
+    ['a password variable', 'TAYZU_A_VERIFIER', 'TAYZU_A_PASSWORD'],
     ['a grant', 'CREATE ROLE tayzu_b', 'GRANT tayzu_a TO tayzu_b;\nCREATE ROLE tayzu_b'],
     [
       'a password set before every role exists',
-      `CREATE ROLE tayzu_b LOGIN ${DENIED};\nALTER ROLE tayzu_a PASSWORD :'a_password';`,
-      `ALTER ROLE tayzu_a PASSWORD :'a_password';\nCREATE ROLE tayzu_b LOGIN ${DENIED};`,
+      `CREATE ROLE tayzu_b LOGIN ${DENIED};\nALTER ROLE tayzu_a PASSWORD :'a_verifier';`,
+      `ALTER ROLE tayzu_a PASSWORD :'a_verifier';\nCREATE ROLE tayzu_b LOGIN ${DENIED};`,
     ],
   ])('refuses a role file with %s', (_name, from, to) => {
     expect(roleFileProblems(mutated(ROLES_SAMPLE, from, to), SAMPLE_ROLES)).not.toEqual([]);
@@ -333,7 +472,7 @@ describe('the checks find a wrong file', () => {
     ],
     ['the grants in another database', String.raw`\connect :"database"` + '\n', ''],
     ['another default name', 'migrator tayzu_migrator', 'migrator tayzu_owner'],
-    ['a literal password', `PASSWORD :'migrator_password'`, `PASSWORD 'secret'`],
+    ['a literal password', `PASSWORD :'migrator_verifier'`, `PASSWORD 'secret'`],
     ['no stop on error', String.raw`\set ON_ERROR_STOP on`, ''],
   ])('refuses an admin file with %s', (_name, from, to) => {
     expect(adminFileProblems(mutated(ADMIN_SAMPLE, from, to))).not.toEqual([]);

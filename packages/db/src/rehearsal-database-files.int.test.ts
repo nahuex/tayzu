@@ -14,6 +14,9 @@
  * - `database-roles.sql` has fixed names, so a copy runs with each name replaced by a random
  *   one. The random migrator has no right over the shared roles in any case.
  *
+ * Task 3.6 (Q29): the files take verifiers from `scripts/rehearsal/scram-verifier.mjs`, so
+ * `psql` never holds a password it could send. Each role then signs in with the clear one.
+ *
  * The migrations run through `runMigrationCommand(pool)`, as in `run-migrations.int.test.ts`:
  * the test cluster has no TLS, which `createPool` requires.
  */
@@ -36,6 +39,7 @@ const repoFile = (path: string): string =>
   fileURLToPath(new URL(`../../../${path}`, import.meta.url));
 const ADMIN_FILE = repoFile('scripts/rehearsal/database-admin.sql');
 const ROLES_FILE = repoFile('scripts/rehearsal/database-roles.sql');
+const VERIFIER_SCRIPT = repoFile('scripts/rehearsal/scram-verifier.mjs');
 const MIGRATIONS_DIR = repoFile('packages/db/migrations');
 
 const suffix = randomUUID().replaceAll('-', '').slice(0, 16);
@@ -50,16 +54,67 @@ const UNGRANTED = names('ungranted');
 const REFUSED = names('refused');
 
 const copyOf = (role: string): string => role.replace(/^tayzu/, `rehearsal_${suffix}`);
-const envOf = (role: string): string => `${role.toUpperCase()}_PASSWORD`;
+const envOf = (role: string): string => `${role.toUpperCase()}_VERIFIER`;
 /** A quote in the value proves that the files quote it. */
 const newPassword = (): string => `it's-${randomUUID()}`;
 
 const adminPassword = newPassword();
 const migratorPassword = newPassword();
 const rolePasswords = new Map(RUNTIME_DATABASE_ROLES.map((role) => [role, newPassword()]));
-const roleEnv = Object.fromEntries(
-  [...rolePasswords].map(([role, password]) => [envOf(role), password]),
-);
+
+/** The verifier of a password, from the committed script, as the operator's shell gets it. */
+function verifierOf(password: string): Promise<string> {
+  expect(existsSync(VERIFIER_SCRIPT), 'scripts/rehearsal/scram-verifier.mjs exists').toBe(true);
+  return new Promise((resolve, reject) => {
+    execFile(
+      process.execPath,
+      [VERIFIER_SCRIPT, 'TAYZU_TEST_PASSWORD'],
+      { env: { TAYZU_TEST_PASSWORD: password }, timeout: 30_000 },
+      (error, stdout) => {
+        if (error) reject(new Error('scram-verifier.mjs failed'));
+        else resolve(stdout.trimEnd());
+      },
+    );
+  });
+}
+
+const migratorEnv = async (): Promise<Record<string, string>> => ({
+  TAYZU_MIGRATOR_VERIFIER: await verifierOf(migratorPassword),
+});
+const roleEnv = async (): Promise<Record<string, string>> =>
+  Object.fromEntries(
+    await Promise.all(
+      [...rolePasswords].map(
+        async ([role, password]) => [envOf(role), await verifierOf(password)] as const,
+      ),
+    ),
+  );
+
+/** What a file must refuse; PostgreSQL takes a malformed verifier for a password in clear. */
+const CANARY = randomUUID();
+const KEY = Buffer.alloc(32, 1).toString('base64');
+const SALT = Buffer.alloc(16, 1).toString('base64');
+const WRONG_VALUES: readonly (readonly [string, string | undefined])[] = [
+  ['missing', undefined],
+  ['empty', ''],
+  ['a password', CANARY],
+];
+const MALFORMED_VALUES: readonly (readonly [string, string])[] = [
+  ['an MD5 hash', `md5${CANARY.replaceAll('-', '')}`],
+  ['a verifier without its keys', `SCRAM-SHA-256$4096:${SALT}$${CANARY}`],
+  ['a verifier without its iterations', `SCRAM-SHA-256$${SALT}$${KEY}:${KEY}${CANARY}`],
+  ['a verifier after other text', `${CANARY} SCRAM-SHA-256$4096:${SALT}$${KEY}:${KEY}`],
+  ['a verifier before other text', `SCRAM-SHA-256$4096:${SALT}$${KEY}:${KEY} ${CANARY}`],
+  ['a verifier before another line', `SCRAM-SHA-256$4096:${SALT}$${KEY}:${KEY}\n${CANARY}`],
+];
+const withValue = (
+  env: Readonly<Record<string, string>>,
+  variable: string,
+  value: string | undefined,
+): Record<string, string> => ({
+  ...Object.fromEntries(Object.entries(env).filter(([name]) => name !== variable)),
+  ...(value === undefined ? {} : { [variable]: value }),
+});
 
 interface Login {
   readonly user: string;
@@ -203,6 +258,9 @@ function expectNoPassword(output: string): void {
     // A boolean, so that a failure prints no value. The UUID survives any quoting.
     expect(output.includes(password.slice(5)), 'psql prints a password').toBe(false);
   }
+  for (const value of [CANARY, CANARY.replaceAll('-', '')]) {
+    expect(output.includes(value), 'psql prints a refused value').toBe(false);
+  }
 }
 
 const existingRoles = (roles: readonly string[]): Promise<string[]> =>
@@ -256,7 +314,7 @@ afterAll(async () => {
 describe('A migrator without superuser applies every migration (049 D11)', () => {
   it('A migrator without superuser applies every migration', async () => {
     // GIVEN an administrator without superuser that runs the committed admin file.
-    const prepared = await runAdminFile(GRANTED, { TAYZU_MIGRATOR_PASSWORD: migratorPassword });
+    const prepared = await runAdminFile(GRANTED, await migratorEnv());
     expect(prepared.ok, prepared.output).toBe(true);
     expectNoPassword(prepared.output);
     const { rows: roles } = await asHarness((client) =>
@@ -301,7 +359,7 @@ describe('A migrator without superuser applies every migration (049 D11)', () =>
   });
 
   it('fails with a permission error without the grant on the schema public (B7)', async () => {
-    const prepared = await runAdminFile(UNGRANTED, { TAYZU_MIGRATOR_PASSWORD: migratorPassword });
+    const prepared = await runAdminFile(UNGRANTED, await migratorEnv());
     expect(prepared.ok, prepared.output).toBe(true);
     await asAdmin(
       (client) =>
@@ -317,16 +375,14 @@ describe('A migrator without superuser applies every migration (049 D11)', () =>
     expect(chain.some((error) => 'code' in error && error.code === '42501')).toBe(true);
   });
 
-  it.each([
-    ['unset', {}],
-    ['empty', { TAYZU_MIGRATOR_PASSWORD: '' }],
-  ])(
-    'the admin file changes nothing when the password variable is %s',
-    async (_state, secrets: Record<string, string>) => {
-      const result = await runAdminFile(REFUSED, secrets);
+  it.each([...WRONG_VALUES, ...MALFORMED_VALUES])(
+    'the admin file changes nothing when the verifier is %s',
+    async (_state, value) => {
+      const result = await runAdminFile(REFUSED, withValue({}, 'TAYZU_MIGRATOR_VERIFIER', value));
 
       expect(result.ok).toBe(false);
-      expect(result.output).toContain('TAYZU_MIGRATOR_PASSWORD');
+      expect(result.output).toContain('TAYZU_MIGRATOR_VERIFIER');
+      expectNoPassword(result.output);
       expect(await existingRoles([REFUSED.migrator])).toEqual([]);
       const { rows } = await asHarness((client) =>
         client.query('select 1 from pg_database where datname = $1', [REFUSED.database]),
@@ -336,20 +392,16 @@ describe('A migrator without superuser applies every migration (049 D11)', () =>
   );
 });
 
-describe('The migrator creates the runtime roles with their passwords (049 D11)', () => {
+describe('The migrator creates the runtime roles with their verifiers (049 D11, Q29)', () => {
   const copies = RUNTIME_DATABASE_ROLES.map(copyOf);
 
-  it.each(
-    RUNTIME_DATABASE_ROLES.flatMap((role) => [
-      [envOf(role), 'unset'],
-      [envOf(role), 'empty'],
-    ]),
-  )('creates no role when %s is %s', async (variable, state) => {
-    const secrets = Object.fromEntries(
-      Object.entries({ ...roleEnv, [variable]: '' }).filter(
-        ([name]) => state === 'empty' || name !== variable,
-      ),
-    );
+  it.each([
+    ...RUNTIME_DATABASE_ROLES.flatMap((role) =>
+      WRONG_VALUES.map(([state, value]) => [envOf(role), state, value] as const),
+    ),
+    ...MALFORMED_VALUES.map(([state, value]) => ['TAYZU_APP_VERIFIER', state, value] as const),
+  ])('creates no role when %s is %s', async (variable, _state, value) => {
+    const secrets = withValue(await roleEnv(), variable, value);
 
     const result = await runRoleFile(secrets);
 
@@ -359,8 +411,8 @@ describe('The migrator creates the runtime roles with their passwords (049 D11)'
     expect(await existingRoles(copies)).toEqual([]);
   });
 
-  it('creates every role, and each one signs in with its own password only', async () => {
-    const result = await runRoleFile(roleEnv);
+  it('The server never receives a password in clear: each role signs in with the password of its verifier only', async () => {
+    const result = await runRoleFile(await roleEnv());
 
     expect(result.ok, result.output).toBe(true);
     expectNoPassword(result.output);

@@ -681,6 +681,16 @@ GitHub secrets.
 - **Residual: what stays visible.** Resource names, Azure and Entra
   identifiers, the public host name, and the relay's host, recipient domains
   and public DNS values. None is a secret or gives access by itself.
+- **Residual: the two addresses in the `apply` job (`049` Q34).** The
+  notification addresses are secrets of the `plan-<env>` environment only, so
+  the runner does not mask them in the `apply` job, which reads them from the
+  plan file. OpenTofu hides them, but an error text of the provider could show
+  them. No such error has been seen, and masking them would copy two more
+  secrets into another environment.
+- **Residual: a masked budget can be inferred (`049` Q34).** The runner masks
+  every occurrence of a secret's value. If the monthly budget equals a number
+  that is public in `infra/`, the mask in a known place reveals it. Choose a
+  budget that appears nowhere in `infra/`.
 
 ## Public Azure endpoints outside the edge
 

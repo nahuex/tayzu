@@ -14,9 +14,10 @@
 #   dast.sh remote-scan
 #                  the baseline scan and the probe against a deployed sandbox
 #                  (049 design D8), as an anonymous visitor and without the
-#                  local stack. Needs DAST_REMOTE_URL and DAST_REMOTE_ORIGIN
-#                  (https origins) and DAST_REMOTE_KNOWN_EMAIL (an address with
-#                  an account, never printed)
+#                  local stack. Needs DAST_REMOTE_ENVIRONMENT=sandbox (Q33),
+#                  DAST_REMOTE_URL and DAST_REMOTE_ORIGIN (https origins) and
+#                  DAST_REMOTE_KNOWN_EMAIL (an address with an account, never
+#                  printed)
 #   dast.sh down   stops the API and the database
 #   dast.sh all    up, scan, api-scan, probe and down (the local equivalent of the CI job)
 #
@@ -406,6 +407,8 @@ require_https_origin() {
 # 049 design D8: what an anonymous visitor of the deployed sandbox reaches. The
 # input is checked first, so a run never passes with half of the evidence (Q24).
 remote_scan() {
+  [ "${DAST_REMOTE_ENVIRONMENT:-}" = sandbox ] ||
+    fail "DAST_REMOTE_ENVIRONMENT must be \"sandbox\": no other environment is scanned"
   require_https_origin DAST_REMOTE_URL
   require_https_origin DAST_REMOTE_ORIGIN
   [ -n "${DAST_REMOTE_KNOWN_EMAIL:-}" ] || fail "DAST_REMOTE_KNOWN_EMAIL is required"

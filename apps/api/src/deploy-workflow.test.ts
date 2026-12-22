@@ -62,7 +62,18 @@
  * notification inputs therefore come from secrets of `plan-<env>`, which amends
  * Q74's "only secret" in the stricter direction.
  */
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
@@ -4484,4 +4495,143 @@ describe('049 task 2.4 the public logs', () => {
       ];
     }),
   ]);
+});
+
+// ---------------------------------------------------------------------------
+// 049 task 3.6 (Q32): the release prints the evidence its gates ask for. The job's own
+// `run:` blocks run with stand-ins for `az`, `yq`, `curl` and `sleep`, which reach nothing.
+// ---------------------------------------------------------------------------
+
+const YQ_VERSION = 'yq (https://github.com/mikefarah/yq/) version v4.99.7';
+const SMOKE_BODY = 'smoke-body-canary';
+
+const RELEASE_STUBS: Record<string, string> = {
+  az: `#!/usr/bin/env bash
+case "$*" in
+  *'job execution show'*)
+    head -n 1 "$STUB_DIR/statuses"
+    if [ "$(wc -l <"$STUB_DIR/statuses")" -gt 1 ]; then sed -i 1d "$STUB_DIR/statuses"; fi ;;
+  *'job start'*) echo tayzu-migrate-execution ;;
+  *) echo 'properties: {}' ;;
+esac
+`,
+  yq: `#!/usr/bin/env bash
+case "$1" in --version | -V) echo '${YQ_VERSION}' ;; esac
+`,
+  sleep: '#!/usr/bin/env bash\n',
+  // What curl does with the options a smoke request can use.
+  curl: `#!/usr/bin/env bash
+output='' format='' fail=''
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --output) output="$2"; shift ;;
+    --output=*) output="\${1#*=}" ;;
+    --write-out) format="$2"; shift ;;
+    --write-out=*) format="\${1#*=}" ;;
+    --fail | --fail-with-body) fail=1 ;;
+    --*) ;;
+    -*)
+      case "$1" in *f*) fail=1 ;; esac
+      case "$1" in *o) output="$2"; shift ;; *w) format="$2"; shift ;; esac ;;
+  esac
+  shift
+done
+if [ -n "$output" ]; then echo '${SMOKE_BODY}' >"$output"; else echo '${SMOKE_BODY}'; fi
+format="\${format//'%{http_code}'/$STUB_HTTP_STATUS}"
+printf '%b' "\${format//'%{response_code}'/$STUB_HTTP_STATUS}"
+if [ -n "$fail" ] && [ "$STUB_HTTP_STATUS" -ge 400 ]; then
+  echo "curl: (22) The requested URL returned error: $STUB_HTTP_STATUS" >&2
+  exit 22
+fi
+`,
+};
+
+/** Runs the release job's `run:` blocks in order, up to the first that fails, as GitHub does. */
+function runRelease(statuses: readonly string[], httpStatus = 200): { ok: boolean; log: string } {
+  const release = releaseJob(parseYaml(readFileSync(WORKFLOW_PATH, 'utf8')));
+  if (typeof release === 'string') throw new Error(release);
+  const dir = mkdtempSync(join(tmpdir(), 'tayzu-release-'));
+  try {
+    const bin = join(dir, 'bin');
+    mkdirSync(bin);
+    for (const [name, text] of Object.entries(RELEASE_STUBS)) {
+      writeFileSync(join(bin, name), text, { mode: 0o755 });
+    }
+    writeFileSync(join(dir, 'statuses'), `${statuses.join('\n')}\n`);
+    let log = '';
+    for (const run of stepsOf(release)
+      .map(runOf)
+      .filter((text) => text !== '')) {
+      const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', run], {
+        encoding: 'utf8',
+        timeout: 30_000,
+        env: {
+          PATH: `${bin}:${process.env['PATH'] ?? ''}`,
+          STUB_DIR: dir,
+          STUB_HTTP_STATUS: String(httpStatus),
+          RUNNER_TEMP: dir,
+          GITHUB_STEP_SUMMARY: join(dir, 'summary'),
+          REGISTRY: 'registry.example',
+          RESOURCE_GROUP: 'group',
+          PUBLIC_HOST: 'host.example',
+          APP_DIGEST: 'sha256:a',
+          SIDECAR_DIGEST: 'sha256:b',
+          COLLECTOR_DIGEST: 'sha256:c',
+        },
+      });
+      log += `${result.stdout}${result.stderr}`;
+      if (result.status !== 0) return { ok: false, log };
+    }
+    return { ok: true, log };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const mentions = (log: string, word: string): number =>
+  [...log.matchAll(new RegExp(`\\b${word}\\b`, 'g'))].length;
+
+describe('049 task 3.6 the release prints the evidence of its gates (Q32)', () => {
+  it('prints the version of yq', () => {
+    const { ok, log } = runRelease(['Succeeded']);
+    expect(ok, log).toBe(true);
+    expect(log).toContain(YQ_VERSION);
+  });
+
+  it('prints each distinct status of the migration execution once', () => {
+    const { ok, log } = runRelease([
+      'Unknown',
+      'Processing',
+      'Processing',
+      'Running',
+      'Running',
+      'Running',
+      'Succeeded',
+    ]);
+    expect(ok, log).toBe(true);
+    for (const status of ['Unknown', 'Processing', 'Running', 'Succeeded']) {
+      expect(mentions(log, status), status).toBe(1);
+    }
+  });
+
+  it('prints the status that stops the release', () => {
+    const { ok, log } = runRelease(['Running', 'Degraded']);
+    expect(ok).toBe(false);
+    expect(mentions(log, 'Running')).toBe(1);
+    expect(mentions(log, 'Degraded')).toBeGreaterThan(0);
+  });
+
+  it('prints the HTTP status of the smoke request and discards its body', () => {
+    const { ok, log } = runRelease(['Succeeded'], 200);
+    expect(ok, log).toBe(true);
+    expect(mentions(log, '200')).toBe(1);
+    expect(log).not.toContain(SMOKE_BODY);
+  });
+
+  it.each([404, 503])('still fails on HTTP %i, with the status and no body', (status) => {
+    const { ok, log } = runRelease(['Succeeded'], status);
+    expect(ok).toBe(false);
+    expect(mentions(log, String(status))).toBeGreaterThan(0);
+    expect(log).not.toContain(SMOKE_BODY);
+  });
 });

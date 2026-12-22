@@ -490,7 +490,7 @@ const FIXED_ENV_VARS = new Set(['TAYZU_OPERATOR_ID', 'TAYZU_TENANT_ID']);
 /** The owner of the maintenance workflow and the scripts (Q72). */
 const CODEOWNER = '@nahuex';
 
-/** The four paths `CODEOWNERS` covers, each probed with present and future files. */
+/** The five paths `CODEOWNERS` covers (`/scripts/**` since `049` Q33), each probed with present and future files. */
 const CODEOWNED_PATHS: { path: string; probes: string[] }[] = [
   {
     path: '.github/workflows/**',
@@ -516,6 +516,15 @@ const CODEOWNED_PATHS: { path: string; probes: string[] }[] = [
       'apps/api/scripts/recover-admin-mfa.ts',
       'apps/api/scripts/run-script.ts',
       'apps/api/scripts/lib/a-future-module.ts',
+    ],
+  },
+  {
+    path: '/scripts/**',
+    probes: [
+      'scripts/policy-compile.sh',
+      'scripts/ci/dast.sh',
+      'scripts/rehearsal/database-admin.sql',
+      'scripts/rehearsal/queries/a-future-query.kql',
     ],
   },
 ];
@@ -1088,6 +1097,7 @@ const CODEOWNERS_LINES = {
   workflows: '/.github/workflows/** @nahuex',
   actions: '/.github/actions/** @nahuex',
   codeowners: '/.github/CODEOWNERS @nahuex',
+  rootScripts: '/scripts/** @nahuex',
   scripts: '/apps/api/scripts/** @nahuex',
 } as const;
 
@@ -1180,7 +1190,7 @@ describe('The workflow does not interpolate its inputs (the real file, 7.4)', ()
     expect(existsSync(CODEOWNERS_PATH)).toBe(true);
   });
 
-  it('has CODEOWNERS cover the workflows, the actions, itself and apps/api/scripts with @nahuex', () => {
+  it('has CODEOWNERS cover the workflows, the actions, itself, apps/api/scripts and scripts with @nahuex', () => {
     expect(codeownersViolations(readCodeowners())).toEqual([]);
   });
 });
@@ -1593,7 +1603,7 @@ describe('identity-maintenance workflow rules of 7.4 (scratch texts)', () => {
     expect(codeownersViolations('* @nahuex\n')).toEqual([]);
     expect(
       codeownersViolations(
-        '/.github/workflows/ @nahuex\n/.github/actions/ @nahuex\n/.github/CODEOWNERS @nahuex\n/apps/api/scripts/ @nahuex @second-human\n',
+        '/.github/workflows/ @nahuex\n/.github/actions/ @nahuex\n/.github/CODEOWNERS @nahuex\n/scripts/ @nahuex\n/apps/api/scripts/ @nahuex @second-human\n',
       ),
     ).toEqual([]);
     expect(sharedEnvironmentViolations([{ file: 'deploy.yml', text: SIBLING_WORKFLOW }])).toEqual(
@@ -1834,6 +1844,7 @@ describe('identity-maintenance workflow rules of 7.4 (scratch texts)', () => {
     ['.github/actions/**', CODEOWNERS_LINES.actions],
     ['.github/CODEOWNERS', CODEOWNERS_LINES.codeowners],
     ['apps/api/scripts/**', CODEOWNERS_LINES.scripts],
+    ['/scripts/**', CODEOWNERS_LINES.rootScripts],
   ])('reject a CODEOWNERS that lacks %s', (path, line) => {
     expectRejected(
       codeownersViolations(COMPLIANT_CODEOWNERS.replace(`${line}\n`, '')),

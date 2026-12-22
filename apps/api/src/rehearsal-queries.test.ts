@@ -62,7 +62,17 @@ const GATES: readonly Gate[] = [
   {
     id: 'G-TEL-NO-CLIENT-ADDRESS-URL-QUERY',
     tables: ['AppRequests', 'AppDependencies', 'AppTraces', 'AppExceptions', 'AppMetrics'],
-    holds: ['"client.address"', '"url.query"'],
+    // `049` Q35: also the older keys the collector deletes, the `ClientIP` column other than
+    // the masked address, and a `Url` with a query string.
+    holds: [
+      '"client.address"',
+      '"url.query"',
+      '"http.client_ip"',
+      '"net.sock.peer.addr"',
+      /\bClientIP\b/,
+      '"0.0.0.0"',
+      /\bUrl\b[^\n]*(?:\?|Query)/,
+    ],
   },
   {
     // The decision log, ingress, PostgreSQL connection and Activity Log records.
@@ -102,12 +112,16 @@ const CONVENTION_KEYS: ReadonlySet<string> = new Set([
   'exception.stacktrace',
   'client.address',
   'url.query',
+  'http.client_ip',
+  'net.sock.peer.addr',
 ]);
 const FREE_TEXT_KEYS: ReadonlySet<string> = new Set([
   'exception.message',
   'exception.stacktrace',
   'client.address',
   'url.query',
+  'http.client_ip',
+  'net.sock.peer.addr',
 ]);
 const PROPERTY = /\bProperties\s*(?:\[\s*(["'])(.*?)\1\s*\]|\.([A-Za-z_]\w*))/g;
 

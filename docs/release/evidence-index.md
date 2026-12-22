@@ -62,6 +62,8 @@ Rules:
 | `G-JOB-ENV-VARS-MERGE`                | pending | -    | -           | -         |
 | `G-COLLECTOR-INGESTION`               | pending | -    | -           | -         |
 | `G-COLLECTOR-OUTAGE-QUEUE`            | pending | -    | -           | -         |
+| `G-PLAT-BOOTSTRAP-CLI-JIT`            | pending | -    | -           | -         |
+| `G-DB-USER-BACKFILL-RECONCILE`        | pending | -    | -           | -         |
 | `G-EDGE-TLS-HSTS`                     | pending | -    | -           | -         |
 | `G-EDGE-DNS-DDOS`                     | pending | -    | -           | -         |
 | `G-EDGE-XFF-SPOOF`                    | pending | -    | -           | -         |
@@ -81,8 +83,6 @@ Rules:
 | `G-EMAIL-SMTP-ROTATION`               | pending | -    | -           | -         |
 | `G-EMAIL-SPF-DKIM-DMARC`              | pending | -    | -           | -         |
 | `G-EMAIL-TRACKING-OFF`                | pending | -    | -           | -         |
-| `G-PLAT-BOOTSTRAP-CLI-JIT`            | pending | -    | -           | -         |
-| `G-DB-USER-BACKFILL-RECONCILE`        | pending | -    | -           | -         |
 | `G-ID-TEST-ENVIRONMENT-RUN`           | pending | -    | -           | -         |
 | `G-ID-LOGOUT-JWT-TYP`                 | pending | -    | -           | -         |
 | `G-ID-SID-SUB-DECISION`               | pending | -    | -           | -         |
