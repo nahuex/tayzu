@@ -122,7 +122,7 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
 
 - [x] 6.1 _(setup)_ Amend `openspec/project.md` with the execution order OQ3 decides. Verify: the
       amendment is dated and names the Resolved decision.
-- [ ] 6.2 _(setup)_ `pnpm ci:local`, the full test suite and `infra-check.sh` (still nine skipped
+- [x] 6.2 _(setup)_ `pnpm ci:local`, the full test suite and `infra-check.sh` (still nine skipped
       checks), the `observability-auditor` (no new name), Mode A again and `/security-review`.
       Verify: the results are in the pull request's description.
 - [ ] 6.3 _(setup)_ Checkpoint 2 of Part A. Verify: the human's approval in chat is a Resolved
