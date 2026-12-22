@@ -89,6 +89,9 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
       image, the passive command, the target, the `044` probe's target, and the
       refusal of a target that is not HTTPS.
 
+- [x] 4.6 `dast-probe.ts` never follows a redirect (Q25). Verify: its test "A redirect is never
+      followed".
+
 ### 5. Address validation
 
 - [x] 5.1 The stricter address rule for recipients (D9). Verify: `sender.test.ts` "A non-ASCII or DEL

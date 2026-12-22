@@ -397,6 +397,32 @@ describe('The DAST probe (task 14.1, design D17)', () => {
     expect(mine.length).toBeGreaterThanOrEqual(20);
   });
 
+  // Task 4.6 of openspec/changes/049-sandbox-rehearsal-and-first-release (design Q25).
+  it('A redirect is never followed', async () => {
+    const requestedHosts: string[] = [];
+    // Every route answers `307` to another host. Like the real `fetch`, this one follows the
+    // redirect unless the request asks for `redirect: 'manual'`.
+    const redirectingFetch: typeof fetch = (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      requestedHosts.push(url.host);
+      if (url.host !== 'app.test') return Promise.resolve(Response.json({ accepted: true }));
+      const location = `http://other.test${url.pathname}`;
+      if (init?.redirect !== 'manual') return redirectingFetch(location, init);
+      return Promise.resolve(new Response(null, { status: 307, headers: { location } }));
+    };
+
+    const { responses } = await runDastProbe({
+      baseUrl: 'http://app.test',
+      origin: ORIGIN,
+      knownEmail: `known-${randomUUID()}@example.com`,
+      fetch: redirectingFetch,
+    });
+
+    expect(new Set(requestedHosts)).toEqual(new Set(['app.test']));
+    expect(new Set(responses.map((r) => r.path))).toEqual(new Set([...ROUTES, CSP_REPORTS]));
+    expect(responses.filter((r) => r.status !== 307)).toEqual([]);
+  });
+
   it('the probe fails when a route reflects its input', async () => {
     const { result } = await probe({ reflect: true });
 

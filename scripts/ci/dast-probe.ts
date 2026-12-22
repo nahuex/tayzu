@@ -118,6 +118,8 @@ export async function runDastProbe(options: ProbeOptions): Promise<ProbeResult> 
       method: 'POST',
       headers,
       body: request.body,
+      // The target may be a deployed host, and a followed 307 would forward the known address.
+      redirect: 'manual',
     });
     const names: string[] = [];
     response.headers.forEach((_value, name) => {
