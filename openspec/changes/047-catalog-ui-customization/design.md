@@ -294,6 +294,8 @@ repository.
 
 | Q11 | Task 1.1, the pre-assessment of 2026-12-22 | Five blocking gaps, closed in D4 to D9: the not-found answer of a view, the role policies, the guard of the Cerbos decision log, the type of the audit event, and the limits of views and of the appearance. Its non-blocking findings are in D1 to D9, the risks and T4. |
 | Q12 | OQ4, layouts and shared views of `_user` and `_team` | The same people as for any other blueprint: administrators, and a moderator of that blueprint. A layout is presentation, not the definition, which only the system writes. **The human, 2026-12-22.** |
+| Q13 | Checkpoint 3, migrations `0019` and `0020` | Approved as shown in chat, with their `down` files. The SQL is committed as shown; any difference goes back to the human. **The human, 2026-12-22.** |
+| Q14 | Checkpoint 3, Cerbos: `blueprint_layout`, `saved_view`, `organization_appearance`, and the `admin` and `member` role policies | Approved separately, as shown in chat. **The human, 2026-12-22.** |
 
 ## Open Questions
 

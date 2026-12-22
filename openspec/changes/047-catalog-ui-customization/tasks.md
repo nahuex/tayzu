@@ -35,7 +35,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 4. Storage (Checkpoint 3)
 
-- [ ] 4.1 _(setup)_ **Checkpoint 3**: show both migrations and their `down` files in chat. Verify: the
+- [x] 4.1 _(setup)_ **Checkpoint 3**: show both migrations and their `down` files in chat. Verify: the
       approval is a Resolved decision.
 - [ ] 4.2 `0019_blueprint_display_order.sql`. Verify: "The order survives a write and a read", "Only the
       order changes" and "A blueprint without a stored order" against PostgreSQL.
@@ -48,7 +48,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 5. Policies (Checkpoint 3)
 
-- [ ] 5.1 _(setup)_ **Checkpoint 3**: show the policies and their matrix in chat. Verify: the approval
+- [x] 5.1 _(setup)_ **Checkpoint 3**: show the policies and their matrix in chat. Verify: the approval
       is a Resolved decision. Both role policies are part of what is shown.
 - [ ] 5.2 `blueprint_layout`, with its lines in both role policies. Verify: `pnpm policy:compile` with the matrix of D7.
 - [ ] 5.3 `saved_view`, personal and shared. Verify: the same, with an administrator and a moderator on
