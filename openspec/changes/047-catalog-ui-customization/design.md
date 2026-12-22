@@ -168,7 +168,8 @@ for the moderator is limited to shared views in `saved_view`.
   `viewOwnerId` and `viewOwnerType`. The guard that keeps raw caller text out of the Cerbos decision
   log covers each new kind: a blueprint identifier for a layout, a UUID for a view, a literal for the
   appearance.
-- **Reserved blueprints** (`_user`, `_team`): OQ4.
+- **Reserved blueprints** (`_user`, `_team`): the same rule as any other blueprint (Q12). The
+  reserved-blueprint guard protects their definition and does not apply here.
 
 None needs step-up: nothing here
 gives access or destroys catalog data. The policies and the matrix stop at Checkpoint 3.
@@ -292,12 +293,8 @@ repository.
 | Q10 | OQ3, Checkpoint 1 | Approved with Q2 to Q7. Migrations and policies still stop at Checkpoint 3. **The human, 2026-12-22.** |
 
 | Q11 | Task 1.1, the pre-assessment of 2026-12-22 | Five blocking gaps, closed in D4 to D9: the not-found answer of a view, the role policies, the guard of the Cerbos decision log, the type of the audit event, and the limits of views and of the appearance. Its non-blocking findings are in D1 to D9, the risks and T4. |
+| Q12 | OQ4, layouts and shared views of `_user` and `_team` | The same people as for any other blueprint: administrators, and a moderator of that blueprint. A layout is presentation, not the definition, which only the system writes. **The human, 2026-12-22.** |
 
 ## Open Questions
 
-OQ1 to OQ3 were answered in chat on 2026-12-22 (Q8 to Q10).
-
-- **OQ4. Layouts and shared views of the reserved blueprints** (`_user`, `_team`), whose definition
-  only the system writes. (a) _Recommended_: the same people as for any other blueprint, because a
-  layout is presentation and people read these tables too. (b) Administrators only. (c) Nobody: they
-  keep the default table.
+None. OQ1 to OQ4 were answered in chat on 2026-12-22 (Q8 to Q10, Q12).

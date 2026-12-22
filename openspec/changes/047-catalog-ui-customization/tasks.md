@@ -69,7 +69,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 6.3 `layouts.get`. Verify: with and without a layout, and whether the
       caller may change it, which logs no denial.
 - [ ] 6.4 `layouts.set`. Verify: "A moderator sets the layout", "A member cannot set the layout", "Two writes from the same version", and two first
-      writes at the same time.
+      writes at the same time. The layout of `_user` follows the same rule (Q12).
 - [ ] 6.5 `layouts.reset`. Verify: the next read has no layout; the audit event is emitted.
 
 ### 7. Saved view operations (D5)
