@@ -692,6 +692,20 @@ GitHub secrets.
   that is public in `infra/`, the mask in a known place reveals it. Choose a
   budget that appears nowhere in `infra/`.
 
+### The database server's log
+
+The PostgreSQL server sends its log to the environment's workspace (table
+`PGSQLServerLogs`). By default an error logs its `DETAIL`, which quotes the
+whole row, for example a session token or an address.
+
+- **Kept out.** The IaC sets `log_error_verbosity` to `terse`
+  (`infra/modules/database/main.tf`, policy `TAYZU_DB_008`), so the server never
+  logs the `DETAIL` (`049` Q36). `G-TEL-NO-THIRD-PARTY-ERROR-TEXT` proves it
+  with a forced error.
+- **Residual: one malformed value.** The primary message of an error can still
+  quote one value, for example a malformed `uuid`. The API validates its input
+  before the database, and the statement is logged with placeholders.
+
 ## Public Azure endpoints outside the edge
 
 Front Door is the only public endpoint of the application. These Azure

@@ -56,8 +56,9 @@ const SPAN_TABLES = ['AppRequests', 'AppDependencies'] as const;
 const GATES: readonly Gate[] = [
   {
     id: 'G-TEL-NO-THIRD-PARTY-ERROR-TEXT',
-    tables: [SPAN_TABLES, 'AppTraces', 'AppExceptions'],
-    holds: [],
+    // `049` Q36: the detail of a PostgreSQL error, which quotes the row, in the server's log.
+    tables: [SPAN_TABLES, 'AppTraces', 'AppExceptions', 'PGSQLServerLogs'],
+    holds: [/\bcountif\([^\n]*"Failing row contains"/, /\bcount\(\)/],
   },
   {
     id: 'G-TEL-NO-CLIENT-ADDRESS-URL-QUERY',
@@ -231,6 +232,13 @@ describe('Evidence queries read only declared names (049 task 4.4)', () => {
     const comment = openingComment(queryOf(gate));
     expect(comment).toContain(gate.id);
     expect(comment).toMatch(/\bpass(?:es)?\b/i);
+  });
+
+  it("the third-party error query says what shows that the server's log arrived (049 Q36)", () => {
+    const [gate] = GATES;
+    expect(gate?.id).toBe('G-TEL-NO-THIRD-PARTY-ERROR-TEXT');
+    const comment = gate ? openingComment(queryOf(gate)) : '';
+    expect(comment).toContain('PGSQLServerLogs');
   });
 
   it.each(GATES)('$id: every table and every name it reads is declared', (gate) => {

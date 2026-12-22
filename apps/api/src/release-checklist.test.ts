@@ -965,6 +965,25 @@ describe('release checklist and rehearsal runbook (046 task 12.1, amended by 049
     }
   });
 
+  it.each([
+    ['G-PLAT-BOOTSTRAP-CLI-JIT', NEED_A_USER],
+    ['G-PLAT-BOOTSTRAP-CLI-JIT-PROD', ['G-TEL-RECORDS-RETENTION-PROD']],
+  ])('The first user is ready before the gates that need one (%s, 049 Q37)', (id, needing) => {
+    for (const gate of needing) expect(orderOf(id), gate).toBeLessThan(orderOf(gate));
+    const { gate = '', evidence = '' } = rowsOf(id)[0] ?? {};
+    for (const p of [
+      /\bfirst sign-in\b/i,
+      /\b48 hours\b/,
+      /\bpassword change\b|\bchang(?:e|es|ing) (?:the|its|their) (?:\w+ )?password\b/i,
+      /\bMFA\b/,
+      /\benrol/i,
+    ])
+      expect(gate, `${id} matches ${String(p)}`).toMatch(p);
+    // The CLI prints both in that line.
+    for (const p of [/\bcompletion line\b/i, /\bpassword\b/i, /\baddress\b/i, /\bremoved\b/i])
+      expect(evidence, `${id} evidence matches ${String(p)}`).toMatch(p);
+  });
+
   it('the client address gate asks for every count at zero (049 Q35)', () => {
     const evidence = rowsOf('G-TEL-NO-CLIENT-ADDRESS-URL-QUERY')[0]?.evidence;
     expect(evidence).toMatch(/\bevery count\b[^.]*\bzero\b/i);

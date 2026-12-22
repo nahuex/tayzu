@@ -1,0 +1,38 @@
+# TAYZU_DB_008 (049 task 3.7, design Q36): the server's log never quotes a row.
+# With `log_error_verbosity` at `default` or `verbose`, PostgreSQL logs the DETAIL
+# of an error, and the DETAIL of a constraint violation quotes the whole row
+# ("Failing row contains (...)"). `terse` leaves the DETAIL out.
+#
+# As in TAYZU_DB_006, the parameter is an
+# azurerm_postgresql_flexible_server_configuration resource:
+#   - server_id is the id of an azurerm_postgresql_flexible_server the IaC
+#     declares, never a literal id;
+#   - the configuration named `log_error_verbosity` has the value "terse". No
+#     value fails too.
+# A configuration of any other name passes this policy. What a YAML check cannot
+# see, asserted by apps/api/src/infra-database.test.ts: that the configuration
+# exists (each environment's run passes exactly one of that name).
+metadata:
+  id: 'TAYZU_DB_008'
+  name: 'The PostgreSQL server logs no error detail'
+  category: 'LOGGING'
+definition:
+  and:
+    - cond_type: 'attribute'
+      resource_types:
+        - 'azurerm_postgresql_flexible_server_configuration'
+      attribute: "$[?(@.server_id =~ '^azurerm_postgresql_flexible_server\\.[A-Za-z0-9_-]+\\.id$')]"
+      operator: 'jsonpath_exists'
+    - or:
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server_configuration'
+          attribute: 'name'
+          operator: 'not_equals'
+          value: 'log_error_verbosity'
+        - cond_type: 'attribute'
+          resource_types:
+            - 'azurerm_postgresql_flexible_server_configuration'
+          attribute: 'value'
+          operator: 'equals'
+          value: 'terse'

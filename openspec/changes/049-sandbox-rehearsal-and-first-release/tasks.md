@@ -84,7 +84,7 @@ written. Scenario names in quotes refer to `specs/<capability>/spec.md` of this 
       `release-checklist.test.ts` "Gates that need a user follow the bootstrap"; the workflow, DAST,
       query and `CODEOWNERS` tests cover the rest.
 
-- [ ] 3.7 No row in the server's log, and a first user that can be used (Q36, Q37):
+- [x] 3.7 No row in the server's log, and a first user that can be used (Q36, Q37):
       `log_error_verbosity` in the database module with a policy, the query of the third-party error
       gate, and the bootstrap gate of each environment. Verify: `infra-database.test.ts` "The
       server's log never quotes a row", with the policy's failing fixture;

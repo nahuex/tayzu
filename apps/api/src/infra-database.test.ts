@@ -41,6 +41,8 @@
  *   - `TAYZU_DB_007`: `administrator_password_wo` from an ephemeral source with
  *     `administrator_password_wo_version`, and no `administrator_password` (D2, Q41; task
  *     1.2 found the write-only argument, so D2's placeholder fallback fails).
+ * - `049` task 3.7 (Q36): `TAYZU_DB_008`, the `log_error_verbosity` configuration `terse`, so
+ *   the server's log never holds the `DETAIL` of an error, which quotes the row.
  * - Task 5.2's policy `TAYZU_DB_005`: any `high_availability` block, static or
  *   `dynamic`, has the literal `mode = "SameZone"` (D4, Q53).
  * - The module layout the HCL follows, because Checkov makes no connection across
@@ -58,7 +60,7 @@
  *   group, which is both the server's Entra administrator and the group granted Cloud
  *   Shell; a required, uncommitted variable supplied at plan time as `TF_VAR_*` in `049`:
  *   a GUID cannot be committed in an environment file, `infra-environments.test.ts`).
- * - Zero failed checks for each of the seven policies with each environment's variables
+ * - Zero failed checks for each of the eight policies with each environment's variables
  *   file.
  * - Not vacuous: with each environment's variables file, each policy passes at least one
  *   resource of each type it is about (Checkov ignores an unknown `--check` id, and
@@ -78,7 +80,7 @@
  *   variables file, production's server has same-zone HA and the sandbox's has none; with
  *   `database_high_availability_enabled` flipped, each server flips too, so HA follows
  *   the variable and is not a literal or a module default.
- * - Self-tests over `__fixtures__/checkov-db-00{1..7}/` (never part of `infra/`): each
+ * - Self-tests over `__fixtures__/checkov-db-00{1..8}/` (never part of `infra/`): each
  *   policy fails each bad resource and passes each good one; the sentinel policy passes
  *   the administrators fed by the variable and fails a literal object id; the probes read
  *   a `dynamic` block behind the variable both ways, and a literal block as always on.
@@ -133,13 +135,14 @@ const DATABASE_POLICIES = [
     types: [CONFIGURATION],
   },
   { id: 'TAYZU_DB_007', about: 'a write-only administrator password', types: [SERVER] },
+  { id: 'TAYZU_DB_008', about: 'no error detail in the log', types: [CONFIGURATION] },
 ] as const;
 
 type DatabasePolicyId = (typeof DATABASE_POLICIES)[number]['id'];
 
 const DATABASE_POLICY_IDS: readonly DatabasePolicyId[] = DATABASE_POLICIES.map(({ id }) => id);
 
-/** Task 5.1's policies; `TAYZU_DB_005` is task 5.2's. */
+/** The policies of task 5.1 and of `049` task 3.7; `TAYZU_DB_005` is task 5.2's. */
 const DATA_RULE_POLICIES = DATABASE_POLICIES.filter(({ id }) => id !== 'TAYZU_DB_005');
 
 /** The configurations each configuration policy must pass, by their literal `name`. */
@@ -481,6 +484,18 @@ describe('infra: backups and TLS are set in both environments (046 D4, task 5.1)
     const text = readFileSync(SENTINEL_POLICY_PATH, 'utf8');
     expect(text).toContain(`id: '${SENTINEL_POLICY}'`);
     expect(text).toContain(`value: '${SENTINEL_OPERATOR_GROUP}'`);
+  });
+});
+
+describe("infra: the server's log (049 Q36, task 3.7)", () => {
+  it.each(environmentNames)("The server's log never quotes a row (%s)", (environment) => {
+    const { passed, failed } = outcomeOf(envRuns(environment).real, 'TAYZU_DB_008');
+    const verbosity = (results: readonly CheckovResult[]): string[] =>
+      ofType(results, CONFIGURATION)
+        .filter((result) => isNamed(result, 'log_error_verbosity'))
+        .map(describeResult);
+    expect(verbosity(failed)).toEqual([]);
+    expect(verbosity(passed), 'one log_error_verbosity configuration, terse').toHaveLength(1);
   });
 });
 
@@ -853,6 +868,36 @@ const SELF_TESTS: Record<
       {
         resource: 'azurerm_postgresql_flexible_server.no_password',
         why: 'no administrator password',
+      },
+    ],
+  },
+  TAYZU_DB_008: {
+    passes: [
+      {
+        resource: 'azurerm_postgresql_flexible_server_configuration.terse',
+        why: 'terse',
+      },
+      {
+        resource: 'azurerm_postgresql_flexible_server_configuration.unrelated',
+        why: 'a configuration of another name',
+      },
+    ],
+    fails: [
+      {
+        resource: 'azurerm_postgresql_flexible_server_configuration.no_value',
+        why: 'no value',
+      },
+      {
+        resource: 'azurerm_postgresql_flexible_server_configuration.default',
+        why: 'default',
+      },
+      {
+        resource: 'azurerm_postgresql_flexible_server_configuration.verbose',
+        why: 'verbose',
+      },
+      {
+        resource: 'azurerm_postgresql_flexible_server_configuration.literal_server',
+        why: 'a server the IaC does not declare',
       },
     ],
   },
