@@ -20,8 +20,8 @@ resource "azurerm_virtual_network" "literal_other" {
   address_space       = ["10.1.0.0/16"]
 }
 
-# Resolved decision Q89 inside a module (the email module's shape): a global
-# Communication azapi_resource passes, another azapi type with "global" fails.
+# Inside a module, "global" fails too, on a Communication type as on any other
+# (050 design D7 retires Resolved decision Q89).
 resource "azapi_resource" "global_communication_service" {
   type      = "Microsoft.Communication/communicationServices@2026-03-18"
   name      = "acs-global-in-module"

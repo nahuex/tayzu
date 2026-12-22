@@ -1,0 +1,121 @@
+# TAYZU_MAIL_001 (050 task 4.4, design D7; replaces TAYZU_ACS_003): the
+# sending domain's authentication records. D7: "one TXT record set at the label
+# with the vendor's optional ownership values and the SPF record
+# `v=spf1 include:<var.email_spf_include> -all` (the `-all` a literal); the
+# DKIM records from `var.email_dkim_records` [...], created as
+# `<selector>._domainkey.mail`; DMARC `v=DMARC1; p=reject` as a literal".
+#
+# azurerm 5.14.0, azurerm_dns_txt_record and azurerm_dns_cname_record:
+#   - a TXT record set named `_dmarc` or `_dmarc.<label...>` holds at least
+#     one value, and every value is a DMARC record whose first tag after the
+#     version is `p=reject` (RFC 7489 6.3): never `p=quarantine`, never
+#     `p=none`, never a second, different value; and no CNAME takes a
+#     `_dmarc` name (it would hand the policy to another zone);
+#   - every TXT value that is an SPF record (`v=spf1`, any case) ends with the
+#     hard fail ` -all`;
+#   - a DKIM record (a TXT or CNAME whose name holds a `_domainkey` label) is
+#     `<selector>._domainkey.mail`, one selector label under `_domainkey` of
+#     the sending label; a DKIM TXT holds a public key (`p=` and at least one
+#     key character), and a DKIM CNAME points somewhere (a non-empty target).
+#     An empty key or target is a missing DKIM record.
+# Other records are outside this policy.
+#
+# What a YAML check cannot see, asserted by apps/api/src/infra-email.test.ts
+# (`readRecords` of apps/api/src/__fixtures__/email-infra.ts): that the SPF,
+# every DKIM record of `email_dkim_records` and the DMARC record exist at the
+# names of the one sending domain, in the zone of the public host name, with
+# exactly one SPF value naming the include, and that this policy passes each.
+#
+# Only DNS records are graded (the `filter` condition), one branch per record
+# type. The jsonpath regular expressions use character classes (`[.]`, `[ ]`)
+# instead of backslash escapes, which Checkov's jsonpath parser mangles.
+metadata:
+  id: 'TAYZU_MAIL_001'
+  name: "The sending domain's SPF hard-fails, its DKIM records sit under _domainkey.mail with a key, and DMARC rejects"
+  category: 'GENERAL_SECURITY'
+definition:
+  and:
+    - cond_type: 'filter'
+      attribute: 'resource_type'
+      operator: 'within'
+      value:
+        - 'azurerm_dns_txt_record'
+        - 'azurerm_dns_cname_record'
+    - or:
+        # TXT records: DMARC, SPF and DKIM.
+        - and:
+            - or:
+                - cond_type: 'attribute'
+                  resource_types:
+                    - 'azurerm_dns_txt_record'
+                  attribute: 'name'
+                  operator: 'not_regex_match'
+                  value: '(?i)^_dmarc(\..+)?$'
+                - and:
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_txt_record'
+                      attribute: "record[?(@.value =~ '^v=DMARC1;[ ]*p=reject[ ]*(;.*)?$')]"
+                      operator: 'jsonpath_exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_txt_record'
+                      attribute: "record[?(@.value =~ '^(?!v=DMARC1;[ ]*p=reject[ ]*(;|$))')]"
+                      operator: 'jsonpath_not_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_dns_txt_record'
+              attribute: "record[?(@.value =~ '(?i)^v=spf1(?!( .*)? -all$)')]"
+              operator: 'jsonpath_not_exists'
+            - or:
+                - cond_type: 'attribute'
+                  resource_types:
+                    - 'azurerm_dns_txt_record'
+                  attribute: 'name'
+                  operator: 'not_regex_match'
+                  value: '(?i)^(.*\.)?_domainkey(\..*)?$'
+                - and:
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_txt_record'
+                      attribute: 'name'
+                      operator: 'regex_match'
+                      value: '^[A-Za-z0-9_-]+\._domainkey\.mail$'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_txt_record'
+                      attribute: "record[?(@.value =~ '(^|;)[ ]*p=[A-Za-z0-9+/=]+[ ]*(;|$)')]"
+                      operator: 'jsonpath_exists'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_txt_record'
+                      attribute: "record[?(@.value =~ '^(?!(.*;)?[ ]*p=[A-Za-z0-9+/=]+[ ]*(;|$))')]"
+                      operator: 'jsonpath_not_exists'
+        # CNAME records: DKIM, and no delegated DMARC.
+        - and:
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_dns_cname_record'
+              attribute: 'name'
+              operator: 'not_regex_match'
+              value: '(?i)^_dmarc(\..+)?$'
+            - or:
+                - cond_type: 'attribute'
+                  resource_types:
+                    - 'azurerm_dns_cname_record'
+                  attribute: 'name'
+                  operator: 'not_regex_match'
+                  value: '(?i)^(.*\.)?_domainkey(\..*)?$'
+                - and:
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_cname_record'
+                      attribute: 'name'
+                      operator: 'regex_match'
+                      value: '^[A-Za-z0-9_-]+\._domainkey\.mail$'
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_dns_cname_record'
+                      attribute: 'record'
+                      operator: 'regex_match'
+                      value: '^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+\.?$'

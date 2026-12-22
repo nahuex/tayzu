@@ -22,7 +22,7 @@
 #         group id, which Checkov cannot tie to the workspace. The role is
 #         defined in the module that declares the workspace because Checkov
 #         makes no connection across modules and leaves a root-built id
-#         unrendered (as for TAYZU_ACS_001). Its `scope` (where the definition
+#         unrendered, as for a role scoped to a resource. Its `scope` (where the definition
 #         is created) is left open;
 #   - any other name: no action under
 #     `Microsoft.OperationalInsights/workspaces/query/` (any case) and no

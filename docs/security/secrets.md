@@ -765,9 +765,8 @@ create or delete a role assignment only when all of these hold:
 
 - the role is one this root assigns (see [Azure role assignments](#azure-role-assignments));
 - the principal type is `ServicePrincipal`, or `Group` only for the operator
-  group (`operator_group_object_id`) and only its roles of D5 and D17:
-  `Tayzu ACS Email Sender`, Reader and Storage Account Key Operator Service
-  Role (Q80);
+  group (`operator_group_object_id`) and only its roles of D17: Reader and
+  Storage Account Key Operator Service Role (Q80, `050` Q25);
 - the principal is never the plan identity or the apply identity (their
   object ids are excluded);
 - the release identity receives only `AcrPush` on the registry,
@@ -775,9 +774,9 @@ create or delete a role assignment only when all of these hold:
 - the maintenance identity receives only `Tayzu Maintenance Job Starter`
   (Q75);
 - the role is named by its fixed id (Q93), so the bootstrap lists the ids of
-  the five custom roles, `Tayzu ACS Email Sender`,
-  `Tayzu Maintenance Job Starter`, `Tayzu Release`, `Tayzu Migration Starter`
-  and `Tayzu Orphan Marker Reader` (D19), next to the built-in roles; see
+  the four custom roles, `Tayzu Maintenance Job Starter`, `Tayzu Release`,
+  `Tayzu Migration Starter` and `Tayzu Orphan Marker Reader` (D19), next to
+  the built-in roles (`050` Q25 removed the ACS sender role); see
   [Azure role assignments](#azure-role-assignments) for how to compute them;
 - the tenant's Azure Container Instance service principal
   (`container_instance_principal_object_id`) receives only its three

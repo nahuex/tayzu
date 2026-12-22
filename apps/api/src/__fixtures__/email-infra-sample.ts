@@ -1,21 +1,23 @@
 /**
- * A compliant email setup in HCL text (`046` task 7.3), for the self-tests of the readings
- * of `email-infra.ts`: the readings find nothing wrong in it, and each mutation of it below
- * must be found. It is also the shape the implementer's `infra/` needs (names may differ):
+ * A compliant email setup in HCL text, for the self-tests of the readings of `email-infra.ts`:
+ * the readings find nothing wrong in it, and each mutation of it in the tests must be found.
+ * First written for `046` task 7.3 (ACS); rewritten by `050` tasks 4.2 and 4.4 (design D6, D7,
+ * D9). It is also the shape the implementer's `infra/` needs (names may differ):
  *
- * - the root builds the ACS name, the dedicated domain (one label under the public host
- *   name) and the sender's username as locals, passes them to `module "email"`, and builds
- *   the containers' `acs_endpoint` and `email_sender_address` from the same locals;
- * - `modules/email` holds, through azapi, the ACS resource, the email service, the domain
- *   and the single sender; the `Tayzu ACS Email Sender` role defined and assignable at the
- *   ACS resource; its assignments to the API's and the warning job's identities (principal
- *   ids from an identities module output) and to the operator group; and the SPF, DKIM and
- *   DMARC records in the zone of the public host name.
- * - the ACS resource, the email service and the domain carry `location = "global"` as the
- *   top-level argument, never in `body` (Q41, Q89).
- * - the ACS resource links the domain only once `workload_secrets_ready` is on, which the
- *   root passes through: `linkedDomains = var.workload_secrets_ready ?
- *   [azapi_resource.domain.id] : []` (Q90: Azure links only a verified domain).
+ * - the root builds the dedicated domain `mail.<public host name>` and the sender's username
+ *   `no-reply` as locals (`local.email_domain_name`, `local.email_sender_username`), passes the
+ *   label to `module "email"`, and builds the containers' `email_sender_address` from the same
+ *   locals;
+ * - the root declares D9's vendor variables `email_spf_include`, `email_dkim_records` (a map from
+ *   selector to `{ type = "CNAME" | "TXT", value }`) and `email_domain_verification_values`, each
+ *   with an empty default, and passes them and `workload_secrets_ready` to `module "email"`;
+ * - `modules/email` holds only the domain's records in the zone of the public host name (D7):
+ *   one TXT record set at the label with the ownership values and the SPF value
+ *   `v=spf1 include:<include> -all` (the `-all` a literal), the DKIM records from the map at
+ *   `<selector>._domainkey.<label>`, the DMARC record `v=DMARC1; p=reject` as a literal, and a
+ *   `terraform_data` whose preconditions fail the plan when `workload_secrets_ready` is on and
+ *   the include or every DKIM record is missing, naming the root variable (task 4.5);
+ * - no Microsoft.Communication resource, role definition or role assignment.
  *
  * Never part of `infra/`.
  */
@@ -39,14 +41,32 @@ variable "workload_secrets_ready" {
   default = false
 }
 
+variable "email_spf_include" {
+  type    = string
+  default = ""
+}
+
+variable "email_dkim_records" {
+  type = map(object({
+    type  = string
+    value = string
+  }))
+  default = {}
+}
+
+variable "email_domain_verification_values" {
+  type    = list(string)
+  default = []
+}
+
 data "azurerm_resource_group" "environment" {
   name = "tayzu-\${var.environment}"
 }
 
 locals {
-  communication_service_name = "tayzu-\${var.environment}-acs"
-  email_domain_name          = "mail.\${var.public_host_name}"
-  email_sender_username      = "no-reply"
+  email_domain_label    = "mail"
+  email_domain_name     = "\${local.email_domain_label}.\${var.public_host_name}"
+  email_sender_username = "no-reply"
 }
 
 module "identities" {
@@ -63,24 +83,18 @@ module "edge" {
 module "email" {
   source = "./modules/email"
 
-  resource_group_id          = data.azurerm_resource_group.environment.id
   resource_group_name        = data.azurerm_resource_group.environment.name
-  communication_service_name = local.communication_service_name
-  domain_name                = local.email_domain_name
-  sender_username            = local.email_sender_username
+  domain_label               = local.email_domain_label
   dns_zone_name              = var.public_host_name
-  operator_group_object_id   = var.operator_group_object_id
+  spf_include                = var.email_spf_include
+  dkim_records               = var.email_dkim_records
+  domain_verification_values = var.email_domain_verification_values
   workload_secrets_ready     = var.workload_secrets_ready
-  sender_principal_ids = {
-    api             = module.identities.workload_identities["api"].principal_id
-    "purge-warning" = module.identities.workload_identities["purge-warning"].principal_id
-  }
 }
 
 module "containers" {
   source = "./modules/containers"
 
-  acs_endpoint         = "https://\${local.communication_service_name}.europe.communication.azure.com"
   email_sender_address = "\${local.email_sender_username}@\${local.email_domain_name}"
 }
 `;
@@ -122,23 +136,11 @@ resource "azurerm_dns_zone" "public" {
 `;
 
 export const SAMPLE_EMAIL = `
-variable "resource_group_id" {
-  type = string
-}
-
 variable "resource_group_name" {
   type = string
 }
 
-variable "communication_service_name" {
-  type = string
-}
-
-variable "domain_name" {
-  type = string
-}
-
-variable "sender_username" {
+variable "domain_label" {
   type = string
 }
 
@@ -146,152 +148,93 @@ variable "dns_zone_name" {
   type = string
 }
 
-variable "operator_group_object_id" {
+variable "spf_include" {
   type = string
 }
 
-variable "sender_principal_ids" {
-  type = map(string)
+variable "dkim_records" {
+  type = map(object({
+    type  = string
+    value = string
+  }))
+}
+
+variable "domain_verification_values" {
+  type = list(string)
 }
 
 variable "workload_secrets_ready" {
   type = bool
 }
 
-resource "azapi_resource" "communication" {
-  type      = "Microsoft.Communication/communicationServices@2026-03-18"
-  name      = var.communication_service_name
-  parent_id = var.resource_group_id
-  location  = "global"
-
-  body = {
-    properties = {
-      dataLocation     = "Europe"
-      disableLocalAuth = true
-      linkedDomains    = var.workload_secrets_ready ? [azapi_resource.domain.id] : []
-    }
-  }
-}
-
-resource "azapi_resource" "email_service" {
-  type      = "Microsoft.Communication/emailServices@2023-04-01"
-  name      = "tayzu-email"
-  parent_id = var.resource_group_id
-  location  = "global"
-
-  body = {
-    properties = {
-      dataLocation = "Europe"
-    }
-  }
-}
-
-resource "azapi_resource" "domain" {
-  type      = "Microsoft.Communication/emailServices/domains@2023-04-01"
-  name      = var.domain_name
-  parent_id = azapi_resource.email_service.id
-  location  = "global"
-
-  body = {
-    properties = {
-      domainManagement       = "CustomerManaged"
-      userEngagementTracking = "Disabled"
-    }
-  }
-
-  response_export_values = ["properties.verificationRecords"]
-}
-
-resource "azapi_resource" "sender" {
-  type      = "Microsoft.Communication/emailServices/domains/senderUsernames@2023-04-01"
-  name      = var.sender_username
-  parent_id = azapi_resource.domain.id
-
-  body = {
-    properties = {
-      username = var.sender_username
-    }
-  }
-}
-
-resource "azurerm_role_definition" "acs_email_sender" {
-  name              = "Tayzu ACS Email Sender"
-  scope             = azapi_resource.communication.id
-  assignable_scopes = [azapi_resource.communication.id]
-
-  permissions {
-    actions = [
-      "Microsoft.Communication/CommunicationServices/Read",
-      "Microsoft.Communication/CommunicationServices/Write",
-      "Microsoft.Communication/EmailServices/write",
-    ]
-  }
-}
-
-resource "azurerm_role_assignment" "acs_email_sender" {
-  for_each           = var.sender_principal_ids
-  scope              = azapi_resource.communication.id
-  role_definition_id = azurerm_role_definition.acs_email_sender.role_definition_resource_id
-  principal_id       = each.value
-  principal_type     = "ServicePrincipal"
-}
-
-resource "azurerm_role_assignment" "operator_acs_email_sender" {
-  scope              = azapi_resource.communication.id
-  role_definition_id = azurerm_role_definition.acs_email_sender.role_definition_resource_id
-  principal_id       = var.operator_group_object_id
-  principal_type     = "Group"
-}
-
 resource "azurerm_dns_txt_record" "spf" {
-  name                = "mail"
+  name                = var.domain_label
+  zone_name           = var.dns_zone_name
+  resource_group_name = var.resource_group_name
+  ttl                 = 3600
+
+  dynamic "record" {
+    for_each = var.domain_verification_values
+    content {
+      value = record.value
+    }
+  }
+
+  record {
+    value = "v=spf1 include:\${var.spf_include} -all"
+  }
+}
+
+resource "azurerm_dns_cname_record" "dkim" {
+  for_each = { for selector, dkim in var.dkim_records : selector => dkim if dkim.type == "CNAME" }
+
+  name                = "\${each.key}._domainkey.\${var.domain_label}"
+  zone_name           = var.dns_zone_name
+  resource_group_name = var.resource_group_name
+  ttl                 = 3600
+  record              = each.value.value
+}
+
+resource "azurerm_dns_txt_record" "dkim" {
+  for_each = { for selector, dkim in var.dkim_records : selector => dkim if dkim.type == "TXT" }
+
+  name                = "\${each.key}._domainkey.\${var.domain_label}"
   zone_name           = var.dns_zone_name
   resource_group_name = var.resource_group_name
   ttl                 = 3600
 
   record {
-    value = azapi_resource.domain.output.properties.verificationRecords.Domain.value
+    value = each.value.value
   }
-
-  record {
-    value = "v=spf1 include:spf.protection.outlook.com -all"
-  }
-}
-
-resource "azurerm_dns_cname_record" "dkim1" {
-  name                = "selector1-azurecomm-prod-net._domainkey.mail"
-  zone_name           = var.dns_zone_name
-  resource_group_name = var.resource_group_name
-  ttl                 = 3600
-  record              = "selector1-azurecomm-prod-net._domainkey.azurecomm.net"
-}
-
-resource "azurerm_dns_cname_record" "dkim2" {
-  name                = "selector2-azurecomm-prod-net._domainkey.mail"
-  zone_name           = var.dns_zone_name
-  resource_group_name = var.resource_group_name
-  ttl                 = 3600
-  record              = "selector2-azurecomm-prod-net._domainkey.azurecomm.net"
 }
 
 resource "azurerm_dns_txt_record" "dmarc" {
-  name                = "_dmarc.mail"
+  name                = "_dmarc.\${var.domain_label}"
   zone_name           = var.dns_zone_name
   resource_group_name = var.resource_group_name
   ttl                 = 3600
 
   record {
-    value = "v=DMARC1; p=reject; adkim=s; aspf=s"
+    value = "v=DMARC1; p=reject"
+  }
+}
+
+resource "terraform_data" "vendor_values" {
+  lifecycle {
+    precondition {
+      condition     = !var.workload_secrets_ready || var.spf_include != ""
+      error_message = "email_spf_include is missing: the relay's SPF include is required once workload_secrets_ready is on."
+    }
+
+    precondition {
+      condition     = !var.workload_secrets_ready || length(var.dkim_records) > 0
+      error_message = "email_dkim_records is missing: at least one DKIM record is required once workload_secrets_ready is on."
+    }
   }
 }
 `;
 
 export const SAMPLE_CONTAINERS = `
-variable "acs_endpoint" {
-  type    = string
-  default = null
-}
-
 variable "email_sender_address" {
   type    = string
   default = null

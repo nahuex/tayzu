@@ -226,3 +226,73 @@ variable "otel_collector_image" {
     error_message = "The image must be a registry digest reference, <registry>.azurecr.io/<repository>@sha256:<64 hex> (Q116)."
   }
 }
+
+# ---- The SMTP relay (`050` D3, D7, D8, D9) ----
+
+variable "smtp_host" {
+  description = "The SMTP relay's host name, SMTP_HOST of the API and of the warning job (`050` D8). No default: each variables file sets it, null until `049` chooses the relay, and while null an email workload fails its precondition."
+  type        = string
+
+  validation {
+    condition     = var.smtp_host == null || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.smtp_host))
+    error_message = "smtp_host must be a lowercase DNS host name (050 design D8)."
+  }
+}
+
+variable "smtp_port" {
+  description = "The SMTP relay's submission port, SMTP_PORT of the API and of the warning job: 587 (STARTTLS) or 465 (implicit TLS), never 25 (`050` D3, D8)."
+  type        = number
+  nullable    = false
+
+  validation {
+    condition     = contains([587, 465], var.smtp_port)
+    error_message = "smtp_port must be 587 or 465; port 25 is refused (050 design D3, D8)."
+  }
+}
+
+variable "email_recipient_domain_allowlist" {
+  description = "The recipient domains the email workloads may send to, EMAIL_RECIPIENT_DOMAIN_ALLOWLIST joined by commas; empty sends to any domain (`050` D8, Q15). The sandbox's plan fails with an empty list once its workloads are enabled."
+  type        = list(string)
+  nullable    = false
+
+  validation {
+    condition = alltrue([
+      for domain in var.email_recipient_domain_allowlist : can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", domain))
+    ])
+    error_message = "Each entry of email_recipient_domain_allowlist must be a lowercase DNS domain (050 design D8)."
+  }
+}
+
+variable "email_spf_include" {
+  description = "The relay vendor's SPF include domain, published as v=spf1 include:<value> -all at the sending domain (`050` D7, D9). Empty until `049` sets it; the plan fails while it is empty once workload_secrets_ready is on."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = var.email_spf_include == "" || can(regex("^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$", var.email_spf_include))
+    error_message = "email_spf_include must be empty or a lowercase DNS domain (050 design D7)."
+  }
+}
+
+variable "email_dkim_records" {
+  description = "The relay vendor's DKIM records, a map from selector to its record type (CNAME or TXT) and value, created at <selector>._domainkey.<sending label> (`050` D7, D9). Empty until `049` sets it; the plan fails while it is empty once workload_secrets_ready is on."
+  type = map(object({
+    type  = string
+    value = string
+  }))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for dkim in values(var.email_dkim_records) : contains(["CNAME", "TXT"], dkim.type)])
+    error_message = "Each record of email_dkim_records must have type CNAME or TXT (050 design D7)."
+  }
+}
+
+variable "email_domain_verification_values" {
+  description = "The relay vendor's optional domain-ownership TXT values, published at the sending domain beside the SPF record (`050` D7, D9). Empty until `049` sets them."
+  type        = list(string)
+  default     = []
+  nullable    = false
+}

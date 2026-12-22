@@ -168,7 +168,7 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       "the email workloads name the SMTP relay" and "retired variables and the test environment
       are never configured" (spec scenarios of the same names), and `infra-secrets.test.ts` "a literal SMTP password in a
       variables file is refused, naming the variable".
-- [ ] 4.2 The relay credential is read only by the email workloads (D6). Verify:
+- [x] 4.2 The relay credential is read only by the email workloads (D6). Verify:
       `infra-identities.test.ts` "the smtp-username and smtp-password reads belong only to the api and
       purge-warning identities, and no role definition or assignment targets a
       Microsoft.Communication resource" (spec "The email role is narrow"), with the assertions over the
@@ -176,25 +176,25 @@ exist. Scenario names in quotes refer to `specs/<capability>/spec.md` of this ch
       apply identity's condition in `docs/security/secrets.md` names four custom roles (no
       `Tayzu ACS Email Sender`) and allows only Reader and Storage Account Key Operator Service Role
       for the operator group (Q25).
-- [ ] 4.3 Root variables `smtp_host`, `smtp_port` (`587` or `465`) and
+- [x] 4.3 Root variables `smtp_host`, `smtp_port` (`587` or `465`) and
       `email_recipient_domain_allowlist`, both environment files, and the containers module values and
       preconditions of D8 (an email workload fails while `smtp_host` is null; the sandbox fails with an
       empty allowlist once its workloads are enabled); the ACS locals and `acs_endpoint` leave
       `infra/main.tf` and the containers module. Verify: `infra-environments.test.ts` "the relay host,
       port and allowlist are per-environment values, port 25 is refused, and the sandbox needs a
       non-empty allowlist once enabled" (spec "The sandbox sends only to allowlisted domains").
-- [ ] 4.4 `infra/modules/email/` keeps only the DNS records of D7 (ownership values and SPF with a
+- [x] 4.4 `infra/modules/email/` keeps only the DNS records of D7 (ownership values and SPF with a
       literal `-all`, DKIM from `email_dkim_records`, DMARC `p=reject`), and policy `TAYZU_MAIL_001`
       replaces `TAYZU_ACS_003`; the fixtures `apps/api/src/__fixtures__/email-infra.ts` and
       `email-infra-sample.ts` follow the rewritten module (Q26). Verify: rewritten `infra-email.test.ts` "the sending domain's SPF,
       DKIM and DMARC records are code" with Checkov reporting zero failures of `TAYZU_MAIL_001` in both
       environments and its self-tests failing on a `quarantine` policy, an SPF without `-all` and a
       missing DKIM record (spec "The domain's authentication records are code").
-- [ ] 4.5 The email module's precondition fails the plan when `workload_secrets_ready` is on and the
+- [x] 4.5 The email module's precondition fails the plan when `workload_secrets_ready` is on and the
       SPF include or every DKIM record is missing. Verify: `infra-email.test.ts` "missing relay values
       stop an enabled environment" over `tofu plan` of the validation fixture, as `046`'s
       precondition tests do (spec "Missing relay values stop an enabled environment").
-- [ ] 4.6 Delete `TAYZU_ACS_001`, `TAYZU_ACS_002`, their fixtures `apps/api/src/__fixtures__/checkov-acs-00*`
+- [x] 4.6 Delete `TAYZU_ACS_001`, `TAYZU_ACS_002`, their fixtures `apps/api/src/__fixtures__/checkov-acs-00*`
       and the global-Communication exception of `TAYZU_NET_006` with its fixtures; reword the ACS
       comments at `infra/modules/monitoring/main.tf:87` and
       `infra/__fixtures__/checkov/TAYZU_ID_006.yaml:25` (Q26). Verify:

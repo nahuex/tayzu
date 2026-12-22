@@ -49,16 +49,10 @@
  *   `"northeurope"`. A nested `private_link.location` is a location too (046 task 4.5's
  *   Front Door origin has no top-level one): a literal `"westeurope"` there fails, and
  *   `var.region` there passes and follows the sentinel.
- * - Resolved decision Q89 (046 task 7.3; amends D1 and this task): Azure Communication
- *   Services and its email resources are global, so a top-level `location = "global"` also
- *   passes, but only on an `azapi_resource` whose `type` is
- *   `Microsoft.Communication/communicationServices`, `.../emailServices`,
- *   `.../emailServices/domains` or `.../emailServices/domains/senderUsernames`, with or
- *   without an `@<api-version>` suffix, in the root or in a module. The self-test fails
- *   `"global"` on any other azapi type (another provider, a Communication type longer than
- *   the four, another casing), on any azurerm resource, and a Communication type with
- *   `"westeurope"`. Such a global resource does not take its location from `var.region`, so
- *   the region-variable run leaves it out (Q89), and only it.
+ * - `050` design D7 and D9 (task 4.6) retire Resolved decision Q89 (046 task 7.3): the ACS
+ *   resources are gone, so the policy has no exception. A top-level `location = "global"`
+ *   fails on every type, the four former Communication azapi types included, in the root and
+ *   in a module, and the region-variable run leaves nothing out.
  * - The pinned Checkov cannot run: the test fails with the runner's message, never skips
  *   (D2: "A test fails with an explicit message, never a skip").
  */
@@ -119,81 +113,42 @@ function withLocation(outcome: CheckovPolicyOutcome): CheckovResult[] {
   return [...outcome.passed, ...outcome.failed].filter(hasLocation);
 }
 
-/** The four global Communication types of Resolved decision Q89, with an optional version. */
-const GLOBAL_COMMUNICATION_TYPE =
-  /^Microsoft\.Communication\/(?:communicationServices|emailServices|emailServices\/domains|emailServices\/domains\/senderUsernames)(?:@[^/]*)?$/;
-
-/**
- * Q89's exception: an `azapi_resource` of a global Communication type whose top-level
- * location is the literal `"global"`. It never follows `var.region`, by decision.
- */
-function isGlobalCommunication(result: CheckovResult): boolean {
-  if (!/(?:^|\.)azapi_resource\.[^.]+$/.test(result.resource.replace(/\[[^\]]*\]$/, ''))) {
-    return false;
-  }
-  const lines = result.code.split('\n').slice(1);
-  const top = (name: string): string[] =>
-    lines
-      .map((line) => new RegExp(`^\\s{2}${name}\\s*=\\s*"([^"]*)"\\s*$`).exec(line)?.[1])
-      .filter((value): value is string => value !== undefined);
-  const types = top('type');
-  const locations = top('location');
-  return (
-    types.length === 1 &&
-    GLOBAL_COMMUNICATION_TYPE.test(types[0] ?? '') &&
-    locations.length === 1 &&
-    locations[0] === 'global'
-  );
-}
-
-/**
- * The resources that have a location and still pass with a region no environment may
- * have: their location does not come from the root's region variable. Q89's global
- * Communication resources are left out: their location is `"global"` by decision.
- */
+/** The resources that have a location and still pass with a region no environment may have. */
 function notFollowingRegion(sentinel: CheckovPolicyOutcome): string[] {
-  return sentinel.passed
-    .filter(hasLocation)
-    .filter((result) => !isGlobalCommunication(result))
-    .map(describeResult)
-    .sort();
+  return sentinel.passed.filter(hasLocation).map(describeResult).sort();
 }
 
 function resources(results: readonly CheckovResult[]): string[] {
   return results.map((result) => result.resource).sort();
 }
 
-interface Q89Case {
+interface GlobalCase {
   readonly resource: string;
   readonly why: string;
 }
 
-/** Resolved decision Q89's fixture resources that pass with location = "global". */
-const Q89_PASSES: readonly Q89Case[] = [
+/** The fixture's location = "global" resources: each fails, with no exception (050 D7). */
+const GLOBAL_FAILS: readonly GlobalCase[] = [
   {
     resource: 'azapi_resource.global_communication_service',
-    why: 'Microsoft.Communication/communicationServices@<version>',
+    why: 'Microsoft.Communication/communicationServices@<version>, Q89 retired',
   },
   {
     resource: 'azapi_resource.global_email_service',
-    why: 'Microsoft.Communication/emailServices@<version>',
+    why: 'Microsoft.Communication/emailServices@<version>, Q89 retired',
   },
   {
     resource: 'azapi_resource.global_email_domain',
-    why: 'Microsoft.Communication/emailServices/domains@<version>',
+    why: 'Microsoft.Communication/emailServices/domains@<version>, Q89 retired',
   },
   {
     resource: 'azapi_resource.global_sender_username',
-    why: 'Microsoft.Communication/emailServices/domains/senderUsernames, no version',
+    why: 'Microsoft.Communication/emailServices/domains/senderUsernames, Q89 retired',
   },
   {
     resource: 'module.regional.azapi_resource.global_communication_service',
-    why: 'the ACS type inside a module',
+    why: 'the ACS type inside a module, Q89 retired',
   },
-];
-
-/** Resolved decision Q89's fixture resources that still fail. */
-const Q89_FAILS: readonly Q89Case[] = [
   { resource: 'azapi_resource.global_storage_account', why: '"global" on another azapi type' },
   {
     resource: 'azapi_resource.global_dns_zone',
@@ -201,7 +156,7 @@ const Q89_FAILS: readonly Q89Case[] = [
   },
   {
     resource: 'azapi_resource.global_suppression_list',
-    why: '"global" on a Communication type longer than the four',
+    why: '"global" on a longer Communication type',
   },
   {
     resource: 'azapi_resource.global_communication_other_case',
@@ -304,8 +259,16 @@ describe('infra: both environments validate from the same root (046 D1, TAYZU_NE
   );
 
   it.each(environmentNames)(
-    '%s: every resource that has a location takes it from the region variable',
+    "%s: every resource of the root is in the environment's region, with no exception",
     (environment) => {
+      const real = outcomeOf(envRuns(environment).real, POLICY);
+      expect(real.failed.map(describeResult), 'resources outside the region').toEqual([]);
+      expect(
+        withLocation(real)
+          .filter((result) => /^\s*location\s*=\s*"global"\s*$/m.test(result.code))
+          .map(describeResult),
+        'resources with location = "global" (Q89 retired, 050 D7)',
+      ).toEqual([]);
       const sentinel = outcomeOf(envRuns(environment).sentinel, POLICY);
       expect(
         withLocation(sentinel).length,
@@ -403,37 +366,24 @@ describe('infra: TAYZU_NET_006 is not vacuous (self-test over __fixtures__/check
     ).toBe(false);
   });
 
-  it.each(Q89_PASSES)('Q89: passes location = "global" on $resource ($why)', ({ resource }) => {
-    const outcome = fixture('real');
-    expect(resources(outcome.passed)).toContain(resource);
-    expect(resources(outcome.failed)).not.toContain(resource);
-  });
-
-  it.each(Q89_FAILS)('Q89: fails $resource ($why)', ({ resource }) => {
+  it.each(GLOBAL_FAILS)('fails $resource ($why)', ({ resource }) => {
     const outcome = fixture('real');
     expect(resources(outcome.failed)).toContain(resource);
     expect(resources(outcome.passed)).not.toContain(resource);
   });
 
-  it('Q89: the region-variable run leaves out exactly the global Communication resources, which still pass it, and nothing else that passes', () => {
+  it('the region-variable run leaves nothing out: every location = "global" resource fails it too (050 D7)', () => {
     const sentinel = fixture('sentinel');
-    const exempt = sentinel.passed
-      .filter(isGlobalCommunication)
-      .map((result) => result.resource)
-      .sort();
-    expect(exempt).toEqual(Q89_PASSES.map(({ resource }) => resource).sort());
-    const flagged = notFollowingRegion(sentinel);
-    for (const { resource } of Q89_PASSES) {
-      expect(flagged.some((line) => line.startsWith(`${resource} `))).toBe(false);
-    }
-    expect(flagged.some((line) => line.startsWith('azurerm_resource_group.literal_allowed '))).toBe(
-      true,
-    );
-    for (const { resource } of Q89_FAILS) {
-      expect(resources(sentinel.failed), `${resource} fails the region-variable run too`).toContain(
+    for (const { resource } of GLOBAL_FAILS) {
+      expect(resources(sentinel.failed), `${resource} fails the region-variable run`).toContain(
         resource,
       );
     }
+    expect(
+      notFollowingRegion(sentinel).some((line) =>
+        line.startsWith('azurerm_resource_group.literal_allowed '),
+      ),
+    ).toBe(true);
   });
 });
 

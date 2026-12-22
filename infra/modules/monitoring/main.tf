@@ -84,7 +84,7 @@ resource "azapi_resource" "application_insights" {
 # The orphan-marker check reads AppTraces and no other table: the workspace
 # read, the query read and the AppTraces read, no data action. Defined and
 # assignable at the one workspace only, here beside it, because Checkov makes
-# no connection across modules (as for TAYZU_ACS_001).
+# no connection across modules.
 resource "azurerm_role_definition" "orphan_marker_reader" {
   # Deterministic (046 Q93): the bootstrap's role-assignment condition names
   # this id before the first apply, and a recreation keeps it. Unique per

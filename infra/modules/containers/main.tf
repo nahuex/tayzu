@@ -192,6 +192,12 @@ resource "azurerm_container_app" "api" {
       ])
       error_message = "A plain value of tayzu-api in infra/workloads.json names a placeholder this root does not provide yet."
     }
+
+    # The sandbox sends only to allowlisted recipient domains (`050` D8, Q15).
+    precondition {
+      condition     = var.environment != "sandbox" || length(var.email_recipient_domain_allowlist) > 0
+      error_message = "The sandbox's email_recipient_domain_allowlist is empty: the sandbox sends only to allowlisted recipient domains (050 design D8)."
+    }
   }
 }
 
@@ -330,17 +336,22 @@ locals {
   # The placeholders this root can resolve; one it cannot yet is left out,
   # and the workload that names it fails its precondition (fail closed).
   # The collector's own values leave out otlp_endpoint, its own address.
+  # The relay's values (`050` D8) go to the API and the jobs, not the
+  # collector; the allowlist is mapped even when empty, so an environment
+  # that sets it explicitly empty starts its email workloads.
   base_values = {
     for name, value in {
       environment          = var.environment
-      acs_endpoint         = var.acs_endpoint
       email_sender_address = var.email_sender_address
     } : name => value if value != null
   }
 
   platform_values = merge(local.base_values, {
     for name, value in {
-      otlp_endpoint = var.workload_secrets_ready ? "https://${azurerm_container_app.otel_collector[0].ingress[0].fqdn}" : null
+      otlp_endpoint                    = var.workload_secrets_ready ? "https://${azurerm_container_app.otel_collector[0].ingress[0].fqdn}" : null
+      smtp_host                        = var.smtp_host
+      smtp_port                        = var.smtp_port
+      email_recipient_domain_allowlist = join(",", var.email_recipient_domain_allowlist)
     } : name => value if value != null
   })
 
