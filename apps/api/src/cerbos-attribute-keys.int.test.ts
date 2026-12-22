@@ -112,7 +112,10 @@ import { createApp, type App } from './server.js';
 const ORIGIN = 'https://app.tayzu.test';
 const CERBOS_ADDRESS = 'localhost:3593';
 
-/** Design D10, the "Cerbos attribute key inventory": the exact declared sets. */
+/**
+ * Design D10, the "Cerbos attribute key inventory": the exact declared sets.
+ * `047-catalog-ui-customization` design D7 adds `visibility` and `viewOwnerId`.
+ */
 const DESIGN_PRINCIPAL_KEYS = ['tenantId', 'teams', 'moderatedBlueprints'];
 const DESIGN_RESOURCE_KEYS = [
   'tenantId',
@@ -124,6 +127,8 @@ const DESIGN_RESOURCE_KEYS = [
   'memberRole',
   'portRole',
   'moderatedBlueprints',
+  'visibility',
+  'viewOwnerId',
 ];
 
 /**

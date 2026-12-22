@@ -26,7 +26,7 @@
  *   code and no error ordering changes. The expected codes below are the ones each operation
  *   answers today for the same input.
  */
-import { createCerbosClient, type CerbosClient } from '@tayzu/authz';
+import { createCerbosClient, RESOURCE_KINDS, type CerbosClient } from '@tayzu/authz';
 import { runMigrations } from '@tayzu/db';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -41,6 +41,7 @@ import { blueprintInput, entityInput } from './__fixtures__/entity-a-test-helper
 import { USER_ENTITY_IDENTIFIER_PLACEHOLDER } from '../telemetry/contract.js';
 import { createBlueprintService } from './blueprints.js';
 import { createEntityService } from './entities.js';
+import { guardCheckResource } from './pipeline.js';
 import { bootstrapSystemBlueprints } from './system-blueprints.js';
 
 const CERBOS_ADDRESS = 'localhost:3593';
@@ -783,5 +784,91 @@ describe('A caller-supplied identifier that is not a valid identifier never reac
       ).toEqual([[PLACEHOLDER, PLACEHOLDER, PLACEHOLDER]]);
       expect(answer).toBe('CATALOG_REFERENCE_VIOLATION');
     });
+  });
+});
+
+/**
+ * `047-catalog-ui-customization` task 5.5 (design D7, "Closed lists"): "The guard that keeps raw
+ * caller text out of the Cerbos decision log covers each new kind: a blueprint identifier for a
+ * layout, a UUID for a view, a literal for the appearance." The operations do not exist yet, so
+ * these tests call the pure guard that `authorize()` applies to every check.
+ */
+describe('the guard covers the layout, the saved view and the appearance (047 task 5.5, D7)', () => {
+  const VIEW_ID = '3f2b8c1e-5d47-4a9b-8e60-1c2d3e4f5a6b';
+
+  it('blueprint_layout: a blueprint identifier passes, anything else becomes `_`', () => {
+    const guardedId = (id: string): string =>
+      guardCheckResource(RESOURCE_KINDS.blueprintLayout, id, undefined).id;
+
+    for (const id of ['service', '_user', '_team', PLACEHOLDER]) {
+      expect(guardedId(id)).toBe(id);
+    }
+    for (const { name, value } of HOSTILE_BLUEPRINT_VALUES) {
+      expect(guardedId(value), name).toBe(PLACEHOLDER);
+    }
+    // Valid as an entity identifier, not as a blueprint one.
+    expect(guardedId('person@example.com')).toBe(PLACEHOLDER);
+  });
+
+  it('saved_view: a UUID and the fixed `_` of `list` and `create` pass, anything else becomes `_`', () => {
+    const guardedId = (id: string): string =>
+      guardCheckResource(RESOURCE_KINDS.savedView, id, undefined).id;
+
+    expect(guardedId(VIEW_ID)).toBe(VIEW_ID);
+    expect(guardedId(PLACEHOLDER)).toBe(PLACEHOLDER);
+    for (const id of [
+      'my-view',
+      'person@example.com',
+      `${VIEW_ID} q32-view-marker`,
+      `q32-view-marker ${VIEW_ID}`,
+      `${VIEW_ID}\n`,
+      VIEW_ID.slice(0, -1),
+      VIEW_ID.replace('3', 'g'),
+      '',
+    ]) {
+      expect(guardedId(id), JSON.stringify(id)).toBe(PLACEHOLDER);
+    }
+  });
+
+  it('organization_appearance: only the literal `appearance` passes, anything else becomes `_`', () => {
+    const guardedId = (id: string): string =>
+      guardCheckResource(RESOURCE_KINDS.organizationAppearance, id, undefined).id;
+
+    expect(guardedId('appearance')).toBe('appearance');
+    for (const id of [
+      'Appearance',
+      'appearance2',
+      'my-appearance',
+      'appearance\n',
+      'service',
+      '',
+    ]) {
+      expect(guardedId(id), JSON.stringify(id)).toBe(PLACEHOLDER);
+    }
+  });
+
+  it('`visibility` passes only as `shared` or `personal`; `viewOwnerId` passes unchanged and `blueprintId` stays guarded', () => {
+    const guardedAttributes = (
+      attributes: Readonly<Record<string, string | number | boolean>>,
+    ): Record<string, unknown> => ({
+      ...guardCheckResource(RESOURCE_KINDS.savedView, VIEW_ID, attributes).attributes,
+    });
+
+    for (const visibility of ['shared', 'personal']) {
+      for (const viewOwnerId of ['kX9pQ2mZ7rT4vB1nC8sD5fG3hJ6kL0wY', `svc-${VIEW_ID}`]) {
+        const attributes = { blueprintId: 'service', visibility, viewOwnerId };
+        expect(guardedAttributes(attributes)).toEqual(attributes);
+      }
+    }
+    for (const visibility of ['Shared', 'shared ', 'shared\n', 'public', 'not-shared', '', true]) {
+      expect(
+        guardedAttributes({ blueprintId: 'q32 <x>!', visibility, viewOwnerId: 'user-1' }),
+        JSON.stringify(visibility),
+      ).toEqual({
+        blueprintId: PLACEHOLDER,
+        visibility: PLACEHOLDER,
+        viewOwnerId: 'user-1',
+      });
+    }
   });
 });

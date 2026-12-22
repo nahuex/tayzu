@@ -67,6 +67,7 @@ import {
   ENTITY_IDENTIFIER_PATTERN,
   guardIdentifier,
 } from '../domain/identifiers.js';
+import { UUID_PATTERN } from '../domain/pagination.js';
 import { USER_ENTITY_IDENTIFIER_PLACEHOLDER } from '../telemetry/contract.js';
 import { pgErrorInfo } from '../persistence/db-errors.js';
 import {
@@ -111,17 +112,34 @@ const VALIDATION_FAILURE_CODES: ReadonlySet<CatalogErrorCode> = new Set([
 type OperationOutcome = 'success' | 'client_error' | 'server_error';
 
 export type MutationKind = 'created' | 'updated' | 'status_updated' | 'deleted' | 'detached';
-export type MutationResourceKind = 'blueprint' | 'entity';
 
-/** design.md, log events table ("catalog.audit.mutation"): what a successful mutation reports. */
-export interface CatalogMutationAudit {
+interface MutationAuditBase {
   readonly mutation: MutationKind;
-  readonly resourceKind: MutationResourceKind;
-  readonly blueprintIdentifier: string;
   readonly resourceIdentifier: string;
   readonly version: number;
+}
+
+/** Catalog data: the mutation also wrote a `catalog_change_event` row. */
+interface CatalogDataMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'blueprint' | 'entity';
+  readonly blueprintIdentifier: string;
   readonly changeEventSeq: bigint;
 }
+
+/** 047 design D9: a customization of one blueprint, with no change event. */
+interface BlueprintCustomizationMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'layout' | 'saved_view';
+  readonly blueprintIdentifier: string;
+}
+
+/** 047 design D9: the organization's appearance, with no blueprint and no change event. */
+interface AppearanceMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'appearance';
+}
+
+/** design.md, log events table ("catalog.audit.mutation"): what a successful mutation reports. */
+export type CatalogMutationAudit =
+  CatalogDataMutationAudit | BlueprintCustomizationMutationAudit | AppearanceMutationAudit;
 
 /**
  * `output` is what the operation returns to its caller. `audit`, present
@@ -328,7 +346,10 @@ export function maskUserIdentifier(blueprint: string, identifier: string): strin
   return blueprint === USER_BLUEPRINT_IDENTIFIER ? USER_ENTITY_IDENTIFIER_PLACEHOLDER : identifier;
 }
 
-/** Design.md, log events table: `catalog.audit.mutation`, emitted after the transaction commits. */
+/**
+ * Design.md, log events table: `catalog.audit.mutation`, emitted after the transaction commits.
+ * The blueprint and the change-event sequence are absent when the resource has none (047 D9).
+ */
 function emitAuditMutationLog(ctx: CatalogContext, audit: CatalogMutationAudit): void {
   const attributes: Record<string, string | number> = {
     [TENANT_ATTRIBUTE]: ctx.tenantId,
@@ -336,14 +357,18 @@ function emitAuditMutationLog(ctx: CatalogContext, audit: CatalogMutationAudit):
     [ACTOR_ID_ATTRIBUTE]: ctx.actor.id,
     'tayzu.catalog.mutation': audit.mutation,
     'tayzu.catalog.resource.kind': audit.resourceKind,
-    'tayzu.catalog.blueprint.identifier': audit.blueprintIdentifier,
     'tayzu.catalog.resource.identifier':
       audit.resourceKind === 'entity'
         ? maskUserIdentifier(audit.blueprintIdentifier, audit.resourceIdentifier)
         : audit.resourceIdentifier,
     'tayzu.catalog.version': audit.version,
-    'tayzu.catalog.change_event.seq': Number(audit.changeEventSeq),
   };
+  if (audit.resourceKind !== 'appearance') {
+    attributes['tayzu.catalog.blueprint.identifier'] = audit.blueprintIdentifier;
+  }
+  if (audit.resourceKind === 'blueprint' || audit.resourceKind === 'entity') {
+    attributes['tayzu.catalog.change_event.seq'] = Number(audit.changeEventSeq);
+  }
 
   const onBehalfOf = ctx.actor.onBehalfOf;
   if (onBehalfOf) {
@@ -395,18 +420,23 @@ export function inputString(input: unknown, key: string): string {
 const GUARDED_RESOURCE_ID_PATTERNS: Readonly<Partial<Record<ResourceKind, RegExp>>> = {
   [RESOURCE_KINDS.catalogBlueprint]: BLUEPRINT_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.catalogEntity]: ENTITY_IDENTIFIER_PATTERN,
+  [RESOURCE_KINDS.blueprintLayout]: BLUEPRINT_IDENTIFIER_PATTERN,
+  [RESOURCE_KINDS.savedView]: UUID_PATTERN,
+  [RESOURCE_KINDS.organizationAppearance]: /^appearance$/,
 };
 const GUARDED_ATTRIBUTE_PATTERNS: Readonly<Record<string, RegExp>> = {
   blueprintId: BLUEPRINT_IDENTIFIER_PATTERN,
   ownerTeam: ENTITY_IDENTIFIER_PATTERN,
+  visibility: /^(?:shared|personal)$/,
 };
 
 /**
- * 048 design D10 (Q32): shape-guards the resource id and the `blueprintId`
- * and `ownerTeam` attributes of a Cerbos check, so a value that is not a
- * valid identifier reaches the engine (and its decision log) as the fixed
+ * 048 design D10 (Q32): shape-guards the resource id and the `blueprintId`,
+ * `ownerTeam` and `visibility` attributes of a Cerbos check, so a value that is
+ * not valid reaches the engine (and its decision log) as the fixed
  * `_`, which matches no grant. Valid values, the fixed ids and the masked
- * `_user` placeholder pass unchanged. Pure; returns a null-prototype copy.
+ * `_user` placeholder pass unchanged. `viewOwnerId` is not guarded: it is a
+ * trusted actor id, never caller text (047 design D7). Pure; returns a null-prototype copy.
  */
 export function guardCheckResource(
   kind: ResourceKind,

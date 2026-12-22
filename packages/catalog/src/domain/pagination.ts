@@ -79,7 +79,7 @@ export type SortCursorPosition = { kind: 'v2'; id: string } | { kind: 'v1'; key:
 const SORT_CURSOR_VERSION = 2;
 
 /** The canonical 8-4-4-4-12 hexadecimal UUID text form, as row ids are written. */
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function hasExactKeys(record: Record<string, unknown>, keys: readonly string[]): boolean {
   const own = Object.keys(record);

@@ -55,9 +55,9 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       another person's view, and a moderator of another blueprint.
 - [x] 5.4 `organization_appearance`. Verify: the same.
 
-- [ ] 5.5 The resource kinds, the attribute keys and the identifier guard of the three resources (D7).
+- [x] 5.5 The resource kinds, the attribute keys and the identifier guard of the three resources (D7).
       Verify: the existing tests of the guard and of the closed key list, extended.
-- [ ] 5.6 The audit event for resources with no change event or no blueprint (D9). Verify: the
+- [x] 5.6 The audit event for resources with no change event or no blueprint (D9). Verify: the
       pipeline's tests, and `docs/catalog/catalog-core.md` describes it.
 
 ### 6. Layout operations (D4)

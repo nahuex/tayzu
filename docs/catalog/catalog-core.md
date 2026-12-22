@@ -212,6 +212,14 @@ event can be joined. The durable audit record is the append-only
 `catalog_change_event` table; `catalog.audit.mutation` is a best-effort copy
 for centralized logging.
 
+`tayzu.catalog.resource.kind` is `blueprint`, `entity`, `layout`, `saved_view`
+or `appearance`. Layouts, saved views and the appearance write no
+`catalog_change_event` row, so for them `catalog.audit.mutation` is the only
+record and has no `tayzu.catalog.change_event.seq`. The appearance belongs to
+no blueprint, so it has no `tayzu.catalog.blueprint.identifier` either. The
+resource identifier is the blueprint's for a layout, the UUID for a saved view
+and `appearance` for the appearance. A layout that is reset is a `deleted`.
+
 A `_user` identifier is the member's email, so for an entity of the reserved
 `_user` blueprint the placeholder `_user_redacted`
 (`USER_ENTITY_IDENTIFIER_PLACEHOLDER`) replaces the identifier in
