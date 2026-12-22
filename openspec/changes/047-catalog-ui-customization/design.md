@@ -164,8 +164,8 @@ for the moderator is limited to shared views in `saved_view`.
 - **Role policies.** `role_policies/admin.yaml` and `member.yaml` are ceilings that name each resource,
   so both change. The `member` one allows the writes of `blueprint_layout` and `saved_view`, because a
   moderator is a member, and only `view` of `organization_appearance`.
-- **Closed lists.** `@tayzu/authz` gains the three resource kinds and the attribute keys `visibility`,
-  `viewOwnerId` and `viewOwnerType`. The guard that keeps raw caller text out of the Cerbos decision
+- **Closed lists.** `@tayzu/authz` gains the three resource kinds and the attribute keys `visibility`
+  and `viewOwnerId`. The principal has no actor type in Cerbos, so the owner's type is compared in SQL. The guard that keeps raw caller text out of the Cerbos decision
   log covers each new kind: a blueprint identifier for a layout, a UUID for a view, a literal for the
   appearance.
 - **Reserved blueprints** (`_user`, `_team`): the same rule as any other blueprint (Q12). The
