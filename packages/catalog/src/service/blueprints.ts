@@ -423,14 +423,23 @@ function inAuthoredOrder(
   };
 }
 
+/** The definition `row` stores, with its relations, in the authored order. */
+export async function loadBlueprintDefinition(
+  tx: BlueprintRepositoryTx,
+  tenantId: string,
+  row: BlueprintRow,
+): Promise<ParsedBlueprintDefinition> {
+  const { relations } = await loadRelations(tx, tenantId, row.id);
+  return inAuthoredOrder(toParsedDefinition(row, relations), row);
+}
+
 async function mapBlueprintRowToOutput(
   tx: BlueprintRepositoryTx,
   tenantId: string,
   row: BlueprintRow,
 ): Promise<BlueprintOutput> {
-  const { relations } = await loadRelations(tx, tenantId, row.id);
   return buildBlueprintOutput(
-    inAuthoredOrder(toParsedDefinition(row, relations), row),
+    await loadBlueprintDefinition(tx, tenantId, row),
     row.version,
     new Date(row.created_at),
     { type: row.created_by_type as ActorType, id: row.created_by_id },

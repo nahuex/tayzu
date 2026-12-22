@@ -1,3 +1,5 @@
+// `String.isWellFormed`: Node 22 has it, the ES2023 `lib` of the workspace does not.
+/// <reference lib="es2024.string" />
 /**
  * What the parsers of the customization documents share (047 design D4, D5,
  * D6): the layout, the saved view and the appearance. Every issue has fixed
@@ -57,10 +59,18 @@ export function parseObject(
   return value;
 }
 
-/** A one-line name: trimmed and NFC-normalized, then checked. */
+/**
+ * A one-line name: trimmed and NFC-normalized, then checked. An unpaired surrogate is
+ * refused, because PostgreSQL cannot store it as it was written.
+ */
 export function parseLabel(value: unknown, path: string, maxLength: number): string {
   const label = typeof value === 'string' ? value.trim().normalize('NFC') : '';
-  if (label === '' || label.length > maxLength || CONTROL_CHARACTER.test(label)) {
+  if (
+    label === '' ||
+    label.length > maxLength ||
+    CONTROL_CHARACTER.test(label) ||
+    !label.isWellFormed()
+  ) {
     invalidField(
       path,
       `Text must have 1 to ${String(maxLength)} characters and no control characters`,

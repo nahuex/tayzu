@@ -1,16 +1,25 @@
 /**
  * The parsers of a saved view (047 design D5): its id, its name and its
- * config, which is the table part of a layout plus the page size. Every
- * function here is pure.
+ * config, which is the table part of a layout plus the page size, and the
+ * resolution of a stored config on read. Every function here is pure.
  */
 import {
   invalidField,
+  isRecord,
   limitExceeded,
   parseDocument,
   parseLabel,
   parseObject,
 } from './customization-document.js';
-import { parseLayoutItems, parseLayoutSort, type LayoutItem, type LayoutSort } from './layout.js';
+import {
+  knownColumns,
+  parseLayoutItems,
+  parseLayoutSort,
+  resolveSort,
+  type LayoutBlueprint,
+  type LayoutItem,
+  type LayoutSort,
+} from './layout.js';
 import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
 import { UUID_PATTERN } from './pagination.js';
 
@@ -37,8 +46,12 @@ export function parseSavedViewName(input: unknown): string {
   return parseLabel(input, '/name', NAME_MAX_LENGTH);
 }
 
+function isPageSize(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1;
+}
+
 function parsePageSize(value: unknown, limits: CatalogLimits): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1) {
+  if (!isPageSize(value)) {
     invalidField('/pageSize', 'Page size must be a positive integer');
   }
   if (value > limits.pagination.maxPageSize) {
@@ -67,5 +80,23 @@ export function parseSavedViewConfig(
     ...(columns !== undefined && { columns: parseLayoutItems(columns, '/columns', limits) }),
     ...(sort !== undefined && { sort: parseLayoutSort(sort, '/sort') }),
     ...(pageSize !== undefined && { pageSize: parsePageSize(pageSize, limits) }),
+  };
+}
+
+/**
+ * A stored config without the columns the blueprint no longer has. It never
+ * throws: the row is read as untrusted, so a malformed part counts as absent.
+ */
+export function resolveSavedViewConfig(
+  stored: unknown,
+  blueprint: LayoutBlueprint,
+): SavedViewConfig {
+  const { columns, sort: storedSort, pageSize } = isRecord(stored) ? stored : {};
+  const sort = resolveSort(storedSort);
+  return {
+    formatVersion: FORMAT_VERSION,
+    ...(Array.isArray(columns) && { columns: knownColumns(columns, blueprint) }),
+    ...(sort && { sort }),
+    ...(isPageSize(pageSize) && { pageSize }),
   };
 }

@@ -37,7 +37,8 @@ function parseIcon(value: unknown, limits: CatalogLimits): string {
     typeof value !== 'string' ||
     value.trim() === '' ||
     value.length > limits.icon.maxLength ||
-    CONTROL_CHARACTER.test(value)
+    CONTROL_CHARACTER.test(value) ||
+    !value.isWellFormed()
   ) {
     invalidField('/icon', 'Icon is invalid');
   }
@@ -47,9 +48,9 @@ function parseIcon(value: unknown, limits: CatalogLimits): string {
 function parseBannerText(value: unknown): LocalizedText {
   const text = parseLocalizedText(value, '/banner/text', BANNER_TEXT_MAX_LENGTH);
   for (const [locale, content] of Object.entries(text) as [string, string][]) {
-    // PostgreSQL cannot store a null character in `jsonb`.
-    if (content.trim() === '' || content.includes('\0')) {
-      invalidField(`/banner/text/${locale}`, 'Banner text is blank or has a null character');
+    // PostgreSQL cannot store a null character or an unpaired surrogate in `jsonb`.
+    if (content.trim() === '' || content.includes('\0') || !content.isWellFormed()) {
+      invalidField(`/banner/text/${locale}`, 'Banner text is blank or has an invalid character');
     }
   }
   return text;

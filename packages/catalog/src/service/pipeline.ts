@@ -458,6 +458,35 @@ export function guardCheckResource(
 }
 
 /**
+ * The Cerbos `CheckResources` request of one declaration, with its resource
+ * guarded. Every check of the catalog that names its resource is built here.
+ */
+export function buildCheckRequest(ctx: CatalogContext, declaration: AuthorizationDeclaration) {
+  const { kind, action } = declaration;
+  const resource = guardCheckResource(kind, declaration.resourceId, declaration.attributes);
+  return {
+    principal: {
+      id: ctx.actor.id,
+      roles: [...(ctx.principal?.roles ?? [])],
+      attr: buildAttributes(ctx.tenantId, {
+        teams: [...(ctx.principal?.teams ?? [])],
+        moderatedBlueprints: [...(ctx.principal?.moderatedBlueprints ?? [])],
+      }),
+    },
+    resources: [
+      {
+        resource: {
+          kind,
+          id: resource.id,
+          attr: buildAttributes(ctx.tenantId, resource.attributes),
+        },
+        actions: [action],
+      },
+    ],
+  };
+}
+
+/**
  * Design D10: `CheckResources` for one action. Never allows on a missing
  * principal (no Cerbos call is made), and a Cerbos failure propagates as an
  * unknown error, which the pipeline records sanitized and never turns into
@@ -469,36 +498,16 @@ async function authorize(
   declaration: AuthorizationDeclaration,
 ): Promise<void> {
   const { kind, action } = declaration;
-  const resource = guardCheckResource(kind, declaration.resourceId, declaration.attributes);
-  const roles = ctx.principal?.roles ?? [];
+  const request = buildCheckRequest(ctx, declaration);
   const startedAtMillis = Date.now();
 
   const parentContext = context.active();
   let allowed = false;
-  if (roles.length > 0) {
+  if (request.principal.roles.length > 0) {
     const response = await tracer.startActiveSpan('authz.check', async (checkSpan) => {
       checkSpan.setAttributes({ [AUTHZ_KIND_ATTRIBUTE]: kind, [AUTHZ_ACTION_ATTRIBUTE]: action });
       try {
-        const checked = await authz.checkResources({
-          principal: {
-            id: ctx.actor.id,
-            roles: [...roles],
-            attr: buildAttributes(ctx.tenantId, {
-              teams: [...(ctx.principal?.teams ?? [])],
-              moderatedBlueprints: [...(ctx.principal?.moderatedBlueprints ?? [])],
-            }),
-          },
-          resources: [
-            {
-              resource: {
-                kind,
-                id: resource.id,
-                attr: buildAttributes(ctx.tenantId, resource.attributes),
-              },
-              actions: [action],
-            },
-          ],
-        });
+        const checked = await authz.checkResources(request);
         // Correlates the Cerbos decision log with the trace (design D14).
         const callId = checked.cerbosCallId;
         if (callId !== '') {

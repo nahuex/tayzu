@@ -172,10 +172,10 @@ export function assertLayoutIds(layout: CatalogLayout, blueprint: LayoutBlueprin
 }
 
 /**
- * The stored items the blueprint still has, in their order, then the ones the
- * layout does not name, shown. The first of two items with the same id wins.
+ * The stored items the blueprint still has, in their order. Anything malformed
+ * is left out, and the first of two items with the same id wins.
  */
-function resolveItems(stored: unknown, known: readonly string[]): LayoutItem[] {
+function knownItems(stored: unknown, known: readonly string[]): LayoutItem[] {
   const pending = new Set(known);
   const items: LayoutItem[] = [];
   for (const item of Array.isArray(stored) ? (stored as unknown[]) : []) {
@@ -184,10 +184,24 @@ function resolveItems(stored: unknown, known: readonly string[]): LayoutItem[] {
     if (typeof id !== 'string' || typeof hidden !== 'boolean' || !pending.delete(id)) continue;
     items.push({ id, hidden: hidden && id !== IDENTIFIER_COLUMN });
   }
-  return [...items, ...Array.from(pending, (id) => ({ id, hidden: false }))];
+  return items;
 }
 
-function resolveSort(stored: unknown): LayoutSort | undefined {
+/** The known items, then the ones the layout does not name, shown. */
+function resolveItems(stored: unknown, known: readonly string[]): LayoutItem[] {
+  const items = knownItems(stored, known);
+  const named = new Set(items.map(({ id }) => id));
+  const missing = known.filter((id) => !named.has(id));
+  return [...items, ...missing.map((id) => ({ id, hidden: false }))];
+}
+
+/** The stored columns the blueprint still has, without adding the others (D5). */
+export function knownColumns(stored: unknown, blueprint: LayoutBlueprint): LayoutItem[] {
+  return knownItems(stored, columnIds(blueprint));
+}
+
+/** The stored sort, or `undefined` when it is malformed. */
+export function resolveSort(stored: unknown): LayoutSort | undefined {
   if (!isRecord(stored)) return undefined;
   const { field, order } = stored;
   if (typeof field !== 'string' || !SORT_FIELDS.includes(field) || !isSortOrder(order)) {

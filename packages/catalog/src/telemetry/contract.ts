@@ -151,6 +151,67 @@ export const SPANS: readonly SpanContract[] = [
     conditionalAttributes: ['tayzu.catalog.result.count'],
   },
   {
+    // 047-catalog-ui-customization design, Spans table.
+    name: 'catalog.layout.get',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.layout.set',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.layout.reset',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.view.list',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.view.get',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.view.visibility'],
+  },
+  {
+    name: 'catalog.view.create',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.view.visibility'],
+  },
+  {
+    name: 'catalog.view.update',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.view.visibility'],
+  },
+  {
+    name: 'catalog.view.delete',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.view.visibility'],
+  },
+  {
+    name: 'catalog.appearance.get',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.appearance.set',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: [],
+  },
+  {
     name: 'catalog.schema.compile',
     kind: 'child',
     requiredAttributes: ['tayzu.catalog.blueprint.identifier', 'tayzu.catalog.blueprint.version'],
