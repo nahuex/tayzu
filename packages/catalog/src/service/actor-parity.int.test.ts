@@ -252,6 +252,7 @@ import {
   countChangeEventsForTenant,
   selectChangeEventActors,
 } from './__fixtures__/entity-b-test-helpers.js';
+import { customizationServices } from './__fixtures__/customization-services.js';
 import { finishedLogRecords } from './__fixtures__/telemetry-assertions.js';
 import type { CatalogContext } from '../domain/context.js';
 import type { CatalogErrorCode } from '../domain/errors.js';
@@ -703,6 +704,157 @@ describe('actor parity and the audit trail (task 8.10; spec "Actor attribution a
         cursor,
       });
       expect(integrationSecond).toEqual(userSecond);
+    });
+  });
+
+  /**
+   * 047 task 9.2 (design D9): the customization operations write no change event, so they are
+   * not in the matrix above. The same ten operations, allowed and refused, are run by each
+   * actor type with the same roles, and the answers, the errors, the stored rows and the audit
+   * events are compared.
+   */
+  describe('the ten customization operations behave the same for every actor type (047 task 9.2)', () => {
+    type Principal = NonNullable<CatalogContext['principal']>;
+    const WRITES = [
+      'view.create',
+      'view.create shared',
+      'layout.set',
+      'layout.reset',
+      'appearance.set',
+    ];
+    /** Each role, and the writes it is refused. */
+    const PRINCIPALS: readonly (readonly [string, Principal, readonly string[]])[] = [
+      ['an administrator', ADMIN_PRINCIPAL, []],
+      [
+        'a moderator of the blueprint',
+        { roles: ['member'], moderatedBlueprints: ['svc'] },
+        ['appearance.set'],
+      ],
+      ['a member', { roles: ['member'] }, WRITES.slice(1)],
+    ];
+
+    /** What each operation did, by its name, with nothing that differs between two runs. */
+    async function run(
+      kind: ActorKind,
+      principal: Principal,
+    ): Promise<{ results: Record<string, unknown>; rows: unknown; audits: unknown }> {
+      const tenantId = randomTenantId();
+      // Seeded by an actor of no compared type, so a run differs only in its own actor.
+      const admin: CatalogContext = {
+        tenantId,
+        actor: { type: 'system', id: 'seed' },
+        principal: ADMIN_PRINCIPAL,
+      };
+      await blueprintService.create(admin, {
+        identifier: 'svc',
+        title: { en: 'svc' },
+        schema: { properties: {}, required: [] },
+      });
+      const { layouts, views, appearance } = customizationServices({ pool, authz });
+      const config = { formatVersion: 1 as const, pageSize: 25 };
+      const another = await views.create(
+        { ...admin, actor: { type: 'system', id: 'another' } },
+        { blueprint: 'svc', visibility: 'personal', name: 'Another', config },
+      );
+      const everyone = await views.create(admin, {
+        blueprint: 'svc',
+        visibility: 'shared',
+        name: 'Everyone',
+        config,
+      });
+      await harness.reset();
+
+      const c: CatalogContext = { tenantId, actor: actorFor(kind), principal };
+      const ids = new Map([
+        [another.id, 'another'],
+        [everyone.id, 'everyone'],
+      ]);
+      const results: Record<string, unknown> = {};
+      const record = async (name: string, call: Promise<unknown>): Promise<unknown> => {
+        const result = await call.then(
+          (value) => value,
+          (error: unknown) => {
+            const {
+              name: errorName,
+              code,
+              message,
+              issues,
+              details,
+            } = error as Record<string, unknown>;
+            return { errorName, code, message, issues, details };
+          },
+        );
+        results[name] = result ?? 'nothing';
+        const id = (result as { id?: string } | undefined)?.id;
+        if (id !== undefined && !ids.has(id)) ids.set(id, `view ${String(ids.size)}`);
+        return result;
+      };
+
+      const mine = { blueprint: 'svc', visibility: 'personal' as const, name: 'Mine', config };
+      const created = (await record('view.create', views.create(c, mine))) as { id: string };
+      const change = { name: 'Renamed', config, expectedVersion: 1 };
+      await record('view.create duplicate', views.create(c, mine));
+      await record('view.create shared', views.create(c, { ...mine, visibility: 'shared' }));
+      for (const { id } of [created, another, everyone]) {
+        const which = ids.get(id) ?? '';
+        await record(`view.get ${which}`, views.get(c, { id }));
+        await record(`view.update ${which}`, views.update(c, { id, ...change }));
+      }
+      await record('view.list', views.list(c, { blueprint: 'svc' }));
+      for (const { id } of [created, another, everyone]) {
+        await record(`view.delete ${ids.get(id) ?? ''}`, views.delete(c, { id }));
+      }
+      const layout = { table: { columns: [{ id: 'title', hidden: true }] } };
+      await record('layout.set', layouts.set(c, { blueprint: 'svc', layout }));
+      await record('layout.set stale', layouts.set(c, { blueprint: 'svc', layout }));
+      await record('layout.get', layouts.get(c, { blueprint: 'svc' }));
+      await record('layout.reset', layouts.reset(c, { blueprint: 'svc' }));
+      await record('appearance.set', appearance.set(c, { displayName: 'Acme' }));
+      await record('appearance.set stale', appearance.set(c, { displayName: 'Acme' }));
+      await record('appearance.get', appearance.get(c));
+
+      const rows = await db.$client.query(
+        `select owner_type, owner_id, name, version, created_by_type, created_by_id,
+                updated_by_type, updated_by_id
+           from catalog_saved_view where tenant_id = $1
+         union all
+         select null, null, display_name, version, null, null, updated_by_type, updated_by_id
+           from catalog_organization_appearance where tenant_id = $1
+          order by name`,
+        [tenantId],
+      );
+      const audits = finishedLogRecords(harness.logExporter, 'catalog.audit.mutation').map(
+        ({ attributes }) => attributes,
+      );
+      for (const attributes of audits) {
+        expect(attributes['tayzu.actor.type']).toBe(kind);
+        expect(attributes['tayzu.actor.id']).toBe(actorFor(kind).id);
+      }
+
+      // The tenant, the actor, the view ids and the times differ between two runs.
+      const text = JSON.stringify({ results, rows: rows.rows, audits })
+        .replaceAll(tenantId, 'tenant')
+        .replaceAll(`"${actorFor(kind).id}"`, '"actor"')
+        .replaceAll(`"${kind}"`, '"actor-type"')
+        .replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, 'time');
+      return JSON.parse(
+        [...ids].reduce((value, [id, which]) => value.replaceAll(id, which), text),
+      ) as Awaited<ReturnType<typeof run>>;
+    }
+
+    it.each(PRINCIPALS)('by %s', async (_role, principal, refused) => {
+      const asUser = await run('user', principal);
+
+      // Not vacuous: each write has the answer its role gets.
+      const codes = WRITES.map((name) => (asUser.results[name] as { code?: string }).code);
+      expect(codes).toEqual(
+        WRITES.map((name) => (refused.includes(name) ? 'AUTH_FORBIDDEN' : undefined)),
+      );
+      expect(asUser.results['view.get another']).toMatchObject({ code: 'CATALOG_NOT_FOUND' });
+
+      for (const kind of ACTOR_KINDS) {
+        expect(await run(kind, principal), kind).toEqual(asUser);
+      }
     });
   });
 

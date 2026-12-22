@@ -46,9 +46,12 @@ import {
 import { createCerbosClient } from '@tayzu/authz';
 import type { createPool } from '@tayzu/db';
 import {
+  createAppearanceService,
   createBlueprintService,
   createCatalogRouter,
   createEntityService,
+  createLayoutService,
+  createSavedViewService,
   createUserSync,
 } from '@tayzu/catalog';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -626,6 +629,9 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     ...createCatalogRouter({
       blueprints: createBlueprintService({ pool: appPool, authz }),
       entities: createEntityService({ pool: appPool, authz }),
+      layouts: createLayoutService({ pool: appPool, authz }),
+      views: createSavedViewService({ pool: appPool, authz }),
+      appearance: createAppearanceService({ pool: appPool, authz }),
     }),
     ...(identityEmail === undefined
       ? {}

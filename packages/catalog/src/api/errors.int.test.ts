@@ -79,6 +79,7 @@ import {
   randomTenantId,
   type TestDb,
 } from '../service/__fixtures__/blueprint-test-helpers.js';
+import { customizationServices } from '../service/__fixtures__/customization-services.js';
 import { onlySpan } from '../service/__fixtures__/telemetry-assertions.js';
 import type { CatalogContext } from '../domain/context.js';
 import type { CatalogErrorCode } from '../domain/errors.js';
@@ -161,7 +162,11 @@ describe('catalog API error mapping (design D3, D11; task 9.2)', () => {
     harness = registeredHarness();
     blueprints = createBlueprintService({ pool, authz });
     entities = createEntityService({ pool, authz });
-    const router = createCatalogRouter({ blueprints, entities });
+    const router = createCatalogRouter({
+      blueprints,
+      entities,
+      ...customizationServices({ pool, authz }),
+    });
     client = createRouterClient(router, { context: (raw: Record<string, unknown>) => raw });
   }, 60_000);
 
@@ -327,6 +332,7 @@ describe('catalog API error mapping (design D3, D11; task 9.2)', () => {
       const brokenRouter = createCatalogRouter({
         blueprints: brokenBlueprints,
         entities: brokenEntities,
+        ...customizationServices({ pool: brokenPool, authz }),
       });
       const brokenClient = createRouterClient(brokenRouter, {
         context: (raw: Record<string, unknown>) => raw,

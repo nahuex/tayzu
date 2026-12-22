@@ -66,40 +66,40 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       included.
 - [x] 6.2 The pure resolution of a stored layout against a blueprint. Verify: "A property removed from
       the blueprint".
-- [ ] 6.3 `layouts.get`. Verify: with and without a layout, and whether the
+- [x] 6.3 `layouts.get`. Verify: with and without a layout, and whether the
       caller may change it, which logs no denial.
-- [ ] 6.4 `layouts.set`. Verify: "A moderator sets the layout", "A member cannot set the layout", "Two writes from the same version", and two first
+- [x] 6.4 `layouts.set`. Verify: "A moderator sets the layout", "A member cannot set the layout", "Two writes from the same version", and two first
       writes at the same time. The layout of `_user` follows the same rule (Q12).
-- [ ] 6.5 `layouts.reset`. Verify: the next read has no layout; the audit event is emitted.
+- [x] 6.5 `layouts.reset`. Verify: the next read has no layout; the audit event is emitted.
 
 ### 7. Saved view operations (D5)
 
 - [x] 7.1 The view's parser: id, name, `config` and `formatVersion`. Verify: unit tests, with unsafe
       keys, the limits of D4 and an id that is not a UUID.
-- [ ] 7.2 `views.create`, personal and shared. Verify: "A member cannot share a view", and the owner
+- [x] 7.2 `views.create`, personal and shared. Verify: "A member cannot share a view", and the owner
       never comes from the input.
-- [ ] 7.3 The limits. Verify: "The limit of views", with two requests at the same time.
-- [ ] 7.4 `views.list` and `views.get`. Verify: "A list never shows another person's view", and "A
+- [x] 7.3 The limits. Verify: "The limit of views", with two requests at the same time.
+- [x] 7.4 `views.list` and `views.get`. Verify: "A list never shows another person's view", and "A
       personal view of another user is not found" with a missing id, another person's and another
       tenant's, as a member, a moderator and an administrator.
-- [ ] 7.5 `views.update` and `views.delete`. Verify: versions, the same not-found answer for
+- [x] 7.5 `views.update` and `views.delete`. Verify: versions, the same not-found answer for
       another person's view, "A moderator of another blueprint" and "A disabled user".
 
 ### 8. Appearance operations (D6)
 
 - [x] 8.1 The parser: display name, icon and banner. Verify: unit tests, with unsafe keys and the
       size limit.
-- [ ] 8.2 `appearance.get`. Verify: a tenant with none gets an empty one; a member can read it.
-- [ ] 8.3 `appearance.set`. Verify: "A member cannot change the appearance", versions and the audit
+- [x] 8.2 `appearance.get`. Verify: a tenant with none gets an empty one; a member can read it.
+- [x] 8.3 `appearance.set`. Verify: "A member cannot change the appearance", versions and the audit
       event.
 
 ### 9. Shared guarantees
 
-- [ ] 9.1 The contract, the router and the HTTP errors of the ten operations. Verify: `contract:check`
+- [x] 9.1 The contract, the router and the HTTP errors of the ten operations. Verify: `contract:check`
       and HTTP tests.
-- [ ] 9.2 Isolation and actor parity. Verify: "Another tenant's customization is not found", and the
+- [x] 9.2 Isolation and actor parity. Verify: "Another tenant's customization is not found", and the
       parity matrix covers the ten operations.
-- [ ] 9.3 Telemetry. Verify: "Free text never reaches telemetry" and `otel-smoke-check`.
+- [x] 9.3 Telemetry. Verify: "Free text never reaches telemetry" and `otel-smoke-check`.
 
 ### 10. Icons and colors in the app
 

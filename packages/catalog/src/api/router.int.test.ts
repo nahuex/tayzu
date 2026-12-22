@@ -98,6 +98,7 @@ import {
   randomTenantId,
   type TestDb,
 } from '../service/__fixtures__/blueprint-test-helpers.js';
+import { customizationServices } from '../service/__fixtures__/customization-services.js';
 import type { CatalogContext } from '../domain/context.js';
 import { createBlueprintService, type BlueprintService } from '../service/blueprints.js';
 import { createEntityService, type EntityService } from '../service/entities.js';
@@ -152,7 +153,11 @@ describe('catalog API router (design D2, D3, D11; task 9.1)', () => {
     harness = registeredHarness();
     blueprints = createBlueprintService({ pool, authz });
     entities = createEntityService({ pool, authz });
-    const router = createCatalogRouter({ blueprints, entities });
+    const router = createCatalogRouter({
+      blueprints,
+      entities,
+      ...customizationServices({ pool, authz }),
+    });
     client = createRouterClient(router, {
       context: (raw: Record<string, unknown>) => raw,
     });

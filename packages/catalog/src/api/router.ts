@@ -14,18 +14,25 @@
  * every `entities.*` leaf but `create`/`list`) rename the OpenAPI route's
  * path-parameter field (`blueprint`, `entity`) back to the plain TS service
  * field (`identifier`) here, the other way around from the contract's own
- * `identifier` -> path-parameter rename.
+ * `identifier` -> path-parameter rename. The `views.*` leaves on one view do
+ * the same with `view` and the service's `id`.
  */
 import { implement } from '@orpc/server';
 
+import type { AppearanceService } from '../service/appearance.js';
 import type { BlueprintService } from '../service/blueprints.js';
 import type { EntityService } from '../service/entities.js';
+import type { LayoutService } from '../service/layouts.js';
+import type { SavedViewService } from '../service/saved-views.js';
 import { catalogContract } from './contract.js';
 import { toApiError } from './errors.js';
 
 export interface CatalogRouterServices {
   readonly blueprints: BlueprintService;
   readonly entities: EntityService;
+  readonly layouts: LayoutService;
+  readonly views: SavedViewService;
+  readonly appearance: AppearanceService;
 }
 
 /** Runs one service call, converting any thrown error through `toApiError` before it leaves the router (task 9.2). */
@@ -134,6 +141,47 @@ export function createCatalogRouter(services: CatalogRouterServices) {
     search: {
       entities: os.search.entities.handler(({ context, input }) =>
         run(() => services.entities.search(context, input)),
+      ),
+    },
+    layouts: {
+      get: os.layouts.get.handler(({ context, input }) =>
+        run(() => services.layouts.get(context, input)),
+      ),
+      set: os.layouts.set.handler(({ context, input }) =>
+        run(() => services.layouts.set(context, input)),
+      ),
+      reset: os.layouts.reset.handler(({ context, input }) =>
+        run(() => services.layouts.reset(context, input)),
+      ),
+    },
+    views: {
+      list: os.views.list.handler(({ context, input }) =>
+        run(() => services.views.list(context, input)),
+      ),
+      create: os.views.create.handler(({ context, input }) =>
+        run(() => services.views.create(context, input)),
+      ),
+      get: os.views.get.handler(({ context, input }) =>
+        run(() => services.views.get(context, { id: input.view })),
+      ),
+      update: os.views.update.handler(({ context, input }) =>
+        run(() =>
+          services.views.update(context, {
+            id: input.view,
+            name: input.name,
+            config: input.config,
+            expectedVersion: input.expectedVersion,
+          }),
+        ),
+      ),
+      delete: os.views.delete.handler(({ context, input }) =>
+        run(() => services.views.delete(context, { id: input.view })),
+      ),
+    },
+    appearance: {
+      get: os.appearance.get.handler(({ context }) => run(() => services.appearance.get(context))),
+      set: os.appearance.set.handler(({ context, input }) =>
+        run(() => services.appearance.set(context, input)),
       ),
     },
   };

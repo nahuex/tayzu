@@ -93,6 +93,8 @@ import {
   type TelemetryTestHarness,
 } from '../service/__fixtures__/registered-harness.js';
 
+import { randomUUID } from 'node:crypto';
+
 import type { Attributes } from '@opentelemetry/api';
 import { SeverityNumber } from '@opentelemetry/api-logs';
 import { createRouterClient } from '@orpc/server';
@@ -108,13 +110,14 @@ import {
   randomTenantId,
   type TestDb,
 } from '../service/__fixtures__/blueprint-test-helpers.js';
+import { customizationServices } from '../service/__fixtures__/customization-services.js';
 import {
   finishedLogRecords,
   finishedSpans,
   sumDataPoints,
 } from '../service/__fixtures__/telemetry-assertions.js';
 import type { CatalogContext } from '../domain/context.js';
-import { isCatalogError } from '../domain/errors.js';
+import { isCatalogError, type CatalogErrorCode } from '../domain/errors.js';
 import { createBlueprintService, type BlueprintService } from '../service/blueprints.js';
 import { createEntityService, type EntityService } from '../service/entities.js';
 import { createCatalogRouter } from '../api/router.js';
@@ -230,7 +233,73 @@ function expectOnlySearchSpanAttributes(span: ReadableSpanLike): void {
   }
 }
 
-/** As above, for a single new log record of `eventName`. */
+/** All a caller can see of a refused call, as plain data. */
+async function errorAnswer(promise: Promise<unknown>): Promise<Record<string, unknown>> {
+  return promise.then(
+    () => ({ code: 'ok' }),
+    (error: unknown) => {
+      const { name, code, status, message, data } = error as Record<string, unknown>;
+      return { name, code, status, message, data };
+    },
+  );
+}
+
+/** 047 design, Metrics table: the values `tayzu.catalog.operation` gains. */
+const CUSTOMIZATION_OPERATIONS = [
+  'layout.get',
+  'layout.set',
+  'layout.reset',
+  'view.list',
+  'view.get',
+  'view.create',
+  'view.update',
+  'view.delete',
+  'appearance.get',
+  'appearance.set',
+] as const;
+
+/**
+ * An operation span carries only the common attributes, the ones `contract.ts` declares
+ * for it, and those of the authorization check and of a failure.
+ */
+function expectOnlyDeclaredAttributes(span: ReadableSpanLike): void {
+  const declared = SPANS.find((entry) => entry.name === span.name);
+  const allowed = new Set<string>([
+    ...COMMON_OPERATION_SPAN_ATTRIBUTES,
+    ...(declared?.requiredAttributes ?? []),
+    ...(declared?.conditionalAttributes ?? []),
+    'tayzu.authz.cerbos.call_id',
+    'error.type',
+  ]);
+  expect(
+    Object.keys(span.attributes).filter((key) => !allowed.has(key)),
+    `undeclared attributes of ${span.name}`,
+  ).toEqual([]);
+}
+
+/** Everything exported so far that could hold a text: spans, metrics and logs. */
+function exportedTelemetry(harness: TelemetryTestHarness): string {
+  return JSON.stringify([
+    harness.spanExporter
+      .getFinishedSpans()
+      .map(({ name, attributes, events, status }) => ({ name, attributes, events, status })),
+    harness.metricExporter
+      .getMetrics()
+      .flatMap(({ scopeMetrics }) => scopeMetrics)
+      .flatMap(({ metrics }) => metrics)
+      .map(({ descriptor, dataPoints }) => ({
+        descriptor,
+        attributes: dataPoints.map((point) => point.attributes),
+      })),
+    [...harness.logExporter.getFinishedLogRecords()].map(({ eventName, body, attributes }) => ({
+      eventName,
+      body,
+      attributes,
+    })),
+  ]);
+}
+
+/** Tracks a single new log record of `eventName`, as `spanTracker` does for a span. */
 function logTracker(
   exporter: TelemetryTestHarness['logExporter'],
   eventName: string,
@@ -355,7 +424,11 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     pool = connect(databaseUrl()).$client;
     const blueprints: BlueprintService = createBlueprintService({ pool, authz });
     const entities: EntityService = createEntityService({ pool, authz });
-    const router = createCatalogRouter({ blueprints, entities });
+    const router = createCatalogRouter({
+      blueprints,
+      entities,
+      ...customizationServices({ pool, authz }),
+    });
     client = createRouterClient(router, { context: (raw: Record<string, unknown>) => raw });
   }, 60_000);
 
@@ -716,6 +789,132 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     expect(
       compatibilityCheckSpan.attributes['tayzu.catalog.compatibility.violation.count'],
     ).toBeUndefined();
+
+    // ---------------------------------------------------------------
+    // The ten customization operations (047 task 9.3), one success and each
+    // error class. The last span of each name is a success, so the sweep
+    // below finds its required attributes: a refused input has no blueprint.
+    // ---------------------------------------------------------------
+    const viewConfig = { formatVersion: 1 as const };
+    const missingView = randomUUID();
+    const inWidget = { blueprint: 'widget' };
+    const refusedCalls: readonly (readonly [string, CatalogErrorCode, () => Promise<unknown>])[] = [
+      [
+        'layout.get',
+        'CATALOG_NOT_FOUND',
+        () => client.layouts.get({ blueprint: 'missing' }, { context: hostContext }),
+      ],
+      [
+        'layout.set',
+        'CATALOG_VERSION_CONFLICT',
+        () =>
+          client.layouts.set(
+            { ...inWidget, layout: {}, expectedVersion: 9 },
+            { context: hostContext },
+          ),
+      ],
+      [
+        'layout.set',
+        'CATALOG_VALIDATION_FAILED',
+        () =>
+          client.layouts.set(
+            {
+              ...inWidget,
+              layout: { table: { columns: [{ id: 'property:missing', hidden: false }] } },
+            },
+            { context: hostContext },
+          ),
+      ],
+      [
+        'layout.reset',
+        'CATALOG_NOT_FOUND',
+        () => client.layouts.reset({ blueprint: 'missing' }, { context: hostContext }),
+      ],
+      [
+        'view.list',
+        'CATALOG_NOT_FOUND',
+        () => client.views.list({ blueprint: 'missing' }, { context: hostContext }),
+      ],
+      [
+        'view.get',
+        'CATALOG_NOT_FOUND',
+        () => client.views.get({ view: missingView }, { context: hostContext }),
+      ],
+      [
+        'view.create',
+        'CATALOG_LIMIT_EXCEEDED',
+        () =>
+          client.views.create(
+            {
+              ...inWidget,
+              visibility: 'shared',
+              name: 'Wide',
+              config: { ...viewConfig, pageSize: 501 },
+            },
+            { context: hostContext },
+          ),
+      ],
+      [
+        'view.update',
+        'CATALOG_NOT_FOUND',
+        () =>
+          client.views.update(
+            { view: missingView, name: 'Gone', config: viewConfig, expectedVersion: 1 },
+            { context: hostContext },
+          ),
+      ],
+      [
+        'view.delete',
+        'CATALOG_NOT_FOUND',
+        () => client.views.delete({ view: missingView }, { context: hostContext }),
+      ],
+      [
+        'appearance.set',
+        'CATALOG_VERSION_CONFLICT',
+        () => client.appearance.set({ expectedVersion: 9 }, { context: hostContext }),
+      ],
+    ];
+    for (const [operation, code, call] of refusedCalls) {
+      const captureRefused = spanTracker(harness.spanExporter, `catalog.${operation}`);
+      await expectCatalogErrorCode(call(), code);
+      const refusedSpan = captureRefused();
+      expect(refusedSpan.status.code, `${operation} ${code}`).toBe(2 /* SpanStatusCode.ERROR */);
+      expect(refusedSpan.attributes['error.type'], `${operation} ${code}`).toBe(code);
+    }
+
+    const captureCustomization = CUSTOMIZATION_OPERATIONS.map(
+      (operation) =>
+        [operation, spanTracker(harness.spanExporter, `catalog.${operation}`)] as const,
+    );
+    await client.layouts.set({ ...inWidget, layout: {} }, { context: hostContext });
+    await client.layouts.get(inWidget, { context: hostContext });
+    await client.layouts.reset(inWidget, { context: hostContext });
+    const sharedView = await client.views.create(
+      { ...inWidget, visibility: 'shared', name: 'Everyone', config: viewConfig },
+      { context: hostContext },
+    );
+    await client.views.get({ view: sharedView.id }, { context: hostContext });
+    await client.views.list(inWidget, { context: hostContext });
+    await client.views.update(
+      { view: sharedView.id, name: 'All', config: viewConfig, expectedVersion: 1 },
+      { context: hostContext },
+    );
+    await client.views.delete({ view: sharedView.id }, { context: hostContext });
+    await client.appearance.set({ displayName: 'Acme' }, { context: hostContext });
+    await client.appearance.get({}, { context: hostContext });
+
+    for (const [operation, capture] of captureCustomization) {
+      const { attributes, status } = capture();
+      expect(status.code, operation).not.toBe(2 /* SpanStatusCode.ERROR */);
+      expect(attributes['tayzu.catalog.operation']).toBe(operation);
+      expect(attributes['tayzu.catalog.blueprint.identifier'], operation).toBe(
+        operation.startsWith('appearance.') ? undefined : 'widget',
+      );
+      expect(attributes['tayzu.catalog.view.visibility'], operation).toBe(
+        operation.startsWith('view.') && operation !== 'view.list' ? 'shared' : undefined,
+      );
+      expectOnlyDeclaredAttributes(capture());
+    }
 
     // ---------------------------------------------------------------
     // Error matrix: one scenario per applicable CATALOG_* code, plus the
@@ -1170,6 +1369,22 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
         `expected a tayzu.catalog.validation.failures data point for entity.search with error.type = ${expectedErrorType}`,
       ).toBe(true);
     }
+
+    // 047 design, Metrics table: `tayzu.catalog.operation` gains the ten values.
+    const operationPoints = allMetricDataPointAttributes(
+      harness.metricExporter,
+      'tayzu.catalog.operation.duration',
+    ).filter((attributes) => attributes['tayzu.tenant.id'] === tenantId);
+    for (const operation of CUSTOMIZATION_OPERATIONS) {
+      expect(
+        operationPoints.some(
+          (attributes) =>
+            attributes['tayzu.catalog.operation'] === operation &&
+            attributes['tayzu.catalog.outcome'] === 'success',
+        ),
+        `expected a tayzu.catalog.operation.duration data point for a successful ${operation}`,
+      ).toBe(true);
+    }
   }, 120_000);
 
   it('every metric data point carries only attribute keys in its declared allowed set — the cardinality guard (design.md, "Cardinality budget"; task 10.2)', async () => {
@@ -1341,6 +1556,112 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
         marker,
       );
     }
+  }, 60_000);
+
+  it('Free text never reaches telemetry (047 task 9.3)', async () => {
+    const MARKER = 'Customization-marker-321';
+    const tenantId = randomTenantId();
+    const hostContext = ctx(tenantId);
+    const memberContext: CatalogContext = {
+      tenantId,
+      actor: { type: 'user', id: 'smoke-member-1' },
+      principal: { roles: ['member'] },
+    };
+    await client.blueprints.create(teamDefinition(), { context: hostContext });
+
+    const appearance = {
+      displayName: `${MARKER} name`,
+      icon: `${MARKER}-icon`,
+      banner: { text: { en: `${MARKER} en`, es: `${MARKER} es` }, level: 'info' as const },
+    };
+    const view = {
+      blueprint: 'team',
+      visibility: 'shared' as const,
+      name: `${MARKER} view`,
+      config: { formatVersion: 1 as const },
+    };
+
+    // WHEN the operations succeed...
+    const { id } = await client.views.create(view, { context: hostContext });
+    await client.views.get({ view: id }, { context: hostContext });
+    await client.views.list({ blueprint: 'team' }, { context: hostContext });
+    const change = { view: id, name: `${MARKER} 2`, config: view.config, expectedVersion: 1 };
+    await client.views.update(change, { context: hostContext });
+    await client.appearance.set(appearance, { context: hostContext });
+    const stored = await client.appearance.get({}, { context: hostContext });
+    expect(JSON.stringify(stored), 'the text is stored and answered').toContain(MARKER);
+
+    // ...or fail: refused by each check, then by the database. At the largest version the
+    // next one is out of range, which no operation maps, and the failed query has the text.
+    const refused = await Promise.all(
+      [
+        client.views.create({ ...view, name: `${MARKER} 2` }, { context: hostContext }),
+        client.views.create(view, { context: memberContext }),
+        client.views.create({ ...view, name: `${MARKER} `.repeat(10) }, { context: hostContext }),
+        client.views.update(change, { context: hostContext }),
+        client.appearance.set(appearance, { context: memberContext }),
+        client.appearance.set(appearance, { context: hostContext }),
+        client.appearance.set(
+          { ...appearance, displayName: `${MARKER} `.repeat(10) },
+          { context: hostContext },
+        ),
+        client.appearance.set({ ...appearance, icon: MARKER.repeat(10) }, { context: hostContext }),
+        client.appearance.set(
+          { ...appearance, banner: { text: { en: MARKER.repeat(20) }, level: 'info' } },
+          { context: hostContext },
+        ),
+        client.appearance.set(
+          { ...appearance, banner: { text: { en: MARKER.repeat(400) }, level: 'info' } },
+          { context: hostContext },
+        ),
+      ].map(errorAnswer),
+    );
+    const maxVersion = 2_147_483_647;
+    for (const table of ['catalog_saved_view', 'catalog_organization_appearance']) {
+      await db.$client.query(`update ${table} set version = $1 where tenant_id = $2`, [
+        maxVersion,
+        tenantId,
+      ]);
+    }
+    const internalLogsBefore = finishedLogRecords(
+      harness.logExporter,
+      'catalog.internal_error',
+    ).length;
+    const failed = [
+      await errorAnswer(
+        client.views.update({ ...change, expectedVersion: maxVersion }, { context: hostContext }),
+      ),
+      await errorAnswer(
+        client.appearance.set(
+          { ...appearance, expectedVersion: maxVersion },
+          { context: hostContext },
+        ),
+      ),
+    ];
+
+    // Not vacuous: each call failed as it was meant to.
+    expect([...refused, ...failed].map(({ code }) => code)).toEqual([
+      'CATALOG_ALREADY_EXISTS',
+      'AUTH_FORBIDDEN',
+      'CATALOG_VALIDATION_FAILED',
+      'CATALOG_VERSION_CONFLICT',
+      'AUTH_FORBIDDEN',
+      'CATALOG_VERSION_CONFLICT',
+      'CATALOG_VALIDATION_FAILED',
+      'CATALOG_VALIDATION_FAILED',
+      'CATALOG_VALIDATION_FAILED',
+      'CATALOG_LIMIT_EXCEEDED',
+      'INTERNAL',
+      'INTERNAL',
+    ]);
+    await harness.forceFlush();
+    expect(finishedLogRecords(harness.logExporter, 'catalog.internal_error')).toHaveLength(
+      internalLogsBefore + 2,
+    );
+
+    // THEN the marker appears in no span, metric, log or error response.
+    expect(exportedTelemetry(harness)).not.toContain(MARKER);
+    expect(JSON.stringify([refused, failed])).not.toContain(MARKER);
   }, 60_000);
 
   it('authz.check and authz.plan spans, the cerbos call id correlation and the tayzu.authz.check.duration histogram appear on a representative operation (design "Observability contract"; task 9.4)', async () => {

@@ -79,6 +79,7 @@ import {
   randomTenantId,
   type TestDb,
 } from './__fixtures__/blueprint-test-helpers.js';
+import { customizationServices } from './__fixtures__/customization-services.js';
 import { blueprintInput } from './__fixtures__/entity-a-test-helpers.js';
 import type { catalogContract } from '../api/contract.js';
 import { createCatalogRouter } from '../api/router.js';
@@ -188,6 +189,7 @@ describe('search.entities (003 task 3.6, design D5, Q19, Q52)', () => {
     const router = createCatalogRouter({
       blueprints,
       entities: createEntityService({ pool, authz: authzClient }),
+      ...customizationServices({ pool, authz: authzClient }),
     });
     return createRouterClient(router, { context: (raw: HostContext) => raw });
   }

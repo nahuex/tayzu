@@ -49,7 +49,24 @@ is called in-process only; it is not served over the network until 002
 | `entities.delete`      | `DELETE /v1/blueprints/{blueprint}/entities/{entity}?detachReferences=`                        | high |
 | `entities.writeStatus` | `PUT /v1/blueprints/{blueprint}/entities/{entity}/status`                                      |      |
 | `entities.listRelated` | `GET /v1/blueprints/{blueprint}/entities/{entity}/related?direction=&scope=&pageSize=&cursor=` |      |
+| `search.entities`      | `GET /v1/search/entities?q=&limit=`                                                            |      |
+| `layouts.get`          | `GET /v1/blueprints/{blueprint}/layout`                                                        |      |
+| `layouts.set`          | `PUT /v1/blueprints/{blueprint}/layout`                                                        |      |
+| `layouts.reset`        | `DELETE /v1/blueprints/{blueprint}/layout`                                                     |      |
+| `views.list`           | `GET /v1/blueprints/{blueprint}/views`                                                         |      |
+| `views.create`         | `POST /v1/blueprints/{blueprint}/views`                                                        |      |
+| `views.get`            | `GET /v1/views/{view}`                                                                         |      |
+| `views.update`         | `PUT /v1/views/{view}`                                                                         |      |
+| `views.delete`         | `DELETE /v1/views/{view}`                                                                      |      |
+| `appearance.get`       | `GET /v1/appearance`                                                                           |      |
+| `appearance.set`       | `PUT /v1/appearance`                                                                           |      |
 
+- A layout, a saved view and the appearance change how the catalog looks, never
+  who can read it. Their writes refuse an unknown field with
+  `CATALOG_VALIDATION_FAILED`. A write that changes one takes its
+  `expectedVersion`.
+- A saved view is `personal` or `shared`. Another person's personal view is
+  `CATALOG_NOT_FOUND`, also for an administrator. No answer names the owner.
 - Entity identifiers may contain `/`. In a path, they are percent-encoded
   as a single segment.
 - Operations marked `high` carry `x-tayzu-risk: high` in the OpenAPI
@@ -153,6 +170,16 @@ catalog error code, or to `internal` for unexpected errors.
 | `catalog.entity.delete`                 | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.detach_references`                                | `tayzu.catalog.detached.count`                |
 | `catalog.entity.status.write`           | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.status.source`                                    | `tayzu.catalog.relation.target.count`         |
 | `catalog.entity.related.list`           | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.related.direction`, `tayzu.catalog.related.scope` | `tayzu.catalog.result.count`                  |
+| `catalog.layout.get`                    | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
+| `catalog.layout.set`                    | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
+| `catalog.layout.reset`                  | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
+| `catalog.view.list`                     | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
+| `catalog.view.get`                      | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.view.visibility`               |
+| `catalog.view.create`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.view.visibility`               |
+| `catalog.view.update`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.view.visibility`               |
+| `catalog.view.delete`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.view.visibility`               |
+| `catalog.appearance.get`                | operation | —                                                                                                                                         | —                                             |
+| `catalog.appearance.set`                | operation | —                                                                                                                                         | —                                             |
 | `catalog.schema.compile`                | child     | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.blueprint.version`                                                                   | —                                             |
 | `catalog.blueprint.compatibility_check` | child     | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.compatibility.entities_checked`                                                      | `tayzu.catalog.compatibility.violation.count` |
 | `catalog.entity.validate`               | child     | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.validation.issue.count`        |
@@ -167,6 +194,11 @@ as `tayzu.catalog.page.size`, and the number of results as
 `tayzu.catalog.result.count`, which is 0 when the authorization plan denies
 everything. A rejected search records the first two too. The query text and the
 titles of the results never reach any signal.
+
+The spans of one saved view record its visibility (`personal` or `shared`) as
+`tayzu.catalog.view.visibility` once the view is known, so a view that is not
+found has neither it nor the blueprint. The name of a view never reaches any
+signal.
 
 Database spans (`pg.*`) come from `@opentelemetry/instrumentation-pg`, with
 `enhancedDatabaseReporting: false`, so bind values are never recorded.
