@@ -218,13 +218,42 @@ Updates made because `pnpm audit --prod --audit-level=high` reported an
 advisory. Each one moves to the first patched release, the smallest change that
 removes the vulnerable code, and the full test suite runs against it.
 
-| Date       | Package                                                                        | From → to         | Advisory                                                                                                                                                                                              |
-| ---------- | ------------------------------------------------------------------------------ | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 2026-11-15 | `better-auth`, `@better-auth/api-key`, `@better-auth/drizzle-adapter` (pinned) | 1.7.6 → 1.7.7     | GHSA-965c-763c-88jm (critical, OAuth state used as a magic link), GHSA-r4xp-prcw-77qf (high, OAuth Proxy sign-in as another user)                                                                     |
-| 2026-11-15 | `zod`                                                                          | ^4.6.5 → ^4.6.6   | GHSA-mrhx-c7xc-m3w5 (high, memory exhaustion on oversized constrained collections)                                                                                                                    |
-| 2026-11-15 | `re2js`                                                                        | ^2.8.6 → ^2.8.7   | GHSA-gg6h-894w-4m9c (high, quadratic lookbehind matching)                                                                                                                                             |
-| 2026-11-15 | `vite` (root devDependency; also `better-auth > vitest > vite`)                | ^8.3.1 → ^8.3.3   | GHSA-587h-7wmj-h5pm (high, `launch-editor` on Windows) and the two moderate `launch-editor` advisories                                                                                                |
-| 2026-12-04 | `pnpm` (`packageManager`, now with its `+sha512` hash; `046` Q54)              | 10.33.0 → 10.34.9 | GHSA-vq4v-j7r6-jq4m, GHSA-c59q-g84q-2gj5, GHSA-vx52-2968-3vc6 and GHSA-5wx6-mg75-v57r (high), GHSA-w8f5-6m3h-r453 (moderate); found by task 1.2's advisory check, not by `pnpm audit` ([pnpm](#pnpm)) |
+| Date       | Package                                                                        | From → to                                                                         | Advisory                                                                                                                                                                                              |
+| ---------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 2026-11-15 | `better-auth`, `@better-auth/api-key`, `@better-auth/drizzle-adapter` (pinned) | 1.7.6 → 1.7.7                                                                     | GHSA-965c-763c-88jm (critical, OAuth state used as a magic link), GHSA-r4xp-prcw-77qf (high, OAuth Proxy sign-in as another user)                                                                     |
+| 2026-11-15 | `zod`                                                                          | ^4.6.5 → ^4.6.6                                                                   | GHSA-mrhx-c7xc-m3w5 (high, memory exhaustion on oversized constrained collections)                                                                                                                    |
+| 2026-11-15 | `re2js`                                                                        | ^2.8.6 → ^2.8.7                                                                   | GHSA-gg6h-894w-4m9c (high, quadratic lookbehind matching)                                                                                                                                             |
+| 2026-11-15 | `vite` (root devDependency; also `better-auth > vitest > vite`)                | ^8.3.1 → ^8.3.3                                                                   | GHSA-587h-7wmj-h5pm (high, `launch-editor` on Windows) and the two moderate `launch-editor` advisories                                                                                                |
+| 2026-12-04 | `pnpm` (`packageManager`, now with its `+sha512` hash; `046` Q54)              | 10.33.0 → 10.34.9                                                                 | GHSA-vq4v-j7r6-jq4m, GHSA-c59q-g84q-2gj5, GHSA-vx52-2968-3vc6 and GHSA-5wx6-mg75-v57r (high), GHSA-w8f5-6m3h-r453 (moderate); found by task 1.2's advisory check, not by `pnpm audit` ([pnpm](#pnpm)) |
+| 2026-12-22 | `better-auth`, `@better-auth/api-key`, `@better-auth/drizzle-adapter` (pinned) | 1.7.7 → 1.7.16                                                                    | GHSA-q747-mqgr-4gh7 (high, unverified phone numbers); Tayzu does not use the phone number plugin                                                                                                      |
+| 2026-12-22 | `@better-auth/utils` (pinned)                                                  | 0.4.2 → 0.5.1                                                                     | None: the version Better Auth 1.7.16 locks                                                                                                                                                            |
+| 2026-12-22 | `vite` (pinned)                                                                | 8.3.5 → 8.3.7                                                                     | GHSA-p4f5-76q4-ffq7 (critical, a dev server exposed to the network); ours listens on `127.0.0.1`                                                                                                      |
+| 2026-12-22 | `cross-spawn` (transitive, development)                                        | 7.0.6 → 7.1.1                                                                     | GHSA-ghv9-86vm-4v8m (critical), GHSA-w3gc-668g-rf8f and GHSA-m6qr-m48x-3xhh (high)                                                                                                                    |
+| 2026-12-22 | `markdownlint-cli2` (now pinned)                                               | ^0.23.3 → 0.24.2                                                                  | GHSA-r7fv-28h4-cvq7 and GHSA-gfr2-rv44-r23c (high, `markdown-it`), GHSA-r4xh-jqrq-34v2 (moderate, `smol-toml`)                                                                                        |
+| 2026-12-22 | `fastify`                                                                      | ^5.12.5 → ^5.12.6                                                                 | GHSA-389g-gv7q-r4x8 (low)                                                                                                                                                                             |
+| 2026-12-22 | `fast-uri`, `ip-address`, `semver`, `minimatch` 11 (transitive)                | 3.1.8 → 3.1.9 and 4.2.1 → 4.2.3, 10.7.2 → 10.7.4, 7.8.5 → 7.8.6, 11.0.9 → 11.0.10 | Seven moderate and low advisories, listed in the pull request                                                                                                                                         |
+| 2026-12-22 | `vitest`, `@vitest/coverage-v8`                                                | ^5.0.2 → ^5.0.3                                                                   | GHSA-qxg6-89mg-rqv8 and GHSA-xp26-3454-mjgp (moderate)                                                                                                                                                |
+
+The updates of 2026-12-22 came from the Dependabot alerts, before
+`pnpm audit` listed the Better Auth one. Every version is a patched
+release at least 14 days old. Two
+development-only findings stay open, because the packages that need them do not
+accept a patched major yet: `minimatch` 10 under `eslint`, and `katex` 0.16 under
+`markdownlint`.
+
+What changed in Better Auth between 1.7.7 and 1.7.16 was read in the installed
+source. The two-factor plugin now accepts secrets imported from another
+provider, stored as `base32:<secret>`. The reset's factor verifier
+(`packages/auth/src/identity/reset-factor.ts`) does not decode them and would
+refuse such a code. Tayzu imports no secret, so nothing changes; an import must
+update the verifier first.
+
+Better Auth now also catches an error thrown by `onAPIError.onError`. `@tayzu/auth`
+used that throw to keep the raw text of an unexpected error away from the
+console, so the upgrade alone would have printed it. The configuration is now
+`onAPIError: { throw: true }`, and the handler of `createAuth` answers a bare 500
+(`packages/auth/src/auth.ts`; the test is "Better Auth internal error logging is
+sanitized").
 
 The `@better-auth/api-key` storage notes below were re-checked against 1.7.7:
 the cited lines are unchanged. The three things `044` relies on were re-checked
@@ -233,7 +262,8 @@ against 1.7.7 too: the two-factor plugin still exports only
 factor verifier keeps its own decryption, `044` Q33) and the drift test against
 the installed `/two-factor/verify-totp` passes; Better Auth's three reset
 routes are still off the allowlist (`auth-route-allowlist.test.ts`); and
-1.7.7 still resolves `@better-auth/utils` 0.4.2 (`044` Q18).
+1.7.7 still resolves `@better-auth/utils` 0.4.2 (`044` Q18). All of it was
+re-checked against 1.7.16, which resolves `@better-auth/utils` 0.5.1.
 
 ## Audited waiver path for `pnpm audit`
 
@@ -350,25 +380,25 @@ under it, with its SPF, DKIM and DMARC records in the same Azure DNS zone
 
 ## API key storage at rest (`@better-auth/api-key`)
 
-Checked against the installed source of `@better-auth/api-key@1.7.7`
-(`node_modules/.pnpm/@better-auth+api-key@1.7.7_*/node_modules/@better-auth/api-key/dist/index.mjs`),
+Checked against the installed source of `@better-auth/api-key@1.7.16`
+(`node_modules/.pnpm/@better-auth+api-key@1.7.16_*/node_modules/@better-auth/api-key/dist/index.mjs`),
 not the documentation site.
 
 - **Algorithm**: unsalted, unpeppered SHA-256 of the UTF-8 key, encoded as
-  base64url without padding. `defaultKeyHasher` (L2310-L2313) calls
+  base64url without padding. `defaultKeyHasher` (L2312-L2315) calls
   `createHash("SHA-256")` from `@better-auth/utils/hash`.
 - **Where it applies**: the hash is stored in the `key` column at creation
-  (L806) and recomputed to look the key up on verification (L1623). The
+  (L808) and recomputed to look the key up on verification (L1625). The
   plaintext key is returned once and never stored.
-- **Not configurable**: the only option is `disableKeyHashing` (L2331), which
+- **Not configurable**: the only option is `disableKeyHashing` (L2333), which
   stores the plaintext key. It must never be enabled. There is no salt, pepper
   or custom hasher option.
-- **Key material**: `defaultKeyGenerator` (L2358-L2361) draws
+- **Key material**: `defaultKeyGenerator` (L2360-L2363) draws
   `defaultKeyLength` (64) characters from `a-z` and `A-Z` with
   `generateRandomString` from `better-auth/crypto`, about 365 bits of entropy,
   plus an optional prefix.
 - **Also stored in plaintext**: the first 6 characters of the key (`start`,
-  L2345-L2348, on by default). Set `startingCharactersConfig.shouldStore` to
+  L2347-L2350, on by default). Set `startingCharactersConfig.shouldStore` to
   `false` unless the UI needs it.
 
 **SEC05 verdict**: meets it for high-entropy random secrets. A fast unsalted
@@ -481,14 +511,14 @@ outbound email through a provider-neutral SMTP relay. Both are exact pins in
 ## TOTP check of the reset confirmation (`@better-auth/utils`)
 
 Adopted by `044-password-reset-and-account-recovery` (task 1.2, design D6,
-resolved decision Q18) as a direct dependency of `@tayzu/auth`, pinned exactly
-to `0.4.2`. Reason: "TOTP check of the reset confirmation (044 D6)". The
+resolved decision Q18) as a direct dependency of `@tayzu/auth`, pinned exactly,
+first to `0.4.2` and since 2026-12-22 to `0.5.1`. Reason: "TOTP check of the reset confirmation (044 D6)". The
 confirm route verifies a TOTP code with `createOTP` from
 `@better-auth/utils/otp`, the same call the installed Better Auth two-factor
 plugin makes, instead of a hand-written RFC 6238 implementation.
 
-- **Already locked**: `0.4.2` is the version Better Auth 1.7.6 (and 1.7.7) and its
-  adapters already resolve. Making it direct adds one importer entry to
+- **Already locked**: `0.5.1` is the version Better Auth 1.7.16 and its adapters
+  resolve, as `0.4.2` was for 1.7.6 and 1.7.7. Making it direct adds one importer entry to
   `pnpm-lock.yaml` and no new package.
 - **License**: MIT, on the allowlist.
 - **Install scripts (`allowBuilds`)**: none; `allowBuilds` in
@@ -507,7 +537,7 @@ at least 14 days earlier (`003` Q43). Libraries that ship in the bundle are
 `dependencies` of `@tayzu/web`, so `pnpm audit --prod` covers them; build, lint
 and test tools are `devDependencies`. The root `vite` was re-pinned exactly to
 8.3.5 by task 2.1, because `^8.3.3` had resolved to 8.3.8, under 14 days old
-(`003` Q45).
+(`003` Q45), and to 8.3.7 on 2026-12-22 by a [security update](#security-updates).
 
 ### Direct packages
 
