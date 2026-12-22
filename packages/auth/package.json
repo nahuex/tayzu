@@ -15,20 +15,20 @@
     "test:unit": "vitest run --project \"*unit*\""
   },
   "dependencies": {
-    "@better-auth/api-key": "1.7.7",
-    "@better-auth/drizzle-adapter": "1.7.7",
-    "@better-auth/utils": "0.4.2",
-    "@opentelemetry/api": "^1.9.1",
-    "@opentelemetry/api-logs": "^0.222.0",
+    "@better-auth/api-key": "1.7.30",
+    "@better-auth/drizzle-adapter": "1.7.30",
+    "@better-auth/utils": "0.5.3",
+    "@opentelemetry/api": "^1.10.0",
+    "@opentelemetry/api-logs": "^0.223.0",
     "@tayzu/db": "workspace:*",
     "@tayzu/observability": "workspace:*",
-    "better-auth": "1.7.7",
-    "drizzle-orm": "^0.45.3",
-    "nodemailer": "10.6.3"
+    "better-auth": "1.7.30",
+    "drizzle-orm": "^0.45.4",
+    "nodemailer": "10.6.4"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
-    "pg": "^8.23.0",
+    "pg": "^8.23.1",
     "smtp-server": "3.21.9"
   }
 }
