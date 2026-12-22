@@ -105,12 +105,26 @@ back to `DATABASE_URL`: unset or blank, the command stops before connecting
 with a fixed message that names only the variable. The value is a
 pipeline-only secret: the deployment pipeline (`046`) holds it for the
 migration step, no runtime process reads it, and it is rotated with the
-migration role's password. In Azure the role is `tayzu_migrator`, and no IaC
-creates it: migration `0006` creates it itself, so the server administrator
-pre-creates it with `CREATEROLE` and `CREATE` on the database through the
-operator path before the first migration (`046` design D4 and D17, Q47). CI
-and the e2e and DAST scripts point it at the throwaway database's owner. Turborepo hashes
-only this variable for `db:migrate` (`turbo.json`).
+migration role's password. CI and the e2e and DAST scripts point it at the
+throwaway database's owner. Turborepo hashes only this variable for
+`db:migrate` (`turbo.json`).
+
+In Azure the database is `tayzu` and the role is `tayzu_migrator`. No IaC
+creates either of them, and both exist before the first migration, like the
+runtime roles (`046` design D4 and D17, Q47; `049` design D11). Two files
+prepare them through the operator path, before any workload is applied:
+
+- `scripts/rehearsal/database-admin.sql`, run by the server administrator,
+  creates the database and `tayzu_migrator` with `CREATEROLE`. It grants the
+  role `CREATE` on the database, and `CREATE` and `USAGE` (with the grant
+  option) on the schema `public`, and nothing else.
+- `scripts/rehearsal/database-roles.sql`, run by `tayzu_migrator`, creates the
+  six runtime roles with their passwords. The API checks its database roles
+  when it starts, so they exist before it does.
+
+The migrations create a role only when it does not exist, so in Azure they only
+grant the runtime roles their rights. The commands are in the
+[rehearsal runbook](../release/rehearsal-runbook.md#the-database-files).
 
 Before applying anything, the command checks `current_user` and refuses, with
 a fixed message that names no role, user or host, to run as any runtime role
@@ -1011,8 +1025,9 @@ Rotation procedure, the same for every secret:
      `tayzu_rate_limit_prune`) is altered **as `tayzu_migrator`**. On
      PostgreSQL 16 and later a `CREATEROLE` role administers only the roles it
      created, and the server administrator is not a superuser, so
-     `tayzu_migrator`, which creates the runtime roles in the migrations, is
-     the only role that can set their passwords.
+     `tayzu_migrator`, which created the runtime roles
+     (`scripts/rehearsal/database-roles.sql`), is the only role that can set
+     their passwords.
    - `tayzu_migrator` itself is altered by the server administrator that
      pre-created it, the PIM operator group (Q47, Q72), and its new password
      goes into `MIGRATION_DATABASE_URL`.

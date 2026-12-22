@@ -280,6 +280,11 @@ before any workload exists:
   attributes the migrations give them, and sets their passwords from environment variables of the
   operator's shell, never from an argument. `tayzu_migrator` stays the role that administers them.
 
+So step 3 runs in this order: `G-DB-ROLE-PASSWORDS` generates the seven passwords and stores them in
+Key Vault, `G-DB-CREATEROLE-REHEARSAL` runs the first file, and `G-DB-ROLE-PASSWORDS-SET` runs the
+second. `046` asks for the `CREATEROLE` rehearsal before any other database step; it still is the
+first one that touches the server.
+
 The names are fixed in the files and the passwords never are. Tests keep the role list and the
 attributes equal to those of the migrations, and apply every migration as a role that has only the
 grants of the first file. The API then starts on the empty database, the release migrates it, and

@@ -38,7 +38,7 @@
  *   the checklist names no other gate: each production row has its own evidence.
  * - Ordering rules (by `Order`): `G-SECOND-HUMAN` is the first gate of all (Q49:
  *   "first, before the workflow is enabled or any `plan-*` or `deploy-*` run");
- *   `G-DB-CREATEROLE-REHEARSAL` is the first of the `G-DB-*` gates (Risks:
+ *   `G-DB-CREATEROLE-REHEARSAL` is the first of the `G-DB-*` gates that touch the server (Risks:
  *   "rehearsed first in `049`, before any other database step");
  *   `G-EMAIL-RELAY-VENDOR` is the first of the `G-EMAIL-*` gates (`050`
  *   "Gates handed to `049`", replacing `046` Q57's ACS onboarding gate); and
@@ -247,8 +247,13 @@ const REPEATED_INFRASTRUCTURE = [
   'G-PLAT-OPERATOR-PATH-PIM',
 ];
 /** Step 3 of D5, the same in both environments. */
-const SECRETS = ['G-DB-CREATEROLE-REHEARSAL', 'G-DB-ROLE-PASSWORDS', 'G-EMAIL-SMTP-CREDENTIAL'];
-/** What D6 repeats once the workloads run and the roles have their passwords. */
+const SECRETS = [
+  'G-DB-ROLE-PASSWORDS',
+  'G-DB-CREATEROLE-REHEARSAL',
+  'G-DB-ROLE-PASSWORDS-SET',
+  'G-EMAIL-SMTP-CREDENTIAL',
+];
+/** What D6 repeats once the workloads run on a migrated database. */
 const REPEATED_RUNNING = [
   'G-INGRESS-N8',
   'G-DB-RUNTIME-ROLE-ATTRIBUTES',
@@ -269,12 +274,7 @@ const REPEATED_RUNNING = [
   'G-TEL-RECORDS-RETENTION',
   'G-TEL-ALERT-QUERIES-TEST-ALERT',
 ];
-const REPEATED: readonly string[] = [
-  ...REPEATED_INFRASTRUCTURE,
-  ...SECRETS,
-  'G-DB-ROLE-PASSWORDS-SET',
-  ...REPEATED_RUNNING,
-];
+const REPEATED: readonly string[] = [...REPEATED_INFRASTRUCTURE, ...SECRETS, ...REPEATED_RUNNING];
 
 /** Every gate: `046`'s, split by `049`, the ones `049` adds, and the production repeats. */
 const GATES: readonly string[] = [
@@ -294,7 +294,6 @@ const PRODUCTION_GATES: readonly string[] = [
   ...prod(SECRETS),
   'G-APPLY-PRODUCTION-WORKLOADS',
   'G-REL-MIGRATIONS-0016-0018',
-  'G-DB-ROLE-PASSWORDS-SET-PROD',
   ...prod(REPEATED_RUNNING),
   'G-PLAT-BREAK-GLASS-OFFBOARDING',
   'G-REL-WARNING-BEFORE-PURGE',
@@ -377,7 +376,6 @@ const REFERENCE_ORDER: readonly string[] = [
   ...SECRETS,
   'G-APPLY-SANDBOX-WORKLOADS',
   'G-DB-FIRST-MIGRATION',
-  'G-DB-ROLE-PASSWORDS-SET',
   ...RUNNING,
   ...UNMOUNTED,
   ...ANY_STEP,
@@ -427,11 +425,21 @@ const DEPENDENCIES: readonly Dependency[] = [
     after: CREATED_BY_INFRASTRUCTURE,
     why: 'the role and the secrets need the server, the vault and a verified operator path',
   },
+  {
+    gates: ['G-DB-CREATEROLE-REHEARSAL'],
+    after: ['G-DB-ROLE-PASSWORDS'],
+    why: 'the admin file sets the generated password of the migration role (D11)',
+  },
+  {
+    gates: ['G-DB-ROLE-PASSWORDS-SET'],
+    after: ['G-DB-CREATEROLE-REHEARSAL', 'G-DB-ROLE-PASSWORDS'],
+    why: 'the migration role creates the runtime roles with the generated passwords (D11)',
+  },
   // Step 4, workloads.
   {
     gates: ['G-APPLY-SANDBOX-WORKLOADS'],
     after: SECRETS,
-    why: 'the workloads read their secrets and the migration role at start',
+    why: 'the workloads read their secrets, and the API checks its database roles, at start (D11)',
   },
   {
     gates: ['G-DB-FIRST-MIGRATION'],
@@ -439,14 +447,9 @@ const DEPENDENCIES: readonly Dependency[] = [
     why: 'the migration job is a workload',
   },
   {
-    gates: ['G-DB-ROLE-PASSWORDS-SET'],
-    after: ['G-DB-FIRST-MIGRATION'],
-    why: 'the first migration creates the runtime roles',
-  },
-  {
     gates: [...RUNNING, 'G-JOB-BACKFILL-SIDECAR'],
-    after: ['G-DB-ROLE-PASSWORDS-SET'],
-    why: 'they observe a release whose API and jobs can connect with those passwords',
+    after: ['G-DB-FIRST-MIGRATION'],
+    why: 'they observe a release, which migrates the database before it updates the API',
   },
   // Step 5, everything provable with the routes unmounted.
   { gates: UNMOUNTED, after: RUNNING, why: 'they observe a platform that already runs' },
@@ -476,7 +479,6 @@ const DEPENDENCIES: readonly Dependency[] = [
       ...SECRETS,
       'G-APPLY-SANDBOX-WORKLOADS',
       'G-DB-FIRST-MIGRATION',
-      'G-DB-ROLE-PASSWORDS-SET',
       ...RUNNING,
       ...UNMOUNTED,
       ...ANY_STEP,
@@ -502,9 +504,19 @@ const DEPENDENCIES: readonly Dependency[] = [
     why: 'the role and the secrets need the server, the vault and a verified operator path',
   },
   {
+    gates: ['G-DB-CREATEROLE-REHEARSAL-PROD'],
+    after: ['G-DB-ROLE-PASSWORDS-PROD'],
+    why: 'the admin file sets the generated password of the migration role (D11)',
+  },
+  {
+    gates: ['G-DB-ROLE-PASSWORDS-SET-PROD'],
+    after: prod(['G-DB-CREATEROLE-REHEARSAL', 'G-DB-ROLE-PASSWORDS']),
+    why: 'the migration role creates the runtime roles with the generated passwords (D11)',
+  },
+  {
     gates: ['G-APPLY-PRODUCTION-WORKLOADS'],
     after: prod(SECRETS),
-    why: 'the workloads read their secrets and the migration role at start',
+    why: 'the workloads read their secrets, and the API checks its database roles, at start (D11)',
   },
   {
     gates: ['G-REL-MIGRATIONS-0016-0018'],
@@ -512,14 +524,9 @@ const DEPENDENCIES: readonly Dependency[] = [
     why: 'the migration job is a workload; this is the first one of production (D6)',
   },
   {
-    gates: ['G-DB-ROLE-PASSWORDS-SET-PROD'],
-    after: ['G-REL-MIGRATIONS-0016-0018'],
-    why: 'the first migration creates the runtime roles',
-  },
-  {
     gates: [...prod(REPEATED_RUNNING), 'G-REL-WARNING-BEFORE-PURGE'],
-    after: ['G-DB-ROLE-PASSWORDS-SET-PROD'],
-    why: 'the API and the jobs connect with those passwords',
+    after: ['G-REL-MIGRATIONS-0016-0018'],
+    why: 'they observe a release, which migrates the database before it updates the API',
   },
   {
     gates: prod(['G-EMAIL-SPF-DKIM-DMARC', 'G-EMAIL-TRACKING-OFF']),
@@ -541,6 +548,14 @@ const DEPENDENCIES: readonly Dependency[] = [
 /** Evidence a gate cannot show at its place, because a later gate produces it (D5). */
 const LATER_EVIDENCE: [string, RegExp, string][] = [
   ['G-DB-CREATEROLE-REHEARSAL', /\bmigration\b/i, 'G-DB-FIRST-MIGRATION'],
+  // `049` D11: this gate only generates and stores the passwords; it touches no server.
+  [
+    'G-DB-ROLE-PASSWORDS',
+    /\bcurrent_user\b|\bsessions?\b|\bsign(?:s|ed)? in\b|\bpg_roles\b|\bpsql\b/i,
+    'G-DB-CREATEROLE-REHEARSAL',
+  ],
+  // `049` D11: the runtime roles get their passwords before any workload or migration exists.
+  ['G-DB-ROLE-PASSWORDS-SET', /`full`|\bmigrations?\b/i, 'G-DB-FIRST-MIGRATION'],
   ['G-EMAIL-SMTP-CREDENTIAL', /\brotation\b|\brevoked\b/i, 'G-EMAIL-SMTP-ROTATION'],
   ['G-EMAIL-SMTP-SMOKE', /\binvitation\b|\brevoked\b/i, 'G-EMAIL-INVITATION'],
   ['G-EMAIL-TRACKING-OFF', /\binvitation\b/i, 'G-EMAIL-INVITATION'],
@@ -548,11 +563,19 @@ const LATER_EVIDENCE: [string, RegExp, string][] = [
 
 /** What some rows must say in their own text (Gate, Owner and Evidence cells joined). */
 const ROW_TEXT: [string, string, RegExp[]][] = [
-  [
-    'the CREATEROLE rehearsal',
-    'G-DB-CREATEROLE-REHEARSAL',
-    [/\bCREATEROLE\b/, /\btayzu_migrator\b/],
-  ],
+  // `049` D11: the two reviewed SQL files, in both environments.
+  ...['', '-PROD'].flatMap((env): [string, string, RegExp[]][] => [
+    [
+      'the CREATEROLE rehearsal, with the admin file',
+      `G-DB-CREATEROLE-REHEARSAL${env}`,
+      [/\bCREATEROLE\b/, /\btayzu_migrator\b/, /`scripts\/rehearsal\/database-admin\.sql`/],
+    ],
+    [
+      'the runtime roles and passwords set by the migration role, with the role file',
+      `G-DB-ROLE-PASSWORDS-SET${env}`,
+      [/\btayzu_migrator\b/, /`scripts\/rehearsal\/database-roles\.sql`/],
+    ],
+  ]),
   [
     'the role passwords generated in the operator path at 128 bits or more and never pasted (N22)',
     'G-DB-ROLE-PASSWORDS',
@@ -581,11 +604,6 @@ const ROW_TEXT: [string, string, RegExp[]][] = [
       [/`full`/, /\bworkload_secrets_ready\b/, /\btrue\b/],
     ],
   ]),
-  [
-    'the runtime passwords set by the migration role',
-    'G-DB-ROLE-PASSWORDS-SET',
-    [/\btayzu_migrator\b/],
-  ],
   [
     'the received invitation and the revoked-credential alert',
     'G-EMAIL-INVITATION',
@@ -675,6 +693,20 @@ function laterEvidence(rows: readonly Row[]): string[] {
       .map((r) => `${r.id ?? '?'} reads ${producer}`),
   );
   return [...byId, ...byText];
+}
+
+/**
+ * The rows that still tell the order before `049` D11: a second `full` dispatch, or runtime
+ * roles that the first migration creates.
+ */
+function rolesAfterMigration(rows: readonly Row[]): string[] {
+  return rows
+    .filter((r) =>
+      /`full`[^.]*\bagain\b|\bsecond `full`|\broles? (?:that )?the first migration creates?d?\b|\bruntime roles do not exist yet\b/i.test(
+        r.text,
+      ),
+    )
+    .map((r) => r.id ?? show(r));
 }
 
 /** The production rows whose evidence is another row's: a named gate or "each repeated step". */
@@ -812,13 +844,24 @@ describe('release checklist and rehearsal runbook (046 task 12.1, amended by 049
     for (const r of others) expect(first, show(r)).toBeLessThan(r.order);
   });
 
-  it('puts the CREATEROLE rehearsal first among the database steps', () => {
+  it('puts the CREATEROLE rehearsal first among the database gates that touch the server (049 D11)', () => {
+    // `G-DB-ROLE-PASSWORDS` only generates and stores the passwords, so it may come before.
+    const others = (ids: readonly string[]): string[] =>
+      ids.filter(
+        (id) =>
+          id.startsWith('G-DB-') &&
+          !['G-DB-CREATEROLE-REHEARSAL', 'G-DB-ROLE-PASSWORDS'].includes(id),
+      );
     const first = orderOf('G-DB-CREATEROLE-REHEARSAL');
-    const db = allRows().filter(
-      (r) => r.id?.startsWith('G-DB-') && r.id !== 'G-DB-CREATEROLE-REHEARSAL',
+    const server = others(GATES);
+    expect(server.length).toBeGreaterThan(0);
+    for (const id of server) expect(first, id).toBeLessThan(orderOf(id));
+    const firstProduction = orderOf('G-DB-CREATEROLE-REHEARSAL-PROD');
+    const production = others(prod(REPEATED)).filter(
+      (id) => !['G-DB-CREATEROLE-REHEARSAL-PROD', 'G-DB-ROLE-PASSWORDS-PROD'].includes(id),
     );
-    expect(db.length).toBe(GATES.filter((id) => id.startsWith('G-DB-')).length - 1);
-    for (const r of db) expect(first, show(r)).toBeLessThan(r.order);
+    expect(production.length).toBeGreaterThan(0);
+    for (const id of production) expect(firstProduction, id).toBeLessThan(orderOf(id));
   });
 
   it('the relay vendor gate is the first email gate, every `G-EMAIL-*` gate has an evidence field, and no ACS gate remains', () => {
@@ -878,6 +921,11 @@ describe('release checklist and rehearsal runbook (046 task 12.1, amended by 049
     const rows = allRows();
     expect(dependencyViolations(rows)).toEqual([]);
     expect(laterEvidence(rows)).toEqual([]);
+  });
+
+  it('asks for one `full` dispatch, and for no runtime role from the first migration (049 D11)', () => {
+    expect(allRows().length).toBeGreaterThan(0);
+    expect(rolesAfterMigration(allRows())).toEqual([]);
   });
 
   it('Only the gates that need the routes follow the sandbox mount', () => {
@@ -956,9 +1004,15 @@ describe('the order checks find a wrong order', () => {
     ['G-DB-ROLE-PASSWORDS-PROD', 'G-DELETE-LOCKS-PROD'],
     ['G-T12-DRS-2-2', 'G-APPLY-SANDBOX-INFRASTRUCTURE'],
     ['G-RWF-PLAN-DECRYPT', 'G-APPLY-SANDBOX-INFRASTRUCTURE'],
-    ['G-INGRESS-N8', 'G-DB-ROLE-PASSWORDS-SET'],
+    ['G-DB-CREATEROLE-REHEARSAL', 'G-DB-ROLE-PASSWORDS'],
+    ['G-DB-CREATEROLE-REHEARSAL-PROD', 'G-DB-ROLE-PASSWORDS-PROD'],
+    ['G-DB-ROLE-PASSWORDS-SET', 'G-DB-CREATEROLE-REHEARSAL'],
+    ['G-DB-ROLE-PASSWORDS-SET-PROD', 'G-DB-CREATEROLE-REHEARSAL-PROD'],
+    ['G-APPLY-SANDBOX-WORKLOADS', 'G-DB-ROLE-PASSWORDS-SET'],
+    ['G-APPLY-PRODUCTION-WORKLOADS', 'G-DB-ROLE-PASSWORDS-SET-PROD'],
     ['G-DB-FIRST-MIGRATION', 'G-APPLY-SANDBOX-WORKLOADS'],
-    ['G-DB-ROLE-PASSWORDS-SET', 'G-DB-FIRST-MIGRATION'],
+    ['G-INGRESS-N8', 'G-DB-FIRST-MIGRATION'],
+    ['G-INGRESS-N8-PROD', 'G-REL-MIGRATIONS-0016-0018'],
     ['G-APPLY-PRODUCTION-INFRASTRUCTURE', 'G-ID-VISMA-PRODUCTION-CLIENT'],
     ['G-MOUNT-SANDBOX', 'G-ID-TEST-ENVIRONMENT-RUN'],
     ['G-MOUNT-SANDBOX', 'G-ID-SSO-BACKCHANNEL-SCANS'],
@@ -980,6 +1034,12 @@ describe('the order checks find a wrong order', () => {
   it('refuses evidence of a later gate and evidence delegated to another row', () => {
     const invitation = withEvidence('G-EMAIL-TRACKING-OFF', 'The received invitation.');
     expect(laterEvidence(invitation)).toEqual(['G-EMAIL-TRACKING-OFF reads G-EMAIL-INVITATION']);
+    const release = withEvidence('G-DB-ROLE-PASSWORDS-SET-PROD', 'The URL of a `full` run.');
+    expect(laterEvidence(release)).toEqual([
+      'G-DB-ROLE-PASSWORDS-SET-PROD reads G-DB-FIRST-MIGRATION',
+    ]);
+    const session = withEvidence('G-DB-ROLE-PASSWORDS', 'The output of `select current_user`.');
+    expect(laterEvidence(session)).toEqual(['G-DB-ROLE-PASSWORDS reads G-DB-CREATEROLE-REHEARSAL']);
     const named = withEvidence('G-T12-DRS-2-2', 'The output of `G-INGRESS-N8`.');
     expect(laterEvidence(named)).toEqual(['G-T12-DRS-2-2 reads G-INGRESS-N8']);
     for (const evidence of ['As `G-INGRESS-N8`.', 'The evidence of each repeated step.']) {
@@ -987,6 +1047,21 @@ describe('the order checks find a wrong order', () => {
         'G-INGRESS-N8-PROD',
       ]);
     }
+  });
+
+  it('finds a second `full` dispatch and runtime roles that wait for the migration', () => {
+    const rowWith = (gate: string): Row[] => [
+      toRow(RUNBOOK, ['1', `\`G-INGRESS-N8\` ${gate}`, 'Owner', 'The output.']),
+    ];
+    for (const gate of [
+      'Run the `full` dispatch again if its release stopped.',
+      'A second `full` dispatch.',
+      'It sets the password of each runtime role that the first migration created.',
+      'The runtime roles do not exist yet.',
+    ]) {
+      expect(rolesAfterMigration(rowWith(gate)), gate).toEqual(['G-INGRESS-N8']);
+    }
+    expect(rolesAfterMigration(rowWith('One `full` dispatch applies and releases.'))).toEqual([]);
   });
 
   it('finds a lock asked for on a resource group, and accepts its denial', () => {

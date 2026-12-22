@@ -4,7 +4,8 @@
     "tsconfig.base.json",
     "vitest.shared.ts",
     "vitest.int.setup.ts",
-    "vitest.int.stub.mjs"
+    "vitest.int.stub.mjs",
+    "scripts/rehearsal/**"
   ],
   "tasks": {
     "transit": {
