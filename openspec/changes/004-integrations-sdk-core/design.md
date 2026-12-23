@@ -144,6 +144,11 @@ leave); an App per tenant (a private key per tenant to store and rotate).
 - `installation` events change the state: suspended, active again with a full sync, or `needs_attention` when the App was
   removed. The entities stay.
 - An event that fails is tried 5 times, with more time in between, and then waits for the next full sync.
+- A refused token in an event is tried again, and changes no state: the full sync decides that. A mapping that takes too
+  long ends the event, because another try gives the same; the full sync reports it.
+- **Known limits**, all fixed by the next full sync or by _Sync now_: a full sync can write a page that it read just before
+  a newer event; an object deleted while a sync runs goes with the next one; and two changes of the installation in a few
+  seconds can arrive in the other order.
 
 ### D7. The queue (Q4)
 
