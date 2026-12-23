@@ -238,7 +238,7 @@ never appear.
 
 | Signal | Name | Attributes |
 | --- | --- | --- |
-| Span | `catalog.entity.query` | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.page.size`, `tayzu.catalog.sort.field`, `tayzu.catalog.sort.order`; `tayzu.catalog.filter.rule.count` and `tayzu.catalog.filter.relation.count` when the filter has a valid shape; `tayzu.catalog.result.count` when it succeeds |
+| Span | `catalog.entity.query` | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.page.size`, `tayzu.catalog.sort.field`, `tayzu.catalog.sort.order`; `tayzu.catalog.filter.rule.count` and `tayzu.catalog.filter.relation.count` when the whole input has a valid shape; `tayzu.catalog.result.count` when it succeeds |
 | Metric | `tayzu.catalog.operation.duration` | Existing; `tayzu.catalog.operation` gains `entity.query` |
 | Metric | `tayzu.catalog.query.refusals` (counter, `{query}`) | `tayzu.catalog.query.refusal.reason`: `duration` or `concurrency` |
 | Metric | `tayzu.catalog.validation.failures` | Existing, unchanged |
