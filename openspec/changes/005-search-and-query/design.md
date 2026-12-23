@@ -188,7 +188,7 @@ _Rejected:_ a `query` parameter on the `GET` list: values would be in the access
 | Size | 16 KiB |
 | Rules, groups included | 50 |
 | Depth of groups | 5 |
-| Relation rules | 5 |
+| Relation rules, `$team` included | 5 |
 | Steps in a path | 5 |
 | Hops, all rules together | 15 |
 | Values in a list | 100 |
@@ -261,9 +261,10 @@ No browser telemetry (`003`).
 | SEC13 to SEC15 | No | No infrastructure, permission or pipeline change |
 | SEC16 Logging | Yes | Counts only. Reads are not audited (`001` R2) |
 
-Personal data: a filter may hold an email. In a link it is after the `#`, so it reaches no server log
-(Q10), and in the API it is in the body of a `POST`. It stays in a saved view, which `047` already
-purges with the tenant. It never reaches telemetry, an error message or an audit event.
+Personal data: a filter may hold an email. In a link it is after the `#`, so it is in no access log
+(Q10), and in the API it is in the body of a `POST`. A rule of the WAF that matches a body can log the
+matched text (T8). It stays in a saved view, which `047` already purges with the tenant. It never
+reaches the telemetry of Tayzu, an error message or an audit event.
 
 ## Risks / Trade-offs
 
@@ -290,8 +291,11 @@ No database step. The contract only gains an operation and optional fields.
 | T3: a JSON editor, and Port's `include`, `exclude` and count | No user of them yet; `012` and `020` need the count |
 | T4: `052-full-text-search` | Q7 |
 | T5: the `list` plan on the entities that `listRelated` returns | Found by task 1.1: an older gap, harmless while every member may list everything |
-| T6: the search text `q` of `/search` in the access log | Found with OQ3: it is in the query of the address since `003`. It may hold a name or an email. The fix is the one of Q10 |
+| T6: the search text `q` of `/search`, and the email in the address of a `_user` page, in the access log | Found with OQ3 and by the second Mode A: both are in the address since `003`. Before Part B of `049`: no real log exists until then |
 | T7: create teams and put people in them | Found by task 10.1, older than this change. `_user` has no `teams` relation outside the tests, only the system actor writes `_team`, and no change of the roadmap covers it. Until then "My teams" matches nothing in a real organization, and neither does team ownership (`002` Q34) |
+| T8: log scrubbing in the WAF | Found by the second Mode A: the managed rules read bodies, and their log can hold the text that matched. In the infrastructure, before Part B of `049` |
+| T9: an alert on `tayzu.catalog.query.refusals` | Found by the second Mode A: many refusals mean abuse, or a limit that is too low. With the alerts of `049` |
+| T10: size limits checked while an entity or a blueprint is read | Found by the security review before Checkpoint 2, older than this change: `parseSafeInput` reads a body of up to 1 MB before its size limit, about 80 ms. The filter does it here |
 
 ## Resolved decisions
 

@@ -7,6 +7,8 @@
  * Every test uses the blueprint `flows.filter` of the customization tenant: ten entities, each
  * with a tier of its own, which belong to the two teams in turn.
  */
+import { randomUUID } from 'node:crypto';
+
 import type { Locator, Page } from '@playwright/test';
 
 import {
@@ -135,11 +137,51 @@ test('Filter by an enum, with the keyboard alone', async ({ page, seed }) => {
   await expectAddressFilter(page, filter);
 
   // The address is enough to see the same again.
-  const address = page.url();
+  const { pathname, search: query } = new URL(page.url());
   await page.reload();
   await expect(firstCells(table)).toHaveText(matching);
-  expect(page.url()).toBe(address);
+  // The router may write the same filter with other characters encoded.
+  await expect(page).toHaveURL((url) => url.pathname === pathname && url.search === query);
+  await expectAddressFilter(page, filter);
   await expectNeverInAddresses(requests, 'tier-red');
+});
+
+test('A value that looks encoded is searched as it was typed', async ({ page, seed }) => {
+  test.setTimeout(90_000);
+  const { users, catalog } = seed.tenants.customization;
+  const blueprint = catalog.flows.filter;
+  const value = '100%5B%25 #&?ñ+';
+  const filter = and({ property: 'language', operator: '=', value });
+  await continueAs(page, users.member);
+  await openTable(page, blueprint);
+
+  /** What the page searches for after `action`. */
+  const searchedAfter = async (action: () => Promise<unknown>): Promise<unknown> => {
+    const searched = page.waitForRequest(
+      (request) => new URL(request.url()).pathname === searchApiPath(blueprint),
+    );
+    await action();
+    const body = (await searched).postDataJSON() as { readonly query?: unknown };
+    await expect(page.getByText('No entities match the filter.', { exact: true })).toBeVisible();
+    await expectAddressFilter(page, filter);
+    return body.query;
+  };
+
+  await page.getByRole('button', { name: 'Filter', exact: true }).click();
+  const panel = page.getByRole('dialog', { name: 'Filter', exact: true });
+  await panel.getByRole('button', { name: 'Add condition', exact: true }).click();
+  await panel.getByLabel('Property', { exact: true }).selectOption({ label: 'Language' });
+  await panel.getByLabel('Operator', { exact: true }).selectOption({ label: 'is' });
+  await panel.getByLabel('Value', { exact: true }).fill(value);
+  const apply = panel.getByRole('button', { name: 'Apply', exact: true });
+  expect(await searchedAfter(() => apply.click()), 'applied').toEqual(filter);
+
+  const copied = page.url();
+  expect(await searchedAfter(() => openLink(page, copied)), 'link').toEqual(filter);
+  // Twice, because each load can write the address again.
+  for (const time of ['first', 'second']) {
+    expect(await searchedAfter(() => page.reload()), `${time} reload`).toEqual(filter);
+  }
 });
 
 test.describe('two users', () => {
@@ -193,7 +235,9 @@ test('A view keeps its filter, and "Discard changes" brings it back', async ({ p
 
   await page.getByRole('button', { name: 'Save as new view', exact: true }).click();
   const naming = page.getByRole('dialog', { name: 'Save as new view', exact: true });
-  await naming.getByLabel('Name', { exact: true }).fill('Red tier');
+  // New in each run, because the stack keeps the views and a name is used once.
+  const name = `Red tier ${randomUUID().slice(0, 8)}`;
+  await naming.getByLabel('Name', { exact: true }).fill(name);
   await naming.getByRole('button', { name: 'Save', exact: true }).click();
   const view = await activeViewId(page);
   await expect(naming).toHaveCount(0);
@@ -201,7 +245,7 @@ test('A view keeps its filter, and "Discard changes" brings it back', async ({ p
   // Opened again from the whole list, the view has its filter, and the address does not.
   await openLink(page, tablePath(blueprint));
   await expect(firstCells(table)).toHaveText(all);
-  await page.getByRole('combobox', { name: 'View', exact: true }).selectOption('Red tier');
+  await page.getByRole('combobox', { name: 'View', exact: true }).selectOption(name);
   await expect(firstCells(table)).toHaveText(all.slice(5, 6));
   expect(await activeViewId(page)).toBe(view);
   expect(new URL(page.url()).hash).toBe('');

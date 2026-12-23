@@ -589,6 +589,9 @@ change:
    `admin` and whose `tayzu.actor.id` is the disabled admin, and unlink each
    one that is not wanted. A link that is left is shed when its user joins a
    second tenant, or refused at the SSO callback (see the last runbook below).
+3. **Filters of shared views.** A shared view can have a filter with the person's
+   email, and it stays until someone changes the view or the organization is
+   purged. Look through the shared views and correct the ones that name them.
 
 A filter of the viewer by creator is a ticket, not built.
 
