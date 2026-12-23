@@ -42,6 +42,48 @@ type Telemetry = typeof import('./identity-telemetry.js');
 type Contract = typeof import('./identity-contract.js');
 type Index = typeof import('../index.js');
 
+/** A line of an error message that looks exactly like a V8 call site. */
+const FRAME_MARKER = 'LEAKED_FRAME';
+const FAKE_FRAME = `    at ${FRAME_MARKER} (/srv/app/filter.ts:1:1)`;
+
+/** An error changed after its stack was made: V8 may only make it when it is first read. */
+function changedLater(message: string, change: { name?: string; message?: string }): Error {
+  const error = new Error(message);
+  if (error.stack?.includes(message) !== true) throw new Error('the stack has no message');
+  return Object.assign(error, change);
+}
+
+/** The lines of `error.stack` after its message: the real frames. */
+function realFrames(error: Error): string[] {
+  const { stack = '', message } = error;
+  const lines = stack.slice(stack.indexOf(message) + message.length).split('\n');
+  return lines.map((line) => line.trim()).filter((line) => line !== '');
+}
+
+const FRAME_IN_MESSAGE: readonly (readonly [string, () => Error])[] = [
+  ['in the middle of the message', () => new Error(`x\n${FAKE_FRAME}\nparams: 1`)],
+  ['as the last line of the message', () => new Error(`x\n${FAKE_FRAME}`)],
+  ['in several lines of the message', () => new Error(`x\n${FAKE_FRAME}\n${FAKE_FRAME}`)],
+  [
+    'in an error named after it was made',
+    () => changedLater(`x\n${FAKE_FRAME}`, { name: 'Renamed' }),
+  ],
+  [
+    'in the message of its cause',
+    () => new Error('Failed query', { cause: new Error(`x\n${FAKE_FRAME}`) }),
+  ],
+  [
+    'in its message and in the one of its cause',
+    () => new Error(`x\n${FAKE_FRAME}`, { cause: new Error(`y\n${FAKE_FRAME}`) }),
+  ],
+];
+
+/** The stack still holds the old message. */
+const MESSAGE_CHANGED: readonly (readonly [string, string])[] = [
+  ['another text', 'redacted'],
+  ['an empty text', ''],
+];
+
 let harness: TelemetryTestHarness;
 let telemetry: Telemetry;
 let contract: Contract;
@@ -132,6 +174,55 @@ describe('identity telemetry helpers (task 2.0c)', () => {
     expect(exceptions).toHaveLength(1);
     expect(exceptions?.[0]?.attributes ?? {}).not.toHaveProperty(['exception.message']);
   });
+
+  /** Throws `error` in a span: the stack in its exception event, and all the span exported. */
+  async function recordedFailure(error: Error) {
+    const name = 'identity.test.stack_span';
+    await expect(telemetry.withIdentitySpan(name, {}, () => Promise.reject(error))).rejects.toBe(
+      error,
+    );
+    await harness.forceFlush();
+
+    const span = harness.spanExporter.getFinishedSpans().find((found) => found.name === name);
+    const event = span?.events.find((found) => found.name === 'exception');
+    if (span === undefined || event === undefined) {
+      throw new Error('the failure has no span or exception event');
+    }
+    const stacktrace = event.attributes?.['exception.stacktrace'];
+    return {
+      stacktrace: typeof stacktrace === 'string' ? stacktrace : '',
+      exported: JSON.stringify([
+        span.attributes,
+        span.status,
+        span.events,
+        harness.logExporter
+          .getFinishedLogRecords()
+          .map(({ body, attributes }) => [body, attributes]),
+      ]),
+    };
+  }
+
+  it.each(FRAME_IN_MESSAGE)(
+    'a line that looks like a stack frame, %s, is not recorded, and the real frames are (005)',
+    async (_where, makeError) => {
+      const error = makeError();
+      const { stacktrace, exported } = await recordedFailure(error);
+
+      expect(exported).not.toContain(FRAME_MARKER);
+      expect(realFrames(error).length).toBeGreaterThan(0);
+      expect(stacktrace.split('\n').map((line) => line.trim())).toEqual(realFrames(error));
+    },
+  );
+
+  it.each(MESSAGE_CHANGED)(
+    'the old message is not recorded when it was changed to %s after the error was made (005)',
+    async (_what, message) => {
+      const error = changedLater(`x\n${FAKE_FRAME}`, { message });
+      expect(error.stack).toContain(FRAME_MARKER);
+
+      expect((await recordedFailure(error)).exported).not.toContain(FRAME_MARKER);
+    },
+  );
 
   it('the metric recorder adds to a counter under the @tayzu/auth scope', async () => {
     telemetry.recordIdentityMetric('tayzu.identity.test.events', 1, { 'tayzu.test.kind': 'a' });

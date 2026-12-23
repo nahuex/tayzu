@@ -1783,6 +1783,76 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     }
   }, 60_000);
 
+  it('A filter value that looks like a stack frame reaches no telemetry when the database fails (005)', async () => {
+    // `contains` binds the value as it is; `=` binds JSON, where the line break is escaped.
+    const MARKER = 'leaked-frame-883';
+    const value = `x\n    at ${MARKER} (/srv/app/filter.ts:1:1)`;
+    const { tenantId } = await seedCatalog(db, {
+      markerBlueprint: { found: { spec: { markerText: value } } },
+    });
+    const { pool: brokenPool } = observedPool(pool, {
+      statement: (statement, connection) =>
+        isPage(statement) ? connection.query('select 1 / 0') : undefined,
+    });
+    const brokenClient = createRouterClient(
+      createCatalogRouter({
+        blueprints: createBlueprintService({ pool: brokenPool, authz }),
+        entities: createEntityService({ pool: brokenPool, authz }),
+        ...customizationServices({ pool: brokenPool, authz }),
+      }),
+      { context: (raw: Record<string, unknown>) => raw },
+    );
+    const captureSpan = spanTracker(harness.spanExporter, 'catalog.entity.query');
+    const captureLog = logTracker(harness.logExporter, 'catalog.internal_error');
+
+    const answer = await errorAnswer(
+      brokenClient.entities.query(
+        { blueprint: 'markerBlueprint', query: and(rule('markerText', 'contains', value)) },
+        { context: ctx(tenantId) },
+      ),
+    );
+
+    expect(answer['code']).toBe('INTERNAL');
+    const event = captureSpan().events.find(({ name }) => name === 'exception');
+    for (const attributes of [event?.attributes, captureLog().attributes]) {
+      expect(attributes).toMatchObject({
+        'exception.type': 'DrizzleQueryError',
+        'db.response.status_code': '22012',
+      });
+      // The real frames are still there.
+      expect(attributes?.['exception.stacktrace']).toMatch(/^\s*at .*drizzle-orm/m);
+    }
+    await harness.forceFlush();
+    expect(exportedTelemetry(harness)).not.toContain(MARKER);
+    expect(JSON.stringify(answer)).not.toContain(MARKER);
+  }, 60_000);
+
+  it('A search whose filter has a refused shape has every required attribute and no count of the filter (005)', async () => {
+    const { tenantId } = await seedCatalog(db, { markerBlueprint: { found: {} } });
+    const capture = spanTracker(harness.spanExporter, 'catalog.entity.query');
+
+    await expectCatalogErrorCode(
+      client.entities.query(
+        { blueprint: 'markerBlueprint', query: { combinator: 'neither', rules: [] } },
+        { context: ctx(tenantId) },
+      ),
+      'CATALOG_VALIDATION_FAILED',
+    );
+
+    const { attributes } = capture();
+    const declared = SPANS.find(({ name }) => name === 'catalog.entity.query');
+    for (const key of ['tayzu.catalog.filter.rule.count', 'tayzu.catalog.filter.relation.count']) {
+      expect(attributes).not.toHaveProperty([key]);
+      expect(declared?.conditionalAttributes).toContain(key);
+    }
+    for (const key of [
+      ...COMMON_OPERATION_SPAN_ATTRIBUTES,
+      ...(declared?.requiredAttributes ?? []),
+    ]) {
+      expect(attributes, `required attribute ${key}`).toHaveProperty([key]);
+    }
+  }, 60_000);
+
   it('Free text never reaches telemetry (047 task 9.3)', async () => {
     const MARKER = 'Customization-marker-321';
     const tenantId = randomTenantId();

@@ -103,6 +103,48 @@ const VIOLATED_CONSTRAINT = 'catalog_blueprint_tenant_identifier_uq';
  */
 const MARKER = 'leak-marker-789';
 
+/** A line of an error message that looks exactly like a V8 call site. */
+const FRAME_MARKER = 'LEAKED_FRAME';
+const FAKE_FRAME = `    at ${FRAME_MARKER} (/srv/app/filter.ts:1:1)`;
+
+/** An error changed after its stack was made: V8 may only make it when it is first read. */
+function changedLater(message: string, change: { name?: string; message?: string }): Error {
+  const error = new Error(message);
+  if (error.stack?.includes(message) !== true) throw new Error('the stack has no message');
+  return Object.assign(error, change);
+}
+
+/** The lines of `error.stack` after its message: the real frames. */
+function realFrames(error: Error): string[] {
+  const { stack = '', message } = error;
+  const lines = stack.slice(stack.indexOf(message) + message.length).split('\n');
+  return lines.map((line) => line.trim()).filter((line) => line !== '');
+}
+
+const FRAME_IN_MESSAGE: readonly (readonly [string, () => Error])[] = [
+  ['in the middle of the message', () => new Error(`x\n${FAKE_FRAME}\nparams: 1`)],
+  ['as the last line of the message', () => new Error(`x\n${FAKE_FRAME}`)],
+  ['in several lines of the message', () => new Error(`x\n${FAKE_FRAME}\n${FAKE_FRAME}`)],
+  [
+    'in an error named after it was made',
+    () => changedLater(`x\n${FAKE_FRAME}`, { name: 'Renamed' }),
+  ],
+  [
+    'in the message of its cause',
+    () => new Error('Failed query', { cause: new Error(`x\n${FAKE_FRAME}`) }),
+  ],
+  [
+    'in its message and in the one of its cause',
+    () => new Error(`x\n${FAKE_FRAME}`, { cause: new Error(`y\n${FAKE_FRAME}`) }),
+  ],
+];
+
+/** The stack still holds the old message. */
+const MESSAGE_CHANGED: readonly (readonly [string, string])[] = [
+  ['another text', 'redacted'],
+  ['an empty text', ''],
+];
+
 interface DummyOutput {
   readonly ok: true;
 }
@@ -252,4 +294,68 @@ describe('defineCatalogOperation: sanitizing a real DrizzleQueryError (design D3
     });
     expect(sanitizedSignals).not.toContain(MARKER);
   }, 60_000);
+
+  /** Throws `error` in an operation: the stack in its span event and in its log, and all it exported. */
+  async function recordedFailure(error: Error) {
+    const name = `pipeline_sanitize_test.${randomUUID()}`;
+    const failing = defineCatalogOperation<Record<string, never>, DummyOutput>({
+      name,
+      pool,
+      authz,
+      authorization: testAuthorization,
+      handler: () => Promise.reject(error),
+    });
+    const ctx: CatalogContext = {
+      tenantId: randomTenantId(),
+      actor: { type: 'user', id: 'user-1' },
+      principal: ADMIN_PRINCIPAL,
+    };
+    await expect(failing(ctx, {})).rejects.toBe(error);
+    await harness.forceFlush();
+
+    const span = finishedSpans(harness.spanExporter, `catalog.${name}`)[0];
+    const event = span?.events.find((candidate) => candidate.name === 'exception');
+    const log = finishedLogRecords(harness.logExporter, 'catalog.internal_error').find(
+      ({ attributes }) => attributes['tayzu.catalog.operation'] === name,
+    );
+    if (span === undefined || event === undefined || log === undefined) {
+      throw new Error('the failure has no span, exception event or log');
+    }
+    return {
+      stacktraces: [event.attributes, log.attributes].map((attributes) =>
+        stringAttribute(attributes?.['exception.stacktrace']),
+      ),
+      exported: JSON.stringify([
+        span.attributes,
+        span.status,
+        span.events,
+        log.body,
+        log.attributes,
+      ]),
+    };
+  }
+
+  it.each(FRAME_IN_MESSAGE)(
+    'a line that looks like a stack frame, %s, is not recorded, and the real frames are (005)',
+    async (_where, makeError) => {
+      const error = makeError();
+      const { stacktraces, exported } = await recordedFailure(error);
+
+      expect(exported).not.toContain(FRAME_MARKER);
+      expect(realFrames(error).length).toBeGreaterThan(0);
+      for (const stacktrace of stacktraces) {
+        expect(stacktrace.split('\n').map((line) => line.trim())).toEqual(realFrames(error));
+      }
+    },
+  );
+
+  it.each(MESSAGE_CHANGED)(
+    'the old message is not recorded when it was changed to %s after the error was made (005)',
+    async (_what, message) => {
+      const error = changedLater(`x\n${FAKE_FRAME}`, { message });
+      expect(error.stack).toContain(FRAME_MARKER);
+
+      expect((await recordedFailure(error)).exported).not.toContain(FRAME_MARKER);
+    },
+  );
 });

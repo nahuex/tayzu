@@ -6,6 +6,7 @@
  */
 import { metrics, SpanStatusCode, type Counter } from '@opentelemetry/api';
 import { SeverityNumber } from '@opentelemetry/api-logs';
+import { stacktraceWithoutMessage } from '@tayzu/observability/stacktrace';
 
 import { INSTRUMENTATION_SCOPE_NAME } from './contract.js';
 import { INSTRUMENTATION_SCOPE_VERSION, logger, tracer } from './instruments.js';
@@ -51,15 +52,6 @@ function expectedErrorCode(error: unknown): string | undefined {
   if (typeof error !== 'object' || error === null) return undefined;
   const { code } = error as { code?: unknown };
   return typeof code === 'string' && EXPECTED_ERROR_CODE.test(code) ? code : undefined;
-}
-
-/** The stack's call-site lines only: every message line (SQL, bind values) is dropped. */
-function stacktraceWithoutMessage(error: unknown): string {
-  const stack = error instanceof Error && typeof error.stack === 'string' ? error.stack : '';
-  return stack
-    .split('\n')
-    .filter((line) => line.trim().startsWith('at '))
-    .join('\n');
 }
 
 function exceptionType(error: unknown): string {

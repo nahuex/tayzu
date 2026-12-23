@@ -3,7 +3,8 @@
  * only through the standard `OTEL_*` variables, and started only when an OTLP
  * endpoint is set (outside test, startup fails without one unless
  * `TAYZU_TELEMETRY_DISABLED=true`, Q41). HTTP instrumentation records no bodies or headers, and the
- * pg instrumentation never records bind values.
+ * pg instrumentation never records bind values as attributes. It copies the PostgreSQL error
+ * message, which can repeat one, to the span status, so the export drops that message.
  *
  * The OTLP metric exporter prefers delta temporality (change 046, design D8, Resolved decision
  * Q100): the collector's `azure_monitor` exporter writes each point's value unchanged to
@@ -110,11 +111,20 @@ function pathnameOf(value: string): string {
   return scheme === null ? withoutQuery : withoutQuery.slice(scheme[0].length);
 }
 
+/** True for a span of the pg instrumentation, by the current or the legacy attribute. */
+function isDatabaseClientSpan(span: tracing.ReadableSpan): boolean {
+  return (
+    span.kind === api.SpanKind.CLIENT &&
+    (span.attributes['db.system.name'] ?? span.attributes['db.system']) !== undefined
+  );
+}
+
 /**
  * Removes the URL query (OAuth `code`/`state`, tokens) from one span's attributes, and
  * replaces the path of an identifier-carrying route with its template. On a server span,
  * an app path (`isSpaPath` on the raw pathname, at any status and for any method) becomes
  * `/{spa}`, so a `_user` email in the address bar never reaches a span (003 Q27 B1).
+ * A database span keeps its status code only: its message is the text of the driver error.
  */
 function stripQuery(span: tracing.ReadableSpan): tracing.ReadableSpan {
   const attributes: Record<string, unknown> = { ...span.attributes };
@@ -138,10 +148,13 @@ function stripQuery(span: tracing.ReadableSpan): tracing.ReadableSpan {
   }
   return Object.create(span, {
     attributes: { value: attributes, enumerable: true },
+    ...(isDatabaseClientSpan(span)
+      ? { status: { value: { code: span.status.code }, enumerable: true } }
+      : {}),
   }) as tracing.ReadableSpan;
 }
 
-/** Wraps a span exporter so no exported span carries the URL query (design Q67). */
+/** Wraps a span exporter so every span goes through `stripQuery` (design Q67). */
 function queryFreeExporter(inner: tracing.SpanExporter): tracing.SpanExporter {
   return {
     export: (spans, done: (result: core.ExportResult) => void) => {

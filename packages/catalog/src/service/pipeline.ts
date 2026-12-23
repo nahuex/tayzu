@@ -52,6 +52,7 @@ import {
   type ResourceKind,
 } from '@tayzu/authz';
 import { withTenantTransaction } from '@tayzu/db';
+import { stacktraceWithoutMessage } from '@tayzu/observability/stacktrace';
 import type { Pool, PoolClient } from 'pg';
 
 import type { CatalogContext } from '../domain/context.js';
@@ -283,27 +284,6 @@ function recordContextRejection(operationName: string, reason: string): void {
     severityNumber: SeverityNumber.WARN,
     attributes,
   });
-}
-
-/**
- * The thrown value's `.stack`, kept only where it is a real V8 call-site
- * line. `Error.captureStackTrace` renders the message (`${name}: ${message}`)
- * as one or more *leading* lines before the first `    at ...` frame, but a
- * message can itself span several physical lines -- `DrizzleQueryError`'s own
- * message is `Failed query: <sql>\nparams: <bind values>`, two lines, not
- * one. Slicing off only the first line (as a bare "remove the message line"
- * would) leaves the second message line, `params: ...`, verbatim in the
- * stacktrace -- exactly the SQL bind values design D11 forbids. Filtering by
- * shape instead (every trimmed, non-blank line must start with `"at "`,
- * V8's own frame prefix) drops every message line regardless of how many
- * there are, and never depends on the message's own content.
- */
-function stacktraceWithoutMessage(error: unknown): string {
-  const stack = error instanceof Error && typeof error.stack === 'string' ? error.stack : '';
-  return stack
-    .split('\n')
-    .filter((line) => line.trim().startsWith('at '))
-    .join('\n');
 }
 
 /**

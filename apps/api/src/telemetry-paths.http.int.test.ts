@@ -92,6 +92,7 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
+import { api } from '@opentelemetry/sdk-node';
 import { createRecordingEmailSender } from '@tayzu/auth';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -129,6 +130,7 @@ interface JsonSpan {
   kind?: number;
   name?: string;
   attributes?: JsonAttribute[];
+  status?: { code?: number; message?: string };
 }
 interface Received {
   readonly path: string;
@@ -293,6 +295,14 @@ describe('identifiers in URL paths never reach telemetry over HTTP (task 15.5)',
   ];
   /** The status each labelled request was answered with. */
   const appPathStatuses = new Map<string, number>();
+
+  // 005: a value that PostgreSQL repeats in its error message, and spans of no database call.
+  const databaseValueMarker = `db-value-marker-${suffix}`;
+  const KEPT_STATUS_SPANS = [
+    { name: 'telemetry-paths.internal', kind: api.SpanKind.INTERNAL, message: 'internal kept' },
+    { name: 'telemetry-paths.client', kind: api.SpanKind.CLIENT, message: 'client kept' },
+  ] as const;
+  let databaseError: unknown;
 
   let spans: JsonSpan[] = [];
   let everything = '';
@@ -489,6 +499,18 @@ describe('identifiers in URL paths never reach telemetry over HTTP (task 15.5)',
           await served.close();
         }
       }
+
+      // 005: a failed database call, and other failed spans, under the same SDK.
+      databaseError = await pools.appPool.query('select $1::integer', [databaseValueMarker]).then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+      const tracer = api.trace.getTracer('telemetry-paths-test');
+      for (const { name, kind, message } of KEPT_STATUS_SPANS) {
+        const span = tracer.startSpan(name, { kind });
+        span.setStatus({ code: api.SpanStatusCode.ERROR, message });
+        span.end();
+      }
     } finally {
       await telemetry?.shutdown();
       await receiver.close();
@@ -582,6 +604,31 @@ describe('identifiers in URL paths never reach telemetry over HTTP (task 15.5)',
       for (const key of [...['url.full', 'http.url', 'http.target', 'url.path'], 'url.query']) {
         expect(attr(span, key) ?? '', key).not.toContain(deletedTenantId);
       }
+    }
+  });
+
+  it('A failed database call exports its status code and no status message, and other spans keep theirs (005)', () => {
+    // Not vacuous: the message of the real PostgreSQL error holds the value.
+    expect(databaseError).toBeInstanceOf(Error);
+    expect((databaseError as Error).message).toContain(databaseValueMarker);
+
+    const failedCalls = spans.filter(
+      (span) =>
+        span.kind === 3 &&
+        span.status?.code === api.SpanStatusCode.ERROR &&
+        (attr(span, 'db.system.name') ?? attr(span, 'db.system')) === 'postgresql',
+    );
+    expect(failedCalls.length, 'the failed call is exported with its code').toBeGreaterThan(0);
+    for (const { name, status } of failedCalls) {
+      expect(status?.message ?? '', `status message of ${String(name)}`).toBe('');
+    }
+    expect(everything.includes(databaseValueMarker), 'the value is in an export').toBe(false);
+
+    for (const { name, message } of KEPT_STATUS_SPANS) {
+      expect(spans.find((span) => span.name === name)?.status).toEqual({
+        code: api.SpanStatusCode.ERROR,
+        message,
+      });
     }
   });
 

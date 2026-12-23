@@ -174,10 +174,13 @@ const DESIGN_SPANS: readonly SpanContract[] = [
       'tayzu.catalog.page.size',
       'tayzu.catalog.sort.field',
       'tayzu.catalog.sort.order',
+    ],
+    // The two counts are absent when the shape of the filter is refused.
+    conditionalAttributes: [
       'tayzu.catalog.filter.rule.count',
       'tayzu.catalog.filter.relation.count',
+      'tayzu.catalog.result.count',
     ],
-    conditionalAttributes: ['tayzu.catalog.result.count'],
   },
   {
     name: 'catalog.entity.delete',
