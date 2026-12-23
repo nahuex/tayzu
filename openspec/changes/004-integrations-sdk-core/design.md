@@ -140,7 +140,7 @@ leave); an App per tenant (a private key per tenant to store and rotate).
 - When GitHub says that the object is gone, or that the repositories of the installation changed, the worker asks for a
   full sync now, and that one deletes with all of its checks (D5).
 - The delivery id is unique and stays 7 days, also when the event was processed, so a repeated delivery is stored once. An installation that no tenant has is
-  answered `202`, like the others, and dropped.
+  answered `202` and stored like the others, and the worker drops it: the API cannot tell, and so it gives nothing away.
 - `installation` events change the state: suspended, active again with a full sync, or `needs_attention` when the App was
   removed. The entities stay.
 - An event that fails is tried 5 times, with more time in between, and then waits for the next full sync.
@@ -200,6 +200,9 @@ behind one module, so a later change can replace it.
 - `sync` also works on an integration that is suspended or needs attention: it is active again, and the run says if the
   problem is still there. Without this, one refused token would stop it for good.
 - When a default blueprint cannot be created, there is no integration, and the ones already created stay for the next try.
+- `packages/integrations` also takes `@orpc/{contract,openapi,server,zod}` and `zod`, in the versions of the catalog.
+- A machine is always a member (002 Q28), so over HTTP it gets `AUTH_FORBIDDEN`, as any member. The operations themselves
+  do not look at the type of actor.
 - The logs of this package use `@opentelemetry/api-logs`, the version that the workspace already has.
 - Disconnecting deletes the integration and its runs. The worker drops the events of an installation that no tenant has.
   The entities stay (Q7). It does not uninstall
