@@ -147,6 +147,12 @@ MUST NOT delete anything when it could not read everything.
 - **WHEN** it is no longer in GitHub
 - **THEN** the entity stays
 
+#### Scenario: An object that the mapping cannot read any more
+
+- **GIVEN** an entity that the integration created
+- **WHEN** the object is still in GitHub and one of its expressions fails
+- **THEN** the entity stays as it was, and it is a problem of the run
+
 #### Scenario: A locked entity that is no longer in the source
 
 - **GIVEN** a locked entity that this integration created

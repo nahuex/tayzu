@@ -66,7 +66,8 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 6.1 Creating and updating. Verify: "Who changed it", "Nothing changed", "What people add stays".
 - [ ] 6.2 Targets that arrive later. Verify: "A target that arrives later", and one that never does.
 - [ ] 6.3 Reconciliation. Verify: "A repository that was deleted", "An entity that a person created", "A person created
-      it again", "A locked entity that is no longer in the source", and an entity that another one needs.
+      it again", "A locked entity that is no longer in the source", "An object that the
+      mapping cannot read any more", and an entity that another one needs.
 - [ ] 6.4 When it deletes nothing. Verify: "A read that fails", "Too many deletions", and the sync that accepts it.
 - [ ] 6.5 The isolation. Verify: "Two organizations with the same names", "An organization that is being deleted".
 - [ ] 6.6 The problems and counts of a run. Verify: "A run with problems", "A locked entity", and more than 100 problems.

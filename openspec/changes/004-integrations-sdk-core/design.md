@@ -100,6 +100,9 @@ leave); an App per tenant (a private key per tenant to store and rotate).
   internal id. Before deleting, the author of the entity must be this integration too: the two writes are separate, and
   a person can delete an entity and create another with the same identifier. One that a person made, or another
   integration, is updated and never deleted.
+- **An object with a problem is still in the source.** Nothing of it is written, and its entity is not deleted: the sync
+  evaluates only its selector and its identifier again and marks what it finds as seen. When these fail too, that
+  resource deletes nothing in this run.
 - **A locked entity is not deleted.** The policy's lock denies only `update`, so the sync checks it. It stays and is a
   problem of the run.
 - The title is always the mapping's. The icon of an entity is sent back as it is, because an upsert without it clears it.
@@ -185,7 +188,7 @@ behind one module, so a later change can replace it.
 | `integration` | Kind, title, installation id (unique), account name, mapping, state, version | All | Read id, tenant, kind, installation and state, never the mapping | Read, delete |
 | `integration_run` | The queue and the history: type, state, lease, counts, up to 100 problems | All | Create; take one (state, lease and attempts); delete the old ones | Read, delete |
 | `integration_entity` | Which entity it wrote and the last run that saw it | All | Nothing | Read, delete |
-| `integration_event` | Delivery id, installation id, type, action, ids, attempts | Insert only | All | Delete by installation |
+| `integration_event` | Delivery id, installation id, type, action, ids, attempts | Insert only | Read, change, delete | Delete by installation |
 
 - Row-level security is enabled and forced on the four, with a policy for each role, and the grants are by column where
   the table says so.
