@@ -1,6 +1,6 @@
 # Proposal: 005-search-and-query
 
-**Status:** waiting for Checkpoint 1.
+**Status:** Checkpoint 1 approved by the human in chat on 2026-12-23 (`design.md` Q7 and Q8).
 
 ## Why
 
@@ -26,7 +26,7 @@ and query DSL. Tayzu has none (parity rows 8.1, 8.2 and the filters of 22.3).
 Not in this change:
 
 - **Full-text search** over properties, search across blueprints with this language, and the choice of
-  indexed blueprints: a new change, `052-full-text-search`, if OQ1 is answered that way. The search
+  indexed blueprints: a new change, `052-full-text-search` (Q7). The search
   box of `003` stays as it is.
 - Sorting by a property, group-by, a filter on the Related tab, a default filter for a whole blueprint
   and a JSON editor (T1 to T3 in the design).

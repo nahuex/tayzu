@@ -417,6 +417,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `049-sandbox-rehearsal-and-first-release` | Sandbox rehearsal and first release: the first `apply` of `046`'s IaC to the sandbox and production subscriptions, the rehearsal of every Azure-only gate with recorded evidence, the identity mount switch, and the release checklist (decision D15) | 046, 050 |
 | `050-email-provider-migration` | Email provider migration: move the email adapter of `@tayzu/auth` (the invitation, notice, reset and deletion messages of `043` to `048`) off Azure Communication Services Email, which Microsoft lists as retired, before its migration date of 2028-09-30 (decision D16) | 046 |
 | `051-custom-images` | Custom images: an uploaded organization logo and custom icons, with their storage, content checks and the SEC08 review (decision D17); runs on demand after `047` | 047 |
+| `052-full-text-search` | Full-text search: search inside the properties of every blueprint, with its indexes, the choice of indexed blueprints, and the replacement of the minimal search of `003` (decision D18); runs on demand after `005` | 005 |
 
 **Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27, 2026-11-30 and 2026-12-21):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
@@ -430,7 +431,8 @@ human):** `049` runs in two parts. Its Part A, which needs no Azure, runs first;
 `047-catalog-ui-customization`, which depends only on `003`; then `049`'s Part B, the rehearsal and
 the release, once the Azure subscriptions, the second human and the relay vendor exist
 (`050 -> 049 Part A -> 047 -> 049 Part B`). If those exist earlier, Part B may start before `047`
-ends. The numeric IDs in this table are
+ends. **Amended 2026-12-23 (`005` Q1, approved by the human):** those inputs do not exist yet, so
+`005-search-and-query` runs after `047`, and `049`'s Part B when they do. The numeric IDs in this table are
 labels, not a sequencing rule — `043` was deliberately given a new id instead
 of renumbering the rest of the roadmap, and its real execution order is this
 dependency chain, not its position in the table.
@@ -553,3 +555,7 @@ dependency chain, not its position in the table.
   renumbering). `047` offers a fixed icon library instead. Found while proposing `047`: no row
   of the table owns a screen to create and edit blueprints (parity row 1.1). It is a ticket of
   `047` (T1) and gets its row when it is prioritized.
+- **D18. Full-text search leaves `005`: approved (2026-12-23, `005` Q7).** The filter language and
+  full-text search share no code, and only the second needs a migration, so full-text search moves
+  from `005` to a new change, `052-full-text-search` (a new id, not a renumbering), with the choice
+  of indexed blueprints. No other change waits for it. The search of `003` stays until then.

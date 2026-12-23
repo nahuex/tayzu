@@ -23,7 +23,7 @@ What Port's documentation does not state is decided here and marked _(Port: not 
 with the same rights; nothing learned about an entity the caller cannot list; an answer in under a
 second for a blueprint of 100,000 entities.
 
-**Non-Goals:** full-text search and ranking (OQ1), aggregation, group-by, and a language of our own.
+**Non-Goals:** full-text search and ranking (Q7), aggregation, group-by, and a language of our own.
 
 ## Decisions
 
@@ -239,21 +239,21 @@ No database step. The contract only gains an operation and optional fields.
 | T1: sort by a property, group-by, and a default filter for a blueprint | They need an index or a layout change; with `020` |
 | T2: filters and paths on the Related tab (parity row 23.3) | With the tabs of `020` |
 | T3: a JSON editor, and Port's `include`, `exclude` and count | No user of them yet; `012` and `020` need the count |
-| T4: `052-full-text-search` | OQ1 |
+| T4: `052-full-text-search` | Q7 |
 
 ## Resolved decisions
 
 | # | Question | Decision |
 | --- | --- | --- |
-| Q1 | Order | After `047`, while Part B of `049` waits for its Azure inputs. The human asked on 2026-12-23 to archive `047` and continue; choosing `005` is **the orchestrator's recommendation, to confirm at Checkpoint 1.** |
-| Q2 | The language | Port's JSON (D1). **Orchestrator choice, to approve at Checkpoint 1.** |
-| Q3 | Points Port does not state | Letter case, periods, time zone, direct `relatedTo` (D2, D3). **Orchestrator choice, to approve at Checkpoint 1.** |
-| Q4 | Hidden entities in relation rules | A relation counts only if the caller may list the entity that declares it (D3). **Orchestrator choice, to approve at Checkpoint 1.** |
-| Q5 | No index | D6, with a measurement as the gate. **Orchestrator choice, to approve at Checkpoint 1.** |
-| Q6 | The filter in the URL | D7. **Orchestrator choice, to approve at Checkpoint 1.** |
+| Q1 | Order | After `047`, while Part B of `049` waits for its Azure inputs. The human asked on 2026-12-23 to archive `047` and continue; `005` was the orchestrator's recommendation. **Approved at Checkpoint 1.** |
+| Q2 | The language | Port's JSON (D1). **Orchestrator choice, approved at Checkpoint 1.** |
+| Q3 | Points Port does not state | Letter case, periods, time zone, direct `relatedTo` (D2, D3). **Orchestrator choice, approved at Checkpoint 1.** |
+| Q4 | Hidden entities in relation rules | A relation counts only if the caller may list the entity that declares it (D3). **Orchestrator choice, approved at Checkpoint 1.** |
+| Q5 | No index | D6, with a measurement as the gate. **Orchestrator choice, approved at Checkpoint 1.** |
+| Q6 | The filter in the URL | D7. **Orchestrator choice, approved at Checkpoint 1.** |
+| Q7 | OQ1, full-text search | A new change, `052-full-text-search`. **The human, 2026-12-23.** |
+| Q8 | OQ2, Checkpoint 1 | Approved with Q1 to Q6. **The human, 2026-12-23.** |
 
 ## Open Questions
 
-- **OQ1. Full-text search.** (a) A new change, `052-full-text-search` _(recommended: it needs a migration
-  and an index policy of its own, and nothing that waits for `005` needs it)_; (b) in this change.
-- **OQ2. Checkpoint 1.** Approve this proposal with Q1 to Q6.
+None. OQ1 and OQ2 were answered in chat on 2026-12-23 (Q7, Q8).
