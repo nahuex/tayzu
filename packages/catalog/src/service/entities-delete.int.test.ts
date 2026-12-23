@@ -246,6 +246,7 @@ import {
   type TestDb,
 } from './__fixtures__/blueprint-test-helpers.js';
 import {
+  countChangeEventsForTenant,
   entityRowId,
   relationDefinitionRowId,
   seedManyReferrers,
@@ -694,5 +695,100 @@ describe('entities.delete (task 8.6; spec "Entity read, list and delete", "Actor
     const detachBatches = detachSpy.batches.filter((batch) => batch.ids.length > 1);
     expect(detachBatches).toHaveLength(1);
     expectPositionalBatch(detachBatches[0]?.ids);
+  });
+
+  it('more referrers than one check of Cerbos takes: ten names, and the rest that is hidden is counted', async () => {
+    const tenantId = randomTenantId();
+    const c = ctx(tenantId);
+    await blueprintService.create(c, blueprintInput('target'));
+    await blueprintService.create(
+      c,
+      blueprintInput('ref', {
+        relations: {
+          points: { title: { en: 'Points to' }, target: 'target', many: false, required: false },
+        },
+      }),
+    );
+    await entityService.create(c, entityInput('target', 'victim'));
+    const refBlueprintId = await blueprintRowId(db, tenantId, 'ref');
+    await seedManyReferrers(
+      db,
+      tenantId,
+      refBlueprintId,
+      await relationDefinitionRowId(db, tenantId, refBlueprintId, 'points'),
+      await entityRowId(db, tenantId, await blueprintRowId(db, tenantId, 'target'), 'victim'),
+      60,
+    );
+    const input = { blueprint: 'target', identifier: 'victim' };
+    // Five readable positions among the first 50 and five after them.
+    const readable = ['0', '1', '2', '3', '4', '55', '56', '57', '58', '59'];
+    const spy = redactingAuthz(new Set(['victim', ...readable]));
+
+    // The real Cerbos refuses a check that is too large, and the admin sees all 60.
+    const seen = await expectCatalogErrorCode(
+      entityService.delete(c, input),
+      'CATALOG_REFERENCE_VIOLATION',
+    );
+    const partly = await expectCatalogErrorCode(
+      createEntityService({ pool, authz: spy.client }).delete(c, input),
+      'CATALOG_REFERENCE_VIOLATION',
+    );
+
+    expect(new Set(seen.details?.['referrers'] as string[]).size).toBe(10);
+    expect(seen.details).not.toHaveProperty('notVisible');
+    expect(new Set(partly.details?.['referrers'] as string[]).size).toBe(10);
+    expect(partly.details?.['notVisible']).toBe(50);
+    expect((await entityService.get(c, input)).version).toBe(1);
+  });
+
+  it('a detach is refused when the only referrer the caller may not update is after the first 50', async () => {
+    const tenantId = randomTenantId();
+    const c = ctx(tenantId);
+    await blueprintService.create(c, blueprintInput('target'));
+    await blueprintService.create(
+      c,
+      blueprintInput('ref', {
+        relations: {
+          points: { title: { en: 'Points to' }, target: 'target', many: false, required: false },
+        },
+      }),
+    );
+    await entityService.create(c, entityInput('target', 'victim'));
+    const refBlueprintId = await blueprintRowId(db, tenantId, 'ref');
+    await seedManyReferrers(
+      db,
+      tenantId,
+      refBlueprintId,
+      await relationDefinitionRowId(db, tenantId, refBlueprintId, 'points'),
+      await entityRowId(db, tenantId, await blueprintRowId(db, tenantId, 'target'), 'victim'),
+      60,
+    );
+    // Referrers come ordered by identifier, as text, so `referrer-9` is the last one.
+    const denied = 'referrer-9';
+    const names = Array.from({ length: 60 }, (_, index) => `referrer-${String(index)}`);
+    const spy = redactingAuthz(new Set(['victim', ...names.filter((name) => name !== denied)]));
+    const eventsBefore = await countChangeEventsForTenant(db, tenantId);
+
+    await expectCatalogErrorCode(
+      createEntityService({ pool, authz: spy.client }).delete(c, {
+        blueprint: 'target',
+        identifier: 'victim',
+        detachReferences: true,
+      }),
+      'CATALOG_REFERENCE_VIOLATION',
+    );
+
+    const firstBatch = spy.batches.find((batch) => batch.ids.length > 1);
+    expect(firstBatch?.ids).toHaveLength(50);
+    expect(firstBatch?.ids).not.toContain(denied);
+    expect(
+      (await entityService.get(c, { blueprint: 'target', identifier: 'victim' })).version,
+    ).toBe(1);
+    for (const identifier of ['referrer-0', denied]) {
+      const referrer = await entityService.get(c, { blueprint: 'ref', identifier });
+      expect(referrer.version).toBe(1);
+      expect(referrer.spec.relations).toEqual({ points: 'victim' });
+    }
+    expect(await countChangeEventsForTenant(db, tenantId)).toBe(eventsBefore);
   });
 });

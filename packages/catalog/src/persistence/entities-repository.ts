@@ -268,6 +268,21 @@ export async function searchEntities(
   }));
 }
 
+/** How many entities the blueprint `blueprintIdentifier` has in the tenant. */
+export async function countEntityRows(
+  tx: EntityRepositoryTx,
+  tenantId: string,
+  blueprintIdentifier: string,
+): Promise<number> {
+  const result = await tx.execute<{ count: number }>(sql`
+    select count(*)::int as count
+    from catalog_entity e
+    join catalog_blueprint b on b.tenant_id = e.tenant_id and b.id = e.blueprint_id
+    where e.tenant_id = ${tenantId} and b.identifier = ${blueprintIdentifier}
+  `);
+  return result.rows[0]?.count ?? 0;
+}
+
 /** A batched lookup of `catalog_entity.id` by `identifier`, scoped to one blueprint and tenant (relation-target resolution). */
 export async function findEntityIdsByIdentifiers(
   tx: EntityRepositoryTx,
@@ -563,8 +578,8 @@ export function assembleEntityRelationBag(
 export type SpecReferrerRow = {
   readonly source_entity_id: string;
   readonly source_identifier: string;
-  readonly source_blueprint_id: string;
-  readonly relation_definition_id: string;
+  readonly source_blueprint_identifier: string;
+  readonly relation_identifier: string;
   readonly required: boolean;
 };
 
@@ -575,10 +590,11 @@ export async function selectSpecReferrers(
   targetEntityId: string,
 ): Promise<SpecReferrerRow[]> {
   const result = await tx.execute<SpecReferrerRow>(sql`
-    select cer.source_entity_id, se.identifier as source_identifier, se.blueprint_id as source_blueprint_id,
-           cer.relation_definition_id, rd.required
+    select cer.source_entity_id, se.identifier as source_identifier,
+           sb.identifier as source_blueprint_identifier, rd.identifier as relation_identifier, rd.required
     from catalog_entity_relation cer
     join catalog_entity se on se.tenant_id = cer.tenant_id and se.id = cer.source_entity_id
+    join catalog_blueprint sb on sb.tenant_id = se.tenant_id and sb.id = se.blueprint_id
     join catalog_relation_definition rd on rd.tenant_id = cer.tenant_id and rd.id = cer.relation_definition_id
     where cer.tenant_id = ${tenantId} and cer.scope = 'spec' and cer.target_entity_id = ${targetEntityId}
     order by se.identifier

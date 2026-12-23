@@ -35,30 +35,30 @@ Before any membership exists, so that no version of the code has the gap.
 
 ### 4. Teams, domain and service (D2, D3)
 
-- [ ] 4.1 `CatalogLimits.team` and the parsing of the five inputs. Verify: unit tests, unsafe keys and
+- [x] 4.1 `CatalogLimits.team` and the parsing of the five inputs. Verify: unit tests, unsafe keys and
       unknown keys included.
-- [ ] 4.2 `teams.create`. Verify: "A new team", "An identifier in use", "A member tries to create a
+- [x] 4.2 `teams.create`. Verify: "A new team", "An identifier in use", "A member tries to create a
       team", and the limit of an organization, and an identifier that is not one never
       reaches Cerbos.
-- [ ] 4.3 `teams.update`. Verify: "Two changes at once" and "A team of another organization".
-- [ ] 4.4 No connection is held between the authorization and the write. Verify: more calls at once than
+- [x] 4.3 `teams.update`. Verify: "Two changes at once" and "A team of another organization".
+- [x] 4.4 No connection is held between the authorization and the write. Verify: more calls at once than
       the pool has connections all finish.
 
 ### 5. Membership (D3, D4)
 
-- [ ] 5.1 `teams.addMember`. Verify: "A member adds themselves", "A service account", "Too many teams",
+- [x] 5.1 `teams.addMember`. Verify: "A member adds themselves", "A service account", "Too many teams",
       a missing and a foreign person, and a repeated call.
-- [ ] 5.2 `teams.removeMember`. Verify: "A disabled person" and a repeated call.
-- [ ] 5.3 Retry on a version conflict. Verify: "At the same time as a change of status", and two teams
+- [x] 5.2 `teams.removeMember`. Verify: "A disabled person" and a repeated call.
+- [x] 5.3 Retry on a version conflict. Verify: "At the same time as a change of status", and two teams
       added to one person at once, "A person deleted in between", and
       a deadlock.
 - [ ] 5.4 End to end through the session. Verify: "Access follows the membership" and "My teams".
 
 ### 6. Deletion (D5)
 
-- [ ] 6.1 The internal option of the entity service. Verify: a reference from another blueprint refuses
+- [x] 6.1 The internal option of the entity service. Verify: a reference from another blueprint refuses
       the deletion, and the contract does not have the option.
-- [ ] 6.2 `teams.delete`. Verify: "A team that owns entities", "The refusal names no person", "A team with
+- [x] 6.2 `teams.delete`. Verify: "A team that owns entities", "The refusal names no person", "A team with
       members only", "An entity
       gets the team while it is deleted".
 

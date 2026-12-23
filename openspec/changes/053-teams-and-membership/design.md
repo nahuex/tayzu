@@ -51,7 +51,7 @@ change rewrites, and the context would need a reverse read).
 - **No read operation.** Teams and their members are entities: the list of `_team`, and the search of
   `_user` with a rule on `teams`. Both already apply the caller's `list` plan.
 - The identifier of a team does not change; its title does. `teams.update` takes the version it is based
-  on, as the other updates do.
+  on, as the other updates do, and it replaces: without a description, the team has none.
 - Adding someone who is in the team, or removing someone who is not, succeeds and changes nothing.
 - **The caller is authorized first, then the system writes.** Each operation is authorized on the kind
   `team` with the caller's own principal. Then it writes through the entity service as the `system`
@@ -69,7 +69,10 @@ change rewrites, and the context would need a reverse read).
   would be a promise the platform does not keep.
 - A person in the state `Invited` or `Staged` can be added before their first sign-in. A `Disabled` person can
   be removed but not added.
-- A missing team and a missing person both answer `CATALOG_NOT_FOUND`, and so does another tenant's.
+- A disabled person and a service account are refused even if the team is already in their list, so that a
+  success always means a membership that works.
+- A missing team and a missing person both answer `CATALOG_NOT_FOUND`, and so does another tenant's, also
+  when either is deleted in the middle of the operation.
 
 ### D4. Changing one person's teams
 
@@ -88,11 +91,16 @@ change rewrites, and the context would need a reverse read).
 - In one transaction, with the team's row locked: if any `spec` relation other than `_user.teams` names the
   team, it is refused with `CATALOG_REFERENCE_VIOLATION` (Q5). Otherwise it leaves its members' lists and is
   deleted. A relation of the observed `status` does not hold it, as for every entity.
-- The refusal counts and names only those other relations, and hides what the caller may not see with the
-  caller's own principal, not the system's. A person is never in it, because their identifier is an email.
+- The refusal has the shape of the deletion of an entity: up to ten names, and a number for the ones the caller
+  may not see, decided with the caller's own principal, not the system's. It covers only those other relations. A person is never in it, because their identifier is an email.
 - The entity service gets one internal option for it, the blueprints whose references it may detach. It
   is not in the contract.
-- The existing limit of 1,000 references detached at once applies. A larger team is emptied first.
+- The existing limit of 1,000 references detached at once applies. A larger team is emptied first. If it also
+  owns something, that is what the answer says.
+- If PostgreSQL ends the deletion to break a deadlock, it is tried again as in D4.
+- The checks of the people it detaches go to Cerbos in batches of 50, which is the most it takes at once. The
+  redaction of a refusal does the same: with more than 50 references it was an internal error, in every
+  deletion of the catalog.
 
 _Rejected:_ detaching what it owns, which would let every member edit it, in silence.
 
@@ -126,8 +134,8 @@ The security assessment found that an entity whose `ownerTeam` points at another
 - **One team**, at `/settings/teams/{team}`: its title and description, its members (name, email, status), "Add
   person", and "Delete team". "Add person" searches by name or email with the search of `_user` and hides
   who is in the team already.
-- The step-up dialog of `003` covers the high-risk operations. A refused deletion says how many entities
-  still name the team and shows the identifiers of the first ten, as the deletion of an entity does.
+- The step-up dialog of `003` covers the high-risk operations. A refused deletion shows what the
+  deletion of an entity shows: the first ten entities that name the team, and how many more are hidden.
 - After a change of the caller's own teams, the app drops the cached lists and searches.
 - Both languages, both themes, keyboard and phone width, as every page.
 - Members of the organization see teams where they do today: in the catalog, with their people in the
@@ -179,6 +187,7 @@ write, with who asked for it.
 | T2: a person who manages their own team, and requests to join | It needs a policy change and a flow; with `010` or `036` |
 | T3: move everything a team owns to another team | It is a mass change with its own limits; useful once someone needs it |
 | T4: the number of members in the list of teams | It needs a count for each row; with the aggregations of `011` |
+| T5: write what a deletion detaches in batches | A team of 1,000 takes about 3.5 seconds, with its row locked. Real teams are far smaller |
 
 ## Open questions
 

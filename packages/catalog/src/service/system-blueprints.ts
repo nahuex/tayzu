@@ -11,6 +11,7 @@ import type { Pool } from 'pg';
 
 import { isCatalogError } from '../domain/errors.js';
 import { TEAM_BLUEPRINT_IDENTIFIER } from '../domain/identifiers.js';
+import { TEAM_DESCRIPTION_MAX_LENGTH } from '../domain/team.js';
 import { createBlueprintService, type CreateBlueprintInput } from './blueprints.js';
 
 export interface BootstrapSystemBlueprintsOptions {
@@ -71,7 +72,11 @@ const TEAM_BLUEPRINT: CreateBlueprintInput = {
   title: { en: 'Team' },
   schema: {
     properties: {
-      description: { type: 'string', title: { en: 'Description' }, maxLength: 500 },
+      description: {
+        type: 'string',
+        title: { en: 'Description' },
+        maxLength: TEAM_DESCRIPTION_MAX_LENGTH,
+      },
     },
   },
 };

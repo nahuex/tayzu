@@ -69,13 +69,13 @@ import {
   type EntityRelationEdgeInput,
   type EntityRepositoryTx,
   type EntitySearchRow,
+  type SpecReferrerRow,
 } from '../persistence/entities-repository.js';
 import { entityMutationsCounter, logger, tracer } from '../telemetry/instruments.js';
 import {
+  MAX_RESOURCES_PER_CHECK,
   RESOURCE_KINDS,
-  buildAttributes,
   redactUnreadable,
-  teamsForAuthz,
   type CerbosClient,
 } from '@tayzu/authz';
 import { withTenantTransaction } from '@tayzu/db';
@@ -83,6 +83,7 @@ import {
   assertAuthorizedStateUnchanged,
   type EntityOwnershipOptions,
   loadEntityAuthzAttributes,
+  loadEntityAuthzAttributesByIds,
   newEntityAuthzAttributes,
 } from './entity-authz-attributes.js';
 import { planEntityList } from './entity-list-plan.js';
@@ -103,8 +104,8 @@ import {
 } from './entity-query.js';
 import {
   PLAN_AUTHORIZED,
+  buildCheckRequest,
   defineCatalogOperation,
-  guardCheckResource,
   inputString,
   maskUserIdentifier,
 } from './pipeline.js';
@@ -241,6 +242,27 @@ export interface CreateEntityServiceOptions {
   readonly query?: EntityQueryOptions;
 }
 
+/** For the services of this package only: not exported from it, and never read from an input. */
+interface InternalEntityServiceOptions {
+  /** `upsert` never creates: a missing entity is `CATALOG_NOT_FOUND` (053 design D4). */
+  readonly upsertMustExist?: boolean;
+  /** How `delete` treats the references to the entity (053 design D5). */
+  readonly deletion?: {
+    /** The one relation whose references it detaches. Any other one refuses the deletion. */
+    readonly detaches: { readonly blueprint: string; readonly relation: string };
+    /** Who a refusal is for: it names only what they may see. */
+    readonly refusalReader: CatalogContext;
+  };
+}
+
+/** The entity service, whose `delete` also answers how many entities it detached. */
+type InternalEntityService = Omit<EntityService, 'delete'> & {
+  readonly delete: (
+    rawContext: unknown,
+    input: DeleteEntityInput,
+  ) => Promise<{ readonly detached: number }>;
+};
+
 export interface EntityService {
   readonly create: (rawContext: unknown, input: CreateEntityInput) => Promise<EntityOutput>;
   readonly upsert: (rawContext: unknown, input: UpsertEntityInput) => Promise<UpsertEntityOutput>;
@@ -334,7 +356,7 @@ function parseStatusSource(value: string, limits: CatalogLimits): string {
 const ENTITY_REFERENCE_VIOLATION_CONSTRAINTS: ReadonlySet<string> = new Set([
   'catalog_entity_relation_target_fk',
   'catalog_entity_blueprint_fk',
-  'catalog_entity_relation_relation_definition_fk',
+  'catalog_entity_relation_definition_fk',
 ]);
 
 function throwMappedEntityWriteError(error: unknown): never {
@@ -526,8 +548,12 @@ async function writeRelationEdges(
       edges.push({ relationDefinitionId, targetEntityId, position: index });
     });
   }
-  if (edges.length > 0) {
+  if (edges.length === 0) return;
+  try {
     await insertEntityRelationEdges(tx, tenantId, sourceEntityId, scope, edges);
+  } catch (error) {
+    // A target can be deleted after it was resolved.
+    throwMappedEntityWriteError(error);
   }
 }
 
@@ -699,55 +725,50 @@ async function throwReferenceViolation(
 }
 
 /**
- * design Q65: whether the caller may `update` the referrer, judged on the
- * referrer's own stored attributes. A referrer that cannot be loaded is a deny
- * (fail closed). One check per distinct referrer, so a shared identifier across
- * blueprints never confuses the decisions.
+ * design Q65: whether the caller may `update` every referrer, each judged on its own stored
+ * attributes. One that cannot be loaded is a deny (fail closed). The checks go in batches,
+ * because the deleted entity is locked meanwhile. Only "all of them" is asked, so a shared
+ * identifier across blueprints never confuses the decisions.
  */
-async function mayUpdateReferrer(
+async function mayUpdateReferrers(
   authz: CerbosClient,
   ctx: CatalogContext,
   client: PoolClient,
-  blueprint: string,
-  identifier: string,
+  referrers: readonly SpecReferrerRow[],
   ownership: EntityOwnershipOptions | undefined,
 ): Promise<boolean> {
-  const attributes = await loadEntityAuthzAttributes({
+  const stored = await loadEntityAuthzAttributesByIds({
     ctx,
     client,
-    input: { blueprint, identifier },
+    entityIds: referrers.map((referrer) => referrer.source_entity_id),
     ownership,
   });
-  if (attributes === undefined) return false;
-  const roles = ctx.principal?.roles ?? [];
-  if (roles.length === 0) return false;
-  // 048 design D10 (Q32): stored values are shape-guarded like caller input.
-  const resource = guardCheckResource(
-    RESOURCE_KINDS.catalogEntity,
-    maskUserIdentifier(blueprint, identifier),
-    { blueprintId: blueprint, ...attributes },
-  );
-  const response = await authz.checkResources({
-    principal: {
-      id: ctx.actor.id,
-      roles: [...roles],
-      attr: buildAttributes(ctx.tenantId, {
-        teams: teamsForAuthz(ctx.principal?.teams),
-        moderatedBlueprints: [...(ctx.principal?.moderatedBlueprints ?? [])],
+  const requests: ReturnType<typeof buildCheckRequest>[] = [];
+  for (const referrer of referrers) {
+    const attributes = stored.get(referrer.source_entity_id);
+    if (attributes === undefined) return false;
+    const blueprint = referrer.source_blueprint_identifier;
+    requests.push(
+      buildCheckRequest(ctx, {
+        kind: RESOURCE_KINDS.catalogEntity,
+        action: 'update',
+        resourceId: maskUserIdentifier(blueprint, referrer.source_identifier),
+        attributes: { blueprintId: blueprint, ...attributes },
       }),
-    },
-    resources: [
-      {
-        resource: {
-          kind: RESOURCE_KINDS.catalogEntity,
-          id: resource.id,
-          attr: buildAttributes(ctx.tenantId, resource.attributes),
-        },
-        actions: ['update'],
-      },
-    ],
-  });
-  return response.results[0]?.isAllowed('update') === true;
+    );
+  }
+  for (let start = 0; start < requests.length; start += MAX_RESOURCES_PER_CHECK) {
+    const batch = requests.slice(start, start + MAX_RESOURCES_PER_CHECK);
+    const [first] = batch;
+    if (first === undefined || first.principal.roles.length === 0) return false;
+    const { results } = await authz.checkResources({
+      principal: first.principal,
+      resources: batch.flatMap((request) => request.resources),
+    });
+    const allowed = results.filter((result) => result.isAllowed('update') === true);
+    if (allowed.length !== batch.length) return false;
+  }
+  return true;
 }
 
 interface BumpReferrerOptions {
@@ -818,6 +839,19 @@ async function bumpReferrerAndAppendEvent(
 }
 
 export function createEntityService(options: CreateEntityServiceOptions): EntityService {
+  const service = createInternalEntityService(options, {});
+  return {
+    ...service,
+    delete: async (rawContext, input) => {
+      await service.delete(rawContext, input);
+    },
+  };
+}
+
+export function createInternalEntityService(
+  options: CreateEntityServiceOptions,
+  { upsertMustExist = false, deletion }: InternalEntityServiceOptions,
+): InternalEntityService {
   const { pool, authz } = options;
   const limits = options.limits ?? defaultCatalogLimits;
   const { ownership } = options;
@@ -981,17 +1015,19 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
     pool,
     authz,
     loadAttributes: loadEntityAttributes,
-    authorizationWhenMissing: async ({ ctx, input }) => ({
-      kind: RESOURCE_KINDS.catalogEntity,
-      action: 'create',
-      resourceId: maskUserIdentifier(
-        inputString(input, 'blueprint'),
-        inputString(input, 'identifier'),
-      ),
-      attributes: {
-        blueprintId: inputString(input, 'blueprint'),
-        ...(await upsertedEntityAttributes(ctx, input)),
-      },
+    ...(!upsertMustExist && {
+      authorizationWhenMissing: async ({ ctx, input }) => ({
+        kind: RESOURCE_KINDS.catalogEntity,
+        action: 'create',
+        resourceId: maskUserIdentifier(
+          inputString(input, 'blueprint'),
+          inputString(input, 'identifier'),
+        ),
+        attributes: {
+          blueprintId: inputString(input, 'blueprint'),
+          ...(await upsertedEntityAttributes(ctx, input)),
+        },
+      }),
     }),
     // Design Q63: handing an entity to another team also needs `create` for it.
     additionalAuthorization: async ({ ctx, input, stored }) => {
@@ -1046,6 +1082,10 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
       const currentRow = await selectEntityRow(tx, ctx.tenantId, blueprintRow.id, identifier, {
         forUpdate: true,
       });
+      // Missing now, or when the write was authorized: before the re-check, which would refuse it.
+      if (upsertMustExist && (!currentRow || authorizedAttributes === undefined)) {
+        throw new CatalogError('CATALOG_NOT_FOUND', 'Entity not found');
+      }
       await assertAuthorizedStateUnchanged({
         ctx,
         client,
@@ -1504,7 +1544,7 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
 
   const query = defineEntityQuery({ pool, authz, limits, ...options.query });
 
-  const doDelete = defineCatalogOperation<DeleteEntityInput, undefined>({
+  const doDelete = defineCatalogOperation<DeleteEntityInput, { readonly detached: number }>({
     name: 'entity.delete',
     pool,
     authz,
@@ -1527,7 +1567,7 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
           ENTITY_IDENTIFIER_ATTRIBUTE,
           maskUserIdentifier(input.blueprint, input.identifier),
         );
-      const detachReferences = input.detachReferences ?? false;
+      const detachReferences = deletion !== undefined || (input.detachReferences ?? false);
       trace.getActiveSpan()?.setAttribute('tayzu.catalog.detach_references', detachReferences);
       denyIfReserved(ctx, input.blueprint, 'entity_write');
 
@@ -1559,76 +1599,47 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
 
       const specReferrers = await selectSpecReferrers(tx, ctx.tenantId, row.id);
 
-      if (!detachReferences) {
-        if (specReferrers.length > 0) {
-          return throwReferenceViolation(
-            authz,
-            ctx,
-            'Entity is still referenced',
-            specReferrers.map((referrer) => referrer.source_identifier),
-          );
-        }
-      } else {
-        if (specReferrers.some((referrer) => referrer.required)) {
-          return throwReferenceViolation(
-            authz,
-            ctx,
-            'A required relation blocks detach',
-            specReferrers.map((referrer) => referrer.source_identifier),
-          );
-        }
+      const holders = specReferrers.filter((referrer) =>
+        deletion === undefined
+          ? !detachReferences
+          : referrer.source_blueprint_identifier !== deletion.detaches.blueprint ||
+            referrer.relation_identifier !== deletion.detaches.relation,
+      );
+      const refuse = (message: string) =>
+        throwReferenceViolation(
+          authz,
+          deletion?.refusalReader ?? ctx,
+          message,
+          // A person's identifier is an email: a deletion that detaches people never names them.
+          (deletion === undefined ? specReferrers : holders).map((r) => r.source_identifier),
+        );
 
-        const distinctReferrerIds = [
-          ...new Set(specReferrers.map((referrer) => referrer.source_entity_id)),
-        ];
-        if (distinctReferrerIds.length > limits.detach.maxReferrers) {
-          throw new CatalogError('CATALOG_LIMIT_EXCEEDED', 'Too many referrers to detach', {
-            details: { limit: 'detach.maxReferrers' },
+      if (holders.length > 0) return refuse('Entity is still referenced');
+      if (specReferrers.some((referrer) => referrer.required)) {
+        return refuse('A required relation blocks detach');
+      }
+
+      const referrersById = new Map(specReferrers.map((r) => [r.source_entity_id, r]));
+      if (referrersById.size > limits.detach.maxReferrers) {
+        throw new CatalogError('CATALOG_LIMIT_EXCEEDED', 'Too many referrers to detach', {
+          details: { limit: 'detach.maxReferrers' },
+        });
+      }
+
+      // Q65: every referrer must be updatable by the caller before any edge is detached.
+      if (!(await mayUpdateReferrers(authz, ctx, client, [...referrersById.values()], ownership))) {
+        return refuse('Entity is still referenced');
+      }
+
+      if (referrersById.size > 0) {
+        await deleteEntityRelationEdgesForTarget(tx, ctx.tenantId, row.id, 'spec');
+        for (const referrerId of referrersById.keys()) {
+          await bumpReferrerAndAppendEvent(tx, ctx, referrerId, cache, {
+            bumpGeneration: true,
+            action: 'updated',
           });
         }
-
-        // Q65: every referrer must be updatable by the caller before any edge is detached.
-        const checkedReferrerIds = new Set<string>();
-        for (const referrer of specReferrers) {
-          if (checkedReferrerIds.has(referrer.source_entity_id)) continue;
-          checkedReferrerIds.add(referrer.source_entity_id);
-          const referrerBlueprint = await blueprintIdentifierFor(
-            tx,
-            ctx.tenantId,
-            referrer.source_blueprint_id,
-            cache,
-          );
-          if (
-            !(await mayUpdateReferrer(
-              authz,
-              ctx,
-              client,
-              referrerBlueprint,
-              referrer.source_identifier,
-              ownership,
-            ))
-          ) {
-            return throwReferenceViolation(
-              authz,
-              ctx,
-              'Entity is still referenced',
-              specReferrers.map((r) => r.source_identifier),
-            );
-          }
-        }
-
-        if (distinctReferrerIds.length > 0) {
-          await deleteEntityRelationEdgesForTarget(tx, ctx.tenantId, row.id, 'spec');
-          for (const referrerId of distinctReferrerIds) {
-            await bumpReferrerAndAppendEvent(tx, ctx, referrerId, cache, {
-              bumpGeneration: true,
-              action: 'updated',
-            });
-          }
-          trace
-            .getActiveSpan()
-            ?.setAttribute('tayzu.catalog.detached.count', distinctReferrerIds.length);
-        }
+        trace.getActiveSpan()?.setAttribute('tayzu.catalog.detached.count', referrersById.size);
       }
 
       // Observed (status) references never block a delete: always removed (spec "Entity read, list and delete").
@@ -1667,7 +1678,7 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
       emitEntityMutation(ctx.tenantId, input.blueprint, 'deleted', ctx.actor.type);
 
       return {
-        output: undefined,
+        output: { detached: referrersById.size },
         audit: {
           mutation: 'deleted',
           resourceKind: 'entity',

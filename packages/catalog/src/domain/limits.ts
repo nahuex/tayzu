@@ -51,6 +51,8 @@ export interface CatalogLimits {
   savedViews: { maxPersonalPerBlueprint: number; maxSharedPerBlueprint: number };
   /** 047 design D6. */
   appearance: { maxBytes: number };
+  /** 053 design D4: the teams of one person, and of one organization. */
+  team: { teamsPerUser: number; teamsPerTenant: number };
 }
 
 /** A deep-partial override tree, `RegExp` leaves left as-is (never recursed into). */
@@ -90,6 +92,7 @@ export const defaultCatalogLimits: CatalogLimits = {
   layout: { maxItems: 256, maxBytes: 64 * KIB },
   savedViews: { maxPersonalPerBlueprint: 50, maxSharedPerBlueprint: 50 },
   appearance: { maxBytes: 8 * KIB },
+  team: { teamsPerUser: 50, teamsPerTenant: 500 },
 };
 
 function isPositiveInteger(value: unknown): value is number {

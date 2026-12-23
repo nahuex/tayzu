@@ -69,6 +69,7 @@ const DEFAULT_OWNERSHIP: EntityOwnershipOptions = {
 export type EntityAuthzAttributes = Readonly<Record<string, string | number | boolean>>;
 
 interface EntityAuthzRow extends Record<string, unknown> {
+  readonly id: string;
   readonly tenant_id: string;
   readonly created_by_id: string;
   readonly locked: unknown;
@@ -98,6 +99,35 @@ function toAttributes(params: {
   return attributes;
 }
 
+/** The authorization rows of the entities `e`, of the blueprint `b`, that `filter` selects. */
+async function selectAuthzRows(
+  client: PoolClient,
+  tenantId: string,
+  filter: SQL,
+): Promise<readonly EntityAuthzRow[]> {
+  const result = await drizzle(client).execute<EntityAuthzRow>(sql`
+    select e.id, e.tenant_id, e.created_by_id, e.spec_properties -> 'locked' as locked,
+      ${ownerTeamSql(tenantId, sql`e.id`)} as owner_team
+    from catalog_entity e
+    join catalog_blueprint b on b.tenant_id = e.tenant_id and b.id = e.blueprint_id
+    where e.tenant_id = ${tenantId} and ${filter}
+  `);
+  return result.rows;
+}
+
+function storedAttributes(
+  row: EntityAuthzRow,
+  ownership: EntityOwnershipOptions | undefined,
+): EntityAuthzAttributes {
+  return toAttributes({
+    ownerTeam: row.owner_team ?? undefined,
+    createdBy: row.created_by_id,
+    locked: row.locked,
+    tenantId: row.tenant_id,
+    ownership,
+  });
+}
+
 /** The stored attributes of an existing entity, or `undefined` when it is not visible. */
 export async function loadEntityAuthzAttributes(params: {
   readonly ctx: CatalogContext;
@@ -106,25 +136,29 @@ export async function loadEntityAuthzAttributes(params: {
   readonly ownership?: EntityOwnershipOptions;
 }): Promise<EntityAuthzAttributes | undefined> {
   const { ctx, client, input, ownership } = params;
-  const tx = drizzle(client);
-  const result = await tx.execute<EntityAuthzRow>(sql`
-    select e.tenant_id, e.created_by_id, e.spec_properties -> 'locked' as locked,
-      ${ownerTeamSql(ctx.tenantId, sql`e.id`)} as owner_team
-    from catalog_entity e
-    join catalog_blueprint b on b.tenant_id = e.tenant_id and b.id = e.blueprint_id
-    where e.tenant_id = ${ctx.tenantId}
-      and b.identifier = ${inputString(input, 'blueprint')}
-      and e.identifier = ${inputString(input, 'identifier')}
-  `);
-  const row = result.rows[0];
-  if (row === undefined) return undefined;
-  return toAttributes({
-    ownerTeam: row.owner_team ?? undefined,
-    createdBy: row.created_by_id,
-    locked: row.locked,
-    tenantId: row.tenant_id,
-    ownership,
-  });
+  const [row] = await selectAuthzRows(
+    client,
+    ctx.tenantId,
+    sql`b.identifier = ${inputString(input, 'blueprint')}
+      and e.identifier = ${inputString(input, 'identifier')}`,
+  );
+  return row && storedAttributes(row, ownership);
+}
+
+/** The same for many entities, by internal id. One that is not visible is not in the answer. */
+export async function loadEntityAuthzAttributesByIds(params: {
+  readonly ctx: CatalogContext;
+  readonly client: PoolClient;
+  readonly entityIds: readonly string[];
+  readonly ownership?: EntityOwnershipOptions;
+}): Promise<ReadonlyMap<string, EntityAuthzAttributes>> {
+  const { ctx, client, entityIds, ownership } = params;
+  const rows = await selectAuthzRows(
+    client,
+    ctx.tenantId,
+    sql`e.id = any(${sql.param([...entityIds])}::uuid[])`,
+  );
+  return new Map(rows.map((row) => [row.id, storedAttributes(row, ownership)]));
 }
 
 /**

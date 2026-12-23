@@ -25,6 +25,9 @@ export const FOREIGN_KEY_VIOLATION_SQLSTATE = '23503';
  */
 export const RESTRICT_VIOLATION_SQLSTATE = '23001';
 
+/** SQLSTATE for the transaction that PostgreSQL ends to break a deadlock. */
+export const DEADLOCK_DETECTED_SQLSTATE = '40P01';
+
 /** SQLSTATE for a canceled statement, which is what `statement_timeout` does. */
 export const QUERY_CANCELED_SQLSTATE = '57014';
 

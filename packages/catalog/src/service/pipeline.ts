@@ -27,7 +27,9 @@
  * 2. Start span `catalog.<name>` with the common attributes, and make it the
  *    active span for the rest of the operation.
  * 3. Run `withTenantTransaction(pool, ctx, (client) => handler({ ctx, client,
- *    input }))` (`@tayzu/db`, design D5).
+ *    input }))` (`@tayzu/db`, design D5). An operation made of other
+ *    operations declares `compose` instead, which gets no connection (053
+ *    design D2).
  * 4. On a thrown `CatalogError`: span status `ERROR`, `error.type` = the
  *    code, no exception event, the error's own message never reaches the
  *    span. Outcome `client_error`.
@@ -196,12 +198,11 @@ export interface AuthorizationDeclaration {
  */
 export const PLAN_AUTHORIZED = { mode: 'plan' } as const;
 
-export interface DefineCatalogOperationOptions<Input, Output> {
+interface CommonOperationOptions<Input> {
   /** For example `'entity.upsert'`: span `catalog.entity.upsert`, attribute value `'entity.upsert'`. */
   readonly name: string;
   /** The production connection pool this operation runs against. */
   readonly pool: Pool;
-  readonly handler: CatalogOperationHandler<Input, Output>;
   /** The Cerbos client the authorization stage calls (design Q27). */
   readonly authz: CerbosClient;
   /**
@@ -266,6 +267,25 @@ export interface DefineCatalogOperationOptions<Input, Output> {
     readonly stored: NonNullable<AuthorizationDeclaration['attributes']>;
   }) => AuthorizationDeclaration | undefined | Promise<AuthorizationDeclaration | undefined>;
 }
+
+/** What the operation does once it is authorized: exactly one of the two. */
+type OperationBody<Input, Output> =
+  | { readonly handler: CatalogOperationHandler<Input, Output>; readonly compose?: undefined }
+  | {
+      readonly handler?: undefined;
+      /**
+       * For an operation made of other operations, each with its own transaction (053
+       * design D2). It runs with no connection held, so that calls waiting for one
+       * cannot block each other. The operations it calls emit their own audit.
+       */
+      readonly compose: (params: {
+        readonly ctx: CatalogContext;
+        readonly input: Input;
+      }) => Promise<Output>;
+    };
+
+export type DefineCatalogOperationOptions<Input, Output> = CommonOperationOptions<Input> &
+  OperationBody<Input, Output>;
 
 /** Reads `error.details.reason`, falling back to `'invalid_actor'` if it is ever missing. */
 function contextRejectionReason(error: CatalogError): string {
@@ -419,6 +439,7 @@ export function inputString(input: unknown, key: string): string {
 const GUARDED_RESOURCE_ID_PATTERNS: Readonly<Partial<Record<ResourceKind, RegExp>>> = {
   [RESOURCE_KINDS.catalogBlueprint]: BLUEPRINT_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.catalogEntity]: ENTITY_IDENTIFIER_PATTERN,
+  [RESOURCE_KINDS.team]: ENTITY_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.blueprintLayout]: BLUEPRINT_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.savedView]: UUID_PATTERN,
   [RESOURCE_KINDS.organizationAppearance]: /^appearance$/,
@@ -590,7 +611,6 @@ export function defineCatalogOperation<Input, Output>(
   const {
     name,
     pool,
-    handler,
     statementTimeoutMs,
     authz,
     authorization,
@@ -656,14 +676,16 @@ export function defineCatalogOperation<Input, Output>(
             if (extra !== undefined) await authorize(authz, ctx, extra);
           }
         }
-        const result = await withTenantTransaction(
-          pool,
-          ctx,
-          (client) => handler({ ctx, client, input, authorizedAttributes: authorized }),
-          {
-            statementTimeoutMs,
-          },
-        );
+        const result: CatalogOperationResult<Output> =
+          options.compose !== undefined
+            ? { output: await options.compose({ ctx, input }) }
+            : await withTenantTransaction(
+                pool,
+                ctx,
+                (client) =>
+                  options.handler({ ctx, client, input, authorizedAttributes: authorized }),
+                { statementTimeoutMs },
+              );
 
         if (result.audit) {
           emitAuditMutationLog(ctx, result.audit);
