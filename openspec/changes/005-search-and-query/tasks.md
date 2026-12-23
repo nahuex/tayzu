@@ -109,14 +109,14 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [x] 9.6 The states: no match, no longer valid, too slow. Verify: "A property that no longer exists".
 - [x] 9.7 The filter in views and among the unsaved changes. Verify: save, discard, reopen, and switch
       view.
-- [ ] 9.8 Both languages, both themes and the accessibility check. Verify: the existing checks cover the
+- [x] 9.8 Both languages, both themes and the accessibility check. Verify: the existing checks cover the
       new parts.
 
 ### 10. Close
 
-- [ ] 10.1 End-to-end tests: filter, share the link with a user of another team, and save a view.
+- [x] 10.1 End-to-end tests: filter, share the link with a user of another team, and save a view.
       Verify: `pnpm e2e`.
-- [ ] 10.2 _(setup)_ Documentation: an ADR for the language, `docs/catalog/search-and-query.md` with the
+- [x] 10.2 _(setup)_ Documentation: an ADR for the language, `docs/catalog/search-and-query.md` with the
       points Port does not state, `attack-surfaces.md`, the parity matrix and the DAST seed. Verify:
       markdownlint, and the documentation tests.
 - [ ] 10.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and
