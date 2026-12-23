@@ -246,6 +246,10 @@ behind one module, so a later change can replace it.
 - The token of an installation lasts an hour and lives in the memory of the worker.
 - The worker gets only the id of the App and its private key. The client secret and the secret of the webhook are of the
   API, and the worker does not start if it receives them.
+- An environment has the App or not: `github_app_enabled`, off in both until the App is registered. Without it there is no
+  worker, and nothing names the secrets of GitHub. With it, the release identity may also update the worker, the eleventh
+  resource of its role, and `TAYZU_ID_005` accepts that one only.
+- A deployment gives the worker the same image, by digest, after the migration and with the API.
 - The worker is `apps/api/src/integrations-worker.ts`, with two addresses of the database: `DATABASE_URL` as `tayzu_app` and
   `INTEGRATIONS_DATABASE_URL` as `tayzu_integrations`. Its port serves only `/healthz`, for the probes, with no ingress.
 - A refusal by the rate limit (`403` or `429`) waits for `retry-after`; without it, for `x-ratelimit-reset` when nothing
@@ -291,7 +295,8 @@ Spans, by the worker unless it says otherwise:
 | `integrations.event` | `tayzu.tenant.id`, `tayzu.integration.kind`, `tayzu.integration.event_type`, `tayzu.integration.outcome` |
 | `integrations.webhook` (API) | `tayzu.integration.kind`, `tayzu.integration.outcome` |
 
-The outcomes of the webhook are `accepted`, `ignored`, `invalid`, `unauthorized` and `rate_limited`.
+The outcomes of the webhook are `accepted`, `ignored`, `invalid`, `unauthorized` and `rate_limited`. A body that is too large or of
+another type is refused before the route and has only the span of the HTTP server.
 
 | Metric | Type, unit | Attributes |
 | --- | --- | --- |
@@ -309,6 +314,9 @@ The outcomes of the webhook are `accepted`, `ignored`, `invalid`, `unauthorized`
 | `integrations.webhook_rejected` | warn |
 | `integrations.run_failed`, `integrations.reconciliation_skipped` | warn |
 | `integrations.internal_error` | error |
+
+The age of the queue counts from when the work was due: the time of its next try, or the end of a lease that was lost. Work
+under way, scheduled for later, or of an integration that no worker takes does not count.
 
 An expression, a value, the name of a repository or an account, and an installation id never reach these signals. The
 spans and the audit log of the catalog already have the identifier of an entity, and for a repository that is its name.
