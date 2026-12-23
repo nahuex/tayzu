@@ -5,6 +5,221 @@
   },
   "openapi": "3.1.1",
   "paths": {
+    "/v1/appearance": {
+      "get": {
+        "operationId": "appearance.get",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "banner": {
+                      "properties": {
+                        "endsAt": {
+                          "type": "string"
+                        },
+                        "level": {
+                          "enum": [
+                            "info",
+                            "warning",
+                            "critical"
+                          ],
+                          "type": "string"
+                        },
+                        "text": {
+                          "properties": {
+                            "en": {
+                              "type": "string"
+                            },
+                            "es": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "en"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "level"
+                      ],
+                      "type": "object"
+                    },
+                    "canUpdate": {
+                      "type": "boolean"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "icon": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "canUpdate"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      },
+      "put": {
+        "operationId": "appearance.set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "banner": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "endsAt": {
+                        "type": "string"
+                      },
+                      "level": {
+                        "enum": [
+                          "info",
+                          "warning",
+                          "critical"
+                        ],
+                        "type": "string"
+                      },
+                      "text": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "en": {
+                            "type": "string"
+                          },
+                          "es": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "en"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "text",
+                      "level"
+                    ],
+                    "type": "object"
+                  },
+                  "displayName": {
+                    "type": "string"
+                  },
+                  "expectedVersion": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "icon": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "banner": {
+                      "properties": {
+                        "endsAt": {
+                          "type": "string"
+                        },
+                        "level": {
+                          "enum": [
+                            "info",
+                            "warning",
+                            "critical"
+                          ],
+                          "type": "string"
+                        },
+                        "text": {
+                          "properties": {
+                            "en": {
+                              "type": "string"
+                            },
+                            "es": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "en"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "level"
+                      ],
+                      "type": "object"
+                    },
+                    "canUpdate": {
+                      "type": "boolean"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "icon": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "canUpdate"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/v1/blueprints": {
       "get": {
         "operationId": "blueprints.list",
@@ -163,6 +378,27 @@
                                           },
                                           "type": "array"
                                         },
+                                        "enumColors": {
+                                          "additionalProperties": {
+                                            "enum": [
+                                              "blue",
+                                              "teal",
+                                              "green",
+                                              "yellow",
+                                              "orange",
+                                              "red",
+                                              "pink",
+                                              "purple",
+                                              "brown",
+                                              "gray"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "propertyNames": {
+                                            "type": "string"
+                                          },
+                                          "type": "object"
+                                        },
                                         "format": {
                                           "enum": [
                                             "date-time",
@@ -171,6 +407,9 @@
                                             "markdown",
                                             "yaml"
                                           ],
+                                          "type": "string"
+                                        },
+                                        "icon": {
                                           "type": "string"
                                         },
                                         "maxLength": {
@@ -217,6 +456,30 @@
                                           },
                                           "type": "array"
                                         },
+                                        "enumColors": {
+                                          "additionalProperties": {
+                                            "enum": [
+                                              "blue",
+                                              "teal",
+                                              "green",
+                                              "yellow",
+                                              "orange",
+                                              "red",
+                                              "pink",
+                                              "purple",
+                                              "brown",
+                                              "gray"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "propertyNames": {
+                                            "type": "string"
+                                          },
+                                          "type": "object"
+                                        },
+                                        "icon": {
+                                          "type": "string"
+                                        },
                                         "maximum": {
                                           "type": "number"
                                         },
@@ -256,6 +519,9 @@
                                         "default": {
                                           "type": "boolean"
                                         },
+                                        "icon": {
+                                          "type": "string"
+                                        },
                                         "title": {
                                           "properties": {
                                             "en": {
@@ -282,6 +548,9 @@
                                     },
                                     {
                                       "properties": {
+                                        "icon": {
+                                          "type": "string"
+                                        },
                                         "items": {
                                           "anyOf": [
                                             {
@@ -294,6 +563,27 @@
                                                     "type": "string"
                                                   },
                                                   "type": "array"
+                                                },
+                                                "enumColors": {
+                                                  "additionalProperties": {
+                                                    "enum": [
+                                                      "blue",
+                                                      "teal",
+                                                      "green",
+                                                      "yellow",
+                                                      "orange",
+                                                      "red",
+                                                      "pink",
+                                                      "purple",
+                                                      "brown",
+                                                      "gray"
+                                                    ],
+                                                    "type": "string"
+                                                  },
+                                                  "propertyNames": {
+                                                    "type": "string"
+                                                  },
+                                                  "type": "object"
                                                 },
                                                 "format": {
                                                   "enum": [
@@ -333,6 +623,27 @@
                                                     "type": "number"
                                                   },
                                                   "type": "array"
+                                                },
+                                                "enumColors": {
+                                                  "additionalProperties": {
+                                                    "enum": [
+                                                      "blue",
+                                                      "teal",
+                                                      "green",
+                                                      "yellow",
+                                                      "orange",
+                                                      "red",
+                                                      "pink",
+                                                      "purple",
+                                                      "brown",
+                                                      "gray"
+                                                    ],
+                                                    "type": "string"
+                                                  },
+                                                  "propertyNames": {
+                                                    "type": "string"
+                                                  },
+                                                  "type": "object"
                                                 },
                                                 "maximum": {
                                                   "type": "number"
@@ -405,6 +716,9 @@
                                     },
                                     {
                                       "properties": {
+                                        "icon": {
+                                          "type": "string"
+                                        },
                                         "title": {
                                           "properties": {
                                             "en": {
@@ -465,6 +779,27 @@
                                           },
                                           "type": "array"
                                         },
+                                        "enumColors": {
+                                          "additionalProperties": {
+                                            "enum": [
+                                              "blue",
+                                              "teal",
+                                              "green",
+                                              "yellow",
+                                              "orange",
+                                              "red",
+                                              "pink",
+                                              "purple",
+                                              "brown",
+                                              "gray"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "propertyNames": {
+                                            "type": "string"
+                                          },
+                                          "type": "object"
+                                        },
                                         "format": {
                                           "enum": [
                                             "date-time",
@@ -473,6 +808,9 @@
                                             "markdown",
                                             "yaml"
                                           ],
+                                          "type": "string"
+                                        },
+                                        "icon": {
                                           "type": "string"
                                         },
                                         "maxLength": {
@@ -519,6 +857,30 @@
                                           },
                                           "type": "array"
                                         },
+                                        "enumColors": {
+                                          "additionalProperties": {
+                                            "enum": [
+                                              "blue",
+                                              "teal",
+                                              "green",
+                                              "yellow",
+                                              "orange",
+                                              "red",
+                                              "pink",
+                                              "purple",
+                                              "brown",
+                                              "gray"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "propertyNames": {
+                                            "type": "string"
+                                          },
+                                          "type": "object"
+                                        },
+                                        "icon": {
+                                          "type": "string"
+                                        },
                                         "maximum": {
                                           "type": "number"
                                         },
@@ -558,6 +920,9 @@
                                         "default": {
                                           "type": "boolean"
                                         },
+                                        "icon": {
+                                          "type": "string"
+                                        },
                                         "title": {
                                           "properties": {
                                             "en": {
@@ -584,6 +949,9 @@
                                     },
                                     {
                                       "properties": {
+                                        "icon": {
+                                          "type": "string"
+                                        },
                                         "items": {
                                           "anyOf": [
                                             {
@@ -596,6 +964,27 @@
                                                     "type": "string"
                                                   },
                                                   "type": "array"
+                                                },
+                                                "enumColors": {
+                                                  "additionalProperties": {
+                                                    "enum": [
+                                                      "blue",
+                                                      "teal",
+                                                      "green",
+                                                      "yellow",
+                                                      "orange",
+                                                      "red",
+                                                      "pink",
+                                                      "purple",
+                                                      "brown",
+                                                      "gray"
+                                                    ],
+                                                    "type": "string"
+                                                  },
+                                                  "propertyNames": {
+                                                    "type": "string"
+                                                  },
+                                                  "type": "object"
                                                 },
                                                 "format": {
                                                   "enum": [
@@ -635,6 +1024,27 @@
                                                     "type": "number"
                                                   },
                                                   "type": "array"
+                                                },
+                                                "enumColors": {
+                                                  "additionalProperties": {
+                                                    "enum": [
+                                                      "blue",
+                                                      "teal",
+                                                      "green",
+                                                      "yellow",
+                                                      "orange",
+                                                      "red",
+                                                      "pink",
+                                                      "purple",
+                                                      "brown",
+                                                      "gray"
+                                                    ],
+                                                    "type": "string"
+                                                  },
+                                                  "propertyNames": {
+                                                    "type": "string"
+                                                  },
+                                                  "type": "object"
                                                 },
                                                 "maximum": {
                                                   "type": "number"
@@ -707,6 +1117,9 @@
                                     },
                                     {
                                       "properties": {
+                                        "icon": {
+                                          "type": "string"
+                                        },
                                         "title": {
                                           "properties": {
                                             "en": {
@@ -1083,6 +1496,27 @@
                                     },
                                     "type": "array"
                                   },
+                                  "enumColors": {
+                                    "additionalProperties": {
+                                      "enum": [
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "yellow",
+                                        "orange",
+                                        "red",
+                                        "pink",
+                                        "purple",
+                                        "brown",
+                                        "gray"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
                                   "format": {
                                     "enum": [
                                       "date-time",
@@ -1091,6 +1525,9 @@
                                       "markdown",
                                       "yaml"
                                     ],
+                                    "type": "string"
+                                  },
+                                  "icon": {
                                     "type": "string"
                                   },
                                   "maxLength": {
@@ -1137,6 +1574,30 @@
                                     },
                                     "type": "array"
                                   },
+                                  "enumColors": {
+                                    "additionalProperties": {
+                                      "enum": [
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "yellow",
+                                        "orange",
+                                        "red",
+                                        "pink",
+                                        "purple",
+                                        "brown",
+                                        "gray"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "maximum": {
                                     "type": "number"
                                   },
@@ -1176,6 +1637,9 @@
                                   "default": {
                                     "type": "boolean"
                                   },
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "title": {
                                     "properties": {
                                       "en": {
@@ -1202,6 +1666,9 @@
                               },
                               {
                                 "properties": {
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "items": {
                                     "anyOf": [
                                       {
@@ -1214,6 +1681,27 @@
                                               "type": "string"
                                             },
                                             "type": "array"
+                                          },
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
                                           },
                                           "format": {
                                             "enum": [
@@ -1253,6 +1741,27 @@
                                               "type": "number"
                                             },
                                             "type": "array"
+                                          },
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
                                           },
                                           "maximum": {
                                             "type": "number"
@@ -1325,6 +1834,9 @@
                               },
                               {
                                 "properties": {
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "title": {
                                     "properties": {
                                       "en": {
@@ -1385,6 +1897,27 @@
                                     },
                                     "type": "array"
                                   },
+                                  "enumColors": {
+                                    "additionalProperties": {
+                                      "enum": [
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "yellow",
+                                        "orange",
+                                        "red",
+                                        "pink",
+                                        "purple",
+                                        "brown",
+                                        "gray"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
                                   "format": {
                                     "enum": [
                                       "date-time",
@@ -1393,6 +1926,9 @@
                                       "markdown",
                                       "yaml"
                                     ],
+                                    "type": "string"
+                                  },
+                                  "icon": {
                                     "type": "string"
                                   },
                                   "maxLength": {
@@ -1439,6 +1975,30 @@
                                     },
                                     "type": "array"
                                   },
+                                  "enumColors": {
+                                    "additionalProperties": {
+                                      "enum": [
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "yellow",
+                                        "orange",
+                                        "red",
+                                        "pink",
+                                        "purple",
+                                        "brown",
+                                        "gray"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "maximum": {
                                     "type": "number"
                                   },
@@ -1478,6 +2038,9 @@
                                   "default": {
                                     "type": "boolean"
                                   },
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "title": {
                                     "properties": {
                                       "en": {
@@ -1504,6 +2067,9 @@
                               },
                               {
                                 "properties": {
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "items": {
                                     "anyOf": [
                                       {
@@ -1516,6 +2082,27 @@
                                               "type": "string"
                                             },
                                             "type": "array"
+                                          },
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
                                           },
                                           "format": {
                                             "enum": [
@@ -1555,6 +2142,27 @@
                                               "type": "number"
                                             },
                                             "type": "array"
+                                          },
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
                                           },
                                           "maximum": {
                                             "type": "number"
@@ -1627,6 +2235,9 @@
                               },
                               {
                                 "properties": {
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "title": {
                                     "properties": {
                                       "en": {
@@ -1929,6 +2540,27 @@
                                     },
                                     "type": "array"
                                   },
+                                  "enumColors": {
+                                    "additionalProperties": {
+                                      "enum": [
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "yellow",
+                                        "orange",
+                                        "red",
+                                        "pink",
+                                        "purple",
+                                        "brown",
+                                        "gray"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
                                   "format": {
                                     "enum": [
                                       "date-time",
@@ -1937,6 +2569,9 @@
                                       "markdown",
                                       "yaml"
                                     ],
+                                    "type": "string"
+                                  },
+                                  "icon": {
                                     "type": "string"
                                   },
                                   "maxLength": {
@@ -1983,6 +2618,30 @@
                                     },
                                     "type": "array"
                                   },
+                                  "enumColors": {
+                                    "additionalProperties": {
+                                      "enum": [
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "yellow",
+                                        "orange",
+                                        "red",
+                                        "pink",
+                                        "purple",
+                                        "brown",
+                                        "gray"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "maximum": {
                                     "type": "number"
                                   },
@@ -2022,6 +2681,9 @@
                                   "default": {
                                     "type": "boolean"
                                   },
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "title": {
                                     "properties": {
                                       "en": {
@@ -2048,6 +2710,9 @@
                               },
                               {
                                 "properties": {
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "items": {
                                     "anyOf": [
                                       {
@@ -2060,6 +2725,27 @@
                                               "type": "string"
                                             },
                                             "type": "array"
+                                          },
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
                                           },
                                           "format": {
                                             "enum": [
@@ -2099,6 +2785,27 @@
                                               "type": "number"
                                             },
                                             "type": "array"
+                                          },
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
                                           },
                                           "maximum": {
                                             "type": "number"
@@ -2171,6 +2878,9 @@
                               },
                               {
                                 "properties": {
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "title": {
                                     "properties": {
                                       "en": {
@@ -2231,6 +2941,27 @@
                                     },
                                     "type": "array"
                                   },
+                                  "enumColors": {
+                                    "additionalProperties": {
+                                      "enum": [
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "yellow",
+                                        "orange",
+                                        "red",
+                                        "pink",
+                                        "purple",
+                                        "brown",
+                                        "gray"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
                                   "format": {
                                     "enum": [
                                       "date-time",
@@ -2239,6 +2970,9 @@
                                       "markdown",
                                       "yaml"
                                     ],
+                                    "type": "string"
+                                  },
+                                  "icon": {
                                     "type": "string"
                                   },
                                   "maxLength": {
@@ -2285,6 +3019,30 @@
                                     },
                                     "type": "array"
                                   },
+                                  "enumColors": {
+                                    "additionalProperties": {
+                                      "enum": [
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "yellow",
+                                        "orange",
+                                        "red",
+                                        "pink",
+                                        "purple",
+                                        "brown",
+                                        "gray"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "maximum": {
                                     "type": "number"
                                   },
@@ -2324,6 +3082,9 @@
                                   "default": {
                                     "type": "boolean"
                                   },
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "title": {
                                     "properties": {
                                       "en": {
@@ -2350,6 +3111,9 @@
                               },
                               {
                                 "properties": {
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "items": {
                                     "anyOf": [
                                       {
@@ -2362,6 +3126,27 @@
                                               "type": "string"
                                             },
                                             "type": "array"
+                                          },
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
                                           },
                                           "format": {
                                             "enum": [
@@ -2401,6 +3186,27 @@
                                               "type": "number"
                                             },
                                             "type": "array"
+                                          },
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
                                           },
                                           "maximum": {
                                             "type": "number"
@@ -2473,6 +3279,9 @@
                               },
                               {
                                 "properties": {
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "title": {
                                     "properties": {
                                       "en": {
@@ -2851,6 +3660,27 @@
                                     },
                                     "type": "array"
                                   },
+                                  "enumColors": {
+                                    "additionalProperties": {
+                                      "enum": [
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "yellow",
+                                        "orange",
+                                        "red",
+                                        "pink",
+                                        "purple",
+                                        "brown",
+                                        "gray"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
                                   "format": {
                                     "enum": [
                                       "date-time",
@@ -2859,6 +3689,9 @@
                                       "markdown",
                                       "yaml"
                                     ],
+                                    "type": "string"
+                                  },
+                                  "icon": {
                                     "type": "string"
                                   },
                                   "maxLength": {
@@ -2905,6 +3738,30 @@
                                     },
                                     "type": "array"
                                   },
+                                  "enumColors": {
+                                    "additionalProperties": {
+                                      "enum": [
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "yellow",
+                                        "orange",
+                                        "red",
+                                        "pink",
+                                        "purple",
+                                        "brown",
+                                        "gray"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "maximum": {
                                     "type": "number"
                                   },
@@ -2944,6 +3801,9 @@
                                   "default": {
                                     "type": "boolean"
                                   },
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "title": {
                                     "properties": {
                                       "en": {
@@ -2970,6 +3830,9 @@
                               },
                               {
                                 "properties": {
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "items": {
                                     "anyOf": [
                                       {
@@ -2982,6 +3845,27 @@
                                               "type": "string"
                                             },
                                             "type": "array"
+                                          },
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
                                           },
                                           "format": {
                                             "enum": [
@@ -3021,6 +3905,27 @@
                                               "type": "number"
                                             },
                                             "type": "array"
+                                          },
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
                                           },
                                           "maximum": {
                                             "type": "number"
@@ -3093,6 +3998,9 @@
                               },
                               {
                                 "properties": {
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "title": {
                                     "properties": {
                                       "en": {
@@ -3153,6 +4061,27 @@
                                     },
                                     "type": "array"
                                   },
+                                  "enumColors": {
+                                    "additionalProperties": {
+                                      "enum": [
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "yellow",
+                                        "orange",
+                                        "red",
+                                        "pink",
+                                        "purple",
+                                        "brown",
+                                        "gray"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
                                   "format": {
                                     "enum": [
                                       "date-time",
@@ -3161,6 +4090,9 @@
                                       "markdown",
                                       "yaml"
                                     ],
+                                    "type": "string"
+                                  },
+                                  "icon": {
                                     "type": "string"
                                   },
                                   "maxLength": {
@@ -3207,6 +4139,30 @@
                                     },
                                     "type": "array"
                                   },
+                                  "enumColors": {
+                                    "additionalProperties": {
+                                      "enum": [
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "yellow",
+                                        "orange",
+                                        "red",
+                                        "pink",
+                                        "purple",
+                                        "brown",
+                                        "gray"
+                                      ],
+                                      "type": "string"
+                                    },
+                                    "propertyNames": {
+                                      "type": "string"
+                                    },
+                                    "type": "object"
+                                  },
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "maximum": {
                                     "type": "number"
                                   },
@@ -3246,6 +4202,9 @@
                                   "default": {
                                     "type": "boolean"
                                   },
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "title": {
                                     "properties": {
                                       "en": {
@@ -3272,6 +4231,9 @@
                               },
                               {
                                 "properties": {
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "items": {
                                     "anyOf": [
                                       {
@@ -3284,6 +4246,27 @@
                                               "type": "string"
                                             },
                                             "type": "array"
+                                          },
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
                                           },
                                           "format": {
                                             "enum": [
@@ -3323,6 +4306,27 @@
                                               "type": "number"
                                             },
                                             "type": "array"
+                                          },
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
                                           },
                                           "maximum": {
                                             "type": "number"
@@ -3395,6 +4399,9 @@
                               },
                               {
                                 "properties": {
+                                  "icon": {
+                                    "type": "string"
+                                  },
                                   "title": {
                                     "properties": {
                                       "en": {
@@ -5167,6 +6174,756 @@
         }
       }
     },
+    "/v1/blueprints/{blueprint}/layout": {
+      "delete": {
+        "operationId": "layouts.reset",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "not": {}
+                    },
+                    {
+                      "not": {}
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      },
+      "get": {
+        "operationId": "layouts.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "canUpdate": {
+                      "type": "boolean"
+                    },
+                    "layout": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "details": {
+                              "properties": {
+                                "hideEmpty": {
+                                  "type": "boolean"
+                                },
+                                "properties": {
+                                  "items": {
+                                    "properties": {
+                                      "hidden": {
+                                        "type": "boolean"
+                                      },
+                                      "id": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "hidden"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "properties",
+                                "hideEmpty"
+                              ],
+                              "type": "object"
+                            },
+                            "table": {
+                              "properties": {
+                                "columns": {
+                                  "items": {
+                                    "properties": {
+                                      "hidden": {
+                                        "type": "boolean"
+                                      },
+                                      "id": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "hidden"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "sort": {
+                                  "properties": {
+                                    "field": {
+                                      "type": "string"
+                                    },
+                                    "order": {
+                                      "enum": [
+                                        "asc",
+                                        "desc"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "field",
+                                    "order"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "columns"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "table",
+                            "details"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "layout",
+                    "version",
+                    "canUpdate"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      },
+      "put": {
+        "operationId": "layouts.set",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "expectedVersion": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "layout": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "details": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "hideEmpty": {
+                            "type": "boolean"
+                          },
+                          "properties": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "hidden": {
+                                  "type": "boolean"
+                                },
+                                "id": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "hidden"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "table": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "columns": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "hidden": {
+                                  "type": "boolean"
+                                },
+                                "id": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "hidden"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "sort": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "field": {
+                                "type": "string"
+                              },
+                              "order": {
+                                "enum": [
+                                  "asc",
+                                  "desc"
+                                ],
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "field",
+                              "order"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "type": "object"
+                      }
+                    },
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "layout"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "canUpdate": {
+                      "type": "boolean"
+                    },
+                    "layout": {
+                      "anyOf": [
+                        {
+                          "properties": {
+                            "details": {
+                              "properties": {
+                                "hideEmpty": {
+                                  "type": "boolean"
+                                },
+                                "properties": {
+                                  "items": {
+                                    "properties": {
+                                      "hidden": {
+                                        "type": "boolean"
+                                      },
+                                      "id": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "hidden"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                }
+                              },
+                              "required": [
+                                "properties",
+                                "hideEmpty"
+                              ],
+                              "type": "object"
+                            },
+                            "table": {
+                              "properties": {
+                                "columns": {
+                                  "items": {
+                                    "properties": {
+                                      "hidden": {
+                                        "type": "boolean"
+                                      },
+                                      "id": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "hidden"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  "type": "array"
+                                },
+                                "sort": {
+                                  "properties": {
+                                    "field": {
+                                      "type": "string"
+                                    },
+                                    "order": {
+                                      "enum": [
+                                        "asc",
+                                        "desc"
+                                      ],
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "field",
+                                    "order"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "columns"
+                              ],
+                              "type": "object"
+                            }
+                          },
+                          "required": [
+                            "table",
+                            "details"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "version": {
+                      "anyOf": [
+                        {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "layout",
+                    "version",
+                    "canUpdate"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/blueprints/{blueprint}/views": {
+      "get": {
+        "operationId": "views.list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "blueprint": {
+                            "type": "string"
+                          },
+                          "canUpdate": {
+                            "type": "boolean"
+                          },
+                          "config": {
+                            "properties": {
+                              "columns": {
+                                "items": {
+                                  "properties": {
+                                    "hidden": {
+                                      "type": "boolean"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "hidden"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              "formatVersion": {
+                                "const": 1
+                              },
+                              "pageSize": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "sort": {
+                                "properties": {
+                                  "field": {
+                                    "type": "string"
+                                  },
+                                  "order": {
+                                    "enum": [
+                                      "asc",
+                                      "desc"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "field",
+                                  "order"
+                                ],
+                                "type": "object"
+                              }
+                            },
+                            "required": [
+                              "formatVersion"
+                            ],
+                            "type": "object"
+                          },
+                          "createdAt": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "updatedAt": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "visibility": {
+                            "enum": [
+                              "personal",
+                              "shared"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "blueprint",
+                          "visibility",
+                          "name",
+                          "config",
+                          "version",
+                          "createdAt",
+                          "updatedAt",
+                          "canUpdate"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      },
+      "post": {
+        "operationId": "views.create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "config": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "columns": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "hidden": {
+                              "type": "boolean"
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "hidden"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "formatVersion": {
+                        "const": 1
+                      },
+                      "pageSize": {
+                        "maximum": 9007199254740991,
+                        "minimum": -9007199254740991,
+                        "type": "integer"
+                      },
+                      "sort": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "type": "string"
+                          },
+                          "order": {
+                            "enum": [
+                              "asc",
+                              "desc"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "field",
+                          "order"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "formatVersion"
+                    ],
+                    "type": "object"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "visibility": {
+                    "enum": [
+                      "personal",
+                      "shared"
+                    ],
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "visibility",
+                  "name",
+                  "config"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "blueprint": {
+                      "type": "string"
+                    },
+                    "canUpdate": {
+                      "type": "boolean"
+                    },
+                    "config": {
+                      "properties": {
+                        "columns": {
+                          "items": {
+                            "properties": {
+                              "hidden": {
+                                "type": "boolean"
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "hidden"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "formatVersion": {
+                          "const": 1
+                        },
+                        "pageSize": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "sort": {
+                          "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "order": {
+                              "enum": [
+                                "asc",
+                                "desc"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "field",
+                            "order"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "formatVersion"
+                      ],
+                      "type": "object"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "visibility": {
+                      "enum": [
+                        "personal",
+                        "shared"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "blueprint",
+                    "visibility",
+                    "name",
+                    "config",
+                    "version",
+                    "createdAt",
+                    "updatedAt",
+                    "canUpdate"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/v1/search/entities": {
       "get": {
         "operationId": "search.entities",
@@ -5234,6 +6991,364 @@
                   },
                   "required": [
                     "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/views/{view}": {
+      "delete": {
+        "operationId": "views.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "view",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "not": {}
+                    },
+                    {
+                      "not": {}
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      },
+      "get": {
+        "operationId": "views.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "view",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "blueprint": {
+                      "type": "string"
+                    },
+                    "canUpdate": {
+                      "type": "boolean"
+                    },
+                    "config": {
+                      "properties": {
+                        "columns": {
+                          "items": {
+                            "properties": {
+                              "hidden": {
+                                "type": "boolean"
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "hidden"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "formatVersion": {
+                          "const": 1
+                        },
+                        "pageSize": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "sort": {
+                          "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "order": {
+                              "enum": [
+                                "asc",
+                                "desc"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "field",
+                            "order"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "formatVersion"
+                      ],
+                      "type": "object"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "visibility": {
+                      "enum": [
+                        "personal",
+                        "shared"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "blueprint",
+                    "visibility",
+                    "name",
+                    "config",
+                    "version",
+                    "createdAt",
+                    "updatedAt",
+                    "canUpdate"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      },
+      "put": {
+        "operationId": "views.update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "view",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "config": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "columns": {
+                        "items": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "hidden": {
+                              "type": "boolean"
+                            },
+                            "id": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "hidden"
+                          ],
+                          "type": "object"
+                        },
+                        "type": "array"
+                      },
+                      "formatVersion": {
+                        "const": 1
+                      },
+                      "pageSize": {
+                        "maximum": 9007199254740991,
+                        "minimum": -9007199254740991,
+                        "type": "integer"
+                      },
+                      "sort": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "field": {
+                            "type": "string"
+                          },
+                          "order": {
+                            "enum": [
+                              "asc",
+                              "desc"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "field",
+                          "order"
+                        ],
+                        "type": "object"
+                      }
+                    },
+                    "required": [
+                      "formatVersion"
+                    ],
+                    "type": "object"
+                  },
+                  "expectedVersion": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "name",
+                  "config",
+                  "expectedVersion"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "blueprint": {
+                      "type": "string"
+                    },
+                    "canUpdate": {
+                      "type": "boolean"
+                    },
+                    "config": {
+                      "properties": {
+                        "columns": {
+                          "items": {
+                            "properties": {
+                              "hidden": {
+                                "type": "boolean"
+                              },
+                              "id": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "hidden"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        },
+                        "formatVersion": {
+                          "const": 1
+                        },
+                        "pageSize": {
+                          "maximum": 9007199254740991,
+                          "minimum": -9007199254740991,
+                          "type": "integer"
+                        },
+                        "sort": {
+                          "properties": {
+                            "field": {
+                              "type": "string"
+                            },
+                            "order": {
+                              "enum": [
+                                "asc",
+                                "desc"
+                              ],
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "field",
+                            "order"
+                          ],
+                          "type": "object"
+                        }
+                      },
+                      "required": [
+                        "formatVersion"
+                      ],
+                      "type": "object"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "visibility": {
+                      "enum": [
+                        "personal",
+                        "shared"
+                      ],
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "blueprint",
+                    "visibility",
+                    "name",
+                    "config",
+                    "version",
+                    "createdAt",
+                    "updatedAt",
+                    "canUpdate"
                   ],
                   "type": "object"
                 }

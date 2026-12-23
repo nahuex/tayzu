@@ -92,10 +92,13 @@ test("Another tenant's blueprint is not found", async ({ page, seed, guard }) =>
     theirs.identifier,
   );
   expect(seededIdentifiers(seed).has(NOWHERE)).toBe(false);
-  // Both table calls answer `404` for either blueprint (Q84).
+  // Both table calls answer `404` for either blueprint (Q84), and so do the reads of its
+  // layout and its views (047: another tenant's customization is not found).
   for (const identifier of [theirs.identifier, NOWHERE]) {
     guard.expectApiError(404, `/v1/blueprints/${identifier}`);
     guard.expectApiError(404, `/v1/blueprints/${identifier}/entities`);
+    guard.expectApiError(404, `/v1/blueprints/${identifier}/layout`);
+    guard.expectApiError(404, `/v1/blueprints/${identifier}/views`);
   }
 
   await signInWithoutMfa(page, a.users.member);
@@ -135,10 +138,12 @@ test("Another tenant's entity URL shows the not-found page", async ({ page, seed
   if (own === undefined) throw new Error("The seed has no entity in tenant B's own blueprint.");
   const nowhere = { blueprint: shared.blueprint, identifier: NOWHERE };
   expect(seededIdentifiers(seed).has(NOWHERE)).toBe(false);
-  // `entities.get` answers `404` for each; B's own blueprint is not found either (Q85).
+  // `entities.get` answers `404` for each; B's own blueprint is not found either (Q85),
+  // nor its layout (047).
   guard.expectApiError(404, entityApiPath(shared));
   guard.expectApiError(404, entityApiPath(own));
   guard.expectApiError(404, `/v1/blueprints/${own.blueprint}`);
+  guard.expectApiError(404, `/v1/blueprints/${own.blueprint}/layout`);
   guard.expectApiError(404, entityApiPath(nowhere));
 
   await signInWithoutMfa(page, a.users.member);

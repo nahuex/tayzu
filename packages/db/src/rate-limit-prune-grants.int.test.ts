@@ -374,7 +374,7 @@ async function readJson(path: string): Promise<Record<string, unknown>> {
 }
 
 describe(`the migration file ${MIGRATION_TAG} (task 10.2, design D12)`, () => {
-  it('is the last journal entry, right after 0017_tenant_deletion_warning', async () => {
+  it('is the journal entry right after 0017_tenant_deletion_warning, and 0019 (047) follows it', async () => {
     const entries = await readJournalEntries();
     const previous = entries.find((entry) => entry.idx === PREVIOUS_MIGRATION_IDX);
     const entry = entries.find((candidate) => candidate.tag === MIGRATION_TAG);
@@ -386,7 +386,11 @@ describe(`the migration file ${MIGRATION_TAG} (task 10.2, design D12)`, () => {
       breakpoints: true,
     });
     expect((entry?.when ?? 0) > (previous?.when ?? Number.MAX_SAFE_INTEGER)).toBe(true);
-    expect(entries.at(-1)?.tag, 'the journal ends at 0018').toBe(MIGRATION_TAG);
+    expect(entries.map((candidate) => candidate.tag).slice(PREVIOUS_MIGRATION_IDX, 20)).toEqual([
+      PREVIOUS_MIGRATION_TAG,
+      MIGRATION_TAG,
+      '0019_blueprint_display_order',
+    ]);
   });
 
   it('meta/0018_snapshot.json follows 0017 and changes no table, column or index', async () => {

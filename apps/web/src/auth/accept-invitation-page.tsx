@@ -58,6 +58,7 @@ import type { ApiError, PasswordRule } from '../api/errors.js';
 import { SESSION_QUERY_KEY } from '../app/session-gate.js';
 import { isAbsoluteHttpsUrl } from '../lib/external-url.js';
 import { navigateToExternal } from '../lib/navigate-away.js';
+import { clearDismissedAnnouncement } from '../state/dismissed-announcement.js';
 
 import { Field } from './field.js';
 import { CodeForm, CredentialsForm, type CodeStep } from './sign-in-forms.js';
@@ -491,6 +492,8 @@ function InvitationFlow({ link }: { link: InvitationLink }): React.JSX.Element {
     const result = await authClient.acceptInvitation(link);
     if (result.ok) {
       queryClient.removeQueries({ queryKey: SESSION_QUERY_KEY });
+      // The organization may be another one, with a banner of the same version.
+      clearDismissedAnnouncement();
       go({ kind: 'joined' });
       return;
     }

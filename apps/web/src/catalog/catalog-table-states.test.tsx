@@ -309,6 +309,13 @@ function createFakeServer(options: { tenant?: Tenant; override?: Override } = {}
     if (request.method !== 'GET') return jsonResponse(405, {});
     if (pathname === '/v1/me') return jsonResponse(200, ME);
     if (pathname === '/v1/blueprints') return jsonResponse(200, { items: held.blueprints });
+    // 047: a blueprint of the tenant with no layout and no saved view.
+    const customized = /^\/v1\/blueprints\/([^/]+)\/(layout|views)$/.exec(pathname);
+    if (held.blueprints.some((item) => item.identifier === customized?.[1])) {
+      return customized?.[2] === 'views'
+        ? jsonResponse(200, { items: [] })
+        : jsonResponse(200, { layout: null, version: null, canUpdate: false });
+    }
     const match = /^\/v1\/blueprints\/([^/]+)(\/entities)?$/.exec(pathname);
     if (match?.[1] === undefined) return notFound();
     const blueprintId = match[1];

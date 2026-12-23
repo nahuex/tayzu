@@ -41,9 +41,11 @@ import { sidebarBlueprintsQuery } from '../app/blueprint-sidebar.js';
 import { searchPageSearchSchema } from '../app/search-params.js';
 import { EntityLink } from '../catalog/entity-link.js';
 import { currentLocale } from '../i18n/i18n.js';
+import { IconText } from '../lib/icons/icon-text.js';
 
 import {
   MIN_QUERY_LENGTH,
+  blueprintIcon,
   blueprintTitle,
   countedLength,
   type SearchItem,
@@ -144,7 +146,11 @@ function SearchResults({ q }: { readonly q: string }): React.JSX.Element | null 
         {items?.length === 0 && <FullWidthRow>{t('page.empty')}</FullWidthRow>}
         {items?.map((item) => (
           <TableRow key={rowKey(item)}>
-            <TableCell>{item.title}</TableCell>
+            <TableCell>
+              <IconText icon={blueprintIcon(blueprints.data?.items, item.blueprint)}>
+                {item.title}
+              </IconText>
+            </TableCell>
             <TableCell>
               <EntityLink blueprint={item.blueprint} identifier={item.identifier} />
             </TableCell>

@@ -21,6 +21,12 @@ state (`spec`) separate from its observed state (`status`).
 Schema changes on a blueprint that already has entities are accepted only if
 every entity stays valid. See [ADR-0010](../adr/0010-safe-schema-evolution.md).
 
+A blueprint keeps the order in which its properties and relations were written,
+and every read returns them in that order. An update that changes only the order
+is a new version. The order is for display: it never affects validation. A
+blueprint saved before the order was stored returns its properties in the
+database's order and its relations by identifier, until its next update.
+
 ## API
 
 The API is an oRPC router described by the OpenAPI 3.1 document
@@ -43,7 +49,29 @@ is called in-process only; it is not served over the network until 002
 | `entities.delete`      | `DELETE /v1/blueprints/{blueprint}/entities/{entity}?detachReferences=`                        | high |
 | `entities.writeStatus` | `PUT /v1/blueprints/{blueprint}/entities/{entity}/status`                                      |      |
 | `entities.listRelated` | `GET /v1/blueprints/{blueprint}/entities/{entity}/related?direction=&scope=&pageSize=&cursor=` |      |
+| `search.entities`      | `GET /v1/search/entities?q=&limit=`                                                            |      |
+| `layouts.get`          | `GET /v1/blueprints/{blueprint}/layout`                                                        |      |
+| `layouts.set`          | `PUT /v1/blueprints/{blueprint}/layout`                                                        |      |
+| `layouts.reset`        | `DELETE /v1/blueprints/{blueprint}/layout`                                                     |      |
+| `views.list`           | `GET /v1/blueprints/{blueprint}/views`                                                         |      |
+| `views.create`         | `POST /v1/blueprints/{blueprint}/views`                                                        |      |
+| `views.get`            | `GET /v1/views/{view}`                                                                         |      |
+| `views.update`         | `PUT /v1/views/{view}`                                                                         |      |
+| `views.delete`         | `DELETE /v1/views/{view}`                                                                      |      |
+| `appearance.get`       | `GET /v1/appearance`                                                                           |      |
+| `appearance.set`       | `PUT /v1/appearance`                                                                           |      |
 
+- A layout, a saved view and the appearance change how the catalog looks, never
+  who can read it. Their writes refuse an unknown field with
+  `CATALOG_VALIDATION_FAILED`. A write that changes one takes its
+  `expectedVersion`.
+- A saved view is `personal` or `shared`. Another person's personal view is
+  `CATALOG_NOT_FOUND`, also for an administrator. No answer names the owner.
+- The name of a saved view, the texts and the icon of the appearance, and the
+  `icon` of a property need one visible character. They refuse the characters
+  that hide or turn text, U+202A to U+202E, U+2066 to U+2069, U+200B, U+2060 and
+  U+FEFF, with `CATALOG_VALIDATION_FAILED`. The joiners U+200C and U+200D are
+  accepted.
 - Entity identifiers may contain `/`. In a path, they are percent-encoded
   as a single segment.
 - Operations marked `high` carry `x-tayzu-risk: high` in the OpenAPI
@@ -147,6 +175,16 @@ catalog error code, or to `internal` for unexpected errors.
 | `catalog.entity.delete`                 | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.detach_references`                                | `tayzu.catalog.detached.count`                |
 | `catalog.entity.status.write`           | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.status.source`                                    | `tayzu.catalog.relation.target.count`         |
 | `catalog.entity.related.list`           | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.related.direction`, `tayzu.catalog.related.scope` | `tayzu.catalog.result.count`                  |
+| `catalog.layout.get`                    | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
+| `catalog.layout.set`                    | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
+| `catalog.layout.reset`                  | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
+| `catalog.view.list`                     | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
+| `catalog.view.get`                      | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.view.visibility`               |
+| `catalog.view.create`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.view.visibility`               |
+| `catalog.view.update`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.view.visibility`               |
+| `catalog.view.delete`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.view.visibility`               |
+| `catalog.appearance.get`                | operation | —                                                                                                                                         | —                                             |
+| `catalog.appearance.set`                | operation | —                                                                                                                                         | —                                             |
 | `catalog.schema.compile`                | child     | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.blueprint.version`                                                                   | —                                             |
 | `catalog.blueprint.compatibility_check` | child     | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.compatibility.entities_checked`                                                      | `tayzu.catalog.compatibility.violation.count` |
 | `catalog.entity.validate`               | child     | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.validation.issue.count`        |
@@ -161,6 +199,11 @@ as `tayzu.catalog.page.size`, and the number of results as
 `tayzu.catalog.result.count`, which is 0 when the authorization plan denies
 everything. A rejected search records the first two too. The query text and the
 titles of the results never reach any signal.
+
+The spans of one saved view record its visibility (`personal` or `shared`) as
+`tayzu.catalog.view.visibility` once the view is known, so a view that is not
+found has neither it nor the blueprint. The name of a view never reaches any
+signal.
 
 Database spans (`pg.*`) come from `@opentelemetry/instrumentation-pg`, with
 `enhancedDatabaseReporting: false`, so bind values are never recorded.
@@ -199,18 +242,28 @@ tenant:
 
 ### Log events
 
-| Event                                         | Severity | Attributes                                                                                                                                                                                                                                                                                                             |
-| --------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `catalog.audit.mutation`                      | INFO     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.actor.on_behalf_of.type`, `tayzu.actor.on_behalf_of.id`, `tayzu.catalog.mutation`, `tayzu.catalog.resource.kind`, `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.resource.identifier`, `tayzu.catalog.version`, `tayzu.catalog.change_event.seq` |
-| `catalog.security.context_rejected`           | WARN     | `tayzu.catalog.operation`, `tayzu.catalog.context.reason`                                                                                                                                                                                                                                                              |
-| `catalog.security.reserved_identifier_denied` | WARN     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.catalog.blueprint.identifier`                                                                                                                                                                                                                          |
-| `catalog.internal_error`                      | ERROR    | `tayzu.catalog.operation`, `exception.type`, `db.response.status_code`, `tayzu.db.constraint`, `exception.stacktrace`                                                                                                                                                                                                  |
+| Event                                         | Severity | Attributes                                                                                                                                                                                                                                                                                                                                              |
+| --------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog.audit.mutation`                      | INFO     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.actor.on_behalf_of.type`, `tayzu.actor.on_behalf_of.id`, `tayzu.catalog.mutation`, `tayzu.catalog.resource.kind`, `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.resource.identifier`, `tayzu.catalog.version`, `tayzu.catalog.change_event.seq`, `tayzu.catalog.view.visibility` |
+| `catalog.security.context_rejected`           | WARN     | `tayzu.catalog.operation`, `tayzu.catalog.context.reason`                                                                                                                                                                                                                                                                                               |
+| `catalog.security.reserved_identifier_denied` | WARN     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.catalog.blueprint.identifier`                                                                                                                                                                                                                                                           |
+| `catalog.internal_error`                      | ERROR    | `tayzu.catalog.operation`, `exception.type`, `db.response.status_code`, `tayzu.db.constraint`, `exception.stacktrace`                                                                                                                                                                                                                                   |
 
 Every log record carries the active trace and span IDs. `catalog_change_event`
 rows store the same `trace_id`, so an audit entry, its trace and its database
 event can be joined. The durable audit record is the append-only
 `catalog_change_event` table; `catalog.audit.mutation` is a best-effort copy
 for centralized logging.
+
+`tayzu.catalog.resource.kind` is `blueprint`, `entity`, `layout`, `saved_view`
+or `appearance`. Layouts, saved views and the appearance write no
+`catalog_change_event` row, so for them `catalog.audit.mutation` is the only
+record and has no `tayzu.catalog.change_event.seq`. The appearance belongs to
+no blueprint, so it has no `tayzu.catalog.blueprint.identifier` either. The
+resource identifier is the blueprint's for a layout, the UUID for a saved view
+and `appearance` for the appearance. A layout that is reset is a `deleted`.
+Only a saved view has `tayzu.catalog.view.visibility` (`personal` or `shared`),
+so a change to a view that everyone sees can be told from one to a personal view.
 
 A `_user` identifier is the member's email, so for an entity of the reserved
 `_user` blueprint the placeholder `_user_redacted`

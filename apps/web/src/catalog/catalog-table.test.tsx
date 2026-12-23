@@ -16,8 +16,9 @@
  * D6: `sort` is `identifier`, `title` or `updatedAt`, `order` is `asc` or `desc`; the
  * cursor is bound to its sort and order. Contract: `entities.list` is
  * `GET /v1/blueprints/{blueprint}/entities` and answers `{ items, cursor? }`.
- * Q68: the table route strips its default search values from the URL (`sort=identifier`,
- * `order=asc`, `pageSize=50`).
+ * 047 D8, which amends Q68 for this page: the URL holds the sort, order and page size only
+ * when the user chose them, and then also when they equal a default (`sort=identifier`,
+ * `order=asc`, `pageSize=50`). A header button chooses its column and its order.
  * D13 (Q18, narrowed by Q36): an identifier with `/` or made only of dots "is listed, but
  * its link is disabled with a localized note"; one with `@`, `:` or `=` opens normally,
  * with no `%` in its path.
@@ -357,6 +358,13 @@ function createFakeServer(entities: Readonly<Record<string, readonly Entity[]>>)
     if (pathname === '/v1/blueprints') {
       return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS }));
     }
+    // 047: a blueprint with no layout and no saved view.
+    if (/^\/v1\/blueprints\/[^/]+\/layout$/.test(pathname)) {
+      return Promise.resolve(jsonResponse(200, { layout: null, version: null, canUpdate: false }));
+    }
+    if (/^\/v1\/blueprints\/[^/]+\/views$/.test(pathname)) {
+      return Promise.resolve(jsonResponse(200, { items: [] }));
+    }
     const match = /^\/v1\/blueprints\/([^/]+)(\/entities)?$/.exec(pathname);
     const found = BLUEPRINTS.find((item) => item.identifier === match?.[1]);
     if (match === null || found === undefined) return Promise.resolve(notFound());
@@ -368,7 +376,9 @@ function createFakeServer(entities: Readonly<Record<string, readonly Entity[]>>)
     fetch,
     /** The requests of the table page: `blueprints.get` and `entities.list`. */
     tableRequests(): string[] {
-      return requests.filter((line) => /^GET \/v1\/blueprints\/[^/?]+/.test(line));
+      return requests.filter((line) =>
+        /^GET \/v1\/blueprints\/[^/?]+(\/entities)?(\?|$)/.test(line),
+      );
     },
   };
 }
@@ -601,7 +611,7 @@ describe('the table page at /catalog/$blueprint', () => {
         listRequest('service', { sort: 'identifier', order: 'asc', pageSize: 50 }),
       ].sort(),
     );
-    // Q68: the defaults stay out of the URL.
+    // The URL holds only what the user chose (047 D8).
     expect(history.location.pathname).toBe('/catalog/service');
     expect(urlSearch(history)).toEqual({});
   });
@@ -636,7 +646,7 @@ describe('Sort by title and page forward', () => {
     // Title, ascending first.
     await user.click(sortButton('Title'));
     await expectRows(pageOf(SERVICES, 'title', 'asc', 50, 0));
-    expect(urlSearch(history)).toEqual({ sort: 'title' });
+    expect(urlSearch(history)).toEqual({ sort: 'title', order: 'asc' });
     expect(requestsSince(server, afterLoad)).toEqual([
       listRequest('service', { sort: 'title', order: 'asc', pageSize: 50 }),
     ]);
@@ -770,7 +780,7 @@ describe('"Previous" and the in-memory cursor stack', () => {
 
     await user.click(sortButton('Updated'));
     await expectRows(pageOf(SERVICES, 'updatedAt', 'asc', 50, 0));
-    expect(urlSearch(history)).toEqual({ sort: 'updatedAt' });
+    expect(urlSearch(history)).toEqual({ sort: 'updatedAt', order: 'asc' });
     expect(requestsSince(server, before)).toEqual([
       listRequest('service', { sort: 'updatedAt', order: 'asc', pageSize: 50 }),
     ]);
@@ -869,10 +879,10 @@ describe('the page-size choice', () => {
     expect(pagerButtons().previous).toBeDisabled();
     expect(shownPageSize()).toBe('100');
 
-    // Back to the default: it leaves the URL (Q68).
+    // 50 is a default, but the user chose it, so it stays in the URL (047 D8).
     await choosePageSize(user, 50);
     await expectRows(pageOf(SERVICES, 'title', 'asc', 50, 0));
-    expect(urlSearch(history)).toEqual({ sort: 'title' });
+    expect(urlSearch(history)).toEqual({ sort: 'title', pageSize: '50' });
   });
 });
 
@@ -924,7 +934,7 @@ describe('aria-sort and the sortable headers', () => {
 
     await user.click(sortButton('Identifier'));
     await expectRows(pageOf(SERVICES, 'identifier', 'desc', 50, 0));
-    expect(urlSearch(history)).toEqual({ order: 'desc' });
+    expect(urlSearch(history)).toEqual({ sort: 'identifier', order: 'desc' });
     expect(header('Identifier')).toHaveAttribute('aria-sort', 'descending');
   });
 

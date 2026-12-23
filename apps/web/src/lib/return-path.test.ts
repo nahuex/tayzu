@@ -114,6 +114,10 @@ describe('An external return path is ignored', () => {
     '/catalog',
     '/catalog/service/entity/extra',
     '/search/x',
+    '/settings',
+    '/settings/other',
+    '/settings/appearance/x',
+    '/settings/appearance/',
     '/v1/me',
     '/api/auth/sign-out',
     '/assets/index.js',
@@ -151,6 +155,7 @@ describe('safeReturnPath: in-app paths are kept', () => {
     ['a sorted table', '/catalog/service?sort=title&order=asc&pageSize=50'],
     ['the search page', '/search'],
     ['a search with a query string', '/search?q=payments'],
+    ['the appearance settings', '/settings/appearance'],
   ])('keeps %s', (_label, value) => {
     expect(safeReturnPath(value)).toBe(value);
   });

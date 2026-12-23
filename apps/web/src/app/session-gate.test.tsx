@@ -251,6 +251,7 @@ async function renderApp(
     catalogTable: () => <Probe name="catalogTable" />,
     entity: () => <Probe name="entity" />,
     search: () => <Probe name="search" />,
+    settingsAppearance: () => <Probe name="settingsAppearance" />,
     passwordExpired: () => <Probe name="passwordExpired" withSignOut />,
     ...extraPages,
   };
@@ -290,6 +291,7 @@ const SIGNED_IN_ROUTES: readonly (readonly [PageName, string])[] = [
   ['catalogTable', '/catalog/service'],
   ['entity', '/catalog/service/payments-api'],
   ['search', '/search?q=paym'],
+  ['settingsAppearance', '/settings/appearance'],
 ];
 
 /** The public pages of D12, which render without a session. */

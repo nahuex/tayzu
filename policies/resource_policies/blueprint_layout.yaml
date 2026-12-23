@@ -1,0 +1,39 @@
+# Resource kind `blueprint_layout` (047 design D7, Q9, Q14, task 5.2): how a
+# blueprint's entities are shown to the whole tenant. Attributes: `tenantId` and
+# `blueprintId`; the resource id is the blueprint identifier.
+#
+# The first rule is the explicit cross-tenant deny of 002 D8. Every admin and
+# member reads a layout. An admin, or a moderator of that blueprint, changes or
+# removes it. Reserved blueprints follow the same rule (Q12). Any other action
+# stays denied by default.
+---
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  resource: blueprint_layout
+  version: default
+  importDerivedRoles:
+    - same_tenant
+    - moderates_blueprint
+  rules:
+    - actions: ['*']
+      effect: EFFECT_DENY
+      roles: ['*']
+      condition:
+        match:
+          expr: R.attr.tenantId != P.attr.tenantId
+    - actions: [view]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"admin" in P.roles || "member" in P.roles'
+    - actions: [update, delete]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"admin" in P.roles'
+    # The derived role repeats the tenant check.
+    - actions: [update, delete]
+      effect: EFFECT_ALLOW
+      derivedRoles: [moderates_blueprint]

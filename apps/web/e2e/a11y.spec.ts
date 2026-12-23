@@ -13,6 +13,10 @@
  * every stop; any one fails the test. A violation is kept as its rule id, its impact and
  * the selectors of its nodes, never the nodes' HTML, which can hold a name or an email.
  *
+ * 047 task 14.1 adds the customization pages, as the admin of the tenant that is only for
+ * them (`fixtures/customization.ts`): the column panel, the dialog that names a view, an
+ * active view, "Edit layout", `/settings/appearance` and an announcement of each level.
+ *
  * Operable by keyboard alone (the requirement's first clause): one test walks the main
  * flows with the keyboard only (no click, no `fill`): sign-in, the skip link, opening a
  * blueprint from the sidebar, sorting by title and paging forward, opening an entity,
@@ -20,7 +24,7 @@
  * the delete dialog closed with Cancel.
  */
 import AxeBuilder from '@axe-core/playwright';
-import type { Locator, Page, TestInfo } from '@playwright/test';
+import type { Page, TestInfo } from '@playwright/test';
 
 import {
   SIGN_IN_BUDGET,
@@ -35,6 +39,8 @@ import {
   type Checkpoint,
   type Theme,
 } from './fixtures/app-tour.js';
+import { tourCustomization } from './fixtures/customization.js';
+import { tabTo } from './fixtures/keyboard.js';
 import { expect, test, type SeedUser } from './fixtures/test.js';
 
 /** WCAG 2.2 A and AA, as design D16 names them. */
@@ -216,6 +222,27 @@ for (const theme of THEMES) {
       });
     });
 
+    test.describe('customization', () => {
+      test.use({ signInBudget: 1 });
+
+      test(`No accessibility violation on any page: catalog customization, ${theme} theme`, async ({
+        page,
+        seed,
+      }, testInfo) => {
+        test.setTimeout(150_000);
+        const axe = axeChecks(page, theme);
+        try {
+          await page.goto('/sign-in');
+          await expectTheme(page, theme);
+          await tourCustomization(page, seed, theme, axe.checkpoint);
+          await expectTheme(page, theme);
+        } finally {
+          await publishViolations(axe, testInfo);
+        }
+        expect(axe.violations).toEqual([]);
+      });
+    });
+
     test.describe('Visma Connect step-up dialog', () => {
       test.use({ allowOidcOrigin: true, signInBudget: SIGN_IN_BUDGET.vismaConnect });
 
@@ -242,39 +269,6 @@ for (const theme of THEMES) {
 // ---------------------------------------------------------------------------
 // Keyboard only
 // ---------------------------------------------------------------------------
-
-/** The most `Tab` presses a walk may take to reach one control. */
-const MAX_TABS = 80;
-
-/** The page's own view of an element: only what `isFocused` reads. */
-interface FocusableElement {
-  readonly ownerDocument: { readonly activeElement: unknown };
-}
-
-async function isFocused(target: Locator): Promise<boolean> {
-  return target.evaluate(
-    (element: FocusableElement) => element === element.ownerDocument.activeElement,
-  );
-}
-
-/**
- * Presses `Tab` (or `Shift`+`Tab`) until `target` has the focus; fails when it never
- * does. `name` names the control in the failure, never a value.
- */
-async function tabTo(
-  page: Page,
-  target: Locator,
-  name: string,
-  options: { readonly backward?: boolean } = {},
-): Promise<void> {
-  await expect(target).toBeVisible();
-  const key = options.backward === true ? 'Shift+Tab' : 'Tab';
-  for (let presses = 0; presses < MAX_TABS; presses += 1) {
-    await page.keyboard.press(key);
-    if (await isFocused(target)) return;
-  }
-  throw new Error(`${key} never reached ${name} within ${String(MAX_TABS)} presses.`);
-}
 
 /** Signs a user without a second factor in with the keyboard only. */
 async function signInWithKeyboard(page: Page, user: SeedUser): Promise<void> {

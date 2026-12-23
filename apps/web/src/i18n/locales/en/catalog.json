@@ -29,7 +29,71 @@
       "forbidden": "You do not have permission to view this blueprint.",
       "server": "The entities could not be loaded. Try again later.",
       "rateLimited": "Too many requests. Wait a moment and try again."
-    }
+    },
+    "columnMenu": {
+      "open": "Columns",
+      "moveUp": "Move {{column}} up",
+      "moveDown": "Move {{column}} down",
+      "moved": "{{column}}, position {{position}} of {{total}}",
+      "discard": "Discard changes"
+    },
+    "layout": {
+      "save": "Save for everyone",
+      "loadNewVersion": "Load the new version",
+      "reset": {
+        "open": "Reset layout",
+        "title": "Reset the layout?",
+        "confirm": "Reset",
+        "description": "The table and the entity page go back to their default order, for everyone. This cannot be undone."
+      },
+      "error": {
+        "conflict": "Someone else changed this layout. Your changes are still here, but they are not saved.",
+        "forbidden": "You do not have permission to change this layout.",
+        "server": "The layout could not be saved. Try again later."
+      }
+    },
+    "notice": {
+      "layoutUnavailable": "The layout could not be loaded. The table shows the columns in their default order.",
+      "viewsUnavailable": "The saved views could not be loaded.",
+      "viewNotFound": "This view does not exist."
+    },
+    "views": {
+      "label": "View",
+      "default": "Default",
+      "mine": "My views",
+      "shared": "Shared views",
+      "active": "View: {{name}}",
+      "name": "Name",
+      "save": {
+        "open": "Save as new view",
+        "shared": "Share with everyone",
+        "confirm": "Save"
+      },
+      "update": "Update view",
+      "rename": {
+        "open": "Rename view",
+        "confirm": "Save"
+      },
+      "share": {
+        "open": "Share a copy",
+        "confirm": "Share"
+      },
+      "delete": {
+        "open": "Delete view",
+        "title": "Delete this view?",
+        "confirm": "Delete",
+        "description": "The view is deleted permanently. A shared view is deleted for everyone."
+      },
+      "error": {
+        "limit": "You have the maximum number of views. Delete one and try again.",
+        "nameTaken": "A view with this name already exists.",
+        "invalidName": "Enter a name of 1 to 80 characters.",
+        "conflict": "Someone else changed this view. Your changes are still here, but they are not saved.",
+        "forbidden": "You do not have permission to change this view.",
+        "server": "The view could not be saved. Try again later."
+      }
+    },
+    "cancel": "Cancel"
   },
   "cells": {
     "empty": "No value",
@@ -70,6 +134,22 @@
         "source": "Source",
         "observedAt": "Observed",
         "none": "No status has been reported for this entity."
+      },
+      "showAll": "Show all properties ({{count}})"
+    },
+    "layout": {
+      "edit": "Edit layout",
+      "description": "Choose the properties of this page and their order. The layout is the same for everyone, for every entity of this blueprint.",
+      "moveUp": "Move {{property}} up",
+      "moveDown": "Move {{property}} down",
+      "moved": "{{property}} moved to position {{position}} of {{total}}",
+      "hideEmpty": "Hide empty properties",
+      "save": "Save",
+      "cancel": "Cancel",
+      "conflict": "Someone else changed this layout. Your changes are still here, but they are not saved.",
+      "error": {
+        "forbidden": "You do not have permission to change this layout.",
+        "server": "The layout could not be saved. Try again later."
       }
     },
     "related": {

@@ -89,7 +89,7 @@ interface Classification {
  * `auth table auth.<table>` and `reference column <schema>.<table>.<column>`.
  */
 const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
-  // Tables with a `tenant_id` column (step 1 names the seven catalog tables one by one).
+  // Tables with a `tenant_id` column (step 1 names the ten catalog tables one by one).
   'tenant table public.catalog_blueprint': {
     coverage: 'deleted by step 1',
     reason: 'tenant catalog data; deleted after the entities and relation definitions',
@@ -117,6 +117,20 @@ const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
   'tenant table public.machine_credential_revocation': {
     coverage: 'deleted by step 1',
     reason: 'the tenant machine-credential revocations',
+  },
+  'tenant table public.catalog_blueprint_layout': {
+    coverage: 'deleted by step 1',
+    reason: 'the page layouts (047 D4); named by the step, and cascading from the blueprint',
+  },
+  'tenant table public.catalog_saved_view': {
+    coverage: 'deleted by step 1',
+    reason:
+      'the shared and personal views (047 D5), which hold user ids and names a person wrote; ' +
+      'named by the step, and cascading from the blueprint',
+  },
+  'tenant table public.catalog_organization_appearance': {
+    coverage: 'deleted by step 1',
+    reason: 'the display name and the banner (047 D6); no foreign key, so nothing cascades to it',
   },
   'tenant table public.tenant_deletion_marker': {
     coverage: 'exempt',
@@ -570,6 +584,31 @@ async function seedCatalogRows(tenantId: string): Promise<void> {
        values ($1, now(), $2)`,
       [randomUUID(), tenantId],
     );
+    await client.query(
+      `insert into catalog_blueprint_layout
+         (tenant_id, blueprint_id, layout, version, updated_at, updated_by_type, updated_by_id)
+       values ($1, $2, '{}'::jsonb, 1, now(), 'user', $3)`,
+      [tenantId, serviceId, actorId],
+    );
+    // A shared view (no owner) and a personal one.
+    for (const [ownerType, ownerId] of [
+      [null, null],
+      ['user', actorId],
+    ]) {
+      await client.query(
+        `insert into catalog_saved_view
+           (id, tenant_id, blueprint_id, owner_type, owner_id, name, config, version,
+            created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+         values ($1, $2, $3, $4, $5, 'View', '{}'::jsonb, 1, now(), 'user', $6, now(), 'user', $6)`,
+        [randomUUID(), tenantId, serviceId, ownerType, ownerId, actorId],
+      );
+    }
+    await client.query(
+      `insert into catalog_organization_appearance
+         (tenant_id, display_name, version, updated_at, updated_by_type, updated_by_id)
+       values ($1, 'Acme', 1, now(), 'user', $2)`,
+      [tenantId, actorId],
+    );
     await client.query('commit');
   } catch (error) {
     await client.query('rollback');
@@ -710,6 +749,9 @@ const STEP_1_TABLES = [
   'catalog_change_event',
   'catalog_tenant_sequence',
   'machine_credential_revocation',
+  'catalog_blueprint_layout',
+  'catalog_saved_view',
+  'catalog_organization_appearance',
 ] as const;
 
 /**

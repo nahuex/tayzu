@@ -101,6 +101,9 @@ export const catalogBlueprint = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
     updatedByType: text('updated_by_type').notNull(),
     updatedById: text('updated_by_id').notNull(),
+    // The authored key order of `schema`, `statusSchema` and the relations, which
+    // `jsonb` does not keep (047 design D1). Null on a row written before `0019`.
+    displayOrder: jsonb('display_order'),
   },
   (t) => [
     unique('catalog_blueprint_tenant_identifier_uq').on(t.tenantId, t.identifier),
@@ -398,5 +401,100 @@ export const tenantDeletionMarker = pgTable(
     uniqueIndex('tenant_deletion_marker_one_pending_uq')
       .on(t.tenantId)
       .where(sql`${t.state} = 'pending'`),
+  ],
+);
+
+/**
+ * The page layout of a blueprint, at most one (047 design D4). The grants, `FORCE
+ * ROW LEVEL SECURITY` and the purge policies of this table and the next two are in
+ * migration `0020`.
+ */
+export const catalogBlueprintLayout = pgTable(
+  'catalog_blueprint_layout',
+  {
+    tenantId: text('tenant_id').notNull(),
+    blueprintId: uuid('blueprint_id').notNull(),
+    layout: jsonb('layout').notNull(),
+    version: integer('version').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    updatedByType: text('updated_by_type').notNull(),
+    updatedById: text('updated_by_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ name: 'catalog_blueprint_layout_pk', columns: [t.tenantId, t.blueprintId] }),
+    foreignKey({
+      name: 'catalog_blueprint_layout_blueprint_fk',
+      columns: [t.tenantId, t.blueprintId],
+      foreignColumns: [catalogBlueprint.tenantId, catalogBlueprint.id],
+    }).onDelete('cascade'),
+    check('catalog_blueprint_layout_updated_by_type_check', actorTypeCheck(t.updatedByType)),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
+/** Saved table views (047 design D5). A view with no owner is shared with the tenant. */
+export const catalogSavedView = pgTable(
+  'catalog_saved_view',
+  {
+    id: uuid('id').notNull().primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    blueprintId: uuid('blueprint_id').notNull(),
+    ownerType: text('owner_type'),
+    ownerId: text('owner_id'),
+    name: text('name').notNull(),
+    config: jsonb('config').notNull(),
+    version: integer('version').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    createdByType: text('created_by_type').notNull(),
+    createdById: text('created_by_id').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    updatedByType: text('updated_by_type').notNull(),
+    updatedById: text('updated_by_id').notNull(),
+  },
+  (t) => [
+    // Two shared views cannot have the same name, so nulls are not distinct. This is
+    // also the index of every list: tenant, blueprint, then owner.
+    unique('catalog_saved_view_name_uq')
+      .on(t.tenantId, t.blueprintId, t.ownerType, t.ownerId, t.name)
+      .nullsNotDistinct(),
+    foreignKey({
+      name: 'catalog_saved_view_blueprint_fk',
+      columns: [t.tenantId, t.blueprintId],
+      foreignColumns: [catalogBlueprint.tenantId, catalogBlueprint.id],
+    }).onDelete('cascade'),
+    // Both owner columns are null, or both are set.
+    check('catalog_saved_view_owner_check', sql`(${t.ownerType} IS NULL) = (${t.ownerId} IS NULL)`),
+    check('catalog_saved_view_owner_type_check', actorTypeCheck(t.ownerType)),
+    check('catalog_saved_view_name_check', sql`char_length(${t.name}) BETWEEN 1 AND 80`),
+    check('catalog_saved_view_created_by_type_check', actorTypeCheck(t.createdByType)),
+    check('catalog_saved_view_updated_by_type_check', actorTypeCheck(t.updatedByType)),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
+/** The display name, icon and banner of an organization, at most one row per tenant (047 design D6). */
+export const catalogOrganizationAppearance = pgTable(
+  'catalog_organization_appearance',
+  {
+    tenantId: text('tenant_id').notNull().primaryKey(),
+    displayName: text('display_name'),
+    icon: text('icon'),
+    banner: jsonb('banner'),
+    version: integer('version').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    updatedByType: text('updated_by_type').notNull(),
+    updatedById: text('updated_by_id').notNull(),
+  },
+  (t) => [
+    check(
+      'catalog_organization_appearance_display_name_check',
+      sql`char_length(${t.displayName}) BETWEEN 1 AND 64`,
+    ),
+    check(
+      'catalog_organization_appearance_icon_check',
+      sql`char_length(${t.icon}) BETWEEN 1 AND 64`,
+    ),
+    check('catalog_organization_appearance_updated_by_type_check', actorTypeCheck(t.updatedByType)),
+    tenantIsolationPolicy(t.tenantId),
   ],
 );

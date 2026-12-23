@@ -348,22 +348,26 @@ and in the browser by `apps/web/e2e/links.spec.ts`, `sign-in.spec.ts`,
 
 ## Resource kinds
 
-Cerbos knows seven fixed resource kinds (constants in
+Cerbos knows ten fixed resource kinds (constants in
 `packages/authz/src/resource-kinds.ts`). Blueprints do not get a kind each:
 the blueprint is an attribute of the entity resource. Change
 [`043-identity-lifecycle-and-org-admin`](../../openspec/changes/archive/2026-10-14-043-identity-lifecycle-and-org-admin/design.md)
-(D3) added `service_account` and `credential`, and change `045` (D6) added
-`organization`.
+(D3) added `service_account` and `credential`, change `045` (D6) added
+`organization`, and change `047` (D7) added `blueprint_layout`, `saved_view` and
+`organization_appearance`.
 
-| Kind                | What it stands for                                       | Attributes sent to Cerbos                                                                                                 |
-| ------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| `catalog_blueprint` | A blueprint (a tenant-defined type)                      | `tenantId`                                                                                                                |
-| `catalog_entity`    | An entity of any blueprint                               | `tenantId`, `blueprintId`, `ownerTeam` (absent when the entity has no owner, never null), `createdBy`, `locked`           |
-| `team`              | A team (the `_team` system blueprint)                    | `tenantId`                                                                                                                |
-| `user`              | A user (the `_user` system blueprint)                    | `tenantId`. The identity operations also send `accountKind`, and `portRole` and `moderatedBlueprints` when they are known |
-| `service_account`   | A service account (a `_user` of `accountKind` `service`) | `tenantId`, `accountKind` (always `service` for a valid target)                                                           |
-| `credential`        | An organization API credential (a Better Auth `apikey`)  | `tenantId`                                                                                                                |
-| `organization`      | The organization (the tenant) itself                     | `tenantId` (always the host tenant)                                                                                       |
+| Kind                      | What it stands for                                       | Attributes sent to Cerbos                                                                                                                    |
+| ------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog_blueprint`       | A blueprint (a tenant-defined type)                      | `tenantId`                                                                                                                                   |
+| `catalog_entity`          | An entity of any blueprint                               | `tenantId`, `blueprintId`, `ownerTeam` (absent when the entity has no owner, never null), `createdBy`, `locked`                              |
+| `team`                    | A team (the `_team` system blueprint)                    | `tenantId`                                                                                                                                   |
+| `user`                    | A user (the `_user` system blueprint)                    | `tenantId`. The identity operations also send `accountKind`, and `portRole` and `moderatedBlueprints` when they are known                    |
+| `service_account`         | A service account (a `_user` of `accountKind` `service`) | `tenantId`, `accountKind` (always `service` for a valid target)                                                                              |
+| `credential`              | An organization API credential (a Better Auth `apikey`)  | `tenantId`                                                                                                                                   |
+| `organization`            | The organization (the tenant) itself                     | `tenantId` (always the host tenant)                                                                                                          |
+| `blueprint_layout`        | The page layout of one blueprint                         | `tenantId`, `blueprintId`                                                                                                                    |
+| `saved_view`              | A saved view of one blueprint                            | `tenantId`, `blueprintId`, `visibility` (`personal` or `shared`), `viewOwnerId` (personal views only). `views.list` sends no view attribute. |
+| `organization_appearance` | The name, icon and announcement of the organization      | `tenantId`                                                                                                                                   |
 
 For the identity kinds the attributes describe the target, resolved on the
 server (D14): `tenantId` is the target's real tenant, never the caller's
@@ -375,7 +379,10 @@ account) for a status change, a service-account deletion and an SSO link or
 unlink, the `apikey` id for rotate and revoke, and the host tenant id for
 `identity.organization.delete`, which resolves with no lookup and never from
 input. An email is never a
-resource id, so it never reaches Cerbos's decision log.
+resource id, so it never reaches Cerbos's decision log. The resource id of a
+layout is the blueprint identifier, the one of a view is its UUID, and the one of
+the appearance is a literal. For a view, the blueprint, the visibility and the
+owner come from the stored row, never from the request.
 
 The principal carries `tenantId`, `roles`, `teams` and `moderatedBlueprints`.
 It is filled only by `resolveContext`. A missing or empty principal is a
@@ -409,15 +416,18 @@ and imports the `same_tenant` derived role, so a rule that forgets a tenant
 check still cannot cross tenants. Tenancy is a plain attribute, not a Cerbos
 scope ([ADR-0015](../adr/0015-cerbos-dynamic-context-not-scoped-policies.md)).
 
-| Kind                | `admin`  | `member`                                                                                                                                                                                         |
-| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `catalog_blueprint` | All      | `view`, `list`                                                                                                                                                                                   |
-| `catalog_entity`    | All      | `view`, `list` on every entity of the tenant. `create` and `update` when the entity has no owner team. `delete` only where `createdBy` is the principal. Everything the derived roles below add. |
-| `team`              | All      | `view`, `list`                                                                                                                                                                                   |
-| `user`              | All      | `view`, `list`                                                                                                                                                                                   |
-| `service_account`   | All      | None                                                                                                                                                                                             |
-| `credential`        | All      | None                                                                                                                                                                                             |
-| `organization`      | `delete` | None                                                                                                                                                                                             |
+| Kind                      | `admin`                                                     | `member`                                                                                                                                                                                         |
+| ------------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `catalog_blueprint`       | All                                                         | `view`, `list`                                                                                                                                                                                   |
+| `catalog_entity`          | All                                                         | `view`, `list` on every entity of the tenant. `create` and `update` when the entity has no owner team. `delete` only where `createdBy` is the principal. Everything the derived roles below add. |
+| `team`                    | All                                                         | `view`, `list`                                                                                                                                                                                   |
+| `user`                    | All                                                         | `view`, `list`                                                                                                                                                                                   |
+| `service_account`         | All                                                         | None                                                                                                                                                                                             |
+| `credential`              | All                                                         | None                                                                                                                                                                                             |
+| `organization`            | `delete`                                                    | None                                                                                                                                                                                             |
+| `blueprint_layout`        | All                                                         | `view`. `update` and `delete` on a blueprint they moderate.                                                                                                                                      |
+| `saved_view`              | `list`. All on shared views and on their own personal ones. | `list`. `view` on shared views, and all on their own personal ones. All on the shared views of a blueprint they moderate.                                                                        |
+| `organization_appearance` | `view`, `update`                                            | `view`                                                                                                                                                                                           |
 
 The new content of change 043 on `user` is two explicit `EFFECT_DENY` rules
 (an allow cannot narrow the admin's `*`): `updateStatus` is denied when the
@@ -435,7 +445,16 @@ Change 045 adds `organization` with the single action `delete`, admin only.
 cross-tenant deny, imports `same_tenant` and allows `delete` to that derived
 role only when the principal has the `admin` role. It reads no other attribute.
 
-Derived roles on `catalog_entity`:
+Change 047 adds the three kinds that decide how the catalog looks, never who can
+read it. A personal view is closed to everyone but its owner, administrators
+included: the query leaves it out first, so the answer is `CATALOG_NOT_FOUND`,
+and Cerbos repeats the rule. Cerbos compares the id of the owner only. The type of
+the owner is compared in the query, because the principal has no actor type.
+No step-up applies: none of these operations gives access or
+destroys catalog data ([ADR-0033](../adr/0033-catalog-customization-storage.md)).
+
+Derived roles on `catalog_entity`. `moderates_blueprint` is also used by
+`blueprint_layout` and, for shared views, by `saved_view`:
 
 | Derived role          | Condition                                                              | Grants                               |
 | --------------------- | ---------------------------------------------------------------------- | ------------------------------------ |
@@ -456,31 +475,41 @@ with `pnpm policy:compile`, and every policy change is a Checkpoint 3 review.
 
 ### Action each operation asks for
 
-| Operation                                                            | Kind                | Cerbos action                                             |
-| -------------------------------------------------------------------- | ------------------- | --------------------------------------------------------- |
-| `blueprints.create`                                                  | `catalog_blueprint` | `create`                                                  |
-| `blueprints.get`                                                     | `catalog_blueprint` | `view`                                                    |
-| `blueprints.list`                                                    | `catalog_blueprint` | `list`                                                    |
-| `blueprints.update`                                                  | `catalog_blueprint` | `update`                                                  |
-| `blueprints.delete`                                                  | `catalog_blueprint` | `delete`                                                  |
-| `entities.create`                                                    | `catalog_entity`    | `create`                                                  |
-| `entities.get`, `entities.listRelated`                               | `catalog_entity`    | `view`                                                    |
-| `entities.list`                                                      | `catalog_entity`    | `list` (a query plan folded into the tenant-scoped query) |
-| `entities.upsert`, `entities.writeStatus`                            | `catalog_entity`    | `update`                                                  |
-| `entities.delete`                                                    | `catalog_entity`    | `delete`                                                  |
-| `identity.users.create`                                              | `user`              | `create`                                                  |
-| `identity.users.invite`                                              | `user`              | `invite`                                                  |
-| `identity.users.cancelInvitation`, `identity.users.resendInvitation` | `user`              | `invite`                                                  |
-| `identity.users.setStatus`                                           | `user`              | `updateStatus`                                            |
-| `identity.users.linkSsoAccount`, `identity.users.unlinkSsoAccount`   | `user`              | `update`                                                  |
-| `identity.users.resetMfa`                                            | `user`              | `resetMfa`                                                |
-| `identity.serviceAccounts.create`                                    | `service_account`   | `create`                                                  |
-| `identity.serviceAccounts.delete`                                    | `service_account`   | `delete`                                                  |
-| `identity.credentials.list`                                          | `credential`        | `list`                                                    |
-| `identity.credentials.create`                                        | `credential`        | `create`                                                  |
-| `identity.credentials.rotate`                                        | `credential`        | `rotate`                                                  |
-| `identity.credentials.revoke`                                        | `credential`        | `revoke`                                                  |
-| `identity.organization.delete`                                       | `organization`      | `delete`                                                  |
+| Operation                                                            | Kind                      | Cerbos action                                             |
+| -------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------- |
+| `blueprints.create`                                                  | `catalog_blueprint`       | `create`                                                  |
+| `blueprints.get`                                                     | `catalog_blueprint`       | `view`                                                    |
+| `blueprints.list`                                                    | `catalog_blueprint`       | `list`                                                    |
+| `blueprints.update`                                                  | `catalog_blueprint`       | `update`                                                  |
+| `blueprints.delete`                                                  | `catalog_blueprint`       | `delete`                                                  |
+| `entities.create`                                                    | `catalog_entity`          | `create`                                                  |
+| `entities.get`, `entities.listRelated`                               | `catalog_entity`          | `view`                                                    |
+| `entities.list`                                                      | `catalog_entity`          | `list` (a query plan folded into the tenant-scoped query) |
+| `entities.upsert`, `entities.writeStatus`                            | `catalog_entity`          | `update`                                                  |
+| `entities.delete`                                                    | `catalog_entity`          | `delete`                                                  |
+| `layouts.get`                                                        | `blueprint_layout`        | `view`                                                    |
+| `layouts.set`                                                        | `blueprint_layout`        | `update`                                                  |
+| `layouts.reset`                                                      | `blueprint_layout`        | `delete`                                                  |
+| `views.list`                                                         | `saved_view`              | `list`                                                    |
+| `views.create`                                                       | `saved_view`              | `create`                                                  |
+| `views.get`                                                          | `saved_view`              | `view`                                                    |
+| `views.update`                                                       | `saved_view`              | `update`                                                  |
+| `views.delete`                                                       | `saved_view`              | `delete`                                                  |
+| `appearance.get`                                                     | `organization_appearance` | `view`                                                    |
+| `appearance.set`                                                     | `organization_appearance` | `update`                                                  |
+| `identity.users.create`                                              | `user`                    | `create`                                                  |
+| `identity.users.invite`                                              | `user`                    | `invite`                                                  |
+| `identity.users.cancelInvitation`, `identity.users.resendInvitation` | `user`                    | `invite`                                                  |
+| `identity.users.setStatus`                                           | `user`                    | `updateStatus`                                            |
+| `identity.users.linkSsoAccount`, `identity.users.unlinkSsoAccount`   | `user`                    | `update`                                                  |
+| `identity.users.resetMfa`                                            | `user`                    | `resetMfa`                                                |
+| `identity.serviceAccounts.create`                                    | `service_account`         | `create`                                                  |
+| `identity.serviceAccounts.delete`                                    | `service_account`         | `delete`                                                  |
+| `identity.credentials.list`                                          | `credential`              | `list`                                                    |
+| `identity.credentials.create`                                        | `credential`              | `create`                                                  |
+| `identity.credentials.rotate`                                        | `credential`              | `rotate`                                                  |
+| `identity.credentials.revoke`                                        | `credential`              | `revoke`                                                  |
+| `identity.organization.delete`                                       | `organization`            | `delete`                                                  |
 
 The identity actions are all gated to the `admin` role. The public
 invitation acceptance and the two password-reset routes are not `identity.*`

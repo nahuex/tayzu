@@ -91,7 +91,7 @@ import {
   type SpanContract,
 } from './contract.js';
 
-/** Design.md, "Observability contract" -> the 17 spans table (16 from 001, plus 003's catalog.entity.search), transcribed verbatim. */
+/** Design.md, "Observability contract" -> the 27 spans table (16 from 001, 003's catalog.entity.search and the 10 of 047), transcribed verbatim. */
 const DESIGN_SPANS: readonly SpanContract[] = [
   {
     name: 'catalog.blueprint.create',
@@ -196,6 +196,68 @@ const DESIGN_SPANS: readonly SpanContract[] = [
     ],
     conditionalAttributes: ['tayzu.catalog.result.count'],
   },
+  // 047-catalog-ui-customization design, Spans table: the ten customization spans. The
+  // visibility is recorded where one view is known, so never on a list.
+  {
+    name: 'catalog.layout.get',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.layout.set',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.layout.reset',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.view.list',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.view.get',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.view.visibility'],
+  },
+  {
+    name: 'catalog.view.create',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.view.visibility'],
+  },
+  {
+    name: 'catalog.view.update',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.view.visibility'],
+  },
+  {
+    name: 'catalog.view.delete',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.view.visibility'],
+  },
+  {
+    name: 'catalog.appearance.get',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.appearance.set',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: [],
+  },
   {
     name: 'catalog.schema.compile',
     kind: 'child',
@@ -299,6 +361,8 @@ const DESIGN_LOG_EVENTS: readonly LogEventContract[] = [
       'tayzu.catalog.resource.identifier',
       'tayzu.catalog.version',
       'tayzu.catalog.change_event.seq',
+      // 047 design D9: present only for a `saved_view`.
+      'tayzu.catalog.view.visibility',
     ],
   },
   {
@@ -374,7 +438,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Spans', () => {
-    it('declares exactly the 17 spans design.md names (003 adds catalog.entity.search), no more and no fewer', () => {
+    it('declares exactly the 27 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans), no more and no fewer', () => {
       expect(SPANS.map((span) => span.name).sort()).toEqual(
         DESIGN_SPANS.map((span) => span.name).sort(),
       );

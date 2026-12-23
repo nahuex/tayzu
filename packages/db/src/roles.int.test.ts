@@ -15,13 +15,15 @@
  *   assertion, so existence is checked first and separately, the same
  *   pattern `schema.int.test.ts` already uses for `tayzu_auth`).
  * - `tayzu_app` holds exactly `SELECT`/`INSERT`/`UPDATE`/`DELETE` on every
- *   catalog table except `catalog_change_event` (design D6's table: "nothing;
+ *   other catalog table (design D6's table: "nothing;
  *   SELECT/INSERT/UPDATE/DELETE on catalog tables only... SELECT/INSERT only
  *   on catalog_change_event") — never `TRUNCATE`, `REFERENCES` or `TRIGGER`.
  * - `tayzu_app` holds exactly `SELECT`/`INSERT` on `catalog_change_event`:
  *   `UPDATE`, `DELETE` and `TRUNCATE` are revoked (spec, "Tenant isolation is
  *   enforced by the database independent of application code": "MUST NOT
  *   hold UPDATE, DELETE, or TRUNCATE on catalog_change_event").
+ * - `tayzu_app` holds exactly `SELECT`/`INSERT`/`UPDATE` on
+ *   `catalog_organization_appearance` (047 design D6, migration `0020`).
  * - Every catalog table has `FORCE ROW LEVEL SECURITY` enabled
  *   (`pg_class.relforcerowsecurity`), not only `ENABLE ROW LEVEL SECURITY`
  *   (task 6.1's own migration, 0006, already sets `ENABLE`; task 6.2 adds
@@ -59,14 +61,19 @@ import { runMigrations } from './index.js';
 /** Every catalog table `packages/catalog/src/persistence/schema.ts` defines. */
 const CATALOG_TABLES = [
   'catalog_blueprint',
+  'catalog_blueprint_layout',
   'catalog_change_event',
   'catalog_entity',
   'catalog_entity_relation',
+  'catalog_organization_appearance',
   'catalog_relation_definition',
+  'catalog_saved_view',
   'catalog_tenant_sequence',
 ] as const;
 
 const CHANGE_EVENT_TABLE = 'catalog_change_event';
+/** No operation deletes an appearance (047 design D6, SEC14; migration `0020`). */
+const APPEARANCE_TABLE = 'catalog_organization_appearance';
 
 const MIGRATOR_ROLE = 'tayzu_migrator';
 const APP_ROLE = 'tayzu_app';
@@ -82,11 +89,14 @@ const ALL_TABLE_PRIVILEGES = [
   'TRIGGER',
 ] as const;
 
-/** `tayzu_app`'s exact privileges on every catalog table except `catalog_change_event`. */
+/** `tayzu_app`'s exact privileges on every catalog table but the two named below. */
 const CRUD_PRIVILEGES = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] as const;
 
 /** `tayzu_app`'s exact privileges on `catalog_change_event` (append-only). */
 const APPEND_ONLY_PRIVILEGES = ['SELECT', 'INSERT'] as const;
+
+/** `tayzu_app`'s exact privileges on `catalog_organization_appearance`. */
+const NO_DELETE_PRIVILEGES = ['SELECT', 'INSERT', 'UPDATE'] as const;
 
 function databaseUrl(): string {
   const url = process.env.DATABASE_URL;
@@ -225,9 +235,9 @@ describe('Postgres roles and grants for catalog tables (task 6.2, design D6)', (
     ).toEqual([{ rolname: APP_ROLE }]);
   });
 
-  it(`\`${APP_ROLE}\` has exactly SELECT, INSERT, UPDATE, DELETE on every catalog table except \`${CHANGE_EVENT_TABLE}\``, async () => {
+  it(`\`${APP_ROLE}\` has exactly SELECT, INSERT, UPDATE, DELETE on every catalog table except \`${CHANGE_EVENT_TABLE}\` and \`${APPEARANCE_TABLE}\``, async () => {
     for (const table of CATALOG_TABLES) {
-      if (table === CHANGE_EVENT_TABLE) {
+      if (table === CHANGE_EVENT_TABLE || table === APPEARANCE_TABLE) {
         continue;
       }
       const granted = await grantedPrivileges(pool, APP_ROLE, table);
@@ -242,6 +252,14 @@ describe('Postgres roles and grants for catalog tables (task 6.2, design D6)', (
 
     expect(granted, `exact privileges of "${APP_ROLE}" on "${CHANGE_EVENT_TABLE}"`).toEqual(
       [...APPEND_ONLY_PRIVILEGES].sort(),
+    );
+  });
+
+  it(`\`${APP_ROLE}\` has exactly SELECT, INSERT, UPDATE on \`${APPEARANCE_TABLE}\` (047 task 4.4)`, async () => {
+    const granted = await grantedPrivileges(pool, APP_ROLE, APPEARANCE_TABLE);
+
+    expect(granted, `exact privileges of "${APP_ROLE}" on "${APPEARANCE_TABLE}"`).toEqual(
+      [...NO_DELETE_PRIVILEGES].sort(),
     );
   });
 

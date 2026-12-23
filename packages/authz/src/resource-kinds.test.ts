@@ -17,6 +17,15 @@ describe('RESOURCE_KINDS', () => {
     expect(RESOURCE_KINDS).toHaveProperty('organization', 'organization');
   });
 
+  /** `047-catalog-ui-customization` task 5.5 (design D7): the three customization resources. */
+  it.each([
+    ['blueprintLayout', 'blueprint_layout'],
+    ['savedView', 'saved_view'],
+    ['organizationAppearance', 'organization_appearance'],
+  ])('has the %s kind, %s', (key, kind) => {
+    expect(RESOURCE_KINDS).toHaveProperty(key, kind);
+  });
+
   it('keeps the four existing kinds', () => {
     expect(RESOURCE_KINDS.catalogBlueprint).toBe('catalog_blueprint');
     expect(RESOURCE_KINDS.catalogEntity).toBe('catalog_entity');

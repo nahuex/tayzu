@@ -12,7 +12,7 @@ export interface ParseSafeInputOptions {
 }
 
 /** Rejected in every key position of catalog input (spec Conventions, "Unsafe keys"). */
-const UNSAFE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+export const UNSAFE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);

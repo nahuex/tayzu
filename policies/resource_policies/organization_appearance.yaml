@@ -1,0 +1,34 @@
+# Resource kind `organization_appearance` (047 design D7, Q14, task 5.4): the
+# organization's display name and banner. Attribute: `tenantId` only; the
+# resource id is a literal, never text of the tenant.
+#
+# The first rule is the explicit cross-tenant deny of 002 D8. Every admin and
+# member reads the appearance and only an admin changes it. It has no blueprint,
+# so the Moderator grant does not apply. No rule allows `delete`: it stays denied
+# by default for everyone.
+---
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  resource: organization_appearance
+  version: default
+  importDerivedRoles:
+    - same_tenant
+  rules:
+    - actions: ['*']
+      effect: EFFECT_DENY
+      roles: ['*']
+      condition:
+        match:
+          expr: R.attr.tenantId != P.attr.tenantId
+    - actions: [view]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"admin" in P.roles || "member" in P.roles'
+    - actions: [update]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"admin" in P.roles'

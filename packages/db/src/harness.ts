@@ -127,13 +127,16 @@ async function withBootstrapLock(client: Client, fn: () => Promise<void>): Promi
   }
 }
 
-/** Every catalog table task 6.1/6.2 already put under `tenant_isolation` RLS. */
+/** Every `catalog_*` table, all under `tenant_isolation` RLS (002 tasks 6.1 and 6.2; 047 task 4.4). */
 const CATALOG_TABLES = [
   'catalog_blueprint',
+  'catalog_blueprint_layout',
   'catalog_change_event',
   'catalog_entity',
   'catalog_entity_relation',
+  'catalog_organization_appearance',
   'catalog_relation_definition',
+  'catalog_saved_view',
   'catalog_tenant_sequence',
 ] as const;
 

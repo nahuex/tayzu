@@ -40,5 +40,43 @@
   },
   "stepUpNotice": {
     "returned": "You are back. Repeat the action to continue."
+  },
+  "announcement": {
+    "source": "Message from your organization",
+    "dismiss": "Dismiss announcement",
+    "level": {
+      "info": "Information",
+      "warning": "Warning",
+      "critical": "Critical"
+    }
+  },
+  "appearance": {
+    "title": "Appearance",
+    "description": "What everyone in your organization sees at the top of the app. \"Tayzu\" is always shown.",
+    "displayName": "Display name",
+    "icon": "Icon",
+    "noIcon": "No icon",
+    "showBanner": "Show an announcement",
+    "textEn": "Text in English",
+    "textEs": "Text in Spanish",
+    "textEsHint": "Optional. Without it, everyone sees the English text.",
+    "level": "Level",
+    "endsAt": "End time",
+    "endsAtHint": "Optional. In your local time.",
+    "save": "Save",
+    "saved": "The appearance was saved.",
+    "conflict": "Someone else changed the appearance while you were editing. Your changes were not saved. Loading the new version replaces what you typed.",
+    "loadNew": "Load the new version",
+    "error": {
+      "load": "The appearance could not be loaded. Try again later.",
+      "server": "The appearance could not be saved. Try again later.",
+      "forbidden": "You are not allowed to change the appearance."
+    },
+    "validation": {
+      "textEnRequired": "Enter the text in English.",
+      "displayName": "Use 1 to 64 characters, on one line.",
+      "text": "Use 1 to 280 characters.",
+      "endsAt": "Enter a complete date and time."
+    }
   }
 }

@@ -5,8 +5,8 @@
  * Each route renders one page slot. `createAppRouter` lays the given pages over the
  * defaults (the real sign-in, forgot-password, reset-password, accept-invitation,
  * change-password, expired-password, MFA enrolment and step-up completion pages, the home
- * page, the catalog table page, the entity page and the search page). Path params may hold
- * `@`, `:` and `=` unencoded, like the API calls of D4, so an entity such as
+ * page, the catalog table page, the entity page, the search page and the appearance
+ * page). Path params may hold `@`, `:` and `=` unencoded, like the API calls of D4, so an entity such as
  * `team@example.com:prod=1` opens. Search params go through `./search-params.js`.
  *
  * Given a `session` source (task 5.8, Q68), every protected route runs the session
@@ -15,7 +15,7 @@
  * route reads a session.
  *
  * Given `shell` sources as well (task 5.9, Q69), the signed-in routes (`/`, the table,
- * the entity page, `/search`) render their page inside the `AppShell` of a pathless
+ * the entity page, `/search`, `/settings/appearance`) render their page inside the `AppShell` of a pathless
  * layout route; the public and gate pages never do. Without them, the layout renders
  * the page alone.
  *
@@ -48,13 +48,13 @@ import { CatalogTablePage } from '../catalog/catalog-table-page.js';
 import { EntityPage } from '../catalog/entity-page.js';
 import { HomePage } from '../catalog/home-page.js';
 import { SearchPage } from '../search/search-page.js';
+import { AppearancePage } from '../settings/appearance-page.js';
 
 import { AppShell, type ShellSources } from './app-shell.js';
 import { AppErrorBoundary, ErrorPage } from './error-boundary.js';
 import { NotFoundPage } from './not-found-page.js';
 import {
   ENTITY_SEARCH_DEFAULTS,
-  TABLE_SEARCH_DEFAULTS,
   entitySearchSchema,
   gatePageSearchSchema,
   omitDefaultReturnTo,
@@ -83,6 +83,7 @@ export const PAGE_NAMES = [
   'catalogTable',
   'entity',
   'search',
+  'settingsAppearance',
 ] as const;
 
 export type PageName = (typeof PAGE_NAMES)[number];
@@ -109,6 +110,7 @@ const DEFAULT_PAGES: AppPageOptions = {
   catalogTable: CatalogTablePage,
   entity: EntityPage,
   search: SearchPage,
+  settingsAppearance: AppearancePage,
   passwordExpired: PasswordExpiredPage,
 };
 
@@ -223,7 +225,6 @@ function buildRouteTree(
         getParentRoute: () => shellRoute,
         path: 'catalog/$blueprint',
         validateSearch: tableSearchSchema,
-        search: { middlewares: [stripSearchParams(TABLE_SEARCH_DEFAULTS)] },
         beforeLoad: guard('/catalog/$blueprint'),
         component: routeComponent(pages.catalogTable),
       }),
@@ -241,6 +242,12 @@ function buildRouteTree(
         validateSearch: searchPageSearchSchema,
         beforeLoad: guard('/search'),
         component: routeComponent(pages.search),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'settings/appearance',
+        beforeLoad: guard('/settings/appearance'),
+        component: routeComponent(pages.settingsAppearance),
       }),
     ]),
   ]);

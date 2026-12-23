@@ -71,8 +71,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import https from 'node:https';
+import * as propertySchemaModule from './property-schema.js';
 import { parsePropertyDefinition } from './property-schema.js';
 import { isCatalogError } from './errors.js';
+import { defaultCatalogLimits } from './limits.js';
 
 const PATH = '/schema/properties/docs';
 const TITLE = { en: 'Title' };
@@ -204,6 +206,244 @@ describe('other disallowed JSON Schema constructs are rejected with a JSON-Point
     expectRejected(
       { type: 'array', title: TITLE, items: { type: 'object' } },
       `${PATH}/items/type`,
+    );
+  });
+});
+
+/** The ten names of the palette (047 design D3). */
+const PALETTE = [
+  'blue',
+  'teal',
+  'green',
+  'yellow',
+  'orange',
+  'red',
+  'pink',
+  'purple',
+  'brown',
+  'gray',
+];
+
+describe('"icon" on a property definition (047 task 2.1; design D2)', () => {
+  const MAX_LENGTH = defaultCatalogLimits.icon.maxLength;
+
+  it.each([
+    ['string', { type: 'string', title: TITLE }],
+    ['number', { type: 'number', title: TITLE }],
+    ['integer', { type: 'integer', title: TITLE }],
+    ['boolean', { type: 'boolean', title: TITLE }],
+    ['array', { type: 'array', title: TITLE, items: { type: 'string' } }],
+    ['object', { type: 'object', title: TITLE }],
+  ])('is accepted and returned on a property of type %s', (_type, definition) => {
+    const withIcon = { ...definition, icon: 'rocket' };
+
+    expect(parsePropertyDefinition(withIcon, PATH)).toEqual(withIcon);
+  });
+
+  it('has the same length limit as the icon of a blueprint', () => {
+    expect(MAX_LENGTH).toBe(64);
+    const longest = { type: 'string', title: TITLE, icon: 'a'.repeat(MAX_LENGTH) };
+
+    expect(parsePropertyDefinition(longest, PATH)).toEqual(longest);
+    expectRejected({ ...longest, icon: 'a'.repeat(MAX_LENGTH + 1) }, `${PATH}/icon`);
+  });
+
+  it.each([
+    ['a number', 7],
+    ['null', null],
+    ['an array', ['rocket']],
+    ['an object', { name: 'rocket' }],
+  ])('is rejected when it is %s', (_name, icon) => {
+    const valid = { type: 'string', title: TITLE, icon: 'rocket' };
+
+    expect(parsePropertyDefinition(valid, PATH)).toEqual(valid);
+    expectRejected({ ...valid, icon }, `${PATH}/icon`);
+  });
+
+  it.each(['rocket', 'server', 'gauge', 'git-branch', 'Rocket', 'not-an-icon'])(
+    'accepts the name %s',
+    (icon) => {
+      const definition = { type: 'string', title: TITLE, icon };
+
+      expect(parsePropertyDefinition(definition, PATH)).toEqual(definition);
+    },
+  );
+
+  it.each([
+    ['empty', ''],
+    ['blank', ' \t '],
+    ['a name with a null character', 'rocket\u0000'],
+    ['a name with a line break', 'roc\nket'],
+    ['a name with a C1 control character', 'roc\u0085ket'],
+    ['a name with an unpaired high surrogate', 'rocket\ud800'],
+    ['a name with an unpaired low surrogate', '\udc00rocket'],
+    // Design D6: the characters that hide or turn text.
+    ...[
+      0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200b, 0x2060,
+      0xfeff,
+    ].map((code) => [
+      `a name with U+${code.toString(16).toUpperCase()}`,
+      `roc${String.fromCodePoint(code)}ket`,
+    ]),
+  ])('is rejected when it is %s (task 14.3)', (_name, icon) => {
+    expectRejected({ type: 'string', title: TITLE, icon }, `${PATH}/icon`);
+  });
+
+  it('is not a keyword of the items of an array', () => {
+    const valid = { type: 'array', title: TITLE, icon: 'rocket', items: { type: 'string' } };
+
+    expect(parsePropertyDefinition(valid, PATH)).toEqual(valid);
+    expectRejected({ ...valid, items: { type: 'string', icon: 'rocket' } }, `${PATH}/items/icon`);
+  });
+});
+
+describe('"enumColors" on a property definition (047 task 2.2; design D3)', () => {
+  /** Where the keyword may appear: on the property itself, or on the `items` of an array. */
+  const PLACES = [
+    {
+      place: 'a property',
+      colorsPath: `${PATH}/enumColors`,
+      build: (keywords: Record<string, unknown>): unknown => ({ title: TITLE, ...keywords }),
+    },
+    {
+      place: 'array items',
+      colorsPath: `${PATH}/items/enumColors`,
+      build: (keywords: Record<string, unknown>): unknown => ({
+        type: 'array',
+        title: TITLE,
+        items: keywords,
+      }),
+    },
+  ];
+
+  /** `JSON.parse`, unlike an object literal, makes `__proto__` an own key. */
+  function colorsWithKey(key: string): unknown {
+    return JSON.parse(`{ ${JSON.stringify(key)}: "red" }`);
+  }
+
+  /** Exactly one issue, at `colorsPath`, and none of `secrets` anywhere in the error. */
+  function expectColorsRejected(value: unknown, colorsPath: string, secrets: string[] = []): void {
+    let caught: unknown;
+    try {
+      parsePropertyDefinition(value, PATH);
+    } catch (error) {
+      caught = error;
+    }
+    if (!isCatalogError(caught)) throw new Error('expected a CatalogError', { cause: caught });
+    expect(caught.code).toBe('CATALOG_VALIDATION_FAILED');
+    expect(caught.issues?.map((issue) => issue.path)).toEqual([colorsPath]);
+    const serialized = JSON.stringify({
+      message: caught.message,
+      issues: caught.issues,
+      details: caught.details,
+    });
+    for (const secret of secrets) expect(serialized).not.toContain(secret);
+  }
+
+  it('exports the palette of ten colors as ENUM_COLORS', () => {
+    const exported = (propertySchemaModule as Record<string, unknown>)['ENUM_COLORS'];
+
+    expect(exported).toBeDefined();
+    expect([...(exported as Iterable<string>)].sort()).toEqual([...PALETTE].sort());
+  });
+
+  describe.each(PLACES)('on $place', ({ build, colorsPath }) => {
+    const VALID = { type: 'string', enum: ['low', 'high'], enumColors: { high: 'red' } };
+
+    /** The valid definition is accepted, so a rejection is due to the changed keyword only. */
+    function expectValidAccepted(): void {
+      expect(parsePropertyDefinition(build(VALID), PATH)).toEqual(build(VALID));
+    }
+
+    it('Colors on an enum', () => {
+      expectValidAccepted();
+    });
+
+    it.each(PALETTE)('accepts the color %s', (color) => {
+      const definition = build({ ...VALID, enumColors: { low: color } });
+
+      expect(parsePropertyDefinition(definition, PATH)).toEqual(definition);
+    });
+
+    it.each([
+      [
+        'number',
+        { type: 'number', enum: [0.5, -1, 10], enumColors: { '0.5': 'red', '-1': 'blue' } },
+      ],
+      ['integer', { type: 'integer', enum: [1, 2], enumColors: { '1': 'green', '2': 'gray' } }],
+    ])('accepts the values of a %s enum, written as strings', (_type, keywords) => {
+      expect(parsePropertyDefinition(build(keywords), PATH)).toEqual(build(keywords));
+    });
+
+    it('A color for a value that is not in the enum', () => {
+      expectValidAccepted();
+      expectColorsRejected(
+        build({ ...VALID, enumColors: { high: 'red', medium: 'blue' } }),
+        colorsPath,
+        ['medium', 'blue'],
+      );
+    });
+
+    it('rejects a number key that is not how the enum value is written', () => {
+      const valid = { type: 'number', enum: [1], enumColors: { '1': 'red' } };
+
+      expect(parsePropertyDefinition(build(valid), PATH)).toEqual(build(valid));
+      expectColorsRejected(build({ ...valid, enumColors: { '1.0': 'red' } }), colorsPath, ['1.0']);
+    });
+
+    it.each([
+      ['a name outside the palette', 'magenta'],
+      ['a name in another case', 'Red'],
+      ['a CSS color', '#ff0000'],
+      ['the name of an inherited member', 'toString'],
+      ['a number', 1234],
+      ['null', null],
+      ['an array with a color', ['red']],
+    ])('rejects a color that is %s', (_name, color) => {
+      expectValidAccepted();
+      expectColorsRejected(
+        build({ ...VALID, enumColors: { high: color } }),
+        colorsPath,
+        typeof color === 'string' ? ['high', color] : ['high'],
+      );
+    });
+
+    it('rejects colors without an enum', () => {
+      expectValidAccepted();
+      expectColorsRejected(build({ type: 'string', enumColors: { high: 'red' } }), colorsPath, [
+        'high',
+      ]);
+      expectColorsRejected(build({ type: 'integer', enumColors: { '1': 'red' } }), colorsPath);
+    });
+
+    it('rejects colors on a type that has no enum', () => {
+      expectValidAccepted();
+      expectColorsRejected(build({ type: 'boolean', enumColors: { true: 'red' } }), colorsPath);
+    });
+
+    it.each([
+      ['an array', ['red']],
+      ['an empty array', []],
+      ['a string', 'red'],
+      ['a number', 1],
+      ['null', null],
+    ])('rejects colors that are %s, not an object', (_name, enumColors) => {
+      expectValidAccepted();
+      expectColorsRejected(build({ ...VALID, enumColors }), colorsPath);
+    });
+
+    it.each(['__proto__', 'constructor', 'prototype'])(
+      'An unsafe key in the colors: %s, even when the enum holds that text',
+      (key) => {
+        expectValidAccepted();
+        const enumColors = colorsWithKey(key);
+        expect(Object.keys(enumColors as object)).toEqual([key]);
+
+        expectColorsRejected(build({ ...VALID, enumColors }), colorsPath, [key]);
+        expectColorsRejected(build({ ...VALID, enum: ['low', key], enumColors }), colorsPath, [
+          key,
+        ]);
+      },
     );
   });
 });

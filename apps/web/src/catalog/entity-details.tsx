@@ -2,24 +2,35 @@
  * The entity page's Details tab (design D13, Q82 and Q86).
  *
  * Two regions side by side, Spec and Status, each labelled by its level-2 heading. Spec
- * is a description list of every property of `schema.properties`, in the order the API
- * returns them (never sorted), with full values: no truncation, and markdown rendered
- * whole by the safe renderer. Status, when the entity has one, lists the properties of
- * `statusSchema.properties` the same way, then the whole status's observed generation,
+ * is a description list of the properties of `schema.properties`, with full values: no
+ * truncation, and markdown rendered whole by the safe renderer. Status, when the entity
+ * has one, lists the properties of `statusSchema.properties` the same way, then the whole status's observed generation,
  * source and observed time, once each. A status schema is its own property schema, so
  * status values are never paired with spec values by key. With no status, the region
  * shows a note and no term.
+ *
+ * The blueprint's layout says the order of the properties and which ones are left out
+ * (047 design D4 and D8); with none, every property is shown in the order the API returns
+ * them. "Show all properties" shows the rest in their place, and "Edit layout" is there
+ * for who may change the layout, as the API says.
  */
-import { useId, type ReactNode } from 'react';
+import { CheckIcon, EyeIcon, Settings2Icon } from 'lucide-react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+
+import { Button } from '@/components/ui/button';
 
 import type { ApiClient } from '../api/client.js';
 import { localizedText, type Locale } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
+import { PropertyLabel } from '../lib/icons/icon-text.js';
 
 import { PropertyValue } from './cells.js';
 import type { PropertyDefinition } from './columns.js';
+import { EntityLayoutDialog } from './entity-layout-dialog.js';
 import { Field } from './field.js';
+import type { LayoutAnswer, ShownItem } from './resolve-columns.js';
+import { propertyName, resolveDetails } from './resolve-details.js';
 
 type Blueprint = Awaited<ReturnType<ApiClient['blueprints']['get']>>;
 type Entity = Awaited<ReturnType<ApiClient['entities']['get']>>;
@@ -29,20 +40,38 @@ function valueOf(values: Readonly<Record<string, unknown>>, key: string): unknow
   return Object.hasOwn(values, key) ? values[key] : undefined;
 }
 
-/** One `Field` per property of `properties`, in the order the API returns them. */
+/** Whether the page shows `value` as "No value". */
+function isEmpty(value: unknown): boolean {
+  return value === undefined || value === null || (Array.isArray(value) && value.length === 0);
+}
+
+/** One `Field` per item of `items`, in their order. */
 function PropertyFields(props: {
+  readonly items: readonly ShownItem[];
   readonly properties: Readonly<Record<string, PropertyDefinition>>;
   readonly values: Readonly<Record<string, unknown>>;
   readonly locale: Locale;
 }): React.JSX.Element {
-  const { properties, values, locale } = props;
+  const { items, properties, values, locale } = props;
   return (
     <>
-      {Object.entries(properties).map(([key, definition]) => (
-        <Field key={key} label={localizedText(definition.title, locale)}>
-          <PropertyValue value={valueOf(values, key)} schema={definition} locale={locale} full />
-        </Field>
-      ))}
+      {items.map(({ id }) => {
+        const name = propertyName(id);
+        const definition = properties[name];
+        if (definition === undefined) return null;
+        return (
+          <Field
+            key={id}
+            label={
+              <PropertyLabel icon={definition.icon}>
+                {localizedText(definition.title, locale)}
+              </PropertyLabel>
+            }
+          >
+            <PropertyValue value={valueOf(values, name)} schema={definition} locale={locale} full />
+          </Field>
+        );
+      })}
     </>
   );
 }
@@ -67,42 +96,115 @@ function Section(props: {
 export function EntityDetails(props: {
   readonly blueprint: Blueprint;
   readonly entity: Entity;
+  /** The answer of `layouts.get`, or `undefined` when it could not be read. */
+  readonly layout: LayoutAnswer | undefined;
   readonly locale: Locale;
 }): React.JSX.Element {
-  const { blueprint, entity, locale } = props;
+  const { blueprint, entity, layout, locale } = props;
   const { t } = useTranslation('catalog');
+  const [isShowingAll, setShowingAll] = useState(false);
+  const [isEditing, setEditing] = useState(false);
+  const editRef = useRef<HTMLButtonElement>(null);
   const status = entity.status;
+
+  const details = resolveDetails({ blueprint, layout });
+  const defaultItems = (
+    items: readonly ShownItem[],
+    values: Readonly<Record<string, unknown>>,
+  ): readonly ShownItem[] =>
+    items.filter(
+      ({ id, hidden }) =>
+        !hidden && !(details.hideEmpty && isEmpty(valueOf(values, propertyName(id)))),
+    );
+  const all = { spec: details.spec, status: status === null ? [] : details.status };
+  const byDefault = {
+    spec: defaultItems(all.spec, entity.spec.properties),
+    status: defaultItems(all.status, status?.properties ?? {}),
+  };
+  const leftOut =
+    all.spec.length + all.status.length - byDefault.spec.length - byDefault.status.length;
+  const shown = isShowingAll ? all : byDefault;
+
   return (
-    <div className="grid gap-6 pt-4 md:grid-cols-2">
-      <Section title={t('entity.details.spec.title')}>
-        <dl className="flex flex-col gap-3 text-sm">
-          <PropertyFields
-            properties={blueprint.schema.properties}
-            values={entity.spec.properties}
-            locale={locale}
-          />
-        </dl>
-      </Section>
-      <Section title={t('entity.details.status.title')}>
-        {status === null ? (
-          <p className="text-sm text-muted-foreground">{t('entity.details.status.none')}</p>
-        ) : (
+    <div className="relative flex flex-col items-start gap-4 pt-4">
+      {layout?.canUpdate === true && (
+        <>
+          {/* On the line of the first heading, so that it takes no line of its own. */}
+          <Button
+            ref={editRef}
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-haspopup="dialog"
+            className="absolute top-3.5 right-0 text-muted-foreground"
+            onClick={() => {
+              setEditing(true);
+            }}
+          >
+            <Settings2Icon aria-hidden="true" />
+            {t('entity.layout.edit')}
+          </Button>
+          {isEditing && (
+            <EntityLayoutDialog
+              blueprint={blueprint}
+              layout={layout}
+              locale={locale}
+              onClose={() => {
+                setEditing(false);
+              }}
+              triggerRef={editRef}
+            />
+          )}
+        </>
+      )}
+      <div className="grid w-full gap-6 md:grid-cols-2">
+        <Section title={t('entity.details.spec.title')}>
           <dl className="flex flex-col gap-3 text-sm">
             <PropertyFields
-              properties={blueprint.statusSchema?.properties ?? {}}
-              values={status.properties}
+              items={shown.spec}
+              properties={blueprint.schema.properties}
+              values={entity.spec.properties}
               locale={locale}
             />
-            <Field label={t('entity.details.status.observedGeneration')}>
-              {String(status.observedGeneration)}
-            </Field>
-            <Field label={t('entity.details.status.source')}>{status.source}</Field>
-            <Field label={t('entity.details.status.observedAt')}>
-              {formatDate(status.observedAt, locale)}
-            </Field>
           </dl>
-        )}
-      </Section>
+        </Section>
+        <Section title={t('entity.details.status.title')}>
+          {status === null ? (
+            <p className="text-sm text-muted-foreground">{t('entity.details.status.none')}</p>
+          ) : (
+            <dl className="flex flex-col gap-3 text-sm">
+              <PropertyFields
+                items={shown.status}
+                properties={blueprint.statusSchema?.properties ?? {}}
+                values={status.properties}
+                locale={locale}
+              />
+              <Field label={t('entity.details.status.observedGeneration')}>
+                {String(status.observedGeneration)}
+              </Field>
+              <Field label={t('entity.details.status.source')}>{status.source}</Field>
+              <Field label={t('entity.details.status.observedAt')}>
+                {formatDate(status.observedAt, locale)}
+              </Field>
+            </dl>
+          )}
+        </Section>
+      </div>
+      {leftOut > 0 && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-pressed={isShowingAll}
+          className="-ml-2.5 text-muted-foreground aria-pressed:bg-muted aria-pressed:text-foreground"
+          onClick={() => {
+            setShowingAll(!isShowingAll);
+          }}
+        >
+          {isShowingAll ? <CheckIcon aria-hidden="true" /> : <EyeIcon aria-hidden="true" />}
+          {t('entity.details.showAll', { count: leftOut })}
+        </Button>
+      )}
     </div>
   );
 }

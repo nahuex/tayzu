@@ -264,6 +264,69 @@ async function readMarker(tenantId: string): Promise<Marker | undefined> {
   return rows[0];
 }
 
+/** The tables of 047 (migration `0020`), fixed literals. */
+const CUSTOMIZATION_TABLES = [
+  'catalog_blueprint_layout',
+  'catalog_saved_view',
+  'catalog_organization_appearance',
+] as const;
+
+type CustomizationRows = Record<(typeof CUSTOMIZATION_TABLES)[number], unknown[]>;
+
+/** Every customization row of `tenantId`, in full. */
+async function customizationRows(tenantId: string): Promise<CustomizationRows> {
+  const owner = await getOwnerPool();
+  const found: CustomizationRows = {
+    catalog_blueprint_layout: [],
+    catalog_saved_view: [],
+    catalog_organization_appearance: [],
+  };
+  for (const table of CUSTOMIZATION_TABLES) {
+    const { rows } = await owner.query<{ row: unknown }>(
+      `select to_jsonb(t) as row from ${table} t where tenant_id = $1 order by to_jsonb(t)::text`,
+      [tenantId],
+    );
+    found[table] = rows.map(({ row }) => row);
+  }
+  return found;
+}
+
+/** A display name and a banner. */
+async function seedAppearance(tenantId: string): Promise<void> {
+  await ownerQuery(
+    `insert into catalog_organization_appearance
+       (tenant_id, display_name, banner, version, updated_at, updated_by_type, updated_by_id)
+     values ($1, 'Acme', '{"text":{"en":"Maintenance"},"level":"info"}'::jsonb, 1, now(), 'user', $2)`,
+    [tenantId, `actor-${randomUUID()}`],
+  );
+}
+
+/** A layout, a shared view and a personal view of the tenant's blueprint, and its appearance. */
+async function seedCustomization(tenantId: string): Promise<void> {
+  const actorId = `actor-${randomUUID()}`;
+  await ownerQuery(
+    `insert into catalog_blueprint_layout
+       (tenant_id, blueprint_id, layout, version, updated_at, updated_by_type, updated_by_id)
+     select tenant_id, id, '{}'::jsonb, 1, now(), 'user', $2
+       from catalog_blueprint where tenant_id = $1`,
+    [tenantId, actorId],
+  );
+  for (const [ownerType, ownerId] of [
+    [null, null],
+    ['user', actorId],
+  ]) {
+    await ownerQuery(
+      `insert into catalog_saved_view
+         (id, tenant_id, blueprint_id, owner_type, owner_id, name, config, version,
+          created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+       select $2, tenant_id, id, $3, $4, 'View', '{}'::jsonb, 1, now(), 'user', $5, now(), 'user', $5
+         from catalog_blueprint where tenant_id = $1`,
+      [tenantId, randomUUID(), ownerType, ownerId, actorId],
+    );
+  }
+  await seedAppearance(tenantId);
+}
+
 async function expectUntouched(tenant: SeededTenant): Promise<void> {
   expect(await presentAuthRows(tenant), 'every auth row stays').toEqual([
     'organization',
@@ -545,6 +608,76 @@ function countingPool(pool: Pool, onUse: () => void): Pool {
     },
   });
 }
+
+/**
+ * 047 task 4.5, spec `org-deletion-and-data-retention`, "The purge covers the
+ * customization tables". The appearance has no foreign key to a blueprint, so a
+ * tenant with an appearance and no blueprint is a case of its own.
+ */
+describe('The purge covers the customization tables (047 task 4.5)', () => {
+  const NOTHING: CustomizationRows = {
+    catalog_blueprint_layout: [],
+    catalog_saved_view: [],
+    catalog_organization_appearance: [],
+  };
+
+  /** Names the tenants, so it does not also purge the due ones that other test files left. */
+  async function purge(...tenantIds: string[]): Promise<void> {
+    const pool = (await getPurgeTestDatabase()).pool;
+    await runPurge({ pool: guardedPool(pool), tenantIds, env: ENV, telemetry: NO_TELEMETRY });
+  }
+
+  it('Nothing is left after a purge', async () => {
+    const { tenantId } = await seedTenant('due');
+    await seedCustomization(tenantId);
+    const before = await customizationRows(tenantId);
+    expect(before.catalog_blueprint_layout).toHaveLength(1);
+    expect(before.catalog_saved_view, 'a shared and a personal view').toHaveLength(2);
+    expect(before.catalog_organization_appearance).toHaveLength(1);
+
+    await purge(tenantId);
+
+    expect(await readMarker(tenantId)).toMatchObject({ state: 'purged' });
+    expect(await customizationRows(tenantId)).toEqual(NOTHING);
+  });
+
+  it('Nothing is left after a purge of a tenant with an appearance and no blueprint', async () => {
+    const { tenantId } = await seedTenant('due');
+    await ownerQuery('delete from catalog_entity where tenant_id = $1', [tenantId]);
+    await ownerQuery('delete from catalog_blueprint where tenant_id = $1', [tenantId]);
+    await seedAppearance(tenantId);
+    expect((await customizationRows(tenantId)).catalog_organization_appearance).toHaveLength(1);
+
+    await purge(tenantId);
+
+    expect(await readMarker(tenantId)).toMatchObject({ state: 'purged' });
+    expect(await customizationRows(tenantId)).toEqual(NOTHING);
+  });
+
+  it('Another tenant is untouched', async () => {
+    const due = await seedTenant('due');
+    const future = await seedTenant('future');
+    const unmarked = await seedTenant('future');
+    await ownerQuery('delete from tenant_deletion_marker where tenant_id = $1', [
+      unmarked.tenantId,
+    ]);
+    for (const { tenantId } of [due, future, unmarked]) await seedCustomization(tenantId);
+    const before = {
+      future: await customizationRows(future.tenantId),
+      unmarked: await customizationRows(unmarked.tenantId),
+    };
+
+    await purge(due.tenantId, future.tenantId, unmarked.tenantId);
+
+    expect(await readMarker(due.tenantId)).toMatchObject({ state: 'purged' });
+    expect(await customizationRows(future.tenantId), 'a tenant that is not due').toEqual(
+      before.future,
+    );
+    expect(await customizationRows(unmarked.tenantId), 'a tenant with no marker').toEqual(
+      before.unmarked,
+    );
+  });
+});
 
 describe('Q178: the purge job refuses to run without telemetry', () => {
   let purgePool: Pool;

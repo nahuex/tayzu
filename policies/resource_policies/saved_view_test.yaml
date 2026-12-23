@@ -1,0 +1,254 @@
+---
+name: SavedViewTest
+description: >-
+  047 task 5.3 (design D7, Q9). A shared view is read by every admin and member
+  of the tenant, and written by an admin or a moderator of its blueprint. A
+  personal view belongs to its owner alone: an admin and a moderator are denied
+  on it too. A view whose `visibility` is absent or unknown grants nothing
+  except `list`, which has no target (the query returns only shared views and
+  the caller's own).
+tests:
+  # Shared views.
+  - name: Admin can take every action on a shared view of any blueprint
+    input:
+      principals: [admin_t1]
+      resources: [view_shared_service_t1, view_shared_deployment_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: admin_t1
+        resource: view_shared_service_t1
+        actions: &all_allowed
+          view: EFFECT_ALLOW
+          list: EFFECT_ALLOW
+          create: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_ALLOW
+      - principal: admin_t1
+        resource: view_shared_deployment_t1
+        actions: *all_allowed
+
+  # Scenario: A member cannot share a view. `view_shared_service_t1` names
+  # member_t1 as its owner: owning a shared view gives no write on it.
+  - name: Plain member can only view and list shared views, even one they own
+    input:
+      principals: [member_t1]
+      resources: [view_shared_service_t1, view_shared_deployment_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: member_t1
+        resource: view_shared_service_t1
+        actions: &read_only
+          view: EFFECT_ALLOW
+          list: EFFECT_ALLOW
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: member_t1
+        resource: view_shared_deployment_t1
+        actions: *read_only
+
+  - name: Moderator of service can take every action on a shared view of service
+    input:
+      principals: [member_moderator_service_t1]
+      resources: [view_shared_service_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: member_moderator_service_t1
+        resource: view_shared_service_t1
+        actions: *all_allowed
+
+  # Scenario: A moderator of another blueprint
+  - name: Moderator of service can only view and list a shared view of deployment
+    input:
+      principals: [member_moderator_service_t1]
+      resources: [view_shared_deployment_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: member_moderator_service_t1
+        resource: view_shared_deployment_t1
+        actions: *read_only
+
+  # Personal views.
+  - name: Owner can take every action on their own personal view, whatever their role
+    input:
+      principals: [admin_t1, member_t1, member_moderator_service_t1]
+      resources: [view_personal_admin_t1, view_personal_member_t1, view_personal_moderator_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: admin_t1
+        resource: view_personal_admin_t1
+        actions: *all_allowed
+      - principal: member_t1
+        resource: view_personal_member_t1
+        actions: *all_allowed
+      # A view of `deployment`, which this principal does not moderate.
+      - principal: member_moderator_service_t1
+        resource: view_personal_moderator_t1
+        actions: *all_allowed
+      # The other pairs: nobody reaches a personal view that is not theirs.
+      - principal: admin_t1
+        resource: view_personal_member_t1
+        actions: &list_only
+          view: EFFECT_DENY
+          list: EFFECT_ALLOW
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: admin_t1
+        resource: view_personal_moderator_t1
+        actions: *list_only
+      - principal: member_t1
+        resource: view_personal_admin_t1
+        actions: *list_only
+      - principal: member_t1
+        resource: view_personal_moderator_t1
+        actions: *list_only
+      - principal: member_moderator_service_t1
+        resource: view_personal_admin_t1
+        actions: *list_only
+      - principal: member_moderator_service_t1
+        resource: view_personal_member_t1
+        actions: *list_only
+
+  # Scenario: A personal view of another user is not found
+  - name: Another person's personal view is denied to the admin, the member and the moderator
+    input:
+      principals: [admin_t1, member_t1, member_moderator_service_t1]
+      resources: [view_personal_other_service_t1, view_personal_other_deployment_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: admin_t1
+        resource: view_personal_other_service_t1
+        actions: *list_only
+      - principal: admin_t1
+        resource: view_personal_other_deployment_t1
+        actions: *list_only
+      - principal: member_t1
+        resource: view_personal_other_service_t1
+        actions: *list_only
+      - principal: member_t1
+        resource: view_personal_other_deployment_t1
+        actions: *list_only
+      - principal: member_moderator_service_t1
+        resource: view_personal_other_service_t1
+        actions: *list_only
+      - principal: member_moderator_service_t1
+        resource: view_personal_other_deployment_t1
+        actions: *list_only
+
+  # Fail closed on incomplete attributes. The first two views name member_t1 as
+  # their owner and are of the moderated blueprint; the third has no owner.
+  - name: A view with no visibility, an unknown one, or no owner grants only list
+    input:
+      principals: [admin_t1, member_t1, member_moderator_service_t1]
+      resources: [view_no_visibility_t1, view_unknown_visibility_t1, view_personal_no_owner_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: admin_t1
+        resource: view_no_visibility_t1
+        actions: *list_only
+      - principal: admin_t1
+        resource: view_unknown_visibility_t1
+        actions: *list_only
+      - principal: admin_t1
+        resource: view_personal_no_owner_t1
+        actions: *list_only
+      - principal: member_t1
+        resource: view_no_visibility_t1
+        actions: *list_only
+      - principal: member_t1
+        resource: view_unknown_visibility_t1
+        actions: *list_only
+      - principal: member_t1
+        resource: view_personal_no_owner_t1
+        actions: *list_only
+      - principal: member_moderator_service_t1
+        resource: view_no_visibility_t1
+        actions: *list_only
+      - principal: member_moderator_service_t1
+        resource: view_unknown_visibility_t1
+        actions: *list_only
+      - principal: member_moderator_service_t1
+        resource: view_personal_no_owner_t1
+        actions: *list_only
+
+  # Scenario: Another tenant's customization is not found.
+  # `view_personal_owner_t2_t1` is a view of t1 that names admin_t2 as owner.
+  - name: Callers of another tenant, or with no tenant, are denied every view action
+    input:
+      principals: [admin_t2, member_platform_t2, member_moderator_service_t2, admin_no_tenant]
+      resources: [view_shared_service_t1, view_personal_owner_t2_t1, view_no_visibility_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: admin_t2
+        resource: view_shared_service_t1
+        actions: &all_denied
+          view: EFFECT_DENY
+          list: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: admin_t2
+        resource: view_personal_owner_t2_t1
+        actions: *all_denied
+      - principal: admin_t2
+        resource: view_no_visibility_t1
+        actions: *all_denied
+      - principal: member_platform_t2
+        resource: view_shared_service_t1
+        actions: *all_denied
+      - principal: member_platform_t2
+        resource: view_personal_owner_t2_t1
+        actions: *all_denied
+      - principal: member_platform_t2
+        resource: view_no_visibility_t1
+        actions: *all_denied
+      - principal: member_moderator_service_t2
+        resource: view_shared_service_t1
+        actions: *all_denied
+      - principal: member_moderator_service_t2
+        resource: view_personal_owner_t2_t1
+        actions: *all_denied
+      - principal: member_moderator_service_t2
+        resource: view_no_visibility_t1
+        actions: *all_denied
+      - principal: admin_no_tenant
+        resource: view_shared_service_t1
+        actions: *all_denied
+      - principal: admin_no_tenant
+        resource: view_personal_owner_t2_t1
+        actions: *all_denied
+      - principal: admin_no_tenant
+        resource: view_no_visibility_t1
+        actions: *all_denied
+
+  - name: Caller with no known role is denied every view action, even on a view they own
+    input:
+      principals: [unknown_role_t1]
+      resources: [view_shared_service_t1, view_personal_unknown_role_t1, view_no_visibility_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: unknown_role_t1
+        resource: view_shared_service_t1
+        actions: *all_denied
+      - principal: unknown_role_t1
+        resource: view_personal_unknown_role_t1
+        actions: *all_denied
+      - principal: unknown_role_t1
+        resource: view_no_visibility_t1
+        actions: *all_denied
+
+  - name: A view action the design does not name stays denied, even for the admin and the moderator
+    input:
+      principals: [admin_t1, member_moderator_service_t1]
+      resources: [view_shared_service_t1]
+      actions: [share, transfer]
+    expected:
+      - principal: admin_t1
+        resource: view_shared_service_t1
+        actions: &unnamed_denied
+          share: EFFECT_DENY
+          transfer: EFFECT_DENY
+      - principal: member_moderator_service_t1
+        resource: view_shared_service_t1
+        actions: *unnamed_denied

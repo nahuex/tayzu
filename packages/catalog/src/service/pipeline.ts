@@ -67,6 +67,7 @@ import {
   ENTITY_IDENTIFIER_PATTERN,
   guardIdentifier,
 } from '../domain/identifiers.js';
+import { UUID_PATTERN } from '../domain/pagination.js';
 import { USER_ENTITY_IDENTIFIER_PLACEHOLDER } from '../telemetry/contract.js';
 import { pgErrorInfo } from '../persistence/db-errors.js';
 import {
@@ -111,17 +112,41 @@ const VALIDATION_FAILURE_CODES: ReadonlySet<CatalogErrorCode> = new Set([
 type OperationOutcome = 'success' | 'client_error' | 'server_error';
 
 export type MutationKind = 'created' | 'updated' | 'status_updated' | 'deleted' | 'detached';
-export type MutationResourceKind = 'blueprint' | 'entity';
 
-/** design.md, log events table ("catalog.audit.mutation"): what a successful mutation reports. */
-export interface CatalogMutationAudit {
+interface MutationAuditBase {
   readonly mutation: MutationKind;
-  readonly resourceKind: MutationResourceKind;
-  readonly blueprintIdentifier: string;
   readonly resourceIdentifier: string;
   readonly version: number;
+}
+
+/** Catalog data: the mutation also wrote a `catalog_change_event` row. */
+interface CatalogDataMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'blueprint' | 'entity';
+  readonly blueprintIdentifier: string;
   readonly changeEventSeq: bigint;
 }
+
+/** 047 design D9: the layout of a blueprint, with no change event. */
+interface LayoutMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'layout';
+  readonly blueprintIdentifier: string;
+}
+
+/** 047 design D9: a saved view, with no change event; the audit tells a shared one from a personal one. */
+interface SavedViewMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'saved_view';
+  readonly blueprintIdentifier: string;
+  readonly visibility: 'personal' | 'shared';
+}
+
+/** 047 design D9: the organization's appearance, with no blueprint and no change event. */
+interface AppearanceMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'appearance';
+}
+
+/** design.md, log events table ("catalog.audit.mutation"): what a successful mutation reports. */
+export type CatalogMutationAudit =
+  CatalogDataMutationAudit | LayoutMutationAudit | SavedViewMutationAudit | AppearanceMutationAudit;
 
 /**
  * `output` is what the operation returns to its caller. `audit`, present
@@ -328,7 +353,11 @@ export function maskUserIdentifier(blueprint: string, identifier: string): strin
   return blueprint === USER_BLUEPRINT_IDENTIFIER ? USER_ENTITY_IDENTIFIER_PLACEHOLDER : identifier;
 }
 
-/** Design.md, log events table: `catalog.audit.mutation`, emitted after the transaction commits. */
+/**
+ * Design.md, log events table: `catalog.audit.mutation`, emitted after the transaction commits.
+ * The blueprint, the change-event sequence and the visibility are absent when the resource has
+ * none (047 D9).
+ */
 function emitAuditMutationLog(ctx: CatalogContext, audit: CatalogMutationAudit): void {
   const attributes: Record<string, string | number> = {
     [TENANT_ATTRIBUTE]: ctx.tenantId,
@@ -336,14 +365,21 @@ function emitAuditMutationLog(ctx: CatalogContext, audit: CatalogMutationAudit):
     [ACTOR_ID_ATTRIBUTE]: ctx.actor.id,
     'tayzu.catalog.mutation': audit.mutation,
     'tayzu.catalog.resource.kind': audit.resourceKind,
-    'tayzu.catalog.blueprint.identifier': audit.blueprintIdentifier,
     'tayzu.catalog.resource.identifier':
       audit.resourceKind === 'entity'
         ? maskUserIdentifier(audit.blueprintIdentifier, audit.resourceIdentifier)
         : audit.resourceIdentifier,
     'tayzu.catalog.version': audit.version,
-    'tayzu.catalog.change_event.seq': Number(audit.changeEventSeq),
   };
+  if (audit.resourceKind !== 'appearance') {
+    attributes['tayzu.catalog.blueprint.identifier'] = audit.blueprintIdentifier;
+  }
+  if (audit.resourceKind === 'blueprint' || audit.resourceKind === 'entity') {
+    attributes['tayzu.catalog.change_event.seq'] = Number(audit.changeEventSeq);
+  }
+  if (audit.resourceKind === 'saved_view') {
+    attributes['tayzu.catalog.view.visibility'] = audit.visibility;
+  }
 
   const onBehalfOf = ctx.actor.onBehalfOf;
   if (onBehalfOf) {
@@ -395,18 +431,23 @@ export function inputString(input: unknown, key: string): string {
 const GUARDED_RESOURCE_ID_PATTERNS: Readonly<Partial<Record<ResourceKind, RegExp>>> = {
   [RESOURCE_KINDS.catalogBlueprint]: BLUEPRINT_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.catalogEntity]: ENTITY_IDENTIFIER_PATTERN,
+  [RESOURCE_KINDS.blueprintLayout]: BLUEPRINT_IDENTIFIER_PATTERN,
+  [RESOURCE_KINDS.savedView]: UUID_PATTERN,
+  [RESOURCE_KINDS.organizationAppearance]: /^appearance$/,
 };
 const GUARDED_ATTRIBUTE_PATTERNS: Readonly<Record<string, RegExp>> = {
   blueprintId: BLUEPRINT_IDENTIFIER_PATTERN,
   ownerTeam: ENTITY_IDENTIFIER_PATTERN,
+  visibility: /^(?:shared|personal)$/,
 };
 
 /**
- * 048 design D10 (Q32): shape-guards the resource id and the `blueprintId`
- * and `ownerTeam` attributes of a Cerbos check, so a value that is not a
- * valid identifier reaches the engine (and its decision log) as the fixed
+ * 048 design D10 (Q32): shape-guards the resource id and the `blueprintId`,
+ * `ownerTeam` and `visibility` attributes of a Cerbos check, so a value that is
+ * not valid reaches the engine (and its decision log) as the fixed
  * `_`, which matches no grant. Valid values, the fixed ids and the masked
- * `_user` placeholder pass unchanged. Pure; returns a null-prototype copy.
+ * `_user` placeholder pass unchanged. `viewOwnerId` is not guarded: it is a
+ * trusted actor id, never caller text (047 design D7). Pure; returns a null-prototype copy.
  */
 export function guardCheckResource(
   kind: ResourceKind,
@@ -428,6 +469,35 @@ export function guardCheckResource(
 }
 
 /**
+ * The Cerbos `CheckResources` request of one declaration, with its resource
+ * guarded. Every check of the catalog that names its resource is built here.
+ */
+export function buildCheckRequest(ctx: CatalogContext, declaration: AuthorizationDeclaration) {
+  const { kind, action } = declaration;
+  const resource = guardCheckResource(kind, declaration.resourceId, declaration.attributes);
+  return {
+    principal: {
+      id: ctx.actor.id,
+      roles: [...(ctx.principal?.roles ?? [])],
+      attr: buildAttributes(ctx.tenantId, {
+        teams: [...(ctx.principal?.teams ?? [])],
+        moderatedBlueprints: [...(ctx.principal?.moderatedBlueprints ?? [])],
+      }),
+    },
+    resources: [
+      {
+        resource: {
+          kind,
+          id: resource.id,
+          attr: buildAttributes(ctx.tenantId, resource.attributes),
+        },
+        actions: [action],
+      },
+    ],
+  };
+}
+
+/**
  * Design D10: `CheckResources` for one action. Never allows on a missing
  * principal (no Cerbos call is made), and a Cerbos failure propagates as an
  * unknown error, which the pipeline records sanitized and never turns into
@@ -439,36 +509,16 @@ async function authorize(
   declaration: AuthorizationDeclaration,
 ): Promise<void> {
   const { kind, action } = declaration;
-  const resource = guardCheckResource(kind, declaration.resourceId, declaration.attributes);
-  const roles = ctx.principal?.roles ?? [];
+  const request = buildCheckRequest(ctx, declaration);
   const startedAtMillis = Date.now();
 
   const parentContext = context.active();
   let allowed = false;
-  if (roles.length > 0) {
+  if (request.principal.roles.length > 0) {
     const response = await tracer.startActiveSpan('authz.check', async (checkSpan) => {
       checkSpan.setAttributes({ [AUTHZ_KIND_ATTRIBUTE]: kind, [AUTHZ_ACTION_ATTRIBUTE]: action });
       try {
-        const checked = await authz.checkResources({
-          principal: {
-            id: ctx.actor.id,
-            roles: [...roles],
-            attr: buildAttributes(ctx.tenantId, {
-              teams: [...(ctx.principal?.teams ?? [])],
-              moderatedBlueprints: [...(ctx.principal?.moderatedBlueprints ?? [])],
-            }),
-          },
-          resources: [
-            {
-              resource: {
-                kind,
-                id: resource.id,
-                attr: buildAttributes(ctx.tenantId, resource.attributes),
-              },
-              actions: [action],
-            },
-          ],
-        });
+        const checked = await authz.checkResources(request);
         // Correlates the Cerbos decision log with the trace (design D14).
         const callId = checked.cerbosCallId;
         if (callId !== '') {

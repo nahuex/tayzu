@@ -116,6 +116,10 @@ digest in `scripts/ci/Dockerfile.images`:
   Both are passive (`-S`); active DAST belongs to `022`. Each document goes
   through `scripts/ci/dast-openapi.ts`, which drops the excluded operations
   of that document and fails on an exclusion that matches nothing (Q110).
+  In the catalog copy, every `{view}` parameter names the shared view that
+  `scripts/ci/zap-seed.ts` creates, with a layout and an appearance (`047`
+  design SEC12). Its id is `ZAP_TARGET_VIEW_ID` in the seed's env file, as
+  `ZAP_TARGET_USER_ID` is the target user's. Without it the scan fails.
   For the identity copy it also names the seeded target user in every
   `{user}` parameter and injects the example bodies of
   `scripts/ci/dast-identity-bodies.json` (Q111, Q112).

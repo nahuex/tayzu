@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 
 /** One `<dt>` and its `<dd>`, kept adjacent inside a grouping `<div>`. */
 export function Field(props: {
-  readonly label: string;
+  readonly label: ReactNode;
   readonly children: ReactNode;
 }): React.JSX.Element {
   return (

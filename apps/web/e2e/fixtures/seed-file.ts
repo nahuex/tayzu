@@ -13,7 +13,7 @@ import { isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SEED_FILE_NAME = 'seed.json';
-export const SEED_FILE_VERSION = 1;
+export const SEED_FILE_VERSION = 2;
 
 /** A local account: the password is random per run. */
 export interface SeedUser {
@@ -192,13 +192,46 @@ export interface SeedTenantB {
   };
 }
 
+/**
+ * The tenant of the catalog customization specs (047 task 14.1). Layouts, shared views and
+ * the organization's appearance change what everyone of a tenant sees, so those specs have
+ * a tenant of their own, and nothing they save reaches a page of another spec.
+ */
+export interface SeedCustomizationTenant {
+  readonly id: string;
+  readonly name: string;
+  readonly slug: string;
+  readonly users: {
+    readonly admin: SeedTotpUser;
+    /** Member without MFA, own password set, moderator of nothing. */
+    readonly member: SeedUser;
+  };
+  readonly catalog: SeedTenantCatalog & {
+    /**
+     * One blueprint for each flow, all with the same schema (`CUSTOMIZATION_SCHEMA` of
+     * `seed.ts`) and with entities of the same titles, in the reverse order of their
+     * identifiers. `layout` has the identifier of a blueprint of tenant A too.
+     */
+    readonly flows: {
+      readonly layout: SeedBlueprint;
+      readonly views: SeedBlueprint;
+      readonly entityPage: SeedBlueprint;
+      readonly accessibility: SeedBlueprint;
+    };
+  };
+}
+
 export interface E2eSeed {
   readonly version: typeof SEED_FILE_VERSION;
   /** The app's https origin (the TLS proxy), e.g. `https://localhost:8443`. */
   readonly appOrigin: string;
   /** The OIDC stub's https origin, the only other origin a flow may reach. */
   readonly oidcOrigin: string;
-  readonly tenants: { readonly a: SeedTenantA; readonly b: SeedTenantB };
+  readonly tenants: {
+    readonly a: SeedTenantA;
+    readonly b: SeedTenantB;
+    readonly customization: SeedCustomizationTenant;
+  };
 }
 
 const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));

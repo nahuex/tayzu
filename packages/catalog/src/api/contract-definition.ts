@@ -33,6 +33,11 @@
  * preprocess pipe's "input" JSON Schema to its wrapped object schema (not to
  * "any"), so the renamed field still satisfies `checkParamsSchema`.
  *
+ * The customization operations (047 design D4 to D6) are the exception to the
+ * permissive inputs: the objects of their writes are strict, because `z.object`
+ * drops an unknown key without telling the caller. Their size and count limits
+ * stay in the service, which answers `CATALOG_LIMIT_EXCEEDED`.
+ *
  * This module is browser-safe (003 design D4): its imports, type-only ones
  * included, are only `@orpc/contract` and `zod`, so `@tayzu/web` can consume
  * it through the `@tayzu/catalog/contract` export. The OpenAPI document
@@ -69,15 +74,23 @@ const relationsInputSchema = z.record(z.string(), relationDefinitionInputSchema)
 
 const stringFormatOutputSchema = z.enum(['date-time', 'url', 'email', 'markdown', 'yaml']);
 
+/** `domain/property-schema.ts`'s `EnumColors`: from an enum value, as a string, to a palette name. */
+const enumColorsOutputSchema = z.record(
+  z.string(),
+  z.enum(['blue', 'teal', 'green', 'yellow', 'orange', 'red', 'pink', 'purple', 'brown', 'gray']),
+);
+
 /** `domain/property-schema.ts`'s `StringPropertyDefinition`. */
 const stringPropertyOutputSchema = z.object({
   type: z.literal('string'),
   title: localizedTextOutputSchema,
+  icon: z.string().optional(),
   format: stringFormatOutputSchema.optional(),
   minLength: z.number().optional(),
   maxLength: z.number().optional(),
   pattern: z.string().optional(),
   enum: z.array(z.string()).optional(),
+  enumColors: enumColorsOutputSchema.optional(),
   default: z.string().optional(),
 });
 
@@ -85,9 +98,11 @@ const stringPropertyOutputSchema = z.object({
 const numberPropertyOutputSchema = z.object({
   type: z.enum(['number', 'integer']),
   title: localizedTextOutputSchema,
+  icon: z.string().optional(),
   minimum: z.number().optional(),
   maximum: z.number().optional(),
   enum: z.array(z.number()).optional(),
+  enumColors: enumColorsOutputSchema.optional(),
   default: z.number().optional(),
 });
 
@@ -95,20 +110,22 @@ const numberPropertyOutputSchema = z.object({
 const booleanPropertyOutputSchema = z.object({
   type: z.literal('boolean'),
   title: localizedTextOutputSchema,
+  icon: z.string().optional(),
   default: z.boolean().optional(),
 });
 
-/** `domain/property-schema.ts`'s `ArrayItemDefinition`: the property schemas above, minus `title`. */
+/** `domain/property-schema.ts`'s `ArrayItemDefinition`: the property schemas above, minus `title` and `icon`. */
 const arrayItemOutputSchema = z.union([
-  stringPropertyOutputSchema.omit({ title: true }),
-  numberPropertyOutputSchema.omit({ title: true }),
-  booleanPropertyOutputSchema.omit({ title: true }),
+  stringPropertyOutputSchema.omit({ title: true, icon: true }),
+  numberPropertyOutputSchema.omit({ title: true, icon: true }),
+  booleanPropertyOutputSchema.omit({ title: true, icon: true }),
 ]);
 
 /** `domain/property-schema.ts`'s `ArrayPropertyDefinition`. */
 const arrayPropertyOutputSchema = z.object({
   type: z.literal('array'),
   title: localizedTextOutputSchema,
+  icon: z.string().optional(),
   items: arrayItemOutputSchema,
   minItems: z.number().optional(),
   maxItems: z.number().optional(),
@@ -119,6 +136,7 @@ const arrayPropertyOutputSchema = z.object({
 const objectPropertyOutputSchema = z.object({
   type: z.literal('object'),
   title: localizedTextOutputSchema,
+  icon: z.string().optional(),
 });
 
 /** `domain/property-schema.ts`'s `PropertyDefinition` union. */
@@ -254,6 +272,62 @@ const searchEntitiesOutputSchema = z.object({
       }),
     )
     .readonly(),
+});
+
+const sortOrderSchema = z.enum(['asc', 'desc']);
+
+/** `domain/layout.ts`'s `ResolvedLayout`. */
+const layoutItemsOutputSchema = z.array(z.object({ id: z.string(), hidden: z.boolean() }));
+const layoutSortOutputSchema = z.object({ field: z.string(), order: sortOrderSchema });
+const resolvedLayoutOutputSchema = z.object({
+  table: z.object({ columns: layoutItemsOutputSchema, sort: layoutSortOutputSchema.optional() }),
+  details: z.object({ properties: layoutItemsOutputSchema, hideEmpty: z.boolean() }),
+});
+
+/** `../service/layouts.ts`'s `LayoutOutput`. */
+const layoutOutputSchema = z.object({
+  layout: resolvedLayoutOutputSchema.nullable(),
+  version: z.number().int().nullable(),
+  canUpdate: z.boolean(),
+});
+
+const savedViewVisibilitySchema = z.enum(['personal', 'shared']);
+
+/** `../service/saved-views.ts`'s `SavedViewOutput`. It never says who owns the view. */
+const savedViewOutputSchema = z.object({
+  id: z.string(),
+  blueprint: z.string(),
+  visibility: savedViewVisibilitySchema,
+  name: z.string(),
+  config: z.object({
+    formatVersion: z.literal(1),
+    columns: layoutItemsOutputSchema.optional(),
+    sort: layoutSortOutputSchema.optional(),
+    pageSize: z.number().int().optional(),
+  }),
+  version: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+  canUpdate: z.boolean(),
+});
+
+const savedViewListOutputSchema = z.object({ items: z.array(savedViewOutputSchema).readonly() });
+
+const bannerLevelSchema = z.enum(['info', 'warning', 'critical']);
+
+/** `../service/appearance.ts`'s `AppearanceOutput`. */
+const appearanceOutputSchema = z.object({
+  displayName: z.string().optional(),
+  icon: z.string().optional(),
+  banner: z
+    .object({
+      text: localizedTextOutputSchema,
+      level: bannerLevelSchema,
+      endsAt: z.string().optional(),
+    })
+    .optional(),
+  version: z.number().int().nullable(),
+  canUpdate: z.boolean(),
 });
 
 // ---------------------------------------------------------------------------
@@ -422,6 +496,74 @@ const searchEntitiesInputSchema = z.object({
 });
 
 // ---------------------------------------------------------------------------
+// Customization input schemas (047 design D4 to D6; see the module doc comment)
+// ---------------------------------------------------------------------------
+
+/** Every customization operation on one blueprint: path `{blueprint}`. */
+const customizedBlueprintInputSchema = z.object({ blueprint: z.string() });
+
+const layoutItemsInputSchema = z.array(z.strictObject({ id: z.string(), hidden: z.boolean() }));
+
+/** The service checks that entities can be sorted by `field`. */
+const layoutSortInputSchema = z.strictObject({ field: z.string(), order: sortOrderSchema });
+
+const setLayoutInputSchema = z.strictObject({
+  blueprint: z.string(),
+  layout: z.strictObject({
+    table: z
+      .strictObject({
+        columns: layoutItemsInputSchema.optional(),
+        sort: layoutSortInputSchema.optional(),
+      })
+      .optional(),
+    details: z
+      .strictObject({
+        properties: layoutItemsInputSchema.optional(),
+        hideEmpty: z.boolean().optional(),
+      })
+      .optional(),
+  }),
+  expectedVersion: z.number().int().optional(),
+});
+
+/** An operation on one stored view: path `{view}`. */
+const savedViewInputSchema = z.object({ view: z.string() });
+
+const savedViewConfigInputSchema = z.strictObject({
+  formatVersion: z.literal(1),
+  columns: layoutItemsInputSchema.optional(),
+  sort: layoutSortInputSchema.optional(),
+  pageSize: z.number().int().optional(),
+});
+
+const createSavedViewInputSchema = z.strictObject({
+  blueprint: z.string(),
+  visibility: savedViewVisibilitySchema,
+  name: z.string(),
+  config: savedViewConfigInputSchema,
+});
+
+const updateSavedViewInputSchema = z.strictObject({
+  view: z.string(),
+  name: z.string(),
+  config: savedViewConfigInputSchema,
+  expectedVersion: z.number().int(),
+});
+
+const setAppearanceInputSchema = z.strictObject({
+  displayName: z.string().optional(),
+  icon: z.string().optional(),
+  banner: z
+    .strictObject({
+      text: z.strictObject({ en: z.string(), es: z.string().optional() }),
+      level: bannerLevelSchema,
+      endsAt: z.string().optional(),
+    })
+    .optional(),
+  expectedVersion: z.number().int().optional(),
+});
+
+// ---------------------------------------------------------------------------
 // The contract (design D11)
 // ---------------------------------------------------------------------------
 
@@ -494,6 +636,52 @@ export const catalogContract = oc.router({
       .route({ method: 'GET', path: '/v1/search/entities' })
       .input(searchEntitiesInputSchema)
       .output(searchEntitiesOutputSchema),
+  },
+  layouts: {
+    get: oc
+      .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/layout' })
+      .input(customizedBlueprintInputSchema)
+      .output(layoutOutputSchema),
+    set: oc
+      .route({ method: 'PUT', path: '/v1/blueprints/{blueprint}/layout' })
+      .input(setLayoutInputSchema)
+      .output(layoutOutputSchema),
+    reset: oc
+      .route({ method: 'DELETE', path: '/v1/blueprints/{blueprint}/layout' })
+      .input(customizedBlueprintInputSchema)
+      .output(z.void()),
+  },
+  views: {
+    list: oc
+      .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/views' })
+      .input(customizedBlueprintInputSchema)
+      .output(savedViewListOutputSchema),
+    create: oc
+      .route({ method: 'POST', path: '/v1/blueprints/{blueprint}/views' })
+      .input(createSavedViewInputSchema)
+      .output(savedViewOutputSchema),
+    get: oc
+      .route({ method: 'GET', path: '/v1/views/{view}' })
+      .input(savedViewInputSchema)
+      .output(savedViewOutputSchema),
+    update: oc
+      .route({ method: 'PUT', path: '/v1/views/{view}' })
+      .input(updateSavedViewInputSchema)
+      .output(savedViewOutputSchema),
+    delete: oc
+      .route({ method: 'DELETE', path: '/v1/views/{view}' })
+      .input(savedViewInputSchema)
+      .output(z.void()),
+  },
+  appearance: {
+    get: oc
+      .route({ method: 'GET', path: '/v1/appearance' })
+      .input(z.object({}))
+      .output(appearanceOutputSchema),
+    set: oc
+      .route({ method: 'PUT', path: '/v1/appearance' })
+      .input(setAppearanceInputSchema)
+      .output(appearanceOutputSchema),
   },
 });
 

@@ -7,9 +7,9 @@
  * length check comes before any further work and `q=2024` stays `'2024'`.
  *
  * Each route's schema validates its fields one by one: an invalid field falls back to
- * its default on its own, validation never throws, and every output key is present
- * (`undefined` when absent), so a raw value the schema refused never shows through the
- * router's merge of the location search with the validated one.
+ * its default (absent, for the table) on its own, validation never throws, and every
+ * output key is present (`undefined` when absent), so a raw value the schema refused never
+ * shows through the router's merge of the location search with the validated one.
  */
 import type { SearchMiddleware } from '@tanstack/react-router';
 import { z } from 'zod';
@@ -62,25 +62,29 @@ export const ENTITY_TABS = ['details', 'related'] as const;
 export const MAX_CURSOR_LENGTH = 512;
 export const MAX_QUERY_LENGTH = 100;
 
+export type SortField = (typeof SORT_FIELDS)[number];
+export type SortOrder = (typeof SORT_ORDERS)[number];
 export type PageSize = (typeof PAGE_SIZES)[number];
 
-const DEFAULT_PAGE_SIZE: PageSize = 50;
-
 /**
- * The defaults of the table and entity search. The router strips them from the URL, so
- * a canonical URL holds only what the user chose and a `returnTo` path keeps its own
- * query (D12, task 5.8).
+ * What the table uses when neither the URL, the view nor the layout says otherwise (047
+ * D8). They are not put in place of an absent URL value: absent means "from the view or
+ * the layout", and a value the user chose stays in the URL even when it equals one.
  */
 export const TABLE_SEARCH_DEFAULTS = {
   sort: 'identifier',
   order: 'asc',
-  pageSize: DEFAULT_PAGE_SIZE,
-} as const satisfies {
-  sort: (typeof SORT_FIELDS)[number];
-  order: (typeof SORT_ORDERS)[number];
-  pageSize: PageSize;
-};
+  pageSize: 50,
+} as const satisfies { sort: SortField; order: SortOrder; pageSize: PageSize };
 
+/** The `view` of a URL whose value is not the id of a view: it names none that exists. */
+export const INVALID_VIEW = 'invalid';
+
+/**
+ * The defaults of the entity search. The router strips them from the URL, so a canonical
+ * URL holds only what the user chose and a `returnTo` path keeps its own query (D12,
+ * task 5.8).
+ */
 export const ENTITY_SEARCH_DEFAULTS = {
   tab: 'details',
 } as const satisfies { tab: (typeof ENTITY_TABS)[number] };
@@ -95,24 +99,27 @@ function boundedText(max: number) {
   return z.string().max(max).optional().catch(undefined);
 }
 
-/** A page size, as a number (a link) or as its text (the URL), else 50. */
+/** A page size, as a number (a link) or as its text (the URL), else absent. */
 const pageSize = z
   .union([z.literal(PAGE_SIZES), z.enum(['25', '50', '100'])])
-  .default(DEFAULT_PAGE_SIZE)
-  .catch(DEFAULT_PAGE_SIZE)
-  .transform((value): PageSize =>
-    typeof value === 'number' ? value : (Number(value) as PageSize),
-  );
+  .optional()
+  .catch(undefined)
+  .transform((value) => (value === undefined ? undefined : (Number(value) as PageSize)));
 
-/** `/catalog/$blueprint`: the `entities.list` sort, order, page size and cursor. */
+/**
+ * `/catalog/$blueprint`: the saved view, and what the user chose over it. A malformed view
+ * is `INVALID_VIEW`, not absent, so the page can say that it does not exist.
+ */
 export const tableSearchSchema = z
   .object({
-    sort: oneOf(SORT_FIELDS, TABLE_SEARCH_DEFAULTS.sort),
-    order: oneOf(SORT_ORDERS, TABLE_SEARCH_DEFAULTS.order),
+    view: z.uuid().optional().catch(INVALID_VIEW),
+    sort: z.enum(SORT_FIELDS).optional().catch(undefined),
+    order: z.enum(SORT_ORDERS).optional().catch(undefined),
     pageSize,
     cursor: boundedText(MAX_CURSOR_LENGTH),
   })
-  .transform(({ sort, order, pageSize: size, cursor }) => ({
+  .transform(({ view, sort, order, pageSize: size, cursor }) => ({
+    view,
     sort,
     order,
     pageSize: size,

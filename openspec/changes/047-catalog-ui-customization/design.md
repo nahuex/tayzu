@@ -93,6 +93,10 @@ foreign key that cascades), `layout jsonb`, `version`, and who changed it and wh
   the server decides again on the write.
 - Unknown ids are refused on write. On read, ids the blueprint no longer has are left out and new ones
   go last, shown. A blueprint update therefore never fails or rewrites a layout.
+- Column ids are `identifier`, `title`, `property:<name>`, `relation:<identifier>` and `updatedAt`.
+  Details ids are `property:<name>` and `status:<name>`. A status property is not a column, as in
+  `003`. The sort fields are `identifier`, `title` and `updatedAt`. **Orchestrator choice, open to
+  Checkpoint 2.**
 - `identifier` cannot be hidden, because it is the link to the entity.
 - `details` covers the spec and the status properties, whose keys are unique across both; each region
   keeps its own.
@@ -147,7 +151,16 @@ the `table` part of D4 plus `pageSize`, with a `formatVersion`, so `005` can add
   shows either: before sign-in the tenant is not known.
 - The banner is React text in a live region. It has no link, so it cannot carry a phishing address
   that a person can click (SEC11). `info` and `warning` can be dismissed for the session, by version.
+- Every banner starts with a fixed, translated label, "Message from your organization", so it never
+  reads as a message from Tayzu. **Orchestrator choice after the SSA pre-assessment, open to
+  Checkpoint 2.**
+- Names, the banner and the icons of the appearance and of a property refuse characters that hide or turn text: the bidirectional
+  embeddings, overrides and isolates (U+202A to U+202E, U+2066 to U+2069) and the invisible U+200B,
+  U+2060 and U+FEFF. A name or a banner needs one visible character. The zero-width joiners stay,
+  because emoji and some scripts need them.
 - A `critical` banner stays.
+- A dismissal survives a reload and ends at sign-out, so a banner of another organization with the
+  same version is never hidden by it. **Orchestrator choice, open to Checkpoint 2.**
 
 ### D7. Authorization
 
@@ -164,11 +177,12 @@ for the moderator is limited to shared views in `saved_view`.
 - **Role policies.** `role_policies/admin.yaml` and `member.yaml` are ceilings that name each resource,
   so both change. The `member` one allows the writes of `blueprint_layout` and `saved_view`, because a
   moderator is a member, and only `view` of `organization_appearance`.
-- **Closed lists.** `@tayzu/authz` gains the three resource kinds and the attribute keys `visibility`,
-  `viewOwnerId` and `viewOwnerType`. The guard that keeps raw caller text out of the Cerbos decision
+- **Closed lists.** `@tayzu/authz` gains the three resource kinds and the attribute keys `visibility`
+  and `viewOwnerId`. The principal has no actor type in Cerbos, so the owner's type is compared in SQL. The guard that keeps raw caller text out of the Cerbos decision
   log covers each new kind: a blueprint identifier for a layout, a UUID for a view, a literal for the
   appearance.
-- **Reserved blueprints** (`_user`, `_team`): OQ4.
+- **Reserved blueprints** (`_user`, `_team`): the same rule as any other blueprint (Q12). The
+  reserved-blueprint guard protects their definition and does not apply here.
 
 None needs step-up: nothing here
 gives access or destroys catalog data. The policies and the matrix stop at Checkpoint 3.
@@ -181,10 +195,20 @@ gives access or destroys catalog data. The policies and the matrix stop at Check
   `003`. The URL gains `view=<id>`; the paging cursor resets when it changes. An absent sort, order or
   page size now means "from the view or the layout", and one the user chose stays in the URL even when
   it equals a default. This amends `003` Q68 for this page; existing links keep their meaning while
-  the blueprint has no layout.
+  the blueprint has no layout. A URL with a sort and no order means ascending, because the
+  order of a view or a layout belongs to its own sort. **Orchestrator choice, open to Checkpoint 2.**
 - **Column menu**: checkboxes and "move up" and "move down" buttons, with an announcement. No
   drag-and-drop, which would need a dependency and a keyboard alternative anyway.
 - Changes in the menu stay in memory until they are saved, as a view or, for who may, as the layout.
+- **Unsaved changes** keep the document and the version they started from, so a save after someone
+  else's gets the version conflict and never overwrites their work. With a view active, the layout's
+  save and reset are not offered. "Share a copy" saves what is shown under a name the user can edit.
+  **Orchestrator choice, open to Checkpoint 2.**
+- **Entity page**: "Show all properties" is one toggle for the spec and the status. Empty means
+  absent, `null` or an empty list; `false` and `0` are values. **Orchestrator choice, open to
+  Checkpoint 2.**
+- **Narrow screens**: below the `md` breakpoint the sidebar is above the content, so that the table
+  and its panel fit. **Orchestrator choice, open to Checkpoint 2.**
 - **Pages**: `/settings/appearance` for administrators. The layout is edited on the table and on the
   entity page themselves.
 - Hidden columns are still in the API's answer. This is stated in the documentation, so nobody uses
@@ -199,6 +223,8 @@ always carries a blueprint and a change-event sequence.
 
 - `tayzu.catalog.change_event.seq` is present only for `blueprint` and `entity`.
 - `tayzu.catalog.blueprint.identifier` is absent for `appearance`.
+- `tayzu.catalog.view.visibility` is present only for `saved_view`, so a change to a shared view can be
+  told from one to a personal view.
 - A reset of a layout is a `deleted`.
 - The resource identifier is the blueprint's for a layout, the UUID for a view and the literal
   `appearance` for the appearance.
@@ -233,7 +259,7 @@ No browser telemetry (`003`).
 | SEC08 File upload | N/A here | No upload; `051` (Q8) |
 | SEC09, SEC10 Secrets | N/A | None |
 | SEC11 Phishing | Yes | The banner is plain text with no link; "Tayzu" always stays in the header; nothing before sign-in |
-| SEC12 Testing | Yes | Isolation, parity and policy tests; DAST covers the new routes |
+| SEC12 Testing | Yes | Isolation, parity and policy tests; DAST reaches the new routes with a seeded layout, view and appearance |
 | SEC13, SEC15 | No | No infrastructure or pipeline change |
 | SEC14 Permissions | Yes | `tayzu_app` gets only what its operations use (no `DELETE` on the appearance); `tayzu_purge` gets `SELECT` and `DELETE` with the due-tenant policies on the three tables |
 | SEC16 Logging | Yes | Every write emits the audit event; free text never does |
@@ -274,6 +300,7 @@ repository.
 | T1: a screen to create and edit blueprints, with icon and color pickers | No roadmap row owns it (parity row 1.1) |
 | T2: the history of layouts, shared views and the appearance on screen | Belongs with `015-platform-admin-audit-log` |
 | T3: `051-custom-images`: a logo and custom icons | Q8 |
+| T5: a deadline for the calls to Cerbos, and the check of `canUpdate` outside the database transaction | An older pattern (`entities.list`) that this change uses more often: a slow Cerbos would hold pool connections |
 | T4: delete the personal views of a person who is deleted, and of a machine whose key is rotated, revoked or deleted | No operation deletes a person today; for machines they are only unused rows |
 
 ## Resolved decisions
@@ -292,12 +319,12 @@ repository.
 | Q10 | OQ3, Checkpoint 1 | Approved with Q2 to Q7. Migrations and policies still stop at Checkpoint 3. **The human, 2026-12-22.** |
 
 | Q11 | Task 1.1, the pre-assessment of 2026-12-22 | Five blocking gaps, closed in D4 to D9: the not-found answer of a view, the role policies, the guard of the Cerbos decision log, the type of the audit event, and the limits of views and of the appearance. Its non-blocking findings are in D1 to D9, the risks and T4. |
+| Q12 | OQ4, layouts and shared views of `_user` and `_team` | The same people as for any other blueprint: administrators, and a moderator of that blueprint. A layout is presentation, not the definition, which only the system writes. **The human, 2026-12-22.** |
+| Q13 | Checkpoint 3, migrations `0019` and `0020` | Approved as shown in chat, with their `down` files. The SQL is committed as shown; any difference goes back to the human. **The human, 2026-12-22.** |
+| Q14 | Checkpoint 3, Cerbos: `blueprint_layout`, `saved_view`, `organization_appearance`, and the `admin` and `member` role policies | Approved separately, as shown in chat. **The human, 2026-12-22.** |
+| Q15 | Task 14.3, the pre-assessment of 2026-12-23 (SSA Mode A) | No blocking finding; the five gaps of Q11 are closed in the code. Fixed here: the author of the banner, invisible characters, the visibility in the audit event, the icon of a property, and the DAST seed. T5 is the rest. The telemetry audit passed. `/security-review` found nothing high or medium; its low finding, a save answered after sign-out, is fixed too. |
+| Q16 | Checkpoint 2 | The pull request, nahuex/tayzu#80, with the orchestrator choices of D4, D6 and D8. **The human, 2026-12-23.** |
 
 ## Open Questions
 
-OQ1 to OQ3 were answered in chat on 2026-12-22 (Q8 to Q10).
-
-- **OQ4. Layouts and shared views of the reserved blueprints** (`_user`, `_team`), whose definition
-  only the system writes. (a) _Recommended_: the same people as for any other blueprint, because a
-  layout is presentation and people read these tables too. (b) Administrators only. (c) Nobody: they
-  keep the default table.
+None. OQ1 to OQ4 were answered in chat on 2026-12-22 (Q8 to Q10, Q12).

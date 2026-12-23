@@ -12,6 +12,7 @@ export const CERBOS_PRINCIPAL_ATTRIBUTE_KEYS = [
 /**
  * The closed set of resource attribute keys sent to Cerbos (048 design D10,
  * "Cerbos attribute key inventory"): identifiers, roles and flags only.
+ * `047` design D7 adds `visibility` and `viewOwnerId`.
  */
 export const CERBOS_RESOURCE_ATTRIBUTE_KEYS = [
   'tenantId',
@@ -23,6 +24,8 @@ export const CERBOS_RESOURCE_ATTRIBUTE_KEYS = [
   'memberRole',
   'portRole',
   'moderatedBlueprints',
+  'visibility',
+  'viewOwnerId',
 ] as const;
 
 /**

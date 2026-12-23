@@ -112,7 +112,10 @@ import { createApp, type App } from './server.js';
 const ORIGIN = 'https://app.tayzu.test';
 const CERBOS_ADDRESS = 'localhost:3593';
 
-/** Design D10, the "Cerbos attribute key inventory": the exact declared sets. */
+/**
+ * Design D10, the "Cerbos attribute key inventory": the exact declared sets.
+ * `047-catalog-ui-customization` design D7 adds `visibility` and `viewOwnerId`.
+ */
 const DESIGN_PRINCIPAL_KEYS = ['tenantId', 'teams', 'moderatedBlueprints'];
 const DESIGN_RESOURCE_KEYS = [
   'tenantId',
@@ -124,6 +127,8 @@ const DESIGN_RESOURCE_KEYS = [
   'memberRole',
   'portRole',
   'moderatedBlueprints',
+  'visibility',
+  'viewOwnerId',
 ];
 
 /**
@@ -145,6 +150,8 @@ const ACCOUNT_KINDS = new Set(['service', 'standard']);
 const OPAQUE_ID_SHAPE = /^[A-Za-z0-9_-]{1,128}$/;
 /** The fixed ids of the identity wrapper (a create and a listing). */
 const IDENTITY_FIXED_IDS = new Set(['new', 'list']);
+/** The id of a saved view (047 design D5). */
+const UUID_SHAPE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** The redaction batch sends each candidate as its position. */
 const POSITION_SHAPE = /^(0|[1-9][0-9]*)$/;
 
@@ -268,6 +275,10 @@ function resourceValueHasShape(key: string, value: unknown, tenantId: string): b
       return typeof value === 'string' && PORT_ROLES.has(value);
     case 'moderatedBlueprints':
       return isArrayOf(value, BLUEPRINT_IDENTIFIER_SHAPE);
+    case 'visibility':
+      return value === 'shared' || value === 'personal' || value === PLACEHOLDER;
+    case 'viewOwnerId':
+      return typeof value === 'string' && OPAQUE_ID_SHAPE.test(value);
     default:
       return false;
   }
@@ -288,12 +299,19 @@ function principalValueHasShape(key: string, value: unknown, tenantId: string): 
 
 /** The shape check of a resource id: a fixed id, a position, an opaque id or an identifier. */
 function resourceIdHasShape(kind: string, id: string): boolean {
-  if (kind === RESOURCE_KINDS.catalogBlueprint) {
+  if (kind === RESOURCE_KINDS.catalogBlueprint || kind === RESOURCE_KINDS.blueprintLayout) {
     return id === PLACEHOLDER || BLUEPRINT_IDENTIFIER_SHAPE.test(id);
   }
   if (kind === RESOURCE_KINDS.catalogEntity) {
     // Entity identifiers (guarded, Q32), `_`, the masked `_user` placeholder and positions.
     return ENTITY_IDENTIFIER_PATTERN.test(id) || POSITION_SHAPE.test(id);
+  }
+  if (kind === RESOURCE_KINDS.savedView) {
+    // The placeholder stands for a view that has no id yet.
+    return id === PLACEHOLDER || UUID_SHAPE.test(id);
+  }
+  if (kind === RESOURCE_KINDS.organizationAppearance) {
+    return id === 'appearance';
   }
   if (IDENTITY_KINDS.has(kind)) {
     return IDENTITY_FIXED_IDS.has(id) || OPAQUE_ID_SHAPE.test(id);
@@ -408,6 +426,7 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
 
     // The Better Auth id of the user the identity operation targets.
     let targetId = '';
+    const viewIds: string[] = [];
     state.calls.length = 0;
     state.recording = true;
     try {
@@ -547,6 +566,58 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
         expect(answer.status, `${method} ${url}: ${answer.body}`).toBeLessThan(500);
       }
 
+      // ...with the ten customization operations (047 task 9.3), whose names, texts and icon
+      // hold the marker...
+      const customize = async (
+        method: Method,
+        url: string,
+        body?: Record<string, unknown>,
+      ): Promise<string> => {
+        const answer = await send(admin.cookie, method, url, body);
+        expect(answer.status, `${method} ${url}: ${answer.body}`).toBe(200);
+        return answer.body;
+      };
+      const layoutUrl = '/v1/blueprints/service/layout';
+      const viewsUrl = '/v1/blueprints/service/views';
+      const config = { formatVersion: 1 };
+      await customize('PUT', layoutUrl, { layout: {} });
+      await customize('GET', layoutUrl);
+      await customize('DELETE', layoutUrl);
+      for (const visibility of ['personal', 'shared']) {
+        const view = { visibility, name: `View ${marker}`, config };
+        const { id } = JSON.parse(await customize('POST', viewsUrl, view)) as { id: string };
+        viewIds.push(id);
+        await customize('GET', `/v1/views/${id}`);
+        const change = { name: `Renamed ${marker}`, config, expectedVersion: 1 };
+        await customize('PUT', `/v1/views/${id}`, change);
+        expect(await customize('GET', viewsUrl), 'the name is stored').toContain(marker);
+        await customize('DELETE', `/v1/views/${id}`);
+      }
+      await customize('PUT', '/v1/appearance', {
+        displayName: `Name ${marker}`,
+        icon: marker,
+        banner: { text: { en: `Banner ${marker}` }, level: 'info' },
+      });
+      await customize('GET', '/v1/appearance');
+
+      // ...and with hostile identifiers of a blueprint and of a view.
+      const hostileView = { visibility: hostile, name: marker, config };
+      const hostileCustomizations: [Method, string, Record<string, unknown> | undefined][] = [
+        ['GET', `/v1/blueprints/${hostilePath}/layout`, undefined],
+        ['PUT', `/v1/blueprints/${hostilePath}/layout`, { layout: {} }],
+        ['DELETE', `/v1/blueprints/${hostilePath}/layout`, undefined],
+        ['GET', `/v1/blueprints/${hostilePath}/views`, undefined],
+        ['POST', `/v1/blueprints/${hostilePath}/views`, { ...hostileView, visibility: 'shared' }],
+        ['POST', viewsUrl, hostileView],
+        ['GET', `/v1/views/${hostilePath}`, undefined],
+        ['DELETE', `/v1/views/${hostilePath}`, undefined],
+      ];
+      for (const [method, url, body] of hostileCustomizations) {
+        const answer = await send(admin.cookie, method, url, body);
+        expect(answer.status, `${method} ${url}: ${answer.body}`).toBeGreaterThanOrEqual(400);
+        expect(answer.status, `${method} ${url}: ${answer.body}`).toBeLessThan(500);
+      }
+
       // ...and an identity operation targets a user.
       const createdUser = await send(admin.cookie, 'POST', '/v1/users', {
         email: `attribute-keys-target-${randomUUID()}@example.test`,
@@ -609,6 +680,22 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
     expect(
       resources.some((resource) => resource.attr['ownerTeam'] === PLACEHOLDER),
       'the hostile owner team, as the placeholder',
+    ).toBe(true);
+    // The customization operations reached the engine too (047 design D7).
+    const idsOf = (kind: string) =>
+      new Set(resources.filter((resource) => resource.kind === kind).map(({ id }) => id));
+    expect([...idsOf(RESOURCE_KINDS.blueprintLayout)].sort()).toEqual([PLACEHOLDER, 'service']);
+    expect([...idsOf(RESOURCE_KINDS.organizationAppearance)]).toEqual(['appearance']);
+    const checkedViews = idsOf(RESOURCE_KINDS.savedView);
+    expect(viewIds).toHaveLength(2);
+    for (const id of viewIds) expect(checkedViews.has(id), 'a check on each view').toBe(true);
+    const views = resources.filter((resource) => resource.kind === RESOURCE_KINDS.savedView);
+    for (const visibility of ['personal', 'shared']) {
+      expect(views.some((view) => view.attr['visibility'] === visibility)).toBe(true);
+    }
+    expect(
+      views.some((view) => view.attr['viewOwnerId'] === admin.userId),
+      'the owner of the personal view',
     ).toBe(true);
     expect(
       resources.some((resource) => resource.kind === RESOURCE_KINDS.user && resource.id === 'new'),

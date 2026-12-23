@@ -24,7 +24,7 @@
  */
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useRouter, useSearch } from '@tanstack/react-router';
-import { Suspense, useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Alert } from '@/components/ui/alert';
@@ -35,6 +35,7 @@ import type { AuthResult } from '../api/auth-client.js';
 import { SESSION_QUERY_KEY } from '../app/session-gate.js';
 import { isAbsoluteHttpsUrl } from '../lib/external-url.js';
 import { navigateToExternal } from '../lib/navigate-away.js';
+import { clearDismissedAnnouncement } from '../state/dismissed-announcement.js';
 
 import { returnToOf, searchField } from './route-search.js';
 import { CodeForm, CredentialsForm, type CodeStep } from './sign-in-forms.js';
@@ -107,6 +108,9 @@ function SignInContent(): React.JSX.Element {
   );
   // Remounts the alert on every answer, so a repeated message is announced again.
   const [answers, setAnswers] = useState(0);
+
+  // A session that expired while the app was closed never reached the shell's own cleanup.
+  useEffect(clearDismissedAnnouncement, []);
 
   function signedIn(): void {
     queryClient.removeQueries({ queryKey: SESSION_QUERY_KEY });

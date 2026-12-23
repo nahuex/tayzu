@@ -147,6 +147,32 @@ const OPERATIONS: readonly OperationExpectation[] = [
       { name: 'cursor' },
     ],
   },
+  // 047-catalog-ui-customization task 9.1 (design D4 to D6).
+  {
+    operationId: 'layouts.get',
+    method: 'get',
+    path: '/v1/blueprints/{blueprint}/layout',
+    queryParams: [],
+  },
+  { operationId: 'layouts.set', method: 'put', path: '/v1/blueprints/{blueprint}/layout' },
+  {
+    operationId: 'layouts.reset',
+    method: 'delete',
+    path: '/v1/blueprints/{blueprint}/layout',
+    queryParams: [],
+  },
+  {
+    operationId: 'views.list',
+    method: 'get',
+    path: '/v1/blueprints/{blueprint}/views',
+    queryParams: [],
+  },
+  { operationId: 'views.create', method: 'post', path: '/v1/blueprints/{blueprint}/views' },
+  { operationId: 'views.get', method: 'get', path: '/v1/views/{view}', queryParams: [] },
+  { operationId: 'views.update', method: 'put', path: '/v1/views/{view}' },
+  { operationId: 'views.delete', method: 'delete', path: '/v1/views/{view}', queryParams: [] },
+  { operationId: 'appearance.get', method: 'get', path: '/v1/appearance', queryParams: [] },
+  { operationId: 'appearance.set', method: 'put', path: '/v1/appearance' },
 ];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -446,4 +472,116 @@ describe('neither entities.list nor search.entities declares tenantId or actor (
       }
     },
   );
+});
+
+// ---------------------------------------------------------------------------
+// 047-catalog-ui-customization task 9.1 (design D4 to D7)
+// ---------------------------------------------------------------------------
+
+type Operation = Record<string, unknown>;
+
+/** Every operation of the generated document, by its operation id. */
+async function loadOperations(): Promise<Map<string, Operation>> {
+  const document = await generateOpenApiDocument(catalogContract);
+  const operations = new Map<string, Operation>();
+  for (const pathItem of Object.values(document.paths ?? {})) {
+    for (const operation of Object.values(pathItem ?? {}) as unknown[]) {
+      if (!isPlainObject(operation)) continue;
+      operations.set(String(operation['operationId']), operation);
+    }
+  }
+  return operations;
+}
+
+async function loadOperation(operationId: string): Promise<Operation> {
+  const operation = (await loadOperations()).get(operationId);
+  if (operation === undefined) throw new Error(`the contract has no operation ${operationId}`);
+  return operation;
+}
+
+function sortedStrings(value: unknown): string[] {
+  return Array.isArray(value) ? value.map(String).sort() : [];
+}
+
+describe('the customization operations in the contract (047 task 9.1)', () => {
+  const VIEW_FIELDS = [
+    'blueprint',
+    'canUpdate',
+    'config',
+    'createdAt',
+    'id',
+    'name',
+    'updatedAt',
+    'version',
+    'visibility',
+  ];
+
+  it('none is high risk: only the three operations of 001 are (design D7)', async () => {
+    const highRisk = [...(await loadOperations())]
+      .filter(([, operation]) => operation['x-tayzu-risk'] !== undefined)
+      .map(([operationId]) => operationId);
+
+    expect(highRisk.sort()).toEqual(['blueprints.delete', 'blueprints.update', 'entities.delete']);
+    // Not vacuous: the new operations are in the document.
+    await loadOperation('appearance.set');
+  });
+
+  it.each([
+    ['layouts.set', ['expectedVersion', 'layout'], ['layout']],
+    ['views.create', ['config', 'name', 'visibility'], ['config', 'name', 'visibility']],
+    ['views.update', ['config', 'expectedVersion', 'name'], ['config', 'expectedVersion', 'name']],
+    ['appearance.set', ['banner', 'displayName', 'expectedVersion', 'icon'], []],
+  ])('%s has exactly the body fields %j', async (operationId, fields, required) => {
+    const operation = await loadOperation(operationId);
+    const body = operation['requestBody'] as
+      { content?: Record<string, { schema?: Record<string, unknown> }> } | undefined;
+    const schema = body?.content?.['application/json']?.schema ?? {};
+
+    expect(Object.keys(schema['properties'] ?? {}).sort()).toEqual(fields);
+    expect(sortedStrings(schema['required'])).toEqual(required);
+  });
+
+  it.each([
+    ['layouts.get', ['canUpdate', 'layout', 'version']],
+    ['layouts.set', ['canUpdate', 'layout', 'version']],
+    ['views.get', VIEW_FIELDS],
+    ['views.create', VIEW_FIELDS],
+    ['views.update', VIEW_FIELDS],
+    ['views.list', ['items']],
+    ['appearance.get', ['banner', 'canUpdate', 'displayName', 'icon', 'version']],
+    ['appearance.set', ['banner', 'canUpdate', 'displayName', 'icon', 'version']],
+  ])('%s answers exactly the fields %j', async (operationId, fields) => {
+    const schema = okResponseSchema(await loadOperation(operationId));
+
+    expect(Object.keys(schema['properties'] ?? {}).sort()).toEqual(fields);
+  });
+
+  it('a listed view has the fields of a view, and so never its owner', async () => {
+    const schema = okResponseSchema(await loadOperation('views.list'));
+    const items = (schema['properties'] as { items?: { items?: Record<string, unknown> } }).items;
+
+    expect(Object.keys(items?.items?.['properties'] ?? {}).sort()).toEqual(VIEW_FIELDS);
+  });
+
+  it.each([
+    'layouts.get',
+    'layouts.set',
+    'layouts.reset',
+    'views.list',
+    'views.get',
+    'views.create',
+    'views.update',
+    'views.delete',
+    'appearance.get',
+    'appearance.set',
+  ])('%s takes no tenant, actor or owner from the caller (design D5)', async (operationId) => {
+    const operation = await loadOperation(operationId);
+    const names = new Set<string>();
+    collectNames(operation['parameters'], names);
+    collectNames(operation['requestBody'], names);
+
+    for (const field of [...FORBIDDEN_CONTEXT_FIELDS, 'owner', 'ownerId', 'ownerType']) {
+      expect(names.has(field), `${operationId}: ${field}`).toBe(false);
+    }
+  });
 });

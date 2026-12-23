@@ -230,3 +230,72 @@ describe('the validator can be reused for a statusSchema with a different base p
     );
   });
 });
+
+describe('"icon" and "enumColors" never reach the JSON Schema compiler (047 task 2.3; design D3)', () => {
+  const plain = {
+    tier: { type: 'string', title: { en: 'Tier' }, enum: ['low', 'high'] },
+    level: { type: 'integer', title: { en: 'Level' }, enum: [1, 2] },
+    active: { type: 'boolean', title: { en: 'Active' } },
+    metadata: { type: 'object', title: { en: 'Metadata' } },
+    tags: { type: 'array', title: { en: 'Tags' }, items: { type: 'string', enum: ['a', 'b'] } },
+  };
+  const decorated = {
+    tier: { ...plain.tier, icon: 'gauge', enumColors: { high: 'red' } },
+    level: { ...plain.level, icon: 'hash', enumColors: { '1': 'green' } },
+    active: { ...plain.active, icon: 'power' },
+    metadata: { ...plain.metadata, icon: 'braces' },
+    tags: {
+      ...plain.tags,
+      icon: 'tag',
+      items: { ...plain.tags.items, enumColors: { a: 'purple' } },
+    },
+  };
+
+  function issuePaths(run: () => unknown): string[] {
+    try {
+      run();
+    } catch (error) {
+      if (!isCatalogError(error)) throw error;
+      expect(error.code).toBe('CATALOG_VALIDATION_FAILED');
+      return (error.issues ?? []).map((issue) => issue.path);
+    }
+    return expect.unreachable('validate should have thrown');
+  }
+
+  // Ajv runs in strict mode: a keyword it does not know fails the compilation.
+  it('compiles a definition that has both keywords', () => {
+    const schema = schemaFor(decorated);
+
+    expect(schema.properties, 'the keywords are in the compiler input').toEqual(decorated);
+    expect(() => compileEntityValidator(schema)).not.toThrow();
+  });
+
+  it('accepts the same values as a definition without them', () => {
+    const values = {
+      tier: 'low',
+      level: 2,
+      active: true,
+      metadata: { icon: 'x', enumColors: { any: 'thing' } },
+      tags: ['a', 'b'],
+    };
+
+    expect(compileEntityValidator(schemaFor(plain)).validate(values)).toEqual(values);
+    expect(compileEntityValidator(schemaFor(decorated)).validate(values)).toEqual(values);
+  });
+
+  it.each([
+    ['a string outside the enum', { tier: 'medium' }, 'tier'],
+    ['the name of a color', { tier: 'red' }, 'tier'],
+    ['a number outside the enum', { level: 3 }, 'level'],
+    ['a number written as a string', { level: '1' }, 'level'],
+    ['an item outside the enum', { tags: ['a', 'c'] }, 'tags'],
+  ])('refuses %s, like a definition without them', (_name, values, property) => {
+    const without = issuePaths(() => compileEntityValidator(schemaFor(plain)).validate(values));
+    const withBoth = issuePaths(() =>
+      compileEntityValidator(schemaFor(decorated)).validate(values),
+    );
+
+    expect(without.some((path) => path.startsWith(`/spec/properties/${property}`))).toBe(true);
+    expect(withBoth).toEqual(without);
+  });
+});

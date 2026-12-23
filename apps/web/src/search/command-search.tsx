@@ -44,9 +44,11 @@ import { toApiError } from '../api/errors.js';
 import { sidebarBlueprintsQuery, systemLast } from '../app/blueprint-sidebar.js';
 import { isAddressableIdentifier } from '../catalog/columns.js';
 import { currentLocale, localizedText, type Locale } from '../i18n/i18n.js';
+import { CatalogIcon } from '../lib/icons/catalog-icon.js';
 
 import {
   MIN_QUERY_LENGTH,
+  blueprintIcon,
   blueprintTitle,
   countedLength,
   type Blueprint,
@@ -260,6 +262,7 @@ function SearchCommand({
                   });
                 }}
               >
+                <CatalogIcon name={blueprint.icon} />
                 <span className="truncate">{localizedText(blueprint.title, locale)}</span>{' '}
                 <span className="truncate text-xs text-muted-foreground">
                   {blueprint.identifier}
@@ -285,6 +288,7 @@ function SearchCommand({
                     });
                   }}
                 >
+                  <CatalogIcon name={blueprintIcon(blueprintList, item.blueprint)} />
                   <div className="flex min-w-0 flex-col">
                     <div className="truncate">{item.title}</div>
                     <div className="flex gap-2 text-xs text-muted-foreground">

@@ -22,7 +22,7 @@ export interface ParsedSearchQuery {
 }
 
 /** Any Unicode `Cc` character: C0, DEL and C1. */
-const CONTROL_CHARACTER = /\p{Cc}/u;
+export const CONTROL_CHARACTER = /\p{Cc}/u;
 
 /** The `LIKE` metacharacters under `ESCAPE '\'`, the escape character included. */
 const LIKE_METACHARACTER = /[\\%_]/g;

@@ -5,47 +5,74 @@
  * disallowed keyword such as `$ref` is rejected purely because it is not a
  * known keyword for the declared `type`, without ever being dereferenced.
  */
+import { isIconName } from './customization-document.js';
 import { CatalogError } from './errors.js';
 import { parseLocalizedText, type LocalizedText } from './localized-text.js';
 import { parsePattern } from './pattern.js';
 import { defaultCatalogLimits } from './limits.js';
+import { UNSAFE_KEYS } from './safe-parse.js';
 
 export type StringFormat = 'date-time' | 'url' | 'email' | 'markdown' | 'yaml';
+
+/** The palette of `enumColors` (047 design D3). The web app maps each name to its theme tokens. */
+export const ENUM_COLORS = [
+  'blue',
+  'teal',
+  'green',
+  'yellow',
+  'orange',
+  'red',
+  'pink',
+  'purple',
+  'brown',
+  'gray',
+] as const;
+
+export type EnumColor = (typeof ENUM_COLORS)[number];
+
+/** From an enum value, written as a string, to its color. Presentation only. */
+export type EnumColors = Record<string, EnumColor>;
 
 export interface StringPropertyDefinition {
   type: 'string';
   title: LocalizedText;
+  icon?: string;
   format?: StringFormat;
   minLength?: number;
   maxLength?: number;
   pattern?: string;
   enum?: string[];
+  enumColors?: EnumColors;
   default?: string;
 }
 
 export interface NumberPropertyDefinition {
   type: 'number' | 'integer';
   title: LocalizedText;
+  icon?: string;
   minimum?: number;
   maximum?: number;
   enum?: number[];
+  enumColors?: EnumColors;
   default?: number;
 }
 
 export interface BooleanPropertyDefinition {
   type: 'boolean';
   title: LocalizedText;
+  icon?: string;
   default?: boolean;
 }
 
 export type ArrayItemDefinition =
-  | Omit<StringPropertyDefinition, 'title'>
-  | Omit<NumberPropertyDefinition, 'title'>
-  | Omit<BooleanPropertyDefinition, 'title'>;
+  | Omit<StringPropertyDefinition, 'title' | 'icon'>
+  | Omit<NumberPropertyDefinition, 'title' | 'icon'>
+  | Omit<BooleanPropertyDefinition, 'title' | 'icon'>;
 
 export interface ArrayPropertyDefinition {
   type: 'array';
   title: LocalizedText;
+  icon?: string;
   items: ArrayItemDefinition;
   minItems?: number;
   maxItems?: number;
@@ -55,6 +82,7 @@ export interface ArrayPropertyDefinition {
 export interface ObjectPropertyDefinition {
   type: 'object';
   title: LocalizedText;
+  icon?: string;
 }
 
 export type PropertyDefinition =
@@ -76,33 +104,43 @@ const STRING_FORMATS: ReadonlySet<string> = new Set([
 const STRING_PROPERTY_KEYWORDS: ReadonlySet<string> = new Set([
   'type',
   'title',
+  'icon',
   'format',
   'minLength',
   'maxLength',
   'pattern',
   'enum',
+  'enumColors',
   'default',
 ]);
 const NUMBER_PROPERTY_KEYWORDS: ReadonlySet<string> = new Set([
   'type',
   'title',
+  'icon',
   'minimum',
   'maximum',
   'enum',
+  'enumColors',
   'default',
 ]);
-const BOOLEAN_PROPERTY_KEYWORDS: ReadonlySet<string> = new Set(['type', 'title', 'default']);
+const BOOLEAN_PROPERTY_KEYWORDS: ReadonlySet<string> = new Set([
+  'type',
+  'title',
+  'icon',
+  'default',
+]);
 const ARRAY_PROPERTY_KEYWORDS: ReadonlySet<string> = new Set([
   'type',
   'title',
+  'icon',
   'items',
   'minItems',
   'maxItems',
   'uniqueItems',
 ]);
-const OBJECT_PROPERTY_KEYWORDS: ReadonlySet<string> = new Set(['type', 'title']);
+const OBJECT_PROPERTY_KEYWORDS: ReadonlySet<string> = new Set(['type', 'title', 'icon']);
 
-/** The same keyword sets, minus `title`, for an array's `items` definition. */
+/** The same keyword sets, minus `title` and `icon`, for an array's `items` definition. */
 const STRING_ITEM_KEYWORDS: ReadonlySet<string> = new Set([
   'type',
   'format',
@@ -110,6 +148,7 @@ const STRING_ITEM_KEYWORDS: ReadonlySet<string> = new Set([
   'maxLength',
   'pattern',
   'enum',
+  'enumColors',
   'default',
 ]);
 const NUMBER_ITEM_KEYWORDS: ReadonlySet<string> = new Set([
@@ -117,6 +156,7 @@ const NUMBER_ITEM_KEYWORDS: ReadonlySet<string> = new Set([
   'minimum',
   'maximum',
   'enum',
+  'enumColors',
   'default',
 ]);
 const BOOLEAN_ITEM_KEYWORDS: ReadonlySet<string> = new Set(['type', 'default']);
@@ -194,12 +234,37 @@ function rejectIfTooManyEnumEntries(entries: readonly unknown[]): void {
   }
 }
 
+function isEnumColor(value: unknown): value is EnumColor {
+  return (ENUM_COLORS as readonly unknown[]).includes(value);
+}
+
+/**
+ * Validates `enumColors` against the already parsed `enum` of the same
+ * definition. Every issue is reported at `path` itself, never at a key: a key
+ * is an enum value, which is tenant text.
+ */
+function parseEnumColors(
+  value: unknown,
+  enumValues: readonly (string | number)[] | undefined,
+  path: string,
+): EnumColors {
+  if (!isRecord(value) || enumValues === undefined) fail(path);
+
+  const allowedKeys = new Set(enumValues.map(String));
+  const result = Object.create(null) as EnumColors;
+  for (const [key, color] of Object.entries(value)) {
+    if (UNSAFE_KEYS.has(key) || !allowedKeys.has(key) || !isEnumColor(color)) fail(path);
+    result[key] = color;
+  }
+  return result;
+}
+
 /** Validates the `string`-specific keywords, shared by properties and array items. */
 function parseStringKeywords(
   value: Record<string, unknown>,
   path: string,
-): Omit<StringPropertyDefinition, 'type' | 'title'> {
-  const result: Omit<StringPropertyDefinition, 'type' | 'title'> = {};
+): Omit<StringPropertyDefinition, 'type' | 'title' | 'icon'> {
+  const result: Omit<StringPropertyDefinition, 'type' | 'title' | 'icon'> = {};
 
   if ('format' in value) {
     const format = value['format'];
@@ -219,6 +284,9 @@ function parseStringKeywords(
     rejectIfTooManyEnumEntries(rawEnum);
     result.enum = rawEnum as string[];
   }
+  if ('enumColors' in value) {
+    result.enumColors = parseEnumColors(value['enumColors'], result.enum, `${path}/enumColors`);
+  }
   if ('default' in value) {
     const rawDefault = value['default'];
     if (typeof rawDefault !== 'string') fail(`${path}/default`);
@@ -232,8 +300,8 @@ function parseStringKeywords(
 function parseNumberKeywords(
   value: Record<string, unknown>,
   path: string,
-): Omit<NumberPropertyDefinition, 'type' | 'title'> {
-  const result: Omit<NumberPropertyDefinition, 'type' | 'title'> = {};
+): Omit<NumberPropertyDefinition, 'type' | 'title' | 'icon'> {
+  const result: Omit<NumberPropertyDefinition, 'type' | 'title' | 'icon'> = {};
 
   if ('minimum' in value) result.minimum = parseNumberKeyword(value['minimum'], `${path}/minimum`);
   if ('maximum' in value) result.maximum = parseNumberKeyword(value['maximum'], `${path}/maximum`);
@@ -246,6 +314,9 @@ function parseNumberKeywords(
     rejectIfTooManyEnumEntries(parsedEnum);
     result.enum = parsedEnum;
   }
+  if ('enumColors' in value) {
+    result.enumColors = parseEnumColors(value['enumColors'], result.enum, `${path}/enumColors`);
+  }
   if ('default' in value) result.default = parseNumberKeyword(value['default'], `${path}/default`);
 
   return result;
@@ -255,8 +326,8 @@ function parseNumberKeywords(
 function parseBooleanKeywords(
   value: Record<string, unknown>,
   path: string,
-): Omit<BooleanPropertyDefinition, 'type' | 'title'> {
-  const result: Omit<BooleanPropertyDefinition, 'type' | 'title'> = {};
+): Omit<BooleanPropertyDefinition, 'type' | 'title' | 'icon'> {
+  const result: Omit<BooleanPropertyDefinition, 'type' | 'title' | 'icon'> = {};
   if ('default' in value) result.default = parseBooleanKeyword(value['default'], `${path}/default`);
   return result;
 }
@@ -280,10 +351,10 @@ function parseArrayItemDefinition(value: unknown, path: string): ArrayItemDefini
 function parseArrayKeywords(
   value: Record<string, unknown>,
   path: string,
-): Omit<ArrayPropertyDefinition, 'type' | 'title'> {
+): Omit<ArrayPropertyDefinition, 'type' | 'title' | 'icon'> {
   if (!('items' in value)) fail(`${path}/items`);
 
-  const result: Omit<ArrayPropertyDefinition, 'type' | 'title'> = {
+  const result: Omit<ArrayPropertyDefinition, 'type' | 'title' | 'icon'> = {
     items: parseArrayItemDefinition(value['items'], `${path}/items`),
   };
   if ('minItems' in value)
@@ -294,6 +365,20 @@ function parseArrayKeywords(
     result.uniqueItems = parseBooleanKeyword(value['uniqueItems'], `${path}/uniqueItems`);
   }
   return result;
+}
+
+/** Validates the keywords that every top-level property accepts, whatever its `type`. */
+function parseCommonKeywords(
+  value: Record<string, unknown>,
+  path: string,
+): { title: LocalizedText; icon?: string } {
+  const { localizedText, icon: iconLimits } = defaultCatalogLimits;
+  const title = parseLocalizedText(value['title'], `${path}/title`, localizedText.title.maxLength);
+  if (!('icon' in value)) return { title };
+
+  const icon = value['icon'];
+  if (!isIconName(icon, iconLimits.maxLength)) fail(`${path}/icon`);
+  return { title, icon };
 }
 
 /**
@@ -314,23 +399,19 @@ export function parsePropertyDefinition(value: unknown, path: string): PropertyD
 
   rejectUnknownKeys(value, knownKeys, path);
 
-  const title = parseLocalizedText(
-    value['title'],
-    `${path}/title`,
-    defaultCatalogLimits.localizedText.title.maxLength,
-  );
+  const common = parseCommonKeywords(value, path);
 
   switch (rawType) {
     case 'string':
-      return { type: 'string', title, ...parseStringKeywords(value, path) };
+      return { type: 'string', ...common, ...parseStringKeywords(value, path) };
     case 'number':
     case 'integer':
-      return { type: rawType, title, ...parseNumberKeywords(value, path) };
+      return { type: rawType, ...common, ...parseNumberKeywords(value, path) };
     case 'boolean':
-      return { type: 'boolean', title, ...parseBooleanKeywords(value, path) };
+      return { type: 'boolean', ...common, ...parseBooleanKeywords(value, path) };
     case 'array':
-      return { type: 'array', title, ...parseArrayKeywords(value, path) };
+      return { type: 'array', ...common, ...parseArrayKeywords(value, path) };
     default:
-      return { type: 'object', title };
+      return { type: 'object', ...common };
   }
 }

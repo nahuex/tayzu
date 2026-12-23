@@ -348,7 +348,13 @@ type DummyInput =
   | { readonly mode: 'success' }
   | { readonly mode: 'catalog_error' }
   | { readonly mode: 'db_error' }
-  | { readonly mode: 'mutation'; readonly resourceIdentifier: string };
+  | { readonly mode: 'mutation'; readonly resourceIdentifier: string }
+  /** A mutation that writes no change event (047 design D9), and how it ends. */
+  | {
+      readonly mode: 'customization';
+      readonly audit: CatalogMutationAudit;
+      readonly end: 'commit' | 'handler_error' | 'commit_error';
+    };
 
 interface DummyOutput {
   readonly ok: true;
@@ -452,6 +458,21 @@ describe('defineCatalogOperation (design D3, D5, D9; tasks 6.2, 6.3)', () => {
               changeEventSeq,
             };
             return { output: { ok: true }, audit };
+          }
+
+          case 'customization': {
+            if (input.end === 'handler_error') {
+              throw new CatalogError('CATALOG_VERSION_CONFLICT', 'deliberate conflict');
+            }
+            if (input.end === 'commit_error') {
+              // A deferred constraint is checked at COMMIT: the handler succeeds and
+              // returns its audit descriptor, and only the commit fails.
+              await client.query(
+                'create temp table deferred_failure (id int unique deferrable initially deferred) on commit drop',
+              );
+              await client.query('insert into deferred_failure (id) values (1), (1)');
+            }
+            return { output: { ok: true }, audit: input.audit };
           }
         }
       },
@@ -793,6 +814,150 @@ describe('defineCatalogOperation (design D3, D5, D9; tasks 6.2, 6.3)', () => {
       const attributeKeys = Object.keys(logs[0]?.attributes ?? {});
       expect(attributeKeys).not.toContain('tayzu.actor.on_behalf_of.type');
       expect(attributeKeys).not.toContain('tayzu.actor.on_behalf_of.id');
+    });
+  });
+
+  /**
+   * `047-catalog-ui-customization` task 5.6 (design D9; spec "Customization follows the same path
+   * and isolation as the catalog": "Every change MUST emit the audit log event").
+   */
+  describe('audit event of the resources with no change event or no blueprint (047 task 5.6, D9)', () => {
+    const VIEW_ID = '3f2b8c1e-5d47-4a9b-8e60-1c2d3e4f5a6b';
+
+    function contextFor(tenantId: string): CatalogContext {
+      return { tenantId, actor: { type: 'user', id: 'user-1' }, principal: ADMIN_PRINCIPAL };
+    }
+
+    const CASES: readonly {
+      readonly name: string;
+      readonly audit: CatalogMutationAudit;
+      readonly attributes: Attributes;
+    }[] = [
+      {
+        name: 'a layout that is set: the resource identifier is the blueprint, with no change_event.seq',
+        audit: {
+          mutation: 'updated',
+          resourceKind: 'layout',
+          blueprintIdentifier: DUMMY_BLUEPRINT_IDENTIFIER,
+          resourceIdentifier: DUMMY_BLUEPRINT_IDENTIFIER,
+          version: 2,
+        },
+        attributes: {
+          'tayzu.catalog.mutation': 'updated',
+          'tayzu.catalog.resource.kind': 'layout',
+          'tayzu.catalog.blueprint.identifier': DUMMY_BLUEPRINT_IDENTIFIER,
+          'tayzu.catalog.resource.identifier': DUMMY_BLUEPRINT_IDENTIFIER,
+          'tayzu.catalog.version': 2,
+        },
+      },
+      {
+        name: 'a layout that is reset: the mutation is `deleted`, with no change_event.seq',
+        audit: {
+          mutation: 'deleted',
+          resourceKind: 'layout',
+          blueprintIdentifier: DUMMY_BLUEPRINT_IDENTIFIER,
+          resourceIdentifier: DUMMY_BLUEPRINT_IDENTIFIER,
+          version: 3,
+        },
+        attributes: {
+          'tayzu.catalog.mutation': 'deleted',
+          'tayzu.catalog.resource.kind': 'layout',
+          'tayzu.catalog.blueprint.identifier': DUMMY_BLUEPRINT_IDENTIFIER,
+          'tayzu.catalog.resource.identifier': DUMMY_BLUEPRINT_IDENTIFIER,
+          'tayzu.catalog.version': 3,
+        },
+      },
+      // 047 design D9: only a saved view carries its visibility. The audit names it `visibility`.
+      ...(
+        [
+          ['created', 'personal'],
+          ['updated', 'shared'],
+          ['deleted', 'shared'],
+        ] as const
+      ).map(([mutation, visibility]) => ({
+        name: `a saved view, ${visibility}, ${mutation}`,
+        audit: {
+          mutation,
+          resourceKind: 'saved_view' as const,
+          blueprintIdentifier: DUMMY_BLUEPRINT_IDENTIFIER,
+          resourceIdentifier: VIEW_ID,
+          visibility,
+          version: 1,
+        },
+        attributes: {
+          'tayzu.catalog.mutation': mutation,
+          'tayzu.catalog.resource.kind': 'saved_view',
+          'tayzu.catalog.blueprint.identifier': DUMMY_BLUEPRINT_IDENTIFIER,
+          'tayzu.catalog.resource.identifier': VIEW_ID,
+          'tayzu.catalog.view.visibility': visibility,
+          'tayzu.catalog.version': 1,
+        },
+      })),
+      {
+        name: 'the appearance: the resource identifier is `appearance`, with no blueprint and no change_event.seq',
+        audit: {
+          mutation: 'updated',
+          resourceKind: 'appearance',
+          resourceIdentifier: 'appearance',
+          version: 4,
+        },
+        attributes: {
+          'tayzu.catalog.mutation': 'updated',
+          'tayzu.catalog.resource.kind': 'appearance',
+          'tayzu.catalog.resource.identifier': 'appearance',
+          'tayzu.catalog.version': 4,
+        },
+      },
+    ];
+
+    it.each(CASES)('$name', async ({ audit, attributes }) => {
+      const tenantId = randomTenantId();
+
+      await dummyOperation(contextFor(tenantId), { mode: 'customization', audit, end: 'commit' });
+      await harness.forceFlush();
+
+      const logs = finishedLogRecords(harness.logExporter, 'catalog.audit.mutation');
+      expect(logs).toHaveLength(1);
+      expect(logs[0]?.severityNumber).toBe(SeverityNumber.INFO);
+      const expected = {
+        'tayzu.tenant.id': tenantId,
+        'tayzu.actor.type': 'user',
+        'tayzu.actor.id': 'user-1',
+        ...attributes,
+      };
+      // The keys are compared too: `toEqual` ignores a key whose value is undefined, and an
+      // absent attribute must be absent, not empty.
+      expect(Object.keys(logs[0]?.attributes ?? {}).sort()).toEqual(Object.keys(expected).sort());
+      expect(logs[0]?.attributes).toEqual(expected);
+    });
+
+    it('is emitted only after the commit: a failed handler and a failed commit emit none', async () => {
+      const ctx = contextFor(randomTenantId());
+      const audit: CatalogMutationAudit = {
+        mutation: 'updated',
+        resourceKind: 'appearance',
+        resourceIdentifier: 'appearance',
+        version: 1,
+      };
+
+      await expect(
+        dummyOperation(ctx, { mode: 'customization', audit, end: 'handler_error' }),
+      ).rejects.toMatchObject({ code: 'CATALOG_VERSION_CONFLICT' });
+      await expect(
+        dummyOperation(ctx, { mode: 'customization', audit, end: 'commit_error' }),
+      ).rejects.toMatchObject({ code: UNIQUE_VIOLATION_SQLSTATE });
+      expect(handlerCalls, 'both handlers ran').toHaveLength(2);
+      await harness.forceFlush();
+      expect(finishedLogRecords(harness.logExporter, 'catalog.audit.mutation')).toHaveLength(0);
+
+      // The same descriptor is reported once its transaction commits.
+      await dummyOperation(ctx, { mode: 'customization', audit, end: 'commit' });
+      await harness.forceFlush();
+      const logs = finishedLogRecords(harness.logExporter, 'catalog.audit.mutation');
+      expect(logs).toHaveLength(1);
+      expect(Object.keys(logs[0]?.attributes ?? {})).not.toContain(
+        'tayzu.catalog.change_event.seq',
+      );
     });
   });
 });

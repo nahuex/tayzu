@@ -119,6 +119,32 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
+  --color-enum-blue-bg: var(--enum-blue-bg);
+  --color-enum-blue-fg: var(--enum-blue-fg);
+  --color-enum-teal-bg: var(--enum-teal-bg);
+  --color-enum-teal-fg: var(--enum-teal-fg);
+  --color-enum-green-bg: var(--enum-green-bg);
+  --color-enum-green-fg: var(--enum-green-fg);
+  --color-enum-yellow-bg: var(--enum-yellow-bg);
+  --color-enum-yellow-fg: var(--enum-yellow-fg);
+  --color-enum-orange-bg: var(--enum-orange-bg);
+  --color-enum-orange-fg: var(--enum-orange-fg);
+  --color-enum-red-bg: var(--enum-red-bg);
+  --color-enum-red-fg: var(--enum-red-fg);
+  --color-enum-pink-bg: var(--enum-pink-bg);
+  --color-enum-pink-fg: var(--enum-pink-fg);
+  --color-enum-purple-bg: var(--enum-purple-bg);
+  --color-enum-purple-fg: var(--enum-purple-fg);
+  --color-enum-brown-bg: var(--enum-brown-bg);
+  --color-enum-brown-fg: var(--enum-brown-fg);
+  --color-enum-gray-bg: var(--enum-gray-bg);
+  --color-enum-gray-fg: var(--enum-gray-fg);
+  --color-announcement-info-bg: var(--announcement-info-bg);
+  --color-announcement-info-fg: var(--announcement-info-fg);
+  --color-announcement-warning-bg: var(--announcement-warning-bg);
+  --color-announcement-warning-fg: var(--announcement-warning-fg);
+  --color-announcement-critical-bg: var(--announcement-critical-bg);
+  --color-announcement-critical-fg: var(--announcement-critical-fg);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -133,6 +159,11 @@
  * `--muted-foreground` and both `--destructive` values are adjusted so muted text on
  * `--muted` and `--accent`, and destructive text on its own tint (`bg-destructive/10`
  * to `/30`, also over the dialog footer), reach 4.5:1.
+ *
+ * `--enum-<color>-bg` and `-fg` are the labels of the enum values (047 design D3). Both are
+ * opaque and each pair reaches 4.5:1, whatever is behind the label.
+ * `--announcement-<level>-bg` and `-fg` are the organization's banner (047 design D6), with the
+ * same rule.
  */
 :root {
   --background: oklch(1 0 0);
@@ -167,6 +198,32 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
+  --enum-blue-bg: oklch(0.92 0.05 255);
+  --enum-blue-fg: oklch(0.42 0.15 260);
+  --enum-teal-bg: oklch(0.92 0.06 195);
+  --enum-teal-fg: oklch(0.41 0.075 205);
+  --enum-green-bg: oklch(0.92 0.08 148);
+  --enum-green-fg: oklch(0.41 0.11 148);
+  --enum-yellow-bg: oklch(0.94 0.11 100);
+  --enum-yellow-fg: oklch(0.43 0.09 85);
+  --enum-orange-bg: oklch(0.9 0.085 62);
+  --enum-orange-fg: oklch(0.44 0.13 42);
+  --enum-red-bg: oklch(0.91 0.055 20);
+  --enum-red-fg: oklch(0.44 0.17 27);
+  --enum-pink-bg: oklch(0.91 0.065 345);
+  --enum-pink-fg: oklch(0.45 0.17 350);
+  --enum-purple-bg: oklch(0.91 0.055 300);
+  --enum-purple-fg: oklch(0.42 0.18 298);
+  --enum-brown-bg: oklch(0.84 0.045 62);
+  --enum-brown-fg: oklch(0.34 0.06 50);
+  --enum-gray-bg: oklch(0.92 0 0);
+  --enum-gray-fg: oklch(0.4 0 0);
+  --announcement-info-bg: oklch(0.93 0.04 250);
+  --announcement-info-fg: oklch(0.38 0.12 258);
+  --announcement-warning-bg: oklch(0.93 0.09 90);
+  --announcement-warning-fg: oklch(0.4 0.085 70);
+  --announcement-critical-bg: oklch(0.48 0.18 27.5);
+  --announcement-critical-fg: oklch(0.985 0 0);
 }
 
 .dark {
@@ -201,6 +258,32 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
+  --enum-blue-bg: oklch(0.33 0.09 258);
+  --enum-blue-fg: oklch(0.87 0.08 250);
+  --enum-teal-bg: oklch(0.33 0.06 200);
+  --enum-teal-fg: oklch(0.88 0.09 190);
+  --enum-green-bg: oklch(0.33 0.08 150);
+  --enum-green-fg: oklch(0.88 0.13 150);
+  --enum-yellow-bg: oklch(0.36 0.075 98);
+  --enum-yellow-fg: oklch(0.91 0.14 100);
+  --enum-orange-bg: oklch(0.37 0.09 50);
+  --enum-orange-fg: oklch(0.86 0.12 62);
+  --enum-red-bg: oklch(0.34 0.12 25);
+  --enum-red-fg: oklch(0.85 0.095 20);
+  --enum-pink-bg: oklch(0.35 0.115 350);
+  --enum-pink-fg: oklch(0.86 0.11 345);
+  --enum-purple-bg: oklch(0.33 0.13 298);
+  --enum-purple-fg: oklch(0.86 0.09 302);
+  --enum-brown-bg: oklch(0.29 0.035 55);
+  --enum-brown-fg: oklch(0.79 0.06 62);
+  --enum-gray-bg: oklch(0.32 0 0);
+  --enum-gray-fg: oklch(0.86 0 0);
+  --announcement-info-bg: oklch(0.3 0.07 255);
+  --announcement-info-fg: oklch(0.9 0.05 250);
+  --announcement-warning-bg: oklch(0.34 0.07 85);
+  --announcement-warning-fg: oklch(0.92 0.1 95);
+  --announcement-critical-bg: oklch(0.45 0.17 27.5);
+  --announcement-critical-fg: oklch(0.985 0 0);
 }
 
 @layer base {

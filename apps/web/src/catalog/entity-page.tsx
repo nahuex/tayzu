@@ -14,8 +14,12 @@
  * panel is `EntityDetails` (Q86) and the Related panel `EntityRelated` (Q87). The
  * "Delete entity" button next to the title is `EntityDelete` (Q88).
  *
- * States, as the table's (Q84): a busy status while either call is pending; the
- * not-found page for a `not_found` answer of either call, the same for another tenant's
+ * The blueprint's layout (`layouts.get`, 047 design D8) is for the Details panel only,
+ * which waits for it so that the properties do not move. When it cannot be read, the panel
+ * shows every property in the authored order.
+ *
+ * States, as the table's (Q84): a busy status while either of the first two calls is
+ * pending; the not-found page for a `not_found` answer of either call, the same for another tenant's
  * entity; otherwise one alert whose localized text depends on the error kind only, never
  * on the server's message.
  */
@@ -34,7 +38,9 @@ import { NotFoundPage } from '../app/not-found-page.js';
 import { ENTITY_TABS, entitySearchSchema, type EntitySearch } from '../app/search-params.js';
 import { currentLocale, localizedText } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
+import { IconText } from '../lib/icons/icon-text.js';
 
+import { useLayoutQuery } from './customization-queries.js';
 import { EntityDelete } from './entity-delete.js';
 import { EntityDetails } from './entity-details.js';
 import { EntityRelated } from './entity-related.js';
@@ -104,6 +110,7 @@ function EntityPageContent(): React.JSX.Element | null {
     queryKey: ['entities', 'get', { blueprint, entity }],
     queryFn: () => apiClient.entities.get({ blueprint, entity }),
   });
+  const layoutQuery = useLayoutQuery(blueprint);
 
   const errors = [blueprintQuery.error, entityQuery.error]
     .filter((error) => error !== null)
@@ -124,15 +131,14 @@ function EntityPageContent(): React.JSX.Element | null {
 
   const definition = blueprintQuery.data;
   const item = entityQuery.data;
-  if (definition === undefined || item === undefined) {
-    return (
-      <div className="p-4">
-        <p role="status" aria-busy="true">
-          {t('entity.loading')}
-        </p>
-      </div>
-    );
-  }
+  const loading = (
+    <p role="status" aria-busy="true">
+      {t('entity.loading')}
+    </p>
+  );
+  if (definition === undefined || item === undefined) return <div className="p-4">{loading}</div>;
+  // Another entity starts with the default state of its panel.
+  const entityKey = JSON.stringify([blueprint, entity]);
 
   const onTabChange = (value: string): void => {
     if (!isEntityTab(value)) return;
@@ -146,7 +152,9 @@ function EntityPageContent(): React.JSX.Element | null {
   return (
     <div className="flex flex-col gap-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">{item.title}</h1>
+        <h1 className="min-w-0 text-xl font-semibold">
+          <IconText icon={item.icon ?? definition.icon}>{item.title}</IconText>
+        </h1>
         <EntityDelete blueprint={blueprint} entity={entity} />
       </div>
       <dl className="grid grid-cols-2 gap-4 text-sm md:grid-cols-4">
@@ -182,15 +190,20 @@ function EntityPageContent(): React.JSX.Element | null {
           ))}
         </TabsList>
         <TabsContent value="details">
-          <EntityDetails blueprint={definition} entity={item} locale={locale} />
+          {layoutQuery.isPending ? (
+            <div className="pt-4">{loading}</div>
+          ) : (
+            <EntityDetails
+              key={entityKey}
+              blueprint={definition}
+              entity={item}
+              layout={layoutQuery.data}
+              locale={locale}
+            />
+          )}
         </TabsContent>
         <TabsContent value="related">
-          {/* Keyed by the entity: another entity starts with the default direction, scope and page. */}
-          <EntityRelated
-            key={JSON.stringify([blueprint, entity])}
-            blueprint={blueprint}
-            entity={entity}
-          />
+          <EntityRelated key={entityKey} blueprint={blueprint} entity={entity} />
         </TabsContent>
       </Tabs>
     </div>

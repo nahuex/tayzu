@@ -65,6 +65,7 @@ import {
   type BlueprintService,
   type CreateBlueprintInput,
 } from './blueprints.js';
+import { createEntityService } from './entities.js';
 
 function registeredHarness(): TelemetryTestHarness {
   if ('error' in registration) {
@@ -176,6 +177,72 @@ describe('blueprints.update: safe schema evolution (task 7.4; design D7; spec "S
       span.attributes['tayzu.catalog.compatibility.violation.count'],
       'no violation.count attribute when the update is compatible',
     ).toBeUndefined();
+  });
+
+  it('Colors never change what an entity may hold (047 task 2.3; design D3)', async () => {
+    const tenantId = randomTenantId();
+    const c = ctx(tenantId);
+    const entities = createEntityService({ pool, authz });
+    const tier = { type: 'string', title: { en: 'Tier' }, enum: ['low', 'high'] };
+    const levels = {
+      type: 'array',
+      title: { en: 'Levels' },
+      items: { type: 'integer', enum: [1, 2] },
+    };
+    const values = { tier: 'high', levels: [1, 2] };
+
+    // GIVEN a blueprint with entities
+    await service.create(
+      c,
+      blueprintInput('service', { schema: { properties: { tier, levels }, required: ['tier'] } }),
+    );
+    const blueprintId = await blueprintRowId(db, tenantId, 'service');
+    await entities.create(c, {
+      blueprint: 'service',
+      identifier: 'before',
+      title: 'Before',
+      spec: { properties: values },
+    });
+    const before = await selectEntitySpecs(db, tenantId, blueprintId);
+    expect(before).toHaveLength(1);
+
+    // WHEN an update only adds `enumColors`
+    const colored = {
+      tier: { ...tier, enumColors: { high: 'red' } },
+      levels: { ...levels, items: { ...levels.items, enumColors: { '1': 'green' } } },
+    };
+    const updated = await service.update(
+      c,
+      blueprintInput('service', { schema: { properties: colored, required: ['tier'] } }),
+    );
+
+    // THEN it succeeds
+    expect(updated.version).toBe(2);
+    expect(updated.schema.properties).toEqual(colored);
+    expect(await selectEntitySpecs(db, tenantId, blueprintId)).toEqual(before);
+
+    // AND the same entity values stay valid
+    for (const identifier of ['before', 'after']) {
+      const written = await entities.upsert(c, {
+        blueprint: 'service',
+        identifier,
+        title: 'Written after the colors',
+        spec: { properties: values },
+        mode: 'replace',
+      });
+      expect(written.spec.properties).toEqual(values);
+    }
+
+    // AND a value outside the enum is still refused
+    await expectCatalogErrorCode(
+      entities.create(c, {
+        blueprint: 'service',
+        identifier: 'refused',
+        title: 'Refused',
+        spec: { properties: { tier: 'medium' } },
+      }),
+      'CATALOG_VALIDATION_FAILED',
+    );
   });
 
   it('Adding a required property without values is incompatible', async () => {

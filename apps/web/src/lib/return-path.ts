@@ -4,8 +4,8 @@
  *
  * A `returnTo` value or the stored step-up path is kept only when it is an
  * in-app path of a signed-in route: `/`, `/catalog/$blueprint`,
- * `/catalog/$blueprint/$entity` or `/search`, with an optional query and no
- * fragment. Anything else becomes `/`, so sign-in and step-up are never open
+ * `/catalog/$blueprint/$entity`, `/search` or `/settings/appearance`, with an
+ * optional query and no fragment. Anything else becomes `/`, so sign-in and step-up are never open
  * redirects. The public and gate pages are never return targets.
  */
 
@@ -28,7 +28,7 @@ const ENTITY_SEGMENT = /^[A-Za-z0-9@_.:=-]{1,256}$/;
 
 /** True when the path part (no query) is a signed-in route. */
 function isSignedInRoute(path: string): boolean {
-  if (path === '/') return true;
+  if (path === '/' || path === '/settings/appearance') return true;
   const segments = path.slice(1).split('/');
   if (segments.some((segment) => segment === '.' || segment === '..')) return false;
   const [first, blueprint, entity, ...rest] = segments;

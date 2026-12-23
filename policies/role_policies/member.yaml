@@ -1,5 +1,7 @@
 # Design D8. `member` (Better Auth `member`). Read every blueprint, entity, team
-# and user, create and update entities. Nothing else on team or user.
+# and user, create and update entities. Nothing else on team or user. Read every
+# layout, shared view and the appearance, and manage their own personal views
+# (047 design D7).
 #
 # Cerbos treats a role policy as a CEILING on what the role can do, not as a
 # grant: an action the ceiling omits is denied even when a resource-policy rule
@@ -27,6 +29,12 @@
 # only an admin may request `organization.delete` (Resolved decision Q27), and
 # task 3.3's organization.yaml allows `admin` only. role_policies_test.yaml
 # asserts the member denial on `organization.delete`.
+#
+# `blueprint_layout` and `saved_view` (047, tasks 5.2 and 5.3, Q14): the writes
+# are on the ceiling because a moderator is a member, and because a member writes
+# their own personal views. No resource-policy rule gives a plain member a write
+# on a layout or on a shared view. `organization_appearance` (task 5.4) has
+# `view` only: no member changes it, moderators included.
 ---
 apiVersion: api.cerbos.dev/v1
 rolePolicy:
@@ -40,3 +48,10 @@ rolePolicy:
       allowActions: [view, list]
     - resource: user
       allowActions: [view, list]
+    # The writes are for the Moderator grant and a member's own personal views.
+    - resource: blueprint_layout
+      allowActions: [view, update, delete]
+    - resource: saved_view
+      allowActions: [view, list, create, update, delete]
+    - resource: organization_appearance
+      allowActions: [view]

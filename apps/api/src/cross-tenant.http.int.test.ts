@@ -565,6 +565,76 @@ describe('cross-tenant requests over HTTP, called by the admin of t1 (task 14.8)
     }
   }, 120_000);
 
+  // ---- The customization of the catalog (047 task 9.2) --------------------------------------
+
+  it("Another tenant's customization is not found", async () => {
+    const { t1, t2 } = await twoTenants();
+    const layoutUrl = (blueprint: string) => `/v1/blueprints/${blueprint}/layout`;
+    const viewsUrl = (blueprint: string) => `/v1/blueprints/${blueprint}/views`;
+    const config = { formatVersion: 1 };
+    const sharedView = { visibility: 'shared', name: 'Everyone', config };
+    const blueprint = {
+      identifier: 'service',
+      title: { en: 'Service' },
+      schema: { properties: {}, required: [] },
+    };
+
+    // GIVEN a layout, a shared view and an appearance of one tenant.
+    ok(await send(t2.cookie, 'POST', '/v1/blueprints', blueprint));
+    ok(await send(t2.cookie, 'PUT', layoutUrl('service'), { layout: {} }));
+    const created = await send(t2.cookie, 'POST', viewsUrl('service'), sharedView);
+    ok(created);
+    const viewId = String(created.json['id']);
+    ok(await send(t2.cookie, 'PUT', '/v1/appearance', { displayName: 'Secret name' }));
+    const stateOfT2 = async () => [
+      await send(t2.cookie, 'GET', layoutUrl('service')),
+      await send(t2.cookie, 'GET', viewsUrl('service')),
+      await send(t2.cookie, 'GET', '/v1/appearance'),
+    ];
+    const before = await stateOfT2();
+    for (const answer of before) ok(answer);
+
+    // WHEN the administrator of the other tenant asks for them by the same identifiers,
+    // THEN each answer is the one for something that does not exist.
+    const change = { name: 'Taken', config, expectedVersion: 1 };
+    const requests: [Method, (target: string) => string, Record<string, unknown>?][] = [
+      ['GET', layoutUrl],
+      ['PUT', layoutUrl, { layout: {}, expectedVersion: 1 }],
+      ['DELETE', layoutUrl],
+      ['GET', viewsUrl],
+      ['POST', viewsUrl, sharedView],
+    ];
+    for (const [method, url, body] of requests) {
+      expectLikeUnknown(
+        await send(t1.cookie, method, url('service'), body),
+        await send(t1.cookie, method, url('missing'), body),
+      );
+    }
+    for (const [method, body] of [
+      ['GET', undefined],
+      ['PUT', change],
+      ['DELETE', undefined],
+    ] as const) {
+      expectLikeUnknown(
+        await send(t1.cookie, method, `/v1/views/${viewId}`, body),
+        await send(t1.cookie, method, `/v1/views/${randomUUID()}`, body),
+      );
+    }
+    const nothing = { version: null, canUpdate: true };
+    expect((await send(t1.cookie, 'GET', '/v1/appearance')).json).toEqual(nothing);
+
+    // A blueprint with the same identifier has nothing of the other tenant.
+    ok(await send(t1.cookie, 'POST', '/v1/blueprints', blueprint));
+    expect((await send(t1.cookie, 'GET', layoutUrl('service'))).json).toEqual({
+      layout: null,
+      ...nothing,
+    });
+    expect((await send(t1.cookie, 'GET', viewsUrl('service'))).json).toEqual({ items: [] });
+    ok(await send(t1.cookie, 'PUT', '/v1/appearance', { displayName: 'Own name' }));
+
+    expect(await stateOfT2(), 'nothing of the other tenant changed').toEqual(before);
+  }, 120_000);
+
   // ---- Routes without a target ---------------------------------------------------------------
 
   it('POST /v1/users/invitations lands only in t1 and rejects a body that names t2', async () => {
