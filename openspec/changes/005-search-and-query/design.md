@@ -290,6 +290,7 @@ No database step. The contract only gains an operation and optional fields.
 | T4: `052-full-text-search` | Q7 |
 | T5: the `list` plan on the entities that `listRelated` returns | Found by task 1.1: an older gap, harmless while every member may list everything |
 | T6: the search text `q` of `/search` in the access log | Found with OQ3: it is in the query of the address since `003`. It may hold a name or an email. The fix is the one of Q10 |
+| T7: create teams and put people in them | Found by task 10.1, older than this change. `_user` has no `teams` relation outside the tests, only the system actor writes `_team`, and no change of the roadmap covers it. Until then "My teams" matches nothing in a real organization, and neither does team ownership (`002` Q34) |
 
 ## Resolved decisions
 

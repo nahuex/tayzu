@@ -17,6 +17,9 @@
  * them (`fixtures/customization.ts`): the column panel, the dialog that names a view, an
  * active view, "Edit layout", `/settings/appearance` and an announcement of each level.
  *
+ * 005 task 9.8 adds the filter of the table, in both languages and also at the width of a
+ * phone (`fixtures/filter.ts`): the open panel and a filter that is not valid.
+ *
  * Operable by keyboard alone (the requirement's first clause): one test walks the main
  * flows with the keyboard only (no click, no `fill`): sign-in, the skip link, opening a
  * blueprint from the sidebar, sorting by title and paging forward, opening an entity,
@@ -40,6 +43,7 @@ import {
   type Theme,
 } from './fixtures/app-tour.js';
 import { tourCustomization } from './fixtures/customization.js';
+import { tourFilter } from './fixtures/filter.js';
 import { tabTo } from './fixtures/keyboard.js';
 import { expect, test, type SeedUser } from './fixtures/test.js';
 
@@ -235,6 +239,28 @@ for (const theme of THEMES) {
           await page.goto('/sign-in');
           await expectTheme(page, theme);
           await tourCustomization(page, seed, theme, axe.checkpoint);
+          await expectTheme(page, theme);
+        } finally {
+          await publishViolations(axe, testInfo);
+        }
+        expect(axe.violations).toEqual([]);
+      });
+    });
+
+    test.describe('table filter', () => {
+      test.use({ signInBudget: 1 });
+
+      test(`No accessibility violation on any page: table filter, ${theme} theme`, async ({
+        page,
+        seed,
+        guard,
+      }, testInfo) => {
+        test.setTimeout(120_000);
+        const axe = axeChecks(page, theme);
+        try {
+          await page.goto('/sign-in');
+          await expectTheme(page, theme);
+          await tourFilter(page, seed, guard, axe.checkpoint);
           await expectTheme(page, theme);
         } finally {
           await publishViolations(axe, testInfo);
