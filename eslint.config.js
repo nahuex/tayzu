@@ -127,17 +127,18 @@ const webSyntaxRestrictions = [
 ];
 
 /**
- * The web app imports `@tayzu/catalog/contract` and no other workspace
- * package (003 design D2), so no Node-only module reaches the bundle. A regex
+ * The web app imports `@tayzu/catalog/contract` (003 design D2) and
+ * `@tayzu/catalog/filter` (005 design D6), and no other workspace package, so
+ * no Node-only module reaches the bundle. A regex
  * is used because a gitignore-style negation cannot re-include a path whose
  * parent (`@tayzu/catalog`) is already excluded.
  */
 const webImportRestrictions = {
   patterns: [
     {
-      regex: '^@tayzu/(?!catalog/contract$)',
+      regex: '^@tayzu/(?!catalog/(contract|filter)$)',
       message:
-        'The web app may import only @tayzu/catalog/contract from the workspace (003 D2): never @tayzu/api, @tayzu/auth, @tayzu/db, @tayzu/authz or any other @tayzu/catalog path.',
+        'The web app may import only @tayzu/catalog/contract and @tayzu/catalog/filter from the workspace (003 D2, 005 D6): never @tayzu/api, @tayzu/auth, @tayzu/db, @tayzu/authz or any other @tayzu/catalog path.',
     },
   ],
 };
