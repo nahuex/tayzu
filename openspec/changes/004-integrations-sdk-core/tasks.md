@@ -75,14 +75,14 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 7. The operations (D2, D9)
 
-- [ ] 7.1 Starting a connection and its `state`. Verify: "A state that is not theirs", each case.
-- [ ] 7.2 Finishing it. Verify: "A first connection", "An installation of somebody else", "A member who is not
+- [x] 7.1 Starting a connection and its `state`. Verify: "A state that is not theirs", each case.
+- [x] 7.2 Finishing it. Verify: "A first connection", "An installation of somebody else", "A member who is not
       an owner", "An installation already
       connected", "Blueprints that exist", and that no token is stored or logged.
-- [ ] 7.3 List, get and runs. Verify: "A member opens the integrations", "An integration of another organization".
-- [ ] 7.4 Changing the mapping. Verify: "Two administrators at once", and that it starts a sync.
-- [ ] 7.5 Sync now and its limit. Verify: "A stopped worker".
-- [ ] 7.6 Disconnecting. Verify: "Disconnecting".
+- [x] 7.3 List, get and runs. Verify: "A member opens the integrations", "An integration of another organization".
+- [x] 7.4 Changing the mapping. Verify: "Two administrators at once", and that it starts a sync.
+- [x] 7.5 Sync now and its limit. Verify: "A stopped worker".
+- [x] 7.6 Disconnecting. Verify: "Disconnecting".
 - [ ] 7.7 The routes in `apps/api`, the contract and the parity of actors. Verify: over HTTP, "An old session",
       `contract:check`, the actor-parity matrix and the DAST exclusions.
 

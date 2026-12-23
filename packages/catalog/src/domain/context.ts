@@ -30,6 +30,11 @@ export type CatalogContext = {
    * role is ever invented.
    */
   principal?: AuthorizationPrincipal;
+  /**
+   * The session of a person, from the host (004 design D2). It never reaches
+   * Cerbos, telemetry or an address.
+   */
+  sessionId?: string;
 };
 
 export interface AuthorizationPrincipal {
@@ -45,6 +50,7 @@ export interface AuthorizationPrincipal {
 
 const TENANT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const ACTOR_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
+const SESSION_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 /**
  * The allowed actor types (spec Conventions). Membership is checked on a
@@ -137,6 +143,12 @@ export function parseCatalogContext(input: unknown): CatalogContext {
 
   const principal = parseAuthorizationPrincipal(input['principal']);
   if (principal) context.principal = principal;
+
+  // A malformed one is dropped: what needs a session then refuses.
+  const sessionId = input['sessionId'];
+  if (typeof sessionId === 'string' && SESSION_ID_PATTERN.test(sessionId)) {
+    context.sessionId = sessionId;
+  }
 
   return context;
 }

@@ -450,6 +450,7 @@ const GUARDED_RESOURCE_ID_PATTERNS: Readonly<Partial<Record<ResourceKind, RegExp
   [RESOURCE_KINDS.blueprintLayout]: BLUEPRINT_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.savedView]: UUID_PATTERN,
   [RESOURCE_KINDS.organizationAppearance]: /^appearance$/,
+  [RESOURCE_KINDS.integration]: UUID_PATTERN,
 };
 const GUARDED_ATTRIBUTE_PATTERNS: Readonly<Record<string, RegExp>> = {
   blueprintId: BLUEPRINT_IDENTIFIER_PATTERN,

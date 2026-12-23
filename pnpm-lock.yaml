@@ -404,6 +404,9 @@ importers:
 
   packages/integrations:
     dependencies:
+      '@opentelemetry/api-logs':
+        specifier: ^0.222.0
+        version: 0.222.0
       '@tayzu/catalog':
         specifier: workspace:*
         version: link:../catalog

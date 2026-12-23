@@ -14,6 +14,7 @@
     "test:unit": "vitest run --project \"*unit*\""
   },
   "dependencies": {
+    "@opentelemetry/api-logs": "^0.222.0",
     "@tayzu/catalog": "workspace:*",
     "@tayzu/db": "workspace:*",
     "@tayzu/observability": "workspace:*",

@@ -161,7 +161,10 @@ export async function saveReport(
   return rowCount === 1;
 }
 
-/** As `tayzu_app`, in the transaction of the caller. The answer is the active run if there is one. */
+/**
+ * As `tayzu_app`, in the transaction of the caller. The answer is the active run if there is one:
+ * `acceptDeletions` changes it while it waits, and never when it is already running.
+ */
 export async function requestRun(
   client: PoolClient,
   { tenantId, integrationId, requestedBy, acceptDeletions = false }: RunRequest,
@@ -181,6 +184,13 @@ export async function requestRun(
       return { runId, alreadyActive: false };
     }
 
+    if (acceptDeletions) {
+      await client.query(
+        `update integration_run set accept_deletions = true
+          where tenant_id = $1 and integration_id = $2 and state = 'queued'`,
+        [tenantId, integrationId],
+      );
+    }
     const { rows } = await client.query<{ id: string }>(
       `select id from integration_run
         where tenant_id = $1 and integration_id = $2 and state in ('queued', 'running')`,

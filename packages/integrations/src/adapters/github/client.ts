@@ -7,12 +7,21 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 import { SourceError } from '../types.js';
 import type { GithubConfig } from './config.js';
+import {
+  type Answer,
+  apiHeaders,
+  createSend,
+  GITHUB_HOSTS,
+  type GithubHttpOptions,
+  hasNextPage,
+  isRedirect,
+  type Method,
+  readAnswer,
+} from './http.js';
 import { readRateLimit, refusalWait, reserveWait, type RateLimit } from './rate-limit.js';
 import { invalidAnswer, readIdentified, readObject, readText, readTime } from './shape.js';
 
-const GITHUB_HOSTS = { api: 'https://api.github.com', web: 'https://github.com' } as const;
-
-export const GITHUB_LIMITS = { timeoutMs: 15_000, maxBytes: 10 * 1024 * 1024 } as const;
+export { GITHUB_LIMITS } from './http.js';
 
 const MINUTE = 60_000;
 /** A token is not used in its last minute, so it does not expire on the way. */
@@ -22,14 +31,10 @@ const MAX_WAITS = 5;
 /** Before each new try of a `GET` that got no answer, or a 5xx. */
 const RETRY_WAITS = [1000, 5000] as const;
 
-export interface GithubClientOptions {
+export interface GithubClientOptions extends GithubHttpOptions {
   readonly config: GithubConfig;
-  /** Another host, only for tests. */
-  readonly baseUrls?: { readonly api: string; readonly web: string };
-  readonly limits?: { readonly timeoutMs: number; readonly maxBytes: number };
   readonly now?: () => number;
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
-  readonly fetch?: typeof fetch;
 }
 
 export interface RequestOptions {
@@ -38,7 +43,6 @@ export interface RequestOptions {
 
 export interface GithubAnswer {
   readonly data: unknown;
-  /** The address of the next page is not used: it comes from the answer. */
   readonly hasNext: boolean;
 }
 
@@ -54,59 +58,16 @@ export interface GithubClient {
   account: (installationId: string, options?: RequestOptions) => Promise<GithubAccount>;
 }
 
-interface Answer {
-  readonly status: number;
-  readonly headers: Headers;
-  readonly text: string;
-}
-
-type Method = 'GET' | 'POST';
-
-const isRedirect = ({ status }: Answer): boolean => status >= 300 && status < 400;
-
-/** Counts while it reads, and after decompression: `content-length` is only a promise. */
-async function readBody(response: Response, maxBytes: number): Promise<string> {
-  const chunks: Uint8Array[] = [];
-  let bytes = 0;
-  if (response.body !== null) {
-    for await (const chunk of response.body as AsyncIterable<Uint8Array>) {
-      bytes += chunk.byteLength;
-      if (bytes > maxBytes) throw invalidAnswer();
-      chunks.push(chunk);
-    }
-  }
-  return Buffer.concat(chunks).toString('utf8');
-}
-
-function parseJson(text: string): unknown {
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw invalidAnswer();
-  }
-}
-
-function statusError(status: number): SourceError {
-  if (status === 401 || status === 403) return new SourceError('source_unauthorized');
-  return new SourceError(status === 404 ? 'source_gone' : 'source_unavailable');
-}
-
-function readAnswer({ status, text }: Answer): unknown {
-  if (status < 200 || status > 299) throw statusError(status);
-  return parseJson(text);
-}
-
 export function createGithubClient(options: GithubClientOptions): GithubClient {
   const {
     config,
     baseUrls = GITHUB_HOSTS,
-    limits = GITHUB_LIMITS,
     now = Date.now,
     sleep = async (ms, signal) => {
       await delay(ms, undefined, { signal });
     },
-    fetch: request = fetch,
   } = options;
+  const request = createSend(options);
   const privateKey = createPrivateKey(config.privateKey);
   const tokens = new Map<string, { readonly value: string; readonly expiresAt: number }>();
   const rateLimits = new Map<string, RateLimit>();
@@ -136,35 +97,8 @@ export function createGithubClient(options: GithubClientOptions): GithubClient {
     return `${content}.${sign('RSA-SHA256', Buffer.from(content), privateKey).toString('base64url')}`;
   }
 
-  async function send(
-    url: URL,
-    method: Method,
-    token: string,
-    signal?: AbortSignal,
-  ): Promise<Answer> {
-    signal?.throwIfAborted();
-    const timeout = AbortSignal.timeout(limits.timeoutMs);
-    try {
-      const response = await request(url, {
-        method,
-        redirect: 'manual',
-        headers: {
-          accept: 'application/vnd.github+json',
-          authorization: `Bearer ${token}`,
-          'user-agent': 'tayzu',
-          'x-github-api-version': '2022-11-28',
-        },
-        signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
-      });
-      const text = await readBody(response, limits.maxBytes);
-      if (response.status >= 500) throw new SourceError('source_unavailable');
-      return { status: response.status, headers: response.headers, text };
-    } catch (error: unknown) {
-      signal?.throwIfAborted();
-      // The original error can have the address, or the token in a header.
-      throw error instanceof SourceError ? error : new SourceError('source_unavailable');
-    }
-  }
+  const send = (url: URL, method: Method, token: string, signal?: AbortSignal): Promise<Answer> =>
+    request(url, { method, headers: apiHeaders(token), signal });
 
   /** Follows one redirect of a `GET` to the same host: a renamed repository answers with one. */
   async function sendFollowing(
@@ -268,7 +202,7 @@ export function createGithubClient(options: GithubClientOptions): GithubClient {
         answer = await requestAsInstallation(installationId, url, signal);
       }
       const data = readAnswer(answer);
-      return { data, hasNext: /;\s*rel="next"/.test(answer.headers.get('link') ?? '') };
+      return { data, hasNext: hasNextPage(answer) };
     },
     account: async (installationId, { signal } = {}) => {
       const answer = await requestAsApp('GET', installationPath(installationId), signal);
