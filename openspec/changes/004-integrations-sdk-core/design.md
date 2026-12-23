@@ -238,7 +238,7 @@ Spans, by the worker unless it says otherwise:
 
 | Span | Attributes |
 | --- | --- |
-| `integrations.<operation>` (API, by the shared pipeline) | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.integration.kind`, `tayzu.integration.outcome` |
+| `integrations.<operation>` (API, by the shared pipeline) | The same as an operation of the catalog |
 | `integrations.run` | `tayzu.tenant.id`, `tayzu.integration.kind`, `tayzu.integration.run.type`, `tayzu.integration.outcome` |
 | `integrations.resource` | `tayzu.integration.object_kind`, `tayzu.integration.outcome` |
 | `integrations.event` | `tayzu.tenant.id`, `tayzu.integration.kind`, `tayzu.integration.event_type`, `tayzu.integration.outcome` |
