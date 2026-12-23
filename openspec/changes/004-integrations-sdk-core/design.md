@@ -17,7 +17,7 @@
   never the real one, `import` finds no module, `input` is empty, and one evaluation takes about 1.1 ms. It has
   no limit of time, and a call cannot be interrupted from its own thread. Its memory ends at 256 MiB: it aborts,
   Node survives, and that instance answers nothing more.
-- `openspec/project.md` §2 names BullMQ and Redis for the queue. Nothing uses Redis yet (OQ1).
+- `openspec/project.md` §2 names BullMQ and Redis for the queue. Nothing uses Redis yet (Q4).
 
 ## Goals
 
@@ -38,7 +38,7 @@
 - The worker is another entry point of the same image. The API never calls GitHub during a sync and never
   runs a mapping over data; it only checks one when it is saved.
 
-### D2. Connecting GitHub (OQ2)
+### D2. Connecting GitHub (Q5)
 
 - **One GitHub App of Tayzu**, registered once per environment. A tenant stores the id of its installation,
   which is not a secret. The key of the App is an environment secret, so no secret of a tenant exists.
@@ -48,7 +48,7 @@
 - **The `installation_id` of that address is not trusted**: anybody can write another one there. Tayzu exchanges the
   `code` for the user's token, asks GitHub which installations that user can reach, and accepts the id only if
   it is in the list. The token is used once, never stored or logged.
-- **Only an owner of the organization in GitHub can connect it** (OQ2). That list also has the installations that a
+- **Only an owner of the organization in GitHub can connect it** (Q5). That list also has the installations that a
   person can only read, so a contractor could take a customer's organization to their own tenant and lock its owner
   out. Tayzu also asks GitHub for the person's membership, which must be active and `admin`, or for the same account
   when the installation is of a person.
@@ -125,7 +125,7 @@ leave); an App per tenant (a private key per tenant to store and rotate).
 - `installation` events end the integration's connection, or suspend it. Its entities stay.
 - An event that fails is tried 5 times, with more time in between, and then waits for the next full sync.
 
-### D7. The queue (OQ1)
+### D7. The queue (Q4)
 
 - Runs and events are rows. A worker takes one with `for update skip locked` and a lease of 2 minutes that it
   renews; a worker that dies loses the lease and another continues.
@@ -169,12 +169,12 @@ behind one module, so a later change can replace it.
   names it: without that entry an administrator is denied.
 - `INTEGRATION_CONNECTION_REFUSED` (403) and `INTEGRATION_NOT_AVAILABLE` (409) join the table of errors of the API, the
   contract and the web.
-- Only administrators, for all of them (OQ3). A problem of a run can name a private repository.
+- Only administrators, for all of them (Q6). A problem of a run can name a private repository.
 - High risk needs a verification from the last 5 minutes, as in `053`.
 - Finishing needs no second verification: its `state` proves the first and lasts 10 minutes.
 - `updateMapping` takes the version it is based on, and starts a full sync.
 - Disconnecting deletes the integration and its runs. The worker drops the events of an installation that no tenant has.
-  The entities stay (OQ4). It does not uninstall
+  The entities stay (Q7). It does not uninstall
   the App in GitHub; the page gives the address where the person does it.
 - At most 10 integrations for a tenant, and 1 requested sync a minute for each.
 
@@ -292,12 +292,7 @@ spans and the audit log of the catalog already have the identifier of an entity,
 
 ## Open questions
 
-| Id | Question | Recommendation |
-| --- | --- | --- |
-| OQ1 | The queue: PostgreSQL now, or BullMQ with Redis as `project.md` §2 and §7 say | PostgreSQL (D7), and both sections are amended |
-| OQ2 | How GitHub connects, and who can: one App of Tayzu that only an owner of the organization in GitHub connects, or a token of the customer | One App, only owners (D2) |
-| OQ3 | Who sees and manages integrations | Only administrators (D9) |
-| OQ4 | What happens to the entities when an integration is disconnected | They stay (D9) |
+None.
 
 ## Resolved decisions
 
@@ -306,3 +301,8 @@ spans and the audit log of the catalog already have the identifier of an entity,
 | Q1 | Order | `004` after `053`. **The human, 2026-12-23.** |
 | Q2 | Size | Split in two: the framework and basic GitHub here, the rest in `054-integrations-github-depth` (D20 of `openspec/project.md`). **The human, 2026-12-23.** |
 | Q3 | Mode A, 2026-12-23: five blocking gaps | Closed here: the role of the integration (D8), who can connect an organization (D2), locked entities (D3, D5), the grants of the four tables (D10), and the pipeline of the operations (D9). Its small findings are in D2 to D11. |
+| Q4 | OQ1, the queue | PostgreSQL (D7). Rejected: BullMQ with Redis, one more service with tenant data. **The human, 2026-12-23.** |
+| Q5 | OQ2, how GitHub connects | One read-only App of Tayzu, that only an owner of the organization in GitHub connects (D2). Rejected: a token of each customer. **The human, 2026-12-23.** |
+| Q6 | OQ3, who manages integrations | Only administrators, to see them too (D9). **The human, 2026-12-23.** |
+| Q7 | OQ4, disconnecting | The entities stay (D9). Rejected: deleting them. **The human, 2026-12-23.** |
+| Q8 | Checkpoint 1 | Approved in chat. **The human, 2026-12-23.** |

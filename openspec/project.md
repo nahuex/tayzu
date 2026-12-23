@@ -47,7 +47,7 @@ Adoptar también los **cuatro modos de control** de ese mismo framework para des
 | ORM / migraciones | Drizzle ORM | — |
 | Base de datos | PostgreSQL (Azure Database for PostgreSQL Flexible Server) | — |
 | Multi-tenancy | Schema único + columna `tenant_id` + Row-Level Security de Postgres | ADR-0006 |
-| Cola de jobs / scheduler | BullMQ + Redis (Azure Cache for Redis) | — |
+| Cola de jobs / scheduler | **PostgreSQL** (filas con `for update skip locked`; BullMQ + Redis descartado por ahora, `004` Q4) | — |
 | Auth | Better Auth (plugins: `organization`, `admin`, `api-key`, `two-factor`) | — |
 | Observabilidad | OpenTelemetry SDK → Azure Monitor / Application Insights | — |
 | Testing | Vitest + Testing Library + Playwright | — |
@@ -111,9 +111,9 @@ Shared schema + `tenant_id` + Row-Level Security de Postgres (ver ADR-0006). `or
 
 - Un único ACA Environment con VNET integration.
 - App web+API (Fastify): el ingress externo es Azure Front Door Premium con WAF; la app es interna detrás de él, alcanzada por Private Link (ver ADR-0029), `minReplicas: 1`.
-- Workers de BullMQ: ingress interno únicamente, autoscaling KEDA sobre longitud de cola, `minReplicas: 0`.
-- Resyncs periódicos de integraciones: **ACA Jobs** (trigger `Schedule`/`Event`), no workers siempre vivos.
-- Azure Database for PostgreSQL Flexible Server, Azure Cache for Redis, Azure Container Registry, Azure Key Vault (secretos vía referencia nativa de ACA).
+- Workers: una Container App sin ingress, de la misma imagen, que toma su trabajo de una cola en PostgreSQL (`004` D7), `minReplicas: 1`.
+- Resyncs periódicos de integraciones: los crea y los corre ese mismo worker (`004` D7), no ACA Jobs.
+- Azure Database for PostgreSQL Flexible Server, Azure Container Registry, Azure Key Vault (secretos vía referencia nativa de ACA).
 - Observabilidad: OpenTelemetry → Azure Monitor / Application Insights.
 - CI/CD: GitHub Actions → build → push a ACR → deploy a ACA. Todo en Bicep o Terraform, versionado (Pipeline-as-Code).
 

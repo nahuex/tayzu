@@ -1,6 +1,6 @@
 # Proposal: 004-integrations-sdk-core
 
-**Status:** Draft. Waiting for Checkpoint 1.
+**Status:** Checkpoint 1 approved by the human in chat on 2026-12-23 (`design.md` Q4 to Q8).
 
 ## Why
 

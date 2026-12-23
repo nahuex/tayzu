@@ -14,8 +14,8 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 - [x] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over these artifacts, with a drift check of the design's
       Context against `master`. Verify: zero open blocking gaps.
-- [ ] 1.2 _(setup)_ `openspec/project.md` §2 and §7 say what OQ1 decided. Verify: read.
-- [ ] 1.3 _(setup)_ The package `@tayzu/integrations` with its `CLAUDE.md`, `jq-wasm` and `yaml` pinned, and their rows
+- [x] 1.2 _(setup)_ `openspec/project.md` §2 and §7 say what Q4 decided. Verify: read.
+- [x] 1.3 _(setup)_ The package `@tayzu/integrations` with its `CLAUDE.md`, `jq-wasm` and `yaml` pinned, and their rows
       in `docs/security/dependencies.md`. Verify: `pnpm lint`, `pnpm typecheck` and `pnpm audit`.
 
 ### 2. Data and permissions (D8, D9, D10)

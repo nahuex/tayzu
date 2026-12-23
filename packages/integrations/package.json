@@ -1,0 +1,22 @@
+{
+  "name": "@tayzu/integrations",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Integrations with external sources: adapters, the jq mapping, the syncs and their queue.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run --project \"*unit*\""
+  },
+  "dependencies": {
+    "@tayzu/catalog": "workspace:*",
+    "@tayzu/db": "workspace:*",
+    "@tayzu/observability": "workspace:*",
+    "jq-wasm": "3.0.0-jq-1.8.2"
+  }
+}

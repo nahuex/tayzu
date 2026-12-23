@@ -95,8 +95,8 @@ and Cerbos in front of it.
 
 - pnpm workspaces + Turborepo. Libraries live in `packages/`
   (`@tayzu/observability`, `@tayzu/db`, `@tayzu/catalog`, `@tayzu/auth`,
-  `@tayzu/authz`) and applications in `apps/` (`@tayzu/api`). Workspace
-  dependencies use `workspace:*`.
+  `@tayzu/authz`, `@tayzu/integrations`) and applications in `apps/`
+  (`@tayzu/api`, `@tayzu/web`). Workspace dependencies use `workspace:*`.
 - **Just-in-Time packages**: `exports` point at `./src/*.ts` and there is no
   build output. Vitest, tsx and tsc consume the TypeScript source directly, so
   `build` is a typecheck for now. Run TypeScript scripts with `tsx`.

@@ -532,6 +532,21 @@ plugin makes, instead of a hand-written RFC 6238 implementation.
   installed Better Auth endpoint, so a Better Auth upgrade cannot silently
   change one side. Keep this pin in step with the version Better Auth locks.
 
+## jq (`jq-wasm`)
+
+`@tayzu/integrations` evaluates the jq expressions of a mapping with `jq-wasm` 3.0.0-jq-1.8.2
+([ADR-0012](../adr/0012-jq-instead-of-jsonata.md), `004` design D3 and D4). Pinned, because its version names
+the jq that it holds.
+
+- **License**: MIT, and jq itself is MIT. No dependencies, no install script, no native binary: jq 1.8.2 compiled
+  to WebAssembly.
+- **Released** on 2026-07-05. jq 1.8.2 fixes GHSA-cfh2-vwfq-qfmm, GHSA-7q7g-mrq3-phxr, GHSA-rmpv-jgvr-wpr9 and
+  GHSA-mg96-6h3q-g846, which affect 1.8.1 and earlier.
+- **Advisories of jq do not reach `pnpm audit`**, which only knows the package. Each quarterly review also reads
+  <https://github.com/jqlang/jq/security/advisories>.
+- **Containment is ours**, not the package's: a worker thread with a limit of time and of output, and a list of
+  functions that a mapping cannot use.
+
 ## Web app dependencies (`003-catalog-ui-core`)
 
 Adopted by `003-catalog-ui-core` (tasks 2.1, 2.3 and 2.4, design D3) for
@@ -557,6 +572,7 @@ audit) by the task that installs them, which then drops the mark.
 | `zustand`                                                    | 5.0.16   | MIT        | runtime        | 2.1      |
 | `react-hook-form`                                            | 7.91.0   | MIT        | runtime        | 2.1      |
 | `@hookform/resolvers`                                        | 7.0.2    | MIT        | runtime        | 2.1      |
+| `yaml`                                                       | 2.9.1    | ISC        | runtime        | `004` D3 |
 | `zod`                                                        | 4.6.7    | MIT        | runtime        | 2.1      |
 | `i18next`                                                    | 26.7.1   | MIT        | runtime        | 2.1      |
 | `react-i18next`                                              | 17.1.12  | MIT        | runtime        | 2.1      |
