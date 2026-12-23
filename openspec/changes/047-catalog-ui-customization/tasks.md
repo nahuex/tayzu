@@ -140,9 +140,9 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 14. Close
 
-- [ ] 14.1 End-to-end tests: a layout, a shared view opened by a second user, and a banner, with the
+- [x] 14.1 End-to-end tests: a layout, a shared view opened by a second user, and a banner, with the
       accessibility check in both themes. Verify: `pnpm e2e`.
-- [ ] 14.2 _(setup)_ Documentation: an ADR for the storage of customization, `docs/catalog/` (icon and
+- [x] 14.2 _(setup)_ Documentation: an ADR for the storage of customization, `docs/catalog/` (icon and
       color names, layouts are not access control), `attack-surfaces.md` and the parity matrix.
       Verify: markdownlint, and the documentation tests.
 - [ ] 14.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and

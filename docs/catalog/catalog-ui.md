@@ -430,7 +430,7 @@ or `docker compose up -d --wait cerbos`) and the Playwright Chromium:
 preinstalled in the cloud sandbox (`PLAYWRIGHT_BROWSERS_PATH=/opt/pw-browsers`,
 revision 1243), or `pnpm --filter @tayzu/web exec playwright install chromium`.
 Without Docker `e2e.sh` exits 77, and `pnpm ci:local` reports a `SKIP`, as it
-does without a Playwright Chromium. A full run takes about 8 minutes.
+does without a Playwright Chromium. A full run takes 8 to 16 minutes, depending on the machine.
 
 - **The stack.** `up` builds the app, starts PostgreSQL 18 behind verified TLS
   (`sslmode=verify-full`), migrates it, gives the runtime roles random
@@ -445,7 +445,7 @@ does without a Playwright Chromium. A full run takes about 8 minutes.
   `NODE_EXTRA_CA_CERTS`, and Chromium trusts only that CA and the proxy's
   certificate, by their SPKI hashes (`playwright.config.ts`), never through
   `ignoreHTTPSErrors`.
-- **The seed.** `apps/web/e2e/fixtures/seed.ts` creates two tenants through the
+- **The seed.** `apps/web/e2e/fixtures/seed.ts` creates three tenants through the
   real services (the bootstrap CLI and an in-process app with the recording
   email sender): an admin with TOTP, a member without MFA, a user under a
   temporary password, a Visma Connect user, an invitation, a reset request and
@@ -453,7 +453,8 @@ does without a Playwright Chromium. A full run takes about 8 minutes.
   captured links to `$E2E_STATE_DIR/seed.json` (mode 0600, never printed;
   default state directory `${RUNNER_TEMP:-/tmp}/tayzu-e2e`). A green `all`
   deletes it. Each single-use item belongs to one spec, so after a partial run
-  start again with `up` (Q93).
+  start again with `up` (Q93). The third tenant belongs to the specs of `047`, which
+  save layouts, views and an appearance, so no other spec sees them.
 - **The guard** (`e2e/fixtures/test.ts`). Specs import `test` and `expect` from
   there, never from `@playwright/test`. A test fails on any
   `securitypolicyviolation`, any console or page error, any `4xx` or `5xx`

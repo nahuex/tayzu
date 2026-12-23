@@ -311,6 +311,9 @@ export async function tourSignedInPages(
   guard.expectApiError(404, entityApiPath(missingEntity));
   guard.expectApiError(404, `/v1/blueprints/${NOWHERE}`);
   guard.expectApiError(404, `/v1/blueprints/${NOWHERE}/entities`);
+  // The table also reads the blueprint's layout and views (047 D8).
+  guard.expectApiError(404, `/v1/blueprints/${NOWHERE}/layout`);
+  guard.expectApiError(404, `/v1/blueprints/${NOWHERE}/views`);
   guard.expectApiError(404, `/v1/blueprints/${NOWHERE}/entities/${NOWHERE}`);
   guard.expectApiError(403, entityApiPath(owned));
 

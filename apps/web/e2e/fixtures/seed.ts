@@ -41,6 +41,7 @@ import {
   seedFilePath,
   type E2eSeed,
   type SeedBlueprint,
+  type SeedCustomizationTenant,
   type SeedEntity,
   type SeedTenantA,
   type SeedTenantB,
@@ -566,6 +567,96 @@ async function seedCatalogB(client: SeedClient, jar: CookieJar): Promise<SeedTen
   };
 }
 
+/** The palette of `enumColors` (047 design D3), so that the accessibility spec sees each color. */
+const TIER_COLORS = [
+  'blue',
+  'teal',
+  'green',
+  'yellow',
+  'orange',
+  'red',
+  'pink',
+  'purple',
+  'brown',
+  'gray',
+] as const;
+
+/** The schema of every blueprint of the customization tenant, in its authored order. */
+const CUSTOMIZATION_SCHEMA = {
+  schema: {
+    properties: {
+      language: { type: 'string', title: { en: 'Language', es: 'Lenguaje' } },
+      tier: {
+        type: 'string',
+        title: { en: 'Tier', es: 'Nivel' },
+        icon: 'shield',
+        enum: TIER_COLORS.map((color) => `tier-${color}`),
+        enumColors: Object.fromEntries(TIER_COLORS.map((color) => [`tier-${color}`, color])),
+      },
+      runbook: { type: 'string', title: { en: 'Runbook', es: 'Procedimiento' } },
+    },
+  },
+  statusSchema: {
+    properties: {
+      health: { type: 'string', title: { en: 'Health', es: 'Salud' } },
+      region: { type: 'string', title: { en: 'Region', es: 'Región' } },
+    },
+  },
+};
+
+/** One entity for each color, each with a status, titled in the reverse order of its identifier. */
+async function seedCustomizationCatalog(
+  client: SeedClient,
+  jar: CookieJar,
+): Promise<SeedCustomizationTenant['catalog']> {
+  const entities: SeedEntity[] = [];
+  const add = async (identifier: string, en: string, es: string): Promise<SeedBlueprint> => {
+    const blueprint = await createBlueprint(client, jar, {
+      identifier,
+      title: { en, es },
+      icon: 'rocket',
+      ...CUSTOMIZATION_SCHEMA,
+    });
+    for (const [index, color] of TIER_COLORS.entries()) {
+      const { entity, generation } = await createEntity(client, jar, {
+        blueprint: identifier,
+        identifier: `${identifier}-${String(index)}`,
+        title: `${en} ${String(TIER_COLORS.length - 1 - index)}`,
+        spec: {
+          properties: {
+            language: 'go',
+            tier: `tier-${color}`,
+            runbook: `runbook-${String(index)}`,
+          },
+        },
+      });
+      await client.request(
+        'entities.writeStatus',
+        'PUT',
+        `/v1/blueprints/${identifier}/entities/${pathSegment(entity.identifier)}/status`,
+        {
+          body: {
+            properties: { health: 'healthy', region: 'north' },
+            observedGeneration: generation,
+            source: STATUS_SOURCE,
+          },
+          jar,
+        },
+      );
+      entities.push(entity);
+    }
+    return blueprint;
+  };
+
+  const flows = {
+    layout: await add('service', 'Service', 'Servicio'),
+    views: await add('pipeline', 'Pipeline', 'Canalización'),
+    entityPage: await add('database', 'Database', 'Base de datos'),
+    accessibility: await add('library', 'Library', 'Biblioteca'),
+  };
+  return { blueprints: Object.values(flows), entities, flows };
+}
+
 // ---------------------------------------------------------------------------
 // The run
 // ---------------------------------------------------------------------------
@@ -652,6 +743,12 @@ export async function seed(env: Env = process.env): Promise<E2eSeed> {
     organizationName: 'E2E Tenant B',
     organizationSlug: `e2e-b-${RUN}`,
   };
+  const adminC = {
+    email: address('admin-c'),
+    name: 'E2E Admin C',
+    organizationName: 'E2E Tenant C',
+    organizationSlug: `e2e-c-${RUN}`,
+  };
   const temporaryA = bootstrapTenant({
     ...adminA,
     adminName: adminA.name,
@@ -661,6 +758,11 @@ export async function seed(env: Env = process.env): Promise<E2eSeed> {
     ...adminB,
     adminName: adminB.name,
     adminEmail: adminB.email,
+  });
+  const temporaryC = bootstrapTenant({
+    ...adminC,
+    adminName: adminC.name,
+    adminEmail: adminC.email,
   });
 
   const sender = createRecordingEmailSender();
@@ -835,7 +937,25 @@ export async function seed(env: Env = process.env): Promise<E2eSeed> {
     const catalogB = await seedCatalogB(client, b.jar);
     const meB = await client.request('GET /v1/me', 'GET', '/v1/me', { jar: b.jar });
     const tenantBId = (meB.body['organization'] as { id?: unknown } | undefined)?.id;
-    if (typeof tenantAId !== 'string' || typeof tenantBId !== 'string') {
+
+    // The customization tenant.
+    const c = await enrolledAdmin(client, { ...adminC, temporaryPassword: temporaryC });
+    const memberC = await settlePassword(
+      client,
+      await createUser(client, c.jar, {
+        email: address('member-c'),
+        name: 'E2E Member C',
+        role: 'member',
+      }),
+    );
+    const catalogC = await seedCustomizationCatalog(client, c.jar);
+    const meC = await client.request('GET /v1/me', 'GET', '/v1/me', { jar: c.jar });
+    const tenantCId = (meC.body['organization'] as { id?: unknown } | undefined)?.id;
+    if (
+      typeof tenantAId !== 'string' ||
+      typeof tenantBId !== 'string' ||
+      typeof tenantCId !== 'string'
+    ) {
       throw new Error('GET /v1/me returned no organization id.');
     }
 
@@ -886,6 +1006,13 @@ export async function seed(env: Env = process.env): Promise<E2eSeed> {
           slug: adminB.organizationSlug,
           users: { admin: b.user },
           catalog: catalogB,
+        },
+        customization: {
+          id: tenantCId,
+          name: adminC.organizationName,
+          slug: adminC.organizationSlug,
+          users: { admin: c.user, member: memberC },
+          catalog: catalogC,
         },
       },
     };
