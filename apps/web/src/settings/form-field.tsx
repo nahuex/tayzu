@@ -14,6 +14,8 @@ export function FormField(props: {
   readonly label: string;
   readonly hint?: string;
   readonly error: string | undefined;
+  /** Screen readers say the error when it appears, for a form that does not move the focus to it. */
+  readonly announceError?: boolean;
   readonly children: (control: ControlProps) => ReactNode;
 }): React.JSX.Element {
   const id = useId();
@@ -29,7 +31,11 @@ export function FormField(props: {
         'aria-describedby': describedBy === '' ? undefined : describedBy,
       })}
       {errorId !== undefined && (
-        <p id={errorId} className="text-sm text-destructive">
+        <p
+          id={errorId}
+          role={props.announceError === true ? 'alert' : undefined}
+          className="text-sm text-destructive"
+        >
           {props.error}
         </p>
       )}

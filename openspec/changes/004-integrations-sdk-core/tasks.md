@@ -106,11 +106,11 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 10. The page (D12)
 
-- [ ] 10.1 The list and connecting. Verify: "Connect and see the first data", GitHub not available, and a requested App.
-- [ ] 10.2 The detail with its runs. Verify: a run that waits, one with problems, and `needs_attention`.
-- [ ] 10.3 The mapping. Verify: "A mapping with an error", the conflict of versions, and leaving with changes.
-- [ ] 10.4 Sync now and disconnect. Verify: "Disconnect", with the step-up.
-- [ ] 10.5 Both languages, both themes, keyboard and accessibility. Verify: "A member opens the address", and axe.
+- [x] 10.1 The list and connecting. Verify: "Connect and see the first data", GitHub not available, and a requested App.
+- [x] 10.2 The detail with its runs. Verify: a run that waits, one with problems, and `needs_attention`.
+- [x] 10.3 The mapping. Verify: "A mapping with an error", the conflict of versions, and leaving with changes.
+- [x] 10.4 Sync now and disconnect. Verify: "Disconnect", with the step-up.
+- [x] 10.5 Both languages, both themes, keyboard and accessibility. Verify: "A member opens the address", and axe.
 
 ### 11. Finish
 

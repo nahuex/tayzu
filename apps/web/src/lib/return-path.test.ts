@@ -120,6 +120,11 @@ describe('An external return path is ignored', () => {
     '/settings/appearance/',
     '/settings/teams/',
     '/settings/teams/payments/x',
+    '/settings/integrations/',
+    '/settings/integrations/7b1f0a52-3c55-4f0e-9d0a-5a1f6f2f9c11/x',
+    // 004 D12: what GitHub adds to this address goes nowhere else, and is of no use later.
+    '/settings/integrations/github/connected',
+    '/settings/integrations/github/connected?code=c0de&installation_id=42&state=signed',
     '/v1/me',
     '/api/auth/sign-out',
     '/assets/index.js',
@@ -162,6 +167,9 @@ describe('safeReturnPath: in-app paths are kept', () => {
     ['the teams', '/settings/teams'],
     ['a team', '/settings/teams/payments'],
     ['a team with @, : and =', '/settings/teams/team@example.com:prod=1'],
+    // 004: also a step-up.
+    ['the integrations', '/settings/integrations'],
+    ['an integration', '/settings/integrations/7b1f0a52-3c55-4f0e-9d0a-5a1f6f2f9c11'],
   ])('keeps %s', (_label, value) => {
     expect(safeReturnPath(value)).toBe(value);
   });

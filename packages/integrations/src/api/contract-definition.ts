@@ -5,7 +5,7 @@
  * The objects are strict, so an unknown field is an error. The service checks the rest of an input,
  * with its own codes. No input says who calls or for which tenant: `contract:check` fails if one does.
  */
-import { oc } from '@orpc/contract';
+import { oc, type ContractRouterClient } from '@orpc/contract';
 import { markHighRisk, queryIntegerSchema } from '@tayzu/catalog/contract';
 import { z } from 'zod';
 
@@ -104,3 +104,9 @@ export const integrationsContract = oc.router({
       .output(z.void()),
   },
 });
+
+/**
+ * The typed client of `integrationsContract`, so that `@tayzu/web` can name it without depending on
+ * `@orpc/contract` itself, as that of the catalog. Type-only: no runtime export is added.
+ */
+export type IntegrationsContractClient = ContractRouterClient<typeof integrationsContract>;

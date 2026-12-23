@@ -180,5 +180,155 @@
         "server": "The team could not be deleted. Try again later."
       }
     }
+  },
+  "integrations": {
+    "title": "Integrations",
+    "description": "Bring what is in other tools into the catalog.",
+    "loading": "Loading integrations...",
+    "loadingOne": "Loading integration...",
+    "notAvailable": "GitHub is not available in this environment.",
+    "neverSynced": "It has no recent sync.",
+    "lastSync": "Last sync:",
+    "state": {
+      "active": "Active",
+      "suspended": "Suspended in GitHub",
+      "needs_attention": "Needs attention"
+    },
+    "stateHelp": {
+      "suspended": "The App is suspended in GitHub, so nothing syncs. Activate it there and sync now.",
+      "needs_attention": "GitHub refuses the access of the App, so nothing syncs. Check in GitHub that it is installed, and sync now."
+    },
+    "kind": {
+      "repository": "Repositories",
+      "pull-request": "Pull requests",
+      "team": "Teams"
+    },
+    "result": {
+      "created": "Created",
+      "updated": "Updated",
+      "unchanged": "Unchanged",
+      "deleted": "Deleted",
+      "failed": "Failed",
+      "held": "Not deleted"
+    },
+    "run": {
+      "state": {
+        "queued": "Waiting to start",
+        "running": "Syncing",
+        "succeeded": "Completed",
+        "with_problems": "Completed with problems",
+        "failed": "Not completed",
+        "aborted": "Stopped"
+      }
+    },
+    "runs": {
+      "title": "Syncs",
+      "kind": "Kind",
+      "counts": "What the sync did",
+      "problems": "Problems",
+      "more": "Show older syncs",
+      "empty": "No syncs in the last 30 days."
+    },
+    "waiting": "This sync has waited for more than 5 minutes. The syncs may be stopped.",
+    "unknownReason": "Another problem ({{code}}).",
+    "connect": {
+      "open": "Connect GitHub",
+      "error": {
+        "server": "The connection could not be started. Try again later."
+      }
+    },
+    "connected": {
+      "title": "Connect GitHub",
+      "working": "Connecting GitHub...",
+      "requested": "An owner of the organization in GitHub must approve the App. When it is approved, connect GitHub again here.",
+      "failed": "GitHub could not be connected.",
+      "limit": "Your organization has reached its limit of connected accounts. Disconnect one and start again.",
+      "startAgain": "Start again"
+    },
+    "sync": {
+      "open": "Sync now",
+      "error": {
+        "limit": "A sync was requested less than a minute ago. Wait a moment and try again.",
+        "server": "The sync could not be started. Try again later."
+      }
+    },
+    "tooManyDeletions": {
+      "text": "This sync deleted nothing, because it would delete too many entities: {{count}}.",
+      "open": "Sync and delete them",
+      "title": "Delete these entities?",
+      "description": "The next sync deletes from the catalog what is no longer in GitHub.",
+      "confirm": "Sync and delete",
+      "cancel": "Cancel"
+    },
+    "mapping": {
+      "label": "Mapping (YAML)",
+      "hint": "Comments are not kept when the page loads again.",
+      "save": "Save mapping",
+      "saved": "The mapping was saved. A sync starts with it.",
+      "conflict": "Someone else changed this mapping while you were editing. Your changes were not saved. Loading the saved mapping replaces what you wrote.",
+      "loadSaved": "Load the saved mapping",
+      "error": {
+        "yaml": "Line {{line}}: this is not valid YAML.",
+        "refused": "Line {{line}}: this part of the mapping is not valid.",
+        "whole": "The mapping is not valid. It is empty, too large or too complex.",
+        "save": "The mapping could not be saved. Try again later."
+      }
+    },
+    "leave": {
+      "title": "Leave without saving?",
+      "description": "The changes in the mapping are lost.",
+      "stay": "Keep editing",
+      "confirm": "Leave"
+    },
+    "disconnect": {
+      "open": "Disconnect",
+      "title": "Disconnect GitHub?",
+      "description": "The syncs stop and their history is deleted. The entities stay in the catalog. The App stays in GitHub until you remove it there.",
+      "github": "Remove the App in GitHub",
+      "personal": "If GitHub is connected to a personal account, remove the App in the settings of that account in GitHub, under Applications.",
+      "confirm": "Disconnect GitHub",
+      "cancel": "Cancel",
+      "error": {
+        "server": "GitHub could not be disconnected. Try again later."
+      }
+    },
+    "error": {
+      "load": "The integrations could not be loaded. Try again later.",
+      "loadOne": "The integration could not be loaded. Try again later.",
+      "loadRuns": "The syncs could not be loaded. Try again later.",
+      "forbidden": "You do not have permission to manage integrations.",
+      "notFound": "This integration no longer exists.",
+      "rateLimited": "Too many requests. Wait a moment and try again."
+    },
+    "reason": {
+      "source_unauthorized": "GitHub refused the access.",
+      "source_gone": "It is no longer in GitHub.",
+      "source_rate_limited": "GitHub keeps refusing because of its limit of requests.",
+      "source_unavailable": "GitHub did not answer.",
+      "source_response_invalid": "The answer of GitHub could not be read.",
+      "mapping_timeout": "The mapping took too long.",
+      "mapping_out_of_memory": "The mapping used too much memory.",
+      "mapping_failed": "The mapping could not be evaluated.",
+      "mapping_busy": "Too many mappings were waiting. Try again later.",
+      "mapping_aborted": "The evaluation of the mapping was stopped.",
+      "mapping_invalid": "The saved mapping is not valid. Correct it and save it.",
+      "blueprint_not_found": "The blueprint of the mapping does not exist.",
+      "target_not_found": "A related entity does not exist.",
+      "entity_invalid": "The entity does not fit its blueprint.",
+      "entity_locked": "The entity is locked.",
+      "entity_in_use": "Other entities still name it.",
+      "entity_conflict": "The entity kept changing at the same time.",
+      "entity_forbidden": "The integration may not write this entity.",
+      "expression_failed": "The expression failed.",
+      "many_results": "The expression gives more than one result.",
+      "not_a_list": "The result is not a list.",
+      "not_a_text": "The result is not a text.",
+      "not_a_relation": "The result is not a valid relation.",
+      "output_too_large": "The result is too large.",
+      "object_not_identified": "An object could not be identified, so nothing was deleted.",
+      "too_many_deletions": "There were too many deletions, so nothing was deleted.",
+      "internal_error": "Something failed in Tayzu. Try again later.",
+      "worker_died": "The sync was interrupted twice."
+    }
   }
 }

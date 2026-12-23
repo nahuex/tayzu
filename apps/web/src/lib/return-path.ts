@@ -4,10 +4,11 @@
  *
  * A `returnTo` value or the stored step-up path is kept only when it is an
  * in-app path of a signed-in route: `/`, `/catalog/$blueprint`,
- * `/catalog/$blueprint/$entity`, `/search`, `/settings/appearance`, `/settings/teams` or
- * `/settings/teams/$team`, with an optional query and no fragment. Anything else becomes `/`,
- * so sign-in and step-up are never open redirects. The public and gate pages are never return
- * targets.
+ * `/catalog/$blueprint/$entity`, `/search`, `/settings/appearance`, `/settings/teams`,
+ * `/settings/teams/$team`, `/settings/integrations` or `/settings/integrations/$integration`,
+ * with an optional query and no fragment. Anything else becomes `/`, so sign-in and step-up are
+ * never open redirects. The public and gate pages are never return targets, and neither is the
+ * page that GitHub sends the browser back to: its query is of use once (004 D12).
  */
 
 const FALLBACK = '/';
@@ -35,9 +36,9 @@ function isSignedInRoute(path: string): boolean {
   const [first, blueprint, entity, ...rest] = segments;
   if (first === 'search') return segments.length === 1;
   if (first === 'settings') {
-    const [, page, team] = segments;
-    if (page !== 'teams' || segments.length > 3) return false;
-    return team === undefined || ENTITY_SEGMENT.test(team);
+    const [, page, item] = segments;
+    if ((page !== 'teams' && page !== 'integrations') || segments.length > 3) return false;
+    return item === undefined || ENTITY_SEGMENT.test(item);
   }
   if (first !== 'catalog' || blueprint === undefined || rest.length > 0) return false;
   if (!BLUEPRINT_SEGMENT.test(blueprint)) return false;

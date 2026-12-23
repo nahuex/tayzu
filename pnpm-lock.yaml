@@ -181,6 +181,9 @@ importers:
       '@tayzu/catalog':
         specifier: workspace:*
         version: link:../../packages/catalog
+      '@tayzu/integrations':
+        specifier: workspace:*
+        version: link:../../packages/integrations
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1

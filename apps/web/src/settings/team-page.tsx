@@ -3,8 +3,7 @@
  * team". A team that does not exist, or of another organization, is the not-found page.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useParams, useRouter } from '@tanstack/react-router';
-import { ChevronLeftIcon } from 'lucide-react';
+import { useParams, useRouter } from '@tanstack/react-router';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -14,9 +13,10 @@ import { useApiClient } from '../api/api-client-context.js';
 import { toApiError } from '../api/errors.js';
 import { NotFoundPage } from '../app/not-found-page.js';
 
+import { BackLink } from './back-link.js';
 import { DeleteTeamDialog } from './delete-team-dialog.js';
 import { FailureAlert } from './failure-alert.js';
-import { failureKey } from './team-errors.js';
+import { failureKey } from './failure-key.js';
 import { TeamForm } from './team-form.js';
 import { TeamMembers } from './team-members.js';
 import { teamQuery } from './team-queries.js';
@@ -51,13 +51,7 @@ function TeamContent({ identifier }: { readonly identifier: string }): React.JSX
   return (
     <div className="flex w-full max-w-4xl flex-col gap-8 p-6">
       <div className="flex flex-col gap-3">
-        <Link
-          to="/settings/teams"
-          className="flex items-center gap-1 self-start text-sm text-muted-foreground underline-offset-4 hover:underline"
-        >
-          <ChevronLeftIcon aria-hidden="true" className="size-4" />
-          {t('teams.title')}
-        </Link>
+        <BackLink to="/settings/teams">{t('teams.title')}</BackLink>
         {team !== undefined && (
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div className="flex min-w-0 flex-col gap-1">

@@ -13,3 +13,12 @@ export function isAbsoluteHttpsUrl(raw: string): boolean {
     return false;
   }
 }
+
+/** True for an address of `https://github.com` itself, the only one that connecting leaves for (004 D12). */
+export function isGithubUrl(raw: string): boolean {
+  try {
+    return new URL(raw).origin === 'https://github.com';
+  } catch {
+    return false;
+  }
+}

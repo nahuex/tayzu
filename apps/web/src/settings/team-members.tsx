@@ -19,7 +19,7 @@ import { withStepUp } from '../state/step-up.js';
 import { AddPersonDialog } from './add-person-dialog.js';
 import { FailureAlert } from './failure-alert.js';
 import { PagedTable } from './paged-table.js';
-import { failureKey } from './team-errors.js';
+import { failureKey } from './failure-key.js';
 import { useDropEntityReads, useMembers } from './team-queries.js';
 
 const STATUSES = ['Staged', 'Invited', 'Active', 'Disabled'] as const;

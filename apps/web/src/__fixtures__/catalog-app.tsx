@@ -6,6 +6,7 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
 import type { RouterHistory } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
+import { StrictMode } from 'react';
 import { I18nextProvider } from 'react-i18next';
 import { vi } from 'vitest';
 
@@ -155,6 +156,8 @@ export function createCatalogServer(catalog: CatalogFixture) {
 export async function renderCatalogApp(
   path: string,
   server: Pick<ReturnType<typeof createCatalogServer>, 'fetch'>,
+  /** `strict`: in React's strict mode, which runs every effect twice, as `main.tsx` does. */
+  { strict = false }: { readonly strict?: boolean } = {},
 ): Promise<{ history: RouterHistory; queryClient: QueryClient }> {
   const queryClient = createQueryClient();
   const authClient = createAuthClient({ fetch: server.fetch });
@@ -166,15 +169,16 @@ export async function renderCatalogApp(
     shell: { apiClient, authClient, themeStore: createThemeStore() },
   });
   const i18n = await createI18n();
-  render(
+  const app = (
     <I18nextProvider i18n={i18n}>
       <QueryClientProvider client={queryClient}>
         <AuthClientProvider client={authClient}>
           <RouterProvider router={router} />
         </AuthClientProvider>
       </QueryClientProvider>
-    </I18nextProvider>,
+    </I18nextProvider>
   );
+  render(strict ? <StrictMode>{app}</StrictMode> : app);
   return { history, queryClient };
 }
 

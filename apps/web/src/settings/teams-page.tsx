@@ -12,7 +12,7 @@ import type { Entity } from '../catalog/table-entities.js';
 import { CreateTeamDialog } from './create-team-dialog.js';
 import { FailureAlert } from './failure-alert.js';
 import { PagedTable } from './paged-table.js';
-import { failureKey } from './team-errors.js';
+import { failureKey } from './failure-key.js';
 import { descriptionOf } from './team-form.js';
 import { useTeams } from './team-queries.js';
 
