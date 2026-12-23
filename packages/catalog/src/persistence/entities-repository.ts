@@ -7,7 +7,8 @@
  * conventions and naming.
  */
 import { and, sql, type SQL } from 'drizzle-orm';
-import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import type { PoolClient } from 'pg';
 
 import type { Principal } from '../domain/context.js';
 import type { EntitySortField, EntitySortOrder } from '../domain/pagination.js';
@@ -303,6 +304,28 @@ export async function findEntityIdsByIdentifiers(
   `);
   for (const row of result.rows) map.set(row.identifier, row.id);
   return map;
+}
+
+export interface ReadEntityIdsParams {
+  readonly tenantId: string;
+  /** Its identifier. */
+  readonly blueprint: string;
+  readonly identifiers: readonly string[];
+}
+
+/** The internal ids by identifier, for another package that refers to entities. */
+export async function readEntityIds(
+  client: PoolClient,
+  { tenantId, blueprint, identifiers }: ReadEntityIdsParams,
+): Promise<Map<string, string>> {
+  const result = await drizzle(client).execute<{ identifier: string; id: string }>(sql`
+    select e.identifier, e.id
+    from catalog_entity e
+    join catalog_blueprint b on b.tenant_id = e.tenant_id and b.id = e.blueprint_id
+    where e.tenant_id = ${tenantId} and b.identifier = ${blueprint}
+      and e.identifier = any(${sql.param([...identifiers])}::text[])
+  `);
+  return new Map(result.rows.map(({ identifier, id }) => [identifier, id]));
 }
 
 export interface InsertEntityRowParams {

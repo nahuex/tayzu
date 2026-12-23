@@ -35,7 +35,9 @@ export type FinalState = 'succeeded' | 'with_problems' | 'failed' | 'aborted';
 
 export interface RunProblem {
   readonly kind: string;
-  readonly object: string;
+  readonly blueprint?: string;
+  /** None when the problem is of the whole resource, or the object could not be identified. */
+  readonly object?: string;
   readonly field?: string;
   readonly reason: string;
 }

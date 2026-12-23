@@ -151,6 +151,8 @@ export interface DeleteEntityInput {
   readonly blueprint: string;
   readonly identifier: string;
   readonly detachReferences?: boolean;
+  /** For a caller that checked this version first (004-integrations-sdk-core design D5). Not in the API. */
+  readonly expectedVersion?: number;
 }
 export interface ListEntitiesInput {
   readonly blueprint: string;
@@ -1613,6 +1615,9 @@ export function createInternalEntityService(
         ownership,
       });
       if (!row) throw new CatalogError('CATALOG_NOT_FOUND', 'Entity not found');
+      if (input.expectedVersion !== undefined && input.expectedVersion !== row.version) {
+        throw new CatalogError('CATALOG_VERSION_CONFLICT', 'Entity was updated by someone else');
+      }
 
       const relationDefs = await loadEntityRelationDefinitions(tx, ctx.tenantId, blueprintRow.id);
       const ownBags = await loadEntityRelationBags(tx, ctx.tenantId, row.id, relationDefs);
