@@ -199,11 +199,15 @@ behind one module, so a later change can replace it.
 
 ### D11. Talking to GitHub
 
-- `fetch` to `https://api.github.com` and `https://github.com` only, written in the code. No redirects, 15 seconds a
+- `fetch` to `https://api.github.com` and `https://github.com` only, written in the code. 15 seconds a
   request, 10 MiB a response. Another host is possible in tests only.
+- GitHub answers `301` for a repository that was renamed. The client follows one redirect of a `GET`, to the same host
+  only; any other redirect is an error.
 - The secrets are the App's private key, its client secret and the webhook's secret, in Key Vault. GitHub lets the first
   two have two values at once, so they rotate without a stop. The webhook's variable accepts two values for that reason.
 - The token of an installation lasts an hour and lives in the memory of the worker.
+- A refusal by the rate limit (`403` or `429`) waits for `retry-after`; without it, for `x-ratelimit-reset` when nothing
+  remains; without both, a minute, and longer each time.
 - It stops at 90% of the installation's rate limit and continues when GitHub says it resets; the run waits, it does
   not fail.
 - A refused token or a removed App changes the state of the integration to `needs_attention`.
@@ -289,6 +293,7 @@ spans and the audit log of the catalog already have the identifier of an entity,
 | T2: an interval for each integration | One hour is enough while live events work |
 | T3: ownership from GitHub's teams or CODEOWNERS | It gives access; it needs its own rules, with `054` |
 | T4: GitHub Enterprise Server | Another host for each tenant is a request to an address that a tenant chooses |
+| T5: try the connection with the real App, before the first use | GitHub does not document that `state` and `code` come back together after an installation, nor what comes when a person can only ask for it. The code refuses whatever lacks either |
 
 ## Open questions
 
