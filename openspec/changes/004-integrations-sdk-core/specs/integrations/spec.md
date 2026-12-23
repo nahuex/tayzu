@@ -172,7 +172,7 @@ MUST NOT delete anything when it could not read everything.
 
 #### Scenario: Too many deletions
 
-- **WHEN** a sync would delete more than half of what the integration created
+- **WHEN** a sync would delete more than half of what the integration created, and more than 5 entities
 - **THEN** it deletes nothing, says how many, and an administrator can ask for a sync that accepts it
 
 #### Scenario: What people add stays

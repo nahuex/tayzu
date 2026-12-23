@@ -113,7 +113,7 @@ leave); an App per tenant (a private key per tenant to store and rotate).
   problem of the run.
 - The title is always the mapping's. The icon of an entity is sent back as it is, because an upsert without it clears it.
 - **It deletes nothing after a doubtful read**: when any resource failed, when the App lost a permission, or when
-  more than half of what it created would go. The run says why, and an administrator can confirm that one by
+  more than half of what it created would go. Up to 5 always can go, or a small organization could delete nothing. The run says why, and an administrator can confirm that one by
   asking for a sync that accepts it.
 - An entity that another one needs is not deleted: it stays and is a problem of the run.
 - An entity changed by a live event during the sync was seen, so it is not deleted.
