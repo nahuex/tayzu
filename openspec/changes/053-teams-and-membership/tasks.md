@@ -93,7 +93,7 @@ Before any membership exists, so that no version of the code has the gap.
 - [ ] 9.1 End-to-end: an administrator creates a team and adds a person, who then edits an entity of the
       team and filters by "My teams". Verify: the Playwright test. The seed of `005` creates its teams
       through these operations.
-- [ ] 9.2 _(setup)_ Documentation: an ADR for D1 and D5, `docs/catalog/teams.md`, the backfill in the
+- [x] 9.2 _(setup)_ Documentation: an ADR for D1 and D5, `docs/catalog/teams.md`, the backfill in the
       runbook, `attack-surfaces.md`, the diagram (29 routes) and its images, the parity matrix.
 - [ ] 9.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and
       `/security-review`. Verify: zero blocking findings.

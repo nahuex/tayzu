@@ -36,6 +36,8 @@ Its filter is not a search parameter: it goes after the `#`, see
 | `/catalog/$blueprint/$entity` | Session, in the shell | The entity page: header, Details tab (spec and status), Related tab (`entities.listRelated`), delete                                                     | `tab` (`details`, `related`)                                                                                                              |
 | `/search`                     | Session, in the shell | Up to 50 results of `GET /v1/search/entities` for the query in the URL                                                                                   | `q` (at most 100 characters)                                                                                                              |
 | `/settings/appearance`        | Session, in the shell | The name, icon and announcement of the organization, for who may change them ([details](organization-appearance.md)); the not-found page for anyone else | None                                                                                                                                      |
+| `/settings/teams`             | Session, in the shell | The teams of the organization, and "Create team", for administrators ([details](teams.md)); the not-found page for anyone else                           | None                                                                                                                                      |
+| `/settings/teams/$team`       | Session, in the shell | One team: its title and description, its members, and "Delete team", for the same people                                                                 | None                                                                                                                                      |
 | Any other path                | Public                | The not-found page. Another tenant's blueprint or entity shows the same not-found page inside the shell                                                  | None                                                                                                                                      |
 
 - **The session gate** (`src/app/session-gate.ts`). The protected routes read
@@ -45,7 +47,7 @@ Its filter is not a search parameter: it goes after the `#`, see
   never in `returnTo`. The public pages never read the session, so the reset and invitation
   fragments are gone before any request is made. A `5xx` or a network failure
   fails closed on an error state.
-- **The shell** (`src/app/app-shell.tsx`) wraps only the four signed-in routes:
+- **The shell** (`src/app/app-shell.tsx`) wraps only the signed-in routes:
   a header (product name, the search trigger, the locale selector, the theme
   toggle and the user menu with name, organization, role, MFA enrolment and
   sign-out), a sidebar of the tenant's blueprints (`blueprints.list`, one page

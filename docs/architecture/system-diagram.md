@@ -70,7 +70,7 @@ flowchart TB
         cspReportsApi["CSP violation reports (048)<br/>POST /v1/csp-reports<br/>no session, counted by directive only, per-address budget"]
                 direction TB
                 api["Fastify + oRPC API server<br/>onRequest allowlist · CORS · helmet · CSRF · body limit<br/>rate limits · resolveContext · error mapping<br/>Web UI (003)"]
-                catalogApi["/v1 catalog API<br/>24 oRPC routes: 18 under /v1/blueprints, GET /v1/search/entities (003),<br/>3 under /v1/views and 2 under /v1/appearance (047)"]
+                catalogApi["/v1 catalog API<br/>29 oRPC routes: 18 under /v1/blueprints, GET /v1/search/entities (003),<br/>3 under /v1/views, 2 under /v1/appearance (047) and 5 under /v1/teams (053)"]
                 healthApi["GET /healthz<br/>liveness only, unauthenticated"]
                 authApi["Better Auth allowlisted routes<br/>/api/auth/* (deny by default)<br/>including public GET /api/auth/jwks"]
                 tokenApi["POST /v1/auth/token<br/>machine credential exchange"]
@@ -371,7 +371,7 @@ flowchart TB
         mailClient ~~~ browserSpa
     end
 
-    catalogApi["/v1 catalog API<br/>24 oRPC routes: 18 under /v1/blueprints, GET /v1/search/entities (003),<br/>3 under /v1/views and 2 under /v1/appearance (047)"]
+    catalogApi["/v1 catalog API<br/>29 oRPC routes: 18 under /v1/blueprints, GET /v1/search/entities (003),<br/>3 under /v1/views, 2 under /v1/appearance (047) and 5 under /v1/teams (053)"]
     authApi["Better Auth allowlisted routes<br/>/api/auth/* (deny by default)<br/>including public GET /api/auth/jwks"]
     healthApi["GET /healthz<br/>liveness only, unauthenticated"]
     visma(["Visma Connect (002)<br/>external OIDC identity provider<br/>connect.visma.com"])
@@ -556,7 +556,7 @@ flowchart TB
         direction TB
         meApi["Session state route (003)<br/>GET /v1/me<br/>session cookie only, uniform 401, per-principal rate limit"]
         api["Fastify + oRPC API server<br/>onRequest allowlist · CORS · helmet · CSRF · body limit<br/>rate limits · resolveContext · error mapping<br/>Web UI (003)"]
-        catalogApi["/v1 catalog API<br/>24 oRPC routes: 18 under /v1/blueprints, GET /v1/search/entities (003),<br/>3 under /v1/views and 2 under /v1/appearance (047)"]
+        catalogApi["/v1 catalog API<br/>29 oRPC routes: 18 under /v1/blueprints, GET /v1/search/entities (003),<br/>3 under /v1/views, 2 under /v1/appearance (047) and 5 under /v1/teams (053)"]
         healthApi["GET /healthz<br/>liveness only, unauthenticated"]
         authApi["Better Auth allowlisted routes<br/>/api/auth/* (deny by default)<br/>including public GET /api/auth/jwks"]
         tokenApi["POST /v1/auth/token<br/>machine credential exchange"]

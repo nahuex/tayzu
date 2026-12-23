@@ -410,7 +410,9 @@ its `_user` entity. It is a per-blueprint grant.
 **Team ownership** is resolved by the catalog service, not by Cerbos, before
 each check. An entity's effective owner team is `None`, its own team relation
 (`Direct`), or a team read along the blueprint's declared relation chain
-(`Inherited`). If a blueprint has both, `Direct` wins.
+(`Inherited`). If a blueprint has both, `Direct` wins. An owner that is not one
+team of `_team` counts as a team that nobody belongs to, never as `None`
+(`053` D6). Who is in a team, and who may change it, is in [Teams](teams.md).
 
 ### Policies
 
@@ -503,6 +505,10 @@ with `pnpm policy:compile`, and every policy change is a Checkpoint 3 review.
 | `views.delete`                                                       | `saved_view`              | `delete`                                                  |
 | `appearance.get`                                                     | `organization_appearance` | `view`                                                    |
 | `appearance.set`                                                     | `organization_appearance` | `update`                                                  |
+| `teams.create`                                                       | `team`                    | `create`                                                  |
+| `teams.update`                                                       | `team`                    | `update`                                                  |
+| `teams.delete`                                                       | `team`                    | `delete`                                                  |
+| `teams.addMember`, `teams.removeMember`                              | `team`                    | `updateMembers`                                           |
 | `identity.users.create`                                              | `user`                    | `create`                                                  |
 | `identity.users.invite`                                              | `user`                    | `invite`                                                  |
 | `identity.users.cancelInvitation`, `identity.users.resendInvitation` | `user`                    | `invite`                                                  |
