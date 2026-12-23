@@ -101,13 +101,13 @@ leave); an App per tenant (a private key per tenant to store and rotate).
   a person can delete an entity and create another with the same identifier. One that a person made, or another
   integration, is updated and never deleted.
 - **An object with a problem is still in the source.** Nothing of it is written, and its entity is not deleted: the sync
-  evaluates only its selector and its identifier again and marks what it finds as seen. When these fail too, that
-  resource deletes nothing in this run.
+  evaluates only its selector and its identifier again and marks what it finds as seen. When these fail too, the
+  run deletes nothing.
 - A personal account has no teams: that is an empty list, not a failed read. A repository or a team that disappears while
   the sync reads (`404`) is skipped. Of the pull requests, the open ones come first and then the closed ones, the most
   recently updated first in both. A suspended or removed App is a failed read, never an empty source.
 - **It reads twice before it deletes.** Pages move while they are read: when a pull request closes, another one can jump
-  to a page that was already read. When something is missing, the sync reads that resource once more and deletes only
+  to a page that was already read. When something is missing, the sync reads the resources of its blueprint once more and deletes only
   what is missing in both.
 - **A locked entity is not deleted.** The policy's lock denies only `update`, so the sync checks it. It stays and is a
   problem of the run.
