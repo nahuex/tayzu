@@ -70,6 +70,11 @@ export function sessionQueryOptions(authClient: Pick<AuthClient, 'me'>) {
   });
 }
 
+/** Who is offered the pages that manage teams. It only decides what is shown (053 D7). */
+export function isAdministrator({ role }: Pick<Me, 'role'>): boolean {
+  return role === 'owner' || role === 'admin';
+}
+
 /** What a protected route adds to its context: the gate the server reported. */
 export interface SessionRouteContext {
   readonly sessionGate: SessionGate;

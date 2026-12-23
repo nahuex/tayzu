@@ -11,7 +11,7 @@
  * - Any other failure is an alert that depends on the kind only, never on the server's text.
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
+import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -27,6 +27,8 @@ import { APPEARANCE_QUERY_KEY, appearanceQuery, type Appearance } from '../app/a
 import { NotFoundPage } from '../app/not-found-page.js';
 import { CatalogIcon, useIconNames } from '../lib/icons/catalog-icon.js';
 import { useSessionCacheWrite } from '../state/session-cache.js';
+
+import { FormField, type ControlProps } from './form-field.js';
 
 type AppearanceInput = Parameters<ApiClient['appearance']['set']>[0];
 type Level = NonNullable<Appearance['banner']>['level'];
@@ -110,45 +112,6 @@ function refusedFields(error: ApiError): FieldErrors {
     {},
     ...error.issues.map(({ path }) => REFUSED_FIELDS.get(path)),
   ) as FieldErrors;
-}
-
-/** The attributes that tie a control to its label, its hint and its error. */
-interface ControlProps {
-  readonly id: string;
-  readonly 'aria-invalid': true | undefined;
-  readonly 'aria-describedby': string | undefined;
-}
-
-function FormField(props: {
-  readonly label: string;
-  readonly hint?: string;
-  readonly error: string | undefined;
-  readonly children: (control: ControlProps) => ReactNode;
-}): React.JSX.Element {
-  const id = useId();
-  const hintId = props.hint === undefined ? undefined : `${id}-hint`;
-  const errorId = props.error === undefined ? undefined : `${id}-error`;
-  const describedBy = [errorId, hintId].filter((part) => part !== undefined).join(' ');
-  return (
-    <div className="flex flex-col gap-2">
-      <Label htmlFor={id}>{props.label}</Label>
-      {props.children({
-        id,
-        'aria-invalid': errorId === undefined ? undefined : true,
-        'aria-describedby': describedBy === '' ? undefined : describedBy,
-      })}
-      {errorId !== undefined && (
-        <p id={errorId} className="text-sm text-destructive">
-          {props.error}
-        </p>
-      )}
-      {hintId !== undefined && (
-        <p id={hintId} className="text-sm text-muted-foreground">
-          {props.hint}
-        </p>
-      )}
-    </div>
-  );
 }
 
 const SELECT_CLASS =

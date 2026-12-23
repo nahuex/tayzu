@@ -30,6 +30,7 @@
  *   'signIn', 'forgotPassword', 'resetPassword', 'acceptInvitation', 'changePassword',
  *   'mfaEnrol', 'stepUpComplete', 'home', 'catalogTable', 'entity', 'search',
  *   'settingsAppearance', // 047 task 13.3
+ *   'settingsTeams', 'settingsTeam', // 053 tasks 8.1 and 8.3
  * ];
  * export type PageName = (typeof PAGE_NAMES)[number];
  * export type AppPages = Record<PageName, ComponentType>;
@@ -93,6 +94,8 @@ const ROUTES: readonly (readonly [PageName, string])[] = [
   ['entity', '/catalog/service/payments-api'],
   ['search', '/search'],
   ['settingsAppearance', '/settings/appearance'],
+  ['settingsTeams', '/settings/teams'],
+  ['settingsTeam', '/settings/teams/payments'],
 ];
 
 /**
@@ -124,6 +127,8 @@ const PROBES: AppPages = {
   entity: () => <Probe name="entity" />,
   search: () => <Probe name="search" />,
   settingsAppearance: () => <Probe name="settingsAppearance" />,
+  settingsTeams: () => <Probe name="settingsTeams" />,
+  settingsTeam: () => <Probe name="settingsTeam" />,
 };
 
 /** Renders the app router at `path` (memory history) inside the i18n provider. */

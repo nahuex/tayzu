@@ -78,14 +78,14 @@ Before any membership exists, so that no version of the code has the gap.
 
 ### 8. The app (D7)
 
-- [ ] 8.1 The menu entry and the list, with paging. Verify: "A member opens the address".
-- [ ] 8.2 Create a team, with the proposed identifier. Verify: component tests, "An identifier in use"
+- [x] 8.1 The menu entry and the list, with paging. Verify: "A member opens the address".
+- [x] 8.2 Create a team, with the proposed identifier. Verify: component tests, "An identifier in use"
       included.
-- [ ] 8.3 One team: title and description. Verify: "Someone else changed the team".
-- [ ] 8.4 Members: list, add and remove, with the step-up. Verify: "Add a person" in a component test,
+- [x] 8.3 One team: title and description. Verify: "Someone else changed the team".
+- [x] 8.4 Members: list, add and remove, with the step-up. Verify: "Add a person" in a component test,
       and a removed step-up dialog that changes nothing.
-- [ ] 8.5 Delete. Verify: "A team that cannot be deleted".
-- [ ] 8.6 The caches after a change of the caller's own teams. Verify: a component test.
+- [x] 8.5 Delete. Verify: "A team that cannot be deleted".
+- [x] 8.6 The caches after a change of the caller's own teams. Verify: a component test.
 - [ ] 8.7 Both languages, both themes and the accessibility check. Verify: the checks cover both pages.
 
 ### 9. Close

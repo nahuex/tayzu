@@ -38,6 +38,8 @@ import { useApiClient } from '../api/api-client-context.js';
 import { toApiError, type ApiError } from '../api/errors.js';
 import { withStepUp } from '../state/step-up.js';
 
+import { ReferenceViolation } from './reference-violation.js';
+
 interface EntityAddress {
   readonly blueprint: string;
   readonly entity: string;
@@ -46,39 +48,21 @@ interface EntityAddress {
 /** The query key prefix of every `entities.list` query (the catalog table's). */
 const ENTITY_LISTS_KEY = ['entities', 'list'] as const;
 
-function ReferenceViolation({
-  error,
-}: {
-  readonly error: Extract<ApiError, { kind: 'reference_violation' }>;
-}): React.JSX.Element {
-  const { t } = useTranslation('catalog');
-  const labelId = useId();
-  return (
-    <Alert variant="destructive">
-      <AlertDescription className="flex flex-col gap-2">
-        <p>{t('entity.delete.blocked')}</p>
-        <p id={labelId}>{t('entity.delete.referrers')}</p>
-        <ul aria-labelledby={labelId} className="list-disc pl-5 font-mono text-xs">
-          {error.referrers.map((referrer, index) => (
-            // Server order, and a bare identifier may repeat across blueprints: the
-            // position is the key.
-            <li key={index}>{referrer}</li>
-          ))}
-        </ul>
-        {error.notVisible > 0 && (
-          <p>{t('entity.delete.notVisible', { count: error.notVisible })}</p>
-        )}
-      </AlertDescription>
-    </Alert>
-  );
-}
-
 /** The failure's alert, or nothing for a cancelled step-up or a lost session. */
 function DeleteFailure({ error }: { readonly error: ApiError }): React.JSX.Element | null {
   const { t } = useTranslation('catalog');
   switch (error.kind) {
     case 'reference_violation':
-      return <ReferenceViolation error={error} />;
+      return (
+        <ReferenceViolation
+          blocked={t('entity.delete.blocked')}
+          label={t('entity.delete.referrers')}
+          referrers={error.referrers}
+          hidden={
+            error.notVisible > 0 && t('entity.delete.notVisible', { count: error.notVisible })
+          }
+        />
+      );
     case 'step_up_required':
     case 'unauthenticated':
       return null;

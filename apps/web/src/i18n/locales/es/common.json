@@ -78,5 +78,107 @@
       "text": "Usa de 1 a 280 caracteres.",
       "endsAt": "Escribe una fecha y una hora completas."
     }
+  },
+  "teams": {
+    "title": "Equipos",
+    "description": "Los equipos tienen a cargo lo que hay en el catálogo. Los miembros de un equipo pueden editar lo que está a su cargo.",
+    "loading": "Cargando equipos...",
+    "loadingTeam": "Cargando equipo...",
+    "empty": "Todavía no hay equipos.",
+    "notAddressable": "Este equipo no se puede abrir por URL.",
+    "fields": {
+      "title": "Título",
+      "identifier": "Identificador",
+      "identifierHint": "No se puede cambiar después.",
+      "description": "Descripción",
+      "descriptionHint": "Opcional."
+    },
+    "pagination": {
+      "previous": "Anterior",
+      "next": "Siguiente"
+    },
+    "create": {
+      "open": "Crear equipo",
+      "title": "Crear un equipo",
+      "confirm": "Crear",
+      "cancel": "Cancelar",
+      "error": {
+        "limit": "Tu organización tiene el número máximo de equipos. Elimina uno y vuelve a intentarlo.",
+        "server": "No se pudo crear el equipo. Inténtalo de nuevo más tarde."
+      }
+    },
+    "validation": {
+      "title": "Usa de 1 a 256 caracteres, en una sola línea.",
+      "identifier": "Usa letras sin acentos, números, guiones o guiones bajos, sin espacios ni \"/\".",
+      "identifierTaken": "Ya existe un equipo con este identificador.",
+      "description": "Usa hasta 500 caracteres."
+    },
+    "save": "Guardar",
+    "saved": "El equipo se guardó.",
+    "conflict": "Otra persona cambió este equipo mientras lo editabas. Tus cambios no se guardaron. Al cargar la nueva versión se reemplaza lo que escribiste.",
+    "loadNew": "Cargar la nueva versión",
+    "error": {
+      "load": "No se pudieron cargar los equipos. Inténtalo de nuevo más tarde.",
+      "loadTeam": "No se pudo cargar el equipo. Inténtalo de nuevo más tarde.",
+      "save": "No se pudo guardar el equipo. Inténtalo de nuevo más tarde.",
+      "forbidden": "No tienes permiso para administrar equipos.",
+      "notFound": "Este equipo ya no existe.",
+      "busy": "Otra persona cambió esto al mismo tiempo. Vuelve a intentarlo.",
+      "rateLimited": "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo."
+    },
+    "members": {
+      "title": "Miembros",
+      "person": "Persona",
+      "state": "Estado",
+      "actions": "Acciones",
+      "status": {
+        "Staged": "Sin invitar",
+        "Invited": "Invitado",
+        "Active": "Activo",
+        "Disabled": "Desactivado"
+      },
+      "loading": "Cargando miembros...",
+      "empty": "Todavía no hay nadie en este equipo.",
+      "remove": "Quitar a {{name}}",
+      "added": "{{name}} ya está en el equipo.",
+      "removed": "{{name}} ya no está en el equipo.",
+      "error": {
+        "load": "No se pudieron cargar los miembros. Inténtalo de nuevo más tarde.",
+        "remove": "No se pudo quitar a la persona. Inténtalo de nuevo más tarde.",
+        "notFound": "Esta persona o este equipo ya no existe."
+      }
+    },
+    "add": {
+      "open": "Agregar persona",
+      "title": "Agregar una persona",
+      "description": "Los miembros pueden editar todo lo que está a cargo del equipo.",
+      "search": "Buscar por nombre o correo",
+      "people": "Personas",
+      "loading": "Buscando...",
+      "adding": "Agregando a {{name}}...",
+      "empty": "No hay nadie para agregar que coincida.",
+      "more": "Hay más personas que coinciden. Sigue escribiendo para encontrarlas.",
+      "cancel": "Cancelar",
+      "error": {
+        "limit": "Esta persona está en el número máximo de equipos.",
+        "notAllowed": "Esta persona no puede estar en un equipo.",
+        "search": "La búsqueda falló. Inténtalo de nuevo más tarde.",
+        "server": "No se pudo agregar a la persona. Inténtalo de nuevo más tarde."
+      }
+    },
+    "delete": {
+      "open": "Eliminar equipo",
+      "title": "¿Eliminar este equipo?",
+      "description": "El equipo se elimina de forma permanente y sus miembros salen de él.",
+      "confirm": "Eliminar",
+      "cancel": "Cancelar",
+      "blocked": "No se puede eliminar este equipo porque algunas entidades todavía lo nombran.",
+      "referrers": "Entidades que lo nombran",
+      "notVisible": "+{{count}} no visibles",
+      "error": {
+        "limit": "Este equipo tiene demasiados miembros para eliminarlo de una vez. Quita a algunos y vuelve a intentarlo.",
+        "server": "No se pudo eliminar el equipo. Inténtalo de nuevo más tarde."
+      }
+    }
   }
 }
