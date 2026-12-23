@@ -2,32 +2,27 @@
  * The queue of the worker, as rows of PostgreSQL (004 design D7). The worker takes work across
  * all tenants as `tayzu_integrations`; `requestRun` and `saveReport` run as `tayzu_app`.
  */
-import type { Pool, QueueContext } from './database.js';
+import type { IntegrationState } from '../adapters/types.js';
+import type { IntegrationRef, LeaseOptions, Pool, QueueContext } from './database.js';
 import {
   type BatchOptions,
   type EventBatch,
   finishEvent,
+  renewEvents,
   retryEvent,
   type RetryAnswer,
   type TakenEvent,
   takeEvents,
 } from './events.js';
 import { listen, type Listener } from './listen.js';
-import {
-  type FinalState,
-  finish,
-  type LeaseOptions,
-  renew,
-  type TakenRun,
-  takeRun,
-} from './runs.js';
-import { clean, requestHourly } from './schedule.js';
+import { type FinalState, finish, release, renew, type TakenRun, takeRun } from './runs.js';
+import { clean, requestHourly, requestSync, setState } from './schedule.js';
 
+export type { IntegrationRef, LeaseOptions } from './database.js';
 export type { BatchOptions, EventBatch, RetryAnswer, TakenEvent } from './events.js';
 export type { Listener } from './listen.js';
 export {
   type FinalState,
-  type LeaseOptions,
   requestRun,
   type RunProblem,
   type RunReport,
@@ -46,9 +41,13 @@ export interface Queue {
   takeRun(options: LeaseOptions): Promise<TakenRun | null>;
   renew(run: TakenRun, options: LeaseOptions): Promise<boolean>;
   finish(run: TakenRun, state: FinalState, reason?: string): Promise<boolean>;
+  release(run: TakenRun): Promise<boolean>;
   takeEvents(options: BatchOptions): Promise<EventBatch | null>;
+  renewEvents(batch: EventBatch, options: LeaseOptions): Promise<boolean>;
   finishEvent(event: TakenEvent): Promise<boolean>;
   retryEvent(event: TakenEvent): Promise<RetryAnswer>;
+  requestSync(integration: IntegrationRef): Promise<void>;
+  setState(integration: IntegrationRef, state: IntegrationState): Promise<void>;
   requestHourly(): Promise<void>;
   clean(): Promise<void>;
   listen(onWake: () => void): Promise<Listener>;
@@ -60,9 +59,13 @@ export function createQueue({ pool, now }: QueueOptions): Queue {
     takeRun: (options) => takeRun(context, options),
     renew: (run, options) => renew(context, run, options),
     finish: (run, state, reason) => finish(context, run, state, reason),
+    release: (run) => release(context, run),
     takeEvents: (options) => takeEvents(context, options),
+    renewEvents: (batch, options) => renewEvents(context, batch, options),
     finishEvent: (event) => finishEvent(context, event),
     retryEvent: (event) => retryEvent(context, event),
+    requestSync: (integration) => requestSync(context, integration),
+    setState: (integration, state) => setState(context, integration, state),
     requestHourly: () => requestHourly(context),
     clean: () => clean(context),
     listen: (onWake) => listen(pool, onWake),

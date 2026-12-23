@@ -11,7 +11,7 @@ export interface PageRead {
 }
 
 export class MemorySource {
-  readonly adapter: SourceAdapter;
+  readonly adapter: SourceAdapter & { readonly fromEvent: () => never };
   /** Every page that the last run asked for, in order. */
   pagesRead: PageRead[] = [];
   /** Runs while a page is read, before the sync gets it. */
@@ -28,6 +28,9 @@ export class MemorySource {
       defaults: { blueprints: [], mapping: {} },
       readAll: (_installation, kind, { signal }) => this.#read(kind, signal),
       readOne: () => Promise.reject(new Error('A full sync reads lists, never one object')),
+      fromEvent: () => {
+        throw new Error('A full sync reads no event');
+      },
     };
   }
 

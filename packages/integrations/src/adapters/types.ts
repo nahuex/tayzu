@@ -23,11 +23,13 @@ export interface LiveEvent {
   readonly object: unknown;
 }
 
+export type IntegrationState = 'active' | 'suspended' | 'needs_attention';
+
 /** What an event asks for: to read one object again, a full sync, or another state. */
 export type EventRequest =
   | { readonly read: ObjectRef }
   | { readonly sync: true }
-  | { readonly state: 'active' | 'suspended' | 'needs_attention'; readonly sync: boolean }
+  | { readonly state: IntegrationState; readonly sync: boolean }
   | 'ignored';
 
 /** Objects as the source gives them: untrusted, and only for the mapping. */
@@ -50,6 +52,8 @@ export interface SourceAdapter {
   readonly kind: string;
   readonly objectKinds: readonly string[];
   readonly defaults: SourceDefaults;
+  /** What a stored event asks for. The row is untrusted: one that cannot be read is `ignored`. */
+  readonly fromEvent: (event: LiveEvent) => EventRequest;
   /** Ends only when everything was read. Any failure rejects, so it never looks like the end. */
   readAll: (
     installation: Installation,

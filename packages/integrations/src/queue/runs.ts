@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { CatalogContext } from '@tayzu/catalog/pipeline';
 
 import {
+  type LeaseOptions,
   NOW,
   notBeingDeleted,
   type PoolClient,
@@ -16,10 +17,6 @@ import { WAKE_CHANNEL } from './listen.js';
 const MAX_ATTEMPTS = 2;
 const MAX_PROBLEMS = 100;
 const MAX_REQUEST_TRIES = 5;
-
-export interface LeaseOptions {
-  readonly leaseMs: number;
-}
 
 export interface TakenRun {
   readonly id: string;
@@ -118,6 +115,21 @@ export async function renew(
       where r.tenant_id = $3 and r.id = $4 and r.lease_id = $5 and r.state = 'running'
         and ${notBeingDeleted('r.tenant_id')}`,
     [time(), leaseMs, run.tenantId, run.id, run.leaseId],
+  );
+  return rowCount === 1;
+}
+
+/**
+ * Back to the queue, for a worker that stops. The attempt does not count, or two deploys would fail
+ * the run. False when the worker had lost it.
+ */
+export async function release({ pool }: QueueContext, run: TakenRun): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `update integration_run
+        set state = 'queued', attempts = greatest(attempts - 1, 0), started_at = null,
+            lease_id = null, lease_until = null
+      where tenant_id = $1 and id = $2 and lease_id = $3 and state = 'running'`,
+    [run.tenantId, run.id, run.leaseId],
   );
   return rowCount === 1;
 }

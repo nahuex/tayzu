@@ -10,6 +10,7 @@
   "scripts": {
     "build": "tsc --noEmit",
     "start": "tsx src/main.ts",
+    "start:integrations-worker": "tsx src/integrations-worker.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "otel-smoke-check": "vitest run src/otel-smoke-check.int.test.ts",

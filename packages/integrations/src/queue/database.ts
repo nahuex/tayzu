@@ -11,6 +11,15 @@ export interface QueueContext {
   readonly time: () => Date | null;
 }
 
+export interface LeaseOptions {
+  readonly leaseMs: number;
+}
+
+export interface IntegrationRef {
+  readonly tenantId: string;
+  readonly integrationId: string;
+}
+
 /** The time of an operation, always its first parameter. */
 export const NOW = 'coalesce($1::timestamptz, now())';
 

@@ -244,6 +244,10 @@ behind one module, so a later change can replace it.
 - The secrets are the App's private key, its client secret and the webhook's secret, in Key Vault. GitHub lets the first
   two have two values at once, so they rotate without a stop. The webhook's variable accepts two values for that reason.
 - The token of an installation lasts an hour and lives in the memory of the worker.
+- The worker gets only the id of the App and its private key. The client secret and the secret of the webhook are of the
+  API, and the worker does not start if it receives them.
+- The worker is `apps/api/src/integrations-worker.ts`, with two addresses of the database: `DATABASE_URL` as `tayzu_app` and
+  `INTEGRATIONS_DATABASE_URL` as `tayzu_integrations`. Its port serves only `/healthz`, for the probes, with no ingress.
 - A refusal by the rate limit (`403` or `429`) waits for `retry-after`; without it, for `x-ratelimit-reset` when nothing
   remains; without both, a minute, and longer each time.
 - It stops at 90% of the installation's rate limit and continues when GitHub says it resets; the run waits, it does

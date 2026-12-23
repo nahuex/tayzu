@@ -1,5 +1,7 @@
-/** The hourly runs and the retention (004 design D7 and D10). */
-import { NOW, notBeingDeleted, type QueueContext } from './database.js';
+/** The runs that the system asks for, and the retention (004 design D7 and D10). */
+import type { IntegrationState } from '../adapters/types.js';
+import { type IntegrationRef, NOW, notBeingDeleted, type QueueContext } from './database.js';
+import { WAKE_CHANNEL } from './listen.js';
 
 /**
  * Creates the runs that are due, an hour and up to 10 minutes after the last one. The minutes
@@ -21,6 +23,39 @@ export async function requestHourly({ pool, time }: QueueContext): Promise<void>
               - (hashtext(i.id::text) & 2147483647) % 600 * interval '1 second')
      on conflict (tenant_id, integration_id) where state in ('queued', 'running') do nothing`,
     [time()],
+  );
+}
+
+/** A full sync now, unless one waits or runs. It wakes a worker, because this is not its loop. */
+export async function requestSync(
+  { pool, time }: QueueContext,
+  { tenantId, integrationId }: IntegrationRef,
+): Promise<void> {
+  await pool.query(
+    `with created as (
+       insert into integration_run (id, tenant_id, integration_id, type, state, not_before,
+         requested_by_type, requested_by_id, created_at)
+       select gen_random_uuid(), i.tenant_id, i.id, 'full', 'queued', ${NOW}, 'system', 'worker',
+              ${NOW}
+         from integration i
+        where i.tenant_id = $2 and i.id = $3 and ${notBeingDeleted('i.tenant_id')}
+       on conflict (tenant_id, integration_id) where state in ('queued', 'running') do nothing
+       returning id
+     )
+     select pg_notify($4, '') from created`,
+    [time(), tenantId, integrationId, WAKE_CHANNEL],
+  );
+}
+
+/** Not the version: that one is of the mapping. */
+export async function setState(
+  { pool, time }: QueueContext,
+  { tenantId, integrationId }: IntegrationRef,
+  state: IntegrationState,
+): Promise<void> {
+  await pool.query(
+    `update integration set state = $2, updated_at = ${NOW} where tenant_id = $3 and id = $4`,
+    [time(), state, tenantId, integrationId],
   );
 }
 

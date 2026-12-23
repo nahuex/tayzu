@@ -13,7 +13,7 @@ export interface GithubConfig {
   readonly webhookSecrets: readonly string[];
 }
 
-const NAMES = [
+export const GITHUB_VARIABLES = [
   'GITHUB_APP_ID',
   'GITHUB_APP_SLUG',
   'GITHUB_APP_CLIENT_ID',
@@ -54,9 +54,9 @@ function hideSecrets(config: GithubConfig): GithubConfig {
 export function parseGithubConfig(
   env: Readonly<Record<string, string | undefined>>,
 ): GithubConfig | null {
-  const read = (name: (typeof NAMES)[number]): string => env[name] ?? '';
-  const missing = NAMES.filter((name) => read(name).trim() === '');
-  if (missing.length === NAMES.length) return null;
+  const read = (name: (typeof GITHUB_VARIABLES)[number]): string => env[name] ?? '';
+  const missing = GITHUB_VARIABLES.filter((name) => read(name).trim() === '');
+  if (missing.length === GITHUB_VARIABLES.length) return null;
   if (missing.length > 0) {
     throw new Error(`The GitHub App needs all of its variables. Missing: ${missing.join(', ')}`);
   }

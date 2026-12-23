@@ -1,14 +1,19 @@
 /** The live events as rows of `integration_event` (004 design D6 and D7). */
 import { randomUUID } from 'node:crypto';
 
-import { NOW, notBeingDeleted, type QueueContext, transaction } from './database.js';
+import {
+  type LeaseOptions,
+  NOW,
+  notBeingDeleted,
+  type QueueContext,
+  transaction,
+} from './database.js';
 
 const MAX_ATTEMPTS = 5;
 /** Four times longer after each attempt: 30 seconds, 2, 8 and 32 minutes. */
 const FIRST_WAIT_SECONDS = 30;
 
-export interface BatchOptions {
-  readonly leaseMs: number;
+export interface BatchOptions extends LeaseOptions {
   readonly limit: number;
 }
 
@@ -95,6 +100,27 @@ export async function takeEvents(
       if (events.length > 0) return { ...target, events };
     }
   });
+}
+
+/**
+ * For the events of the batch that did not end. False when the worker must stop: it lost the batch,
+ * the integration was disconnected, or the organization is being deleted.
+ */
+export async function renewEvents(
+  { pool, time }: QueueContext,
+  { tenantId, integrationId, events }: EventBatch,
+  { leaseMs }: LeaseOptions,
+): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `update integration_event e
+        set lease_until = ${NOW} + $2::double precision * interval '1 millisecond'
+       from integration i
+      where i.tenant_id = $3 and i.id = $4 and ${notBeingDeleted('i.tenant_id')}
+        and e.external_id = i.external_id and e.id = any($5::uuid[]) and e.lease_id = $6
+        and e.processed_at is null`,
+    [time(), leaseMs, tenantId, integrationId, events.map(({ id }) => id), events[0]?.leaseId],
+  );
+  return (rowCount ?? 0) > 0;
 }
 
 /** It stays stored, so the same delivery is not stored again. False when the lease was lost. */

@@ -75,6 +75,57 @@ export async function selectIntegration(
   return rows[0];
 }
 
+/** What the worker needs of an integration. */
+export interface StoredIntegration extends Pick<
+  IntegrationRow,
+  'kind' | 'mapping' | 'state' | 'version'
+> {
+  readonly externalId: string;
+  readonly accountName: string;
+}
+
+export async function selectStoredIntegration(
+  client: PoolClient,
+  tenantId: string,
+  id: string,
+): Promise<StoredIntegration | undefined> {
+  const { rows } = await client.query<StoredIntegration>(
+    `select kind, external_id as "externalId", account_name as "accountName", mapping, state, version
+       from integration where tenant_id = $1 and id = $2`,
+    [tenantId, id],
+  );
+  return rows[0];
+}
+
+/**
+ * After a possible change. The lock waits for one that is not committed yet: it already found the
+ * run that is ending, so it asked for no other.
+ */
+export async function selectMappingState(
+  client: PoolClient,
+  tenantId: string,
+  id: string,
+): Promise<Pick<IntegrationRow, 'state' | 'version'> | undefined> {
+  const { rows } = await client.query<Pick<IntegrationRow, 'state' | 'version'>>(
+    'select state, version from integration where tenant_id = $1 and id = $2 for share',
+    [tenantId, id],
+  );
+  return rows[0];
+}
+
+/** Once the run is taken, nobody changes it. */
+export async function selectAcceptDeletions(
+  client: PoolClient,
+  tenantId: string,
+  runId: string,
+): Promise<boolean> {
+  const { rows } = await client.query<Pick<RunRow, 'accept_deletions'>>(
+    'select accept_deletions from integration_run where tenant_id = $1 and id = $2',
+    [tenantId, runId],
+  );
+  return rows[0]?.accept_deletions ?? false;
+}
+
 /** The newest run of each integration of the tenant, or only of `integrationId`. */
 export async function selectLastRuns(
   client: PoolClient,

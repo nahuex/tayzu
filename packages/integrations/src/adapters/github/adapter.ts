@@ -8,6 +8,7 @@ import {
 } from '../types.js';
 import type { GithubClient } from './client.js';
 import { GITHUB_DEFAULTS, GITHUB_OBJECT_KINDS } from './defaults.js';
+import { fromEvent } from './events.js';
 import { invalidAnswer, readIdentified, readObject, readTime, type JsonObject } from './shape.js';
 
 const PAGE_SIZE = 100;
@@ -157,6 +158,7 @@ export function createGithubAdapter({
     kind: 'github',
     objectKinds: GITHUB_OBJECT_KINDS,
     defaults: GITHUB_DEFAULTS,
+    fromEvent,
     readAll: async function* (installation, kind, { signal }): AsyncGenerator<ObjectPage> {
       const reader = readers.get(kind);
       if (reader === undefined) throw new Error('GitHub does not have this kind of object');

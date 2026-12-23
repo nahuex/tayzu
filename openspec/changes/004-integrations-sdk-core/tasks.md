@@ -91,10 +91,10 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [x] 8.1 The webhook: signature, size, limit and storage. Verify: "A signature that is not valid", "The same delivery
       twice", "A session on the webhook", "An installation that nobody connected", "Too many events of one
       installation", "What an event keeps".
-- [ ] 8.2 Processing them. Verify: "A new pull request", "Events out of order", an object that no longer exists.
-- [ ] 8.3 Retries. Verify: an event that fails five times, and one that works at the third.
-- [ ] 8.4 The state of the installation. Verify: "The App is removed in GitHub", suspended and active again.
-- [ ] 8.5 An event during a full sync. Verify: the entity is not deleted by that sync.
+- [x] 8.2 Processing them. Verify: "A new pull request", "Events out of order", an object that no longer exists.
+- [x] 8.3 Retries. Verify: an event that fails five times, and one that works at the third.
+- [x] 8.4 The state of the installation. Verify: "The App is removed in GitHub", suspended and active again.
+- [x] 8.5 An event during a full sync. Verify: the entity is not deleted by that sync.
 
 ### 9. The worker
 
