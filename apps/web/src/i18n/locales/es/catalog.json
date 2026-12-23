@@ -142,7 +142,21 @@
         "maxRules": "Un filtro puede tener {{max}} condiciones como máximo, incluidas las anidadas.",
         "maxRelationRules": "Un filtro puede tener {{max}} condiciones sobre relaciones como máximo.",
         "other": "El filtro es demasiado grande. Quita algunos valores o una condición."
-      }
+      },
+      "empty": "Ninguna entidad coincide con el filtro.",
+      "edit": "Editar filtro",
+      "drop": "Quitar filtro",
+      "retry": "Volver a intentarlo",
+      "refused": {
+        "invalid": "El filtro no es válido, así que no se muestra ninguna entidad.",
+        "slow": "El filtro tarda demasiado. Hazlo más específico y vuelve a intentarlo.",
+        "busy": "Hay demasiadas búsquedas en curso. Espera un momento y vuelve a intentarlo.",
+        "tooLong": "El filtro es demasiado largo para un enlace. Quita algunos valores o una condición."
+      },
+      "save": {
+        "invalid": "El filtro no es válido, así que la vista no se guardó."
+      },
+      "shared": "Todas las personas que pueden ver este blueprint verán los valores del filtro."
     },
     "layout": {
       "save": "Guardar para todos",

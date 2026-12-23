@@ -225,6 +225,23 @@ export function readDraft(
   };
 }
 
+/**
+ * What is wrong with the condition at `index`, which the server refused. `undefined` for one
+ * that has no name to give, such as a nested group.
+ */
+export function problemOfRule(
+  filter: unknown,
+  index: number,
+  groups: readonly FilterFieldGroup[],
+  blueprint: Blueprint,
+): FilterMessage | undefined {
+  const row = readDraft(filter, groups, blueprint).rows[index];
+  if (row?.kind === 'kept') {
+    return row.reason.key === 'table.filter.advanced' ? undefined : row.reason;
+  }
+  return row?.field && { key: 'table.filter.problem.invalid', values: { name: row.field.label } };
+}
+
 /** `draft` with one more row, which is the last one. */
 export function addRow(draft: FilterDraft): FilterDraft & { readonly added: number } {
   const added = Math.max(-1, ...draft.rows.map(({ id }) => id)) + 1;
@@ -290,8 +307,9 @@ function valueOf(row: ConditionRow, field: FilterField, control: ValueControl): 
 
 const NAMED_LIMITS = ['maxListValues', 'maxTextLength', 'maxRules', 'maxRelationRules'] as const;
 
-function limitMessage(error: CatalogError): FilterMessage {
-  const name = NAMED_LIMITS.find((limit) => error.details?.['limit'] === `filter.${limit}`);
+/** What to do about a limit of the filter, by its name. */
+export function limitMessage(exceeded: unknown): FilterMessage {
+  const name = NAMED_LIMITS.find((limit) => exceeded === `filter.${limit}`);
   return name === undefined
     ? { key: 'table.filter.limit.other' }
     : { key: `table.filter.limit.${name}`, values: { max: defaultCatalogLimits.filter[name] } };
@@ -299,7 +317,9 @@ function limitMessage(error: CatalogError): FilterMessage {
 
 /** Which control the refusal of a one-rule filter is about, and what to say there. */
 function rowProblem(error: CatalogError, field: FilterField, control: ValueControl): RowProblem {
-  if (error.code === 'CATALOG_LIMIT_EXCEEDED') return { ...limitMessage(error), control: 'value' };
+  if (error.code === 'CATALOG_LIMIT_EXCEEDED') {
+    return { ...limitMessage(error.details?.['limit']), control: 'value' };
+  }
   if (control === 'period') {
     const path = error.issues?.[0]?.path;
     if (path === '/rules/0/value/from') return { key: 'table.filter.error.date', control: 'from' };
@@ -360,6 +380,6 @@ export function writeDraft(
   const whole = refusalOf(() => parseFilter(filter));
   // Any other refusal is about a kept rule, which is not this editor's to drop.
   return isCatalogError(whole) && whole.code === 'CATALOG_LIMIT_EXCEEDED'
-    ? { refused: { combinator, rows, problem: limitMessage(whole) } }
+    ? { refused: { combinator, rows, problem: limitMessage(whole.details?.['limit']) } }
     : { filter };
 }

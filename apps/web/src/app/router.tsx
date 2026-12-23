@@ -7,7 +7,8 @@
  * change-password, expired-password, MFA enrolment and step-up completion pages, the home
  * page, the catalog table page, the entity page, the search page and the appearance
  * page). Path params may hold `@`, `:` and `=` unencoded, like the API calls of D4, so an entity such as
- * `team@example.com:prod=1` opens. Search params go through `./search-params.js`.
+ * `team@example.com:prod=1` opens. Search params go through `./search-params.js`, and the
+ * filter of the table, after the `#`, through `./filter-hash.js` (005 D7).
  *
  * Given a `session` source (task 5.8, Q68), every protected route runs the session
  * gate of `./session-gate.js` before its page renders; the public pages (sign-in,
@@ -175,6 +176,16 @@ function buildRouteTree(
   /** The session gate of the protected route at `path`; none without a session source. */
   const guard = (path: string) =>
     session === undefined ? undefined : sessionGuard(session, history, path);
+  const tableGuard = guard('/catalog/$blueprint');
+  /**
+   * The gate, and the fragment as the history has it: the router's own copy is decoded in
+   * part. In the route's context it changes in one step with the search, so the page never
+   * sees the view of one URL with the filter of another.
+   */
+  const beforeTable = async () => {
+    const tableHash = history.location.hash;
+    return { ...(await tableGuard?.()), tableHash };
+  };
   const page = <P extends string>(path: P, name: PageName) =>
     createRoute({ getParentRoute: () => rootRoute, path, component: routeComponent(pages[name]) });
   const shellRoute = createRoute({
@@ -225,7 +236,7 @@ function buildRouteTree(
         getParentRoute: () => shellRoute,
         path: 'catalog/$blueprint',
         validateSearch: tableSearchSchema,
-        beforeLoad: guard('/catalog/$blueprint'),
+        beforeLoad: beforeTable,
         component: routeComponent(pages.catalogTable),
       }),
       createRoute({

@@ -20,7 +20,8 @@
  *
  * On success the cached session is removed, so the session gate reads `GET /v1/me`
  * again (it reads with `staleTime: 'static'`, which an invalidation would not move),
- * and the page goes to the route's validated `returnTo`, query included.
+ * and the page goes to the route's validated `returnTo`, query included, with the filter of a
+ * catalog table that this page keeps after its own `#` (005 D7).
  */
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useRouter, useSearch } from '@tanstack/react-router';
@@ -37,7 +38,7 @@ import { isAbsoluteHttpsUrl } from '../lib/external-url.js';
 import { navigateToExternal } from '../lib/navigate-away.js';
 import { clearDismissedAnnouncement } from '../state/dismissed-announcement.js';
 
-import { returnToOf, searchField } from './route-search.js';
+import { leaveFor, returnToOf, searchField } from './route-search.js';
 import { CodeForm, CredentialsForm, type CodeStep } from './sign-in-forms.js';
 
 /** What the page's one alert says; never anything the server wrote. */
@@ -114,7 +115,7 @@ function SignInContent(): React.JSX.Element {
 
   function signedIn(): void {
     queryClient.removeQueries({ queryKey: SESSION_QUERY_KEY });
-    router.history.push(returnTo);
+    leaveFor(router.history, returnTo);
   }
 
   function show(next: Notice | undefined): void {

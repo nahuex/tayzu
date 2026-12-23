@@ -98,16 +98,16 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 9. The app (D7)
 
-- [ ] 9.1 The filter after the `#`: read, written, limited, and kept through sign-in. Verify: "A malformed
+- [x] 9.1 The filter after the `#`: read, written, limited, and kept through sign-in. Verify: "A malformed
       filter in the URL" and unit tests.
-- [ ] 9.2 The table calls the search with a filter and the list without one. Verify: component tests, the
+- [x] 9.2 The table calls the search with a filter and the list without one. Verify: component tests, the
       first page after a change included.
 - [x] 9.3 The editor: property, operator and value by type. Verify: "Filter by an enum" and one test per
       control, with the keyboard.
 - [x] 9.4 Relations, "Me" and "My teams". Verify: they appear only where they apply.
 - [x] 9.5 Advanced conditions. Verify: "An advanced condition".
-- [ ] 9.6 The states: no match, no longer valid, too slow. Verify: "A property that no longer exists".
-- [ ] 9.7 The filter in views and among the unsaved changes. Verify: save, discard, reopen, and switch
+- [x] 9.6 The states: no match, no longer valid, too slow. Verify: "A property that no longer exists".
+- [x] 9.7 The filter in views and among the unsaved changes. Verify: save, discard, reopen, and switch
       view.
 - [ ] 9.8 Both languages, both themes and the accessibility check. Verify: the existing checks cover the
       new parts.

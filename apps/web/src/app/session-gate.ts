@@ -6,8 +6,9 @@
  * `/sign-in`, with `returnTo` the raw path and query through `safeReturnPath`. Any
  * other failure fails closed: the route throws and the root error component shows a
  * generic message. A gate other than `none` sends every protected route but its own
- * page to that page, with the requested path and query as `returnTo` (Q73, Q74). The
- * gate follows only the server's `gate` field. The public pages never call this.
+ * page to that page, with the requested path and query as `returnTo` (Q73, Q74). The filter
+ * of a catalog table stays after the `#`, never in `returnTo` (005 D7). The gate follows
+ * only the server's `gate` field. The public pages never call this.
  */
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
 import { redirect, type RouterHistory } from '@tanstack/react-router';
@@ -15,6 +16,8 @@ import { redirect, type RouterHistory } from '@tanstack/react-router';
 import type { AuthClient, Me, SessionGate } from '../api/auth-client.js';
 import type { ApiErrorKind } from '../api/errors.js';
 import { safeReturnPath } from '../lib/return-path.js';
+
+import { returnFilter } from './filter-hash.js';
 
 /** Where the router reads the session from; `main.tsx` always passes it. */
 export interface SessionSource {
@@ -86,13 +89,15 @@ export function isPasswordExpired(context: unknown): boolean {
 }
 
 /**
- * The raw path and query of the location being loaded, without the fragment. They come
- * from the history, which the router updates before it loads, and not from the parsed
- * location, whose search string the router serializes again.
+ * How the sign-in and gate pages come back to the location of `history`: its path and query
+ * in `returnTo`, and only the filter of a table in the fragment, which is in no access log.
+ * They come from the history, which the router updates before it loads, and not from the
+ * parsed location, which the router decodes and serializes again.
  */
-function rawPathAndQuery(history: RouterHistory): string {
-  const { pathname, search } = history.location;
-  return `${pathname}${search}`;
+export function returnToCurrent(history: RouterHistory) {
+  const { pathname, search, hash } = history.location;
+  const returnTo = safeReturnPath(`${pathname}${search}`);
+  return { search: { returnTo }, hash: returnFilter(returnTo, hash) };
 }
 
 /**
@@ -102,7 +107,7 @@ function rawPathAndQuery(history: RouterHistory): string {
 function gateRedirect(gatePath: GatePath, history: RouterHistory) {
   return redirect({
     to: gatePath,
-    search: { returnTo: safeReturnPath(rawPathAndQuery(history)) },
+    ...returnToCurrent(history),
   });
 }
 
@@ -126,7 +131,7 @@ export function sessionGuard(session: SessionSource, history: RouterHistory, own
         // eslint-disable-next-line @typescript-eslint/only-throw-error -- a router redirect is thrown
         throw redirect({
           to: '/sign-in',
-          search: { returnTo: safeReturnPath(rawPathAndQuery(history)) },
+          ...returnToCurrent(history),
         });
       }
       throw error;

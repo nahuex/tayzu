@@ -39,7 +39,7 @@ import type { ApiError } from '../api/errors.js';
 import { SESSION_QUERY_KEY } from '../app/session-gate.js';
 
 import { Field } from './field.js';
-import { returnToOf } from './route-search.js';
+import { leaveFor, returnToOf } from './route-search.js';
 import { SignOutButton } from './sign-out-button.js';
 
 /** Only emptiness is checked here; the server decides everything else. */
@@ -303,7 +303,7 @@ function MfaEnrolContent(): React.JSX.Element {
         <VerifyStep
           onVerified={() => {
             queryClient.removeQueries({ queryKey: SESSION_QUERY_KEY });
-            router.history.push(returnTo);
+            leaveFor(router.history, returnTo);
           }}
         />
       )}

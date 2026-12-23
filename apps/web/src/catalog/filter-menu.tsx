@@ -3,7 +3,8 @@
  * is not modal.
  *
  * Nothing changes outside before "Apply", which only gives away a filter that the filter
- * language accepts. The draft lives in the panel, so closing it forgets the draft.
+ * language accepts, and that `refuse` lets pass. The draft lives in the panel, so closing it
+ * forgets the draft.
  */
 import type { Filter } from '@tayzu/catalog/filter';
 import { ListFilterIcon, PlusIcon } from 'lucide-react';
@@ -16,7 +17,14 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { currentLocale } from '../i18n/i18n.js';
 
 import { FilterCondition } from './filter-condition.js';
-import { addRow, readDraft, rulesOf, writeDraft, type ConditionRow } from './filter-draft.js';
+import {
+  addRow,
+  readDraft,
+  rulesOf,
+  writeDraft,
+  type ConditionRow,
+  type FilterMessage,
+} from './filter-draft.js';
 import { filterFieldsOf, type Blueprint } from './filter-fields.js';
 import { controlId, FilterControl, FilterSelect } from './filter-value.js';
 
@@ -27,10 +35,12 @@ export function FilterMenu(props: {
   readonly blueprint: Blueprint;
   /** As written: it can be older than the blueprint, or not a filter at all. */
   readonly filter: unknown;
+  /** Why a valid filter cannot be applied. The panel says it, and stays open. */
+  readonly refuse?: (filter: Filter | undefined) => FilterMessage | undefined;
   /** Gets `undefined` for no filter. */
   readonly onApply: (filter: Filter | undefined) => void;
 }): React.JSX.Element {
-  const { open, onOpenChange, triggerRef, blueprint, filter, onApply } = props;
+  const { open, onOpenChange, triggerRef, blueprint, filter, refuse, onApply } = props;
   const { t } = useTranslation('catalog');
   const count = rulesOf(filter).length;
 
@@ -53,6 +63,7 @@ export function FilterMenu(props: {
           key={JSON.stringify(filter)}
           blueprint={blueprint}
           filter={filter}
+          refuse={refuse}
           onApply={(next) => {
             onApply(next);
             onOpenChange(false);
@@ -66,9 +77,10 @@ export function FilterMenu(props: {
 function FilterPanel(props: {
   readonly blueprint: Blueprint;
   readonly filter: unknown;
+  readonly refuse: ((filter: Filter | undefined) => FilterMessage | undefined) | undefined;
   readonly onApply: (filter: Filter | undefined) => void;
 }): React.JSX.Element {
-  const { blueprint, filter, onApply } = props;
+  const { blueprint, filter, refuse, onApply } = props;
   const { t, i18n } = useTranslation('catalog');
   const locale = currentLocale(i18n);
   const baseId = useId();
@@ -111,7 +123,9 @@ function FilterPanel(props: {
   const apply = (): void => {
     const result = writeDraft(draft, blueprint);
     if ('filter' in result) {
-      onApply(result.filter);
+      const problem = refuse?.(result.filter);
+      if (problem === undefined) onApply(result.filter);
+      else setDraft({ ...draft, problem });
       return;
     }
     setDraft(result.refused);

@@ -19,6 +19,8 @@ search parameter goes through a Zod schema in `src/app/search-params.ts`: an
 invalid value falls back to its default, never to an error page. The entity
 route strips its default value from the URL. The table route does not: see
 [The table: columns, layouts and views](#the-table-columns-layouts-and-views).
+Its filter is not a search parameter: it goes after the `#`, see
+[What the URL says](#what-the-url-says).
 
 | Route                         | Access                | What it shows                                                                                                                                            | Search parameters                                                                                                                         |
 | ----------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
@@ -39,7 +41,8 @@ route strips its default value from the URL. The table route does not: see
 - **The session gate** (`src/app/session-gate.ts`). The protected routes read
   `GET /v1/me` before their page renders. A `401` sends them to
   `/sign-in?returnTo=<path>`; a gate other than `none` sends them to the gate's
-  page. The public pages never read the session, so the reset and invitation
+  page. The filter of a catalog table goes along after the `#` of those pages,
+  never in `returnTo`. The public pages never read the session, so the reset and invitation
   fragments are gone before any request is made. A `5xx` or a network failure
   fails closed on an error state.
 - **The shell** (`src/app/app-shell.tsx`) wraps only the four signed-in routes:
@@ -204,12 +207,30 @@ If someone else saved first, the save is refused and nothing is lost. "Load
 the new version" drops the changes and shows what the other person saved.
 While there are unsaved changes, a newer version is not shown.
 
+### The filter
+
+"Filter" opens a panel with the conditions (change
+[`005-search-and-query`](../../openspec/changes/005-search-and-query/design.md)).
+"Apply" starts on the first page. With a filter the table calls
+`entities.query`, with the time zone of the browser for the dates. Without one
+it calls `entities.list`.
+
+**A filter that cannot be used never shows the unfiltered rows.** The table
+says why, and offers "Edit filter" and "Remove filter". This happens when the
+link is damaged, when a property no longer exists, or when the search is too
+slow. When too many searches are running, it also offers "Try again".
+
 ### Saved views
 
-A view keeps the columns, their order, the sort and the page size. The
-selector shows "My views" and "Shared views". "Default" is the layout.
+A view keeps the columns, their order, the sort, the page size and the filter.
+The selector shows "My views" and "Shared views". "Default" is the layout.
 
-- Another sort or page size is a change of the active view, like a column.
+- Another sort, page size or filter is a change of the active view, like a
+  column.
+- Everyone who can open a shared view can read the values of its filter. The
+  dialog that shares it says so.
+- While the filter of the link cannot be read, no view can be saved: it would
+  be saved with no filter.
 - "Share a copy" creates a shared view and keeps the personal one. Only who
   may change the layout can share. The app reads this from `canUpdate` in the
   API's answer, never from the user's role.
@@ -219,18 +240,22 @@ selector shows "My views" and "Shared views". "Default" is the layout.
 
 Each value comes from the first of these that has it:
 
-1. The URL (`sort`, `order` and `pageSize`).
+1. The URL (`sort`, `order`, `pageSize`, and the filter after the `#`).
 2. The active view (`view=<id>` in the URL).
-3. The layout of the blueprint. It has no page size.
+3. The layout of the blueprint. It has no page size and no filter.
 4. The defaults: every column in the order of the blueprint, by identifier,
-   ascending, 50 rows.
+   ascending, 50 rows, with no filter.
 
 - A value that is not in the URL means "from the view or the layout". A value
   that the user chose stays in the URL, even when it equals a default. This
   changes decision Q68 of `003` for this page.
 - A `sort` with no `order` is ascending.
-- Opening a view leaves only `view` in the URL. Another view, sort or page
-  size starts on the first page.
+- The filter is `#filter=<JSON>`, up to 2,000 characters of JSON. The browser
+  never sends what is after the `#`, so a filter, which may hold an email, is in
+  no access log. `#filter=` with nothing means "no filter", over a view that has
+  one. A longer filter is refused in the panel, but a view can have it.
+- Opening a view leaves only `view` in the URL. Another view, sort, page size
+  or filter starts on the first page.
 - A view that does not exist, or that belongs to someone else, shows the
   layout and the notice "This view does not exist."
 - When the layout or the views cannot be read, the table still works and says
@@ -260,7 +285,9 @@ changes.
 
 In `apps/web/src/catalog/`: `resolve-columns.ts` applies the order above,
 `use-table-draft.ts` holds the unsaved changes and the version they started
-from, `table-toolbar.tsx` saves them, and `item-order-editor.tsx` is the list
+from, `table-toolbar.tsx` saves them, `table-url.ts` reads the URL and is the
+only place that changes it, `table-errors.tsx` explains a filter that cannot be
+used, and `item-order-editor.tsx` is the list
 with checkboxes and move buttons. For the entity page, `resolve-details.ts`
 splits the layout into Spec and Status, and `entity-layout-dialog.tsx` edits
 it.

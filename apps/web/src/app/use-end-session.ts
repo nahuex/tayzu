@@ -8,12 +8,13 @@ import { useRouter } from '@tanstack/react-router';
 import { useCallback, useRef } from 'react';
 
 import type { AuthClient } from '../api/auth-client.js';
-import { safeReturnPath } from '../lib/return-path.js';
 import { resetSessionStores } from '../state/session-stores.js';
+
+import { returnToCurrent } from './session-gate.js';
 
 /**
  * Ends the session on the client: clears the cache and the session-bound stores, then
- * goes to `/sign-in`, with `returnTo` when given. It runs at most once per mount.
+ * goes to `/sign-in`, with the way back when given. It runs at most once per mount.
  */
 export function useEndSession(queryClient: QueryClient) {
   const router = useRouter();
@@ -26,12 +27,10 @@ export function useEndSession(queryClient: QueryClient) {
   }, []);
 
   const finish = useCallback(
-    (returnTo?: string): void => {
+    (back?: ReturnType<typeof returnToCurrent>): void => {
       queryClient.clear();
       resetSessionStores();
-      void router.navigate(
-        returnTo === undefined ? { to: '/sign-in' } : { to: '/sign-in', search: { returnTo } },
-      );
+      void router.navigate({ to: '/sign-in', ...back });
     },
     [queryClient, router],
   );
@@ -39,8 +38,7 @@ export function useEndSession(queryClient: QueryClient) {
   /** D4: the session is gone on the server; come back to the current path afterwards. */
   const onUnauthenticated = useCallback((): void => {
     if (!begin()) return;
-    const { pathname, search } = router.history.location;
-    finish(safeReturnPath(`${pathname}${search}`));
+    finish(returnToCurrent(router.history));
   }, [begin, finish, router]);
 
   /** The local state is cleared whatever the server answers: the cookie is not ours. */

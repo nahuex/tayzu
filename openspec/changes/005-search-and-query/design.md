@@ -221,7 +221,8 @@ value (a migration, and every write gets slower).
   because a view without its filter would show everything. A shared view shows the values of its filter
   to everyone who may see the blueprint; the save dialog says so.
 - **Never wider than asked.** If a filter names a property that no longer exists, the table shows no
-  rows, says why, and offers to edit or remove the filter.
+  rows, says why, and offers to edit or remove the filter. When a view cannot be read, or does not
+  exist, nobody knows its filter: the table shows the default and a notice says so, as in `047`.
 - The table calls the search only with a filter; without one it uses the list as before.
 - Dates use the time zone of the browser.
 

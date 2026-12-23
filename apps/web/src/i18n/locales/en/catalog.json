@@ -142,7 +142,21 @@
         "maxRules": "A filter can have at most {{max}} conditions, nested ones included.",
         "maxRelationRules": "A filter can have at most {{max}} conditions on relations.",
         "other": "The filter is too large. Remove some values or a condition."
-      }
+      },
+      "empty": "No entities match the filter.",
+      "edit": "Edit filter",
+      "drop": "Remove filter",
+      "retry": "Try again",
+      "refused": {
+        "invalid": "The filter is not valid, so no entities are shown.",
+        "slow": "The filter takes too long. Make it narrower and try again.",
+        "busy": "Too many searches are running. Wait a moment and try again.",
+        "tooLong": "The filter is too long for a link. Remove some values or a condition."
+      },
+      "save": {
+        "invalid": "The filter is not valid, so the view was not saved."
+      },
+      "shared": "Everyone who can see this blueprint will see the values of the filter."
     },
     "layout": {
       "save": "Save for everyone",
