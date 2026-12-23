@@ -164,10 +164,23 @@ _Rejected:_ a `query` parameter on the `GET` list: values would be in the access
   under `or` and `not`. With an `ownerTeam` plan and 100,000 entities, `isEmpty` went from 1.5 s to
   0.14 s. So `compileFilter` is only safe on a query that also applies the plan.
 - A walk uses `union` on the id and the depth, so a cycle or a dense graph cannot grow without end.
-- **No index.** Measured on 2026-12-23 with PostgreSQL 18, 100,000 entities of one blueprint and filters
-  that match few or none: 79 to 184 ms per page. A walk of 15 hops that reaches all of them took 1.4 s.
-  Task 7.4 measures the real queries. If a property filter needs more than one second, a GIN index is
-  proposed at Checkpoint 3.
+- **No index.** Measured on 2026-12-23 with PostgreSQL 18, the real queries, 100,000 entities of one
+  blueprint with 2 KB of properties each, and filters that match none, so every entity is read:
+
+  | Filter | Time of a page |
+  | --- | --- |
+  | Equality, lists, numbers, empty or not | 0.32 to 0.41 s |
+  | Search in a short text | 0.37 to 0.41 s |
+  | Dates, periods included | 0.62 to 0.66 s |
+  | `contains` in a text of 2 KB, in every entity | 1.3 to 1.4 s |
+  | `$title`, `$team`, a relation, one hop | 0.002 to 0.16 s |
+  | 15 hops that reach every entity | 1.0 s |
+  | The same, with a cycle at the start | 3.0 s |
+
+  Each rule reads the properties of a row once, because reading a key decompresses the whole document
+  (dates took up to 2.0 s before that). Two cases miss the goal of one second. `contains` in long texts is the work of
+  `052-full-text-search`; a GIN index does not serve it. The walk with a cycle reaches each entity at
+  many depths; it can pass the timeout, and then it is refused with `filter.duration`. No migration is proposed.
 - **Limits**, all in `CatalogLimits.filter`, checked first:
 
 | Limit | Value |

@@ -124,10 +124,8 @@ function compareInstant(instant: SQL, operator: FilterOperator, value: Value): S
  * A stored date, or null. The shape comes first because PostgreSQL also reads
  * `now`, `infinity` and dates without an offset; `case` keeps the cast after both.
  */
-function storedInstant(stored: SQL): SQL {
-  const text = sql`(${stored} #>> '{}')`;
-  return sql`(case when jsonb_typeof(${stored}) = 'string'
-    and ${text} ~* '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$'
+function storedInstant(text: SQL): SQL {
+  return sql`(case when ${text} ~* '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$'
     and pg_input_is_valid(${text}, 'timestamptz')
     then ${text}::timestamptz end)`;
 }
@@ -147,28 +145,41 @@ function matchProperty({ field, operator, value }: ResolvedProperty): SQL {
   const { source, name, valueType } = field;
   const properties =
     source === 'spec' ? catalogEntity.specProperties : catalogEntity.statusProperties;
-  const stored = sql`(${properties} -> ${name}::text)`;
-  if (valueType === 'date') {
-    const instant = storedInstant(stored);
-    return operator === 'isNotEmpty'
-      ? sql`${instant} is not null`
-      : compareInstant(instant, operator, value);
-  }
+  // Reading a key decompresses the whole document, so each row reads it once.
+  // `offset 0` stops the planner from copying the expression to every use.
+  return sql`(select ${matchStored(valueType, operator, value)}
+    from (select ${properties} -> ${name}::text as value offset 0) stored)`;
+}
 
+/** The condition on `stored.value`, the JSON value of a property. */
+function matchStored(
+  valueType: keyof typeof JSON_TYPES,
+  operator: FilterOperator,
+  value: Value,
+): SQL {
   // `jsonb` orders and contains across types, so only `=` can go without this.
-  const hasType = sql`jsonb_typeof(${stored}) = ${JSON_TYPES[valueType]}`;
+  const hasType = sql`jsonb_typeof(stored.value) = ${JSON_TYPES[valueType]}`;
+  const text = sql`(stored.value #>> '{}')`;
+  if (valueType === 'date') {
+    const matches =
+      operator === 'isNotEmpty'
+        ? sql`instant.value is not null`
+        : compareInstant(sql`instant.value`, operator, value);
+    return sql`${hasType} and (select ${matches}
+      from (select ${storedInstant(text)} as value offset 0) instant)`;
+  }
   if (operator === 'isNotEmpty') {
-    return sql`${hasType} and ${stored} <> all('{"\\"\\"","[]","{}"}'::jsonb[])`;
+    return sql`${hasType} and stored.value <> all('{"\\"\\"","[]","{}"}'::jsonb[])`;
   }
   if (valueType === 'list') {
-    return sql`${hasType} and ${stored} @> any(${jsonArray(value)})`;
+    return sql`${hasType} and stored.value @> any(${jsonArray(value)})`;
   }
-  if (operator === '=' || operator === 'in') return sql`${stored} = any(${jsonArray(value)})`;
+  if (operator === '=' || operator === 'in') return sql`stored.value = any(${jsonArray(value)})`;
   if (valueType === 'number') {
     const [number] = listOf(value);
-    return sql`${hasType} and ${stored} ${comparison(operator)} ${JSON.stringify(number)}::jsonb`;
+    return sql`${hasType} and stored.value ${comparison(operator)} ${JSON.stringify(number)}::jsonb`;
   }
-  return sql`${hasType} and ${searchText(sql`(${stored} #>> '{}')`, operator, value)}`;
+  return sql`${hasType} and ${searchText(text, operator, value)}`;
 }
 
 /** Both id columns are `not null`, so `in` and its `not` are never null. */

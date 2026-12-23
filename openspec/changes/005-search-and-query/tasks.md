@@ -87,7 +87,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       service and with row-level security alone.
 - [x] 7.2 Actor parity. Verify: the parity matrix has the operation.
 - [x] 7.3 HTTP. Verify: no session, a missing CSRF header, a body over the limit, and the rate limit.
-- [ ] 7.4 _(setup)_ Measure the real queries with 100,000 entities. Verify: a page in under one second
+- [x] 7.4 _(setup)_ Measure the real queries with 100,000 entities. Verify: a page in under one second
       for each property operator, and under the timeout for 15 hops; the numbers are in the design.
 
 ### 8. Views with a filter
