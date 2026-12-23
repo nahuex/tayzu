@@ -71,12 +71,19 @@ import {
   type EntitySearchRow,
 } from '../persistence/entities-repository.js';
 import { entityMutationsCounter, logger, tracer } from '../telemetry/instruments.js';
-import { RESOURCE_KINDS, buildAttributes, redactUnreadable, type CerbosClient } from '@tayzu/authz';
+import {
+  RESOURCE_KINDS,
+  buildAttributes,
+  redactUnreadable,
+  teamsForAuthz,
+  type CerbosClient,
+} from '@tayzu/authz';
+import { withTenantTransaction } from '@tayzu/db';
 import {
   assertAuthorizedStateUnchanged,
   type EntityOwnershipOptions,
   loadEntityAuthzAttributes,
-  newEntityAuthzAttributes as newAttributes,
+  newEntityAuthzAttributes,
 } from './entity-authz-attributes.js';
 import { planEntityList } from './entity-list-plan.js';
 import {
@@ -725,7 +732,7 @@ async function mayUpdateReferrer(
       id: ctx.actor.id,
       roles: [...roles],
       attr: buildAttributes(ctx.tenantId, {
-        teams: [...(ctx.principal?.teams ?? [])],
+        teams: teamsForAuthz(ctx.principal?.teams),
         moderatedBlueprints: [...(ctx.principal?.moderatedBlueprints ?? [])],
       }),
     },
@@ -819,16 +826,21 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
     readonly client: PoolClient;
     readonly input: unknown;
   }) => loadEntityAuthzAttributes({ ...params, ownership });
-  const newEntityAuthzAttributes = (params: {
-    readonly ctx: CatalogContext;
-    readonly input: unknown;
-  }) => newAttributes({ ...params, ownership });
+  /** For an upsert, whose checks run between transactions: it opens one only to read an owner. */
+  const upsertedEntityAttributes = (ctx: CatalogContext, input: unknown) =>
+    newEntityAuthzAttributes({
+      ctx,
+      input,
+      ownership,
+      withClient: (read) => withTenantTransaction(pool, ctx, read),
+    });
 
   const create = defineCatalogOperation<CreateEntityInput, EntityOutput>({
     name: 'entity.create',
     pool,
     authz,
-    loadAttributes: ({ ctx, input }) => Promise.resolve(newEntityAuthzAttributes({ ctx, input })),
+    loadAttributes: ({ ctx, client, input }) =>
+      newEntityAuthzAttributes({ ctx, input, ownership, withClient: (read) => read(client) }),
     authorization: ({ input }) => ({
       kind: RESOURCE_KINDS.catalogEntity,
       action: 'create',
@@ -969,7 +981,7 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
     pool,
     authz,
     loadAttributes: loadEntityAttributes,
-    authorizationWhenMissing: ({ ctx, input }) => ({
+    authorizationWhenMissing: async ({ ctx, input }) => ({
       kind: RESOURCE_KINDS.catalogEntity,
       action: 'create',
       resourceId: maskUserIdentifier(
@@ -978,12 +990,12 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
       ),
       attributes: {
         blueprintId: inputString(input, 'blueprint'),
-        ...newEntityAuthzAttributes({ ctx, input }),
+        ...(await upsertedEntityAttributes(ctx, input)),
       },
     }),
     // Design Q63: handing an entity to another team also needs `create` for it.
-    additionalAuthorization: ({ ctx, input, stored }) => {
-      const next = newEntityAuthzAttributes({ ctx, input });
+    additionalAuthorization: async ({ ctx, input, stored }) => {
+      const next = await upsertedEntityAttributes(ctx, input);
       const replaces = (input as { mode?: unknown }).mode === 'replace';
       // Task 13.6b (002 VCDM M15): a replace that omits `ownerTeam` would silently release
       // ownership, so it is refused; naming a team (or `merge`) is the way to change it.

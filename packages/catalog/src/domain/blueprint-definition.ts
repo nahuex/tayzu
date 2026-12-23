@@ -11,6 +11,8 @@ import {
   parseBlueprintIdentifier,
   parsePropertyIdentifier,
   parseRelationIdentifier,
+  OWNER_TEAM_RELATION,
+  TEAM_BLUEPRINT_IDENTIFIER,
 } from './identifiers.js';
 import { parseLocalizedText, type LocalizedText } from './localized-text.js';
 import { parsePropertyDefinition, type PropertyDefinition } from './property-schema.js';
@@ -176,7 +178,15 @@ export function parseBlueprintDefinition(
   for (const name of Object.keys(rawRelations)) {
     const identifier = parseRelationIdentifier(name, `/relations/${name}`);
     if (propertyIdentifiers.has(identifier)) fail(`/relations/${name}`);
-    relations[identifier] = parseRelationDefinition(rawRelations[name], `/relations/${name}`);
+    const relation = parseRelationDefinition(rawRelations[name], `/relations/${name}`);
+    // Only a team can own an entity (053 design D6). A stored definition is never parsed here.
+    if (
+      identifier === OWNER_TEAM_RELATION &&
+      (relation.many || relation.target !== TEAM_BLUEPRINT_IDENTIFIER)
+    ) {
+      fail(`/relations/${name}`);
+    }
+    relations[identifier] = relation;
   }
 
   return { identifier, title, description, icon, schema, statusSchema, relations };

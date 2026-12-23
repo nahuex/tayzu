@@ -28,9 +28,9 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 Before any membership exists, so that no version of the code has the gap.
 
-- [ ] 3.1 The check of an entity, of a new one and the plan of a list accept only an owner of `_team`.
+- [x] 3.1 The check of an entity, of a new one and the plan of a list accept only an owner of `_team`.
       Verify: "An owner with the name of a team", in the three, and "A team with the name of the fixed owner".
-- [ ] 3.2 A blueprint with another `ownerTeam` is refused. Verify: "A new blueprint with another target", a
+- [x] 3.2 A blueprint with another `ownerTeam` is refused. Verify: "A new blueprint with another target", a
       many relation, and the update of a stored one.
 
 ### 4. Teams, domain and service (D2, D3)

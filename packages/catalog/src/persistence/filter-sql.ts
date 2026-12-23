@@ -17,6 +17,7 @@ import type {
   ResolvedProperty,
   ResolvedRule,
 } from '../domain/filter-types.js';
+import { OWNER_TEAM_RELATION } from '../domain/identifiers.js';
 import { pathSet, relatedToSet, relationSet, type RelationScope } from './filter-relations-sql.js';
 import { catalogEntity } from './schema.js';
 
@@ -70,8 +71,6 @@ const META_COLUMNS = {
   createdBy: catalogEntity.createdById,
   updatedBy: catalogEntity.updatedById,
 } as const satisfies Record<Exclude<MetaName, 'team'>, unknown>;
-
-const OWNER_TEAM_RELATION = 'ownerTeam';
 
 /** The parser refuses these first. The message has no value and no name in it. */
 function unsupported(): never {

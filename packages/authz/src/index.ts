@@ -12,6 +12,7 @@ export {
   CERBOS_PRINCIPAL_ATTRIBUTE_KEYS,
   CERBOS_RESOURCE_ATTRIBUTE_KEYS,
   buildAttributes,
+  teamsForAuthz,
 } from './attributes.js';
 export { resolveEffectiveOwnerTeam } from './ownership-resolution.js';
 export type {

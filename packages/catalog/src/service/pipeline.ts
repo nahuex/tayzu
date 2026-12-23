@@ -48,6 +48,7 @@ import { SeverityNumber } from '@opentelemetry/api-logs';
 import {
   buildAttributes,
   RESOURCE_KINDS,
+  teamsForAuthz,
   type CerbosClient,
   type ResourceKind,
 } from '@tayzu/authz';
@@ -252,7 +253,7 @@ export interface DefineCatalogOperationOptions<Input, Output> {
   readonly authorizationWhenMissing?: (params: {
     readonly ctx: CatalogContext;
     readonly input: Input;
-  }) => AuthorizationDeclaration;
+  }) => AuthorizationDeclaration | Promise<AuthorizationDeclaration>;
   /**
    * Optional (design Q63): an additional check run after the main one, only
    * when `loadAttributes` found an entity. `stored` are the loaded
@@ -263,7 +264,7 @@ export interface DefineCatalogOperationOptions<Input, Output> {
     readonly ctx: CatalogContext;
     readonly input: Input;
     readonly stored: NonNullable<AuthorizationDeclaration['attributes']>;
-  }) => AuthorizationDeclaration | undefined;
+  }) => AuthorizationDeclaration | undefined | Promise<AuthorizationDeclaration | undefined>;
 }
 
 /** Reads `error.details.reason`, falling back to `'invalid_actor'` if it is ever missing. */
@@ -432,9 +433,11 @@ const GUARDED_ATTRIBUTE_PATTERNS: Readonly<Record<string, RegExp>> = {
  * 048 design D10 (Q32): shape-guards the resource id and the `blueprintId`,
  * `ownerTeam` and `visibility` attributes of a Cerbos check, so a value that is
  * not valid reaches the engine (and its decision log) as the fixed
- * `_`, which matches no grant. Valid values, the fixed ids and the masked
- * `_user` placeholder pass unchanged. `viewOwnerId` is not guarded: it is a
- * trusted actor id, never caller text (047 design D7). Pure; returns a null-prototype copy.
+ * `_`, which matches no grant: no blueprint can be called `_`, and `teamsForAuthz`
+ * leaves it out of the caller's teams (053 design D6). Valid values, the fixed ids
+ * and the masked `_user` placeholder pass unchanged. `viewOwnerId` is not guarded: it
+ * is a trusted actor id, never caller text (047 design D7). Pure; returns a
+ * null-prototype copy.
  */
 export function guardCheckResource(
   kind: ResourceKind,
@@ -467,7 +470,7 @@ export function buildCheckRequest(ctx: CatalogContext, declaration: Authorizatio
       id: ctx.actor.id,
       roles: [...(ctx.principal?.roles ?? [])],
       attr: buildAttributes(ctx.tenantId, {
-        teams: [...(ctx.principal?.teams ?? [])],
+        teams: teamsForAuthz(ctx.principal?.teams),
         moderatedBlueprints: [...(ctx.principal?.moderatedBlueprints ?? [])],
       }),
     },
@@ -643,13 +646,13 @@ export function defineCatalogOperation<Input, Output>(
             authz,
             ctx,
             missing
-              ? authorizationWhenMissing({ ctx, input })
+              ? await authorizationWhenMissing({ ctx, input })
               : loaded === undefined
                 ? declaration
                 : { ...declaration, attributes: { ...declaration.attributes, ...loaded } },
           );
           if (loaded !== undefined && additionalAuthorization !== undefined) {
-            const extra = additionalAuthorization({ ctx, input, stored: loaded });
+            const extra = await additionalAuthorization({ ctx, input, stored: loaded });
             if (extra !== undefined) await authorize(authz, ctx, extra);
           }
         }

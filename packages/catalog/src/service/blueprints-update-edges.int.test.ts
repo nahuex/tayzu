@@ -385,4 +385,58 @@ describe('blueprints.update against real entities and edges (design D7, D9; spec
       expect(stillCurrent.relations['owner']?.required).toBe(false);
     });
   });
+
+  describe('(e) a stored `ownerTeam` that is not a team (053 task 3.2, design D6)', () => {
+    const relation = (target: string) => ({ title: { en: 'Owner team' }, target });
+    const legacyInput = (title: string, target: string) => ({
+      identifier: 'legacy',
+      title: { en: title },
+      schema: { properties: {}, required: [] },
+      relations: { ownerTeam: relation(target) },
+    });
+
+    /** `legacy`, whose `ownerTeam` targets `squad` in the stored row only: the API refuses it. */
+    async function setupLegacy(): Promise<CatalogContext> {
+      const ctx = testCtx(randomTenantId());
+      const system: CatalogContext = { ...ctx, actor: { type: 'system', id: 'seed' } };
+      const schema = { properties: {}, required: [] };
+      await blueprints.create(system, { identifier: '_team', title: { en: 'Team' }, schema });
+      await blueprints.create(ctx, { identifier: 'squad', title: { en: 'Squad' }, schema });
+      await blueprints.create(ctx, legacyInput('Legacy', '_team'));
+      const planted = await db.execute(sql`
+        update catalog_relation_definition d set target_blueprint_id = squad.id
+        from catalog_blueprint squad
+        where d.tenant_id = ${ctx.tenantId} and d.identifier = 'ownerTeam'
+          and squad.tenant_id = ${ctx.tenantId} and squad.identifier = 'squad'
+      `);
+      expect(planted.rowCount, 'precondition: one relation definition planted').toBe(1);
+      return ctx;
+    }
+
+    it('an update that does not correct it is refused, and changes nothing', async () => {
+      const ctx = await setupLegacy();
+
+      const error = await expectCatalogErrorCode(
+        blueprints.update(ctx, legacyInput('Renamed', 'squad')),
+        'CATALOG_VALIDATION_FAILED',
+      );
+      expect(error.issues?.map((issue) => issue.path)).toEqual(['/relations/ownerTeam']);
+
+      // It keeps working: it is still read as it was stored.
+      const stored = await blueprints.get(ctx, { identifier: 'legacy' });
+      expect(stored.version).toBe(1);
+      expect(stored.title).toEqual({ en: 'Legacy' });
+      expect(stored.relations['ownerTeam']?.target).toBe('squad');
+    });
+
+    it('an update that corrects it succeeds when no entity holds a value for it', async () => {
+      const ctx = await setupLegacy();
+      await entities.create(ctx, { blueprint: 'legacy', identifier: 'unowned', title: 'Unowned' });
+
+      const updated = await blueprints.update(ctx, legacyInput('Legacy', '_team'));
+
+      expect(updated.version).toBe(2);
+      expect(updated.relations['ownerTeam']?.target).toBe('_team');
+    });
+  });
 });

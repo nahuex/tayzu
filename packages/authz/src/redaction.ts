@@ -1,5 +1,5 @@
 import type { CerbosClient } from './client.js';
-import { buildAttributes } from './attributes.js';
+import { buildAttributes, teamsForAuthz } from './attributes.js';
 import type { ResourceKind } from './resource-kinds.js';
 
 /** A Cerbos attribute value (JSON-like). */
@@ -46,7 +46,7 @@ export async function redactUnreadable(input: RedactUnreadableInput): Promise<Re
       id: input.actor.id,
       roles: [...input.principal.roles],
       attr: buildAttributes(input.tenantId, {
-        teams: [...input.principal.teams],
+        teams: teamsForAuthz(input.principal.teams),
         moderatedBlueprints: [...input.principal.moderatedBlueprints],
       }),
     },

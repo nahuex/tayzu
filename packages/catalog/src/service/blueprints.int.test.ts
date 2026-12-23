@@ -532,4 +532,60 @@ describe('blueprint operations (service; design D3-D5, D9-D11; tasks 7.1, 7.2, 7
       expect((await service.get(c, { identifier: 'service' })).version).toBe(1);
     });
   });
+
+  describe('`ownerTeam` is one team (053 task 3.2, design D6)', () => {
+    /** `squad` and `_team` both exist, so only the rule on `ownerTeam` can refuse the relation. */
+    async function tenantWithTargets(): Promise<CatalogContext> {
+      const c = ctx(randomTenantId());
+      await service.create(
+        { ...c, actor: { type: 'system', id: 'seed' } },
+        blueprintInput('_team'),
+      );
+      await service.create(c, blueprintInput('squad'));
+      return c;
+    }
+    const withRelation = (name: string, target: string, many: boolean) =>
+      blueprintInput('service', {
+        relations: { [name]: { title: { en: 'Owner' }, target, many } },
+      });
+
+    it.each([
+      ['A new blueprint with another target', 'squad', false],
+      ['A new blueprint with many owner teams', '_team', true],
+    ])('%s', async (_name, target, many) => {
+      const c = await tenantWithTargets();
+
+      const error = await expectCatalogErrorCode(
+        service.create(c, withRelation('ownerTeam', target, many)),
+        'CATALOG_VALIDATION_FAILED',
+      );
+      expect(error.issues?.map((issue) => issue.path)).toEqual(['/relations/ownerTeam']);
+      await expectCatalogErrorCode(service.get(c, { identifier: 'service' }), 'CATALOG_NOT_FOUND');
+    });
+
+    it.each([
+      ['another target', 'squad', false],
+      ['many owner teams', '_team', true],
+    ])('an update to %s is refused, and changes nothing', async (_name, target, many) => {
+      const c = await tenantWithTargets();
+      await service.create(c, withRelation('ownerTeam', '_team', false));
+
+      const error = await expectCatalogErrorCode(
+        service.update(c, withRelation('ownerTeam', target, many)),
+        'CATALOG_VALIDATION_FAILED',
+      );
+      expect(error.issues?.map((issue) => issue.path)).toEqual(['/relations/ownerTeam']);
+      const stored = await service.get(c, { identifier: 'service' });
+      expect(stored.version).toBe(1);
+      expect(stored.relations['ownerTeam']).toMatchObject({ target: '_team', many: false });
+    });
+
+    it('a relation of any other name keeps any target and may be many', async () => {
+      const c = await tenantWithTargets();
+
+      const created = await service.create(c, withRelation('ownerSquad', 'squad', true));
+
+      expect(created.relations['ownerSquad']).toMatchObject({ target: 'squad', many: true });
+    });
+  });
 });

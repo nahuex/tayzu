@@ -10,6 +10,7 @@ import type { CerbosClient } from '@tayzu/authz';
 import type { Pool } from 'pg';
 
 import { isCatalogError } from '../domain/errors.js';
+import { TEAM_BLUEPRINT_IDENTIFIER } from '../domain/identifiers.js';
 import { createBlueprintService, type CreateBlueprintInput } from './blueprints.js';
 
 export interface BootstrapSystemBlueprintsOptions {
@@ -51,7 +52,12 @@ export const USER_BLUEPRINT: CreateBlueprintInput = {
     },
   },
   relations: {
-    teams: { title: { en: 'Teams' }, target: '_team', many: true, required: false },
+    teams: {
+      title: { en: 'Teams' },
+      target: TEAM_BLUEPRINT_IDENTIFIER,
+      many: true,
+      required: false,
+    },
   },
 };
 
@@ -61,7 +67,7 @@ export function buildUserBlueprintInput(): CreateBlueprintInput {
 }
 
 const TEAM_BLUEPRINT: CreateBlueprintInput = {
-  identifier: '_team',
+  identifier: TEAM_BLUEPRINT_IDENTIFIER,
   title: { en: 'Team' },
   schema: {
     properties: {

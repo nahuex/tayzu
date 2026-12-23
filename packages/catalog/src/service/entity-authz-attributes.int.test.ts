@@ -737,4 +737,348 @@ describe('entity operations authorize with entity attributes (task 23.2, Q34, D9
     expect(view, 'a view check for the entity').toBeDefined();
     expect(Object.hasOwn(view?.attr ?? {}, 'ownerTeam')).toBe(false);
   });
+
+  describe('an owner that is not an entity of `_team` is a team nobody belongs to (053 task 3.1, design D6)', () => {
+    const OWNER = 'payments';
+
+    /** Points the stored `ownerTeam` of `blueprint` at `squad`: the API refuses it (053 task 3.2). */
+    async function plantSquadTarget(tenantId: string, blueprint: string): Promise<void> {
+      const planted = await ownerDb.$client.query(
+        `update catalog_relation_definition d set target_blueprint_id = squad.id
+         from catalog_blueprint squad, catalog_blueprint source
+         where d.tenant_id = $1 and d.identifier = 'ownerTeam' and d.source_blueprint_id = source.id
+           and source.tenant_id = $1 and source.identifier = $2
+           and squad.tenant_id = $1 and squad.identifier = 'squad'`,
+        [tenantId, blueprint],
+      );
+      expect(planted.rowCount, 'precondition: one relation definition planted').toBe(1);
+    }
+
+    /**
+     * A tenant with the team `payments` and the squad `payments`. `ownerTeam` of `service`
+     * targets `squad` and that of `deployment` targets `_team`.
+     */
+    async function squadTenant(): Promise<string> {
+      const tenantId = await newTenant();
+      await entities.create(
+        { tenantId, actor: { type: 'system', id: 'authz-attributes-seed' }, principal: ADMIN },
+        { blueprint: '_team', identifier: OWNER, title: OWNER },
+      );
+      const admin = ctx(tenantId, 'admin-1', ADMIN);
+      await blueprints.create(admin, blueprintInput('squad'));
+      await entities.create(admin, { blueprint: 'squad', identifier: OWNER, title: OWNER });
+      await plantSquadTarget(tenantId, 'service');
+      await createOwned(tenantId, 'service', 'squad-owned', { team: OWNER });
+      await createOwned(tenantId, 'deployment', 'team-owned', { team: OWNER });
+      return tenantId;
+    }
+
+    const teamMember = (tenantId: string) =>
+      ctx(tenantId, 'member-1', { roles: ['member'], teams: [OWNER] });
+
+    /** No base role: every grant can only come from the team. */
+    const teamOnly = (tenantId: string) =>
+      ctx(tenantId, 'team-only-1', { roles: ['viewer'], teams: [OWNER] });
+
+    const writeStatus = (who: Record<string, unknown>, blueprint: string, identifier: string) =>
+      entities.writeStatus(who, { blueprint, identifier, observedGeneration: 1, source: 'test' });
+
+    const createIn = (
+      who: Record<string, unknown>,
+      blueprint: string,
+      identifier: string,
+      relations: Record<string, string> = { ownerTeam: OWNER },
+    ) =>
+      entities.create(who, {
+        blueprint,
+        identifier,
+        title: identifier,
+        spec: { properties: {}, relations },
+      });
+
+    const upsertIn = (
+      who: Record<string, unknown>,
+      blueprint: string,
+      identifier: string,
+      relations: Record<string, string> = { ownerTeam: OWNER },
+    ) =>
+      entities.upsert(who, {
+        blueprint,
+        identifier,
+        title: `${identifier} upserted`,
+        mode: 'merge',
+        spec: { properties: {}, relations },
+      });
+
+    const getAsAdmin = (tenantId: string, blueprint: string, identifier: string) =>
+      entities.get(ctx(tenantId, 'admin-1', ADMIN), { blueprint, identifier });
+
+    it('An owner with the name of a team: a member of the team cannot update it, and an administrator can', async () => {
+      const tenantId = await squadTenant();
+
+      expect(
+        await thrownCode(update(tenantId, teamMember(tenantId), 'service', 'squad-owned')),
+      ).toBe('AUTH_FORBIDDEN');
+      expect((await getAsAdmin(tenantId, 'service', 'squad-owned')).version).toBe(1);
+
+      await update(tenantId, ctx(tenantId, 'admin-1', ADMIN), 'service', 'squad-owned');
+      expect((await getAsAdmin(tenantId, 'service', 'squad-owned')).version).toBe(2);
+    });
+
+    it('An owner with the name of a team: a member of the team cannot write its status', async () => {
+      const tenantId = await squadTenant();
+
+      expect(await thrownCode(writeStatus(teamMember(tenantId), 'service', 'squad-owned'))).toBe(
+        'AUTH_FORBIDDEN',
+      );
+      await writeStatus(ctx(tenantId, 'admin-1', ADMIN), 'service', 'squad-owned');
+    });
+
+    it('An owner with the name of a team: a member of the team cannot delete it, and an administrator can', async () => {
+      const tenantId = await squadTenant();
+      const target = { blueprint: 'service', identifier: 'squad-owned' };
+
+      expect(await thrownCode(entities.delete(teamMember(tenantId), target))).toBe(
+        'AUTH_FORBIDDEN',
+      );
+      await getAsAdmin(tenantId, 'service', 'squad-owned');
+
+      await entities.delete(ctx(tenantId, 'admin-1', ADMIN), target);
+      await expectCatalogErrorCode(
+        getAsAdmin(tenantId, 'service', 'squad-owned'),
+        'CATALOG_NOT_FOUND',
+      );
+    });
+
+    it('An owner with the name of a team: the team alone does not let a caller read it or its relations', async () => {
+      const tenantId = await squadTenant();
+      const who = teamOnly(tenantId);
+      const bad = { blueprint: 'service', identifier: 'squad-owned' };
+      const good = { blueprint: 'deployment', identifier: 'team-owned' };
+
+      // Control: the same caller reads what its team owns.
+      await entities.get(who, good);
+      await entities.listRelated(who, { ...good, direction: 'forward' });
+
+      expect(await thrownCode(entities.get(who, bad))).toBe('AUTH_FORBIDDEN');
+      expect(await thrownCode(entities.listRelated(who, { ...bad, direction: 'forward' }))).toBe(
+        'AUTH_FORBIDDEN',
+      );
+    });
+
+    it('An owner with the name of a team: it is not a referrer that a member of the team may detach', async () => {
+      const tenantId = await squadTenant();
+      const admin = ctx(tenantId, 'admin-1', ADMIN);
+      const member = teamMember(tenantId);
+      await blueprints.create(admin, blueprintInput('library'));
+      await blueprints.create(
+        admin,
+        blueprintInput('consumer', {
+          relations: {
+            ownerTeam: { title: { en: 'Owner team' }, target: '_team' },
+            dependsOn: { title: { en: 'Depends on' }, target: 'library' },
+          },
+        }),
+      );
+      await plantSquadTarget(tenantId, 'consumer');
+      await createIn(member, 'library', 'lib', {});
+      await createIn(admin, 'consumer', 'referrer', { ownerTeam: OWNER, dependsOn: 'lib' });
+
+      const detach = { blueprint: 'library', identifier: 'lib', detachReferences: true };
+      expect(await thrownCode(entities.delete(member, detach))).toBe('CATALOG_REFERENCE_VIOLATION');
+      const referrer = await getAsAdmin(tenantId, 'consumer', 'referrer');
+      expect(referrer.spec.relations['dependsOn']).toBe('lib');
+
+      await entities.delete(admin, detach);
+    });
+
+    it('An owner with the name of a team: Cerbos receives an owner, and it is not the team', async () => {
+      const tenantId = await squadTenant();
+      recorded.length = 0;
+      await getAsAdmin(tenantId, 'service', 'squad-owned');
+
+      const view = recorded.find((entry) => entry.action === 'view' && entry.id === 'squad-owned');
+      expect(view, 'a view check for the entity').toBeDefined();
+      // Never "no owner", which would open it to every member.
+      expect(view?.attr.ownerTeam).toEqual(expect.any(String));
+      expect(view?.attr.ownerTeam).not.toBe(OWNER);
+    });
+
+    it('An owner with the name of a team: a member of no team cannot update it either', async () => {
+      const tenantId = await squadTenant();
+      const member = ctx(tenantId, 'member-2', { roles: ['member'], teams: [] });
+
+      expect(await thrownCode(update(tenantId, member, 'service', 'squad-owned'))).toBe(
+        'AUTH_FORBIDDEN',
+      );
+    });
+
+    it('An owner with the name of a team: a moderator of the blueprint can update it', async () => {
+      const tenantId = await squadTenant();
+      const moderator = ctx(tenantId, 'moderator-1', {
+        roles: ['member'],
+        teams: [],
+        moderatedBlueprints: ['service'],
+      });
+
+      await update(tenantId, moderator, 'service', 'squad-owned');
+    });
+
+    it.each([
+      ['create', createIn],
+      ['upsert', upsertIn],
+    ] as const)(
+      'An owner with the name of a team: a member of the team cannot %s a new entity owned by it, and an administrator can',
+      async (_name, write) => {
+        const tenantId = await squadTenant();
+
+        expect(await thrownCode(write(teamMember(tenantId), 'service', 'fresh'))).toBe(
+          'AUTH_FORBIDDEN',
+        );
+        await expectCatalogErrorCode(getAsAdmin(tenantId, 'service', 'fresh'), 'CATALOG_NOT_FOUND');
+
+        await write(ctx(tenantId, 'admin-1', ADMIN), 'service', 'fresh');
+        const stored = await getAsAdmin(tenantId, 'service', 'fresh');
+        expect(stored.spec.relations['ownerTeam']).toBe(OWNER);
+      },
+    );
+
+    it('An owner with the name of a team: a member of the team cannot hand an unowned entity to it', async () => {
+      const tenantId = await squadTenant();
+      const member = teamMember(tenantId);
+      // Control: an entity of that blueprint without an owner stays open to every member.
+      await createIn(member, 'service', 'unowned', {});
+      await upsertIn(member, 'service', 'unowned', {});
+
+      expect(await thrownCode(upsertIn(member, 'service', 'unowned'))).toBe('AUTH_FORBIDDEN');
+      const stored = await getAsAdmin(tenantId, 'service', 'unowned');
+      expect(stored.spec.relations['ownerTeam']).toBeUndefined();
+    });
+
+    it('control: an owner in `_team` still opens the entity to the members of that team', async () => {
+      const tenantId = await squadTenant();
+      const member = teamMember(tenantId);
+
+      await update(tenantId, member, 'deployment', 'team-owned');
+      await writeStatus(member, 'deployment', 'team-owned');
+      await createIn(member, 'deployment', 'created');
+      await upsertIn(member, 'deployment', 'upserted');
+      await createIn(member, 'deployment', 'handed', {});
+      await upsertIn(member, 'deployment', 'handed');
+      const handed = await getAsAdmin(tenantId, 'deployment', 'handed');
+      expect(handed.spec.relations['ownerTeam']).toBe(OWNER);
+    });
+
+    describe('A team with the name of the fixed owner', () => {
+      const FIXED = '_';
+
+      /** As `squadTenant`, plus a team and a squad called `_`, each the owner of one entity. */
+      async function fixedOwnerTenant(): Promise<string> {
+        const tenantId = await squadTenant();
+        await entities.create(
+          { tenantId, actor: { type: 'system', id: 'authz-attributes-seed' }, principal: ADMIN },
+          { blueprint: '_team', identifier: FIXED, title: FIXED },
+        );
+        const admin = ctx(tenantId, 'admin-1', ADMIN);
+        await entities.create(admin, { blueprint: 'squad', identifier: FIXED, title: FIXED });
+        await createOwned(tenantId, 'service', 'fixed-squad-owned', { team: FIXED });
+        await createOwned(tenantId, 'deployment', 'fixed-team-owned', { team: FIXED });
+        return tenantId;
+      }
+
+      const fixedMember = (tenantId: string) =>
+        ctx(tenantId, 'member-fixed', { roles: ['member'], teams: [FIXED, OWNER] });
+
+      it.each([
+        ['a squad `payments`', 'service', 'squad-owned'],
+        ['a squad `_`', 'service', 'fixed-squad-owned'],
+        ['the team `_`', 'deployment', 'fixed-team-owned'],
+      ])('gives no access to a stored entity owned by %s', async (_name, blueprint, identifier) => {
+        const tenantId = await fixedOwnerTenant();
+
+        expect(
+          await thrownCode(update(tenantId, fixedMember(tenantId), blueprint, identifier)),
+        ).toBe('AUTH_FORBIDDEN');
+        const viewer = ctx(tenantId, 'viewer-fixed', { roles: ['viewer'], teams: [FIXED] });
+        expect(await thrownCode(entities.get(viewer, { blueprint, identifier }))).toBe(
+          'AUTH_FORBIDDEN',
+        );
+        expect((await getAsAdmin(tenantId, blueprint, identifier)).version).toBe(1);
+      });
+
+      it.each([
+        ['a squad `payments`', 'service', OWNER],
+        ['a squad `_`', 'service', FIXED],
+        ['the team `_`', 'deployment', FIXED],
+      ])('does not let a caller create an entity owned by %s', async (_name, blueprint, owner) => {
+        const tenantId = await fixedOwnerTenant();
+
+        expect(
+          await thrownCode(
+            createIn(fixedMember(tenantId), blueprint, 'fresh', { ownerTeam: owner }),
+          ),
+        ).toBe('AUTH_FORBIDDEN');
+        await expectCatalogErrorCode(getAsAdmin(tenantId, blueprint, 'fresh'), 'CATALOG_NOT_FOUND');
+      });
+
+      it('does not let a caller detach a referrer owned by the team `_`', async () => {
+        const tenantId = await fixedOwnerTenant();
+        const admin = ctx(tenantId, 'admin-1', ADMIN);
+        const member = fixedMember(tenantId);
+        await blueprints.create(admin, blueprintInput('library'));
+        await blueprints.create(
+          admin,
+          blueprintInput('consumer', {
+            relations: {
+              ownerTeam: { title: { en: 'Owner team' }, target: '_team' },
+              dependsOn: { title: { en: 'Depends on' }, target: 'library' },
+            },
+          }),
+        );
+        await createIn(member, 'library', 'lib', {});
+        await createIn(admin, 'consumer', 'referrer', { ownerTeam: FIXED, dependsOn: 'lib' });
+
+        expect(
+          await thrownCode(
+            entities.delete(member, {
+              blueprint: 'library',
+              identifier: 'lib',
+              detachReferences: true,
+            }),
+          ),
+        ).toBe('CATALOG_REFERENCE_VIOLATION');
+        const referrer = await getAsAdmin(tenantId, 'consumer', 'referrer');
+        expect(referrer.spec.relations['dependsOn']).toBe('lib');
+      });
+
+      it('control: the other teams of the caller keep working', async () => {
+        const tenantId = await fixedOwnerTenant();
+        await update(tenantId, fixedMember(tenantId), 'deployment', 'team-owned');
+        await createIn(fixedMember(tenantId), 'deployment', 'fresh');
+      });
+    });
+
+    it('a stored `ownerTeam` that is many gives its members no access, and an administrator keeps it', async () => {
+      const tenantId = await squadTenant();
+      // The entity is written first: a single value is not valid once the relation is many.
+      const planted = await ownerDb.$client.query(
+        `update catalog_relation_definition d set many = true
+         from catalog_blueprint source
+         where d.tenant_id = $1 and d.identifier = 'ownerTeam' and d.source_blueprint_id = source.id
+           and source.tenant_id = $1 and source.identifier = 'deployment'`,
+        [tenantId],
+      );
+      expect(planted.rowCount, 'precondition: one relation definition planted').toBe(1);
+      const target = { blueprint: 'deployment', identifier: 'team-owned' };
+      const admin = ctx(tenantId, 'admin-1', ADMIN);
+      expect((await entities.get(admin, target)).spec.relations['ownerTeam']).toEqual([OWNER]);
+
+      expect(
+        await thrownCode(update(tenantId, teamMember(tenantId), 'deployment', 'team-owned')),
+      ).toBe('AUTH_FORBIDDEN');
+      expect(await thrownCode(entities.get(teamOnly(tenantId), target))).toBe('AUTH_FORBIDDEN');
+
+      await update(tenantId, admin, 'deployment', 'team-owned');
+    });
+  });
 });
