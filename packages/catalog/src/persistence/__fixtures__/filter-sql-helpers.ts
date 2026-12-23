@@ -85,3 +85,61 @@ export function runFilter(
     select(drizzle(client), world, blueprint, input, options),
   );
 }
+
+/** A node of `explain (format json)`, with the names PostgreSQL gives its fields. */
+export interface PlanNode {
+  readonly 'Node Type': string;
+  readonly 'Relation Name'?: string;
+  /** `InitPlan`: it runs apart from the node it hangs from, also for a `with`. */
+  readonly 'Parent Relationship'?: string;
+  readonly 'Actual Loops': number;
+  readonly Plans?: readonly PlanNode[];
+}
+
+/**
+ * Leaves PostgreSQL only nested loops, joined in the order of the query, with
+ * nothing kept between two runs of a subquery. It is a plan that stale
+ * statistics can lead to, without touching the statistics.
+ */
+const WORST_PLAN = {
+  enable_hashjoin: 'off',
+  enable_mergejoin: 'off',
+  enable_material: 'off',
+  enable_memoize: 'off',
+  // With these, a join could start from the ids of the subquery, made unique.
+  enable_hashagg: 'off',
+  enable_sort: 'off',
+  join_collapse_limit: '1',
+  // With workers, the loops of a node count each worker.
+  max_parallel_workers_per_gather: '0',
+};
+
+/** The node and every one below it. */
+export const nodesOf = (node: PlanNode): PlanNode[] => [
+  node,
+  ...(node.Plans ?? []).flatMap(nodesOf),
+];
+
+/** The plan that ran for a filter, under `WORST_PLAN` in this transaction only. */
+export function worstPlan(
+  pool: TestDb,
+  world: World,
+  blueprint: string,
+  input: unknown,
+): Promise<PlanNode> {
+  return withTenantTransaction(pool.$client, world, async (client) => {
+    const db = drizzle(client);
+    for (const [name, value] of Object.entries(WORST_PLAN)) {
+      await db.execute(sql`select set_config(${name}, ${value}, true)`);
+    }
+    const { rows } = await db.execute<{ 'QUERY PLAN': [{ Plan: PlanNode }] }>(
+      sql`explain (analyze, timing off, costs off, format json)
+        select identifier from catalog_entity
+        where tenant_id = ${world.tenantId} and blueprint_id = ${world.blueprintId(blueprint)}
+          and ${compile(world, blueprint, input, {})}`,
+    );
+    const [row] = rows;
+    if (row === undefined) throw new Error('explain gave no plan');
+    return row['QUERY PLAN'][0].Plan;
+  });
+}

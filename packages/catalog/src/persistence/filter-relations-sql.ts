@@ -41,10 +41,16 @@ function visibleRelations(definition: SQL, { tenantId, authorizationFilter }: Re
 
 const definedAs = (relation: string): SQL => sql`d.identifier = ${relation}`;
 
-/** One relation away from the ids of `start`. */
+/**
+ * One relation away from the ids of `start`. `materialized` keeps PostgreSQL from
+ * repeating the earlier steps for each row when its statistics are old.
+ */
 function hop(start: SQL, direction: Direction, definition: SQL, scope: RelationScope): SQL {
   const { near, far } = ENDS[direction];
-  return sql`select ${far} from ${visibleRelations(definition, scope)} and ${near} in (${start})`;
+  return sql`
+    select ${far} from ${visibleRelations(definition, scope)} and ${near} in (
+      with start (id) as materialized (${start}) select start.id from start
+    )`;
 }
 
 /** From one to `maxHops` relations away. `union` drops repeated rows, so a cycle ends. */
