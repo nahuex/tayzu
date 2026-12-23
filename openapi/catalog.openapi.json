@@ -6932,6 +6932,7 @@
                                 },
                                 "type": "array"
                               },
+                              "filter": {},
                               "formatVersion": {
                                 "const": 1
                               },
@@ -7058,6 +7059,7 @@
                         },
                         "type": "array"
                       },
+                      "filter": {},
                       "formatVersion": {
                         "const": 1
                       },
@@ -7146,6 +7148,7 @@
                           },
                           "type": "array"
                         },
+                        "filter": {},
                         "formatVersion": {
                           "const": 1
                         },
@@ -7378,6 +7381,7 @@
                           },
                           "type": "array"
                         },
+                        "filter": {},
                         "formatVersion": {
                           "const": 1
                         },
@@ -7495,6 +7499,7 @@
                         },
                         "type": "array"
                       },
+                      "filter": {},
                       "formatVersion": {
                         "const": 1
                       },
@@ -7581,6 +7586,7 @@
                           },
                           "type": "array"
                         },
+                        "filter": {},
                         "formatVersion": {
                           "const": 1
                         },

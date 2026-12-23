@@ -210,6 +210,82 @@ describe('the customization operations through the router (047 tasks 9.1 and 9.2
     });
   });
 
+  it('the filter of a view: a round trip, and its errors with their path (005 task 8.2)', async () => {
+    const context = await newAdmin();
+    const rule = { property: 'tier', operator: '=', value: 'high' };
+    const filter = {
+      combinator: 'and',
+      rules: [
+        rule,
+        { property: '$team', operator: 'in', value: ['My Teams'] },
+        { property: '$updatedAt', operator: 'between', value: { preset: 'lastWeek' } },
+      ],
+    };
+    const input = (name: string, value: unknown) => ({
+      blueprint: 'service',
+      visibility: 'personal' as const,
+      name,
+      config: { ...CONFIG, filter: value },
+    });
+
+    const view = await client.views.create(input('Mine', filter), { context });
+    expect(view.config).toEqual({ ...CONFIG, filter });
+    expect(await client.views.get({ view: view.id }, { context })).toEqual(view);
+    expect(await client.views.list({ blueprint: 'service' }, { context })).toEqual({
+      items: [view],
+    });
+
+    const config = { formatVersion: 1 as const, filter: { combinator: 'or', rules: [rule] } };
+    const change = { view: view.id, name: 'Mine', config, expectedVersion: 1 };
+    const updated = await client.views.update(change, { context });
+    expect(updated.config).toEqual(config);
+    expect(await client.views.get({ view: view.id }, { context })).toEqual(updated);
+
+    // The operation checks the filter, so its own errors come back.
+    for (const [refused, path] of [
+      ['tier', '/config/filter'],
+      [{ combinator: 'and', rules: [] }, '/config/filter/rules'],
+      [
+        { combinator: 'and', rules: [{ ...rule, property: 'unknown' }] },
+        '/config/filter/rules/0/property',
+      ],
+    ] as const) {
+      const error = await expectCatalogErrorCode(
+        client.views.create(input('Other', refused), { context }),
+        'CATALOG_VALIDATION_FAILED',
+      );
+      expect(error.issues?.map((issue) => issue.path)).toEqual([path]);
+    }
+    const tooMany = { combinator: 'and', rules: Array.from({ length: 51 }, () => rule) };
+    const error = await expectCatalogErrorCode(
+      client.views.create(input('Other', tooMany), { context }),
+      'CATALOG_LIMIT_EXCEEDED',
+    );
+    expect(error.details).toEqual({ limit: 'filter.maxRules' });
+  });
+
+  it('a malformed stored filter comes back as stored, so the view never looks unfiltered', async () => {
+    const context = await newAdmin();
+    const view = await createView(context, 'Mine', 'personal');
+    expect(view.config).not.toHaveProperty('filter');
+
+    const config = { ...CONFIG, filter: 'tier' };
+    const ownerPool = connectAsOwner(databaseUrl()).$client;
+    try {
+      await ownerPool.query('update catalog_saved_view set config = $1 where tenant_id = $2', [
+        JSON.stringify(config),
+        context.tenantId,
+      ]);
+    } finally {
+      await endQuietly(ownerPool);
+    }
+
+    expect(await client.views.get({ view: view.id }, { context })).toEqual({ ...view, config });
+    expect(await client.views.list({ blueprint: 'service' }, { context })).toEqual({
+      items: [{ ...view, config }],
+    });
+  });
+
   it('appearance.get and appearance.set', async () => {
     const context = admin(randomTenantId());
     expect(await client.appearance.get({}, { context })).toEqual({

@@ -68,6 +68,9 @@ is called in-process only; it is not served over the network until 002
   `expectedVersion`.
 - A saved view is `personal` or `shared`. Another person's personal view is
   `CATALOG_NOT_FOUND`, also for an administrator. No answer names the owner.
+- The `config` of a saved view may have a `filter`, in the language of
+  `entities.query`. Every save checks it against the blueprint, and a read
+  returns it as stored, even when the blueprint has changed since.
 - The name of a saved view, the texts and the icon of the appearance, and the
   `icon` of a property need one visible character. They refuse the characters
   that hide or turn text, U+202A to U+202E, U+2066 to U+2069, U+200B, U+2060 and

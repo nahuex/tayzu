@@ -10,9 +10,11 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Pool, PoolClient } from 'pg';
 import { uuidv7 } from 'uuidv7';
 
+import type { ParsedBlueprintDefinition } from '../domain/blueprint-definition.js';
 import type { CatalogContext } from '../domain/context.js';
 import { invalidField, limitExceeded, parseObject } from '../domain/customization-document.js';
-import { CatalogError, isCatalogError } from '../domain/errors.js';
+import { CatalogError, withIssuePaths } from '../domain/errors.js';
+import { resolveFilter } from '../domain/filter.js';
 import { BLUEPRINT_IDENTIFIER_PATTERN, guardIdentifier } from '../domain/identifiers.js';
 import { assertLayoutIds, type LayoutBlueprint } from '../domain/layout.js';
 import { defaultCatalogLimits, type CatalogLimits } from '../domain/limits.js';
@@ -22,6 +24,7 @@ import {
   parseSavedViewName,
   resolveSavedViewConfig,
   type SavedViewConfig,
+  type UncheckedSavedViewConfig,
 } from '../domain/saved-view.js';
 import {
   selectBlueprintRow,
@@ -45,6 +48,7 @@ import {
 } from '../persistence/saved-views-repository.js';
 import { loadBlueprintDefinition } from './blueprints.js';
 import { callerMay } from './caller-may.js';
+import { loadFilterBlueprints } from './filter-blueprints.js';
 import {
   defineCatalogOperation,
   type AuthorizationDeclaration,
@@ -65,13 +69,13 @@ export interface CreateSavedViewInput {
   readonly blueprint: string;
   readonly visibility: SavedViewVisibility;
   readonly name: string;
-  readonly config: SavedViewConfig;
+  readonly config: UncheckedSavedViewConfig;
 }
 /** The visibility and the blueprint never change: sharing a view creates a copy (D5). */
 export interface UpdateSavedViewInput {
   readonly id: string;
   readonly name: string;
-  readonly config: SavedViewConfig;
+  readonly config: UncheckedSavedViewConfig;
   /** The version the change is based on. */
   readonly expectedVersion: number;
 }
@@ -81,8 +85,8 @@ export interface SavedViewOutput {
   readonly blueprint: string;
   readonly visibility: SavedViewVisibility;
   readonly name: string;
-  /** As stored, without the columns the blueprint no longer has. */
-  readonly config: SavedViewConfig;
+  /** As stored, without the columns the blueprint no longer has. The filter is not checked. */
+  readonly config: UncheckedSavedViewConfig;
   readonly version: number;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -149,25 +153,33 @@ function blueprintOf(input: ListSavedViewsInput): string {
 
 /** Runs a check that reports its issues below `prefix`, and reports them below `/config`. */
 function atConfig<Result>(prefix: '' | '/table', check: () => Result): Result {
-  try {
-    return check();
-  } catch (error) {
-    if (!isCatalogError(error) || error.issues === undefined) throw error;
-    throw new CatalogError(error.code, error.message, {
-      issues: error.issues.map(({ path, message }) => ({
-        path: `/config${path.slice(prefix.length)}`,
-        message,
-      })),
-    });
-  }
+  return withIssuePaths((path) => `/config${path.slice(prefix.length)}`, check);
 }
 
-/** Refuses a column or a sort field the blueprint does not have (on write only). */
+/** Refuses a column or a sort field the blueprint does not have. */
 function assertConfigIds(config: SavedViewConfig, blueprint: LayoutBlueprint): void {
   const { columns, sort } = config;
   atConfig('/table', () => {
     assertLayoutIds({ table: { ...(columns && { columns }), ...(sort && { sort }) } }, blueprint);
   });
+}
+
+/** Refuses a config that names what the blueprint does not have (on write only). */
+async function assertConfigFits(
+  tx: BlueprintRepositoryTx,
+  tenantId: string,
+  config: SavedViewConfig,
+  blueprint: ParsedBlueprintDefinition,
+): Promise<void> {
+  assertConfigIds(config, blueprint);
+  const { filter } = config;
+  if (filter === undefined) return;
+  const blueprints = await loadFilterBlueprints(tx, tenantId, filter);
+  // Only for its errors: the periods and the caller are those of each search, not of the save.
+  withIssuePaths(
+    (path) => `/config/filter${path}`,
+    () => resolveFilter(filter, { blueprint, blueprints, now: new Date() }),
+  );
 }
 
 function parseVisibility(value: unknown): SavedViewVisibility {
@@ -264,7 +276,7 @@ async function definitionOf(
   tx: BlueprintRepositoryTx,
   tenantId: string,
   view: SavedViewRow,
-): Promise<LayoutBlueprint> {
+): Promise<ParsedBlueprintDefinition> {
   const blueprint = await selectBlueprintRow(tx, tenantId, view.blueprint_identifier);
   if (!blueprint) throw viewNotFound();
   return loadBlueprintDefinition(tx, tenantId, blueprint);
@@ -403,7 +415,7 @@ export function createSavedViewService({
       recordOnSpan(identifier, visibility);
       const blueprint = await requireBlueprint(tx, ctx.tenantId, identifier);
       const definition = await loadBlueprintDefinition(tx, ctx.tenantId, blueprint);
-      assertConfigIds(config, definition);
+      await assertConfigFits(tx, ctx.tenantId, config, definition);
       const id = uuidv7();
       // Asked before the lock, so no other request waits for Cerbos.
       const canUpdate = await callerMay(
@@ -457,7 +469,7 @@ export function createSavedViewService({
         );
       }
       const definition = await definitionOf(tx, ctx.tenantId, current);
-      assertConfigIds(config, definition);
+      await assertConfigFits(tx, ctx.tenantId, config, definition);
 
       const now = new Date();
       const change = { name, config, version: current.version + 1 };

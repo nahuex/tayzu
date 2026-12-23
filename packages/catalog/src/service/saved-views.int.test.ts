@@ -11,6 +11,8 @@
  * strings in UTC, `delete` returns nothing, and a blueprint that does not exist is
  * `CATALOG_NOT_FOUND`.
  *
+ * 005 task 8.1 adds the optional `filter` of a config (005 design D7), at the end.
+ *
  * What the spec leaves open stays open here: an unknown input field may be refused with
  * `CATALOG_VALIDATION_FAILED` or ignored, but it never has an effect.
  */
@@ -33,9 +35,11 @@ import {
   expectCatalogErrorCode,
   randomTenantId,
 } from './__fixtures__/blueprint-test-helpers.js';
+import { and, or, rule } from './__fixtures__/entities-query-helpers.js';
 import { blueprintInput } from './__fixtures__/entity-a-test-helpers.js';
 import { finishedLogRecords, onlySpan } from './__fixtures__/telemetry-assertions.js';
 import { createBlueprintService } from './blueprints.js';
+import { createEntityService } from './entities.js';
 import { createSavedViewService } from './saved-views.js';
 import { createUserSync } from './user-sync.js';
 
@@ -1147,6 +1151,211 @@ describe('saved views (tasks 7.2 to 7.5; design D5, D7, D9)', () => {
       await views.delete(owner, { id });
 
       expect(await count()).toBe(before);
+    });
+  });
+
+  describe('the filter of a view (005 task 8.1; 005 design D7)', () => {
+    const entities = createEntityService({ pool, authz: realAuthz });
+    const TIER = rule('tier', '=', 'high');
+    const matchAny = (path: unknown[], rest: object = {}) => ({
+      property: { path, ...rest },
+      operator: 'matchAny',
+      value: 'x',
+    });
+    const filtered = (filter: unknown) => ({ ...CONFIG, filter });
+
+    /** `deployment` -> `service` -> `system` -> `domain`. */
+    async function newLinkedTenant(): Promise<string> {
+      const tenantId = randomTenantId();
+      const admin = as(tenantId, person(), ADMIN);
+      for (const [identifier, target] of [
+        ['domain', undefined],
+        ['system', 'domain'],
+        ['service', 'system'],
+        ['deployment', 'service'],
+      ] as const) {
+        await blueprints.create(
+          admin,
+          blueprintInput(identifier, {
+            schema: { properties: PROPERTIES, required: [] },
+            ...(target && { relations: { [target]: { title: { en: target }, target } } }),
+          }),
+        );
+      }
+      return tenantId;
+    }
+
+    async function removeTier(tenantId: string): Promise<void> {
+      await blueprints.update(
+        as(tenantId, person(), ADMIN),
+        blueprintInput('service', {
+          schema: { properties: { language: PROPERTIES.language }, required: [] },
+        }),
+      );
+    }
+
+    it('is stored and returned as written by every operation', async () => {
+      const tenantId = await newLinkedTenant();
+      const owner = as(tenantId, person());
+      const first = filtered(
+        and(
+          // Decomposed: the check normalizes this text, the view keeps it.
+          rule('tier', 'in', ['cafe\u0301', 'high']),
+          rule('$team', 'in', { context: 'userTeams', property: '$identifier' }),
+          rule('$createdBy', '=', { context: 'user', property: '$identifier' }),
+          or(
+            rule('$updatedAt', 'between', { preset: 'lastWeek' }),
+            { relation: 'system', operator: '=', value: 'payments' },
+            matchAny(['system', 'domain']),
+            matchAny(['service'], { fromBlueprint: 'deployment' }),
+            { operator: 'relatedTo', blueprint: 'system', value: 'x', direction: 'upstream' },
+          ),
+        ),
+      );
+      const second = filtered(or(rule('$team', 'in', ['My Teams'])));
+
+      const created = await views.create(owner, viewInput('Mine', { config: first }));
+      expect(created.config).toEqual(first);
+      expect(await storedViews(tenantId)).toMatchObject([{ config: first }]);
+      expect(await views.get(owner, { id: created.id })).toEqual(created);
+      expect(await views.list(owner, { blueprint: 'service' })).toEqual({ items: [created] });
+
+      const updated = await views.update(owner, changeInput(created.id, { config: second }));
+      expect(updated.config).toEqual(second);
+      expect(await storedViews(tenantId)).toMatchObject([{ config: second }]);
+      expect(await views.get(owner, { id: created.id })).toEqual(updated);
+    });
+
+    it.each<[string, unknown, string]>([
+      ['a filter that is not an object', 'tier', '/config/filter'],
+      ['a filter with no rules', and(), '/config/filter/rules'],
+      ['an unknown operator', and(rule('tier', 'near', 'x')), '/config/filter/rules/0/operator'],
+    ])('%s is refused before any work', async (_name, filter, path) => {
+      const caller = as(randomTenantId(), person());
+      const config = filtered(filter);
+
+      await expectNoWork(async () => {
+        await expectInvalid(views.create(caller, viewInput('Name', { config })), path);
+        await expectInvalid(views.update(caller, changeInput(randomUUID(), { config })), path);
+      });
+    });
+
+    it('a filter above a limit is refused before any work', async () => {
+      const caller = as(randomTenantId(), person());
+      const config = filtered(and(...Array.from({ length: 51 }, () => TIER)));
+
+      await expectNoWork(async () => {
+        for (const refused of [
+          views.create(caller, viewInput('Name', { config })),
+          views.update(caller, changeInput(randomUUID(), { config })),
+        ]) {
+          const error = await expectCatalogErrorCode(refused, 'CATALOG_LIMIT_EXCEEDED');
+          expect(error.details).toEqual({ limit: 'filter.maxRules' });
+        }
+      });
+    });
+
+    it.each<[string, unknown, string]>([
+      ['a property', and(TIER, or(rule('unknown', '=', 'x'))), '/rules/1/rules/0/property'],
+      ['an operator of another type', and(rule('tier', '>', 1)), '/rules/0/operator'],
+      ['a value of another type', and(rule('tier', '=', 1)), '/rules/0/value'],
+      ['a relation', and({ relation: 'unknown', operator: '=', value: 'x' }), '/rules/0/relation'],
+      [
+        'a step of a path in another blueprint',
+        and(matchAny(['system', 'unknown'])),
+        '/rules/0/property/path/1',
+      ],
+      [
+        '`relatedTo` with an unknown blueprint',
+        and({ operator: 'relatedTo', blueprint: 'unknown', value: 'x' }),
+        '/rules/0/blueprint',
+      ],
+      [
+        '`relatedTo` with a blueprint of another tenant',
+        and({ operator: 'relatedTo', blueprint: 'foreign', value: 'x' }),
+        '/rules/0/blueprint',
+      ],
+    ])('A filter that is not valid: %s', async (_name, filter, path) => {
+      const tenantId = await newLinkedTenant();
+      await blueprints.create(as(randomTenantId(), person(), ADMIN), blueprintInput('foreign'));
+      const owner = as(tenantId, person());
+      const view = await views.create(owner, viewInput('Mine'));
+      const config = filtered(filter);
+
+      const issuePath = `/config/filter${path}`;
+      await expectInvalid(views.create(owner, viewInput('Other', { config })), issuePath);
+      await expectInvalid(views.update(owner, changeInput(view.id, { config })), issuePath);
+
+      expect(await views.list(owner, { blueprint: 'service' })).toEqual({ items: [view] });
+    });
+
+    it('The blueprint changes later', async () => {
+      const tenantId = await newTenant();
+      const owner = as(tenantId, person(), ADMIN);
+      const config = { formatVersion: 1, filter: and(TIER) };
+      const view = await views.create(owner, viewInput('Mine', { config }));
+      await removeTier(tenantId);
+
+      expect(view.config).toEqual(config);
+      expect(await views.get(owner, { id: view.id })).toEqual(view);
+      expect(await views.list(owner, { blueprint: 'service' })).toEqual({ items: [view] });
+      await expectInvalid(
+        entities.query(owner, { blueprint: 'service', query: config.filter }),
+        '/query/rules/0/property',
+      );
+    });
+
+    it('a rename after the blueprint changed sends the filter again, so it is refused', async () => {
+      const tenantId = await newTenant();
+      const owner = as(tenantId, person());
+      const config = { formatVersion: 1, filter: and(TIER) };
+      const view = await views.create(owner, viewInput('Mine', { config }));
+      await removeTier(tenantId);
+
+      await expectInvalid(
+        views.update(owner, changeInput(view.id, { config })),
+        '/config/filter/rules/0/property',
+      );
+      // An update always replaces the config, so there is no change of the name alone.
+      await expectInvalid(
+        views.update(owner, { id: view.id, name: 'Changed', expectedVersion: 1 }),
+        '/config',
+      );
+      expect(await views.get(owner, { id: view.id })).toEqual(view);
+
+      const repaired = await views.update(owner, changeInput(view.id));
+      expect(repaired).toMatchObject({ name: 'Changed', version: 2 });
+      expect(repaired.config).toEqual({ formatVersion: 1 });
+    });
+
+    it.each<[string, unknown]>([
+      ['with no rules', and()],
+      ['with an unknown operator', and(rule('tier', 'near', 'x'))],
+      ['that is text', 'tier'],
+      ['that is null', null],
+    ])('a stored filter %s is returned as stored, never dropped', async (_name, filter) => {
+      const tenantId = await newTenant();
+      const owner = as(tenantId, person());
+      const view = await views.create(owner, viewInput('Mine'));
+      await ownerDb.execute(sql`
+        update catalog_saved_view set config = ${JSON.stringify(filtered(filter))}::jsonb
+        where tenant_id = ${tenantId}
+      `);
+
+      const expected = { ...view, config: filtered(filter) };
+      expect(await views.get(owner, { id: view.id })).toEqual(expected);
+      expect(await views.list(owner, { blueprint: 'service' })).toEqual({ items: [expected] });
+    });
+
+    it('a view without a filter has no `filter` key', async () => {
+      const tenantId = await newTenant();
+      const owner = as(tenantId, person());
+      const view = await views.create(owner, viewInput('Mine'));
+
+      const { items } = await views.list(owner, { blueprint: 'service' });
+      for (const read of [view, await views.get(owner, { id: view.id }), ...items]) {
+        expect(read.config).not.toHaveProperty('filter');
+      }
     });
   });
 });

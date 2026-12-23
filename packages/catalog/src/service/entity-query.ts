@@ -10,21 +10,16 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Pool } from 'pg';
 
 import type { CatalogContext } from '../domain/context.js';
-import { CatalogError, isCatalogError } from '../domain/errors.js';
+import { CatalogError, withIssuePaths } from '../domain/errors.js';
 import {
   countFilterRules,
   parseFilter,
   resolveFilter,
   type Filter,
-  type FilterBlueprint,
   type FilterPropertySchema,
-  type FilterRule,
 } from '../domain/filter.js';
 import type { CatalogLimits } from '../domain/limits.js';
-import {
-  selectBlueprintRelationTargets,
-  selectBlueprintRow,
-} from '../persistence/blueprints-repository.js';
+import { selectBlueprintRow } from '../persistence/blueprints-repository.js';
 import { pgErrorInfo, QUERY_CANCELED_SQLSTATE } from '../persistence/db-errors.js';
 import type { EntityRepositoryTx } from '../persistence/entities-repository.js';
 import { compileFilter } from '../persistence/filter-sql.js';
@@ -38,6 +33,7 @@ import {
   type PageRequest,
   type PageScope,
 } from './entity-page.js';
+import { loadFilterBlueprints } from './filter-blueprints.js';
 import { defineCatalogOperation, PLAN_AUTHORIZED } from './pipeline.js';
 import { createQueryPlaces } from './query-places.js';
 
@@ -66,16 +62,7 @@ function refuse(reason: 'duration' | 'concurrency', message: string): never {
 
 /** The filter modules give paths from the filter; the caller needs them from the input. */
 function withInputPaths<T>(check: () => T): T {
-  try {
-    return check();
-  } catch (error) {
-    if (!isCatalogError(error) || error.issues === undefined) throw error;
-    const { code, message, details } = error;
-    const issues = error.issues.map((issue) =>
-      issue.path === TIME_ZONE_PATH ? issue : { ...issue, path: `/query${issue.path}` },
-    );
-    throw new CatalogError(code, message, { issues, details });
-  }
+  return withIssuePaths((path) => (path === TIME_ZONE_PATH ? path : `/query${path}`), check);
 }
 
 /** Every check that needs no blueprint, in the order of the input. Pure. */
@@ -94,33 +81,6 @@ function parseQueryInput(
   return { request, filter };
 }
 
-/** Whether a rule names another blueprint, or leads to one. */
-function reachesOtherBlueprints(rule: FilterRule): boolean {
-  if ('rules' in rule) return rule.rules.some(reachesOtherBlueprints);
-  return rule.operator === 'relatedTo' || rule.operator === 'matchAny';
-}
-
-/** The blueprints of the tenant, with their relations only: no rule reads another schema. */
-async function loadBlueprints(
-  tx: EntityRepositoryTx,
-  tenantId: string,
-): Promise<ReadonlyMap<string, FilterBlueprint>> {
-  const blueprints = new Map<string, FilterBlueprint>();
-  for (const { blueprint, relation, target } of await selectBlueprintRelationTargets(
-    tx,
-    tenantId,
-  )) {
-    const found = blueprints.get(blueprint) ?? {
-      identifier: blueprint,
-      schema: { properties: {} },
-      relations: Object.create(null) as FilterBlueprint['relations'],
-    };
-    if (relation !== null && target !== null) found.relations[relation] = { target };
-    blueprints.set(blueprint, found);
-  }
-  return blueprints;
-}
-
 async function filterToSql(
   tx: EntityRepositoryTx,
   ctx: CatalogContext,
@@ -131,7 +91,7 @@ async function filterToSql(
   const { tenantId, actor, principal } = ctx;
   const row = await selectBlueprintRow(tx, tenantId, identifier);
   if (row === undefined) throw new CatalogError('CATALOG_NOT_FOUND', 'Blueprint not found');
-  const others = reachesOtherBlueprints(filter) ? await loadBlueprints(tx, tenantId) : undefined;
+  const blueprints = await loadFilterBlueprints(tx, tenantId, filter);
 
   const resolved = withInputPaths(() =>
     resolveFilter(filter, {
@@ -141,7 +101,7 @@ async function filterToSql(
         statusSchema: (row.status_schema ?? undefined) as FilterPropertySchema | undefined,
         relations: relationDefs.definitions,
       },
-      blueprints: (name) => others?.get(name),
+      blueprints,
       now: new Date(),
       timeZone,
     }),

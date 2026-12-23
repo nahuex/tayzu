@@ -56,6 +56,21 @@ export function isCatalogError(error: unknown): error is CatalogError {
   return error instanceof CatalogError;
 }
 
+/** Runs a check of one part of an input, and reports its issues at their path in the whole input. */
+export function withIssuePaths<Result>(
+  toInputPath: (path: string) => string,
+  check: () => Result,
+): Result {
+  try {
+    return check();
+  } catch (error) {
+    if (!isCatalogError(error) || error.issues === undefined) throw error;
+    const { code, message, details } = error;
+    const issues = error.issues.map((issue) => ({ ...issue, path: toInputPath(issue.path) }));
+    throw new CatalogError(code, message, { issues, details });
+  }
+}
+
 /**
  * Raised by the pipeline's authorization stage when Cerbos denies an action
  * (002 design D11). Distinct from `CatalogError` and from

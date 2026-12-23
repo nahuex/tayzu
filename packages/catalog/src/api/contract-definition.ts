@@ -304,6 +304,8 @@ const savedViewOutputSchema = z.object({
     columns: layoutItemsOutputSchema.optional(),
     sort: layoutSortOutputSchema.optional(),
     pageSize: z.number().int().optional(),
+    // As stored. A strict shape would turn a malformed one into a failed read.
+    filter: z.unknown().optional(),
   }),
   version: z.number().int(),
   createdAt: z.string(),
@@ -543,11 +545,13 @@ const setLayoutInputSchema = z.strictObject({
 /** An operation on one stored view: path `{view}`. */
 const savedViewInputSchema = z.object({ view: z.string() });
 
+/** `filter` stays unknown, as `query` of `queryEntitiesInputSchema`. */
 const savedViewConfigInputSchema = z.strictObject({
   formatVersion: z.literal(1),
   columns: layoutItemsInputSchema.optional(),
   sort: layoutSortInputSchema.optional(),
   pageSize: z.number().int().optional(),
+  filter: z.unknown().optional(),
 });
 
 const createSavedViewInputSchema = z.strictObject({

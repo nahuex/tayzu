@@ -92,9 +92,9 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 8. Views with a filter
 
-- [ ] 8.1 `filter` in the config of a view. Verify: "A filter that is not valid" and "The blueprint
+- [x] 8.1 `filter` in the config of a view. Verify: "A filter that is not valid" and "The blueprint
       changes later".
-- [ ] 8.2 The contract. Verify: `contract:check`, and a view without a filter is unchanged.
+- [x] 8.2 The contract. Verify: `contract:check`, and a view without a filter is unchanged.
 
 ### 9. The app (D7)
 

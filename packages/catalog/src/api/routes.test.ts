@@ -609,6 +609,34 @@ describe('the customization operations in the contract (047 task 9.1)', () => {
     expect(Object.keys(schema['properties'] ?? {}).sort()).toEqual(fields);
   });
 
+  it('the config of a view has an optional `filter`, in and out (005 task 8.2)', async () => {
+    const configOf = (schema: unknown) => {
+      const { config } = (schema as { properties: { config: Record<string, unknown> } }).properties;
+      return {
+        fields: Object.keys(config['properties'] ?? {}).sort(),
+        required: sortedStrings(config['required']),
+      };
+    };
+    const expected = {
+      fields: ['columns', 'filter', 'formatVersion', 'pageSize', 'sort'],
+      required: ['formatVersion'],
+    };
+
+    for (const operationId of ['views.create', 'views.update']) {
+      const body = (await loadOperation(operationId))['requestBody'] as {
+        content: Record<string, { schema: unknown }>;
+      };
+      expect(configOf(body.content['application/json']?.schema), operationId).toEqual(expected);
+    }
+    for (const operationId of ['views.get', 'views.create', 'views.update']) {
+      const schema = okResponseSchema(await loadOperation(operationId));
+      expect(configOf(schema), operationId).toEqual(expected);
+    }
+    const list = okResponseSchema(await loadOperation('views.list'));
+    const { items } = list['properties'] as { items: { items: unknown } };
+    expect(configOf(items.items), 'views.list').toEqual(expected);
+  });
+
   it('a listed view has the fields of a view, and so never its owner', async () => {
     const schema = okResponseSchema(await loadOperation('views.list'));
     const items = (schema['properties'] as { items?: { items?: Record<string, unknown> } }).items;
