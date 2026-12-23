@@ -1,0 +1,28 @@
+# Resource kind `integration` (004 design D9, Q6, Q10, task 2.4): the connection
+# of a tenant with an external service. Attribute: `tenantId` only; the resource
+# id is `_` for `list` and `create`.
+#
+# The first rule is the explicit cross-tenant deny of 002 D8. Only an admin has
+# the six actions: a problem of a run can name a private repository. No rule
+# allows anything to anybody else, or any other action: they stay denied by
+# default.
+---
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  resource: integration
+  version: default
+  importDerivedRoles:
+    - same_tenant
+  rules:
+    - actions: ['*']
+      effect: EFFECT_DENY
+      roles: ['*']
+      condition:
+        match:
+          expr: R.attr.tenantId != P.attr.tenantId
+    - actions: [list, view, create, update, sync, delete]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"admin" in P.roles'

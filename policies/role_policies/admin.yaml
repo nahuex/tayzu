@@ -44,3 +44,7 @@ rolePolicy:
       allowActions: [view, list, create, update, delete]
     - resource: organization_appearance
       allowActions: [view, update]
+    # 004 task 2.4 (design D9, Q10): the six named actions. The allow lives in
+    # integration.yaml.
+    - resource: integration
+      allowActions: [list, view, create, update, sync, delete]

@@ -1,0 +1,108 @@
+---
+name: IntegrationTest
+description: >-
+  004 task 2.4 (design D9, Q6, Q10). Only an admin of the tenant lists, reads,
+  connects, changes, syncs and disconnects an integration. Everybody else, and
+  every other action, is denied.
+tests:
+  - name: Admin can do the six actions on the integrations of its tenant
+    input:
+      principals: [admin_t1]
+      resources: [integration_t1, integration_any_t1]
+      actions: [list, view, create, update, sync, delete]
+    expected:
+      - principal: admin_t1
+        resource: integration_t1
+        actions: &all_allowed
+          list: EFFECT_ALLOW
+          view: EFFECT_ALLOW
+          create: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          sync: EFFECT_ALLOW
+          delete: EFFECT_ALLOW
+      - principal: admin_t1
+        resource: integration_any_t1
+        actions: *all_allowed
+
+  # Scenario: A member opens the integrations. An integration has no blueprint,
+  # so a moderator is a plain member here.
+  - name: Members, moderators and machines with the role member are denied every action
+    input:
+      principals: [member_t1, member_moderator_service_t1, machine_member_t1]
+      resources: [integration_t1, integration_any_t1]
+      actions: [list, view, create, update, sync, delete]
+    expected:
+      - principal: member_t1
+        resource: integration_t1
+        actions: &all_denied
+          list: EFFECT_DENY
+          view: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          sync: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: member_t1
+        resource: integration_any_t1
+        actions: *all_denied
+      - principal: member_moderator_service_t1
+        resource: integration_t1
+        actions: *all_denied
+      - principal: member_moderator_service_t1
+        resource: integration_any_t1
+        actions: *all_denied
+      - principal: machine_member_t1
+        resource: integration_t1
+        actions: *all_denied
+      - principal: machine_member_t1
+        resource: integration_any_t1
+        actions: *all_denied
+
+  - name: An unknown role, and the role of an integration itself, are denied every action
+    input:
+      principals: [unknown_role_t1, integration_service_t1]
+      resources: [integration_t1]
+      actions: [list, view, create, update, sync, delete]
+    expected:
+      - principal: unknown_role_t1
+        resource: integration_t1
+        actions: *all_denied
+      - principal: integration_service_t1
+        resource: integration_t1
+        actions: *all_denied
+
+  # Scenario: An integration of another organization
+  - name: Callers of another tenant, or with no tenant, are denied every action
+    input:
+      principals: [admin_t2, member_platform_t2, admin_no_tenant]
+      resources: [integration_t1, integration_any_t1]
+      actions: [list, view, create, update, sync, delete]
+    expected:
+      - principal: admin_t2
+        resource: integration_t1
+        actions: *all_denied
+      - principal: admin_t2
+        resource: integration_any_t1
+        actions: *all_denied
+      - principal: member_platform_t2
+        resource: integration_t1
+        actions: *all_denied
+      - principal: member_platform_t2
+        resource: integration_any_t1
+        actions: *all_denied
+      - principal: admin_no_tenant
+        resource: integration_t1
+        actions: *all_denied
+      - principal: admin_no_tenant
+        resource: integration_any_t1
+        actions: *all_denied
+
+  - name: An action that does not exist is denied, even for the admin
+    input:
+      principals: [admin_t1]
+      resources: [integration_t1]
+      actions: [export]
+    expected:
+      - principal: admin_t1
+        resource: integration_t1
+        actions:
+          export: EFFECT_DENY

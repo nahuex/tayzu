@@ -64,3 +64,23 @@ tests:
         actions:
           view: EFFECT_DENY
           create: EFFECT_DENY
+
+  # 004 task 2.4 (design D8): the Moderator grant of an integration reaches the
+  # entities of the blueprint, never the blueprint itself.
+  - name: An integration is denied every action on a blueprint, also one of its mapping, in any tenant
+    input:
+      principals: [integration_service_t1, integration_service_t2]
+      resources: [blueprint_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: integration_service_t1
+        resource: blueprint_t1
+        actions: &integration_denied
+          view: EFFECT_DENY
+          list: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: integration_service_t2
+        resource: blueprint_t1
+        actions: *integration_denied

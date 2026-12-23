@@ -24,7 +24,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       `tayzu_integrations` included, with the way down. Verify: the migration tests, and the isolation of each table.
 - [ ] 2.2 What the worker's role can and cannot do. Verify: "What its database role can reach".
 - [ ] 2.3 The purge covers the new tables. Verify: "The purge of an organization", and the coverage test.
-- [ ] 2.4 **Checkpoint 3.** The policy of the kind `integration`, its entry in the role policy of the administrator, and the
+- [x] 2.4 **Checkpoint 3.** The policy of the kind `integration`, its entry in the role policy of the administrator, and the
       role `integration` in the suites of the entities. Verify: `pnpm policy:compile`, with an administrator, a
       member, a moderator, a machine and another tenant.
 - [ ] 2.5 The principal of an integration, with the blueprints of its mapping. Verify: against real Cerbos, an entity with

@@ -383,6 +383,18 @@ resources:
     id: appearance
     attr:
       tenantId: t1
+  # 004 task 2.4 (design D9): `tenantId` is the only attribute. The id is opaque,
+  # and `_` for `list` and `create`.
+  integration_t1:
+    kind: integration
+    id: integration-1
+    attr:
+      tenantId: t1
+  integration_any_t1:
+    kind: integration
+    id: _
+    attr:
+      tenantId: t1
   # No ownership configured.
   entity_service_unowned_t1:
     kind: catalog_entity

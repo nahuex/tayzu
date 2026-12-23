@@ -61,3 +61,67 @@ tests:
           create: EFFECT_ALLOW
           update: EFFECT_ALLOW
           delete: EFFECT_ALLOW
+
+  # 004 task 2.4 (design D8). The role `integration` gets nothing by itself: the
+  # Moderator grant over the blueprints of its mapping is all it has.
+  - name: An integration writes entities of a blueprint of its mapping, with and without an owner team
+    input:
+      principals: [integration_service_t1]
+      resources: [entity_service_unowned_t1, entity_service_other_team_t1]
+      actions: [view, create, update, delete]
+    expected:
+      - principal: integration_service_t1
+        resource: entity_service_unowned_t1
+        actions: &integration_writes
+          view: EFFECT_ALLOW
+          create: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_ALLOW
+      - principal: integration_service_t1
+        resource: entity_service_other_team_t1
+        actions: *integration_writes
+
+  # Scenario: A locked entity
+  - name: An integration cannot update a locked entity of a blueprint of its mapping
+    input:
+      principals: [integration_service_t1]
+      resources: [entity_locked_platform_service_t1]
+      actions: [update]
+    expected:
+      - principal: integration_service_t1
+        resource: entity_locked_platform_service_t1
+        actions:
+          update: EFFECT_DENY
+
+  # Scenario: A blueprint outside its mapping
+  - name: An integration is denied every action on an entity of any other blueprint, also without an owner team
+    input:
+      principals: [integration_service_t1]
+      resources: [entity_deployment_unowned_t1, entity_deployment_other_team_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: integration_service_t1
+        resource: entity_deployment_unowned_t1
+        actions: &integration_denied
+          view: EFFECT_DENY
+          list: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: integration_service_t1
+        resource: entity_deployment_other_team_t1
+        actions: *integration_denied
+
+  # Scenario: Two organizations with the same names
+  - name: An integration of another tenant is denied every action, with the same blueprint in its mapping
+    input:
+      principals: [integration_service_t2]
+      resources: [entity_service_unowned_t1, entity_service_other_team_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: integration_service_t2
+        resource: entity_service_unowned_t1
+        actions: *integration_denied
+      - principal: integration_service_t2
+        resource: entity_service_other_team_t1
+        actions: *integration_denied
