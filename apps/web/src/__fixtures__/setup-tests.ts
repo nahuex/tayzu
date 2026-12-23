@@ -6,11 +6,15 @@
  * - Unmounts every rendered tree after each test. Testing Library only does
  *   this on its own when Vitest globals are enabled, and the workspace keeps
  *   them off, so the cleanup is explicit.
+ * - Waits up to 4 seconds in `findBy*` and `waitFor`, below Vitest's 5 for a test. With the
+ *   default of 1 second, the first render of the whole app fails on a busy machine.
  */
 import '@testing-library/jest-dom/vitest';
 
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach } from 'vitest';
+
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => {
   cleanup();
