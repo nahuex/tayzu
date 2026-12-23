@@ -1,6 +1,6 @@
 /**
  * What the specs of the table's filter share (005 tasks 9.8 and 10.1): the links, the panel,
- * and the tour that `a11y.spec.ts` checks.
+ * and the tour that `a11y.spec.ts` checks. The teams specs use the links and the widths.
  */
 import type { Locator, Page } from '@playwright/test';
 
@@ -10,6 +10,12 @@ import { expect, type E2eSeed, type PageGuard, type SeedBlueprint } from './test
 
 export const and = (...rules: unknown[]) => ({ combinator: 'and', rules });
 export const tierIn = (...value: string[]) => ({ property: 'tier', operator: 'in', value });
+/** "My teams". */
+export const MINE = and({
+  property: '$team',
+  operator: 'in',
+  value: { context: 'userTeams', property: '$identifier' },
+});
 /** No blueprint of the seed has the property `lifecycle`. */
 export const STALE = and(tierIn('tier-red'), {
   property: 'lifecycle',
@@ -19,6 +25,11 @@ export const STALE = and(tierIn('tier-red'), {
 
 export function filterLink(blueprint: SeedBlueprint, filter: unknown): string {
   return `${tablePath(blueprint)}#filter=${encodeURIComponent(JSON.stringify(filter))}`;
+}
+
+/** The first cell of every row. The owner is a link too, so links do not count rows. */
+export function firstCells(table: Locator): Locator {
+  return table.locator('tbody tr td:first-child');
 }
 
 export function searchApiPath(blueprint: SeedBlueprint): string {
@@ -68,7 +79,7 @@ const TEXTS = {
 } as const;
 
 /** Checks what is on screen as it is, then at the width of a phone. */
-async function checkBothWidths(
+export async function checkBothWidths(
   page: Page,
   label: string,
   check: Checkpoint,
