@@ -388,6 +388,12 @@ The principal carries `tenantId`, `roles`, `teams` and `moderatedBlueprints`.
 It is filled only by `resolveContext`. A missing or empty principal is a
 deny, never a default role.
 
+For a session, the context also has `principal.userIdentifier`, the identifier
+of the caller's `_user` entity. A filter reads it for "me"
+([Search and query](search-and-query.md)). It is an email, so it never goes to
+Cerbos or to telemetry, and it is not a permission. A machine credential never
+has one.
+
 ## Role and ownership model
 
 ### Roles
