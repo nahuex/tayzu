@@ -44,10 +44,10 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 4. The queue (D7)
 
-- [ ] 4.1 Taking, renewing and finishing a run. Verify: two workers never take the same one, and a lost lease continues.
-- [ ] 4.2 One run at a time, and the oldest first. Verify: "Two at once", and two integrations at the same time.
-- [ ] 4.3 A run that ends the worker. Verify: "A run that ends the worker".
-- [ ] 4.4 The hourly runs and the cleaning. Verify: with a fixed clock, and "An old event".
+- [x] 4.1 Taking, renewing and finishing a run. Verify: two workers never take the same one, and a lost lease continues.
+- [x] 4.2 One run at a time, and the oldest first. Verify: "Two at once", and two integrations at the same time.
+- [x] 4.3 A run that ends the worker. Verify: "A run that ends the worker".
+- [x] 4.4 The hourly runs and the cleaning. Verify: with a fixed clock, and "An old event".
 
 ### 5. GitHub (D2, D11)
 

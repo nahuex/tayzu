@@ -142,6 +142,8 @@ leave); an App per tenant (a private key per tenant to store and rotate).
   that the organization is not being deleted.
 - Fair between tenants: at most one run and one batch of events at once for an integration, and the oldest first.
 - The worker creates the hourly run of each integration, with some minutes of difference between them.
+- That run is created when it is due, 60 to 70 minutes after the last one, so a waiting one never delays an administrator.
+- An administrator who accepts the deletions while a run waits changes that run. One that is already running does not change.
 - `LISTEN` wakes the worker, and it also looks every 15 seconds.
 
 _Rejected for now:_ BullMQ with Redis. It is one more service with tenant data to secure, back up and pay, its
