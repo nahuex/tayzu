@@ -1,0 +1,226 @@
+/**
+ * The checks of a filter that need no blueprint (005 design D6), in this
+ * order: depth and unsafe keys, limits, shape.
+ */
+import {
+  allowKeys,
+  exceeded,
+  invalid,
+  isRecord,
+  ownValue,
+  type UnknownRecord,
+} from './filter-checks.js';
+import { isFilterOperator } from './filter-operators.js';
+import type { Filter } from './filter-types.js';
+import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
+import { UNSAFE_KEYS } from './safe-parse.js';
+
+/** The keys a path may name. Any other key is caller text. */
+const KNOWN_KEYS: ReadonlySet<string> = new Set([
+  'combinator',
+  'rules',
+  'property',
+  'path',
+  'fromBlueprint',
+  'relation',
+  'maxHops',
+  'operator',
+  'blueprint',
+  'direction',
+  'required',
+  'value',
+  'from',
+  'to',
+  'preset',
+  'context',
+]);
+
+/**
+ * Copies JSON data into null-prototype objects. `depthLeft` bounds the
+ * recursion. Below an unknown key, `path` stays at the object that holds it.
+ */
+function copyJson(value: unknown, path: string, depthLeft: number, pathIsKnown = true): unknown {
+  if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) return value;
+  if (typeof value !== 'object') invalid(path, 'Must be JSON data');
+  if (depthLeft === 0) exceeded('maxDepth');
+
+  if (Array.isArray(value)) {
+    return value.map((item: unknown, index) =>
+      copyJson(item, pathIsKnown ? `${path}/${String(index)}` : path, depthLeft - 1, pathIsKnown),
+    );
+  }
+
+  const copy = Object.create(null) as UnknownRecord;
+  for (const [key, item] of Object.entries(value) as [string, unknown][]) {
+    if (UNSAFE_KEYS.has(key)) invalid(path, 'Unsafe key');
+    // As in JSON, an undefined field is a missing one.
+    if (item === undefined) continue;
+    const isKnown = pathIsKnown && KNOWN_KEYS.has(key);
+    copy[key] = copyJson(item, isKnown ? `${path}/${key}` : path, depthLeft - 1, isKnown);
+  }
+  return copy;
+}
+
+function isGroup(rule: unknown): rule is UnknownRecord {
+  return isRecord(rule) && ('rules' in rule || 'combinator' in rule);
+}
+
+function isRelationRule(rule: unknown): rule is UnknownRecord {
+  return (
+    isRecord(rule) &&
+    !isGroup(rule) &&
+    (rule['operator'] === 'relatedTo' || 'relation' in rule || isRecord(rule['property']))
+  );
+}
+
+/** Every rule of every group, with the depth of its group. The shape may still be wrong. */
+function* rulesOf(group: object, depth = 1): Generator<{ rule: unknown; depth: number }> {
+  const rules = 'rules' in group ? group.rules : undefined;
+  if (!Array.isArray(rules)) return;
+  for (const rule of rules as unknown[]) {
+    yield { rule, depth };
+    if (isGroup(rule)) yield* rulesOf(rule, depth + 1);
+  }
+}
+
+function pathOf(rule: UnknownRecord): unknown[] {
+  const property = rule['property'];
+  const path = isRecord(property) ? property['path'] : undefined;
+  return Array.isArray(path) ? path : [];
+}
+
+/** A wrong `maxHops` counts as one here, and the shape refuses it later. */
+function hopsOf(step: unknown): number {
+  const maxHops = isRecord(step) ? step['maxHops'] : undefined;
+  return typeof maxHops === 'number' && Number.isInteger(maxHops) ? Math.max(1, maxHops) : 1;
+}
+
+function checkLimits(filter: UnknownRecord, limits: CatalogLimits['filter']): void {
+  const items = [...rulesOf(filter)];
+  if (items.some(({ rule, depth }) => isGroup(rule) && depth >= limits.maxDepth)) {
+    exceeded('maxDepth');
+  }
+  if (new TextEncoder().encode(JSON.stringify(filter)).length > limits.maxBytes) {
+    exceeded('maxBytes');
+  }
+  if (items.length > limits.maxRules) exceeded('maxRules');
+
+  const relationRules = items.map(({ rule }) => rule).filter(isRelationRule);
+  if (relationRules.length > limits.maxRelationRules) exceeded('maxRelationRules');
+
+  const paths = relationRules.map(pathOf);
+  if (paths.some((path) => path.length > limits.maxPathSteps)) exceeded('maxPathSteps');
+  const hops = paths.flat().reduce<number>((total, step) => total + hopsOf(step), 0);
+  if (hops > limits.maxHops) exceeded('maxHops');
+
+  for (const { rule } of items) {
+    const value = isRecord(rule) ? rule['value'] : undefined;
+    const values: unknown[] = Array.isArray(value) ? value : [value];
+    if (values.length > limits.maxListValues) exceeded('maxListValues');
+    if (values.some((item) => typeof item === 'string' && item.length > limits.maxTextLength)) {
+      exceeded('maxTextLength');
+    }
+  }
+}
+
+function checkText(record: UnknownRecord, key: string, path: string): void {
+  if (typeof record[key] !== 'string') invalid(`${path}/${key}`, 'Must be a text');
+}
+
+function checkOperator(rule: UnknownRecord, path: string): void {
+  if (!isFilterOperator(rule['operator'])) invalid(`${path}/operator`, 'Unknown operator');
+}
+
+function checkRelatedTo(rule: UnknownRecord, path: string): void {
+  allowKeys(rule, ['operator', 'blueprint', 'value', 'direction', 'required'], path);
+  checkText(rule, 'blueprint', path);
+  const { direction, required } = rule;
+  if (direction !== undefined && direction !== 'upstream' && direction !== 'downstream') {
+    invalid(`${path}/direction`, 'Must be "upstream" or "downstream"');
+  }
+  if (required !== undefined && typeof required !== 'boolean') {
+    invalid(`${path}/required`, 'Must be true or false');
+  }
+}
+
+function checkStep(step: unknown, path: string): void {
+  if (typeof step === 'string') return;
+  if (!isRecord(step)) invalid(path, 'Must be a relation, or an object with one');
+  allowKeys(step, ['relation', 'maxHops'], path);
+  checkText(step, 'relation', path);
+  const maxHops = step['maxHops'];
+  if (maxHops !== undefined && !(Number.isInteger(maxHops) && Number(maxHops) >= 1)) {
+    invalid(`${path}/maxHops`, 'Must be a whole number from 1');
+  }
+}
+
+function checkPathRule(rule: UnknownRecord, property: UnknownRecord, path: string): void {
+  allowKeys(rule, ['property', 'operator', 'value'], path);
+  allowKeys(property, ['path', 'fromBlueprint'], `${path}/property`);
+  if (rule['operator'] !== 'matchAny') invalid(`${path}/operator`, 'A path takes "matchAny"');
+  if ('fromBlueprint' in property) checkText(property, 'fromBlueprint', `${path}/property`);
+
+  const stepsPath = `${path}/property/path`;
+  const steps = property['path'];
+  if (!Array.isArray(steps) || steps.length === 0) {
+    invalid(stepsPath, 'Must be a list with at least one step');
+  }
+  for (const [index, step] of steps.entries()) checkStep(step, `${stepsPath}/${String(index)}`);
+  if (steps.filter((step) => isRecord(step) && 'maxHops' in step).length > 1) {
+    invalid(stepsPath, 'Only one step can have "maxHops"');
+  }
+}
+
+function checkRule(rule: unknown, path: string): void {
+  if (!isRecord(rule)) invalid(path, 'Must be a condition or a group');
+  if (isGroup(rule)) {
+    checkGroup(rule, path);
+  } else if (rule['operator'] === 'relatedTo') {
+    checkRelatedTo(rule, path);
+  } else if ('relation' in rule) {
+    allowKeys(rule, ['relation', 'operator', 'value'], path);
+    checkText(rule, 'relation', path);
+    checkOperator(rule, path);
+  } else if (isRecord(rule['property'])) {
+    checkPathRule(rule, rule['property'], path);
+  } else if ('property' in rule) {
+    allowKeys(rule, ['property', 'operator', 'value'], path);
+    checkText(rule, 'property', path);
+    checkOperator(rule, path);
+  } else {
+    invalid(path, 'Must name a property or a relation');
+  }
+}
+
+function checkGroup(group: UnknownRecord, path: string): void {
+  allowKeys(group, ['combinator', 'rules'], path);
+  const combinator = ownValue(group, 'combinator');
+  if (combinator !== 'and' && combinator !== 'or') {
+    invalid(`${path}/combinator`, 'Must be "and" or "or"');
+  }
+  const rules = group['rules'];
+  if (!Array.isArray(rules) || rules.length === 0) {
+    invalid(`${path}/rules`, 'Must be a list with at least one rule');
+  }
+  for (const [index, rule] of rules.entries()) checkRule(rule, `${path}/rules/${String(index)}`);
+}
+
+/**
+ * Checks an untrusted filter and returns a copy of it without prototypes.
+ * Names and values are still to be checked, by `resolveFilter`.
+ */
+export function parseFilter(input: unknown, limits: CatalogLimits = defaultCatalogLimits): Filter {
+  // A group and its list take two levels. The deepest rule adds four: itself,
+  // a path object, its list and a step.
+  const filter = copyJson(input, '', 2 * limits.filter.maxDepth + 4);
+  if (!isRecord(filter)) invalid('', 'Must be an object');
+  checkLimits(filter, limits.filter);
+  checkGroup(filter, '');
+  return filter as unknown as Filter;
+}
+
+/** The size of a filter, for telemetry. Groups are rules, the filter itself is not. */
+export function countFilterRules(filter: Filter): { rules: number; relations: number } {
+  const rules = [...rulesOf(filter)].map(({ rule }) => rule);
+  return { rules: rules.length, relations: rules.filter(isRelationRule).length };
+}

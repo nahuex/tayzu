@@ -20,20 +20,20 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 2. The language, domain (D1, D2)
 
-- [ ] 2.1 `CatalogLimits.filter`, and the checks of size, unsafe keys, rules and depth. Verify: unit
+- [x] 2.1 `CatalogLimits.filter`, and the checks of size, unsafe keys, rules and depth. Verify: unit
       tests, "Too many rules" and "An unsafe key" included.
-- [ ] 2.2 Groups and the shape of a condition. Verify: unit tests, unknown keys and an empty `rules`.
-- [ ] 2.3 Properties and operators by type, against a blueprint. Verify: the whole table of D1 as a
+- [x] 2.2 Groups and the shape of a condition. Verify: unit tests, unknown keys and an empty `rules`.
+- [x] 2.3 Properties and operators by type, against a blueprint. Verify: the whole table of D1 as a
       matrix, and "An operator that does not fit".
-- [ ] 2.4 `status:` properties. Verify: "A property of the observed status", in the parser.
-- [ ] 2.5 Meta-properties. Verify: unit tests for each one with a valid and a refused operator.
-- [ ] 2.6 Dates: values, `from` and `to`, presets and the time zone, with a fixed clock. Verify: "Today
+- [x] 2.4 `status:` properties. Verify: "A property of the observed status", in the parser.
+- [x] 2.5 Meta-properties. Verify: unit tests for each one with a valid and a refused operator.
+- [x] 2.6 Dates: values, `from` and `to`, presets and the time zone, with a fixed clock. Verify: "Today
       in another time zone", a day with a clock change, and an unknown zone.
-- [ ] 2.7 Relation rules: `relation`, `relatedTo`, `matchAny`, `maxHops`. Verify: unit tests for each
+- [x] 2.7 Relation rules: `relation`, `relatedTo`, `matchAny`, `maxHops`. Verify: unit tests for each
       shape and each limit, the total of hops included.
-- [ ] 2.8 Contextual values. Verify: unit tests for the two contexts, `My Teams`, and a refused
+- [x] 2.8 Contextual values. Verify: unit tests for the two contexts, `My Teams`, and a refused
       property of the user, and a relation that ends in another blueprint.
-- [ ] 2.9 No message repeats a value or an unknown name, and the module is free of server imports. Verify: a test over
+- [x] 2.9 No message repeats a value or an unknown name, and the module is free of server imports. Verify: a test over
       every refusal, and an import test like the one of the contract.
 
 ### 3. The compiler, properties (D6)
