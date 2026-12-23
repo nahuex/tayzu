@@ -28,7 +28,8 @@ export {
  * (048 task 12.1a) fails when one is missing. `tayzu_purge_warning` is the
  * pre-purge warning job's role, created by `0017` (048 design D14), and
  * `tayzu_rate_limit_prune` is the prune job's role, created by `0018` (046
- * design D12).
+ * design D12). `tayzu_integrations` is the role of the integrations worker,
+ * created by `0021` (004 design D10).
  */
 export const RUNTIME_DATABASE_ROLES: readonly string[] = Object.freeze([
   'tayzu_app',
@@ -37,6 +38,7 @@ export const RUNTIME_DATABASE_ROLES: readonly string[] = Object.freeze([
   'tayzu_deletion_admin',
   'tayzu_purge_warning',
   'tayzu_rate_limit_prune',
+  'tayzu_integrations',
 ]);
 
 const MIGRATIONS_FOLDER = fileURLToPath(new URL('../migrations', import.meta.url));

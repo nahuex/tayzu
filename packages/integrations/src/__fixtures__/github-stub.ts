@@ -962,6 +962,18 @@ export async function startGithubStub(options: GithubStubOptions = {}): Promise<
       send(res, 200, { ...accountJson(person), name: person.name, email: null });
       return;
     }
+    if ((match = /^GET \/users\/([^/]+)$/.exec(key)) !== null) {
+      requireInstallation(req, res, 'metadata');
+      const login = match[1] ?? '';
+      const accounts = [
+        ...world.installations.map((one) => one.account),
+        ...Object.values(world.personas),
+      ];
+      const account = accounts.find((one) => sameName(one.login, login));
+      if (account === undefined) throw notFound();
+      send(res, 200, accountJson(account));
+      return;
+    }
     if (key === 'GET /user/installations') {
       const person = requireUser(req, res);
       const all = world.installations.filter((one) => person.installationIds.includes(one.id));

@@ -184,6 +184,16 @@ describe('GitHub stub: reading', () => {
     expect(await json(await get(location, token))).toMatchObject({ name: 'after' });
   });
 
+  it('tells an organization from a personal account, which has no teams', async () => {
+    const token = await installationToken(stub.personal.id);
+    const { login } = stub.personal.account;
+    expect(await json(await get(`/users/${login}`, token))).toMatchObject({ login, type: 'User' });
+    const organization = await get(`/users/${stub.organization.account.login}`, token);
+    expect(await json(organization)).toMatchObject({ type: 'Organization' });
+    expect((await get('/users/nobody-example', token)).status).toBe(404);
+    expect((await get(`/orgs/${login}/teams`, token)).status).toBe(404);
+  });
+
   it('counts the members of a team only in the single team', async () => {
     const { account } = stub.organization;
     const team = stub.addTeam(account, { name: 'Night Watch', members_count: 7 });

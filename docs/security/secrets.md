@@ -119,7 +119,7 @@ prepare them through the operator path, before any workload is applied:
   role `CREATE` on the database, and `CREATE` and `USAGE` (with the grant
   option) on the schema `public`, and nothing else.
 - `scripts/rehearsal/database-roles.sql`, run by `tayzu_migrator`, creates the
-  six runtime roles with the verifiers of their passwords. The API checks its
+  seven runtime roles with the verifiers of their passwords. The API checks its
   database roles
   when it starts, so they exist before it does.
 
@@ -135,8 +135,8 @@ grant the runtime roles their rights. The commands are in the
 Before applying anything, the command checks `current_user` and refuses, with
 a fixed message that names no role, user or host, to run as any runtime role
 (`RUNTIME_DATABASE_ROLES` of `@tayzu/db`: `tayzu_app`, `tayzu_auth`,
-`tayzu_purge`, `tayzu_deletion_admin`, `tayzu_purge_warning` and
-`tayzu_rate_limit_prune`), so pasting a runtime URL into the
+`tayzu_purge`, `tayzu_deletion_admin`, `tayzu_purge_warning`,
+`tayzu_rate_limit_prune` and `tayzu_integrations`), so pasting a runtime URL into the
 pipeline cannot run DDL as that role.
 
 The startup assertion that the runtime roles are not privileged is wired
@@ -1039,7 +1039,7 @@ Rotation procedure, the same for every secret:
    Which role runs the `ALTER ROLE` (`046` design D4 and Risks, N22):
    - A runtime role (`RUNTIME_DATABASE_ROLES`: `tayzu_app`, `tayzu_auth`,
      `tayzu_purge`, `tayzu_deletion_admin`, `tayzu_purge_warning`,
-     `tayzu_rate_limit_prune`) is altered **as `tayzu_migrator`**. On
+     `tayzu_rate_limit_prune`, `tayzu_integrations`) is altered **as `tayzu_migrator`**. On
      PostgreSQL 16 and later a `CREATEROLE` role administers only the roles it
      created, and the server administrator is not a superuser, so
      `tayzu_migrator`, which created the runtime roles

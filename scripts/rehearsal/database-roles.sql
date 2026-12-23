@@ -1,15 +1,15 @@
--- database-roles.sql: the six runtime roles and their password verifiers (049 design D11, Q28).
+-- database-roles.sql: the seven runtime roles and their password verifiers (049 design D11, Q28).
 --
 -- Who: tayzu_migrator, once per environment, through the operator path, after
 -- database-admin.sql and before any workload exists (gate G-DB-ROLE-PASSWORDS-SET).
 --
--- How: put the SCRAM-SHA-256 verifiers of the six passwords, which
+-- How: put the SCRAM-SHA-256 verifiers of the seven passwords, which
 -- scripts/rehearsal/scram-verifier.mjs computes, in TAYZU_APP_VERIFIER, TAYZU_AUTH_VERIFIER,
--- TAYZU_PURGE_VERIFIER, TAYZU_DELETION_ADMIN_VERIFIER, TAYZU_PURGE_WARNING_VERIFIER and
--- TAYZU_RATE_LIMIT_PRUNE_VERIFIER, and the password of tayzu_migrator in PGPASSWORD, all in the
--- environment and never in an argument. The server never receives a password in clear: it can
--- keep the text of a statement (Q29). See docs/release/rehearsal-runbook.md, "The database
--- files". From the repository root:
+-- TAYZU_PURGE_VERIFIER, TAYZU_DELETION_ADMIN_VERIFIER, TAYZU_PURGE_WARNING_VERIFIER,
+-- TAYZU_RATE_LIMIT_PRUNE_VERIFIER and TAYZU_INTEGRATIONS_VERIFIER, and the password of
+-- tayzu_migrator in PGPASSWORD, all in the environment and never in an argument. The server never
+-- receives a password in clear: it can keep the text of a statement (Q29). See
+-- docs/release/rehearsal-runbook.md, "The database files". From the repository root:
 --
 --   psql -X "host=<server> port=5432 dbname=tayzu user=tayzu_migrator sslmode=verify-full sslrootcert=system" -f scripts/rehearsal/database-roles.sql
 --
@@ -71,6 +71,13 @@ SELECT :'rate_limit_prune_verifier' !~ :'scram' AS rate_limit_prune_refused \gse
   DO $$ BEGIN RAISE EXCEPTION 'TAYZU_RATE_LIMIT_PRUNE_VERIFIER is missing or not a SCRAM-SHA-256 verifier'; END $$;
 \endif
 
+\set integrations_verifier ''
+\getenv integrations_verifier TAYZU_INTEGRATIONS_VERIFIER
+SELECT :'integrations_verifier' !~ :'scram' AS integrations_refused \gset
+\if :integrations_refused
+  DO $$ BEGIN RAISE EXCEPTION 'TAYZU_INTEGRATIONS_VERIFIER is missing or not a SCRAM-SHA-256 verifier'; END $$;
+\endif
+
 BEGIN;
 
 CREATE ROLE tayzu_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
@@ -79,6 +86,7 @@ CREATE ROLE tayzu_purge LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION 
 CREATE ROLE tayzu_deletion_admin LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE tayzu_purge_warning LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 CREATE ROLE tayzu_rate_limit_prune LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+CREATE ROLE tayzu_integrations LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
 -- Every role exists by now, so no statement that holds a verifier fails for a missing role.
 ALTER ROLE tayzu_app PASSWORD :'app_verifier';
@@ -87,5 +95,6 @@ ALTER ROLE tayzu_purge PASSWORD :'purge_verifier';
 ALTER ROLE tayzu_deletion_admin PASSWORD :'deletion_admin_verifier';
 ALTER ROLE tayzu_purge_warning PASSWORD :'purge_warning_verifier';
 ALTER ROLE tayzu_rate_limit_prune PASSWORD :'rate_limit_prune_verifier';
+ALTER ROLE tayzu_integrations PASSWORD :'integrations_verifier';
 
 COMMIT;

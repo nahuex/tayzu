@@ -193,6 +193,7 @@ behind one module, so a later change can replace it.
 | `integration_entity` | Which entity it wrote and the last run that saw it | All | Nothing | Read, delete |
 | `integration_event` | Delivery id, installation id, type, action, ids, attempts | Insert only | Read, change, delete | Delete by installation |
 
+- The package declares its tables with `drizzle-orm`, the version that the workspace already has.
 - Row-level security is enabled and forced on the four, with a policy for each role, and the grants are by column where
   the table says so.
 - `integration_event` has no tenant when it arrives: the worker finds it by the installation. It is the only table here

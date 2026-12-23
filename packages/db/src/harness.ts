@@ -87,6 +87,8 @@ const DELETION_ADMIN_ROLE = 'tayzu_deletion_admin';
 const PURGE_WARNING_ROLE = 'tayzu_purge_warning';
 /** `046` design D12 (migration `0018`, task 10.4): the rate-limit prune job's role. */
 const RATE_LIMIT_PRUNE_ROLE = 'tayzu_rate_limit_prune';
+/** `004` design D10 (migration `0021`, task 2.1): the integrations worker's role. */
+const INTEGRATIONS_ROLE = 'tayzu_integrations';
 
 /**
  * Fixed literal (task 6.3): never interpolated, never built from input, so it
@@ -105,6 +107,8 @@ const DELETION_ADMIN_ROLE_SET_STATEMENT = 'SET ROLE tayzu_deletion_admin';
 const PURGE_WARNING_ROLE_SET_STATEMENT = 'SET ROLE tayzu_purge_warning';
 /** Same rule, for the `tayzu_rate_limit_prune` pool (`046` task 10.4). */
 const RATE_LIMIT_PRUNE_ROLE_SET_STATEMENT = 'SET ROLE tayzu_rate_limit_prune';
+/** Same rule, for the `tayzu_integrations` pool (`004` task 2.1). */
+const INTEGRATIONS_ROLE_SET_STATEMENT = 'SET ROLE tayzu_integrations';
 
 /**
  * Advisory-lock key serializing this harness's own bootstrap (role creation,
@@ -385,15 +389,16 @@ async function grantAuthRoleMembership(bootstrap: Client): Promise<void> {
  * `045` task 1.3: grants the bootstrap connection's role membership in
  * `tayzu_purge` and `tayzu_deletion_admin`, so that `getPurgeTestDatabase()`
  * and `getDeletionAdminTestDatabase()` can `SET ROLE` to them, (`048` task
- * 12.1) in `tayzu_purge_warning` for `getPurgeWarningTestDatabase()`, and
+ * 12.1) in `tayzu_purge_warning` for `getPurgeWarningTestDatabase()`,
  * (`046` task 10.4) in `tayzu_rate_limit_prune` for
- * `getRateLimitPruneTestDatabase()`. Same bare `GRANT` as
- * `grantAuthRoleMembership` (`set_option` and `inherit_option`). Migrations
- * `0013` (`045` task 2.2), `0017` and `0018` create the roles; until they
- * exist, each grant is a no-op for a role that is absent (fixed literals
+ * `getRateLimitPruneTestDatabase()`, and (`004` task 2.1) in
+ * `tayzu_integrations` for `getIntegrationsTestDatabase()`. Same bare `GRANT`
+ * as `grantAuthRoleMembership` (`set_option` and `inherit_option`). Migrations
+ * `0013` (`045` task 2.2), `0017`, `0018` and `0021` create the roles; until
+ * they exist, each grant is a no-op for a role that is absent (fixed literals
  * only). Test-harness-only.
  */
-async function grantDeletionRoleMemberships(bootstrap: Client): Promise<void> {
+async function grantJobRoleMemberships(bootstrap: Client): Promise<void> {
   await bootstrap.query(`
     DO $$
     BEGIN
@@ -408,6 +413,9 @@ async function grantDeletionRoleMemberships(bootstrap: Client): Promise<void> {
       END IF;
       IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${RATE_LIMIT_PRUNE_ROLE}') THEN
         EXECUTE format('GRANT ${RATE_LIMIT_PRUNE_ROLE} TO %I', current_user);
+      END IF;
+      IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${INTEGRATIONS_ROLE}') THEN
+        EXECUTE format('GRANT ${INTEGRATIONS_ROLE} TO %I', current_user);
       END IF;
     END
     $$;
@@ -469,7 +477,7 @@ async function migrateTestDatabase(url: string): Promise<void> {
       await reassignAuthOwnership(postMigration);
       await grantAppRoleMembership(postMigration);
       await grantAuthRoleMembership(postMigration);
-      await grantDeletionRoleMemberships(postMigration);
+      await grantJobRoleMemberships(postMigration);
       await grantAppRoleJournalAccess(postMigration);
     });
   } finally {
@@ -602,7 +610,7 @@ export function getAuthTestDatabase(): Promise<TestDatabase> {
  * Builds a pool whose every connection runs as `role` (`045` task 1.3), after
  * checking that the role exists: a migration creates it (`0013` for the purge
  * and reversal roles, `0017` for the warning role, `0018` for the prune
- * role), and before that a `SET ROLE` would fail on the first query with a
+ * role, `0021` for the worker's), and before that a `SET ROLE` would fail on the first query with a
  * less clear error.
  */
 async function initializeRoleTestDatabase(
@@ -723,6 +731,29 @@ export function getRateLimitPruneTestDatabase(): Promise<TestDatabase> {
   void current.catch(() => {
     if (rateLimitPruneTestDatabase === current) {
       rateLimitPruneTestDatabase = undefined;
+    }
+  });
+  return current;
+}
+
+/** Memoized across concurrent callers within the same process (module instance). */
+let integrationsTestDatabase: Promise<TestDatabase> | undefined;
+
+/**
+ * `004` task 2.1 (design D10): a pool whose every connection runs *as*
+ * `tayzu_integrations`, the integrations worker's role. A distinct, separately
+ * memoized pool. Rejects with a message naming the role while the role does
+ * not exist yet.
+ */
+export function getIntegrationsTestDatabase(): Promise<TestDatabase> {
+  integrationsTestDatabase ??= initializeRoleTestDatabase(
+    INTEGRATIONS_ROLE,
+    INTEGRATIONS_ROLE_SET_STATEMENT,
+  );
+  const current = integrationsTestDatabase;
+  void current.catch(() => {
+    if (integrationsTestDatabase === current) {
+      integrationsTestDatabase = undefined;
     }
   });
   return current;
