@@ -2,7 +2,7 @@
 
 An organization can add its own name and icon to the header of the app, and show
 an announcement to all its users. The design is D6 of OpenSpec change
-[`047-catalog-ui-customization`](../../openspec/changes/047-catalog-ui-customization/design.md).
+[`047-catalog-ui-customization`](../../openspec/changes/archive/2026-12-23-047-catalog-ui-customization/design.md).
 The rest of the app is described in [Catalog UI](catalog-ui.md).
 
 ## Who may change it

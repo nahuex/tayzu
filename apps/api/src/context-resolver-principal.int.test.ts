@@ -68,6 +68,7 @@ import {
   testAppPool,
 } from '../../../packages/auth/src/__fixtures__/admin-user.js';
 import { TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
+import { csrfHeaders } from './__fixtures__/csrf.js';
 import { harnessPools } from './__fixtures__/pools.js';
 
 interface RecordedPrincipal {
@@ -79,6 +80,8 @@ interface RecordedPrincipal {
 const state = vi.hoisted(() => ({
   pools: new Map<string, unknown>(),
   recorded: [] as unknown[],
+  /** The context of every entity operation the router hands to the catalog. */
+  contexts: [] as unknown[],
   failEntityReads: false,
 }));
 
@@ -114,6 +117,24 @@ vi.mock('@tayzu/authz', async (importActual) => {
         },
       });
     },
+  };
+});
+
+vi.mock('@tayzu/catalog', async (importActual) => {
+  const actual = await importActual<typeof import('@tayzu/catalog')>();
+  return {
+    ...actual,
+    createEntityService: (options: Parameters<typeof actual.createEntityService>[0]) =>
+      new Proxy(actual.createEntityService(options), {
+        get(target, prop) {
+          const value: unknown = Reflect.get(target, prop, target);
+          if (typeof value !== 'function') return value;
+          return (...args: unknown[]): unknown => {
+            state.contexts.push(args[0]);
+            return Reflect.apply(value as (...a: unknown[]) => unknown, target, args);
+          };
+        },
+      }),
   };
 });
 
@@ -215,6 +236,7 @@ describe('resolveContext builds the principal from the `_user` entity (task 23.1
   beforeEach(() => {
     state.failEntityReads = false;
     state.recorded.length = 0;
+    state.contexts.length = 0;
   });
 
   async function newTenant(): Promise<{ organizationId: string }> {
@@ -263,7 +285,7 @@ describe('resolveContext builds the principal from the `_user` entity (task 23.1
   async function newMember(
     organizationId: string,
     seed: { teams?: string[]; moderatedBlueprints?: string[] },
-  ): Promise<{ cookie: string; userId: string }> {
+  ): Promise<{ cookie: string; userId: string; email: string }> {
     const email = `principal-member-${randomUUID()}@example.test`;
     const created = await createAdminUser(app.auth, {
       name: 'Principal Member',
@@ -299,7 +321,7 @@ describe('resolveContext builds the principal from the `_user` entity (task 23.1
       password: TEST_PASSWORD,
       ip: randomIp(),
     });
-    return { cookie: signedIn.cookie, userId: created.userId };
+    return { cookie: signedIn.cookie, userId: created.userId, email };
   }
 
   /** The next operation: a read every member may perform (`catalog_blueprint` `list`). */
@@ -360,6 +382,67 @@ describe('resolveContext builds the principal from the `_user` entity (task 23.1
       expect(principal.roles).toEqual(['member']);
       expect(principal.attr['moderatedBlueprints']).toEqual(['service']);
       expect(principal.attr['teams']).toEqual([]);
+    }
+  }, 120_000);
+
+  // 005 task 5.2 (design D4; spec auth-and-rbac, "The context names the caller's user entity").
+  it('A value in the request: a user identifier in a header, the query or the body does not change the context', async () => {
+    // GIVEN a signed-in member with a `_user` entity
+    const { organizationId } = await newTenant();
+    await prepareUserBlueprint(organizationId);
+    await blueprints().create(system(organizationId), {
+      identifier: 'service',
+      title: { en: 'Service' },
+      schema: { properties: {}, required: [] },
+    });
+    const member = await newMember(organizationId, {});
+    const forged = 'forged@example.test';
+    state.contexts.length = 0;
+
+    // WHEN requests carry another user's identifier in a header, the query and the body
+    const url = '/v1/blueprints/service/entities';
+    const forgedPrincipal = { roles: ['admin'], userIdentifier: forged };
+    await app.app.inject({
+      method: 'GET',
+      url,
+      headers: {
+        cookie: member.cookie,
+        'x-tayzu-user-identifier': forged,
+        'x-tayzu-principal': JSON.stringify(forgedPrincipal),
+      },
+    });
+    await app.app.inject({
+      method: 'GET',
+      url: `${url}?userIdentifier=${encodeURIComponent(forged)}`,
+      headers: { cookie: member.cookie },
+    });
+    const written = await app.app.inject({
+      method: 'POST',
+      url,
+      headers: { cookie: member.cookie, ...csrfHeaders('POST') },
+      payload: {
+        identifier: 'payments-api',
+        title: 'Payments',
+        userIdentifier: forged,
+        principal: forgedPrincipal,
+      },
+    });
+
+    // THEN each operation gets the context of the session
+    expect(written.statusCode, written.body).toBe(200);
+    const contexts = state.contexts as {
+      readonly actor: { readonly id: string };
+      readonly principal?: unknown;
+    }[];
+    expect(contexts, 'the three requests reached the catalog').toHaveLength(3);
+    for (const context of contexts) {
+      expect(context.actor.id).toBe(member.userId);
+      expect(context.principal).toEqual({
+        roles: ['member'],
+        teams: [],
+        moderatedBlueprints: [],
+        userIdentifier: member.email,
+      });
     }
   }, 120_000);
 

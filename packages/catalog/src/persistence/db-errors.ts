@@ -25,6 +25,9 @@ export const FOREIGN_KEY_VIOLATION_SQLSTATE = '23503';
  */
 export const RESTRICT_VIOLATION_SQLSTATE = '23001';
 
+/** SQLSTATE for a canceled statement, which is what `statement_timeout` does. */
+export const QUERY_CANCELED_SQLSTATE = '57014';
+
 /**
  * Whether `code` is a foreign-key violation: `23503` for a missing referenced
  * row or a `NO ACTION` referrer, or `23001` for a `RESTRICT` referrer

@@ -37,6 +37,127 @@
       "moved": "{{column}}, position {{position}} of {{total}}",
       "discard": "Discard changes"
     },
+    "filter": {
+      "open": "Filter",
+      "openWithCount": "Filter ({{count}})",
+      "match": {
+        "label": "Match",
+        "and": "All of these conditions",
+        "or": "Any of these conditions"
+      },
+      "condition": "Condition {{number}}",
+      "add": "Add condition",
+      "remove": "Remove condition {{number}}",
+      "apply": "Apply",
+      "clear": "Clear",
+      "property": "Property",
+      "operator": {
+        "label": "Operator",
+        "is": "is",
+        "isNot": "is not",
+        "in": "is one of",
+        "notIn": "is not one of",
+        "contains": "contains",
+        "doesNotContain": "does not contain",
+        "beginsWith": "starts with",
+        "doesNotBeginWith": "does not start with",
+        "endsWith": "ends with",
+        "doesNotEndWith": "does not end with",
+        "containsAny": "contains any of",
+        "greater": "is greater than",
+        "greaterOrEqual": "is greater than or equal to",
+        "less": "is less than",
+        "lessOrEqual": "is less than or equal to",
+        "after": "is after",
+        "atOrAfter": "is at or after",
+        "before": "is before",
+        "atOrBefore": "is at or before",
+        "between": "is within",
+        "notBetween": "is not within",
+        "isEmpty": "is empty",
+        "isNotEmpty": "is not empty"
+      },
+      "group": {
+        "spec": "Properties",
+        "status": "Status",
+        "relations": "Relations",
+        "meta": "Entity"
+      },
+      "meta": {
+        "identifier": "Identifier",
+        "title": "Title",
+        "createdAt": "Created",
+        "updatedAt": "Updated",
+        "createdBy": "Created by",
+        "updatedBy": "Updated by",
+        "team": "Team"
+      },
+      "value": "Value",
+      "values": "Values, one per line",
+      "me": "Me",
+      "myTeams": "My teams",
+      "period": "Period",
+      "from": "From",
+      "to": "To",
+      "preset": {
+        "yesterday": "Yesterday",
+        "today": "Today",
+        "tomorrow": "Tomorrow",
+        "lastDay": "The past 24 hours",
+        "lastWeek": "The past 7 days",
+        "last2Weeks": "The past 14 days",
+        "lastMonth": "The past month",
+        "last3Months": "The past 3 months",
+        "last6Months": "The past 6 months",
+        "last12Months": "The past 12 months",
+        "last2Years": "The past 2 years",
+        "last3Years": "The past 3 years",
+        "nextDay": "The next 24 hours",
+        "nextWeek": "The next 7 days",
+        "next2Weeks": "The next 14 days",
+        "nextMonth": "The next month",
+        "next3Months": "The next 3 months",
+        "next6Months": "The next 6 months",
+        "next12Months": "The next 12 months",
+        "custom": "Custom range"
+      },
+      "advanced": "Advanced condition",
+      "problem": {
+        "missing": "\"{{name}}\" no longer exists.",
+        "invalid": "The condition on \"{{name}}\" is not valid."
+      },
+      "error": {
+        "property": "Choose a property.",
+        "choice": "Choose a value.",
+        "text": "Enter a value.",
+        "number": "Enter a number.",
+        "numbers": "Enter one number per line.",
+        "date": "Enter a date and time.",
+        "range": "The end must not be before the start."
+      },
+      "choose": "Choose...",
+      "limit": {
+        "maxListValues": "Enter at most {{max}} values.",
+        "maxTextLength": "Each value can have at most {{max}} characters.",
+        "maxRules": "A filter can have at most {{max}} conditions, nested ones included.",
+        "maxRelationRules": "A filter can have at most {{max}} conditions on relations.",
+        "other": "The filter is too large. Remove some values or a condition."
+      },
+      "empty": "No entities match the filter.",
+      "edit": "Edit filter",
+      "drop": "Remove filter",
+      "retry": "Try again",
+      "refused": {
+        "invalid": "The filter is not valid, so no entities are shown.",
+        "slow": "The filter takes too long. Make it narrower and try again.",
+        "busy": "Too many searches are running. Wait a moment and try again.",
+        "tooLong": "The filter is too long for a link. Remove some values or a condition."
+      },
+      "save": {
+        "invalid": "The filter is not valid, so the view was not saved."
+      },
+      "shared": "Everyone who can see this blueprint will see the values of the filter."
+    },
     "layout": {
       "save": "Save for everyone",
       "loadNewVersion": "Load the new version",

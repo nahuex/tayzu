@@ -3,9 +3,11 @@
  * design D8).
  *
  * The blueprint is read once (`blueprints.get`) and its entities page by page
- * (`entities.list`), always with an explicit `sort`, `order` and `pageSize`, and with a
- * `cursor` only past the first page. The URL holds these values only when the user chose
- * them, also when they equal a default (047 D8, which amends Q68), and the `view`.
+ * (`entities.list`, or `entities.query` with a filter), always with an explicit `sort`,
+ * `order` and `pageSize`, and with a `cursor` only past the first page. The URL holds these
+ * values only when the user chose them, also when they equal a default (047 D8, which amends
+ * Q68), and the `view`. The filter that the user chose is after the `#`, which no server
+ * receives (005 D7).
  *
  * What the URL does not say comes from the active view, else from the blueprint's layout,
  * else from the defaults (`resolve-columns.ts`). So the entities are asked for once, when
@@ -15,9 +17,10 @@
  * Paging keeps the cursors already visited in memory, in order: "Next" keeps the
  * current page's place and follows the cursor the API returned, "Previous" goes back to
  * the cursor before the current one (none for the first page). A view, sort, order,
- * page-size or blueprint change starts over on the first page with nothing kept. A cursor in the
- * URL that this page did not reach itself (a reload, or a pasted URL) is never sent: the
- * page restarts from the first page of the same sort and drops it from the URL (D13).
+ * page-size, filter or blueprint change starts over on the first page with nothing kept. A
+ * cursor in the URL that this page did not reach itself (a reload, or a pasted URL) is never
+ * sent: the page restarts from the first page of the same sort and drops it from the URL
+ * (D13).
  *
  * Only identifier, title and updated, the API's sort keys (D6), are sortable. A newly
  * chosen column sorts ascending; the sorted one toggles its order.
@@ -26,15 +29,16 @@
  * page with no items, which is also how a denied list answers; the not-found page for a
  * `not_found` answer of either call; otherwise one alert whose localized text depends on
  * the error kind only, never on the server's message. A cursor the server refuses
- * (`validation` on `/cursor`, D6) restarts from the first page, with no message.
+ * (`validation` on `/cursor`, D6) restarts from the first page, with no message. A filter that
+ * cannot be used takes the place of the rows only, so it can be edited or removed; the
+ * unfiltered rows are never shown for it (005 D7).
  */
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
-import { Link, useParams, useRouter, useSearch } from '@tanstack/react-router';
+import { hashKey, useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { Link, useParams } from '@tanstack/react-router';
 import { ArrowDownIcon, ArrowUpIcon, ArrowUpDownIcon } from 'lucide-react';
 import { Suspense, useEffect, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import {
   Table,
@@ -48,12 +52,10 @@ import {
 import { TooltipProvider } from '@/components/ui/tooltip';
 
 import { useApiClient } from '../api/api-client-context.js';
-import type { ApiClient } from '../api/client.js';
 import { toApiError, type ApiError } from '../api/errors.js';
 import { NotFoundPage } from '../app/not-found-page.js';
 import {
   PAGE_SIZES,
-  tableSearchSchema,
   type SortField,
   type SortOrder,
   type TableSearch,
@@ -70,12 +72,15 @@ import {
   type PropertyDefinition,
 } from './columns.js';
 import { useLayoutQuery, useViewsQuery } from './customization-queries.js';
+import { FilterMenu } from './filter-menu.js';
 import { isCursorRefusal } from './paging.js';
 import { resolvePaging, type ResolvedPaging } from './resolve-columns.js';
+import { useEntityPage, type Entity } from './table-entities.js';
+import { FilterRefused, filterRefusalOf, TableFailure } from './table-errors.js';
 import { TableToolbar } from './table-toolbar.js';
+import { useTableUrl } from './table-url.js';
 import { useTableDraft } from './use-table-draft.js';
-
-type Entity = Awaited<ReturnType<ApiClient['entities']['list']>>['items'][number];
+import { useTableFilter } from './use-table-filter.js';
 
 /** The cursors visited from the first page of one sort, in order (none for page 1). */
 interface CursorTrail {
@@ -91,20 +96,6 @@ const SORTABLE: Readonly<Partial<Record<CatalogColumn['kind'], SortField>>> = {
 };
 
 const ARIA_SORT = { asc: 'ascending', desc: 'descending' } as const;
-
-type ErrorMessageKey = 'table.error.forbidden' | 'table.error.server' | 'table.error.rateLimited';
-
-/** The localized text of a failure, by kind only; every other kind is the generic one. */
-function errorMessageKey(error: ApiError): ErrorMessageKey {
-  switch (error.kind) {
-    case 'forbidden':
-      return 'table.error.forbidden';
-    case 'rate_limited':
-      return 'table.error.rateLimited';
-    default:
-      return 'table.error.server';
-  }
-}
 
 /** A row spanning every column, for the loading status or the empty text. */
 function FullWidthRow(props: {
@@ -131,7 +122,7 @@ function LoadingStatus(): React.JSX.Element {
 
 /** The paging inputs that, when they change, start over on page 1. */
 function pagingKey(view: string | undefined, paging: ResolvedPaging): string {
-  return JSON.stringify([view, paging.sort, paging.order, paging.pageSize]);
+  return hashKey([view, paging]);
 }
 
 /** Whether a read has an answer or has failed, retries included. */
@@ -257,10 +248,8 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
   const { t, i18n } = useTranslation('catalog');
   const locale = currentLocale(i18n);
   const apiClient = useApiClient();
-  const router = useRouter();
-  // `unknown`: the hook is typed `any` inside the tree that the router type comes from.
-  const rawSearch: unknown = useSearch({ strict: false });
-  const search = tableSearchSchema.parse(rawSearch);
+  const url = useTableUrl(blueprint);
+  const { search, go } = url;
   const { view: viewParam, sort: chosenSort, order: chosenOrder, pageSize: chosenSize } = search;
 
   const blueprintQuery = useQuery({
@@ -276,15 +265,19 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
     viewParam === undefined || storedView !== undefined || viewsQuery.isFetchedAfterMount;
   const isReady = isSettled(layoutQuery) && isViewKnown;
 
+  const chosen = { ...search, filter: url.filter };
   const draft = useTableDraft({
     blueprint: blueprintQuery.data,
     stored: { layout: layoutQuery.data, view: storedView },
     isReading: !isReady || layoutQuery.isFetching || viewsQuery.isFetching,
     viewParam,
-    search,
+    search: chosen,
   });
-  const paging = resolvePaging({ ...draft.base, search });
-  const { sort, order, pageSize } = paging;
+  const paging = resolvePaging({ ...draft.base, search: chosen });
+  const { sort, order, pageSize, filter } = paging;
+  /** With nothing chosen in the URL. */
+  const stored = resolvePaging({ ...draft.base, search: {} });
+  const tableFilter = useTableFilter(stored.filter, go);
 
   const key = pagingKey(viewParam, paging);
   const [trail, setTrail] = useState<CursorTrail>({ key, cursors: [] });
@@ -295,43 +288,12 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
   const staleCursor = search.cursor !== undefined && cursor === undefined;
   const position = cursor === undefined ? -1 : visited.indexOf(cursor);
 
-  /** Goes to the URL with `next` in place of what the user chose; no cursor is page 1. */
-  const go = (next: Partial<TableSearch>): Promise<void> =>
-    router.navigate({
-      to: '/catalog/$blueprint',
-      params: { blueprint },
-      search: { ...search, cursor: undefined, ...next },
-    });
-
   // D13: a cursor this page did not reach is never sent; the URL drops it.
   useEffect(() => {
-    if (!staleCursor) return;
-    void router.navigate({
-      to: '/catalog/$blueprint',
-      params: { blueprint },
-      search: {
-        view: viewParam,
-        sort: chosenSort,
-        order: chosenOrder,
-        pageSize: chosenSize,
-        cursor: undefined,
-      },
-      replace: true,
-    });
-  }, [staleCursor, router, blueprint, viewParam, chosenSort, chosenOrder, chosenSize]);
+    if (staleCursor) void go({}, { replace: true });
+  }, [staleCursor, go]);
 
-  const page = useQuery({
-    queryKey: ['entities', 'list', { blueprint, sort, order, pageSize, cursor }],
-    queryFn: () =>
-      apiClient.entities.list({
-        blueprint,
-        sort,
-        order,
-        pageSize,
-        ...(cursor === undefined ? {} : { cursor }),
-      }),
-    enabled: isReady,
-  });
+  const page = useEntityPage({ blueprint, paging, cursor, enabled: isReady });
 
   const blueprintError =
     blueprintQuery.error === null ? undefined : toApiError(blueprintQuery.error);
@@ -345,22 +307,16 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
     return null;
   }
 
-  const errors = [blueprintError, pageError].filter(
+  // The rest of the page works with a filter that does not.
+  const refusal = filterRefusalOf(filter, page.error);
+  const errors = [blueprintError, refusal === undefined ? pageError : undefined].filter(
     (error): error is ApiError => error !== undefined,
   );
   if (errors.some((error) => error.kind === 'not_found')) return <NotFoundPage />;
   // The shell clears the session and lands on sign-in (Q69).
   if (errors.some((error) => error.kind === 'unauthenticated')) return null;
   const failure = errors[0];
-  if (failure !== undefined) {
-    return (
-      <div className="flex flex-col gap-4 p-4">
-        <Alert variant="destructive">
-          <AlertDescription>{t(errorMessageKey(failure))}</AlertDescription>
-        </Alert>
-      </div>
-    );
-  }
+  if (failure !== undefined) return <TableFailure error={failure} />;
 
   const definition = blueprintQuery.data;
   const { table } = draft;
@@ -388,7 +344,6 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
       viewsQuery.data !== undefined &&
       t('table.notice.viewNotFound'),
   ].filter((notice) => notice !== false);
-  const storedSize = resolvePaging({ ...draft.base, search: {} }).pageSize;
   const items = page.data?.items;
   const nextCursor = page.data?.cursor;
 
@@ -409,11 +364,14 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
     void go({ cursor: position > 0 ? visited[position - 1] : undefined });
   };
 
-  /** The page size is a change of a view only: a layout has none. */
+  /** The page size and the filter are changes of a view only: a layout has neither. */
   const onDropChoices = (): void => {
-    const keptSize = draft.base.view === undefined ? chosenSize : undefined;
-    if (chosenSort === undefined && chosenOrder === undefined && chosenSize === keptSize) return;
-    void go({ sort: undefined, order: undefined, pageSize: keptSize });
+    const isView = draft.base.view !== undefined;
+    const keptSize = isView ? undefined : chosenSize;
+    const hasSort = chosenSort !== undefined || chosenOrder !== undefined;
+    const hasFilter = isView && url.filter.state !== 'absent';
+    if (!hasSort && !hasFilter && chosenSize === keptSize) return;
+    void go({ sort: undefined, order: undefined, pageSize: keptSize }, isView ? { hash: '' } : {});
   };
 
   return (
@@ -426,8 +384,19 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
         draft={draft}
         views={views}
         notices={notices}
+        filterMenu={
+          <FilterMenu
+            open={tableFilter.isOpen}
+            onOpenChange={tableFilter.setOpen}
+            triggerRef={tableFilter.triggerRef}
+            blueprint={definition}
+            filter={filter?.state === 'filter' ? filter.filter : undefined}
+            refuse={tableFilter.refuse}
+            onApply={tableFilter.apply}
+          />
+        }
         onOpenView={(id) =>
-          go({ view: id, sort: undefined, order: undefined, pageSize: undefined })
+          go({ view: id, sort: undefined, order: undefined, pageSize: undefined }, { hash: '' })
         }
         onDropChoices={onDropChoices}
         onReload={() =>
@@ -436,67 +405,87 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
             : viewsQuery.refetch({ throwOnError: true })
         }
       />
-      <Table>
-        <TableCaption className="sr-only">{title}</TableCaption>
-        <TableHeader>
-          <TableRow>
-            {columns.map((column) => (
-              <ColumnHeader key={column.id} column={column} paging={paging} onSort={onSort} />
-            ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {items === undefined && (
-            <FullWidthRow columns={columns.length}>
-              <LoadingStatus />
-            </FullWidthRow>
-          )}
-          {items?.length === 0 && (
-            <FullWidthRow columns={columns.length}>{t('table.empty')}</FullWidthRow>
-          )}
-          {items?.map((entity) => (
-            <TableRow key={entity.identifier}>
-              {columns.map((column) => (
-                <TableCell key={column.id}>
-                  <EntityCell
-                    column={column}
-                    entity={entity}
-                    fallbackIcon={definition.icon}
-                    locale={locale}
-                  />
-                </TableCell>
+      {refusal === undefined ? (
+        <>
+          <Table>
+            <TableCaption className="sr-only">{title}</TableCaption>
+            <TableHeader>
+              <TableRow>
+                {columns.map((column) => (
+                  <ColumnHeader key={column.id} column={column} paging={paging} onSort={onSort} />
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {items === undefined && (
+                <FullWidthRow columns={columns.length}>
+                  <LoadingStatus />
+                </FullWidthRow>
+              )}
+              {items?.length === 0 && (
+                <FullWidthRow columns={columns.length}>
+                  {t(filter === undefined ? 'table.empty' : 'table.filter.empty')}
+                </FullWidthRow>
+              )}
+              {items?.map((entity) => (
+                <TableRow key={entity.identifier}>
+                  {columns.map((column) => (
+                    <TableCell key={column.id}>
+                      <EntityCell
+                        column={column}
+                        entity={entity}
+                        fallbackIcon={definition.icon}
+                        locale={locale}
+                      />
+                    </TableCell>
+                  ))}
+                </TableRow>
               ))}
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-      <div className="flex items-center gap-2">
-        <PageSizeSelect
-          value={pageSize}
-          storedSize={storedSize}
-          onChange={(size) => {
-            void go({ pageSize: size });
+            </TableBody>
+          </Table>
+          <div className="flex items-center gap-2">
+            <PageSizeSelect
+              value={pageSize}
+              storedSize={stored.pageSize}
+              onChange={(size) => {
+                void go({ pageSize: size });
+              }}
+            />
+            <div className="ml-auto flex gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={cursor === undefined}
+                onClick={onPrevious}
+              >
+                {t('table.pagination.previous')}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={nextCursor === undefined}
+                onClick={onNext}
+              >
+                {t('table.pagination.next')}
+              </Button>
+            </div>
+          </div>
+        </>
+      ) : (
+        <FilterRefused
+          refusal={refusal}
+          filter={filter}
+          blueprint={definition}
+          isRetrying={page.isFetching}
+          onRetry={() => {
+            void page.refetch();
           }}
+          onEdit={() => {
+            tableFilter.setOpen(true);
+          }}
+          onDrop={tableFilter.drop}
         />
-        <div className="ml-auto flex gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={cursor === undefined}
-            onClick={onPrevious}
-          >
-            {t('table.pagination.previous')}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={nextCursor === undefined}
-            onClick={onNext}
-          >
-            {t('table.pagination.next')}
-          </Button>
-        </div>
-      </div>
+      )}
     </div>
   );
 }
@@ -534,7 +523,7 @@ function PageSizeSelect(props: {
 }
 
 function CatalogTableContent(): React.JSX.Element {
-  // `unknown`: as `useSearch` in `BlueprintTable`.
+  // `unknown`: the hook is typed `any` inside the tree that the router type comes from.
   const params: unknown = useParams({ strict: false });
   const { blueprint } = params as { blueprint: string };
   return <BlueprintTable key={blueprint} blueprint={blueprint} />;

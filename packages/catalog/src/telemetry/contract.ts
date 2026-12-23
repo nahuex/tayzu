@@ -120,6 +120,23 @@ export const SPANS: readonly SpanContract[] = [
     conditionalAttributes: ['tayzu.catalog.result.count'],
   },
   {
+    // 005-search-and-query design, Observability contract: the size of the filter, never its text.
+    name: 'catalog.entity.query',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.page.size',
+      'tayzu.catalog.sort.field',
+      'tayzu.catalog.sort.order',
+    ],
+    // The two counts are absent when the shape of the filter is refused.
+    conditionalAttributes: [
+      'tayzu.catalog.filter.rule.count',
+      'tayzu.catalog.filter.relation.count',
+      'tayzu.catalog.result.count',
+    ],
+  },
+  {
     name: 'catalog.entity.delete',
     kind: 'operation',
     requiredAttributes: [
@@ -290,6 +307,13 @@ export const METRICS: readonly MetricContract[] = [
     instrumentType: 'counter',
     unit: '{failure}',
     attributes: [sharedAttributeKeys.tenantId, 'tayzu.catalog.operation', 'error.type'],
+  },
+  {
+    // 005-search-and-query design, Observability contract: `duration` or `concurrency`.
+    name: 'tayzu.catalog.query.refusals',
+    instrumentType: 'counter',
+    unit: '{query}',
+    attributes: ['tayzu.catalog.query.refusal.reason'],
   },
   {
     name: 'tayzu.catalog.context.rejections',

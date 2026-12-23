@@ -705,6 +705,103 @@ describe('actor parity and the audit trail (task 8.10; spec "Actor attribution a
       });
       expect(integrationSecond).toEqual(userSecond);
     });
+
+    // 005 task 7.2 (design D4, D5): the same context gives the same answer, whatever the actor type.
+    it('the same filtered search gives the same pages, the same "me" and "my teams", and the same refusals (005 task 7.2)', async () => {
+      const tenantId = randomTenantId();
+      const system: CatalogContext = {
+        tenantId,
+        actor: { type: 'system', id: 'seed' },
+        principal: ADMIN_PRINCIPAL,
+      };
+      const schema = { properties: {}, required: [] } as const;
+      const optional = (target: string) => ({ title: { en: target }, target, many: false });
+      for (const [identifier, relations] of [
+        ['_user', {}],
+        ['_team', {}],
+        ['service', { lead: optional('_user'), ownerTeam: optional('_team') }],
+      ] as const) {
+        await blueprintService.create(system, {
+          identifier,
+          title: { en: identifier },
+          schema,
+          relations,
+        });
+      }
+      const create = (
+        blueprint: string,
+        identifier: string,
+        relations: Record<string, string> = {},
+      ) =>
+        entityService.create(system, {
+          blueprint,
+          identifier,
+          title: identifier,
+          spec: { relations },
+        });
+      await create('_user', 'ana@example.com');
+      await create('_team', 'platform');
+      await create('service', 'led', { lead: 'ana@example.com' });
+      await create('service', 'owned', { ownerTeam: 'platform' });
+      await create('service', 'other');
+
+      const me = { context: 'user', property: '$identifier' };
+      const myTeams = { context: 'userTeams', property: '$identifier' };
+      const run = async (kind: ActorKind, userIdentifier: string | undefined) => {
+        const context: CatalogContext = {
+          tenantId,
+          // The same id for each type, so "me" on `$createdBy` is the same, too.
+          actor: { type: kind, id: 'actor-1' },
+          principal: {
+            ...ADMIN_PRINCIPAL,
+            teams: ['platform'],
+            ...(userIdentifier === undefined ? {} : { userIdentifier }),
+          },
+        };
+        const answers: unknown[] = [];
+        for (const [rule, more] of [
+          [{ property: '$identifier', operator: '!=', value: 'other' }, {}],
+          [
+            { property: '$identifier', operator: '!=', value: 'other' },
+            { pageSize: 1, sort: 'title', order: 'desc' },
+          ],
+          [{ relation: 'lead', operator: '=', value: me }, {}],
+          [{ property: '$team', operator: 'in', value: myTeams }, {}],
+          [{ property: '$team', operator: 'notIn', value: myTeams }, {}],
+          [{ property: '$createdBy', operator: '!=', value: me }, {}],
+          [{ property: 'unknown', operator: '=', value: 'x' }, {}],
+        ] as const) {
+          const query = { combinator: 'and', rules: [rule] };
+          answers.push(
+            await entityService.query(context, { blueprint: 'service', query, ...more }).then(
+              (page) => ({ page, found: page.items.map(({ identifier }) => identifier) }),
+              (error: unknown) => {
+                const { code, message, issues, details } = error as Record<string, unknown>;
+                return { code, message, issues, details };
+              },
+            ),
+          );
+        }
+        return answers;
+      };
+
+      for (const userIdentifier of ['ana@example.com', undefined]) {
+        const asUser = await run('user', userIdentifier);
+        const isPerson = userIdentifier !== undefined;
+        expect(asUser).toMatchObject([
+          { found: ['led', 'owned'] },
+          { found: ['owned'], page: { cursor: expect.any(String) as string } },
+          { found: isPerson ? ['led'] : [] },
+          { found: isPerson ? ['owned'] : [] },
+          { found: isPerson ? ['led', 'other'] : [] },
+          { found: isPerson ? ['led', 'other', 'owned'] : [] },
+          { code: 'CATALOG_VALIDATION_FAILED' },
+        ]);
+        for (const kind of ACTOR_KINDS) {
+          expect(await run(kind, userIdentifier), kind).toEqual(asUser);
+        }
+      }
+    });
   });
 
   /**

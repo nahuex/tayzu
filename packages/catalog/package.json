@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./contract": "./src/api/contract-definition.ts"
+    "./contract": "./src/api/contract-definition.ts",
+    "./filter": "./src/domain/filter.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",

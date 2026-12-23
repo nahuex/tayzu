@@ -108,6 +108,10 @@ function NameDialog(props: {
   readonly confirm: string;
   readonly initialName: string;
   readonly offerSharing?: boolean;
+  /** The view is shared, with no question. */
+  readonly isShared?: boolean;
+  /** Who can see a shared view can read the values of its filter, so the dialog says it. */
+  readonly hasFilter?: boolean;
   readonly save: (name: string, shared: boolean) => Promise<SavedView>;
   readonly onSaved: (view: SavedView) => void;
   readonly onClose: () => void;
@@ -153,6 +157,12 @@ function NameDialog(props: {
           <label htmlFor={`${id}-shared`}>{t('table.views.save.shared')}</label>
         </div>
       )}
+      {props.hasFilter === true && (
+        // Always there, so that the text is announced; with no text it takes no room.
+        <div role="status" className="text-sm text-muted-foreground empty:absolute">
+          {(shared || props.isShared === true) && t('table.filter.shared')}
+        </div>
+      )}
     </ActionDialog>
   );
 }
@@ -164,12 +174,12 @@ type OpenDialog =
 export function ViewActions(props: {
   readonly blueprint: string;
   readonly active: SavedView | undefined;
-  /** What the table shows, to be saved. */
-  readonly shown: ViewConfig;
+  /** What the table shows, to be saved. Absent when it cannot be: only a name can change. */
+  readonly shown: ViewConfig | undefined;
   readonly canShare: boolean;
   /** "Update view" can be pressed. */
   readonly canUpdateNow: boolean;
-  readonly onUpdate: (view: SavedView) => void;
+  readonly onUpdate: (view: SavedView, config: ViewConfig) => void;
   readonly onRenamed: (view: SavedView) => void;
   /** Opens a view, or the default. */
   readonly onOpen: (id: string | undefined) => Promise<void>;
@@ -184,12 +194,12 @@ export function ViewActions(props: {
     setDialog(undefined);
   };
 
-  const create = async (name: string, shared: boolean): Promise<SavedView> => {
+  const create = async (config: ViewConfig, name: string, shared: boolean): Promise<SavedView> => {
     const created = await apiClient.views.create({
       blueprint,
       visibility: shared ? 'shared' : 'personal',
       name,
-      config: shown,
+      config,
     });
     await cache.setView(created);
     return created;
@@ -209,7 +219,7 @@ export function ViewActions(props: {
               setDialog({ kind: 'rename', view: active });
             }}
           />
-          {canShare && active.visibility === 'personal' && (
+          {canShare && shown !== undefined && active.visibility === 'personal' && (
             <IconAction
               icon={Share2Icon}
               label={t('table.views.share.open')}
@@ -229,41 +239,44 @@ export function ViewActions(props: {
       )}
       {active?.canUpdate === true && (
         <SteadyButton
-          inactive={!props.canUpdateNow}
+          inactive={!props.canUpdateNow || shown === undefined}
           onClick={() => {
-            props.onUpdate(active);
+            if (shown !== undefined) props.onUpdate(active, shown);
           }}
         >
           {t('table.views.update')}
         </SteadyButton>
       )}
-      <Button
-        type="button"
+      <SteadyButton
         variant="outline"
+        inactive={shown === undefined}
         onClick={() => {
           setDialog({ kind: 'save' });
         }}
       >
         {t('table.views.save.open')}
-      </Button>
-      {dialog?.kind === 'save' && (
+      </SteadyButton>
+      {dialog?.kind === 'save' && shown !== undefined && (
         <NameDialog
           title={t('table.views.save.open')}
           confirm={t('table.views.save.confirm')}
           initialName=""
           offerSharing={canShare}
-          save={create}
+          hasFilter={'filter' in shown}
+          save={(name, shared) => create(shown, name, shared)}
           onSaved={openCreated}
           onClose={close}
           fallbackFocus={fallbackFocus}
         />
       )}
-      {dialog?.kind === 'share' && (
+      {dialog?.kind === 'share' && shown !== undefined && (
         <NameDialog
           title={t('table.views.share.open')}
           confirm={t('table.views.share.confirm')}
           initialName={dialog.view.name}
-          save={(name) => create(name, true)}
+          isShared
+          hasFilter={'filter' in shown}
+          save={(name) => create(shown, name, true)}
           onSaved={openCreated}
           onClose={close}
           fallbackFocus={fallbackFocus}

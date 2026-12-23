@@ -37,6 +37,127 @@
       "moved": "{{column}}, posición {{position}} de {{total}}",
       "discard": "Descartar cambios"
     },
+    "filter": {
+      "open": "Filtrar",
+      "openWithCount": "Filtrar ({{count}})",
+      "match": {
+        "label": "Coincidencia",
+        "and": "Todas estas condiciones",
+        "or": "Cualquiera de estas condiciones"
+      },
+      "condition": "Condición {{number}}",
+      "add": "Agregar condición",
+      "remove": "Quitar condición {{number}}",
+      "apply": "Aplicar",
+      "clear": "Limpiar",
+      "property": "Propiedad",
+      "operator": {
+        "label": "Operador",
+        "is": "es",
+        "isNot": "no es",
+        "in": "es uno de",
+        "notIn": "no es ninguno de",
+        "contains": "contiene",
+        "doesNotContain": "no contiene",
+        "beginsWith": "empieza por",
+        "doesNotBeginWith": "no empieza por",
+        "endsWith": "termina en",
+        "doesNotEndWith": "no termina en",
+        "containsAny": "contiene alguno de",
+        "greater": "es mayor que",
+        "greaterOrEqual": "es mayor o igual que",
+        "less": "es menor que",
+        "lessOrEqual": "es menor o igual que",
+        "after": "es posterior a",
+        "atOrAfter": "es igual o posterior a",
+        "before": "es anterior a",
+        "atOrBefore": "es igual o anterior a",
+        "between": "está dentro de",
+        "notBetween": "no está dentro de",
+        "isEmpty": "está vacío",
+        "isNotEmpty": "no está vacío"
+      },
+      "group": {
+        "spec": "Propiedades",
+        "status": "Estado",
+        "relations": "Relaciones",
+        "meta": "Entidad"
+      },
+      "meta": {
+        "identifier": "Identificador",
+        "title": "Título",
+        "createdAt": "Creado",
+        "updatedAt": "Actualizado",
+        "createdBy": "Creado por",
+        "updatedBy": "Actualizado por",
+        "team": "Equipo"
+      },
+      "value": "Valor",
+      "values": "Valores, uno por línea",
+      "me": "Yo",
+      "myTeams": "Mis equipos",
+      "period": "Período",
+      "from": "Desde",
+      "to": "Hasta",
+      "preset": {
+        "yesterday": "Ayer",
+        "today": "Hoy",
+        "tomorrow": "Mañana",
+        "lastDay": "Las últimas 24 horas",
+        "lastWeek": "Los últimos 7 días",
+        "last2Weeks": "Los últimos 14 días",
+        "lastMonth": "El último mes",
+        "last3Months": "Los últimos 3 meses",
+        "last6Months": "Los últimos 6 meses",
+        "last12Months": "Los últimos 12 meses",
+        "last2Years": "Los últimos 2 años",
+        "last3Years": "Los últimos 3 años",
+        "nextDay": "Las próximas 24 horas",
+        "nextWeek": "Los próximos 7 días",
+        "next2Weeks": "Los próximos 14 días",
+        "nextMonth": "El próximo mes",
+        "next3Months": "Los próximos 3 meses",
+        "next6Months": "Los próximos 6 meses",
+        "next12Months": "Los próximos 12 meses",
+        "custom": "Intervalo personalizado"
+      },
+      "advanced": "Condición avanzada",
+      "problem": {
+        "missing": "\"{{name}}\" ya no existe.",
+        "invalid": "La condición sobre \"{{name}}\" no es válida."
+      },
+      "error": {
+        "property": "Elige una propiedad.",
+        "choice": "Elige un valor.",
+        "text": "Escribe un valor.",
+        "number": "Escribe un número.",
+        "numbers": "Escribe un número por línea.",
+        "date": "Escribe una fecha y hora.",
+        "range": "El final no puede ser anterior al inicio."
+      },
+      "choose": "Elige...",
+      "limit": {
+        "maxListValues": "Escribe {{max}} valores como máximo.",
+        "maxTextLength": "Cada valor puede tener {{max}} caracteres como máximo.",
+        "maxRules": "Un filtro puede tener {{max}} condiciones como máximo, incluidas las anidadas.",
+        "maxRelationRules": "Un filtro puede tener {{max}} condiciones sobre relaciones como máximo.",
+        "other": "El filtro es demasiado grande. Quita algunos valores o una condición."
+      },
+      "empty": "Ninguna entidad coincide con el filtro.",
+      "edit": "Editar filtro",
+      "drop": "Quitar filtro",
+      "retry": "Volver a intentarlo",
+      "refused": {
+        "invalid": "El filtro no es válido, así que no se muestra ninguna entidad.",
+        "slow": "El filtro tarda demasiado. Hazlo más específico y vuelve a intentarlo.",
+        "busy": "Hay demasiadas búsquedas en curso. Espera un momento y vuelve a intentarlo.",
+        "tooLong": "El filtro es demasiado largo para un enlace. Quita algunos valores o una condición."
+      },
+      "save": {
+        "invalid": "El filtro no es válido, así que la vista no se guardó."
+      },
+      "shared": "Todas las personas que pueden ver este blueprint verán los valores del filtro."
+    },
     "layout": {
       "save": "Guardar para todos",
       "loadNewVersion": "Cargar la versión nueva",

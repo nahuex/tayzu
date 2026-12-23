@@ -34,6 +34,17 @@ export interface CatalogLimits {
     defaultLimit: number;
     maxLimit: number;
   };
+  /** 005 design D6. `maxHops` is the total of all the rules. */
+  filter: {
+    maxBytes: number;
+    maxRules: number;
+    maxDepth: number;
+    maxRelationRules: number;
+    maxPathSteps: number;
+    maxHops: number;
+    maxListValues: number;
+    maxTextLength: number;
+  };
   /** 047 design D4; a saved view's config has the same two limits (D5). */
   layout: { maxItems: number; maxBytes: number };
   /** 047 design D5. */
@@ -66,6 +77,16 @@ export const defaultCatalogLimits: CatalogLimits = {
   detach: { maxReferrers: 1000 },
   cursor: { maxLength: 512 },
   search: { minQueryLength: 2, maxQueryLength: 100, defaultLimit: 20, maxLimit: 50 },
+  filter: {
+    maxBytes: 16 * KIB,
+    maxRules: 50,
+    maxDepth: 5,
+    maxRelationRules: 5,
+    maxPathSteps: 5,
+    maxHops: 15,
+    maxListValues: 100,
+    maxTextLength: 256,
+  },
   layout: { maxItems: 256, maxBytes: 64 * KIB },
   savedViews: { maxPersonalPerBlueprint: 50, maxSharedPerBlueprint: 50 },
   appearance: { maxBytes: 8 * KIB },

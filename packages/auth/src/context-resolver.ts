@@ -123,12 +123,15 @@ export interface ResolvedActor {
 
 /**
  * Task 9.5, resolved decision Q26: the host-supplied authorization principal.
- * Filled only here, from the membership row, never from request input.
+ * Filled only here, from the membership row and the `_user` entity, never from
+ * request input.
  */
 export interface ResolvedPrincipal {
   readonly roles: readonly ('admin' | 'member')[];
   readonly teams?: readonly string[];
   readonly moderatedBlueprints?: readonly string[];
+  /** The caller's `_user` entity (005 D4); absent for every machine credential. */
+  readonly userIdentifier?: string;
 }
 
 export interface ResolvedContext {
@@ -375,10 +378,12 @@ async function readHumanState(
   });
 }
 
-/** design Q34, D8: the `_user` entity's teams and moderated blueprints. */
+/** design Q34, D8: the `_user` entity's teams and moderated blueprints, and its identifier (005 D4). */
 interface UserEntityGrants {
   readonly teams: readonly string[];
   readonly moderatedBlueprints: readonly string[];
+  /** Absent when the entity does not exist. */
+  readonly userIdentifier?: string;
 }
 
 function stringsOf(value: unknown): string[] {
@@ -388,7 +393,7 @@ function stringsOf(value: unknown): string[] {
 /**
  * Reads the caller's `_user` entity (identifier = the user's email) and its
  * `teams` relation under the caller's tenant. An absent entity means no
- * grants; a read failure throws, and the caller fails closed.
+ * grants and no identifier; a read failure throws, and the caller fails closed.
  */
 async function readUserEntityGrants(
   pool: ReturnType<typeof createPool>,
@@ -422,6 +427,7 @@ async function readUserEntityGrants(
     return {
       teams: teams.rows.map((team) => team.identifier),
       moderatedBlueprints: stringsOf(properties?.['moderatedBlueprints']),
+      userIdentifier: email,
     };
   });
 }
@@ -863,8 +869,7 @@ export function createContextResolver(options: ContextResolverOptions): ContextR
         actor,
         principal: {
           roles: [toCerbosRole(memberRole)],
-          teams: grants.teams,
-          moderatedBlueprints: grants.moderatedBlueprints,
+          ...grants,
         },
       };
     } catch {

@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./semconv": "./src/semconv.ts"
+    "./semconv": "./src/semconv.ts",
+    "./stacktrace": "./src/stacktrace.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",

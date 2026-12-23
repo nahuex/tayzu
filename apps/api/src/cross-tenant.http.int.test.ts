@@ -565,6 +565,48 @@ describe('cross-tenant requests over HTTP, called by the admin of t1 (task 14.8)
     }
   }, 120_000);
 
+  // ---- The filtered search of one blueprint (005 task 7.1) ----------------------------------
+
+  it('POST /v1/blueprints/{blueprint}/entities/search never tells what another tenant has', async () => {
+    const { t1, t2 } = await twoTenants();
+    const url = (blueprint: string) => `/v1/blueprints/${blueprint}/entities/search`;
+    const pointsAt = (value: string) => ({
+      query: { combinator: 'and', rules: [{ relation: 'uses', operator: '=', value }] },
+    });
+    const service = {
+      identifier: 'service',
+      title: { en: 'Service' },
+      schema: { properties: {}, required: [] },
+      relations: { uses: { title: { en: 'Uses' }, target: 'service', many: false } },
+    };
+    ok(await send(t2.cookie, 'POST', '/v1/blueprints', service));
+    for (const [identifier, relations] of [
+      ['secret', {}],
+      ['api', { uses: 'secret' }],
+    ] as const) {
+      const entity = { identifier, title: identifier, spec: { relations } };
+      ok(await send(t2.cookie, 'POST', '/v1/blueprints/service/entities', entity));
+    }
+    const found = await send(t2.cookie, 'POST', url('service'), pointsAt('secret'));
+    ok(found);
+    expect(found.json['items'], 'not vacuous').toMatchObject([{ identifier: 'api' }]);
+
+    // The blueprint of the other tenant is not found...
+    expectLikeUnknown(
+      await send(t1.cookie, 'POST', url('service'), pointsAt('secret')),
+      await send(t1.cookie, 'POST', url('missing'), pointsAt('secret')),
+    );
+
+    // ...and with the same blueprint, an entity of the other tenant is like a missing one.
+    ok(await send(t1.cookie, 'POST', '/v1/blueprints', service));
+    const foreign = await send(t1.cookie, 'POST', url('service'), pointsAt('secret'));
+    ok(foreign);
+    expect(foreign.json).toEqual({ items: [] });
+    expect(foreign.body).toBe(
+      (await send(t1.cookie, 'POST', url('service'), pointsAt('no-such-entity'))).body,
+    );
+  }, 120_000);
+
   // ---- The customization of the catalog (047 task 9.2) --------------------------------------
 
   it("Another tenant's customization is not found", async () => {

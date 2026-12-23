@@ -147,6 +147,12 @@ const OPERATIONS: readonly OperationExpectation[] = [
       { name: 'cursor' },
     ],
   },
+  // 005-search-and-query task 6.5 (design D5).
+  {
+    operationId: 'entities.query',
+    method: 'post',
+    path: '/v1/blueprints/{blueprint}/entities/search',
+  },
   // 047-catalog-ui-customization task 9.1 (design D4 to D6).
   {
     operationId: 'layouts.get',
@@ -355,6 +361,53 @@ describe('entities.list sorting in the contract (003 task 3.3, design D6)', () =
   });
 });
 
+describe('entities.query in the contract (005 task 6.5, design D5)', () => {
+  const path = `${ENTITIES_LIST_PATH}/search`;
+
+  async function loadOperation(): Promise<Record<string, unknown>> {
+    const document = await generateOpenApiDocument(catalogContract);
+    const operation = (document.paths?.[path] as Record<string, unknown> | undefined)?.['post'];
+    expect(isPlainObject(operation), `POST ${path} must exist`).toBe(true);
+    return operation as Record<string, unknown>;
+  }
+
+  it('takes the blueprint from the path, and only optional, known fields in the body', async () => {
+    const operation = await loadOperation();
+    expect(operation['parameters']).toMatchObject([
+      { name: 'blueprint', in: 'path', required: true },
+    ]);
+
+    const { content } = operation['requestBody'] as {
+      content: Record<string, { schema: Record<string, unknown> }>;
+    };
+    const schema = content['application/json']?.schema ?? {};
+    const properties = schema['properties'] as Record<string, Record<string, unknown>>;
+    expect(Object.keys(properties).sort()).toEqual([
+      'cursor',
+      'order',
+      'pageSize',
+      'query',
+      'sort',
+      'timeZone',
+    ]);
+    expect(schema['additionalProperties'], 'an unknown key is refused').toBe(false);
+    expect(schema['required'] ?? []).toEqual([]);
+    expect(properties['sort']?.['enum']).toEqual(['identifier', 'title', 'updatedAt']);
+    expect(properties['order']?.['enum']).toEqual(['asc', 'desc']);
+    expect(properties['pageSize']?.['type']).toBe('integer');
+    for (const name of ['cursor', 'timeZone']) {
+      expect(properties[name]?.['type'], name).toBe('string');
+    }
+  });
+
+  it('answers as entities.list, and needs no step-up', async () => {
+    const operation = await loadOperation();
+    const list = await loadGetOperation(ENTITIES_LIST_PATH);
+    expect(okResponseSchema(operation)).toEqual(okResponseSchema(list));
+    expect(operation['x-tayzu-risk']).toBeUndefined();
+  });
+});
+
 describe('search.entities in the contract (003 task 3.3, design D5)', () => {
   const label = `GET ${SEARCH_ENTITIES_PATH} (search.entities)`;
 
@@ -554,6 +607,34 @@ describe('the customization operations in the contract (047 task 9.1)', () => {
     const schema = okResponseSchema(await loadOperation(operationId));
 
     expect(Object.keys(schema['properties'] ?? {}).sort()).toEqual(fields);
+  });
+
+  it('the config of a view has an optional `filter`, in and out (005 task 8.2)', async () => {
+    const configOf = (schema: unknown) => {
+      const { config } = (schema as { properties: { config: Record<string, unknown> } }).properties;
+      return {
+        fields: Object.keys(config['properties'] ?? {}).sort(),
+        required: sortedStrings(config['required']),
+      };
+    };
+    const expected = {
+      fields: ['columns', 'filter', 'formatVersion', 'pageSize', 'sort'],
+      required: ['formatVersion'],
+    };
+
+    for (const operationId of ['views.create', 'views.update']) {
+      const body = (await loadOperation(operationId))['requestBody'] as {
+        content: Record<string, { schema: unknown }>;
+      };
+      expect(configOf(body.content['application/json']?.schema), operationId).toEqual(expected);
+    }
+    for (const operationId of ['views.get', 'views.create', 'views.update']) {
+      const schema = okResponseSchema(await loadOperation(operationId));
+      expect(configOf(schema), operationId).toEqual(expected);
+    }
+    const list = okResponseSchema(await loadOperation('views.list'));
+    const { items } = list['properties'] as { items: { items: unknown } };
+    expect(configOf(items.items), 'views.list').toEqual(expected);
   });
 
   it('a listed view has the fields of a view, and so never its owner', async () => {

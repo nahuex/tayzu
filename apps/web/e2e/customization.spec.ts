@@ -4,9 +4,9 @@
  * CSP violation, a console error, an undeclared error answer or a request to another
  * origin). The accessibility of the same pages is in `a11y.spec.ts`.
  *
- * Everything is saved in the customization tenant of `fixtures/seed.ts`, which no other
- * spec reads, and each test has a blueprint of its own. Its columns, in the authored
- * order, are in `ALL_COLUMNS`.
+ * Everything is saved in the customization tenant of `fixtures/seed.ts`, whose other
+ * readers are `a11y.spec.ts` and `filter.spec.ts`, and each test has a blueprint of its own.
+ * Its columns, in the authored order, are in `ALL_COLUMNS`.
  */
 import { randomUUID } from 'node:crypto';
 

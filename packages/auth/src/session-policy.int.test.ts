@@ -347,11 +347,13 @@ describe('resolveContext: 12-hour idle timeout (task 3.2, design D3)', () => {
     readonly token: string;
     readonly userId: string;
     readonly organizationId: string;
+    readonly email: string;
   }> {
+    const email = randomEmail();
     const tenant = await bootstrapTestTenant(auth, {
       pool: testAppPool(),
       name: TEST_USER_NAME,
-      email: randomEmail(),
+      email,
       password: TEST_PASSWORD,
       organizationName: 'Session Policy Test Org',
       organizationSlug: randomSlug(),
@@ -363,6 +365,7 @@ describe('resolveContext: 12-hour idle timeout (task 3.2, design D3)', () => {
       token: tenant.token,
       userId: tenant.userId,
       organizationId: tenant.organizationId,
+      email,
     };
   }
 
@@ -441,7 +444,12 @@ describe('resolveContext: 12-hour idle timeout (task 3.2, design D3)', () => {
       tenantId: session.organizationId,
       actor: { type: 'user', id: session.userId },
       // Task 9.5, Q26: the organization creator is the `owner` -> `admin`.
-      principal: { roles: ['admin'], teams: [], moderatedBlueprints: [] },
+      principal: {
+        roles: ['admin'],
+        teams: [],
+        moderatedBlueprints: [],
+        userIdentifier: session.email,
+      },
     });
   });
 });
@@ -651,7 +659,12 @@ describe('changePassword revokes other sessions (task 3.3, design D3)', () => {
       tenantId: organization.id,
       actor: { type: 'user', id: adminUser.userId },
       // Task 9.5, Q26: the organization creator is the `owner` -> `admin`.
-      principal: { roles: ['admin'], teams: [], moderatedBlueprints: [] },
+      principal: {
+        roles: ['admin'],
+        teams: [],
+        moderatedBlueprints: [],
+        userIdentifier: email,
+      },
     });
 
     // Discard whatever admin-user-creation/organization-creation/sign-in emitted: only
@@ -811,11 +824,13 @@ describe('session.updateAge is one hour (task 26.6, design Q69, Q7)', () => {
     readonly token: string;
     readonly userId: string;
     readonly organizationId: string;
+    readonly email: string;
   }> {
+    const email = randomEmail();
     const tenant = await bootstrapTestTenant(auth, {
       pool: testAppPool(),
       name: TEST_USER_NAME,
-      email: randomEmail(),
+      email,
       password: TEST_PASSWORD,
       organizationName: 'Session Update Age Test Org',
       organizationSlug: randomSlug(),
@@ -826,6 +841,7 @@ describe('session.updateAge is one hour (task 26.6, design Q69, Q7)', () => {
       token: tenant.token,
       userId: tenant.userId,
       organizationId: tenant.organizationId,
+      email,
     };
   }
 
@@ -846,7 +862,12 @@ describe('session.updateAge is one hour (task 26.6, design Q69, Q7)', () => {
     const expected = {
       tenantId: session.organizationId,
       actor: { type: 'user', id: session.userId },
-      principal: { roles: ['admin'], teams: [], moderatedBlueprints: [] },
+      principal: {
+        roles: ['admin'],
+        teams: [],
+        moderatedBlueprints: [],
+        userIdentifier: session.email,
+      },
     };
 
     // GIVEN a session used about once an hour (every gap is 61 minutes, well

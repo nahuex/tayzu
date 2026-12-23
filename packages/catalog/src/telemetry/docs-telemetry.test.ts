@@ -156,4 +156,11 @@ describe('docs/catalog/catalog-core.md, "## Telemetry" section (task 10.4)', () 
   it('lists the tayzu.catalog.operation value `entity.search`, backtick-quoted, in the "## Telemetry" section (003 task 3.7)', () => {
     expect(section).toContain('`entity.search`');
   });
+
+  // 005 task 6.7: the value `entity.query` of the existing metric, and the reasons of the new one.
+  it('lists the operation `entity.query` and the refusal reasons `duration` and `concurrency` (005 task 6.7)', () => {
+    for (const value of ['entity.query', 'duration', 'concurrency']) {
+      expect(section).toContain(`\`${value}\``);
+    }
+  });
 });

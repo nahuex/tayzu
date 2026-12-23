@@ -11,6 +11,8 @@ import {
   parseLabel,
   parseObject,
 } from './customization-document.js';
+import { withIssuePaths } from './errors.js';
+import { parseFilter, type Filter } from './filter.js';
 import {
   knownColumns,
   parseLayoutItems,
@@ -23,7 +25,7 @@ import {
 import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
 import { UUID_PATTERN } from './pagination.js';
 
-/** Lets a later change add to the config, such as the filters of `005`. */
+/** Lets a later change replace the shape of the config. */
 const FORMAT_VERSION = 1;
 
 const NAME_MAX_LENGTH = 80;
@@ -33,7 +35,12 @@ export interface SavedViewConfig {
   columns?: LayoutItem[];
   sort?: LayoutSort;
   pageSize?: number;
+  /** As written: its presets and contextual values are resolved by each search. */
+  filter?: Filter;
 }
+
+/** A config whose filter is not checked: from the caller, or from a stored row. */
+export type UncheckedSavedViewConfig = Omit<SavedViewConfig, 'filter'> & { filter?: unknown };
 
 export function parseSavedViewId(input: unknown): string {
   if (typeof input !== 'string' || !UUID_PATTERN.test(input)) {
@@ -66,11 +73,12 @@ export function parseSavedViewConfig(
   limits: CatalogLimits = defaultCatalogLimits,
 ): SavedViewConfig {
   const document = parseDocument(input, 'layout', limits);
-  const { formatVersion, columns, sort, pageSize } = parseObject(document, '', [
+  const { formatVersion, columns, sort, pageSize, filter } = parseObject(document, '', [
     'formatVersion',
     'columns',
     'sort',
     'pageSize',
+    'filter',
   ]);
   if (formatVersion !== FORMAT_VERSION) {
     invalidField('/formatVersion', 'Format version is not supported');
@@ -80,23 +88,31 @@ export function parseSavedViewConfig(
     ...(columns !== undefined && { columns: parseLayoutItems(columns, '/columns', limits) }),
     ...(sort !== undefined && { sort: parseLayoutSort(sort, '/sort') }),
     ...(pageSize !== undefined && { pageSize: parsePageSize(pageSize, limits) }),
+    ...(filter !== undefined && {
+      filter: withIssuePaths(
+        (path) => `/filter${path}`,
+        () => parseFilter(filter, limits),
+      ),
+    }),
   };
 }
 
 /**
  * A stored config without the columns the blueprint no longer has. It never
  * throws: the row is read as untrusted, so a malformed part counts as absent.
+ * The filter is the exception, because a view without it would show everything.
  */
 export function resolveSavedViewConfig(
   stored: unknown,
   blueprint: LayoutBlueprint,
-): SavedViewConfig {
-  const { columns, sort: storedSort, pageSize } = isRecord(stored) ? stored : {};
+): UncheckedSavedViewConfig {
+  const { columns, sort: storedSort, pageSize, filter } = isRecord(stored) ? stored : {};
   const sort = resolveSort(storedSort);
   return {
     formatVersion: FORMAT_VERSION,
     ...(Array.isArray(columns) && { columns: knownColumns(columns, blueprint) }),
     ...(sort && { sort }),
     ...(isPageSize(pageSize) && { pageSize }),
+    ...(filter !== undefined && { filter }),
   };
 }

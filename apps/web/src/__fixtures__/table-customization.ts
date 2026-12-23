@@ -84,7 +84,11 @@ const text = (title: string) => ({ type: 'string', title: { en: title } });
 const CATALOG = {
   blueprints: [
     blueprintFixture('service', 'Service', {
-      properties: { tier: text('Tier'), language: text('Language'), url: text('URL') },
+      properties: {
+        tier: { ...text('Tier'), enum: ['critical', 'high', 'low'] },
+        language: text('Language'),
+        url: text('URL'),
+      },
     }),
     blueprintFixture('deployment', 'Deployment', { properties: { stage: text('Stage') } }),
   ],
@@ -164,6 +168,7 @@ export function savedView(id: string, name: string, extra: Partial<SavedView> = 
 
 export type Operation =
   | 'entities.list'
+  | 'entities.query'
   | 'layouts.get'
   | 'layouts.set'
   | 'layouts.reset'
@@ -183,6 +188,7 @@ export interface Call {
 
 const OPERATIONS: Readonly<Partial<Record<string, Operation>>> = {
   'GET entities': 'entities.list',
+  'POST entities/search': 'entities.query',
   'GET layout': 'layouts.get',
   'PUT layout': 'layouts.set',
   'DELETE layout': 'layouts.reset',
@@ -211,6 +217,27 @@ export function apiError(status: number, code: string, path?: string): Response 
   });
 }
 
+/** A limit that was exceeded, as the API sends it (005 design D5). */
+export function limitError(limit: string): Response {
+  return json(422, {
+    defined: false,
+    code: 'CATALOG_LIMIT_EXCEEDED',
+    status: 422,
+    message: SERVER_TEXT,
+    data: { details: { limit } },
+  });
+}
+
+/** What `jsonb` gives back: the same document, with its keys by length and then by name. */
+function storedAsJsonb<T>(document: T): T {
+  if (typeof document !== 'object' || document === null) return document;
+  if (Array.isArray(document)) return document.map(storedAsJsonb) as T;
+  const entries = Object.entries(document)
+    .sort(([a], [b]) => a.length - b.length || (a < b ? -1 : 1))
+    .map(([key, value]) => [key, storedAsJsonb<unknown>(value)]);
+  return Object.fromEntries(entries) as T;
+}
+
 /**
  * The API of a signed-in member, over the `service` and `deployment` blueprints. Its writes
  * change what the next reads answer. A view that is not the caller's is one this server
@@ -221,9 +248,11 @@ export function createTableServer(
     layout?: Partial<LayoutAnswer>;
     views?: readonly SavedView[];
     /** Answers an operation instead of the server; `undefined` keeps its own answer. */
-    override?: (operation: Operation) => Response | Promise<Response> | undefined;
+    override?: (operation: Operation, call: Call) => Response | Promise<Response> | undefined;
     /** Every first page has a next one. */
     paged?: boolean;
+    /** The identifiers of the entities that a search finds; `api` only without it. */
+    matches?: (query: unknown) => readonly string[];
   } = {},
 ) {
   const base = createCatalogServer(CATALOG);
@@ -243,6 +272,15 @@ export function createTableServer(
         if (options.paged !== true || call.search.cursor !== undefined) return base.fetch(request);
         const items = CATALOG.entities.filter((item) => item.blueprint === target);
         return json(200, { items, cursor: 'second-page' });
+      }
+      case 'entities.query': {
+        const { query, cursor } = call.body as { query?: unknown; cursor?: string };
+        const found = options.matches?.(query) ?? ['api'];
+        const items = CATALOG.entities.filter(
+          (item) => item.blueprint === target && found.includes(item.identifier),
+        );
+        const hasNext = options.paged === true && cursor === undefined;
+        return json(200, { items, ...(hasNext ? { cursor: 'second-page' } : {}) });
       }
       case 'layouts.get':
         return json(
@@ -273,14 +311,16 @@ export function createTableServer(
         return view(target, (found) => json(200, found));
       case 'views.create': {
         const input = call.body as Pick<SavedView, 'name' | 'visibility' | 'config'>;
-        const created = savedView(CREATED_ID, input.name, { ...input, version: 1 });
+        const config = storedAsJsonb(input.config);
+        const created = savedView(CREATED_ID, input.name, { ...input, config, version: 1 });
         views = [...views, created];
         return json(200, created);
       }
       case 'views.update':
         return view(target, (found) => {
           const { name, config } = call.body as Pick<SavedView, 'name' | 'config'>;
-          const updated = { ...found, name, config, version: found.version + 1 };
+          const version = found.version + 1;
+          const updated = { ...found, name, config: storedAsJsonb(config), version };
           views = views.map((item) => (item.id === target ? updated : item));
           return json(200, updated);
         });
@@ -295,7 +335,8 @@ export function createTableServer(
   const fetch = async (input: Request, init?: RequestInit): Promise<Response> => {
     const request = new Request(input, init);
     const { pathname, searchParams } = new URL(request.url);
-    const onBlueprint = /^\/v1\/blueprints\/([^/]+)\/(entities|layout|views)$/.exec(pathname);
+    const onBlueprint =
+      /^\/v1\/blueprints\/([^/]+)\/(entities|entities\/search|layout|views)$/.exec(pathname);
     const onView = /^\/v1\/views\/([^/]+)$/.exec(pathname);
     const operation = OPERATIONS[`${request.method} ${onView ? 'view' : (onBlueprint?.[2] ?? '')}`];
     if (operation === undefined) return base.fetch(request);
@@ -307,7 +348,7 @@ export function createTableServer(
       body: body === '' ? undefined : (JSON.parse(body) as unknown),
     };
     calls.push(call);
-    return options.override?.(operation) ?? answer(call, request);
+    return options.override?.(operation, call) ?? answer(call, request);
   };
 
   return {
@@ -318,7 +359,12 @@ export function createTableServer(
       calls
         .filter((call) => call.operation === 'entities.list' && call.target === 'service')
         .map((call) => call.search),
-    writes: (): Call[] => calls.filter((call) => !/\.(get|list)$/.test(call.operation)),
+    /** The body of every `entities.query` of `service`, in order. */
+    searches: (): unknown[] =>
+      calls
+        .filter((call) => call.operation === 'entities.query' && call.target === 'service')
+        .map((call) => call.body),
+    writes: (): Call[] => calls.filter((call) => !/\.(get|list|query)$/.test(call.operation)),
     /** Another person saves the layout. */
     changeLayout: (next: Layout): void => {
       layout = { ...layout, layout: next, version: (layout.version ?? 0) + 1 };
@@ -334,13 +380,15 @@ export type TableServer = ReturnType<typeof createTableServer>;
 /** Longer than the query client's one retry of a 5xx. */
 export const WAIT = { timeout: 4000 };
 
-export async function openTable(path: string, server: TableServer) {
+/** Opens the table, and waits for the entity `row`. */
+export async function openTable(path: string, server: Pick<TableServer, 'fetch'>, row = 'worker') {
   const user = userEvent.setup();
   const { history } = await renderCatalogApp(path, server);
   await screen.findByRole('table', { name: 'Service' }, WAIT);
-  await screen.findByRole('link', { name: 'worker' }, WAIT);
+  await screen.findByRole('link', { name: row }, WAIT);
   return {
     user,
+    history,
     urlSearch: (): Record<string, string> =>
       Object.fromEntries(new URLSearchParams(history.location.search)),
   };

@@ -61,7 +61,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 import { codeLines, selectedIds, SWITCH_POLICY } from './__fixtures__/infra-check-selection.js';
 
@@ -463,7 +463,8 @@ interface Rehearsal {
 
 const scratchDirs: string[] = [];
 
-afterEach(() => {
+// Not `afterEach`: it would delete the repository a concurrent test is still scanning.
+afterAll(() => {
   for (const dir of scratchDirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
@@ -721,8 +722,8 @@ describe('The static checks pass with the workloads enabled (049 task 2.8, D4, Q
 
       const { code, output } = await repo.run({ realDocker: true });
 
-      expect(code).not.toBe(0);
-      expect(failures(output)).toEqual([
+      expect(code, output.slice(-2000)).not.toBe(0);
+      expect(failures(output), output.slice(-2000)).toEqual([
         expect.stringMatching(/^TAYZU_APP_006 module\.containers\.azurerm_container_app\.api\b/),
       ]);
     },

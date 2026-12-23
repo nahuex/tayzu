@@ -509,6 +509,24 @@ describe('the Visma Connect step-up dialog with a reauthorizationUrl', () => {
     expect(navigateToExternal).toHaveBeenCalledTimes(1);
   });
 
+  it('never stores the filter of the table, which is after the # (005 D7)', async () => {
+    const user = userEvent.setup();
+    const server = createFakeServer({ reauthorizationUrl: REAUTHORIZATION_URL });
+    const filter = '{"combinator":"and","rules":[{"property":"$createdBy","operator":"isEmpty"}]}';
+    const { dialog } = await openStepUp(
+      user,
+      `/catalog/service?sort=title#filter=${encodeURIComponent(filter)}`,
+      'catalogTable',
+      server,
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: CONTINUE }));
+
+    expect(entriesOf(window.sessionStorage)).toEqual([
+      [RETURN_TO_KEY, '/catalog/service?sort=title'],
+    ]);
+  });
+
   it('never stores the search query: from /search?q= it stores /search', async () => {
     const user = userEvent.setup();
     const server = createFakeServer({ reauthorizationUrl: REAUTHORIZATION_URL });

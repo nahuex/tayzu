@@ -44,6 +44,7 @@ is called in-process only; it is not served over the network until 002
 | `blueprints.delete`    | `DELETE /v1/blueprints/{blueprint}`                                                            | high |
 | `entities.create`      | `POST /v1/blueprints/{blueprint}/entities`                                                     |      |
 | `entities.list`        | `GET /v1/blueprints/{blueprint}/entities?pageSize=&cursor=`                                    |      |
+| `entities.query`       | `POST /v1/blueprints/{blueprint}/entities/search`                                              |      |
 | `entities.get`         | `GET /v1/blueprints/{blueprint}/entities/{entity}`                                             |      |
 | `entities.upsert`      | `PUT /v1/blueprints/{blueprint}/entities/{entity}`                                             |      |
 | `entities.delete`      | `DELETE /v1/blueprints/{blueprint}/entities/{entity}?detachReferences=`                        | high |
@@ -67,6 +68,9 @@ is called in-process only; it is not served over the network until 002
   `expectedVersion`.
 - A saved view is `personal` or `shared`. Another person's personal view is
   `CATALOG_NOT_FOUND`, also for an administrator. No answer names the owner.
+- The `config` of a saved view may have a `filter`, in the language of
+  `entities.query`. Every save checks it against the blueprint, and a read
+  returns it as stored, even when the blueprint has changed since.
 - The name of a saved view, the texts and the icon of the appearance, and the
   `icon` of a property need one visible character. They refuse the characters
   that hide or turn text, U+202A to U+202E, U+2066 to U+2069, U+200B, U+2060 and
@@ -160,35 +164,36 @@ Every operation span carries these common attributes: `tayzu.tenant.id`, `tayzu.
 operations set the span status to `ERROR`, with `error.type` set to the
 catalog error code, or to `internal` for unexpected errors.
 
-| Span                                    | Kind      | Required attributes                                                                                                                       | Conditional attributes                        |
-| --------------------------------------- | --------- | ----------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `catalog.blueprint.create`              | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
-| `catalog.blueprint.get`                 | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
-| `catalog.blueprint.list`                | operation | `tayzu.catalog.page.size`                                                                                                                 | `tayzu.catalog.result.count`                  |
-| `catalog.blueprint.update`              | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.compatibility.violation.count` |
-| `catalog.blueprint.delete`              | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
-| `catalog.entity.create`                 | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`                                                                   | `tayzu.catalog.relation.target.count`         |
-| `catalog.entity.upsert`                 | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.upsert.mode`                                      | `tayzu.catalog.mutation`                      |
-| `catalog.entity.get`                    | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`                                                                   | —                                             |
-| `catalog.entity.list`                   | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.page.size`, `tayzu.catalog.sort.field`, `tayzu.catalog.sort.order`                   | `tayzu.catalog.result.count`                  |
-| `catalog.entity.search`                 | operation | `tayzu.catalog.search.query_length`, `tayzu.catalog.page.size`                                                                            | `tayzu.catalog.result.count`                  |
-| `catalog.entity.delete`                 | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.detach_references`                                | `tayzu.catalog.detached.count`                |
-| `catalog.entity.status.write`           | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.status.source`                                    | `tayzu.catalog.relation.target.count`         |
-| `catalog.entity.related.list`           | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.related.direction`, `tayzu.catalog.related.scope` | `tayzu.catalog.result.count`                  |
-| `catalog.layout.get`                    | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
-| `catalog.layout.set`                    | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
-| `catalog.layout.reset`                  | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
-| `catalog.view.list`                     | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | —                                             |
-| `catalog.view.get`                      | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.view.visibility`               |
-| `catalog.view.create`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.view.visibility`               |
-| `catalog.view.update`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.view.visibility`               |
-| `catalog.view.delete`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.view.visibility`               |
-| `catalog.appearance.get`                | operation | —                                                                                                                                         | —                                             |
-| `catalog.appearance.set`                | operation | —                                                                                                                                         | —                                             |
-| `catalog.schema.compile`                | child     | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.blueprint.version`                                                                   | —                                             |
-| `catalog.blueprint.compatibility_check` | child     | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.compatibility.entities_checked`                                                      | `tayzu.catalog.compatibility.violation.count` |
-| `catalog.entity.validate`               | child     | `tayzu.catalog.blueprint.identifier`                                                                                                      | `tayzu.catalog.validation.issue.count`        |
-| `catalog.relations.resolve`             | child     | `tayzu.catalog.relation.target.count`                                                                                                     | `tayzu.catalog.relation.missing.count`        |
+| Span                                    | Kind      | Required attributes                                                                                                                                                                               | Conditional attributes                        |
+| --------------------------------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `catalog.blueprint.create`              | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | —                                             |
+| `catalog.blueprint.get`                 | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | —                                             |
+| `catalog.blueprint.list`                | operation | `tayzu.catalog.page.size`                                                                                                                                                                         | `tayzu.catalog.result.count`                  |
+| `catalog.blueprint.update`              | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | `tayzu.catalog.compatibility.violation.count` |
+| `catalog.blueprint.delete`              | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | —                                             |
+| `catalog.entity.create`                 | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`                                                                                                                           | `tayzu.catalog.relation.target.count`         |
+| `catalog.entity.upsert`                 | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.upsert.mode`                                                                                              | `tayzu.catalog.mutation`                      |
+| `catalog.entity.get`                    | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`                                                                                                                           | —                                             |
+| `catalog.entity.list`                   | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.page.size`, `tayzu.catalog.sort.field`, `tayzu.catalog.sort.order`                                                                           | `tayzu.catalog.result.count`                  |
+| `catalog.entity.search`                 | operation | `tayzu.catalog.search.query_length`, `tayzu.catalog.page.size`                                                                                                                                    | `tayzu.catalog.result.count`                  |
+| `catalog.entity.query`                  | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.page.size`, `tayzu.catalog.sort.field`, `tayzu.catalog.sort.order`, `tayzu.catalog.filter.rule.count`, `tayzu.catalog.filter.relation.count` | `tayzu.catalog.result.count`                  |
+| `catalog.entity.delete`                 | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.detach_references`                                                                                        | `tayzu.catalog.detached.count`                |
+| `catalog.entity.status.write`           | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.status.source`                                                                                            | `tayzu.catalog.relation.target.count`         |
+| `catalog.entity.related.list`           | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.related.direction`, `tayzu.catalog.related.scope`                                                         | `tayzu.catalog.result.count`                  |
+| `catalog.layout.get`                    | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | —                                             |
+| `catalog.layout.set`                    | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | —                                             |
+| `catalog.layout.reset`                  | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | —                                             |
+| `catalog.view.list`                     | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | —                                             |
+| `catalog.view.get`                      | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | `tayzu.catalog.view.visibility`               |
+| `catalog.view.create`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | `tayzu.catalog.view.visibility`               |
+| `catalog.view.update`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | `tayzu.catalog.view.visibility`               |
+| `catalog.view.delete`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | `tayzu.catalog.view.visibility`               |
+| `catalog.appearance.get`                | operation | —                                                                                                                                                                                                 | —                                             |
+| `catalog.appearance.set`                | operation | —                                                                                                                                                                                                 | —                                             |
+| `catalog.schema.compile`                | child     | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.blueprint.version`                                                                                                                           | —                                             |
+| `catalog.blueprint.compatibility_check` | child     | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.compatibility.entities_checked`                                                                                                              | `tayzu.catalog.compatibility.violation.count` |
+| `catalog.entity.validate`               | child     | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | `tayzu.catalog.validation.issue.count`        |
+| `catalog.relations.resolve`             | child     | `tayzu.catalog.relation.target.count`                                                                                                                                                             | `tayzu.catalog.relation.missing.count`        |
 
 `catalog.entity.list` records its sort as `tayzu.catalog.sort.field`
 (`identifier`, `title` or `updated_at`) and `tayzu.catalog.sort.order` (`asc` or
@@ -199,6 +204,13 @@ as `tayzu.catalog.page.size`, and the number of results as
 `tayzu.catalog.result.count`, which is 0 when the authorization plan denies
 everything. A rejected search records the first two too. The query text and the
 titles of the results never reach any signal.
+
+`catalog.entity.query` records its sort as the list does, and the size of its
+filter: the number of rules, groups included, as
+`tayzu.catalog.filter.rule.count`, and how many of them follow a relation as
+`tayzu.catalog.filter.relation.count`. Both are 0 without a filter, and absent
+when the filter could not be read. Property names, values and identifiers of a
+filter never reach any signal.
 
 The spans of one saved view record its visibility (`personal` or `shared`) as
 `tayzu.catalog.view.visibility` once the view is known, so a view that is not
@@ -219,8 +231,12 @@ keep their paths and identifiers.
 
 Each metric carries only the attributes listed here. Entity identifiers and
 actor IDs are never metric attributes. The value of `tayzu.catalog.operation` is
-the operation name without the `catalog.` prefix, such as `entity.list` or
-`entity.search`.
+the operation name without the `catalog.` prefix, such as `entity.list`,
+`entity.query` or `entity.search`.
+
+`tayzu.catalog.query.refusals` counts the filtered searches that were refused to
+protect the database. `tayzu.catalog.query.refusal.reason` is `duration` (over
+its time limit) or `concurrency` (too many at once for the caller or the tenant).
 
 | Metric                                  | Instrument | Unit          | Allowed attributes                                                                                      |
 | --------------------------------------- | ---------- | ------------- | ------------------------------------------------------------------------------------------------------- |
@@ -228,6 +244,7 @@ the operation name without the `catalog.` prefix, such as `entity.list` or
 | `tayzu.catalog.entity.mutations`        | counter    | `{mutation}`  | `tayzu.tenant.id`, `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.mutation`, `tayzu.actor.type`   |
 | `tayzu.catalog.blueprint.mutations`     | counter    | `{mutation}`  | `tayzu.tenant.id`, `tayzu.catalog.mutation`, `tayzu.actor.type`                                         |
 | `tayzu.catalog.validation.failures`     | counter    | `{failure}`   | `tayzu.tenant.id`, `tayzu.catalog.operation`, `error.type`                                              |
+| `tayzu.catalog.query.refusals`          | counter    | `{query}`     | `tayzu.catalog.query.refusal.reason`                                                                    |
 | `tayzu.catalog.context.rejections`      | counter    | `{rejection}` | `tayzu.catalog.operation`, `tayzu.catalog.context.reason`                                               |
 | `tayzu.catalog.schema.cache.lookups`    | counter    | `{lookup}`    | `tayzu.cache.result`                                                                                    |
 | `tayzu.catalog.schema.compile.duration` | histogram  | `s`           | —                                                                                                       |

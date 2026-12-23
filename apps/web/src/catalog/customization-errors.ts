@@ -2,7 +2,7 @@
  * The text of a refused write of a layout or a saved view, by the error's kind and code
  * only, never the server's message. `undefined` when the shell answers (a lost session).
  */
-import { distinctErrorCode, toApiError } from '../api/errors.js';
+import { distinctErrorCode, exceededLimit, toApiError } from '../api/errors.js';
 
 type ErrorKey = (error: unknown) => string | undefined;
 
@@ -46,7 +46,9 @@ export function viewErrorKey(error: unknown): string | undefined {
     case 'CATALOG_VERSION_CONFLICT':
       return 'table.views.error.conflict';
     case 'CATALOG_LIMIT_EXCEEDED':
-      return 'table.views.error.limit';
+      return exceededLimit(error)?.startsWith('filter.') === true
+        ? 'table.filter.limit.other'
+        : 'table.views.error.limit';
     case undefined:
       break;
   }
@@ -61,6 +63,9 @@ export function viewErrorKey(error: unknown): string | undefined {
     case 'rate_limited':
       return 'table.error.rateLimited';
     case 'validation':
+      if (failure.issues.some(({ path }) => /^\/config\/filter(\/|$)/.test(path))) {
+        return 'table.filter.save.invalid';
+      }
       return failure.issues.some(({ path }) => path === '/name')
         ? 'table.views.error.invalidName'
         : 'table.views.error.server';

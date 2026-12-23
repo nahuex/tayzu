@@ -18,6 +18,10 @@
  *   statusSource: { pattern: RegExp };
  *   detach: { maxReferrers: number };
  *   cursor: { maxLength: number };
+ *   filter: {                                                 // 005 task 2.1, design D6
+ *     maxBytes: number; maxRules: number; maxDepth: number; maxRelationRules: number;
+ *     maxPathSteps: number; maxHops: number; maxListValues: number; maxTextLength: number;
+ *   };
  * }
  *
  * const defaultCatalogLimits: CatalogLimits;
@@ -112,6 +116,19 @@ describe('defaultCatalogLimits', () => {
 
   it('sets the pagination cursor length limit to 512', () => {
     expect(defaultCatalogLimits.cursor.maxLength).toBe(512);
+  });
+
+  it('sets the filter limits of the 005 design (D6)', () => {
+    expect(defaultCatalogLimits.filter).toEqual({
+      maxBytes: 16 * KIB,
+      maxRules: 50,
+      maxDepth: 5,
+      maxRelationRules: 5,
+      maxPathSteps: 5,
+      maxHops: 15,
+      maxListValues: 100,
+      maxTextLength: 256,
+    });
   });
 });
 

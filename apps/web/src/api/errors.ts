@@ -211,6 +211,13 @@ export function distinctErrorCode(error: unknown): DistinctErrorCode | undefined
   return DISTINCT_CODES.find((known) => known === code);
 }
 
+/** The name of the limit that a call exceeded, such as `filter.duration` (005 design D5). */
+export function exceededLimit(error: unknown): string | undefined {
+  if (distinctErrorCode(error) !== 'CATALOG_LIMIT_EXCEEDED') return undefined;
+  const limit = own(own((error as ORPCError<string, unknown>).data, 'details'), 'limit');
+  return typeof limit === 'string' ? limit : undefined;
+}
+
 /** `Retry-After` as delta-seconds; an HTTP date or anything else is dropped. */
 function retryAfterSecondsOf(headers: Headers): number | undefined {
   const value = headers.get('retry-after')?.trim();

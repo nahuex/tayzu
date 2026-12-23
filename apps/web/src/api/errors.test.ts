@@ -64,7 +64,13 @@ import { ORPCError } from '@orpc/client';
 import { describe, expect, it } from 'vitest';
 
 import { createApiClient } from './client.js';
-import { API_ERROR_KINDS, apiErrorFromResponse, toApiError, type ApiError } from './errors.js';
+import {
+  API_ERROR_KINDS,
+  apiErrorFromResponse,
+  exceededLimit,
+  toApiError,
+  type ApiError,
+} from './errors.js';
 
 const MARKER = 'SERVER-TEXT-MARKER-7f3a';
 
@@ -183,6 +189,24 @@ describe('the error model (design D4)', () => {
         issues: [{ path: '/spec/properties/port' }, { path: '/title' }],
       });
       expectNoServerText(model);
+    });
+
+    it.each([
+      ['the name', { details: { limit: 'filter.duration' } }, 'filter.duration'],
+      ['nothing without details', undefined, undefined],
+      ['nothing for a name that is not text', { details: { limit: 7 } }, undefined],
+    ])('gives the limit of CATALOG_LIMIT_EXCEEDED (005 D5): %s', async (_name, data, limit) => {
+      const response = jsonResponse(422, errorBody('CATALOG_LIMIT_EXCEEDED', 422, data));
+      expect(exceededLimit(await catalogRejection(() => Promise.resolve(response)))).toBe(limit);
+    });
+
+    it('gives no limit for any other failure', async () => {
+      const data = { details: { limit: 'filter.duration' } };
+      const response = jsonResponse(400, errorBody('CATALOG_VALIDATION_FAILED', 400, data));
+      expect(
+        exceededLimit(await catalogRejection(() => Promise.resolve(response))),
+      ).toBeUndefined();
+      expect(exceededLimit(new TypeError('Failed to fetch'))).toBeUndefined();
     });
 
     it('maps CATALOG_REFERENCE_VIOLATION (422) to reference_violation, keeping the referrers and the not-visible count', async () => {

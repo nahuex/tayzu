@@ -7,11 +7,13 @@
  *   columns?: LayoutItem[]; // ./layout.js
  *   sort?: LayoutSort; // ./layout.js
  *   pageSize?: number;
+ *   filter?: Filter; // ./filter.js (005 task 8.1; design D7)
  * }
  *
  * function parseSavedViewId(input: unknown): string;
  * function parseSavedViewName(input: unknown): string;
- * function parseSavedViewConfig(input: unknown): SavedViewConfig;
+ * function parseSavedViewConfig(input: unknown, limits?: CatalogLimits): SavedViewConfig;
+ * function resolveSavedViewConfig(stored: unknown, blueprint: LayoutBlueprint): SavedViewConfig;
  * ```
  *
  * - The id fails at `/id` and the name at `/name`. The issues of the config are
@@ -22,11 +24,21 @@
  * - The config has the limits of the layout, under the same names
  *   (`layout.maxItems`, `layout.maxBytes`). A page size above the maximum fails
  *   as in the list operations: `CATALOG_LIMIT_EXCEEDED`, `pagination.maxPageSize`.
+ * - The filter has the checks and the limits of `parseFilter`, with `/filter` before its paths,
+ *   and stays as written. A stored one is returned as stored, also when it is malformed: a
+ *   view without its filter would show everything (005 design D7).
  */
 import { describe, expect, it } from 'vitest';
+import { and, or } from './__fixtures__/filter-test-helpers.js';
+import { parseBlueprintDefinition } from './blueprint-definition.js';
 import { isCatalogError, type CatalogError } from './errors.js';
 import { defaultCatalogLimits } from './limits.js';
-import { parseSavedViewConfig, parseSavedViewId, parseSavedViewName } from './saved-view.js';
+import {
+  parseSavedViewConfig,
+  parseSavedViewId,
+  parseSavedViewName,
+  resolveSavedViewConfig,
+} from './saved-view.js';
 
 /** Tenant text that no error may repeat. */
 const MARKER = 'tenant-marker-7f3a';
@@ -271,5 +283,136 @@ describe('parseSavedViewConfig (7.1)', () => {
     ['null', null],
   ])('refuses %s as the page size', (_label, pageSize) => {
     expectInvalid(() => parseSavedViewConfig({ formatVersion: 1, pageSize }), '/pageSize');
+  });
+});
+
+describe('the filter of a saved view (005 task 8.1; design D7)', () => {
+  const BLUEPRINT = parseBlueprintDefinition({
+    identifier: 'service',
+    title: { en: 'Service' },
+    schema: { properties: {}, required: [] },
+  });
+  const RULE = { property: 'tier', operator: '=', value: 'high' };
+  const parse = (filter: unknown) => parseSavedViewConfig({ formatVersion: 1, filter });
+  const times = (count: number, rule: unknown) => Array.from({ length: count }, () => rule);
+  const nested = (groups: number): unknown => (groups === 1 ? and(RULE) : and(nested(groups - 1)));
+  const path = (...steps: unknown[]) => ({
+    property: { path: steps },
+    operator: 'matchAny',
+    value: 'x',
+  });
+
+  it('keeps a filter as written, with its contextual values and presets', () => {
+    const config = {
+      formatVersion: 1,
+      columns: [shown('identifier')],
+      filter: and(
+        // Decomposed: the check normalizes this text, the view keeps it.
+        { property: 'tier', operator: 'in', value: ['cafe\u0301', 'high'] },
+        { property: '$team', operator: 'in', value: ['My Teams'] },
+        {
+          property: '$createdBy',
+          operator: '=',
+          value: { context: 'user', property: '$identifier' },
+        },
+        or(
+          { property: '$updatedAt', operator: 'between', value: { preset: 'lastWeek' } },
+          path('system', { relation: 'parent', maxHops: 3 }),
+          { operator: 'relatedTo', blueprint: 'system', value: 'x', direction: 'upstream' },
+        ),
+      ),
+    };
+
+    expect(parseSavedViewConfig(config)).toEqual(config);
+  });
+
+  it.each<[string, unknown, string]>([
+    ['null', null, '/filter'],
+    ['text', MARKER, '/filter'],
+    ['a list', [RULE], '/filter'],
+    ['a rule with no group', RULE, '/filter'],
+    ['an unknown key', { ...and(RULE), [MARKER]: 1 }, '/filter'],
+    ['no rules', and(), '/filter/rules'],
+    ['an unknown combinator', { combinator: MARKER, rules: [RULE] }, '/filter/combinator'],
+    ['an unknown operator', and({ ...RULE, operator: MARKER }), '/filter/rules/0/operator'],
+    ['a wrong rule in a group', and(RULE, or(RULE, MARKER)), '/filter/rules/1/rules/1'],
+  ])('refuses %s as the filter', (_label, filter, issuePath) => {
+    expectInvalid(() => parse(filter), issuePath);
+  });
+
+  it.each(['__proto__', 'constructor', 'prototype'])('refuses the unsafe key %s in it', (key) => {
+    const filter: unknown = JSON.parse(
+      `{"combinator":"and","rules":[{"property":"tier","operator":"=","value":"x","${key}":{}}]}`,
+    );
+
+    expectInvalid(() => parse(filter), `/filter/rules/0/${key}`);
+  });
+
+  it.each<[string, unknown]>([
+    ['maxBytes', and({ ...RULE, operator: 'in', value: times(100, 'x'.repeat(200)) })],
+    ['maxRules', and(...times(51, RULE))],
+    ['maxDepth', nested(6)],
+    ['maxRelationRules', and(...times(6, { relation: 'system', operator: '=', value: 'x' }))],
+    ['maxPathSteps', and(path(...times(6, 'parent')))],
+    ['maxHops', and(path({ relation: 'parent', maxHops: 16 }))],
+    ['maxListValues', and({ ...RULE, operator: 'in', value: times(101, 'x') })],
+    ['maxTextLength', and({ ...RULE, value: MARKER.padEnd(257, 'x') })],
+  ])('refuses a filter above %s', (limit, filter) => {
+    expectLimit(() => parse(filter), `filter.${limit}`);
+  });
+
+  it('accepts a filter at the limits of rules and depth', () => {
+    for (const filter of [and(...times(50, RULE)), nested(5)]) {
+      expect(parse(filter)).toEqual({ formatVersion: 1, filter });
+    }
+  });
+
+  it('uses the limits it is given', () => {
+    const limits = {
+      ...defaultCatalogLimits,
+      filter: { ...defaultCatalogLimits.filter, maxRules: 1 },
+    };
+
+    expectLimit(
+      () => parseSavedViewConfig({ formatVersion: 1, filter: and(RULE, RULE) }, limits),
+      'filter.maxRules',
+    );
+  });
+
+  it('counts the filter in the 64 KiB of the config', () => {
+    // About 58 KiB of columns and 10 KiB of filter: each is allowed alone.
+    const columns = Array.from({ length: 200 }, (_, index) =>
+      shown(`property:${String(index).padEnd(260, 'x')}`),
+    );
+    const filter = and({ ...RULE, operator: 'in', value: times(50, 'x'.repeat(200)) });
+
+    expect(parseSavedViewConfig({ formatVersion: 1, columns })).toEqual({
+      formatVersion: 1,
+      columns,
+    });
+    expect(parse(filter)).toEqual({ formatVersion: 1, filter });
+    expectLimit(
+      () => parseSavedViewConfig({ formatVersion: 1, columns, filter }),
+      'layout.maxBytes',
+    );
+  });
+
+  it('a config without a filter has no `filter` key', () => {
+    expect(parseSavedViewConfig({ formatVersion: 1 })).not.toHaveProperty('filter');
+    expect(resolveSavedViewConfig({ formatVersion: 1 }, BLUEPRINT)).not.toHaveProperty('filter');
+  });
+
+  it.each<[string, unknown]>([
+    ['on a property the blueprint does not have', and(RULE)],
+    ['with no rules', and()],
+    ['with an unknown operator', and({ ...RULE, operator: 'near' })],
+    ['that is a list', [RULE]],
+    ['that is text', 'tier'],
+    ['that is null', null],
+  ])('a stored filter %s is returned as stored', (_label, filter) => {
+    expect(resolveSavedViewConfig({ formatVersion: 1, filter }, BLUEPRINT)).toEqual({
+      formatVersion: 1,
+      filter,
+    });
   });
 });

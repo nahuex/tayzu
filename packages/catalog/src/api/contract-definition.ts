@@ -304,6 +304,8 @@ const savedViewOutputSchema = z.object({
     columns: layoutItemsOutputSchema.optional(),
     sort: layoutSortOutputSchema.optional(),
     pageSize: z.number().int().optional(),
+    // As stored. A strict shape would turn a malformed one into a failed read.
+    filter: z.unknown().optional(),
   }),
   version: z.number().int(),
   createdAt: z.string(),
@@ -428,6 +430,45 @@ const listEntitiesInputSchema = z.object({
   order: z.enum(['asc', 'desc']).optional(),
 });
 
+/**
+ * 005 design D5. `query` stays unknown here: the operation checks its depth and
+ * size before its shape, and answers with the path of the rule that is wrong.
+ */
+const queryEntitiesInputSchema = z.strictObject({
+  blueprint: z.string(),
+  query: z.unknown().optional(),
+  sort: z.enum(['identifier', 'title', 'updatedAt']).optional(),
+  order: z.enum(['asc', 'desc']).optional(),
+  pageSize: z.number().int().optional(),
+  cursor: z.string().optional(),
+  timeZone: z.string().optional(),
+});
+
+/** Valid for every blueprint. The security scan of the API also starts from it. */
+const QUERY_EXAMPLE = {
+  query: {
+    combinator: 'and',
+    rules: [
+      { property: '$title', operator: 'contains', value: 'payments' },
+      { property: '$updatedAt', operator: 'between', value: { preset: 'lastMonth' } },
+    ],
+  },
+  sort: 'title',
+  order: 'asc',
+  pageSize: 25,
+  timeZone: 'UTC',
+};
+
+/** The content of a generated JSON body, with an example. */
+function withJsonExample(body: object | undefined, example: unknown) {
+  const content = body !== undefined && 'content' in body ? body.content : undefined;
+  const json =
+    typeof content === 'object' && content !== null && 'application/json' in content
+      ? content['application/json']
+      : undefined;
+  return { 'application/json': { ...(typeof json === 'object' ? json : {}), example } };
+}
+
 const getEntityInputSchema = withEntityPathParam({});
 
 const upsertEntityInputSchema = withEntityPathParam({
@@ -529,11 +570,13 @@ const setLayoutInputSchema = z.strictObject({
 /** An operation on one stored view: path `{view}`. */
 const savedViewInputSchema = z.object({ view: z.string() });
 
+/** `filter` stays unknown, as `query` of `queryEntitiesInputSchema`. */
 const savedViewConfigInputSchema = z.strictObject({
   formatVersion: z.literal(1),
   columns: layoutItemsInputSchema.optional(),
   sort: layoutSortInputSchema.optional(),
   pageSize: z.number().int().optional(),
+  filter: z.unknown().optional(),
 });
 
 const createSavedViewInputSchema = z.strictObject({
@@ -604,6 +647,20 @@ export const catalogContract = oc.router({
     list: oc
       .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/entities' })
       .input(listEntitiesInputSchema)
+      .output(entityListOutputSchema),
+    query: oc
+      .route({
+        method: 'POST',
+        path: '/v1/blueprints/{blueprint}/entities/search',
+        spec: (operation) => ({
+          ...operation,
+          requestBody: {
+            ...operation.requestBody,
+            content: withJsonExample(operation.requestBody, QUERY_EXAMPLE),
+          },
+        }),
+      })
+      .input(queryEntitiesInputSchema)
       .output(entityListOutputSchema),
     get: oc
       .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/entities/{entity}' })

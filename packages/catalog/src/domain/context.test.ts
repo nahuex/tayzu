@@ -131,3 +131,77 @@ describe('parseCatalogContext', () => {
     }
   });
 });
+
+/**
+ * 005 task 5.1 (design D4; spec auth-and-rbac, "The context names the caller's user
+ * entity"): `principal.userIdentifier?: string` names the caller's `_user` entity. It is
+ * kept when it matches `ENTITY_IDENTIFIER_PATTERN`; a malformed one drops only itself.
+ */
+describe('parseCatalogContext: principal.userIdentifier (005 task 5.1)', () => {
+  const GRANTS = {
+    roles: ['member'],
+    teams: ['team-a'],
+    moderatedBlueprints: ['service'],
+  };
+
+  function parsePrincipal(principal: unknown): unknown {
+    return parseCatalogContext({ tenantId: VALID_TENANT_ID, actor: VALID_ACTOR, principal })
+      .principal;
+  }
+
+  it.each([
+    ['an email', 'alice@example.com'],
+    ['one character', 'a'],
+    ['256 characters', 'a'.repeat(256)],
+  ])('keeps a well-formed userIdentifier: %s', (_label, userIdentifier) => {
+    expect(parsePrincipal({ ...GRANTS, userIdentifier })).toEqual({ ...GRANTS, userIdentifier });
+  });
+
+  it('keeps a userIdentifier next to roles alone', () => {
+    const principal = { roles: ['member'], userIdentifier: 'alice@example.com' };
+
+    expect(parsePrincipal(principal)).toEqual(principal);
+  });
+
+  it.each([
+    ['a number', 42],
+    ['null', null],
+    ['a list', ['alice@example.com']],
+    ['an object', { identifier: 'alice@example.com' }],
+    ['an empty string', ''],
+    ['257 characters', 'a'.repeat(257)],
+    ['a space', 'alice smith@example.com'],
+    ['a quote', "alice'@example.com"],
+    ['a line break', 'alice@example.com\n'],
+  ])('drops only a malformed userIdentifier: %s', (_label, userIdentifier) => {
+    const context = parseCatalogContext({
+      tenantId: VALID_TENANT_ID,
+      actor: VALID_ACTOR,
+      principal: { ...GRANTS, userIdentifier },
+    });
+
+    expect(context).toEqual({
+      tenantId: VALID_TENANT_ID,
+      actor: VALID_ACTOR,
+      principal: GRANTS,
+    });
+  });
+
+  it('invents no userIdentifier when none is given', () => {
+    expect(parsePrincipal(GRANTS)).toEqual(GRANTS);
+  });
+
+  it('a valid userIdentifier does not save a principal without roles', () => {
+    expect(parsePrincipal({ userIdentifier: 'alice@example.com' })).toBeUndefined();
+  });
+
+  it('still drops an unknown key and keeps the rest', () => {
+    expect(
+      parsePrincipal({
+        ...GRANTS,
+        userIdentifier: 'alice@example.com',
+        userEmail: 'x@example.com',
+      }),
+    ).toEqual({ ...GRANTS, userIdentifier: 'alice@example.com' });
+  });
+});

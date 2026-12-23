@@ -1,12 +1,12 @@
 /**
- * What is above the table (047 design D8): the view selector, the actions on views and the
- * column panel, then the notices and why a save was refused.
+ * What is above the table (047 design D8): the view selector, the actions on views, the
+ * filter and the column panel, then the notices and why a save was refused.
  *
  * The changes are saved in the active view, or in the layout when no view is active. After
  * a version conflict nothing is lost: "Load the new version" is what drops the changes.
  */
 import { useMutation } from '@tanstack/react-query';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApiClient } from '../api/api-client-context.js';
@@ -29,9 +29,10 @@ export function TableToolbar(props: {
   readonly draft: TableDraft;
   readonly views: readonly SavedView[];
   readonly notices: readonly string[];
+  readonly filterMenu: ReactNode;
   /** Opens a view, or the default, with nothing else in the URL. */
   readonly onOpenView: (id: string | undefined) => Promise<void>;
-  /** Takes out of the URL the sort and page size that are unsaved changes. */
+  /** Takes out of the URL the sort, page size and filter that are unsaved changes. */
   readonly onDropChoices: () => void;
   /** Reads the active view, or the layout, again. It rejects when it cannot be read. */
   readonly onReload: () => Promise<unknown>;
@@ -48,12 +49,17 @@ export function TableToolbar(props: {
 
   const canUpdateLayout = layout?.canUpdate === true;
   const sort = { field: table.sort, order: table.order };
-  const shown: ViewConfig = {
-    formatVersion: 1,
-    columns: table.columns,
-    sort,
-    pageSize: table.pageSize,
-  };
+  // With a filter that cannot be read, a view would be saved with none, and show everything.
+  const shown: ViewConfig | undefined =
+    table.filter?.state === 'invalid'
+      ? undefined
+      : {
+          formatVersion: 1,
+          columns: table.columns,
+          sort,
+          pageSize: table.pageSize,
+          ...(table.filter === undefined ? {} : { filter: table.filter.filter }),
+        };
 
   const saveLayout = useMutation({
     mutationFn: async (over: LayoutAnswer) => {
@@ -72,12 +78,12 @@ export function TableToolbar(props: {
     },
   });
   const updateView = useMutation({
-    mutationFn: async (over: SavedView) => {
+    mutationFn: async ({ over, config }: { over: SavedView; config: ViewConfig }) => {
       const finish = draft.startSave();
       const saved = await apiClient.views.update({
         view: over.id,
         name: over.name,
-        config: shown,
+        config,
         expectedVersion: over.version,
       });
       await cache.setView(saved);
@@ -121,7 +127,7 @@ export function TableToolbar(props: {
   );
   const viewFailure = updateView.error !== null &&
     draft.hasChanges &&
-    updateView.variables.id === view?.id && (
+    updateView.variables.over.id === view?.id && (
       <SaveFailure
         error={updateView.error}
         errorKey={viewErrorKey}
@@ -148,8 +154,8 @@ export function TableToolbar(props: {
             shown={shown}
             canShare={canUpdateLayout}
             canUpdateNow={draft.hasChanges && !updateView.isPending}
-            onUpdate={(over) => {
-              updateView.mutate(over);
+            onUpdate={(over, config) => {
+              updateView.mutate({ over, config });
             }}
             onRenamed={(renamed) => {
               draft.rebase({ view: renamed });
@@ -157,6 +163,7 @@ export function TableToolbar(props: {
             onOpen={onOpenView}
             fallbackFocus={selectRef}
           />
+          {props.filterMenu}
           <ColumnMenu
             open={isPanelOpen}
             onOpenChange={setPanelOpen}

@@ -1,6 +1,6 @@
 /**
  * The unsaved changes of the table (047 design D8): the columns changed in the panel, kept
- * in memory, and the sort and page size of the URL that differ from what is stored.
+ * in memory, and the sort, page size and filter of the URL that differ from what is stored.
  *
  * The first change keeps the layout and the view it started from. Until the changes are
  * saved, discarded or undone, a newer version that a background read brings is not shown,
@@ -9,6 +9,7 @@
 import { useState } from 'react';
 
 import {
+  isSameFilter,
   resolveColumns,
   type LayoutAnswer,
   type ResolvedColumn,
@@ -29,7 +30,7 @@ interface Draft {
   /** The `view` of the URL that was open. Another one forgets the changes. */
   readonly viewParam: string | undefined;
   readonly base: TableBase;
-  /** Absent when only the sort or the page size changed. */
+  /** Absent when only what is in the URL changed. */
   readonly columns: readonly ResolvedColumn[] | undefined;
 }
 
@@ -49,11 +50,11 @@ export interface TableDraft {
   readonly rebase: (stored: Partial<TableBase>) => void;
 }
 
-function isSameTable(a: ResolvedTable, b: ResolvedTable, withPageSize: boolean): boolean {
+function isSameTable(a: ResolvedTable, b: ResolvedTable, isView: boolean): boolean {
   return (
     a.sort === b.sort &&
     a.order === b.order &&
-    (!withPageSize || a.pageSize === b.pageSize) &&
+    (!isView || (a.pageSize === b.pageSize && isSameFilter(a.filter, b.filter))) &&
     a.columns.length === b.columns.length &&
     a.columns.every(({ id, hidden }, index) => {
       const other = b.columns[index];
@@ -83,7 +84,7 @@ export function useTableDraft(input: {
   let hasChanges = false;
   if (blueprint !== undefined) {
     table = resolveColumns({ blueprint, ...base, search, unsaved: draft?.columns });
-    // A layout has no page size, so the one of the URL is a change of a view only.
+    // A layout has no page size and no filter, so those of the URL are changes of a view only.
     hasChanges = !isSameTable(
       table,
       resolveColumns({ blueprint, ...base, search: {} }),

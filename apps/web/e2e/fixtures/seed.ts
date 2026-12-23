@@ -16,7 +16,9 @@
  *   configuration as the running API, but with `043`'s recording email sender, so the
  *   invitation and reset links are captured instead of sent. Requests are injected
  *   (`app.inject`), never sent over a socket. The links are valid for the running API:
- *   both processes share the database and the secrets.
+ *   both processes share the database and the secrets;
+ * - the teams of the customization tenant come from the catalog services, as the system
+ *   actor, because no route may write `_team` or `_user`.
  *
  * Every password is random per run. The credentials, the TOTP secrets and the links go
  * to `$E2E_STATE_DIR/seed.json` (mode 0600, layout in `./seed-file.ts`) and are never
@@ -34,6 +36,13 @@ import {
   generateTemporaryPassword,
   type EmailTemplate,
 } from '../../../../packages/auth/src/index.js';
+import { createCerbosClient } from '../../../../packages/authz/src/index.js';
+import {
+  createBlueprintService,
+  createEntityService,
+  type BlueprintService,
+  type EntityService,
+} from '../../../../packages/catalog/src/index.js';
 import { createPool } from '../../../../packages/db/src/index.js';
 import { totpCode } from '../../../../scripts/ci/zap-seed.js';
 import {
@@ -604,18 +613,73 @@ const CUSTOMIZATION_SCHEMA = {
   },
 };
 
-/** One entity for each color, each with a status, titled in the reverse order of its identifier. */
+const TEAMS = ['payments', 'platform'] as const;
+
+/** The catalog services themselves, for what no route of the API may write. */
+interface CatalogServices {
+  readonly blueprints: BlueprintService;
+  readonly entities: EntityService;
+}
+
+/**
+ * Puts each user in the team of the same position. `_team` and `_user` are reserved for the
+ * system actor, and the bootstrap gives `_user` no `teams` relation, which is where the API
+ * reads the teams of a caller, so it is added here.
+ */
+async function seedTeams(
+  { blueprints, entities }: CatalogServices,
+  tenantId: string,
+  users: readonly [SeedUser, SeedUser],
+): Promise<void> {
+  const context = {
+    tenantId,
+    actor: { type: 'system', id: 'e2e-seed' },
+    principal: { roles: ['admin'] },
+  };
+  const { title, schema, relations } = await blueprints.get(context, { identifier: '_user' });
+  await blueprints.update(context, {
+    identifier: '_user',
+    title: { ...title },
+    schema,
+    relations: { ...relations, teams: { title: { en: 'Teams' }, target: '_team', many: true } },
+  });
+  for (const [index, team] of TEAMS.entries()) {
+    await entities.create(context, { blueprint: '_team', identifier: team, title: team });
+    const user = users[index];
+    if (user === undefined) throw new Error('A seeded team has no user.');
+    await entities.upsert(context, {
+      blueprint: '_user',
+      identifier: user.email,
+      title: user.name,
+      mode: 'merge',
+      spec: { relations: { teams: [team] } },
+    });
+  }
+}
+
+/**
+ * One entity for each color, each with a status, titled in the reverse order of its
+ * identifier. `TEAMS` must exist.
+ */
 async function seedCustomizationCatalog(
   client: SeedClient,
   jar: CookieJar,
 ): Promise<SeedCustomizationTenant['catalog']> {
   const entities: SeedEntity[] = [];
-  const add = async (identifier: string, en: string, es: string): Promise<SeedBlueprint> => {
+  const add = async (
+    identifier: string,
+    en: string,
+    es: string,
+    owned = false,
+  ): Promise<SeedBlueprint> => {
     const blueprint = await createBlueprint(client, jar, {
       identifier,
       title: { en, es },
       icon: 'rocket',
       ...CUSTOMIZATION_SCHEMA,
+      ...(owned
+        ? { relations: { ownerTeam: { title: { en: 'Owner', es: 'Dueño' }, target: '_team' } } }
+        : {}),
     });
     for (const [index, color] of TIER_COLORS.entries()) {
       const { entity, generation } = await createEntity(client, jar, {
@@ -628,6 +692,7 @@ async function seedCustomizationCatalog(
             tier: `tier-${color}`,
             runbook: `runbook-${String(index)}`,
           },
+          ...(owned ? { relations: { ownerTeam: TEAMS[index % TEAMS.length] } } : {}),
         },
       });
       await client.request(
@@ -653,20 +718,23 @@ async function seedCustomizationCatalog(
     views: await add('pipeline', 'Pipeline', 'Canalización'),
     entityPage: await add('database', 'Database', 'Base de datos'),
     accessibility: await add('library', 'Library', 'Biblioteca'),
+    filter: await add('endpoint', 'Endpoint', 'Punto de acceso', true),
   };
-  return { blueprints: Object.values(flows), entities, flows };
+  return { blueprints: Object.values(flows), entities, flows, teams: TEAMS };
 }
 
 // ---------------------------------------------------------------------------
 // The run
 // ---------------------------------------------------------------------------
 
+const CERBOS_LOOPBACK = /^(localhost|127\.0\.0\.1|\[::1\]):\d+$/;
+
 /** The in-process app: the running API's configuration, with the recording sender. */
 async function buildApp(
   config: Config,
   sender: RecordingEmailSender,
   appOrigin: string,
-): Promise<{ readonly app: App; close(): Promise<void> }> {
+): Promise<{ readonly app: App; readonly catalog: CatalogServices; close(): Promise<void> }> {
   const hmacSecret = config.identityTokenHmacSecret;
   if (hmacSecret === undefined) throw new Error('IDENTITY_TOKEN_HMAC_SECRET is not set.');
   const appPool = createPool(config.appDatabaseUrl);
@@ -696,8 +764,16 @@ async function buildApp(
         passwordResetMinResponseMs: config.passwordResetMinResponseMs,
       },
     });
+    const authz = createCerbosClient({
+      address: config.cerbosAddress,
+      tls: !CERBOS_LOOPBACK.test(config.cerbosAddress),
+    });
     return {
       app,
+      catalog: {
+        blueprints: createBlueprintService({ pool: appPool, authz }),
+        entities: createEntityService({ pool: appPool, authz }),
+      },
       async close() {
         await app.close();
         await appPool.end();
@@ -940,15 +1016,20 @@ export async function seed(env: Env = process.env): Promise<E2eSeed> {
 
     // The customization tenant.
     const c = await enrolledAdmin(client, { ...adminC, temporaryPassword: temporaryC });
-    const memberC = await settlePassword(
-      client,
-      await createUser(client, c.jar, {
+    const createdC = {
+      member: await createUser(client, c.jar, {
         email: address('member-c'),
         name: 'E2E Member C',
         role: 'member',
       }),
-    );
-    const catalogC = await seedCustomizationCatalog(client, c.jar);
+      otherMember: await createUser(client, c.jar, {
+        email: address('other-member-c'),
+        name: 'E2E Other Member C',
+        role: 'member',
+      }),
+    };
+    const memberC = await settlePassword(client, createdC.member);
+    const otherMemberC = await settlePassword(client, createdC.otherMember);
     const meC = await client.request('GET /v1/me', 'GET', '/v1/me', { jar: c.jar });
     const tenantCId = (meC.body['organization'] as { id?: unknown } | undefined)?.id;
     if (
@@ -958,6 +1039,8 @@ export async function seed(env: Env = process.env): Promise<E2eSeed> {
     ) {
       throw new Error('GET /v1/me returned no organization id.');
     }
+    await seedTeams(built.catalog, tenantCId, [memberC, otherMemberC]);
+    const catalogC = await seedCustomizationCatalog(client, c.jar);
 
     const result: E2eSeed = {
       version: SEED_FILE_VERSION,
@@ -1011,7 +1094,7 @@ export async function seed(env: Env = process.env): Promise<E2eSeed> {
           id: tenantCId,
           name: adminC.organizationName,
           slug: adminC.organizationSlug,
-          users: { admin: c.user, member: memberC },
+          users: { admin: c.user, member: memberC, otherMember: otherMemberC },
           catalog: catalogC,
         },
       },

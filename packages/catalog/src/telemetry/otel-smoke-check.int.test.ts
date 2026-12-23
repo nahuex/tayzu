@@ -112,6 +112,16 @@ import {
 } from '../service/__fixtures__/blueprint-test-helpers.js';
 import { customizationServices } from '../service/__fixtures__/customization-services.js';
 import {
+  and,
+  gate,
+  isPage,
+  observedPool,
+  or,
+  refusal,
+  rule,
+} from '../service/__fixtures__/entities-query-helpers.js';
+import { seedCatalog } from '../persistence/__fixtures__/filter-seed.js';
+import {
   finishedLogRecords,
   finishedSpans,
   sumDataPoints,
@@ -575,6 +585,36 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
         `catalog.entity.list sorted by ${sort} ${order} must record its sort order`,
       ).toBe(order);
     }
+
+    // entities.query (005 task 6.7, design "Observability contract"): the attributes of the list,
+    // and the size of the filter. A group counts as a rule.
+    const captureQuery = spanTracker(harness.spanExporter, 'catalog.entity.query');
+    const queried = await client.entities.query(
+      {
+        blueprint: 'widget',
+        query: and(
+          rule('$identifier', '!=', 'nothing'),
+          or(rule('status:health', 'isEmpty'), { relation: 'owner', operator: 'isEmpty' }),
+        ),
+        sort: 'updatedAt',
+        order: 'desc',
+        pageSize: 7,
+      },
+      { context: hostContext },
+    );
+    const querySpan = captureQuery();
+    expect(queried.items.length).toBeGreaterThan(0);
+    expect(querySpan.attributes).toMatchObject({
+      'tayzu.catalog.operation': 'entity.query',
+      'tayzu.catalog.blueprint.identifier': 'widget',
+      'tayzu.catalog.page.size': 7,
+      'tayzu.catalog.sort.field': 'updated_at',
+      'tayzu.catalog.sort.order': 'desc',
+      'tayzu.catalog.filter.rule.count': 4,
+      'tayzu.catalog.filter.relation.count': 1,
+      'tayzu.catalog.result.count': queried.items.length,
+    });
+    expectOnlyDeclaredAttributes(querySpan);
 
     // 13. search.entities (003 task 3.7, design "Observability contract"):
     // the span carries the *normalized* query length (trimmed, then NFC), the
@@ -1147,6 +1187,56 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       expectOnlySearchSpanAttributes(searchErrorSpan);
     }
 
+    // entities.query, one call per error class, and one per reason to refuse a search that is
+    // right (005 task 6.7). The filter was read, so its size is known.
+    const filter = and(rule('$identifier', '!=', 'nothing'));
+    const queryInput = { blueprint: 'widget', query: filter };
+    const captureQueryInvalid = spanTracker(harness.spanExporter, 'catalog.entity.query');
+    await expectCatalogErrorCode(
+      client.entities.query(
+        { blueprint: 'widget', query: and(rule('no_such_property', '=', 'x')) },
+        { context: hostContext },
+      ),
+      'CATALOG_VALIDATION_FAILED',
+    );
+
+    const captureQueryDuration = spanTracker(harness.spanExporter, 'catalog.entity.query');
+    const { pool: slowPool } = observedPool(pool, {
+      statement: (statement, connection) =>
+        isPage(statement) ? connection.query('select pg_sleep(30)') : undefined,
+    });
+    const slow = createEntityService({ pool: slowPool, authz, query: { statementTimeoutMs: 100 } });
+    expect(await refusal(slow.query(hostContext, queryInput))).toMatchObject({
+      details: { limit: 'filter.duration' },
+    });
+
+    const captureQueryConcurrency = spanTracker(harness.spanExporter, 'catalog.entity.query');
+    const { opened, open } = gate();
+    const { pool: heldPool } = observedPool(pool, { connect: () => opened });
+    const busy = createEntityService({ pool: heldPool, authz, query: { maxPerCaller: 1 } });
+    const running = busy.query(hostContext, queryInput);
+    expect(await refusal(busy.query(hostContext, queryInput))).toMatchObject({
+      details: { limit: 'filter.concurrency' },
+    });
+    const refusedSpans = [
+      ['CATALOG_VALIDATION_FAILED', captureQueryInvalid()],
+      ['CATALOG_LIMIT_EXCEEDED', captureQueryDuration()],
+      ['CATALOG_LIMIT_EXCEEDED', captureQueryConcurrency()],
+    ] as const;
+    open();
+    await running;
+    for (const [code, span] of refusedSpans) {
+      expect(span.status.code).toBe(2 /* SpanStatusCode.ERROR */);
+      expect(span.attributes).toMatchObject({
+        'error.type': code,
+        'tayzu.catalog.blueprint.identifier': 'widget',
+        'tayzu.catalog.filter.rule.count': 1,
+        'tayzu.catalog.filter.relation.count': 0,
+      });
+      expect(span.attributes['tayzu.catalog.result.count']).toBeUndefined();
+      expectOnlyDeclaredAttributes(span);
+    }
+
     // validation failed (entity-level: an entity property fails the
     // compiled Ajv schema), which also exercises catalog.entity.validate's
     // conditional tayzu.catalog.validation.issue.count.
@@ -1383,6 +1473,38 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       ).toBe(true);
     }
 
+    // 005 design, Observability contract: one refusal for each reason, and no other attribute.
+    const refusalPoints = sumDataPoints(harness.metricExporter, 'tayzu.catalog.query.refusals');
+    for (const reason of ['duration', 'concurrency']) {
+      const values = refusalPoints
+        .filter((point) => point.attributes['tayzu.catalog.query.refusal.reason'] === reason)
+        .map(({ value }) => value);
+      expect(Math.max(0, ...values), `refusals because of ${reason}`).toBe(1);
+    }
+    expect(
+      refusalPoints.map(({ attributes }) => Object.keys(attributes)),
+      'only the reason',
+    ).toEqual(refusalPoints.map(() => ['tayzu.catalog.query.refusal.reason']));
+    for (const [outcome, errorType] of [
+      ['success', undefined],
+      ['client_error', 'CATALOG_VALIDATION_FAILED'],
+      ['client_error', 'CATALOG_LIMIT_EXCEEDED'],
+    ] as const) {
+      expect(
+        allMetricDataPointAttributes(
+          harness.metricExporter,
+          'tayzu.catalog.operation.duration',
+        ).some(
+          (attributes) =>
+            attributes['tayzu.catalog.operation'] === 'entity.query' &&
+            attributes['tayzu.tenant.id'] === tenantId &&
+            attributes['tayzu.catalog.outcome'] === outcome &&
+            attributes['error.type'] === errorType,
+        ),
+        `a duration of entity.query, ${outcome} ${String(errorType)}`,
+      ).toBe(true);
+    }
+
     // 047 design, Metrics table: `tayzu.catalog.operation` gains the ten values.
     const operationPoints = allMetricDataPointAttributes(
       harness.metricExporter,
@@ -1568,6 +1690,166 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       expect(allLogsText, `the marker "${marker}" must never reach any log record`).not.toContain(
         marker,
       );
+    }
+  }, 60_000);
+
+  it('No name, value or identifier of a filter reaches telemetry (005 task 6.7)', async () => {
+    const MARKERS = {
+      property: 'markerText',
+      relation: 'markerLead',
+      unknown: 'marker-nowhere',
+      value: 'Filter-marker-value-774',
+      entity: 'filter-marker-entity-774',
+      user: 'filter-marker-774@example.com',
+      team: 'filter-marker-team-774',
+      zone: 'Marker/Zone-774',
+    };
+    const { tenantId } = await seedCatalog(db, {
+      _user: { [MARKERS.user]: {} },
+      markerBlueprint: {
+        found: {
+          spec: { [MARKERS.property]: MARKERS.value },
+          relations: { [MARKERS.relation]: MARKERS.user },
+        },
+      },
+    });
+    const context: CatalogContext = {
+      ...ctx(tenantId),
+      principal: { ...ADMIN_PRINCIPAL, userIdentifier: MARKERS.user, teams: [MARKERS.team] },
+    };
+    const { pool: brokenPool } = observedPool(pool, {
+      statement: (statement, connection) =>
+        isPage(statement) ? connection.query('select 1 / 0') : undefined,
+    });
+    const broken = createEntityService({ pool: brokenPool, authz });
+    const text = rule(MARKERS.property, '=', MARKERS.value);
+    const capture = spanTracker(harness.spanExporter, 'catalog.entity.query');
+
+    // WHEN a search succeeds, is refused for each part of its filter, and fails in the database...
+    const succeeded = await client.entities.query(
+      {
+        blueprint: 'markerBlueprint',
+        query: and(text, {
+          relation: MARKERS.relation,
+          operator: '=',
+          value: { context: 'user', property: '$identifier' },
+        }),
+      },
+      { context },
+    );
+    const me = rule('$team', 'in', { context: 'userTeams', property: '$identifier' });
+    const refused = [
+      [and(rule(MARKERS.unknown, '=', 'x')), 'CATALOG_VALIDATION_FAILED'],
+      [and(rule(MARKERS.property, '>', MARKERS.value)), 'CATALOG_VALIDATION_FAILED'],
+      [and({ ...text, [MARKERS.unknown]: 1 }), 'CATALOG_VALIDATION_FAILED'],
+      [
+        and({ operator: 'relatedTo', blueprint: MARKERS.unknown, value: MARKERS.entity }),
+        'CATALOG_VALIDATION_FAILED',
+      ],
+      [and(rule(MARKERS.property, '=', MARKERS.value.repeat(20))), 'CATALOG_LIMIT_EXCEEDED'],
+    ] as const;
+    for (const [query, code] of refused) {
+      await expectCatalogErrorCode(
+        client.entities.query({ blueprint: 'markerBlueprint', query }, { context }),
+        code,
+      );
+    }
+    await expectCatalogErrorCode(
+      client.entities.query(
+        { blueprint: 'markerBlueprint', query: and(text), timeZone: MARKERS.zone },
+        { context },
+      ),
+      'CATALOG_VALIDATION_FAILED',
+    );
+    const failure = await broken
+      .query(context, { blueprint: 'markerBlueprint', query: and(text, or(me, text)) })
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+    // THEN they were recorded...
+    expect(succeeded.items.map(({ identifier }) => identifier)).toEqual(['found']);
+    expect(capture().attributes['tayzu.catalog.filter.rule.count']).toBe(2);
+    expect(failure).toBeDefined();
+    expect(isCatalogError(failure)).toBe(false);
+
+    // ...and nothing of a filter is in any span, metric or log.
+    await harness.forceFlush();
+    const telemetry = exportedTelemetry(harness);
+    expect(telemetry).toContain('catalog.entity.query');
+    for (const [name, marker] of Object.entries(MARKERS)) {
+      expect(telemetry.includes(marker), name).toBe(false);
+    }
+  }, 60_000);
+
+  it('A filter value that looks like a stack frame reaches no telemetry when the database fails (005)', async () => {
+    // `contains` binds the value as it is; `=` binds JSON, where the line break is escaped.
+    const MARKER = 'leaked-frame-883';
+    const value = `x\n    at ${MARKER} (/srv/app/filter.ts:1:1)`;
+    const { tenantId } = await seedCatalog(db, {
+      markerBlueprint: { found: { spec: { markerText: value } } },
+    });
+    const { pool: brokenPool } = observedPool(pool, {
+      statement: (statement, connection) =>
+        isPage(statement) ? connection.query('select 1 / 0') : undefined,
+    });
+    const brokenClient = createRouterClient(
+      createCatalogRouter({
+        blueprints: createBlueprintService({ pool: brokenPool, authz }),
+        entities: createEntityService({ pool: brokenPool, authz }),
+        ...customizationServices({ pool: brokenPool, authz }),
+      }),
+      { context: (raw: Record<string, unknown>) => raw },
+    );
+    const captureSpan = spanTracker(harness.spanExporter, 'catalog.entity.query');
+    const captureLog = logTracker(harness.logExporter, 'catalog.internal_error');
+
+    const answer = await errorAnswer(
+      brokenClient.entities.query(
+        { blueprint: 'markerBlueprint', query: and(rule('markerText', 'contains', value)) },
+        { context: ctx(tenantId) },
+      ),
+    );
+
+    expect(answer['code']).toBe('INTERNAL');
+    const event = captureSpan().events.find(({ name }) => name === 'exception');
+    for (const attributes of [event?.attributes, captureLog().attributes]) {
+      expect(attributes).toMatchObject({
+        'exception.type': 'DrizzleQueryError',
+        'db.response.status_code': '22012',
+      });
+      // The real frames are still there.
+      expect(attributes?.['exception.stacktrace']).toMatch(/^\s*at .*drizzle-orm/m);
+    }
+    await harness.forceFlush();
+    expect(exportedTelemetry(harness)).not.toContain(MARKER);
+    expect(JSON.stringify(answer)).not.toContain(MARKER);
+  }, 60_000);
+
+  it('A search whose filter has a refused shape has every required attribute and no count of the filter (005)', async () => {
+    const { tenantId } = await seedCatalog(db, { markerBlueprint: { found: {} } });
+    const capture = spanTracker(harness.spanExporter, 'catalog.entity.query');
+
+    await expectCatalogErrorCode(
+      client.entities.query(
+        { blueprint: 'markerBlueprint', query: { combinator: 'neither', rules: [] } },
+        { context: ctx(tenantId) },
+      ),
+      'CATALOG_VALIDATION_FAILED',
+    );
+
+    const { attributes } = capture();
+    const declared = SPANS.find(({ name }) => name === 'catalog.entity.query');
+    for (const key of ['tayzu.catalog.filter.rule.count', 'tayzu.catalog.filter.relation.count']) {
+      expect(attributes).not.toHaveProperty([key]);
+      expect(declared?.conditionalAttributes).toContain(key);
+    }
+    for (const key of [
+      ...COMMON_OPERATION_SPAN_ATTRIBUTES,
+      ...(declared?.requiredAttributes ?? []),
+    ]) {
+      expect(attributes, `required attribute ${key}`).toHaveProperty([key]);
     }
   }, 60_000);
 

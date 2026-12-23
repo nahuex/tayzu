@@ -91,7 +91,7 @@ import {
   type SpanContract,
 } from './contract.js';
 
-/** Design.md, "Observability contract" -> the 27 spans table (16 from 001, 003's catalog.entity.search and the 10 of 047), transcribed verbatim. */
+/** Design.md, "Observability contract" -> the 28 spans table (16 from 001, 003's catalog.entity.search, the 10 of 047 and 005's catalog.entity.query), transcribed verbatim. */
 const DESIGN_SPANS: readonly SpanContract[] = [
   {
     name: 'catalog.blueprint.create',
@@ -164,6 +164,23 @@ const DESIGN_SPANS: readonly SpanContract[] = [
     kind: 'operation',
     requiredAttributes: ['tayzu.catalog.search.query_length', 'tayzu.catalog.page.size'],
     conditionalAttributes: ['tayzu.catalog.result.count'],
+  },
+  {
+    // 005-search-and-query design, Observability contract: counts of the filter, never its text.
+    name: 'catalog.entity.query',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.page.size',
+      'tayzu.catalog.sort.field',
+      'tayzu.catalog.sort.order',
+    ],
+    // The two counts are absent when the shape of the filter is refused.
+    conditionalAttributes: [
+      'tayzu.catalog.filter.rule.count',
+      'tayzu.catalog.filter.relation.count',
+      'tayzu.catalog.result.count',
+    ],
   },
   {
     name: 'catalog.entity.delete',
@@ -325,6 +342,13 @@ const DESIGN_METRICS: readonly MetricContract[] = [
     attributes: ['tayzu.tenant.id', 'tayzu.catalog.operation', 'error.type'],
   },
   {
+    // 005-search-and-query design, Observability contract: `duration` or `concurrency`.
+    name: 'tayzu.catalog.query.refusals',
+    instrumentType: 'counter',
+    unit: '{query}',
+    attributes: ['tayzu.catalog.query.refusal.reason'],
+  },
+  {
     name: 'tayzu.catalog.context.rejections',
     instrumentType: 'counter',
     unit: '{rejection}',
@@ -438,7 +462,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Spans', () => {
-    it('declares exactly the 27 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans), no more and no fewer', () => {
+    it('declares exactly the 28 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query), no more and no fewer', () => {
       expect(SPANS.map((span) => span.name).sort()).toEqual(
         DESIGN_SPANS.map((span) => span.name).sort(),
       );
@@ -461,7 +485,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Metrics', () => {
-    it('declares exactly the 7 metrics design.md names, no more and no fewer', () => {
+    it('declares exactly the 8 metrics design.md names (005 adds tayzu.catalog.query.refusals), no more and no fewer', () => {
       expect(METRICS.map((metric) => metric.name).sort()).toEqual(
         DESIGN_METRICS.map((metric) => metric.name).sort(),
       );

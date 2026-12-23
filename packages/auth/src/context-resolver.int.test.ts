@@ -388,10 +388,11 @@ describe('resolveContext: session-cookie branch (task 3.1, design D3, D19)', () 
     // own, single sign-in call, so that session already carries it as its
     // `activeOrganizationId` (task 2.4's own, already-green
     // exactly-one-membership rule).
+    const email = randomEmail();
     const tenant = await bootstrapTestTenant(auth, {
       pool: testAppPool(),
       name: TEST_USER_NAME,
-      email: randomEmail(),
+      email,
       password: TEST_PASSWORD,
       organizationName: 'Context Resolver Test Org',
       organizationSlug: randomSlug(),
@@ -419,7 +420,13 @@ describe('resolveContext: session-cookie branch (task 3.1, design D3, D19)', () 
     expect(resolved).toEqual({
       tenantId: tenant.organizationId,
       actor: { type: 'user', id: tenant.userId },
-      principal: { roles: ['admin'], teams: [], moderatedBlueprints: [] },
+      principal: {
+        roles: ['admin'],
+        teams: [],
+        moderatedBlueprints: [],
+        // 005 D4: the identifier of the caller's `_user` entity, their email.
+        userIdentifier: email,
+      },
     });
   });
 
@@ -509,10 +516,11 @@ describe('resolveContext: session-cookie branch (task 3.1, design D3, D19)', () 
     // through the admin-creation path (`./__fixtures__/admin-user.js`'s
     // `bootstrapTestTenant`), the same replacement the first scenario in
     // this file uses, so the session under test has an active organization.
+    const email = randomEmail();
     const tenant = await bootstrapTestTenant(auth, {
       pool: testAppPool(),
       name: TEST_USER_NAME,
-      email: randomEmail(),
+      email,
       password: TEST_PASSWORD,
       organizationName: 'OnBehalfOf Test Org',
       organizationSlug: randomSlug(),
@@ -542,7 +550,13 @@ describe('resolveContext: session-cookie branch (task 3.1, design D3, D19)', () 
     expect(resolved).toEqual({
       tenantId: tenant.organizationId,
       actor: { type: 'user', id: tenant.userId },
-      principal: { roles: ['admin'], teams: [], moderatedBlueprints: [] },
+      principal: {
+        roles: ['admin'],
+        teams: [],
+        moderatedBlueprints: [],
+        // 005 D4: the identifier of the caller's `_user` entity, their email.
+        userIdentifier: email,
+      },
     });
     expect(tenant.token.length, 'sanity: sign-in produced a real session').toBeGreaterThan(0);
   });
@@ -1948,6 +1962,46 @@ describe('resolveContext: service-account principal check (task 11.6, D13, Q40)'
     await expectContextRequiredRejection(resolverOver(failing)(fixture.bearer));
   });
 
+  /** 005 task 5.2 (design D4; spec auth-and-rbac, "The context names the caller's user entity"). */
+  it('A machine: the context names no user entity, also for a service account with a `_user`', async () => {
+    // GIVEN a service account bound to an existing `_user`, and a plain machine
+    // credential created by an admin who has a `_user` too
+    const bound = await activeServiceAccount();
+    const admin = await newTenantAdmin();
+    const credential = await createMachineCredential(auth, {
+      userId: admin.userId,
+      organizationId: admin.organizationId,
+      name: 'Unbound credential',
+      actorKind: 'integration',
+    });
+    const exchanged = await exchangeMachineToken(auth, {
+      clientId: credential.id,
+      clientSecret: credential.secret,
+    });
+    const resolveContext = resolverOver(appPool);
+
+    // WHEN each machine credential is resolved, also with an identifier in a header
+    // THEN the context names no user entity
+    const principal = { roles: ['member'], teams: [], moderatedBlueprints: [] };
+    expect(await resolveContext(bound.bearer)).toEqual({
+      tenantId: bound.tenantId,
+      actor: { type: 'integration', id: bound.credential.id },
+      principal,
+    });
+    expect(
+      await resolveContext(
+        new Headers({
+          authorization: `Bearer ${exchanged.accessToken}`,
+          'x-tayzu-user-identifier': 'forged@example.test',
+        }),
+      ),
+    ).toEqual({
+      tenantId: admin.organizationId,
+      actor: { type: 'integration', id: credential.id },
+      principal,
+    });
+  });
+
   it('A token without the userId claim is unaffected', async () => {
     // GIVEN an integration credential bound to no service account, in a
     // tenant with no service account `_user` at all.
@@ -2512,6 +2566,83 @@ describe('resolveContext: a human is admitted only with an Active _user (task 11
       );
     }
   }, 120_000);
+
+  /**
+   * 005 task 5.2 (design D4; spec auth-and-rbac, "The context names the caller's user
+   * entity"): `principal.userIdentifier` is the identifier of the caller's `_user` entity.
+   */
+  it('A session: the context names the `_user` entity of the signed-in user', async () => {
+    // GIVEN a signed-in user with a `_user` entity
+    const tenantId = await newTenant();
+    const member = await newMember([{ tenantId, status: 'Active' }]);
+
+    // WHEN the host resolves the context
+    const resolved = await resolverOver(appPool)(cookieHeaders(member.cookies[0]));
+
+    // THEN the context names that entity
+    expect(resolved).toEqual({
+      tenantId,
+      actor: { type: 'user', id: member.userId },
+      principal: {
+        roles: ['member'],
+        teams: [],
+        moderatedBlueprints: [],
+        userIdentifier: member.email,
+      },
+    });
+  });
+
+  it('A session whose `_user` entity no longer exists: the context names no entity', async () => {
+    // GIVEN a session admitted while its `_user` was `Active`. A session without a
+    // `_user` is rejected (`user_missing`), so the only one the host still resolves is
+    // inside the 5 s status cache; the clock is frozen to stay in it.
+    const tenantId = await newTenant();
+    const member = await newMember([{ tenantId, status: 'Active' }]);
+    const resolveContext = resolverOver(appPool);
+    advanceClock(0);
+    try {
+      expect(await resolveContext(cookieHeaders(member.cookies[0]))).toMatchObject({
+        principal: { userIdentifier: member.email },
+      });
+      await withTenantTransaction(appPool, { tenantId }, async (client) => {
+        const result = await client.query(
+          'delete from catalog_entity where tenant_id = $1 and identifier = $2',
+          [tenantId, member.email],
+        );
+        expect(result.rowCount, 'sanity: the _user row existed').toBe(1);
+      });
+
+      // WHEN it is resolved again THEN no entity is named
+      expect(await resolveContext(cookieHeaders(member.cookies[0]))).toEqual({
+        tenantId,
+        actor: { type: 'user', id: member.userId },
+        principal: { roles: ['member'], teams: [], moderatedBlueprints: [] },
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('A value in the request: a user identifier in a header does not change the context', async () => {
+    const tenantId = await newTenant();
+    const member = await newMember([{ tenantId, status: 'Active' }]);
+    const forged = 'forged@example.test';
+
+    const resolved = await resolverOver(appPool)(
+      new Headers({
+        cookie: member.cookies[0] ?? '',
+        'x-tayzu-user-identifier': forged,
+        'x-tayzu-user': forged,
+        'x-tayzu-principal': JSON.stringify({ roles: ['admin'], userIdentifier: forged }),
+      }),
+    );
+
+    expect(resolved).toMatchObject({
+      tenantId,
+      actor: { type: 'user', id: member.userId },
+      principal: { roles: ['member'], userIdentifier: member.email },
+    });
+  });
 
   it('A second request within 5 seconds does not repeat the status lookup', async () => {
     const tenant = await newTenant();
