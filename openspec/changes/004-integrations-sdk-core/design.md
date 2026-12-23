@@ -103,6 +103,9 @@ leave); an App per tenant (a private key per tenant to store and rotate).
 - **An object with a problem is still in the source.** Nothing of it is written, and its entity is not deleted: the sync
   evaluates only its selector and its identifier again and marks what it finds as seen. When these fail too, that
   resource deletes nothing in this run.
+- A personal account has no teams: that is an empty list, not a failed read. A repository or a team that disappears while
+  the sync reads (`404`) is skipped. Of the pull requests, the open ones come first and then the closed ones, the most
+  recently updated first in both. A suspended or removed App is a failed read, never an empty source.
 - **A locked entity is not deleted.** The policy's lock denies only `update`, so the sync checks it. It stays and is a
   problem of the run.
 - The title is always the mapping's. The icon of an entity is sent back as it is, because an upsert without it clears it.
@@ -118,7 +121,7 @@ leave); an App per tenant (a private key per tenant to store and rotate).
 
 - `POST /v1/integrations/github/webhook` is public. It checks GitHub's HMAC-SHA256 signature over the raw body,
   in constant time and before it parses anything, and then only stores what the event points at: its type, its action
-  and the ids of the installation, the repository, the pull request or the team. The body is not stored.
+  and the ids of the installation, the organization, the repository, the pull request or the team. The body is not stored.
 - Limits: 1 MiB for a body, and requests by address and by installation. Anybody can install the App and send events with
   a good signature, so the address alone is not enough. What is refused arrives with the next full sync.
 - An event is a hint, not the truth: the worker reads the object again from GitHub, or removes it when GitHub
