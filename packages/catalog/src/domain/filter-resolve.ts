@@ -47,6 +47,11 @@ const CONTEXT_OF_BLUEPRINT: Readonly<Record<string, ContextName>> = {
   _team: 'userTeams',
 };
 
+/** The contextual value that a relation to `blueprint` accepts, if any. */
+export function contextOfTarget(blueprint: string): ContextName | undefined {
+  return ownValue(CONTEXT_OF_BLUEPRINT, blueprint);
+}
+
 /** Port's other way to write the teams of the caller. */
 const MY_TEAMS = 'My Teams';
 
@@ -155,14 +160,14 @@ function resolveRelation(rule: RelationRule, path: string, scope: Scope): Resolv
   return {
     ...resolved,
     value:
-      readContext(value, valuePath, ownValue(CONTEXT_OF_BLUEPRINT, definition.target)) ??
+      readContext(value, valuePath, contextOfTarget(definition.target)) ??
       (operand === 'many' ? readList(value, valuePath, readText) : readText(value, valuePath)),
   };
 }
 
 /** The entities of `blueprint` that `relatedTo` and `matchAny` look for: one, a list or the caller. */
 function readTargets(value: unknown, path: string, blueprint: string): string[] | ContextValue {
-  const contextual = readContext(value, path, ownValue(CONTEXT_OF_BLUEPRINT, blueprint));
+  const contextual = readContext(value, path, contextOfTarget(blueprint));
   if (contextual) return contextual;
   return Array.isArray(value) ? readList(value, path, readText) : [readText(value, path)];
 }

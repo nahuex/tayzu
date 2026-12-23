@@ -91,6 +91,9 @@ const PRESETS: Readonly<Record<string, Preset>> = {
   next12Months: { months: 12 },
 };
 
+/** The name of every preset, for the editor. */
+export const FILTER_PRESETS: readonly string[] = Object.keys(PRESETS);
+
 /** Moves a local time by whole months, to the last day of a shorter month. */
 function addMonths(local: number, months: number): number {
   const date = new Date(local);

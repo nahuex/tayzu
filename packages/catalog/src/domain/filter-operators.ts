@@ -122,6 +122,9 @@ const META_FIELDS: Readonly<Record<string, FilterField>> = {
   },
 };
 
+/** The name of every meta-property, for the editor. */
+export const META_PROPERTIES: readonly string[] = Object.keys(META_FIELDS);
+
 const PLAIN_TYPES = {
   string: 'text',
   number: 'number',

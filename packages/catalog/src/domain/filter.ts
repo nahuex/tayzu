@@ -3,7 +3,18 @@
  * `@tayzu/catalog/filter`. The web app loads this module, so nothing here may
  * import a package or use a Node global.
  */
-export { filterOperators, type FilterOperator } from './filter-operators.js';
+export { isCatalogError, type CatalogError } from './errors.js';
+export { FILTER_PRESETS } from './filter-dates.js';
+export {
+  filterOperators,
+  findField,
+  META_PROPERTIES,
+  operandOf,
+  RELATION_OPERATORS,
+  type FilterOperator,
+  type ValueType,
+} from './filter-operators.js';
 export { countFilterRules, parseFilter } from './filter-parse.js';
-export { resolveFilter, type ResolveFilterOptions } from './filter-resolve.js';
+export { contextOfTarget, resolveFilter, type ResolveFilterOptions } from './filter-resolve.js';
 export type * from './filter-types.js';
+export { defaultCatalogLimits } from './limits.js';

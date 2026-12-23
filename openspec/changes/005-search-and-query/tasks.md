@@ -102,10 +102,10 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       filter in the URL" and unit tests.
 - [ ] 9.2 The table calls the search with a filter and the list without one. Verify: component tests, the
       first page after a change included.
-- [ ] 9.3 The editor: property, operator and value by type. Verify: "Filter by an enum" and one test per
+- [x] 9.3 The editor: property, operator and value by type. Verify: "Filter by an enum" and one test per
       control, with the keyboard.
-- [ ] 9.4 Relations, "Me" and "My teams". Verify: they appear only where they apply.
-- [ ] 9.5 Advanced conditions. Verify: "An advanced condition".
+- [x] 9.4 Relations, "Me" and "My teams". Verify: they appear only where they apply.
+- [x] 9.5 Advanced conditions. Verify: "An advanced condition".
 - [ ] 9.6 The states: no match, no longer valid, too slow. Verify: "A property that no longer exists".
 - [ ] 9.7 The filter in views and among the unsaved changes. Verify: save, discard, reopen, and switch
       view.
