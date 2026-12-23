@@ -32,8 +32,8 @@
 - `@tayzu/integrations` holds the framework (`mapping/`, `sync/`, `queue/`), the adapters
   (`adapters/github/`) and the service with the operations of D9. It depends on `@tayzu/catalog`, never the
   other way.
-- An adapter gives: its `kind`, the kinds of object it reads, `list(kind, page)`, `fromEvent(event)`, which
-  says what to read again or remove, its default blueprints and its default mapping. It never touches the
+- An adapter gives: its `kind`, the kinds of object it reads, `readAll` and `readOne`, `fromEvent(event)`, which
+  says what to read again, its default blueprints and its default mapping. It never touches the
   database.
 - The worker is another entry point of the same image. The API never calls GitHub during a sync and never
   runs a mapping over data; it only checks one when it is saved.
@@ -132,11 +132,14 @@ leave); an App per tenant (a private key per tenant to store and rotate).
   and the ids of the installation, the organization, the repository, the pull request or the team. The body is not stored.
 - Limits: 1 MiB for a body, and requests by address and by installation. Anybody can install the App and send events with
   a good signature, so the address alone is not enough. What is refused arrives with the next full sync.
-- An event is a hint, not the truth: the worker reads the object again from GitHub, or removes it when GitHub
-  says it is gone. So an old, repeated or disordered event does no harm.
+- An event is a hint, not the truth: the worker reads the object again from GitHub and writes what it says now. So an old, repeated
+  or disordered event does no harm.
+- When GitHub says that the object is gone, or that the repositories of the installation changed, the worker asks for a
+  full sync now, and that one deletes with all of its checks (D5).
 - The delivery id is unique and stays 7 days, also when the event was processed, so a repeated delivery is stored once. An installation that no tenant has is
   answered `202`, like the others, and dropped.
-- `installation` events end the integration's connection, or suspend it. Its entities stay.
+- `installation` events change the state: suspended, active again with a full sync, or `needs_attention` when the App was
+  removed. The entities stay.
 - An event that fails is tried 5 times, with more time in between, and then waits for the next full sync.
 
 ### D7. The queue (Q4)
