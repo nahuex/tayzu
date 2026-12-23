@@ -13,6 +13,9 @@ export interface GithubConfig {
   readonly webhookSecrets: readonly string[];
 }
 
+/** What the worker has: enough to read as the App, and nothing of a person or of the webhook. */
+export type GithubAppCredentials = Pick<GithubConfig, 'appId' | 'privateKey'>;
+
 export const GITHUB_VARIABLES = [
   'GITHUB_APP_ID',
   'GITHUB_APP_SLUG',
@@ -44,9 +47,8 @@ function parseWebhookSecrets(value: string): string[] {
 }
 
 /** Keeps the secrets out of a log that receives the whole configuration. */
-function hideSecrets(config: GithubConfig): GithubConfig {
-  const { appId, appSlug, clientId } = config;
-  const value = () => ({ appId, appSlug, clientId });
+function hideSecrets<Config extends GithubAppCredentials>(config: Config, shown: object): Config {
+  const value = () => shown;
   return Object.defineProperties(config, { toJSON: { value }, [inspect.custom]: { value } });
 }
 
@@ -60,12 +62,39 @@ export function parseGithubConfig(
   if (missing.length > 0) {
     throw new Error(`The GitHub App needs all of its variables. Missing: ${missing.join(', ')}`);
   }
-  return hideSecrets({
+  const shown = {
     appId: read('GITHUB_APP_ID'),
     appSlug: read('GITHUB_APP_SLUG'),
     clientId: read('GITHUB_APP_CLIENT_ID'),
+  };
+  const config = {
+    ...shown,
     clientSecret: read('GITHUB_APP_CLIENT_SECRET'),
     privateKey: parsePrivateKey(read('GITHUB_APP_PRIVATE_KEY')),
     webhookSecrets: parseWebhookSecrets(read('GITHUB_APP_WEBHOOK_SECRET')),
-  });
+  };
+  return hideSecrets(config, shown);
+}
+
+/** For the worker (design D11): it refuses the secrets that are only of the API. */
+export function parseGithubAppCredentials(
+  env: Readonly<Record<string, string | undefined>>,
+): GithubAppCredentials {
+  const isSet = (name: (typeof GITHUB_VARIABLES)[number]): boolean =>
+    (env[name] ?? '').trim() !== '';
+  const refused = (['GITHUB_APP_CLIENT_SECRET', 'GITHUB_APP_WEBHOOK_SECRET'] as const).filter(
+    isSet,
+  );
+  if (refused.length > 0) {
+    throw new Error(`The worker must not receive ${refused.join(', ')}`);
+  }
+  const missing = (['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY'] as const).filter(
+    (name) => !isSet(name),
+  );
+  if (missing.length > 0) {
+    throw new Error(`The worker needs the GitHub App. Missing: ${missing.join(', ')}`);
+  }
+  const appId = env['GITHUB_APP_ID'] ?? '';
+  const privateKey = parsePrivateKey(env['GITHUB_APP_PRIVATE_KEY'] ?? '');
+  return hideSecrets({ appId, privateKey }, { appId });
 }

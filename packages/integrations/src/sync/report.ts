@@ -57,11 +57,18 @@ export interface RunReport {
   readonly problemCount: number;
 }
 
+export type CountListener = (result: keyof SyncCounts, amount: number) => void;
+
 export class ReportBuilder {
+  readonly #onCount: CountListener | undefined;
   readonly #counts = new Map<string, typeof NO_COUNTS>();
   readonly #problems: SyncProblem[] = [];
   #problemCount = 0;
   #reason: RunReason | undefined;
+
+  constructor(onCount?: CountListener) {
+    this.#onCount = onCount;
+  }
 
   mayDelete(): boolean {
     return this.#reason === undefined;
@@ -76,6 +83,7 @@ export class ReportBuilder {
     const counts = this.#counts.get(kind) ?? { ...NO_COUNTS };
     counts[result] += amount;
     this.#counts.set(kind, counts);
+    this.#onCount?.(result, amount);
   }
 
   resourceFailed({ kind, blueprint }: MappingResource, code: ResourceFailureCode): void {

@@ -4,9 +4,15 @@ import type { Evaluator } from '../mapping/evaluator.js';
 import { MappingError } from '../mapping/jq-thread.js';
 import type { MappingResource } from '../mapping/parse.js';
 import { integrationPrincipal, type IntegrationPrincipalInput } from '../service/principal.js';
+import { observeResource } from '../telemetry/instruments.js';
 import { openRecord, type Pool } from './entity-record.js';
 import { reconcile } from './reconcile.js';
-import { ReportBuilder, type ResourceFailureCode, type RunReport } from './report.js';
+import {
+  type CountListener,
+  ReportBuilder,
+  type ResourceFailureCode,
+  type RunReport,
+} from './report.js';
 import { BlueprintNotFoundError, type EntityWriter } from './write-entity.js';
 import { createObjectWriter } from './write-objects.js';
 
@@ -24,6 +30,7 @@ export interface FullSyncOptions {
   /** False when the run was lost or its organization is being deleted. Nothing is written after it. */
   readonly mayContinue: () => Promise<boolean>;
   readonly signal: AbortSignal;
+  readonly onCount?: CountListener;
 }
 
 class RunStopped extends Error {}
@@ -37,7 +44,7 @@ function failureOf(error: unknown): ResourceFailureCode | undefined {
 export async function runFullSync(options: FullSyncOptions): Promise<RunReport> {
   const { integration, adapter, evaluator, entities, pool, mayContinue, signal } = options;
   const { resources } = integration.mapping;
-  const report = new ReportBuilder();
+  const report = new ReportBuilder(options.onCount);
 
   const stopIfAborted = () => {
     if (signal.aborted) throw new RunStopped();
@@ -87,7 +94,8 @@ export async function runFullSync(options: FullSyncOptions): Promise<RunReport> 
 
     let failed = 0;
     for (const resource of resources) {
-      if (!(await readResource(resource, objects.write))) failed += 1;
+      if (!(await observeResource(resource.kind, () => readResource(resource, objects.write))))
+        failed += 1;
     }
     await objects.writeWaiting();
     await reconcile({
@@ -99,7 +107,8 @@ export async function runFullSync(options: FullSyncOptions): Promise<RunReport> 
       checkpoint,
       readAgain: async (again) => {
         for (const resource of again) {
-          if (!(await readResource(resource, objects.see))) return;
+          if (!(await observeResource(resource.kind, () => readResource(resource, objects.see))))
+            return;
         }
       },
     });

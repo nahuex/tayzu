@@ -9,7 +9,7 @@ import {
   transaction,
 } from './database.js';
 
-const MAX_ATTEMPTS = 5;
+export const MAX_ATTEMPTS = 5;
 /** Four times longer after each attempt: 30 seconds, 2, 8 and 32 minutes. */
 const FIRST_WAIT_SECONDS = 30;
 
@@ -38,7 +38,8 @@ export interface EventBatch {
 
 export type RetryAnswer = 'waiting' | 'given_up' | 'lost';
 
-const isWaiting = (maxAttempts: string): string =>
+/** Without a lease, or with one that was lost. */
+export const isWaiting = (maxAttempts: string): string =>
   `(processed_at is null and not_before <= ${NOW} and attempts < ${maxAttempts}
     and (lease_until is null or lease_until <= ${NOW}))`;
 

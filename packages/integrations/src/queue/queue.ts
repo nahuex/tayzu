@@ -3,6 +3,7 @@
  * all tenants as `tayzu_integrations`; `requestRun` and `saveReport` run as `tayzu_app`.
  */
 import type { IntegrationState } from '../adapters/types.js';
+import { type QueueAges, readAges } from './age.js';
 import type { IntegrationRef, LeaseOptions, Pool, QueueContext } from './database.js';
 import {
   type BatchOptions,
@@ -15,7 +16,15 @@ import {
   takeEvents,
 } from './events.js';
 import { listen, type Listener } from './listen.js';
-import { type FinalState, finish, release, renew, type TakenRun, takeRun } from './runs.js';
+import {
+  type FinalState,
+  finish,
+  release,
+  renew,
+  type RunToDo,
+  type TakenRun,
+  takeRun,
+} from './runs.js';
 import { clean, requestHourly, requestSync, setState } from './schedule.js';
 
 export type { IntegrationRef, LeaseOptions } from './database.js';
@@ -27,6 +36,7 @@ export {
   type RunProblem,
   type RunReport,
   type RunRequest,
+  type RunToDo,
   saveReport,
   type TakenRun,
 } from './runs.js';
@@ -38,7 +48,7 @@ export interface QueueOptions {
 }
 
 export interface Queue {
-  takeRun(options: LeaseOptions): Promise<TakenRun | null>;
+  takeRun(options: LeaseOptions): Promise<RunToDo | null>;
   renew(run: TakenRun, options: LeaseOptions): Promise<boolean>;
   finish(run: TakenRun, state: FinalState, reason?: string): Promise<boolean>;
   release(run: TakenRun): Promise<boolean>;
@@ -50,6 +60,7 @@ export interface Queue {
   setState(integration: IntegrationRef, state: IntegrationState): Promise<void>;
   requestHourly(): Promise<void>;
   clean(): Promise<void>;
+  ages(): Promise<QueueAges>;
   listen(onWake: () => void): Promise<Listener>;
 }
 
@@ -68,6 +79,7 @@ export function createQueue({ pool, now }: QueueOptions): Queue {
     setState: (integration, state) => setState(context, integration, state),
     requestHourly: () => requestHourly(context),
     clean: () => clean(context),
+    ages: () => readAges(context),
     listen: (onWake) => listen(pool, onWake),
   };
 }

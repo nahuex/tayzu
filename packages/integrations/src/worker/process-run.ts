@@ -9,10 +9,11 @@ import {
 } from '../persistence/integrations-repository.js';
 import type { Pool } from '../queue/database.js';
 import { type Lease, withLease } from '../queue/lease.js';
-import { type Queue, saveReport, type TakenRun } from '../queue/queue.js';
+import { type FinalState, type Queue, type RunToDo, saveReport } from '../queue/queue.js';
 import { runFullSync, type RunReport } from '../sync/full-sync.js';
 import { toStoredReport } from '../sync/report.js';
 import type { EntityWriter } from '../sync/write-entity.js';
+import { entityCounter, observeRun } from '../telemetry/instruments.js';
 import { loadIntegration } from './load-integration.js';
 import type { TurnResult } from './loop.js';
 
@@ -35,12 +36,27 @@ function wasRefused({ reason, problems }: RunReport): boolean {
   return reason === code || problems.some((problem) => problem.code === code);
 }
 
-export async function processRun(run: TakenRun, options: TurnOptions): Promise<TurnResult> {
+export function processRun(run: RunToDo, options: TurnOptions): Promise<TurnResult> {
+  return observeRun(run, (ended) => syncAndFinish(run, options, ended));
+}
+
+async function syncAndFinish(
+  run: RunToDo,
+  options: TurnOptions,
+  ended: (state: FinalState, reason?: string) => void,
+): Promise<TurnResult> {
   const { queue, appPool, sources, entities, evaluatorFactory, leaseMs, beat } = options;
   const { tenantId, integrationId } = run;
   const asTenant = <Result>(
     work: Parameters<typeof withTenantTransaction<Result>>[2],
   ): Promise<Result> => withTenantTransaction(appPool, { tenantId }, work);
+
+  /** False when the worker lost the run. */
+  async function finish(state: FinalState, reason?: string): Promise<boolean> {
+    const isFinished = await queue.finish(run, state, reason);
+    if (isFinished) ended(state, reason);
+    return isFinished;
+  }
 
   /** Why it did not end decides who does it. */
   async function letGo(lease: Lease, report?: RunReport): Promise<void> {
@@ -48,7 +64,7 @@ export async function processRun(run: TakenRun, options: TurnOptions): Promise<T
     if (lease.lost() !== 'refused') return;
     if (report) await asTenant((client) => saveReport(client, run, toStoredReport(report)));
     // It does nothing when another worker has the run.
-    await queue.finish(run, 'aborted');
+    await finish('aborted');
   }
 
   /** The version of the mapping that it used, or undefined when the run did not end here. */
@@ -57,7 +73,7 @@ export async function processRun(run: TakenRun, options: TurnOptions): Promise<T
     if (integration === undefined) return undefined;
     const { adapter, mapping, version } = integration;
     if (mapping === null) {
-      return (await queue.finish(run, 'failed', 'mapping_invalid')) ? version : undefined;
+      return (await finish('failed', 'mapping_invalid')) ? version : undefined;
     }
 
     const acceptDeletions = await asTenant((client) =>
@@ -75,6 +91,7 @@ export async function processRun(run: TakenRun, options: TurnOptions): Promise<T
         acceptDeletions,
         mayContinue: lease.check,
         signal: lease.signal,
+        onCount: entityCounter(run.kind),
       });
     } finally {
       await evaluator.close();
@@ -93,7 +110,7 @@ export async function processRun(run: TakenRun, options: TurnOptions): Promise<T
       );
       if (current?.state === 'active') await queue.setState(run, 'needs_attention');
     }
-    return (await queue.finish(run, report.state, report.reason)) ? version : undefined;
+    return (await finish(report.state, report.reason)) ? version : undefined;
   }
 
   async function syncAgainIfChanged(version: number): Promise<void> {
@@ -119,7 +136,7 @@ export async function processRun(run: TakenRun, options: TurnOptions): Promise<T
       }
       options.onUnexpected(error);
       if (lease.signal.aborted) await letGo(lease);
-      else await queue.finish(run, 'failed', 'internal_error');
+      else await finish('failed', 'internal_error');
       return 'failed';
     }
     if (version !== undefined) await syncAgainIfChanged(version);

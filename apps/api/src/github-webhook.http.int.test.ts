@@ -440,6 +440,50 @@ describe('the limits of the webhook (task 8.1, design D6)', () => {
     expect(await statusOf(deliver(api, event))).toBe(202);
   });
 
+  it('each answer has its outcome in the span, and each refusal its log (9.2)', async () => {
+    const source = sourceIn(api);
+    const event = pullEvent(api, source);
+    const address = { 'x-forwarded-for': randomIp() };
+    const ping: StubEvent = { event: 'ping', body: '{}' };
+    for (let sent = 0; sent < 4; sent += 1) await deliver(api, ping, address);
+    await telemetry().reset();
+
+    const statuses = [
+      await statusOf(deliver(api, event)),
+      await statusOf(deliver(api, ping)),
+      await statusOf(deliver(api, { ...event, body: '{' })),
+      await statusOf(deliverUnsigned(api, event)),
+      await statusOf(deliver(api, event)),
+      // The limit of the installation, and that of the address.
+      await statusOf(deliver(api, event)),
+      await statusOf(deliver(api, ping, address)),
+    ];
+    expect(statuses).toEqual([202, 202, 400, 401, 202, 429, 429]);
+
+    const { spanExporter, logExporter } = telemetry();
+    const outcomes = spanExporter
+      .getFinishedSpans()
+      .filter(({ name }) => name === 'integrations.webhook')
+      .map(({ attributes }) => attributes['tayzu.integration.outcome']);
+    expect(outcomes).toEqual([
+      'accepted',
+      'ignored',
+      'invalid',
+      'unauthorized',
+      'accepted',
+      'rate_limited',
+      'rate_limited',
+    ]);
+    const rejected = logExporter
+      .getFinishedLogRecords()
+      .filter(({ eventName }) => eventName === 'integrations.webhook_rejected');
+    expect(
+      rejected.map(({ attributes, body, severityNumber }) => [attributes, body, severityNumber]),
+    ).toEqual(
+      Array.from({ length: 4 }, () => [{ 'tayzu.integration.kind': 'github' }, undefined, WARN]),
+    );
+  });
+
   it('both start again after their time', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const event = pullEvent(api, sourceIn(api));

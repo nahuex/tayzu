@@ -28,6 +28,12 @@ export interface TakenRun {
   readonly leaseId: string;
 }
 
+/** As it is taken. */
+export interface RunToDo extends TakenRun {
+  /** Of its integration. */
+  readonly kind: string;
+}
+
 export type FinalState = 'succeeded' | 'with_problems' | 'failed' | 'aborted';
 
 export interface RunProblem {
@@ -56,7 +62,7 @@ export interface RunRequest {
 export async function takeRun(
   { pool, time }: QueueContext,
   { leaseMs }: LeaseOptions,
-): Promise<TakenRun | null> {
+): Promise<RunToDo | null> {
   const now = time();
   return transaction(pool, async (client) => {
     await client.query(
@@ -70,8 +76,9 @@ export async function takeRun(
       [now, MAX_ATTEMPTS],
     );
 
-    const { rows } = await client.query<Omit<TakenRun, 'attempts' | 'leaseId'> & { state: string }>(
-      `select r.id, r.tenant_id as "tenantId", r.integration_id as "integrationId", r.type, r.state
+    const { rows } = await client.query<Omit<RunToDo, 'attempts' | 'leaseId'> & { state: string }>(
+      `select r.id, r.tenant_id as "tenantId", r.integration_id as "integrationId", r.type, r.state,
+              i.kind
          from integration_run r
          join integration i on i.tenant_id = r.tenant_id and i.id = r.integration_id
         where ((r.state = 'queued' and r.not_before <= ${NOW})

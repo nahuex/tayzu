@@ -1,6 +1,7 @@
 /** One batch of live events, from the queue (004 design D6, D7). */
 import type { EventBatch } from '../queue/queue.js';
 import { processEvents } from '../sync/process-events.js';
+import { entityCounter, eventObserver } from '../telemetry/instruments.js';
 import { loadIntegration } from './load-integration.js';
 import type { TurnResult } from './loop.js';
 import type { TurnOptions } from './process-run.js';
@@ -11,6 +12,8 @@ export async function processBatch(batch: EventBatch, options: TurnOptions): Pro
   // Its events are never taken again, and the retention deletes them.
   if (integration === undefined) return 'worked';
 
+  const { kind } = integration.adapter;
+  const observe = eventObserver({ tenantId: batch.tenantId, kind });
   let result: TurnResult = 'worked';
   const evaluator = evaluatorFactory();
   try {
@@ -22,6 +25,16 @@ export async function processBatch(batch: EventBatch, options: TurnOptions): Pro
           if (renewed) beat();
           return renewed;
         },
+        finishEvent: async (event) => {
+          const isFinished = await queue.finishEvent(event);
+          observe(event.type, isFinished ? 'processed' : 'lost');
+          return isFinished;
+        },
+        retryEvent: async (event) => {
+          const answer = await queue.retryEvent(event);
+          observe(event.type, answer === 'waiting' ? 'retried' : answer);
+          return answer;
+        },
       },
       // Without a valid mapping nothing is read, and the state of the installation still changes.
       integration: { ...integration, mapping: integration.mapping ?? { resources: [] } },
@@ -31,6 +44,7 @@ export async function processBatch(batch: EventBatch, options: TurnOptions): Pro
       pool: appPool,
       leaseMs,
       signal,
+      onCount: entityCounter(kind),
       onUnexpected: (error) => {
         result = 'failed';
         options.onUnexpected(error);

@@ -1,8 +1,9 @@
 /** The public entry point of `@tayzu/integrations`. Modules are added by their tasks. */
 export { createIntegrationRouter } from './api/router.js';
 export {
-  GITHUB_VARIABLES,
+  type GithubAppCredentials,
   type GithubConfig,
+  parseGithubAppCredentials,
   parseGithubConfig,
 } from './adapters/github/config.js';
 export {

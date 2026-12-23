@@ -315,6 +315,10 @@ another type is refused before the route and has only the span of the HTTP serve
 | `integrations.run_failed`, `integrations.reconciliation_skipped` | warn |
 | `integrations.internal_error` | error |
 
+A run ends as its state in the table, or as `interrupted` when it was given back or lost. An event ends as `processed`,
+`retried`, `given_up` or `lost`. A run whose worker died twice is counted and logged as `run_failed` by the worker that
+finds it.
+
 The age of the queue counts from when the work was due: the time of its next try, or the end of a lease that was lost. Work
 under way, scheduled for later, or of an integration that no worker takes does not count.
 

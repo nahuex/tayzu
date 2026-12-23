@@ -6,7 +6,7 @@ import { createPrivateKey, sign } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 
 import { SourceError } from '../types.js';
-import type { GithubConfig } from './config.js';
+import type { GithubAppCredentials } from './config.js';
 import {
   type Answer,
   apiHeaders,
@@ -32,7 +32,7 @@ const MAX_WAITS = 5;
 const RETRY_WAITS = [1000, 5000] as const;
 
 export interface GithubClientOptions extends GithubHttpOptions {
-  readonly config: GithubConfig;
+  readonly config: GithubAppCredentials;
   readonly now?: () => number;
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
 }

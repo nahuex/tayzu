@@ -1,8 +1,8 @@
 /** The security events of the operations (004 design, observability contract). */
-import { logs, SeverityNumber } from '@opentelemetry/api-logs';
+import { SeverityNumber } from '@opentelemetry/api-logs';
 import type { CatalogContext } from '@tayzu/catalog/pipeline';
 
-const logger = logs.getLogger('@tayzu/integrations', '0.0.0');
+import { logger } from '../telemetry/instruments.js';
 
 const SEVERITIES = {
   'catalog.security.integration_connected': SeverityNumber.INFO,

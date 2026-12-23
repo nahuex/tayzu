@@ -16,7 +16,7 @@ import { withLease } from '../queue/lease.js';
 import type { EventBatch, Queue, TakenEvent } from '../queue/queue.js';
 import { integrationPrincipal, type IntegrationPrincipalInput } from '../service/principal.js';
 import { openRecord, type Pool } from './entity-record.js';
-import { ReportBuilder } from './report.js';
+import { type CountListener, ReportBuilder } from './report.js';
 import { BlueprintNotFoundError, type EntityWriter } from './write-entity.js';
 import { createObjectWriter } from './write-objects.js';
 
@@ -36,6 +36,7 @@ export interface ProcessEventsOptions {
   readonly signal: AbortSignal;
   /** An error that is not of the source or of the mapping. Its events are tried again. */
   readonly onUnexpected?: (error: unknown) => void;
+  readonly onCount?: CountListener;
 }
 
 /** The batch was lost, its organization is being deleted, or the worker stops. */
@@ -159,7 +160,7 @@ export async function processEvents(
         writer: { entities, context },
         record: await openRecord({ pool, context }),
         // Nobody reads it: a problem of one object is in the report of the next full sync.
-        report: new ReportBuilder(),
+        report: new ReportBuilder(options.onCount),
         stopIfAborted,
         checkpoint,
       });

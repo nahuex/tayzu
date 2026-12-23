@@ -2,6 +2,7 @@
  * One request to GitHub, with its limits and its errors (004 design D11): what the client of the
  * App and the connection of a person share.
  */
+import { countSourceRequest } from '../../telemetry/instruments.js';
 import { SourceError } from '../types.js';
 import { invalidAnswer } from './shape.js';
 
@@ -84,6 +85,7 @@ export function createSend({
 }: GithubHttpOptions): Send {
   return async (url, { method, headers, body, signal }) => {
     signal?.throwIfAborted();
+    let status: number | undefined;
     const timeout = AbortSignal.timeout(limits.timeoutMs);
     try {
       const response = await request(url, {
@@ -93,13 +95,16 @@ export function createSend({
         ...(body !== undefined && { body }),
         signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
       });
+      ({ status } = response);
       const text = await readBody(response, limits.maxBytes);
-      if (response.status >= 500) throw new SourceError('source_unavailable');
-      return { status: response.status, headers: response.headers, text };
+      if (status >= 500) throw new SourceError('source_unavailable');
+      return { status, headers: response.headers, text };
     } catch (error: unknown) {
       signal?.throwIfAborted();
       // The original error can have the address, or the token in a header.
       throw error instanceof SourceError ? error : new SourceError('source_unavailable');
+    } finally {
+      countSourceRequest('github', status);
     }
   };
 }

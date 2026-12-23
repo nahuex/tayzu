@@ -2,9 +2,10 @@
  * The worker: it takes the full syncs and the live events from the queue, one of each at a time (004
  * design D1, D7).
  */
-import { type Logger, logs, SeverityNumber } from '@opentelemetry/api-logs';
+import { type Logger, SeverityNumber } from '@opentelemetry/api-logs';
 
 import type { Listener } from '../queue/listen.js';
+import { logger as ownLogger, observeQueueAge } from '../telemetry/instruments.js';
 import { type Loop, startLoop, type TurnResult } from './loop.js';
 import { processBatch } from './process-batch.js';
 import { processRun, type TurnOptions } from './process-run.js';
@@ -48,7 +49,7 @@ export interface Worker {
 }
 
 export function createWorker(options: WorkerOptions): Worker {
-  const { queue, logger = logs.getLogger('@tayzu/integrations', '0.0.0') } = options;
+  const { queue, logger = ownLogger } = options;
   const intervals = { ...DEFAULT_INTERVALS, ...options.intervals };
   const { leaseMs } = intervals;
   const stopping = new AbortController();
@@ -59,6 +60,7 @@ export function createWorker(options: WorkerOptions): Worker {
   let starting: Promise<void> | undefined;
   let stopped: Promise<void> | undefined;
   let listener: Listener | undefined;
+  let stopObserving: (() => void) | undefined;
 
   /** Only the type: a message can have a text of the tenant or of the source. */
   const logError = (error: unknown): void => {
@@ -106,6 +108,7 @@ export function createWorker(options: WorkerOptions): Worker {
       startSchedule(intervals.cleanMs, () => queue.clean()),
     ];
     wakeable = [events, runs];
+    stopObserving = observeQueueAge(() => queue.ages(), logError);
   }
 
   return {
@@ -123,6 +126,7 @@ export function createWorker(options: WorkerOptions): Worker {
         stopping.abort();
         // Its failure is of who started it.
         await starting?.catch(() => undefined);
+        stopObserving?.();
         await listener?.close();
         await Promise.all(loops.map(({ ended }) => ended));
       })();
