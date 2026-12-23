@@ -23,13 +23,13 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [x] 2.1 **Checkpoint 3.** The migration: four tables, their row-level security, and the grants of each role,
       `tayzu_integrations` included, with the way down. Verify: the migration tests, and the isolation of each table.
 - [x] 2.2 What the worker's role can and cannot do. Verify: "What its database role can reach".
-- [ ] 2.3 The purge covers the new tables. Verify: "The purge of an organization", and the coverage test.
+- [x] 2.3 The purge covers the new tables. Verify: "The purge of an organization", and the coverage test.
 - [x] 2.4 **Checkpoint 3.** The policy of the kind `integration`, its entry in the role policy of the administrator, and the
       role `integration` in the suites of the entities. Verify: `pnpm policy:compile`, with an administrator, a
       member, a moderator, a machine and another tenant.
-- [ ] 2.5 The principal of an integration, with the blueprints of its mapping. Verify: against real Cerbos, an entity with
+- [x] 2.5 The principal of an integration, with the blueprints of its mapping. Verify: against real Cerbos, an entity with
       an owner team, a locked one, and "A blueprint outside its mapping".
-- [ ] 2.6 The pipeline of the catalog, exported and with the name of the span. Verify: its tests pass unchanged, and a
+- [x] 2.6 The pipeline of the catalog, exported and with the name of the span. Verify: its tests pass unchanged, and a
       span `integrations.*`.
 
 ### 3. The mapping (D3, D4)

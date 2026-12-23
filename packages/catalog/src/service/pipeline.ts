@@ -24,8 +24,8 @@
  *    emits `catalog.security.authz_denied` and counts
  *    `tayzu.authz.decisions`. A missing or empty principal is a deny, and a
  *    Cerbos failure is never an allow.
- * 2. Start span `catalog.<name>` with the common attributes, and make it the
- *    active span for the rest of the operation.
+ * 2. Start span `<spanPrefix>.<name>` (`catalog.<name>` by default) with the common
+ *    attributes, and make it the active span for the rest of the operation.
  * 3. Run `withTenantTransaction(pool, ctx, (client) => handler({ ctx, client,
  *    input }))` (`@tayzu/db`, design D5). An operation made of other
  *    operations declares `compose` instead, which gets no connection (053
@@ -201,6 +201,8 @@ export const PLAN_AUTHORIZED = { mode: 'plan' } as const;
 interface CommonOperationOptions<Input> {
   /** For example `'entity.upsert'`: span `catalog.entity.upsert`, attribute value `'entity.upsert'`. */
   readonly name: string;
+  /** The first part of the name of the span (004 design D9). `'catalog'` by default. */
+  readonly spanPrefix?: 'catalog' | 'integrations';
   /** The production connection pool this operation runs against. */
   readonly pool: Pool;
   /** The Cerbos client the authorization stage calls (design Q27). */
@@ -615,6 +617,7 @@ export function defineCatalogOperation<Input, Output>(
 ): (rawContext: unknown, input: Input) => Promise<Output> {
   const {
     name,
+    spanPrefix = 'catalog',
     pool,
     statementTimeoutMs,
     authz,
@@ -626,7 +629,7 @@ export function defineCatalogOperation<Input, Output>(
     authorizationWhenMissing,
     additionalAuthorization,
   } = options;
-  const spanName = `catalog.${name}`;
+  const spanName = `${spanPrefix}.${name}`;
 
   return async function catalogOperation(rawContext: unknown, input: Input): Promise<Output> {
     let ctx: CatalogContext;

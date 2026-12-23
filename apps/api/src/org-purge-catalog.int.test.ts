@@ -22,7 +22,8 @@
  *   | 'catalog_entity_relation' | 'catalog_entity' | 'catalog_relation_definition'
  *   | 'catalog_blueprint' | 'catalog_change_event' | 'catalog_tenant_sequence'
  *   | 'machine_credential_revocation'
- *   | 'catalog_blueprint_layout' | 'catalog_saved_view' | 'catalog_organization_appearance';
+ *   | 'catalog_blueprint_layout' | 'catalog_saved_view' | 'catalog_organization_appearance'
+ *   | 'integration_event' | 'integration_entity' | 'integration_run' | 'integration';
  * export interface PurgeCatalogOptions {
  *   // Failure seam (design "Failure seams ... after step 1"): awaited after the
  *   // tenant's rows of `table` are deleted; a throw interrupts the step.
@@ -39,8 +40,9 @@
  * ): Promise<CatalogPurgeResult>;
  * ```
  *
- * Step 1 deletes the tenant's rows of the ten tenant tables in an order that
- * respects the `RESTRICT` foreign keys, records `catalog_purged_at` on the
+ * Step 1 deletes the tenant's rows of the ten catalog tables and of the four of
+ * the integrations (004 task 2.3, design D10) in an order that respects the
+ * `RESTRICT` foreign keys and `0021`'s policies, records `catalog_purged_at` on the
  * pending marker (and nothing else: `auth_purged_at` and `state = 'purged'` are
  * step 2's, Q161), is a no-op once recorded, and resumes after an interruption.
  *
@@ -61,8 +63,18 @@ import {
   getTestDatabase,
 } from '../../../packages/db/src/harness.js';
 import { purgeCatalogStep } from '../scripts/purge-job.js';
+import {
+  INTEGRATION_TABLES,
+  integrationRows,
+  SEEDED_INTEGRATION_ROWS,
+  seedIntegration,
+  type IntegrationTable,
+} from './__fixtures__/integration-rows.js';
 
-/** The seven tenant tables of `0013` and the three of `0020` (047), named one by one. */
+/**
+ * The seven tenant tables of `0013`, the three of `0020` (047) and the four of `0021` (004),
+ * whose events belong to a tenant through its installation.
+ */
 const TENANT_TABLES = [
   'catalog_blueprint',
   'catalog_relation_definition',
@@ -74,6 +86,7 @@ const TENANT_TABLES = [
   'catalog_blueprint_layout',
   'catalog_saved_view',
   'catalog_organization_appearance',
+  ...INTEGRATION_TABLES,
 ] as const;
 
 type TenantTable = (typeof TENANT_TABLES)[number];
@@ -90,6 +103,8 @@ const SEEDED: Record<TenantTable, number> = {
   catalog_blueprint_layout: 1,
   catalog_saved_view: 2,
   catalog_organization_appearance: 1,
+  ...SEEDED_INTEGRATION_ROWS,
+  integration_entity: 3,
 };
 
 /**
@@ -103,6 +118,18 @@ const RESTRICT_EDGES: readonly (readonly [TenantTable, TenantTable])[] = [
   ['catalog_relation_definition', 'catalog_blueprint'],
 ];
 
+/**
+ * The order of the integrations (004 design D10), as `[first, second]`. `0021` lets the purge see
+ * an event only while its integration exists. The others would go by a cascade, and no row may
+ * depend on one.
+ */
+const INTEGRATION_EDGES: readonly (readonly [TenantTable, TenantTable])[] = [
+  ['integration_event', 'integration'],
+  ['integration_entity', 'integration'],
+  ['integration_run', 'integration'],
+  ['integration', 'catalog_entity'],
+];
+
 function newTenantId(): string {
   return `tenant-${randomUUID()}`;
 }
@@ -112,7 +139,7 @@ async function purgePool(): Promise<Pool> {
 }
 
 /**
- * Seeds every tenant table through `tayzu_app`. Two blueprints, with a
+ * Seeds every catalog table through `tayzu_app`, and then the integration. Two blueprints, with a
  * relation definition from the first to the second, so that both the
  * definition's and the entity relations' `RESTRICT` targets are exercised.
  */
@@ -219,6 +246,7 @@ async function seedTenantData(tenantId: string): Promise<void> {
   } finally {
     client.release();
   }
+  await seedIntegration(tenantId);
 }
 
 /**
@@ -249,7 +277,12 @@ async function seedTenants(): Promise<{ due: string; notDue: string }> {
   return { due, notDue };
 }
 
+function isIntegrationTable(table: TenantTable): table is IntegrationTable {
+  return (INTEGRATION_TABLES as readonly string[]).includes(table);
+}
+
 async function ownerCount(table: TenantTable, tenantId: string): Promise<number> {
+  if (isIntegrationTable(table)) return (await integrationRows(table, tenantId)).length;
   const owner = await getOwnerPool();
   // `table` is one of the fixed `TENANT_TABLES` literals.
   const { rows } = await owner.query<{ count: number }>(
@@ -365,6 +398,24 @@ describe('Purge removes tenant data after the window (catalog side, step 1)', ()
       ).toBeLessThan(order.indexOf(referenced));
     }
     await expectAllRowsGone(due, 'due tenant');
+  });
+
+  it('deletes the events, the entity records and the runs before the integration, and all of them before the entities', async () => {
+    const { due } = await seedTenants();
+    const order: string[] = [];
+
+    await purgeCatalogStep(await purgePool(), due, {
+      afterTableDeleted: (table: string) => {
+        order.push(table);
+      },
+    });
+
+    expect(order).toEqual(expect.arrayContaining([...INTEGRATION_TABLES]));
+    for (const [first, second] of INTEGRATION_EDGES) {
+      expect(order.indexOf(first), `${first} is deleted before ${second}`).toBeLessThan(
+        order.indexOf(second),
+      );
+    }
   });
 
   it('is idempotent: a second run is a no-op and keeps the first catalog_purged_at', async () => {

@@ -14,7 +14,8 @@
  *
  * The classification below is this test's own table, and the checker is this file's
  * `checkCoverage`. The checker is driven by the database catalog, not by a list: it
- * enumerates (1) every table, in every schema, that has a `tenant_id` column, (2) every
+ * enumerates (1) every table, in every schema, that has a `tenant_id` column, and every
+ * table of `public` that has none (004 design D10: `integration_event`), (2) every
  * table of the `auth` schema, (3) every column that references `auth.user` or
  * `auth.organization` by foreign key (any schema) and every `auth` column whose name says
  * it holds a user, organization or tenant id (`apikey.reference_id` and
@@ -36,7 +37,7 @@
  *   to `auth.verification`) are all classified; rows are found by this run's ids only.
  * - A private scratch database, migrated by the harness's `runMigrations` (as `0011`'s
  *   tests do), passes as migrated, and fails once a scratch migration adds a `tenant_id`
- *   table (in `public` and in another schema), an `auth` table referencing a user by
+ *   table (in `public` and in another schema), a table of `public` with no `tenant_id`, an `auth` table referencing a user by
  *   column and an organization by foreign key, or an `auth.verification` row of an
  *   unlisted identifier pattern (in that private database the whole table is scanned).
  * - The checker fails when a declared `044` prefix is missing from the table.
@@ -67,6 +68,12 @@ import {
 import { startOidcStub, type OidcStub } from '../../../packages/auth/src/__fixtures__/oidc-stub.js';
 import { TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
 import { purgeAuthStep, purgeCatalogStep } from '../scripts/purge-job.js';
+import {
+  INTEGRATION_TABLES,
+  INTEGRATION_TENANT_TABLES,
+  integrationRows,
+  seedIntegration,
+} from './__fixtures__/integration-rows.js';
 import { harnessPools } from './__fixtures__/pools.js';
 import { createAuthRepository } from './identity/auth-repository.js';
 import { createResetTokenStore } from './identity/reset-token-store.js';
@@ -86,10 +93,10 @@ interface Classification {
 
 /**
  * Every schema subject, keyed as the checker names it: `tenant table <schema>.<table>`,
- * `auth table auth.<table>` and `reference column <schema>.<table>.<column>`.
+ * `table with no tenant public.<table>`, `auth table auth.<table>` and `reference column <schema>.<table>.<column>`.
  */
 const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
-  // Tables with a `tenant_id` column (step 1 names the ten catalog tables one by one).
+  // Tables with a `tenant_id` column (step 1 names the tables one by one).
   'tenant table public.catalog_blueprint': {
     coverage: 'deleted by step 1',
     reason: 'tenant catalog data; deleted after the entities and relation definitions',
@@ -131,6 +138,24 @@ const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
   'tenant table public.catalog_organization_appearance': {
     coverage: 'deleted by step 1',
     reason: 'the display name and the banner (047 D6); no foreign key, so nothing cascades to it',
+  },
+  'tenant table public.integration': {
+    coverage: 'deleted by step 1',
+    reason: 'the connections of the tenant (004 D10); after their events, runs and entity records',
+  },
+  'tenant table public.integration_run': {
+    coverage: 'deleted by step 1',
+    reason: 'the syncs of the tenant and their problems (004 D10); named, never by the cascade',
+  },
+  'tenant table public.integration_entity': {
+    coverage: 'deleted by step 1',
+    reason: 'which entity each integration wrote (004 D10); named, never by the cascade',
+  },
+  'table with no tenant public.integration_event': {
+    coverage: 'deleted by step 1',
+    reason:
+      'the stored events of the installations of the tenant (004 D10): it has no tenant_id, so ' +
+      'they go by installation, before the integration that names it',
   },
   'tenant table public.tenant_deletion_marker': {
     coverage: 'exempt',
@@ -349,6 +374,9 @@ type Queryable = Pick<Pool, 'query'>;
 /** An `auth` column whose name says it holds a user, organization or tenant id. */
 const REFERENCE_COLUMN_NAME = /(^|_)(user|organization|org|tenant|inviter|reference)_id$|_by$/;
 
+/** `@tayzu/db`'s `tenant-tx.int.test.ts` has it in the shared database while it runs. */
+const TRANSIENT_TEST_TABLE = 'tenant_tx_rollback_marker';
+
 /** Every schema subject the catalog shows, as the keys of `SCHEMA_CLASSIFICATION`. */
 async function enumerateSchemaSubjects(pool: Queryable): Promise<string[]> {
   const subjects = new Set<string>();
@@ -364,6 +392,22 @@ async function enumerateSchemaSubjects(pool: Queryable): Promise<string[]> {
         and n.nspname not like 'pg\\_%'`,
   );
   for (const row of tenantTables.rows) subjects.add(`tenant table ${row.schema}.${row.name}`);
+
+  const tablesWithNoTenant = await pool.query<{ name: string }>(
+    `select c.relname as name
+       from pg_class c
+       join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind in ('r', 'p') and not c.relispartition
+        and c.relname <> $1
+        and not exists (
+          select 1 from pg_attribute a
+           where a.attrelid = c.oid and a.attname = 'tenant_id' and not a.attisdropped
+        )`,
+    [TRANSIENT_TEST_TABLE],
+  );
+  for (const row of tablesWithNoTenant.rows) {
+    subjects.add(`table with no tenant public.${row.name}`);
+  }
 
   const authColumns = await pool.query<{ name: string; column: string | null }>(
     `select c.relname as name, a.attname as column
@@ -752,6 +796,7 @@ const STEP_1_TABLES = [
   'catalog_blueprint_layout',
   'catalog_saved_view',
   'catalog_organization_appearance',
+  ...INTEGRATION_TENANT_TABLES,
 ] as const;
 
 /**
@@ -764,13 +809,14 @@ const STEP_1_TABLES = [
  *   sent in `other` (Q164).
  * - `stayer` belongs to `due` and `other`: a session active in `due`, and an invitation it
  *   sent in `due` with its `invitation-accept:` token and `invitation-shed:` record.
- * - `due` has an API key and one row of every step-1 table.
+ * - `due` has an API key and at least one row of every step-1 table.
  */
 async function seedProofWorld() {
   const due = await seedOrganization();
   const other = await seedOrganization();
   const otherDue = await seedOrganization();
   await seedCatalogRows(due);
+  await seedIntegration(due);
 
   const leaver = await seedUser();
   const leaverDueMember = await seedMember(due, leaver);
@@ -854,6 +900,10 @@ async function seedProofWorld() {
   for (const table of STEP_1_TABLES) {
     probes[`tenant table public.${table}`] = tenantRowsProbe(table, due);
   }
+  probes['table with no tenant public.integration_event'] = {
+    label: 'events of the installation of the due tenant',
+    present: async () => (await integrationRows('integration_event', due)).length > 0,
+  };
 
   return {
     due,
@@ -962,6 +1012,25 @@ describe('purge completeness (task 6.7, spec "A new table or identifier family c
     const rateLimit = SCHEMA_CLASSIFICATION['auth table auth.rate_limit'];
     expect(rateLimit?.coverage).toBe('exempt');
     expect(rateLimit?.reason).toMatch(/Q151/);
+  });
+
+  it('fails when a table of the integrations is missing from the table, also the one with no tenant_id (004 task 2.3)', async () => {
+    const owner = await getOwnerPool();
+    for (const name of INTEGRATION_TABLES) {
+      const subject =
+        name === 'integration_event'
+          ? `table with no tenant public.${name}`
+          : `tenant table public.${name}`;
+      const problems = await checkCoverage(owner, {
+        ...REAL_INPUT,
+        classification: Object.fromEntries(
+          Object.entries(SCHEMA_CLASSIFICATION).filter(([key]) => key !== subject),
+        ),
+        declaredPrefixes: declaredPrefixesOf044(),
+        identifiers: [],
+      });
+      expect(problems).toEqual([`unclassified: ${subject}`]);
+    }
   });
 
   it('fails when a prefix declared by 044 is missing from the table', async () => {
@@ -1113,6 +1182,18 @@ describe('purge completeness (task 6.7, spec "A new table or identifier family c
         await scratch.query(`drop table public.${table}`);
       }
       expect(await scratchCheck()).toEqual([]);
+    });
+
+    it('fails for a table of public with no tenant_id that no step covers', async () => {
+      const table = safeName('purge_coverage_probe_');
+      await scratch.query(`create table public.${table} (id text)`);
+      try {
+        expect(await scratchCheck()).toEqual([
+          `unclassified: table with no tenant public.${table}`,
+        ]);
+      } finally {
+        await scratch.query(`drop table public.${table}`);
+      }
     });
 
     it('fails for a tenant_id table added in another schema', async () => {

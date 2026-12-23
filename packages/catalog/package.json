@@ -7,7 +7,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./contract": "./src/api/contract-definition.ts",
-    "./filter": "./src/domain/filter.ts"
+    "./filter": "./src/domain/filter.ts",
+    "./pipeline": "./src/pipeline.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",

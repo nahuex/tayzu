@@ -19,8 +19,12 @@ const ORG_DELETIONS_METRIC = 'tayzu.identity.org_deletions';
 const PURGE_SPAN = 'identity.organization.purge';
 const ENTITIES_REMOVED = 'tayzu.identity.org_deletion.entities_removed';
 
-/** The ten tenant tables step 1 empties (migrations `0013` and `0020` name them one by one). */
+/** The fourteen tables step 1 empties (migrations `0013`, `0020` and `0021` name them one by one). */
 export type CatalogPurgeTable =
+  | 'integration_event'
+  | 'integration_entity'
+  | 'integration_run'
+  | 'integration'
   | 'catalog_entity_relation'
   | 'catalog_entity'
   | 'catalog_relation_definition'
@@ -46,14 +50,25 @@ export interface CatalogPurgeResult {
 }
 
 /**
- * The deletes of step 1, in an order that respects the `RESTRICT` foreign keys: entity
+ * The deletes of step 1. The integrations go first, and their events before them: an event has
+ * no tenant, so `0021` finds it only through its integration (004 design D10). The rest is in
+ * an order that respects the `RESTRICT` foreign keys: entity
  * relations reference entities and relation definitions, and entities and relation
  * definitions reference blueprints. Layouts and views would cascade from the blueprint;
- * they are named so that no row depends on a cascade. The other tables reference nothing.
- * Every statement is a fixed literal; the policies of `0013` and `0020` limit it to a
+ * they are named so that no row depends on a cascade, as are the runs and the entity records
+ * of an integration. The other tables reference nothing.
+ * Every statement is a fixed literal; the policies of `0013`, `0020` and `0021` limit it to a
  * tenant with a due marker.
  */
 const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sql: string }[] = [
+  {
+    table: 'integration_event',
+    sql: `delete from integration_event
+           where external_id in (select external_id from integration where tenant_id = $1)`,
+  },
+  { table: 'integration_entity', sql: 'delete from integration_entity where tenant_id = $1' },
+  { table: 'integration_run', sql: 'delete from integration_run where tenant_id = $1' },
+  { table: 'integration', sql: 'delete from integration where tenant_id = $1' },
   {
     table: 'catalog_entity_relation',
     sql: 'delete from catalog_entity_relation where tenant_id = $1',
@@ -86,7 +101,7 @@ const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sq
 
 /**
  * Purge step 1 (design D2, Resolved decisions Q158 and Q161): deletes the due tenant's
- * catalog rows, then records `catalog_purged_at = now()` on its pending marker, and nothing
+ * catalog and integration rows, then records `catalog_purged_at = now()` on its pending marker, and nothing
  * else (`auth_purged_at` and `state = 'purged'` are step 2's).
  *
  * Each delete commits on its own, so an interrupted run keeps what it removed and leaves
