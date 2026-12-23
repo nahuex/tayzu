@@ -219,3 +219,4 @@ None.
 | Q7 | Found while writing the tests of D6, 2026-12-23 | The fixed owner `_` could be the name of a real team, and an owner that is many was not decided. Both closed in D6. |
 | Q8 | Found while reviewing the API, 2026-12-23 | A `team` in the body replaced the one of the address, as in every route since `001`. Refused in all of them (D2, `catalog-core`). |
 | Q9 | Second Mode A and the telemetry audit, 2026-12-23: no blocking finding | Four small findings fixed here: the lock of a detached entity (D5), a team with a `/`, the address of a team in the spans (D2), and a comment. One was wrong: `catalog.audit.mutation` already has who asked. |
+| Q10 | Checkpoint 2 | The complete pull request (nahuex/tayzu#82) approved in chat. **The human, 2026-12-23.** |

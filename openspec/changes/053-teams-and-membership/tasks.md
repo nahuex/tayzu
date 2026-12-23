@@ -97,4 +97,4 @@ Before any membership exists, so that no version of the code has the gap.
       runbook, `attack-surfaces.md`, the diagram (29 routes) and its images, the parity matrix.
 - [x] 9.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and
       `/security-review`. Verify: zero blocking findings.
-- [ ] 9.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
+- [x] 9.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
