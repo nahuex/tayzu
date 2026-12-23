@@ -621,9 +621,10 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
     catalog_organization_appearance: [],
   };
 
-  async function purge(): Promise<void> {
+  /** Names the tenants, so it does not also purge the due ones that other test files left. */
+  async function purge(...tenantIds: string[]): Promise<void> {
     const pool = (await getPurgeTestDatabase()).pool;
-    await runPurge({ pool: guardedPool(pool), env: ENV, telemetry: NO_TELEMETRY });
+    await runPurge({ pool: guardedPool(pool), tenantIds, env: ENV, telemetry: NO_TELEMETRY });
   }
 
   it('Nothing is left after a purge', async () => {
@@ -634,7 +635,7 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
     expect(before.catalog_saved_view, 'a shared and a personal view').toHaveLength(2);
     expect(before.catalog_organization_appearance).toHaveLength(1);
 
-    await purge();
+    await purge(tenantId);
 
     expect(await readMarker(tenantId)).toMatchObject({ state: 'purged' });
     expect(await customizationRows(tenantId)).toEqual(NOTHING);
@@ -647,7 +648,7 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
     await seedAppearance(tenantId);
     expect((await customizationRows(tenantId)).catalog_organization_appearance).toHaveLength(1);
 
-    await purge();
+    await purge(tenantId);
 
     expect(await readMarker(tenantId)).toMatchObject({ state: 'purged' });
     expect(await customizationRows(tenantId)).toEqual(NOTHING);
@@ -666,7 +667,7 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
       unmarked: await customizationRows(unmarked.tenantId),
     };
 
-    await purge();
+    await purge(due.tenantId, future.tenantId, unmarked.tenantId);
 
     expect(await readMarker(due.tenantId)).toMatchObject({ state: 'purged' });
     expect(await customizationRows(future.tenantId), 'a tenant that is not due').toEqual(

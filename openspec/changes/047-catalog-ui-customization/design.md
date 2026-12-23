@@ -323,6 +323,7 @@ repository.
 | Q13 | Checkpoint 3, migrations `0019` and `0020` | Approved as shown in chat, with their `down` files. The SQL is committed as shown; any difference goes back to the human. **The human, 2026-12-22.** |
 | Q14 | Checkpoint 3, Cerbos: `blueprint_layout`, `saved_view`, `organization_appearance`, and the `admin` and `member` role policies | Approved separately, as shown in chat. **The human, 2026-12-22.** |
 | Q15 | Task 14.3, the pre-assessment of 2026-12-23 (SSA Mode A) | No blocking finding; the five gaps of Q11 are closed in the code. Fixed here: the author of the banner, invisible characters, the visibility in the audit event, the icon of a property, and the DAST seed. T5 is the rest. The telemetry audit passed. `/security-review` found nothing high or medium; its low finding, a save answered after sign-out, is fixed too. |
+| Q16 | Checkpoint 2 | The pull request, nahuex/tayzu#80, with the orchestrator choices of D4, D6 and D8. **The human, 2026-12-23.** |
 
 ## Open Questions
 
