@@ -95,6 +95,6 @@ Before any membership exists, so that no version of the code has the gap.
       through these operations.
 - [x] 9.2 _(setup)_ Documentation: an ADR for D1 and D5, `docs/catalog/teams.md`, the backfill in the
       runbook, `attack-surfaces.md`, the diagram (29 routes) and its images, the parity matrix.
-- [ ] 9.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and
+- [x] 9.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and
       `/security-review`. Verify: zero blocking findings.
 - [ ] 9.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
