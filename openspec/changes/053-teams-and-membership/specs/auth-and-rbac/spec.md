@@ -33,7 +33,7 @@ others without a change to their people. Only the operations on teams MUST write
 ### Requirement: Only a team can own an entity
 
 A relation named `ownerTeam` MUST be single and MUST target `_team`; a blueprint that says otherwise MUST be
-refused when it is written. If a stored `ownerTeam` is not an entity of `_team`, the system MUST treat the
+refused when it is written. If a stored `ownerTeam` is many or is not an entity of `_team`, the system MUST treat the
 entity as owned by a team that nobody belongs to, in every check and in every list.
 
 #### Scenario: An owner with the name of a team
@@ -46,3 +46,8 @@ entity as owned by a team that nobody belongs to, in every check and in every li
 
 - **WHEN** an administrator creates a blueprint whose `ownerTeam` targets `squad`
 - **THEN** it fails with `CATALOG_VALIDATION_FAILED` on the path of that relation
+
+#### Scenario: A team with the name of the fixed owner
+
+- **WHEN** a person belongs to a team whose identifier is `_`
+- **THEN** that team gives them access to no entity

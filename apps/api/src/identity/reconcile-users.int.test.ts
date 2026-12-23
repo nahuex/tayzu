@@ -449,6 +449,39 @@ describe('reconcile-users (task 4.2b)', () => {
     });
   }, 120_000);
 
+  // `053` task 2.3 (design D1). The owner has no row, so the run does write in this tenant.
+  it('Other writes keep the teams: a person in `payments` is still in it after the reconcile job runs', async () => {
+    const tenant = await seedTenant();
+    const member = await addMember(tenant.tenantId);
+    await seedRow(tenant.tenantId, member.email, 'Active');
+    const context = {
+      tenantId: tenant.tenantId,
+      actor: { type: 'system', id: 'reconcile-test' },
+      principal: { roles: ['admin'] },
+    };
+    await entities.create(context, {
+      blueprint: '_team',
+      identifier: 'payments',
+      title: 'Payments',
+    });
+    await entities.upsert(context, {
+      blueprint: '_user',
+      identifier: member.email,
+      title: 'Seeded Person',
+      mode: 'merge',
+      spec: { relations: { teams: ['payments'] } },
+    });
+    await ageRow(tenant.tenantId, member.email, 2 * MINUTES_PER_HOUR, 2 * MINUTES_PER_HOUR);
+
+    await run();
+
+    expect(await exists(tenant.tenantId, tenant.owner.email), 'the run repaired the owner').toBe(
+      true,
+    );
+    const row = await entities.get(context, { blueprint: '_user', identifier: member.email });
+    expect(row.spec.relations).toEqual({ teams: ['payments'] });
+  }, 120_000);
+
   it('The reconcile refuses to run with no operator id: nothing is written', async () => {
     const tenant = await seedTenant();
 

@@ -19,7 +19,10 @@ export interface BootstrapSystemBlueprintsOptions {
 
 const SYSTEM_BOOTSTRAP_ACTOR = { type: 'system', id: 'tenant-bootstrap' } as const;
 
-/** The `_user` blueprint (043 design D1): account kind and four-state status. */
+/**
+ * The `_user` blueprint: account kind and four-state status (043 design D1), and
+ * the teams of the person (053 design D1).
+ */
 export const USER_BLUEPRINT: CreateBlueprintInput = {
   identifier: '_user',
   title: { en: 'User' },
@@ -47,6 +50,9 @@ export const USER_BLUEPRINT: CreateBlueprintInput = {
       },
     },
   },
+  relations: {
+    teams: { title: { en: 'Teams' }, target: '_team', many: true, required: false },
+  },
 };
 
 /** A fresh, deep copy of the full `_user` input, as `blueprints.update` takes it. */
@@ -57,12 +63,22 @@ export function buildUserBlueprintInput(): CreateBlueprintInput {
 const TEAM_BLUEPRINT: CreateBlueprintInput = {
   identifier: '_team',
   title: { en: 'Team' },
-  schema: { properties: {} },
+  schema: {
+    properties: {
+      description: { type: 'string', title: { en: 'Description' }, maxLength: 500 },
+    },
+  },
 };
 
+/** A fresh, deep copy of the full `_team` input, as `blueprints.update` takes it. */
+export function buildTeamBlueprintInput(): CreateBlueprintInput {
+  return structuredClone(TEAM_BLUEPRINT);
+}
+
 /**
- * Creates `_user` and `_team` in `tenantId` as the `system` actor. Idempotent:
- * a blueprint that already exists is left untouched.
+ * Creates `_team` and `_user` in `tenantId` as the `system` actor, in that order
+ * because `_user` has a relation to `_team`. Idempotent: a blueprint that already
+ * exists is left untouched.
  */
 export async function bootstrapSystemBlueprints(
   { pool, authz }: BootstrapSystemBlueprintsOptions,
@@ -75,7 +91,7 @@ export async function bootstrapSystemBlueprints(
     principal: { roles: ['admin'] },
   };
 
-  for (const definition of [USER_BLUEPRINT, TEAM_BLUEPRINT]) {
+  for (const definition of [TEAM_BLUEPRINT, USER_BLUEPRINT]) {
     try {
       await blueprints.create(context, definition);
     } catch (error) {

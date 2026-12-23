@@ -17,6 +17,10 @@ export {
   type UserSync,
   type UserSyncInput,
 } from './service/user-sync.js';
-export { USER_BLUEPRINT, buildUserBlueprintInput } from './service/system-blueprints.js';
+export {
+  USER_BLUEPRINT,
+  buildTeamBlueprintInput,
+  buildUserBlueprintInput,
+} from './service/system-blueprints.js';
 export { ENTITY_IDENTIFIER_PATTERN } from './domain/identifiers.js';
 export { recordAuthzDecision, recordAuthzError } from './service/pipeline.js';

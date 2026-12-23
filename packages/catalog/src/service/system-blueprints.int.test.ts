@@ -99,6 +99,55 @@ describe('User and Team system blueprints (task 12.1)', () => {
       expect(user.identifier).toBe('_user');
     });
 
+    // `053` task 2.1 (design D1; spec auth-and-rbac, "The membership of a team").
+    it('A new organization: its `_user` blueprint has the relation `teams`, many, to `_team`', async () => {
+      const tenantId = randomTenantId();
+      await bootstrapSystemBlueprints({ pool, authz }, tenantId);
+
+      const user = await blueprints.get(ctx(tenantId, 'user'), { identifier: '_user' });
+      expect(user.relations['teams']).toMatchObject({
+        target: '_team',
+        many: true,
+        required: false,
+      });
+    });
+
+    it('A new organization: a team takes a description of 500 characters and refuses one of 501', async () => {
+      const tenantId = randomTenantId();
+      await bootstrapSystemBlueprints({ pool, authz }, tenantId);
+      const team = (identifier: string, length: number) => ({
+        blueprint: '_team',
+        identifier,
+        title: 'Some Team',
+        spec: { properties: { description: 'd'.repeat(length) } },
+      });
+
+      const created = await entities.create(ctx(tenantId, 'system'), team('payments', 500));
+      expect(created.spec.properties['description']).toBe('d'.repeat(500));
+      await expectCatalogErrorCode(
+        entities.create(ctx(tenantId, 'system'), team('too-long', 501)),
+        'CATALOG_VALIDATION_FAILED',
+      );
+    });
+
+    it('a bootstrap that runs twice keeps `teams` and `description`, and writes nothing the second time', async () => {
+      const tenantId = randomTenantId();
+      const read = () =>
+        Promise.all(
+          ['_user', '_team'].map((identifier) =>
+            blueprints.get(ctx(tenantId, 'user'), { identifier }),
+          ),
+        );
+      await bootstrapSystemBlueprints({ pool, authz }, tenantId);
+      const [user, team] = await read();
+      expect(user?.relations).toHaveProperty('teams');
+      expect(team?.schema.properties).toHaveProperty('description');
+
+      await bootstrapSystemBlueprints({ pool, authz }, tenantId);
+
+      expect(await read()).toEqual([user, team]);
+    });
+
     it('the system actor can write a `_user` entity', async () => {
       const tenantId = randomTenantId();
       await bootstrapSystemBlueprints({ pool, authz }, tenantId);

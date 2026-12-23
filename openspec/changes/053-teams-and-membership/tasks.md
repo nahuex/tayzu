@@ -17,11 +17,11 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 2. The system blueprints (D1)
 
-- [ ] 2.1 `teams` on `_user`, `description` on `_team`, and the order of creation. Verify: "A new
+- [x] 2.1 `teams` on `_user`, `description` on `_team`, and the order of creation. Verify: "A new
       organization", and a bootstrap that runs twice.
-- [ ] 2.2 The backfill compares relations and covers `_team`. Verify: "An organization from before this
+- [x] 2.2 The backfill compares relations and covers `_team`. Verify: "An organization from before this
       change".
-- [ ] 2.3 Every other write of `_user` keeps the relation. Verify: "Other writes keep the teams", for
+- [x] 2.3 Every other write of `_user` keeps the relation. Verify: "Other writes keep the teams", for
       each caller of `upsertUser`.
 
 ### 3. The owner of an entity (D6)
@@ -29,7 +29,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 Before any membership exists, so that no version of the code has the gap.
 
 - [ ] 3.1 The check of an entity, of a new one and the plan of a list accept only an owner of `_team`.
-      Verify: "An owner with the name of a team", in the three.
+      Verify: "An owner with the name of a team", in the three, and "A team with the name of the fixed owner".
 - [ ] 3.2 A blueprint with another `ownerTeam` is refused. Verify: "A new blueprint with another target", a
       many relation, and the update of a stored one.
 

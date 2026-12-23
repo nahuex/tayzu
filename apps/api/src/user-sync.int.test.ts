@@ -1136,3 +1136,154 @@ describe('The acceptance entry point derives the event for the membership_added 
     );
   }, 60_000);
 });
+
+/**
+ * `053` task 2.3 (design D1; spec auth-and-rbac, "Other writes keep the teams").
+ * Every caller of `upsertUser` reaches the `_user` row through this adapter, so
+ * each case sends what that caller sends. The reconcile job is covered in
+ * `identity/reconcile-users.int.test.ts`. Not here, because no team can exist
+ * before or after the write: `service-accounts.ts` creates a new row, and a
+ * service account is never in a team (design D3).
+ */
+describe('Other writes keep the teams (053 task 2.3)', () => {
+  type PortInput = Parameters<ReturnType<typeof createUserSyncAdapter>['writeUserChange']>[0];
+  let cerbosUserSync: ReturnType<typeof createUserSync>;
+  let entities: ReturnType<typeof createEntityService>;
+
+  beforeAll(async () => {
+    const pools = await harnessPools();
+    await runMigrations(pools.authPool);
+    const authz = createCerbosClient({ address: 'localhost:3593', tls: false });
+    cerbosUserSync = createUserSync({ pool: pools.appPool, authz });
+    entities = createEntityService({ pool: pools.appPool, authz });
+  }, 60_000);
+
+  const USER_ID = 'user-053';
+  const byAdmin = {
+    principal: { kind: 'admin', id: 'admin-053' },
+    onBehalfOf: { type: 'user', id: 'admin-053' },
+  } as const;
+  const byThemselves = {
+    principal: { kind: 'user', id: USER_ID },
+    onBehalfOf: { type: 'user', id: USER_ID },
+  } as const;
+
+  const CALLERS: readonly {
+    readonly caller: string;
+    readonly from: StatusName;
+    readonly write: Omit<PortInput, 'tenantId' | 'email'>;
+    readonly after: {
+      readonly title: string;
+      readonly properties: Readonly<Record<string, string>>;
+    };
+  }[] = [
+    {
+      caller: 'the display data of a sign-in (name and contact email)',
+      from: 'Active',
+      write: { name: 'New Name', userId: USER_ID, contactEmail: 'contact@example.test' },
+      after: {
+        title: 'New Name',
+        properties: { status: 'Active', contactEmail: 'contact@example.test' },
+      },
+    },
+    {
+      caller: 'a change of role',
+      from: 'Active',
+      write: { name: 'Seeded Person', userId: USER_ID, portRole: 'admin' },
+      after: { title: 'Seeded Person', properties: { status: 'Active', portRole: 'admin' } },
+    },
+    {
+      caller: 'the first sign-in',
+      from: 'Invited',
+      write: { name: 'New Name', userId: USER_ID, change: 'first_sign_in', ...byThemselves },
+      after: { title: 'New Name', properties: { status: 'Active' } },
+    },
+    {
+      caller: 'the invitation hook',
+      from: 'Staged',
+      write: { name: 'New Name', change: 'created_invited', invitationId: 'invitation-053' },
+      after: { title: 'New Name', properties: { status: 'Invited' } },
+    },
+    {
+      caller: 'the membership hook, which bootstrap-admin also uses',
+      from: 'Invited',
+      write: {
+        name: 'New Name',
+        portRole: 'admin',
+        userId: USER_ID,
+        change: { intent: 'membership_added', banned: false },
+      },
+      after: { title: 'New Name', properties: { status: 'Active', portRole: 'admin' } },
+    },
+    {
+      caller: 'the acceptance of an invitation',
+      from: 'Invited',
+      write: {
+        name: 'New Name',
+        portRole: 'member',
+        userId: USER_ID,
+        change: { intent: 'membership_added', banned: false },
+        ...byThemselves,
+      },
+      after: { title: 'New Name', properties: { status: 'Active', portRole: 'member' } },
+    },
+    {
+      caller: 'the ban hook',
+      from: 'Active',
+      write: { name: 'New Name', userId: USER_ID, change: 'admin_disable' },
+      after: { title: 'New Name', properties: { status: 'Disabled' } },
+    },
+    {
+      caller: 'an administrator who disables the person',
+      from: 'Active',
+      write: { name: 'New Name', userId: USER_ID, change: 'admin_disable', ...byAdmin },
+      after: { title: 'New Name', properties: { status: 'Disabled' } },
+    },
+    {
+      caller: 'an administrator who enables the person',
+      from: 'Disabled',
+      write: { name: 'New Name', userId: USER_ID, change: 'admin_enable', ...byAdmin },
+      after: { title: 'New Name', properties: { status: 'Active' } },
+    },
+  ];
+
+  it.each(CALLERS)(
+    'Other writes keep the teams: $caller',
+    async ({ from, write, after }) => {
+      const tenantId = `t${randomUUID().replaceAll('-', '')}`;
+      const email = `teams-${randomUUID()}@example.test`;
+      const context = {
+        tenantId,
+        actor: { type: 'system', id: 'teams-test' },
+        principal: { roles: ['admin'] },
+      };
+      await cerbosUserSync.upsertUser({ tenantId, email, name: 'Seeded Person', status: from });
+      await entities.create(context, {
+        blueprint: '_team',
+        identifier: 'payments',
+        title: 'Payments',
+      });
+      const member = await entities.upsert(context, {
+        blueprint: '_user',
+        identifier: email,
+        title: 'Seeded Person',
+        mode: 'merge',
+        spec: { relations: { teams: ['payments'] } },
+      });
+      expect(member.spec.relations, 'precondition').toEqual({ teams: ['payments'] });
+
+      await createUserSyncAdapter({ userSync: cerbosUserSync }).upsertUser({
+        tenantId,
+        email,
+        ...write,
+      });
+
+      const row = await entities.get(context, { blueprint: '_user', identifier: email });
+      expect(row.version, 'the caller wrote the row').toBeGreaterThan(member.version);
+      expect(row.title).toBe(after.title);
+      expect(row.spec.properties).toMatchObject(after.properties);
+      expect(row.spec.relations).toEqual({ teams: ['payments'] });
+    },
+    60_000,
+  );
+});

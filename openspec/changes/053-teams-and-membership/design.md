@@ -104,9 +104,17 @@ The security assessment found that an entity whose `ownerTeam` points at another
 - **When access is decided**, in the check of one entity, of a new one and in the plan of a list: an
   `ownerTeam` that is not an entity of `_team` is an owner that nobody belongs to. Only administrators and
   moderators may then edit the entity. It is never read as "no owner", which would open it to every member.
+  A stored `ownerTeam` that is many counts the same way.
+- **Nobody is really nobody.** That owner reaches Cerbos and the plan as the fixed `_`, which is also a valid
+  identifier. So the identifier `_` is refused for a team, and is left out of the caller's teams in every check
+  and in every plan.
 - **When a blueprint is written**: a relation named `ownerTeam` that is many, or whose target is not `_team`,
-  fails with `CATALOG_VALIDATION_FAILED`. An existing blueprint like that keeps working, closed as above, and is
-  corrected on its next update.
+  fails with `CATALOG_VALIDATION_FAILED` on `/relations/ownerTeam`. A stored blueprint like that is closed as
+  above, and its next update must correct it. If its entities already have an owner, the compatibility rules
+  refuse the correction until what they point at is deleted. No environment has data yet, so this change adds no
+  other way.
+- The creator of an entity can still delete it, whoever owns it, as the policy says today.
+- The filters by team compare the identifier only. They give no access, and no new blueprint can make them wrong.
 
 ### D7. The app
 
@@ -186,3 +194,4 @@ None.
 | Q4 | OQ2, step-up | Adding and removing a member and deleting a team need a verification from the last 5 minutes (D3). **The human, 2026-12-23.** |
 | Q5 | OQ3, deleting a team that owns entities | Refused, naming the entities (D5). Rejected: leaving them with no owner, or moving them to another team (T3). **The human, 2026-12-23.** |
 | Q6 | Checkpoint 1 | Approved in chat. **The human, 2026-12-23.** |
+| Q7 | Found while writing the tests of D6, 2026-12-23 | The fixed owner `_` could be the name of a real team, and an owner that is many was not decided. Both closed in D6. |
