@@ -188,7 +188,12 @@ behind one module, so a later change can replace it.
 - Only administrators, for all of them (Q6). A problem of a run can name a private repository.
 - High risk needs a verification from the last 5 minutes, as in `053`.
 - Finishing needs no second verification: its `state` proves the first and lasts 10 minutes.
-- `updateMapping` takes the version it is based on, and starts a full sync.
+- `updateMapping` takes the version it is based on, and starts a full sync. When one is already running, the worker
+  creates another as soon as it ends, because the first one read the old mapping.
+- `sync` also works on an integration that is suspended or needs attention: it is active again, and the run says if the
+  problem is still there. Without this, one refused token would stop it for good.
+- When a default blueprint cannot be created, there is no integration, and the ones already created stay for the next try.
+- The logs of this package use `@opentelemetry/api-logs`, the version that the workspace already has.
 - Disconnecting deletes the integration and its runs. The worker drops the events of an installation that no tenant has.
   The entities stay (Q7). It does not uninstall
   the App in GitHub; the page gives the address where the person does it.
