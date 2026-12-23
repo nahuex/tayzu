@@ -197,6 +197,9 @@ gives access or destroys catalog data. The policies and the matrix stop at Check
   else's gets the version conflict and never overwrites their work. With a view active, the layout's
   save and reset are not offered. "Share a copy" saves what is shown under a name the user can edit.
   **Orchestrator choice, open to Checkpoint 2.**
+- **Entity page**: "Show all properties" is one toggle for the spec and the status. Empty means
+  absent, `null` or an empty list; `false` and `0` are values. **Orchestrator choice, open to
+  Checkpoint 2.**
 - **Narrow screens**: below the `md` breakpoint the sidebar is above the content, so that the table
   and its panel fit. **Orchestrator choice, open to Checkpoint 2.**
 - **Pages**: `/settings/appearance` for administrators. The layout is edited on the table and on the

@@ -134,6 +134,22 @@
         "source": "Source",
         "observedAt": "Observed",
         "none": "No status has been reported for this entity."
+      },
+      "showAll": "Show all properties ({{count}})"
+    },
+    "layout": {
+      "edit": "Edit layout",
+      "description": "Choose the properties of this page and their order. The layout is the same for everyone, for every entity of this blueprint.",
+      "moveUp": "Move {{property}} up",
+      "moveDown": "Move {{property}} down",
+      "moved": "{{property}} moved to position {{position}} of {{total}}",
+      "hideEmpty": "Hide empty properties",
+      "save": "Save",
+      "cancel": "Cancel",
+      "conflict": "Someone else changed this layout. Your changes are still here, but they are not saved.",
+      "error": {
+        "forbidden": "You do not have permission to change this layout.",
+        "server": "The layout could not be saved. Try again later."
       }
     },
     "related": {

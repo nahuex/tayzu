@@ -9,11 +9,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Button } from '@/components/ui/button';
-
 import { useApiClient } from '../api/api-client-context.js';
-import { distinctErrorCode } from '../api/errors.js';
 
 import { ActionDialog } from './action-dialog.js';
 import { ColumnMenu } from './column-menu.js';
@@ -21,39 +17,9 @@ import type { CatalogColumn } from './columns.js';
 import { layoutErrorKey, viewErrorKey } from './customization-errors.js';
 import { useCustomizationCache } from './customization-queries.js';
 import type { LayoutAnswer, ResolvedTable, SavedView } from './resolve-columns.js';
+import { SaveFailure } from './save-failure.js';
 import { ViewActions, ViewSelector, type ViewConfig } from './saved-views.js';
 import type { TableDraft } from './use-table-draft.js';
-
-/** Why the changes were not saved, and the way out of a version conflict. */
-function SaveFailure(props: {
-  readonly error: unknown;
-  readonly errorKey: (error: unknown) => string | undefined;
-  readonly isLoading: boolean;
-  readonly onLoadNewVersion: () => void;
-}): React.JSX.Element | null {
-  const { t } = useTranslation('catalog');
-  const key = props.errorKey(props.error);
-  if (key === undefined) return null;
-  return (
-    <Alert variant="destructive">
-      <AlertDescription className="flex flex-wrap items-center gap-2">
-        <span>{t(key)}</span>
-        {distinctErrorCode(props.error) === 'CATALOG_VERSION_CONFLICT' && (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="text-foreground"
-            disabled={props.isLoading}
-            onClick={props.onLoadNewVersion}
-          >
-            {t('table.layout.loadNewVersion')}
-          </Button>
-        )}
-      </AlertDescription>
-    </Alert>
-  );
-}
 
 export function TableToolbar(props: {
   readonly blueprint: string;

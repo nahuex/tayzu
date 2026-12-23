@@ -171,7 +171,8 @@ every pair has a contrast of 4.5:1 or more.
 
 ## The table: columns, layouts and views
 
-Each blueprint can have one **layout**, the same for everyone. Each user can
+Each blueprint can have one **layout**, the same for everyone, for its table
+and [its entity pages](#the-layout-of-the-entity-page). Each user can
 also keep **saved views** of the table, and a view can be shared with the
 organization (change
 [`047-catalog-ui-customization`](../../openspec/changes/047-catalog-ui-customization/design.md)).
@@ -234,12 +235,34 @@ Each value comes from the first of these that has it:
 - When the layout or the views cannot be read, the table still works and says
   so.
 
+### The layout of the entity page
+
+The layout also has the order of the properties in the Details tab, and which
+ones are hidden. It can hide the empty ones too: a property with no value or
+an empty list. `false` and `0` are values.
+
+- Spec and Status each keep their own order. A property that the layout does
+  not name comes last, shown.
+- "Show all properties" shows the hidden and the empty ones in their place,
+  for every user. Its number says how many there are.
+- With no layout, or when it cannot be read, the page shows every property in
+  the order of the blueprint.
+
+"Edit layout" is there for who may change the layout. It opens a dialog with
+the same list as the "Columns" panel, one for Spec and one for Status, and
+"Hide empty properties". Nothing changes until "Save", and then it changes for
+everyone. It does not change the table. If someone else saved first, it works
+as in the table: the save is refused, and "Load the new version" drops the
+changes.
+
 ### In the code
 
 In `apps/web/src/catalog/`: `resolve-columns.ts` applies the order above,
 `use-table-draft.ts` holds the unsaved changes and the version they started
 from, `table-toolbar.tsx` saves them, and `item-order-editor.tsx` is the list
-with checkboxes and move buttons, which any page can use.
+with checkboxes and move buttons. For the entity page, `resolve-details.ts`
+splits the layout into Spec and Status, and `entity-layout-dialog.tsx` edits
+it.
 
 ## Content Security Policy
 

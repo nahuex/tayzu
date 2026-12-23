@@ -117,9 +117,9 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [x] 11.3 The column menu. Verify: "Reorder with the keyboard".
 - [x] 11.4 Saving and resetting the table's layout, for who may. Verify: the control is absent for a
       member; a version conflict is explained.
-- [ ] 11.5 The entity page: order, hidden and empty properties, and "show all". Verify: component
+- [x] 11.5 The entity page: order, hidden and empty properties, and "show all". Verify: component
       tests.
-- [ ] 11.6 Editing the entity page's layout. Verify: component tests, keyboard only.
+- [x] 11.6 Editing the entity page's layout. Verify: component tests, keyboard only.
 
 ### 12. Saved views in the app
 

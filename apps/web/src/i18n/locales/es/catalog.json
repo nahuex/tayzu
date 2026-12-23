@@ -134,6 +134,22 @@
         "source": "Origen",
         "observedAt": "Observado",
         "none": "No se ha informado ningún estado para esta entidad."
+      },
+      "showAll": "Mostrar todas las propiedades ({{count}})"
+    },
+    "layout": {
+      "edit": "Editar diseño",
+      "description": "Elige las propiedades de esta página y su orden. El diseño es el mismo para todos, en todas las entidades de este blueprint.",
+      "moveUp": "Subir {{property}}",
+      "moveDown": "Bajar {{property}}",
+      "moved": "{{property}} pasó a la posición {{position}} de {{total}}",
+      "hideEmpty": "Ocultar las propiedades vacías",
+      "save": "Guardar",
+      "cancel": "Cancelar",
+      "conflict": "Otra persona cambió este diseño. Tus cambios siguen aquí, pero no están guardados.",
+      "error": {
+        "forbidden": "No tienes permiso para cambiar este diseño.",
+        "server": "No se pudo guardar el diseño. Inténtalo de nuevo más tarde."
       }
     },
     "related": {

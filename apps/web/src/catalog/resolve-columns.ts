@@ -27,11 +27,14 @@ interface Sort {
   readonly order: SortOrder;
 }
 
-export interface ResolvedColumn {
-  /** The id of a `CatalogColumn`. */
+/** An item of a stored list that says the order and what is hidden. */
+export interface ShownItem {
   readonly id: string;
   readonly hidden: boolean;
 }
+
+/** Its id is the one of a `CatalogColumn`. */
+export type ResolvedColumn = ShownItem;
 
 export interface ResolvedPaging {
   readonly sort: SortField;
@@ -75,17 +78,18 @@ function authoredIds({ schema, relations }: Pick<Blueprint, 'schema' | 'relation
   ];
 }
 
-function mergeColumns(
+/** The stored items that are still known, each once, then the ones they do not name, shown. */
+export function mergeStored(
   authored: readonly string[],
-  stored: readonly ResolvedColumn[],
-): ResolvedColumn[] {
+  stored: readonly ShownItem[],
+): ShownItem[] {
   const missing = new Set(authored);
-  const columns: ResolvedColumn[] = [];
-  for (const { id, hidden } of stored) {
-    // `delete` answers false for an unknown id and for one already placed.
-    if (missing.delete(id)) columns.push({ id, hidden: hidden && id !== 'identifier' });
-  }
-  return [...columns, ...Array.from(missing, (id) => ({ id, hidden: false }))];
+  // `delete` answers false for an unknown id and for one already placed.
+  const known = stored.filter(({ id }) => missing.delete(id));
+  return [
+    ...known.map(({ id, hidden }) => ({ id, hidden })),
+    ...Array.from(missing, (id) => ({ id, hidden: false })),
+  ];
 }
 
 /** The stored sort as one value: with an unknown field, its order is ignored too. */
@@ -122,7 +126,10 @@ export function resolveColumns(
   const stored =
     input.unsaved ?? input.view?.config.columns ?? input.layout?.layout?.table.columns ?? [];
   return {
-    columns: mergeColumns(authoredIds(input.blueprint), stored),
+    columns: mergeStored(authoredIds(input.blueprint), stored).map(({ id, hidden }) => ({
+      id,
+      hidden: hidden && id !== 'identifier',
+    })),
     ...resolvePaging(input),
   };
 }
