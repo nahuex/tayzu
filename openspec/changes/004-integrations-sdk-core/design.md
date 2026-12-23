@@ -327,3 +327,4 @@ None.
 | Q8 | Checkpoint 1 | Approved in chat. **The human, 2026-12-23.** |
 | Q9 | Checkpoint 3 of task 2.1 | The migration `0021`: the four tables of D10, their row-level security and the role `tayzu_integrations`. Approved in chat. **The human, 2026-12-23.** |
 | Q10 | Checkpoint 3 of task 2.4 | The policy of the kind `integration` for administrators only, its entry in the role policy of the administrator, and tests of the role `integration` on entities. Approved in chat. **The human, 2026-12-23.** |
+| Q11 | Checkpoint 3, an index more in `0021` | A partial index on `integration_event` for the events that nobody processed, so that the worker does not read seven days of them every 15 seconds. Approved in chat. **The human, 2026-12-23.** |
