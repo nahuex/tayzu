@@ -1,5 +1,5 @@
 /**
- * Integration tests for tasks 6.1 and 6.2 of openspec/changes/053-teams-and-membership (design D2,
+ * Integration tests for tasks 6.1 and 6.2 of openspec/changes/archive/2026-12-23-053-teams-and-membership (design D2,
  * D5; spec teams-and-membership, "Deleting a team never opens what it owns"), against a real
  * PostgreSQL and the real Cerbos with the repo's `policies/`.
  *

@@ -1,5 +1,5 @@
 /**
- * Integration tests for tasks 5.1 to 5.3 of openspec/changes/053-teams-and-membership (design D3,
+ * Integration tests for tasks 5.1 to 5.3 of openspec/changes/archive/2026-12-23-053-teams-and-membership (design D3,
  * D4; spec teams-and-membership, "Administrators decide who is in a team"), against a real
  * PostgreSQL and the real Cerbos with the repo's `policies/`.
  *

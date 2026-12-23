@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-23
-- **Change**: [`053-teams-and-membership`](../../openspec/changes/053-teams-and-membership/design.md) (design D1, D2, D5 and D6; Resolved decisions Q1 to Q8)
+- **Change**: [`053-teams-and-membership`](../../openspec/changes/archive/2026-12-23-053-teams-and-membership/design.md) (design D1, D2, D5 and D6; Resolved decisions Q1 to Q8)
 
 ## Context
 

@@ -2,7 +2,7 @@
 
 A team owns things in the catalog, and its members can edit what it owns. The design is
 OpenSpec change
-[`053-teams-and-membership`](../../openspec/changes/053-teams-and-membership/design.md),
+[`053-teams-and-membership`](../../openspec/changes/archive/2026-12-23-053-teams-and-membership/design.md),
 and the decision is [ADR-0035](../adr/0035-teams-and-membership.md).
 
 ## Who may manage teams
