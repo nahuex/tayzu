@@ -1,8 +1,8 @@
 /**
  * The Visma Connect step-up return path (design D11, Step-up dialog, D15 and Q14, Q65,
- * Q76): the only value the app keeps in `sessionStorage`, an in-app path under
- * `tayzu.stepUp.returnTo`, written on the click that leaves for Visma Connect and read
- * and deleted by `/step-up/complete`. It always goes through `safeReturnPath`, both ways.
+ * Q76): an in-app path in `sessionStorage`, under `tayzu.stepUp.returnTo`, written on the
+ * click that leaves for Visma Connect and read and deleted by `/step-up/complete`. It
+ * always goes through `safeReturnPath`, both ways.
  * Storage that throws never breaks the round trip: the return then lands on `/`.
  */
 import { safeReturnPath } from '../lib/return-path.js';

@@ -29,6 +29,7 @@
  * export const PAGE_NAMES: readonly [
  *   'signIn', 'forgotPassword', 'resetPassword', 'acceptInvitation', 'changePassword',
  *   'mfaEnrol', 'stepUpComplete', 'home', 'catalogTable', 'entity', 'search',
+ *   'settingsAppearance', // 047 task 13.3
  * ];
  * export type PageName = (typeof PAGE_NAMES)[number];
  * export type AppPages = Record<PageName, ComponentType>;
@@ -49,9 +50,9 @@
  * own, so one bad field never resets the others; every field is optional on input, so a
  * `<Link>` may omit `search`):
  *
- * - `/catalog/$blueprint`: `sort` `identifier` | `title` | `updatedAt` (default
- *   `identifier`), `order` `asc` | `desc` (default `asc`), `pageSize` 25 | 50 | 100
- *   (default 50), `cursor` a string of at most 512 characters (default absent).
+ * - `/catalog/$blueprint`: `sort` `identifier` | `title` | `updatedAt`, `order` `asc` |
+ *   `desc`, `pageSize` 25 | 50 | 100 and `view`, each absent by default and when invalid
+ *   (047 D8; what a malformed `view` becomes is left open), `cursor` a string of at most 512 characters (default absent).
  * - `/catalog/$blueprint/$entity`: `tab` `details` | `related` (default `details`).
  * - `/search`: `q` a string of at most 100 characters (default absent); a query of digits
  *   stays the same text.
@@ -91,6 +92,7 @@ const ROUTES: readonly (readonly [PageName, string])[] = [
   ['catalogTable', '/catalog/service'],
   ['entity', '/catalog/service/payments-api'],
   ['search', '/search'],
+  ['settingsAppearance', '/settings/appearance'],
 ];
 
 /**
@@ -121,6 +123,7 @@ const PROBES: AppPages = {
   catalogTable: () => <Probe name="catalogTable" />,
   entity: () => <Probe name="entity" />,
   search: () => <Probe name="search" />,
+  settingsAppearance: () => <Probe name="settingsAppearance" />,
 };
 
 /** Renders the app router at `path` (memory history) inside the i18n provider. */
@@ -229,11 +232,33 @@ describe('An identifier with reserved characters opens', () => {
 });
 
 describe('the table search params', () => {
-  it('uses the defaults when no search param is given', async () => {
+  it('has no sort, order, page size, view or cursor when the URL has none', async () => {
+    // 047 D8: an absent value means "from the view or the layout", so it is not a default.
     const search = await tableSearch('');
 
-    expect(search).toMatchObject({ sort: 'identifier', order: 'asc', pageSize: 50 });
+    expect(search.sort).toBeUndefined();
+    expect(search.order).toBeUndefined();
+    expect(search.pageSize).toBeUndefined();
+    expect(search.view).toBeUndefined();
     expect(search.cursor).toBeUndefined();
+  });
+
+  it('keeps the values that equal a default, in the page and in the URL', async () => {
+    const { history } = await renderAt('/catalog/service?sort=identifier&order=asc&pageSize=50');
+
+    const { search } = await pageProps('catalogTable');
+    expect(search).toMatchObject({ sort: 'identifier', order: 'asc', pageSize: 50 });
+    expect(Object.fromEntries(new URLSearchParams(history.location.search))).toEqual({
+      sort: 'identifier',
+      order: 'asc',
+      pageSize: '50',
+    });
+  });
+
+  it('keeps the id of a view', async () => {
+    const view = '0b8f7c1e-3d52-4a6b-9c1d-2e3f4a5b6c7d';
+
+    expect((await tableSearch(`?view=${view}`)).view).toBe(view);
   });
 
   it('keeps valid values', async () => {
@@ -265,18 +290,18 @@ describe('the table search params', () => {
     '?sort=updated_at',
     '?sort=',
     '?sort=title&sort=updatedAt',
-  ])('replaces the invalid sort in %s by identifier', async (query) => {
+  ])('drops the invalid sort in %s', async (query) => {
     const search = await tableSearch(query);
 
-    expect(search.sort).toBe('identifier');
+    expect(search.sort).toBeUndefined();
   });
 
   it.each(['?order=sideways', '?order=DESC', '?order=', '?order=1'])(
-    'replaces the order outside asc and desc in %s by asc',
+    'drops the order outside asc and desc in %s',
     async (query) => {
       const search = await tableSearch(query);
 
-      expect(search.order).toBe('asc');
+      expect(search.order).toBeUndefined();
     },
   );
 
@@ -290,21 +315,17 @@ describe('the table search params', () => {
     '?pageSize=30',
     '?pageSize=500',
     '?pageSize=1000',
-  ])('replaces the non-numeric or out-of-range page size in %s by 50', async (query) => {
+  ])('drops the non-numeric or out-of-range page size in %s', async (query) => {
     const search = await tableSearch(query);
 
-    expect(search.pageSize).toBe(50);
+    expect(search.pageSize).toBeUndefined();
   });
 
   it('replaces only the invalid field and keeps the valid ones', async () => {
     const search = await tableSearch('?sort=bogus&order=desc&pageSize=100&cursor=abc');
 
-    expect(search).toMatchObject({
-      sort: 'identifier',
-      order: 'desc',
-      pageSize: 100,
-      cursor: 'abc',
-    });
+    expect(search.sort).toBeUndefined();
+    expect(search).toMatchObject({ order: 'desc', pageSize: 100, cursor: 'abc' });
   });
 
   it('keeps a cursor of 512 characters', async () => {

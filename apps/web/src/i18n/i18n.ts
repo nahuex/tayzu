@@ -124,6 +124,8 @@ export async function createI18n(): Promise<I18n> {
     supportedLngs: [...LOCALES],
     ns: [INITIAL_NAMESPACE],
     defaultNS: INITIAL_NAMESPACE,
+    // React escapes what it renders; escaping here too would show `R&amp;D`.
+    interpolation: { escapeValue: false },
   });
   setDocumentLanguage(locale);
   return i18n;

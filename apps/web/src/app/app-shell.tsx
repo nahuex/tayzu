@@ -16,6 +16,10 @@
  * shows the notice of a Visma Connect step-up return above the page (Q76). Its header
  * holds the search trigger and the command dialog it opens (D14, Q90).
  *
+ * The organization's appearance (047 D6) is read here, once: its name and icon follow
+ * "Tayzu" in the header, and its announcement is below it. When it cannot be read, the
+ * shell shows neither and goes on.
+ *
  * The page reads the catalog through the shell's API client, which the shell provides
  * to its children with `ApiClientProvider` (Q83).
  */
@@ -31,8 +35,11 @@ import { StepUpDialog } from '../auth/step-up-dialog.js';
 import { CommandSearch } from '../search/command-search.js';
 import type { ThemeStore } from '../state/theme.js';
 
+import { AnnouncementBanner } from './announcement-banner.js';
+import { appearanceQuery } from './appearance.js';
 import { BlueprintSidebar } from './blueprint-sidebar.js';
 import { LocaleSelector } from './locale-selector.js';
+import { OrganizationBrand } from './organization-brand.js';
 import { sessionQueryOptions, type SessionSource } from './session-gate.js';
 import { subscribeToUnauthenticated } from './session-end.js';
 import { StepUpReturnNotice } from './step-up-return-notice.js';
@@ -74,6 +81,7 @@ export function AppShell({
     queryClient,
   );
   const gate = me.data?.gate;
+  const appearance = useQuery(appearanceQuery(apiClient), queryClient).data;
 
   // D12: a refetch that reports a gate reruns the session guards, which read the fresh
   // cached session and redirect to the gate's page before any catalog route is called.
@@ -103,23 +111,31 @@ export function AppShell({
       </a>
       <header className="flex items-center gap-2 border-b px-4 py-2">
         <span className="text-lg font-semibold">{t('appName')}</span>
-        <div className="ml-auto flex items-center gap-1">
+        <OrganizationBrand appearance={appearance} />
+        <div className="ml-auto flex shrink-0 items-center gap-1">
           <CommandSearch apiClient={apiClient} queryClient={queryClient} />
           <LocaleSelector />
           <ThemeToggle store={themeStore} />
           <UserMenu
             me={me.data}
+            canUpdateAppearance={appearance?.canUpdate === true}
             onSignOut={() => {
               void signOut(authClient);
             }}
           />
         </div>
       </header>
-      <div className="flex flex-1">
-        <aside className="w-60 shrink-0 border-r">
+      <AnnouncementBanner
+        appearance={appearance}
+        onDismissed={() => {
+          mainRef.current?.focus();
+        }}
+      />
+      <div className="flex flex-1 flex-col md:flex-row">
+        <aside className="max-h-44 shrink-0 overflow-y-auto border-b md:max-h-none md:w-60 md:border-r md:border-b-0">
           <BlueprintSidebar apiClient={apiClient} queryClient={queryClient} />
         </aside>
-        <main id={MAIN_ID} ref={mainRef} tabIndex={-1} className="flex-1 outline-none">
+        <main id={MAIN_ID} ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 outline-none">
           <StepUpReturnNotice />
           <ApiClientProvider client={apiClient}>{children}</ApiClientProvider>
         </main>

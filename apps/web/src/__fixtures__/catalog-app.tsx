@@ -4,6 +4,7 @@
  */
 import { QueryClientProvider } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
+import type { RouterHistory } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
 import { I18nextProvider } from 'react-i18next';
 import { vi } from 'vitest';
@@ -116,6 +117,14 @@ export function createCatalogServer(catalog: CatalogFixture) {
     if (pathname === '/v1/me') return ME;
     if (pathname === '/v1/blueprints') return { items: catalog.blueprints };
     if (pathname === '/v1/search/entities') return { items: catalog.searchItems ?? [] };
+    // Nothing is customized: `appearance.get`, `layouts.get` and `views.list`.
+    if (pathname === '/v1/appearance') return { version: null, canUpdate: false };
+    const customized = /^\/v1\/blueprints\/([^/]+)\/(layout|views)$/.exec(pathname);
+    if (catalog.blueprints.some((item) => item.identifier === customized?.[1])) {
+      return customized?.[2] === 'views'
+        ? { items: [] }
+        : { layout: null, version: null, canUpdate: false };
+    }
     const match = /^\/v1\/blueprints\/([^/]+)(?:\/entities(?:\/([^/]+))?)?$/.exec(pathname);
     const blueprint = catalog.blueprints.find((item) => item.identifier === match?.[1]);
     if (match === null || blueprint === undefined) return undefined;
@@ -145,13 +154,14 @@ export function createCatalogServer(catalog: CatalogFixture) {
 /** Renders the app at `path`, with every page in its default slot. */
 export async function renderCatalogApp(
   path: string,
-  server: ReturnType<typeof createCatalogServer>,
-): Promise<void> {
+  server: Pick<ReturnType<typeof createCatalogServer>, 'fetch'>,
+): Promise<{ history: RouterHistory }> {
   const queryClient = createQueryClient();
   const authClient = createAuthClient({ fetch: server.fetch });
   const apiClient = createApiClient({ fetch: server.fetch });
+  const history = createMemoryHistory({ initialEntries: [path] });
   const router = createAppRouter({
-    history: createMemoryHistory({ initialEntries: [path] }),
+    history,
     session: { authClient, queryClient },
     shell: { apiClient, authClient, themeStore: createThemeStore() },
   });
@@ -165,6 +175,7 @@ export async function renderCatalogApp(
       </QueryClientProvider>
     </I18nextProvider>,
   );
+  return { history };
 }
 
 const nothing = (): void => undefined;

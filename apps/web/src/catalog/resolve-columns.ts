@@ -11,14 +11,16 @@
  */
 import type { CatalogContractClient } from '@tayzu/catalog/contract';
 
-import { SORT_FIELDS, TABLE_SEARCH_DEFAULTS, type TableSearch } from '../app/search-params.js';
+import {
+  SORT_FIELDS,
+  TABLE_SEARCH_DEFAULTS,
+  type SortField,
+  type SortOrder,
+} from '../app/search-params.js';
 
 type Blueprint = Awaited<ReturnType<CatalogContractClient['blueprints']['get']>>;
-type LayoutAnswer = Awaited<ReturnType<CatalogContractClient['layouts']['get']>>;
-type SavedView = Awaited<ReturnType<CatalogContractClient['views']['get']>>;
-
-type SortField = TableSearch['sort'];
-type SortOrder = TableSearch['order'];
+export type LayoutAnswer = Awaited<ReturnType<CatalogContractClient['layouts']['get']>>;
+export type SavedView = Awaited<ReturnType<CatalogContractClient['views']['get']>>;
 
 interface Sort {
   readonly field: SortField;
@@ -31,12 +33,26 @@ export interface ResolvedColumn {
   readonly hidden: boolean;
 }
 
-export interface ResolvedTable {
-  /** Every column of the blueprint, hidden ones included, in the order to show. */
-  readonly columns: ResolvedColumn[];
+export interface ResolvedPaging {
   readonly sort: SortField;
   readonly order: SortOrder;
   readonly pageSize: number;
+}
+
+export interface ResolvedTable extends ResolvedPaging {
+  /** Every column of the blueprint, hidden ones included, in the order to show. */
+  readonly columns: ResolvedColumn[];
+}
+
+/** What the URL, the view and the layout say, whatever the blueprint. */
+interface PagingSources {
+  readonly layout: LayoutAnswer | undefined;
+  readonly view: SavedView | undefined;
+  readonly search: {
+    readonly sort?: string | undefined;
+    readonly order?: SortOrder | undefined;
+    readonly pageSize?: number | undefined;
+  };
 }
 
 const DEFAULT_SORT: Sort = {
@@ -81,30 +97,32 @@ function knownSort(
     : undefined;
 }
 
-export function resolveColumns(input: {
-  readonly blueprint: Pick<Blueprint, 'schema' | 'relations'>;
-  readonly layout: LayoutAnswer | undefined;
-  readonly view: SavedView | undefined;
-  readonly search: {
-    readonly sort?: string | undefined;
-    readonly order?: SortOrder | undefined;
-    readonly pageSize?: number | undefined;
-  };
-}): ResolvedTable {
-  const { blueprint, search } = input;
-  const view = input.view?.config;
-  const table = input.layout?.layout?.table;
-
+/** The sort and page size alone, which need no blueprint: the entities can be asked for. */
+export function resolvePaging({ layout, view, search }: PagingSources): ResolvedPaging {
   // The order of a view or a layout belongs to its own sort, so a sort that the URL gives
   // with no order is ascending.
   const sort: Sort = isSortField(search.sort)
     ? { field: search.sort, order: 'asc' }
-    : (knownSort(view?.sort) ?? knownSort(table?.sort) ?? DEFAULT_SORT);
+    : (knownSort(view?.config.sort) ?? knownSort(layout?.layout?.table.sort) ?? DEFAULT_SORT);
 
   return {
-    columns: mergeColumns(authoredIds(blueprint), view?.columns ?? table?.columns ?? []),
     sort: sort.field,
     order: search.order ?? sort.order,
-    pageSize: search.pageSize ?? view?.pageSize ?? TABLE_SEARCH_DEFAULTS.pageSize,
+    pageSize: search.pageSize ?? view?.config.pageSize ?? TABLE_SEARCH_DEFAULTS.pageSize,
+  };
+}
+
+export function resolveColumns(
+  input: PagingSources & {
+    readonly blueprint: Pick<Blueprint, 'schema' | 'relations'>;
+    /** The unsaved columns of the column panel; they come before the view's. */
+    readonly unsaved?: readonly ResolvedColumn[] | undefined;
+  },
+): ResolvedTable {
+  const stored =
+    input.unsaved ?? input.view?.config.columns ?? input.layout?.layout?.table.columns ?? [];
+  return {
+    columns: mergeColumns(authoredIds(input.blueprint), stored),
+    ...resolvePaging(input),
   };
 }

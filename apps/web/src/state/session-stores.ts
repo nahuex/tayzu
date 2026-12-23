@@ -3,10 +3,13 @@
  * `unauthenticated` answer reset them, after clearing the query cache. Theme and locale
  * are device preferences, not session state, and stay.
  */
+import { clearDismissedAnnouncement } from './dismissed-announcement.js';
 import { resetStepUpStore } from './step-up.js';
 
 export function resetSessionStores(): void {
   // An open step-up dialog closes, the call waiting on it fails as cancelled, and a
   // pending step-up return notice is dropped.
   resetStepUpStore();
+  // The next session may belong to another organization, with a banner of the same version.
+  clearDismissedAnnouncement();
 }

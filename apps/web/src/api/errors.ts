@@ -192,6 +192,25 @@ export function toApiError(error: unknown): ApiError {
   return fromStatus(status) ?? fromCode(code, data);
 }
 
+/**
+ * The error codes that a kind merges with others and a page must tell apart: a taken name
+ * from a version conflict, and a limit from an invalid value (047 design D8).
+ */
+const DISTINCT_CODES = [
+  'CATALOG_ALREADY_EXISTS',
+  'CATALOG_VERSION_CONFLICT',
+  'CATALOG_LIMIT_EXCEEDED',
+] as const;
+
+export type DistinctErrorCode = (typeof DISTINCT_CODES)[number];
+
+/** The code of a failed oRPC call when it is one of `DISTINCT_CODES`. */
+export function distinctErrorCode(error: unknown): DistinctErrorCode | undefined {
+  if (!(error instanceof ORPCError)) return undefined;
+  const { code } = error as ORPCError<string, unknown>;
+  return DISTINCT_CODES.find((known) => known === code);
+}
+
 /** `Retry-After` as delta-seconds; an HTTP date or anything else is dropped. */
 function retryAfterSecondsOf(headers: Headers): number | undefined {
   const value = headers.get('retry-after')?.trim();

@@ -42,6 +42,11 @@ function currentLibrary(): IconLibrary | undefined {
   return library;
 }
 
+/** Every name of the library, in its order; none until the library arrives. */
+export function useIconNames(): readonly string[] {
+  return Object.keys(useSyncExternalStore(subscribe, currentLibrary) ?? {});
+}
+
 function iconFor(icons: IconLibrary | undefined, name: string | undefined): LucideIcon {
   if (icons === undefined || name === undefined || !Object.hasOwn(icons, name)) {
     return DEFAULT_ICON;

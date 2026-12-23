@@ -531,3 +531,12 @@ describe('key parity between en and es for every namespace', () => {
     },
   );
 });
+
+describe('interpolated values', () => {
+  it('are not escaped, because React escapes what it renders', async () => {
+    const i18n = await createI18n();
+    i18n.addResource('en', 'common', 'test.hello', 'Hello {{name}}');
+
+    expect(i18n.t('test.hello', { lng: 'en', name: 'R&D <b>' })).toBe('Hello R&D <b>');
+  });
+});

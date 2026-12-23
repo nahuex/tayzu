@@ -113,9 +113,9 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 - [x] 11.1 The function that resolves view, layout and blueprint into columns. Verify: unit tests of
       the precedence and of stale ids.
-- [ ] 11.2 The table follows the layout. Verify: "A layout hides a column".
-- [ ] 11.3 The column menu. Verify: "Reorder with the keyboard".
-- [ ] 11.4 Saving and resetting the table's layout, for who may. Verify: the control is absent for a
+- [x] 11.2 The table follows the layout. Verify: "A layout hides a column".
+- [x] 11.3 The column menu. Verify: "Reorder with the keyboard".
+- [x] 11.4 Saving and resetting the table's layout, for who may. Verify: the control is absent for a
       member; a version conflict is explained.
 - [ ] 11.5 The entity page: order, hidden and empty properties, and "show all". Verify: component
       tests.
@@ -123,20 +123,20 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 12. Saved views in the app
 
-- [ ] 12.1 `view` in the URL, and an absent sort that differs from a chosen default. Verify: "A link with a view", "A link with someone else's personal view",
+- [x] 12.1 `view` in the URL, and an absent sort that differs from a chosen default. Verify: "A link with a view", "A link with someone else's personal view",
       and the cursor resets.
-- [ ] 12.2 The view selector. Verify: personal and shared views apart, and the active one announced.
-- [ ] 12.3 Save as a new view, update, rename and delete. Verify: component tests, the limit's error
+- [x] 12.2 The view selector. Verify: personal and shared views apart, and the active one announced.
+- [x] 12.3 Save as a new view, update, rename and delete. Verify: component tests, the limit's error
       included.
-- [ ] 12.4 Share a copy. Verify: only for who may.
+- [x] 12.4 Share a copy. Verify: only for who may.
 
 ### 13. Appearance in the app
 
-- [ ] 13.1 The display name and icon in the header, next to "Tayzu". Verify: component tests; the
+- [x] 13.1 The display name and icon in the header, next to "Tayzu". Verify: component tests; the
       sign-in page shows neither.
-- [ ] 13.2 The banner. Verify: "An administrator publishes a banner", "A banner past its end time", "A
+- [x] 13.2 The banner. Verify: "An administrator publishes a banner", "A banner past its end time", "A
       banner with an address or markup", and dismissal.
-- [ ] 13.3 `/settings/appearance`. Verify: the form, both locales and a member's not-found page.
+- [x] 13.3 `/settings/appearance`. Verify: the form, both locales and a member's not-found page.
 
 ### 14. Close
 

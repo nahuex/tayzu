@@ -16,23 +16,25 @@ in [Attack surfaces](../security/attack-surfaces.md#web-ui-003).
 
 TanStack Router's code-based tree, in `apps/web/src/app/router.tsx`. Every
 search parameter goes through a Zod schema in `src/app/search-params.ts`: an
-invalid value falls back to its default, never to an error page, and the
-table and entity routes strip their default values from the URL.
+invalid value falls back to its default, never to an error page. The entity
+route strips its default value from the URL. The table route does not: see
+[The table: columns, layouts and views](#the-table-columns-layouts-and-views).
 
-| Route                         | Access                | What it shows                                                                                                                                          | Search parameters                                                                                        |
-| ----------------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `/sign-in`                    | Public                | Email and password, then a TOTP or backup code when the account has MFA; "Sign in with Visma Connect"; a link to `/forgot-password`                    | `returnTo` (an in-app path), `error` (`sso` only)                                                        |
-| `/forgot-password`            | Public                | One email field and the same "if an account exists" message for every answer but a rate limit                                                          | None                                                                                                     |
-| `/reset-password`             | Public                | New password and confirmation, from the `#reset=…&token=…` link of the reset email; a factor field when the account has MFA                            | None (the values come from the fragment)                                                                 |
-| `/accept-invitation`          | Public                | "Create a new account" or "I already have an account" (an embedded sign-in), or "Accept" when signed in, from the `#invitation=…&token=…` link         | None (the values come from the fragment)                                                                 |
-| `/step-up/complete`           | Public                | Where the Visma Connect re-authorization callback lands: it returns to the stored page, or shows a failure                                             | `result` (`failed` or `rate_limited`)                                                                    |
-| `/change-password`            | Session, gate page    | The temporary-password change form (gate `password_change_required`), or the "ask an administrator" page (gate `password_expired`)                     | `returnTo`                                                                                               |
-| `/mfa/enrol`                  | Session, gate page    | TOTP enrolment: password, QR code and secret, backup codes, then a code check (gate `mfa_enrolment_required`, or from the user menu when not enrolled) | `returnTo`                                                                                               |
-| `/`                           | Session, in the shell | The shell with an empty main region: the blueprint list is the sidebar                                                                                 | None                                                                                                     |
-| `/catalog/$blueprint`         | Session, in the shell | The entity table of one blueprint: columns from the blueprint schema, sortable identifier, title and updated columns, keyset paging                    | `sort` (`identifier`, `title`, `updatedAt`), `order` (`asc`, `desc`), `pageSize` (25, 50, 100), `cursor` |
-| `/catalog/$blueprint/$entity` | Session, in the shell | The entity page: header, Details tab (spec and status), Related tab (`entities.listRelated`), delete                                                   | `tab` (`details`, `related`)                                                                             |
-| `/search`                     | Session, in the shell | Up to 50 results of `GET /v1/search/entities` for the query in the URL                                                                                 | `q` (at most 100 characters)                                                                             |
-| Any other path                | Public                | The not-found page. Another tenant's blueprint or entity shows the same not-found page inside the shell                                                | None                                                                                                     |
+| Route                         | Access                | What it shows                                                                                                                                            | Search parameters                                                                                                                         |
+| ----------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `/sign-in`                    | Public                | Email and password, then a TOTP or backup code when the account has MFA; "Sign in with Visma Connect"; a link to `/forgot-password`                      | `returnTo` (an in-app path), `error` (`sso` only)                                                                                         |
+| `/forgot-password`            | Public                | One email field and the same "if an account exists" message for every answer but a rate limit                                                            | None                                                                                                                                      |
+| `/reset-password`             | Public                | New password and confirmation, from the `#reset=…&token=…` link of the reset email; a factor field when the account has MFA                              | None (the values come from the fragment)                                                                                                  |
+| `/accept-invitation`          | Public                | "Create a new account" or "I already have an account" (an embedded sign-in), or "Accept" when signed in, from the `#invitation=…&token=…` link           | None (the values come from the fragment)                                                                                                  |
+| `/step-up/complete`           | Public                | Where the Visma Connect re-authorization callback lands: it returns to the stored page, or shows a failure                                               | `result` (`failed` or `rate_limited`)                                                                                                     |
+| `/change-password`            | Session, gate page    | The temporary-password change form (gate `password_change_required`), or the "ask an administrator" page (gate `password_expired`)                       | `returnTo`                                                                                                                                |
+| `/mfa/enrol`                  | Session, gate page    | TOTP enrolment: password, QR code and secret, backup codes, then a code check (gate `mfa_enrolment_required`, or from the user menu when not enrolled)   | `returnTo`                                                                                                                                |
+| `/`                           | Session, in the shell | The shell with an empty main region: the blueprint list is the sidebar                                                                                   | None                                                                                                                                      |
+| `/catalog/$blueprint`         | Session, in the shell | The entity table of one blueprint: columns from the blueprint schema, sortable identifier, title and updated columns, keyset paging                      | `sort` (`identifier`, `title`, `updatedAt`), `order` (`asc`, `desc`), `pageSize` (25, 50, 100), `view` (the id of a saved view), `cursor` |
+| `/catalog/$blueprint/$entity` | Session, in the shell | The entity page: header, Details tab (spec and status), Related tab (`entities.listRelated`), delete                                                     | `tab` (`details`, `related`)                                                                                                              |
+| `/search`                     | Session, in the shell | Up to 50 results of `GET /v1/search/entities` for the query in the URL                                                                                   | `q` (at most 100 characters)                                                                                                              |
+| `/settings/appearance`        | Session, in the shell | The name, icon and announcement of the organization, for who may change them ([details](organization-appearance.md)); the not-found page for anyone else | None                                                                                                                                      |
+| Any other path                | Public                | The not-found page. Another tenant's blueprint or entity shows the same not-found page inside the shell                                                  | None                                                                                                                                      |
 
 - **The session gate** (`src/app/session-gate.ts`). The protected routes read
   `GET /v1/me` before their page renders. A `401` sends them to
@@ -167,6 +169,78 @@ Each color is a pair of tokens in `src/index.css`, `--enum-<color>-bg` and
 `--enum-<color>-fg`, for the light and the dark theme. A test checks that
 every pair has a contrast of 4.5:1 or more.
 
+## The table: columns, layouts and views
+
+Each blueprint can have one **layout**, the same for everyone. Each user can
+also keep **saved views** of the table, and a view can be shared with the
+organization (change
+[`047-catalog-ui-customization`](../../openspec/changes/047-catalog-ui-customization/design.md)).
+
+**Hiding a column is not access control.** The API still returns the value,
+and any user can show the column again. Never use a layout or a view to
+protect a value.
+
+### The "Columns" panel
+
+"Columns" opens a panel with every column of the blueprint. A checkbox shows
+or hides a column, and two buttons move it up or down. The panel works with
+the keyboard alone, and a screen reader hears the new position. `Identifier`
+is always shown, because it is the link to the entity.
+
+The table changes at once, but the change is only in memory. It is lost when
+the user opens another view, another blueprint or another page. To keep it:
+
+- **Save as new view**, for everyone.
+- **Update view**, when a view is active and the user may change it.
+- **Save for everyone**, when no view is active, for who may change the
+  layout. It also saves the current sort. It does not change the entity page.
+
+"Discard changes" goes back to what is stored. "Reset layout" deletes the
+layout, and so also the one of the entity page.
+
+If someone else saved first, the save is refused and nothing is lost. "Load
+the new version" drops the changes and shows what the other person saved.
+While there are unsaved changes, a newer version is not shown.
+
+### Saved views
+
+A view keeps the columns, their order, the sort and the page size. The
+selector shows "My views" and "Shared views". "Default" is the layout.
+
+- Another sort or page size is a change of the active view, like a column.
+- "Share a copy" creates a shared view and keeps the personal one. Only who
+  may change the layout can share. The app reads this from `canUpdate` in the
+  API's answer, never from the user's role.
+- "Rename view" saves the name only.
+
+### What the URL says
+
+Each value comes from the first of these that has it:
+
+1. The URL (`sort`, `order` and `pageSize`).
+2. The active view (`view=<id>` in the URL).
+3. The layout of the blueprint. It has no page size.
+4. The defaults: every column in the order of the blueprint, by identifier,
+   ascending, 50 rows.
+
+- A value that is not in the URL means "from the view or the layout". A value
+  that the user chose stays in the URL, even when it equals a default. This
+  changes decision Q68 of `003` for this page.
+- A `sort` with no `order` is ascending.
+- Opening a view leaves only `view` in the URL. Another view, sort or page
+  size starts on the first page.
+- A view that does not exist, or that belongs to someone else, shows the
+  layout and the notice "This view does not exist."
+- When the layout or the views cannot be read, the table still works and says
+  so.
+
+### In the code
+
+In `apps/web/src/catalog/`: `resolve-columns.ts` applies the order above,
+`use-table-draft.ts` holds the unsaved changes and the version they started
+from, `table-toolbar.tsx` saves them, and `item-order-editor.tsx` is the list
+with checkboxes and move buttons, which any page can use.
+
 ## Content Security Policy
 
 `apps/api` sends one policy on every response
@@ -222,11 +296,12 @@ Design D15. This is the complete list, checked with a search over
 `apps/web/src` for `localStorage`, `sessionStorage`, `indexedDB`,
 `document.cookie` and persisted stores:
 
-| Storage          | Key                     | Value                                                   | Written by                                                             | Lifetime                                  |
-| ---------------- | ----------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------- | ----------------------------------------- |
-| `localStorage`   | `tayzu.theme`           | `system`, `light` or `dark`                             | The theme toggle (`src/state/theme.ts`); read by `/theme-init.js` too  | Until changed; kept on sign-out           |
-| `localStorage`   | `tayzu.locale`          | `en` or `es`                                            | The locale selector (`src/i18n/i18n.ts`)                               | Until changed; kept on sign-out           |
-| `sessionStorage` | `tayzu.stepUp.returnTo` | An in-app path, validated by `safeReturnPath` both ways | The "Continue with Visma Connect" click (`src/auth/step-up-return.ts`) | Deleted when `/step-up/complete` reads it |
+| Storage          | Key                           | Value                                                   | Written by                                                               | Lifetime                                                                    |
+| ---------------- | ----------------------------- | ------------------------------------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------- |
+| `localStorage`   | `tayzu.theme`                 | `system`, `light` or `dark`                             | The theme toggle (`src/state/theme.ts`); read by `/theme-init.js` too    | Until changed; kept on sign-out                                             |
+| `localStorage`   | `tayzu.locale`                | `en` or `es`                                            | The locale selector (`src/i18n/i18n.ts`)                                 | Until changed; kept on sign-out                                             |
+| `sessionStorage` | `tayzu.stepUp.returnTo`       | An in-app path, validated by `safeReturnPath` both ways | The "Continue with Visma Connect" click (`src/auth/step-up-return.ts`)   | Deleted when `/step-up/complete` reads it                                   |
+| `sessionStorage` | `tayzu.dismissedAnnouncement` | The version of the dismissed announcement               | The dismiss button of the banner (`src/state/dismissed-announcement.ts`) | Deleted on sign-out, on the sign-in page and when an invitation is accepted |
 
 Nothing else is stored: no token, password, TOTP secret, backup code,
 invitation or reset token, search query or tenant data, and no cookie is read

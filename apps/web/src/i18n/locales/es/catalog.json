@@ -29,7 +29,71 @@
       "forbidden": "No tienes permiso para ver este blueprint.",
       "server": "No se pudieron cargar las entidades. Inténtalo de nuevo más tarde.",
       "rateLimited": "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo."
-    }
+    },
+    "columnMenu": {
+      "open": "Columnas",
+      "moveUp": "Subir {{column}}",
+      "moveDown": "Bajar {{column}}",
+      "moved": "{{column}}, posición {{position}} de {{total}}",
+      "discard": "Descartar cambios"
+    },
+    "layout": {
+      "save": "Guardar para todos",
+      "loadNewVersion": "Cargar la versión nueva",
+      "reset": {
+        "open": "Restablecer diseño",
+        "title": "¿Restablecer el diseño?",
+        "confirm": "Restablecer",
+        "description": "La tabla y la página de entidad vuelven a su orden predeterminado, para todos. Esto no se puede deshacer."
+      },
+      "error": {
+        "conflict": "Otra persona cambió este diseño. Tus cambios siguen aquí, pero no están guardados.",
+        "forbidden": "No tienes permiso para cambiar este diseño.",
+        "server": "No se pudo guardar el diseño. Inténtalo de nuevo más tarde."
+      }
+    },
+    "notice": {
+      "layoutUnavailable": "No se pudo cargar el diseño. La tabla muestra las columnas en su orden predeterminado.",
+      "viewsUnavailable": "No se pudieron cargar las vistas guardadas.",
+      "viewNotFound": "Esta vista no existe."
+    },
+    "views": {
+      "label": "Vista",
+      "default": "Predeterminada",
+      "mine": "Mis vistas",
+      "shared": "Vistas compartidas",
+      "active": "Vista: {{name}}",
+      "name": "Nombre",
+      "save": {
+        "open": "Guardar como vista nueva",
+        "shared": "Compartir con todos",
+        "confirm": "Guardar"
+      },
+      "update": "Actualizar vista",
+      "rename": {
+        "open": "Cambiar nombre de la vista",
+        "confirm": "Guardar"
+      },
+      "share": {
+        "open": "Compartir una copia",
+        "confirm": "Compartir"
+      },
+      "delete": {
+        "open": "Eliminar vista",
+        "title": "¿Eliminar esta vista?",
+        "confirm": "Eliminar",
+        "description": "La vista se elimina de forma permanente. Una vista compartida se elimina para todos."
+      },
+      "error": {
+        "limit": "Tienes el número máximo de vistas. Elimina una y vuelve a intentarlo.",
+        "nameTaken": "Ya existe una vista con este nombre.",
+        "invalidName": "Escribe un nombre de 1 a 80 caracteres.",
+        "conflict": "Otra persona cambió esta vista. Tus cambios siguen aquí, pero no están guardados.",
+        "forbidden": "No tienes permiso para cambiar esta vista.",
+        "server": "No se pudo guardar la vista. Inténtalo de nuevo más tarde."
+      }
+    },
+    "cancel": "Cancelar"
   },
   "cells": {
     "empty": "Sin valor",

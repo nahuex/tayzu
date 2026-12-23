@@ -152,6 +152,8 @@ the `table` part of D4 plus `pageSize`, with a `formatVersion`, so `005` can add
 - The banner is React text in a live region. It has no link, so it cannot carry a phishing address
   that a person can click (SEC11). `info` and `warning` can be dismissed for the session, by version.
 - A `critical` banner stays.
+- A dismissal survives a reload and ends at sign-out, so a banner of another organization with the
+  same version is never hidden by it. **Orchestrator choice, open to Checkpoint 2.**
 
 ### D7. Authorization
 
@@ -191,6 +193,12 @@ gives access or destroys catalog data. The policies and the matrix stop at Check
 - **Column menu**: checkboxes and "move up" and "move down" buttons, with an announcement. No
   drag-and-drop, which would need a dependency and a keyboard alternative anyway.
 - Changes in the menu stay in memory until they are saved, as a view or, for who may, as the layout.
+- **Unsaved changes** keep the document and the version they started from, so a save after someone
+  else's gets the version conflict and never overwrites their work. With a view active, the layout's
+  save and reset are not offered. "Share a copy" saves what is shown under a name the user can edit.
+  **Orchestrator choice, open to Checkpoint 2.**
+- **Narrow screens**: below the `md` breakpoint the sidebar is above the content, so that the table
+  and its panel fit. **Orchestrator choice, open to Checkpoint 2.**
 - **Pages**: `/settings/appearance` for administrators. The layout is edited on the table and on the
   entity page themselves.
 - Hidden columns are still in the API's answer. This is stated in the documentation, so nobody uses

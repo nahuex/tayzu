@@ -139,6 +139,12 @@
   --color-enum-brown-fg: var(--enum-brown-fg);
   --color-enum-gray-bg: var(--enum-gray-bg);
   --color-enum-gray-fg: var(--enum-gray-fg);
+  --color-announcement-info-bg: var(--announcement-info-bg);
+  --color-announcement-info-fg: var(--announcement-info-fg);
+  --color-announcement-warning-bg: var(--announcement-warning-bg);
+  --color-announcement-warning-fg: var(--announcement-warning-fg);
+  --color-announcement-critical-bg: var(--announcement-critical-bg);
+  --color-announcement-critical-fg: var(--announcement-critical-fg);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -156,6 +162,8 @@
  *
  * `--enum-<color>-bg` and `-fg` are the labels of the enum values (047 design D3). Both are
  * opaque and each pair reaches 4.5:1, whatever is behind the label.
+ * `--announcement-<level>-bg` and `-fg` are the organization's banner (047 design D6), with the
+ * same rule.
  */
 :root {
   --background: oklch(1 0 0);
@@ -210,6 +218,12 @@
   --enum-brown-fg: oklch(0.34 0.06 50);
   --enum-gray-bg: oklch(0.92 0 0);
   --enum-gray-fg: oklch(0.4 0 0);
+  --announcement-info-bg: oklch(0.93 0.04 250);
+  --announcement-info-fg: oklch(0.38 0.12 258);
+  --announcement-warning-bg: oklch(0.93 0.09 90);
+  --announcement-warning-fg: oklch(0.4 0.085 70);
+  --announcement-critical-bg: oklch(0.48 0.18 27.5);
+  --announcement-critical-fg: oklch(0.985 0 0);
 }
 
 .dark {
@@ -264,6 +278,12 @@
   --enum-brown-fg: oklch(0.79 0.06 62);
   --enum-gray-bg: oklch(0.32 0 0);
   --enum-gray-fg: oklch(0.86 0 0);
+  --announcement-info-bg: oklch(0.3 0.07 255);
+  --announcement-info-fg: oklch(0.9 0.05 250);
+  --announcement-warning-bg: oklch(0.34 0.07 85);
+  --announcement-warning-fg: oklch(0.92 0.1 95);
+  --announcement-critical-bg: oklch(0.45 0.17 27.5);
+  --announcement-critical-fg: oklch(0.985 0 0);
 }
 
 @layer base {
