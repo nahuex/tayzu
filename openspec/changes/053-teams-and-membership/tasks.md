@@ -86,11 +86,11 @@ Before any membership exists, so that no version of the code has the gap.
       and a removed step-up dialog that changes nothing.
 - [x] 8.5 Delete. Verify: "A team that cannot be deleted".
 - [x] 8.6 The caches after a change of the caller's own teams. Verify: a component test.
-- [ ] 8.7 Both languages, both themes and the accessibility check. Verify: the checks cover both pages.
+- [x] 8.7 Both languages, both themes and the accessibility check. Verify: the checks cover both pages.
 
 ### 9. Close
 
-- [ ] 9.1 End-to-end: an administrator creates a team and adds a person, who then edits an entity of the
+- [x] 9.1 End-to-end: an administrator creates a team and adds a person, who then edits an entity of the
       team and filters by "My teams". Verify: the Playwright test. The seed of `005` creates its teams
       through these operations.
 - [x] 9.2 _(setup)_ Documentation: an ADR for D1 and D5, `docs/catalog/teams.md`, the backfill in the
