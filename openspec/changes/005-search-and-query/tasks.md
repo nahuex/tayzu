@@ -69,24 +69,24 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 6. The operation (D5)
 
-- [ ] 6.1 `entities.query` on the page of the list. Verify: "Pages of a filtered search", "An unknown
+- [x] 6.1 `entities.query` on the page of the list. Verify: "Pages of a filtered search", "An unknown
       blueprint", and no filter gives the list.
-- [ ] 6.2 The cursor. Verify: "The last row stops matching", and an unreadable anchor.
-- [ ] 6.3 Authorization. Verify: "A filter does not widen what is seen", and a denied plan.
-- [ ] 6.4 The time limit and the searches at once. Verify: `filter.duration`, "Too many searches at once",
+- [x] 6.2 The cursor. Verify: "The last row stops matching", and an unreadable anchor.
+- [x] 6.3 Authorization. Verify: "A filter does not widen what is seen", and a denied plan.
+- [x] 6.4 The time limit and the searches at once. Verify: `filter.duration`, "Too many searches at once",
       and a place that is free again after a failure.
-- [ ] 6.5 The route and the contract. Verify: `contract:check`, a round trip over the router, and an
+- [x] 6.5 The route and the contract. Verify: `contract:check`, a round trip over the router, and an
       entity called `search` that is still readable.
-- [ ] 6.6 Remove the version-1 cursor of the entity list, which the default sort still issues. Verify: "A
+- [x] 6.6 Remove the version-1 cursor of the entity list, which the default sort still issues. Verify: "A
       cursor from before sorting existed is rejected", and the pages of the default sort.
-- [ ] 6.7 The span, the metric value and the counter of refusals. Verify: `otel-smoke-check`.
+- [x] 6.7 The span, the metric value and the counter of refusals. Verify: `otel-smoke-check`.
 
 ### 7. Shared guarantees
 
-- [ ] 7.1 Tenant isolation. Verify: "An entity of another tenant" for each kind of rule, through the
+- [x] 7.1 Tenant isolation. Verify: "An entity of another tenant" for each kind of rule, through the
       service and with row-level security alone.
-- [ ] 7.2 Actor parity. Verify: the parity matrix has the operation.
-- [ ] 7.3 HTTP. Verify: no session, a missing CSRF header, a body over the limit, and the rate limit.
+- [x] 7.2 Actor parity. Verify: the parity matrix has the operation.
+- [x] 7.3 HTTP. Verify: no session, a missing CSRF header, a body over the limit, and the rate limit.
 - [ ] 7.4 _(setup)_ Measure the real queries with 100,000 entities. Verify: a page in under one second
       for each property operator, and under the timeout for 15 hops; the numbers are in the design.
 

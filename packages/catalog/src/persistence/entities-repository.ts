@@ -114,11 +114,13 @@ export interface EntitiesPageOptions {
   readonly after?: EntityPageBound;
   /** The Cerbos query-plan filter, composed with the tenant scope by `and(...)` (design D7). */
   readonly authorizationFilter?: SQL;
+  /** The caller's own filter, already compiled (005 design D6). */
+  readonly filter?: SQL;
 }
 
 /**
- * The keyset bound of `entities.list` (003 design D6): the row anchoring a
- * version-2 cursor, read under the same `tenant_id`, blueprint and Cerbos
+ * The keyset bound of a page (003 design D6): the row anchoring its
+ * cursor, read under the same `tenant_id`, blueprint and Cerbos
  * plan filter as the page itself. `undefined` when that row does not exist,
  * is in another blueprint or tenant, or is not readable under the plan; the
  * caller answers all of these alike.
@@ -166,6 +168,7 @@ export async function selectEntitiesPage(
     sql`blueprint_id = ${blueprintId}`,
     options.after !== undefined ? keysetAfter(key, direction, options.after) : undefined,
     options.authorizationFilter,
+    options.filter,
   );
   const orderBy = key.tiebreak
     ? sql`${key.column} ${direction.keyword}, identifier ${direction.keyword}`

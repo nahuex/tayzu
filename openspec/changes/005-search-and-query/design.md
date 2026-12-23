@@ -158,6 +158,11 @@ _Rejected:_ a `query` parameter on the `GET` list: values would be in the access
   declaring entity is therefore read in a subquery whose `from` is `catalog_entity`, without an alias,
   with its own tenant and plan, and only its id leaves it. Nothing inside refers to a column outside.
   Every table in it, and both terms of a recursive one, filter by `tenant_id`.
+- **One exception, for speed.** A rule on a relation of the result itself (`relation` and `$team`) does
+  not repeat the plan: the declaring entity is the result, and the page checks the plan on every result
+  with `and`. A hidden entity can only change the rule for its own row, which the page drops, also
+  under `or` and `not`. With an `ownerTeam` plan and 100,000 entities, `isEmpty` went from 1.5 s to
+  0.14 s. So `compileFilter` is only safe on a query that also applies the plan.
 - A walk uses `union` on the id and the depth, so a cycle or a dense graph cannot grow without end.
 - **No index.** Measured on 2026-12-23 with PostgreSQL 18, 100,000 entities of one blueprint and filters
   that match few or none: 79 to 184 ms per page. A walk of 15 hops that reaches all of them took 1.4 s.

@@ -16,7 +16,6 @@
  */
 import { trace } from '@opentelemetry/api';
 import { SeverityNumber } from '@opentelemetry/api-logs';
-import { sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { Pool, PoolClient } from 'pg';
 import { uuidv7 } from 'uuidv7';
@@ -31,10 +30,6 @@ import { parseEntityIdentifier } from '../domain/identifiers.js';
 import { defaultCatalogLimits, type CatalogLimits } from '../domain/limits.js';
 import {
   assertCursorLength,
-  decodeSortCursor,
-  encodeCursor,
-  encodeSortCursor,
-  invalidCursor,
   type EntitySortField,
   type EntitySortOrder,
 } from '../domain/pagination.js';
@@ -42,9 +37,7 @@ import { assertReservedAccess, type ReservedOperationKind } from '../domain/rese
 import { normalizedQueryLength, parseSearchQuery } from '../domain/search-query.js';
 import { parseSafeInput } from '../domain/safe-parse.js';
 import { validateRelationValues } from '../domain/relation-values.js';
-import type { RelationDefinition } from '../domain/relation-definition.js';
 import type { ValidatorCacheKey } from '../domain/validator-cache.js';
-import { catalogEntity } from '../persistence/schema.js';
 import { appendChangeEvent } from '../persistence/change-events.js';
 import {
   findBlueprintIdByIdentifier,
@@ -56,7 +49,6 @@ import {
   pgErrorInfo,
 } from '../persistence/db-errors.js';
 import {
-  assembleEntityRelationBag,
   bumpEntityVersionRow,
   deleteEntityRelationEdgesForSource,
   deleteEntityRelationEdgesForTarget,
@@ -67,45 +59,41 @@ import {
   selectBackwardRelatedPage,
   selectBlueprintIdentifierById,
   selectDistinctStatusReferrerIds,
-  selectEntitiesPage,
-  selectEntityPageBound,
   selectEntityRow,
   selectEntityRowById,
   selectForwardRelatedPage,
-  selectRelationDefinitionsForSource,
-  selectRelationEdgesForEntity,
   selectSpecReferrers,
   searchEntities,
   updateEntitySpecRow,
   updateEntityStatusRow,
-  type EntityPageBound,
-  type EntityRelationDefinitionById,
   type EntityRelationEdgeInput,
   type EntityRepositoryTx,
-  type EntityRow,
   type EntitySearchRow,
 } from '../persistence/entities-repository.js';
-import type { LocalizedText } from '../domain/localized-text.js';
-import {
-  authzCheckDurationHistogram,
-  entityMutationsCounter,
-  logger,
-  tracer,
-} from '../telemetry/instruments.js';
-import {
-  RESOURCE_KINDS,
-  buildAttributes,
-  planToFilter,
-  redactUnreadable,
-  type CerbosClient,
-  type PlanFilter,
-} from '@tayzu/authz';
+import { entityMutationsCounter, logger, tracer } from '../telemetry/instruments.js';
+import { RESOURCE_KINDS, buildAttributes, redactUnreadable, type CerbosClient } from '@tayzu/authz';
 import {
   assertAuthorizedStateUnchanged,
   type EntityOwnershipOptions,
   loadEntityAuthzAttributes,
   newEntityAuthzAttributes as newAttributes,
 } from './entity-authz-attributes.js';
+import { planEntityList } from './entity-list-plan.js';
+import {
+  buildEntityOutput,
+  buildStatusOutput,
+  loadEntityRelationBags,
+  loadEntityRelationDefinitions,
+  parsePageRequest,
+  readEntityPage,
+  recordPageRequest,
+  type LoadedRelationDefinitions,
+} from './entity-page.js';
+import {
+  defineEntityQuery,
+  type EntityQueryOptions,
+  type QueryEntitiesInput,
+} from './entity-query.js';
 import {
   PLAN_AUTHORIZED,
   defineCatalogOperation,
@@ -168,6 +156,8 @@ export interface ListEntitiesOutput {
   readonly items: readonly EntityOutput[];
   readonly cursor?: string;
 }
+
+export type { QueryEntitiesInput } from './entity-query.js';
 
 /** 003 design D5: `q` is required, `limit` defaults to `search.defaultLimit`. */
 export interface SearchEntitiesInput {
@@ -233,123 +223,6 @@ export interface EntityOutput {
   readonly updatedBy: CatalogContext['actor'];
 }
 
-type PlanOperator = 'eq' | 'ne' | 'in' | 'isSet';
-type PlanTransformArgs = { readonly operator: string; readonly value: unknown };
-
-/**
- * A mapper entry for a text-valued SQL expression. Only `eq`, `ne`, `in` and
- * `isSet` are supported: any other operator throws, which denies the list.
- */
-function textPlanTransform(expression: SQL) {
-  return ({ operator, value }: PlanTransformArgs): SQL => {
-    switch (operator as PlanOperator) {
-      case 'eq':
-        return sql`${expression} = ${String(value)}`;
-      case 'ne':
-        return sql`${expression} is distinct from ${String(value)}`;
-      case 'in':
-        if (!Array.isArray(value)) throw new Error('Unsupported plan value');
-        return sql`${expression} = any(${sql.param(value.map(String))}::text[])`;
-      case 'isSet':
-        return value === true ? sql`${expression} is not null` : sql`${expression} is null`;
-      default:
-        throw new Error('Unsupported plan operator');
-    }
-  };
-}
-
-/** A mapper entry for a boolean SQL expression (`eq`/`ne` against a boolean only). */
-function booleanPlanTransform(expression: SQL) {
-  return ({ operator, value }: PlanTransformArgs): SQL => {
-    if (typeof value !== 'boolean') throw new Error('Unsupported plan value');
-    switch (operator as PlanOperator) {
-      case 'eq':
-        return sql`${expression} = ${value}`;
-      case 'ne':
-        return sql`${expression} <> ${value}`;
-      default:
-        throw new Error('Unsupported plan operator');
-    }
-  };
-}
-
-/** The blueprint identifier of the row (the value `moderatedBlueprints` holds). */
-const BLUEPRINT_IDENTIFIER_SQL = sql`(
-  select b.identifier from catalog_blueprint b
-  where b.tenant_id = ${catalogEntity.tenantId} and b.id = ${catalogEntity.blueprintId}
-)`;
-
-/** The direct `ownerTeam` relation target's identifier, or NULL when the row has none. */
-const OWNER_TEAM_SQL = sql`(
-  select t.identifier
-  from catalog_entity_relation r
-  join catalog_relation_definition d
-    on d.tenant_id = r.tenant_id and d.id = r.relation_definition_id
-  join catalog_entity t on t.tenant_id = r.tenant_id and t.id = r.target_entity_id
-  where r.tenant_id = ${catalogEntity.tenantId} and r.source_entity_id = ${catalogEntity.id}
-    and r.scope = 'spec' and d.identifier = 'ownerTeam'
-  order by r.position
-  limit 1
-)`;
-
-const LOCKED_SQL = sql`coalesce(${catalogEntity.specProperties} -> 'locked' = 'true'::jsonb, false)`;
-
-/** Plan attribute references (the names in `policies/resource_policies/catalog_entity.yaml`) to `catalog_entity` columns or SQL expressions. */
-const ENTITY_PLAN_MAPPER = {
-  'request.resource.attr.createdBy': catalogEntity.createdById,
-  'request.resource.attr.tenantId': catalogEntity.tenantId,
-  'request.resource.attr.blueprintId': textPlanTransform(BLUEPRINT_IDENTIFIER_SQL),
-  'request.resource.attr.ownerTeam': textPlanTransform(OWNER_TEAM_SQL),
-  'request.resource.attr.locked': booleanPlanTransform(LOCKED_SQL),
-};
-
-/**
- * Design D11: `PlanResources` for `list`, folded into the page query. A plan
- * that cannot be turned into a filter throws, which denies (never allows).
- */
-async function planEntityList(authz: CerbosClient, ctx: CatalogContext): Promise<PlanFilter> {
-  const startedAtMillis = Date.now();
-  return tracer.startActiveSpan('authz.plan', async (planSpan) => {
-    planSpan.setAttribute('tayzu.authz.resource.kind', RESOURCE_KINDS.catalogEntity);
-    try {
-      const filter = await runEntityListPlan(authz, ctx);
-      planSpan.setAttribute(
-        'tayzu.authz.plan.kind',
-        filter.kind === 'denied'
-          ? 'always_denied'
-          : filter.filter === undefined
-            ? 'always_allowed'
-            : 'conditional',
-      );
-      return filter;
-    } finally {
-      planSpan.end();
-      authzCheckDurationHistogram.record((Date.now() - startedAtMillis) / 1000, {
-        'tayzu.authz.resource.kind': RESOURCE_KINDS.catalogEntity,
-      });
-    }
-  });
-}
-
-async function runEntityListPlan(authz: CerbosClient, ctx: CatalogContext): Promise<PlanFilter> {
-  const plan = await authz.planResources({
-    principal: {
-      id: ctx.actor.id,
-      roles: [...(ctx.principal?.roles ?? [])],
-      attr: buildAttributes(ctx.tenantId, {
-        teams: [...(ctx.principal?.teams ?? [])],
-        moderatedBlueprints: [...(ctx.principal?.moderatedBlueprints ?? [])],
-      }),
-    },
-    resource: {
-      kind: RESOURCE_KINDS.catalogEntity,
-      attr: buildAttributes(ctx.tenantId, {}),
-    },
-    action: 'list',
-  });
-  return planToFilter(plan, ENTITY_PLAN_MAPPER);
-}
-
 export interface CreateEntityServiceOptions {
   readonly pool: Pool;
   /** The Cerbos client every operation authorizes through (design Q27). */
@@ -357,6 +230,8 @@ export interface CreateEntityServiceOptions {
   readonly limits?: CatalogLimits;
   /** Ownership resolution for the attributes sent to Cerbos (Q137); defaults to the direct `ownerTeam` relation. */
   readonly ownership?: EntityOwnershipOptions;
+  /** The share of the database that `entities.query` gets (005 design D5). */
+  readonly query?: EntityQueryOptions;
 }
 
 export interface EntityService {
@@ -368,6 +243,7 @@ export interface EntityService {
   ) => Promise<EntityOutput>;
   readonly get: (rawContext: unknown, input: GetEntityInput) => Promise<EntityOutput>;
   readonly list: (rawContext: unknown, input: ListEntitiesInput) => Promise<ListEntitiesOutput>;
+  readonly query: (rawContext: unknown, input: QueryEntitiesInput) => Promise<ListEntitiesOutput>;
   readonly search: (
     rawContext: unknown,
     input: SearchEntitiesInput,
@@ -381,59 +257,6 @@ export interface EntityService {
 
 const BLUEPRINT_IDENTIFIER_ATTRIBUTE = 'tayzu.catalog.blueprint.identifier';
 const ENTITY_IDENTIFIER_ATTRIBUTE = 'tayzu.catalog.entity.identifier';
-
-const ENTITY_SORT_FIELDS: readonly EntitySortField[] = ['identifier', 'title', 'updatedAt'];
-const ENTITY_SORT_ORDERS: readonly EntitySortOrder[] = ['asc', 'desc'];
-
-/** 003 design, Spans table: the `tayzu.catalog.sort.field` value of each API sort field. */
-const SORT_FIELD_ATTRIBUTE_VALUES: Readonly<Record<EntitySortField, string>> = {
-  identifier: 'identifier',
-  title: 'title',
-  updatedAt: 'updated_at',
-};
-
-/**
- * 003 design, Spans table: `tayzu.catalog.sort.field` and
- * `tayzu.catalog.sort.order` are required on `catalog.entity.list`, so they
- * are recorded before any check can throw. Only an enum value is recorded:
- * an unknown one is caller input, which `resolveEntitySort` then rejects.
- */
-function recordEntitySort(input: ListEntitiesInput): void {
-  const span = trace.getActiveSpan();
-  const sort = input.sort ?? 'identifier';
-  const order = input.order ?? 'asc';
-  if (ENTITY_SORT_FIELDS.includes(sort)) {
-    span?.setAttribute('tayzu.catalog.sort.field', SORT_FIELD_ATTRIBUTE_VALUES[sort]);
-  }
-  if (ENTITY_SORT_ORDERS.includes(order)) {
-    span?.setAttribute('tayzu.catalog.sort.order', order);
-  }
-}
-
-/**
- * 003 design D6: the sort of `entities.list`, `identifier` `asc` by default.
- * The contract already restricts both to their enums; a direct caller's
- * unknown value fails closed with `CATALOG_VALIDATION_FAILED` rather than
- * being ignored or reaching the repository's column mapping.
- */
-function resolveEntitySort(input: ListEntitiesInput): {
-  sort: EntitySortField;
-  order: EntitySortOrder;
-} {
-  const sort = input.sort ?? 'identifier';
-  const order = input.order ?? 'asc';
-  const issues: { path: string; message: string }[] = [];
-  if (!ENTITY_SORT_FIELDS.includes(sort)) {
-    issues.push({ path: '/sort', message: 'Sort is invalid' });
-  }
-  if (!ENTITY_SORT_ORDERS.includes(order)) {
-    issues.push({ path: '/order', message: 'Order is invalid' });
-  }
-  if (issues.length > 0) {
-    throw new CatalogError('CATALOG_VALIDATION_FAILED', 'Sort is invalid', { issues });
-  }
-  return { sort, order };
-}
 
 /** design.md, "Log events" table: the reserved-identifier WARN, emitted before `assertReservedAccess` throws (mirrors `blueprints.ts`'s own `denyIfReserved`). */
 function denyIfReserved(
@@ -523,55 +346,6 @@ function throwMappedEntityWriteError(error: unknown): never {
     throw new CatalogError('CATALOG_REFERENCE_VIOLATION', 'Entity reference is invalid');
   }
   throw error;
-}
-
-/** A source blueprint's relation definitions, indexed the ways entity writes and reads need them. */
-interface LoadedRelationDefinitions {
-  /** For `domain/relation-values.js`'s shape/cardinality validation (`target` is the target blueprint's identifier). */
-  readonly definitions: Record<string, RelationDefinition>;
-  /** For assembling an entity's own relation bag back from its edges. */
-  readonly byId: EntityRelationDefinitionById;
-  readonly targetBlueprintIdByName: ReadonlyMap<string, string>;
-  readonly relationDefinitionIdByName: ReadonlyMap<string, string>;
-}
-
-async function loadEntityRelationDefinitions(
-  tx: EntityRepositoryTx,
-  tenantId: string,
-  blueprintId: string,
-): Promise<LoadedRelationDefinitions> {
-  const rows = await selectRelationDefinitionsForSource(tx, tenantId, blueprintId);
-  const definitions: Record<string, RelationDefinition> = {};
-  const byId = new Map<string, { identifier: string; many: boolean }>();
-  const targetBlueprintIdByName = new Map<string, string>();
-  const relationDefinitionIdByName = new Map<string, string>();
-
-  for (const row of rows) {
-    definitions[row.identifier] = {
-      title: row.title as LocalizedText,
-      target: row.target_identifier,
-      many: row.many,
-      required: row.required,
-    };
-    byId.set(row.id, { identifier: row.identifier, many: row.many });
-    targetBlueprintIdByName.set(row.identifier, row.target_blueprint_id);
-    relationDefinitionIdByName.set(row.identifier, row.id);
-  }
-
-  return { definitions, byId, targetBlueprintIdByName, relationDefinitionIdByName };
-}
-
-async function loadEntityRelationBags(
-  tx: EntityRepositoryTx,
-  tenantId: string,
-  entityId: string,
-  relationDefs: LoadedRelationDefinitions,
-): Promise<{ spec: Record<string, string | string[]>; status: Record<string, string | string[]> }> {
-  const edges = await selectRelationEdgesForEntity(tx, tenantId, entityId);
-  return {
-    spec: assembleEntityRelationBag(edges, 'spec', relationDefs.byId),
-    status: assembleEntityRelationBag(edges, 'status', relationDefs.byId),
-  };
 }
 
 /** Identifies the compiled validator this write needs (design D6: `(tenantId, blueprintId, version)`, one instance per schema role). */
@@ -748,47 +522,6 @@ async function writeRelationEdges(
   if (edges.length > 0) {
     await insertEntityRelationEdges(tx, tenantId, sourceEntityId, scope, edges);
   }
-}
-
-function buildStatusOutput(
-  row: EntityRow,
-  statusRelations: Record<string, string | string[]>,
-): EntityStatusOutput | null {
-  if (row.status_properties === null) return null;
-  return {
-    properties: row.status_properties as Record<string, unknown>,
-    relations: statusRelations,
-    observedGeneration: row.status_observed_generation as number,
-    observedAt: new Date(row.status_observed_at as string).toISOString(),
-    source: row.status_source as string,
-  };
-}
-
-function buildEntityOutput(
-  blueprintIdentifier: string,
-  row: EntityRow,
-  relationBags: {
-    spec: Record<string, string | string[]>;
-    status: Record<string, string | string[]>;
-  },
-): EntityOutput {
-  return {
-    blueprint: blueprintIdentifier,
-    identifier: row.identifier,
-    title: row.title,
-    icon: row.icon ?? undefined,
-    spec: {
-      properties: row.spec_properties as Record<string, unknown>,
-      relations: relationBags.spec,
-    },
-    status: buildStatusOutput(row, relationBags.status),
-    generation: row.generation,
-    version: row.version,
-    createdAt: new Date(row.created_at).toISOString(),
-    createdBy: { type: row.created_by_type as ActorType, id: row.created_by_id },
-    updatedAt: new Date(row.updated_at).toISOString(),
-    updatedBy: { type: row.updated_by_type as ActorType, id: row.updated_by_id },
-  };
 }
 
 interface FreshEntityOutputParams {
@@ -1749,84 +1482,15 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
     authz,
     authorization: PLAN_AUTHORIZED,
     handler: async ({ ctx, client, input }) => {
-      trace.getActiveSpan()?.setAttribute(BLUEPRINT_IDENTIFIER_ATTRIBUTE, input.blueprint);
-
-      const pageSize = input.pageSize ?? limits.pagination.defaultPageSize;
-      // design.md, Spans table: tayzu.catalog.page.size is a *required*
-      // attribute of catalog.entity.list, not conditional -- set it before
-      // the CATALOG_LIMIT_EXCEEDED check below can throw.
-      trace.getActiveSpan()?.setAttribute('tayzu.catalog.page.size', pageSize);
-      recordEntitySort(input);
-      if (pageSize > limits.pagination.maxPageSize) {
-        throw new CatalogError('CATALOG_LIMIT_EXCEEDED', 'Page size exceeds the limit', {
-          details: { limit: 'pagination.maxPageSize' },
-        });
-      }
-      const { sort, order } = resolveEntitySort(input);
-      const isDefaultSort = sort === 'identifier' && order === 'asc';
-      const position =
-        input.cursor !== undefined
-          ? decodeSortCursor(input.cursor, { sort, order }, limits)
-          : undefined;
-
+      recordPageRequest(input, limits);
+      const request = parsePageRequest(input, limits);
+      const { blueprint } = input;
       const tx = drizzle(client);
-      const blueprintId = await findBlueprintIdByIdentifier(tx, ctx.tenantId, input.blueprint);
-      if (blueprintId === undefined)
-        throw new CatalogError('CATALOG_NOT_FOUND', 'Blueprint not found');
-
-      const planFilter = await planEntityList(authz, ctx);
-      if (planFilter.kind === 'denied') {
-        trace.getActiveSpan()?.setAttribute('tayzu.catalog.result.count', 0);
-        return { output: { items: [] } };
-      }
-
-      // 003 design D6, Q37: a version-1 key bounds the default sort directly; a
-      // version-2 anchor is read under the page's own tenant, blueprint and plan
-      // filter, and one that cannot be read is the same error as a malformed cursor.
-      let after: EntityPageBound | undefined;
-      if (position?.kind === 'v1') {
-        after = { sortKey: position.key, identifier: position.key };
-      } else if (position?.kind === 'v2') {
-        after = await selectEntityPageBound(tx, ctx.tenantId, blueprintId, {
-          id: position.id,
-          sort,
-          authorizationFilter: planFilter.filter,
-        });
-        if (after === undefined) invalidCursor();
-      }
-
-      const relationDefs = await loadEntityRelationDefinitions(tx, ctx.tenantId, blueprintId);
-      const rows = await selectEntitiesPage(tx, ctx.tenantId, blueprintId, {
-        limit: pageSize,
-        sort,
-        order,
-        after,
-        authorizationFilter: planFilter.filter,
-      });
-      const hasMore = rows.length > pageSize;
-      const pageRows = hasMore ? rows.slice(0, pageSize) : rows;
-
-      const items = await Promise.all(
-        pageRows.map(async (row) => {
-          const bags = await loadEntityRelationBags(tx, ctx.tenantId, row.id, relationDefs);
-          return buildEntityOutput(input.blueprint, row, bags);
-        }),
-      );
-
-      // The default sort keeps the version-1 cursor; every other sort is version 2 (D6).
-      const lastRow = pageRows[pageRows.length - 1];
-      const cursor =
-        hasMore && lastRow
-          ? isDefaultSort
-            ? encodeCursor(lastRow.identifier)
-            : encodeSortCursor({ sort, order, id: lastRow.id })
-          : undefined;
-
-      trace.getActiveSpan()?.setAttribute('tayzu.catalog.result.count', items.length);
-
-      return { output: { items, cursor } };
+      return { output: await readEntityPage({ tx, authz, ctx, blueprint, request }) };
     },
   });
+
+  const query = defineEntityQuery({ pool, authz, limits, ...options.query });
 
   const doDelete = defineCatalogOperation<DeleteEntityInput, undefined>({
     name: 'entity.delete',
@@ -2147,5 +1811,5 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
     },
   });
 
-  return { create, upsert, writeStatus, get, list, search, delete: doDelete, listRelated };
+  return { create, upsert, writeStatus, get, list, query, search, delete: doDelete, listRelated };
 }

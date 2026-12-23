@@ -147,6 +147,12 @@ const OPERATIONS: readonly OperationExpectation[] = [
       { name: 'cursor' },
     ],
   },
+  // 005-search-and-query task 6.5 (design D5).
+  {
+    operationId: 'entities.query',
+    method: 'post',
+    path: '/v1/blueprints/{blueprint}/entities/search',
+  },
   // 047-catalog-ui-customization task 9.1 (design D4 to D6).
   {
     operationId: 'layouts.get',
@@ -352,6 +358,53 @@ describe('entities.list sorting in the contract (003 task 3.3, design D6)', () =
     queryParameter(operation, 'cursor', label);
     queryParameter(operation, 'sort', label);
     queryParameter(operation, 'order', label);
+  });
+});
+
+describe('entities.query in the contract (005 task 6.5, design D5)', () => {
+  const path = `${ENTITIES_LIST_PATH}/search`;
+
+  async function loadOperation(): Promise<Record<string, unknown>> {
+    const document = await generateOpenApiDocument(catalogContract);
+    const operation = (document.paths?.[path] as Record<string, unknown> | undefined)?.['post'];
+    expect(isPlainObject(operation), `POST ${path} must exist`).toBe(true);
+    return operation as Record<string, unknown>;
+  }
+
+  it('takes the blueprint from the path, and only optional, known fields in the body', async () => {
+    const operation = await loadOperation();
+    expect(operation['parameters']).toMatchObject([
+      { name: 'blueprint', in: 'path', required: true },
+    ]);
+
+    const { content } = operation['requestBody'] as {
+      content: Record<string, { schema: Record<string, unknown> }>;
+    };
+    const schema = content['application/json']?.schema ?? {};
+    const properties = schema['properties'] as Record<string, Record<string, unknown>>;
+    expect(Object.keys(properties).sort()).toEqual([
+      'cursor',
+      'order',
+      'pageSize',
+      'query',
+      'sort',
+      'timeZone',
+    ]);
+    expect(schema['additionalProperties'], 'an unknown key is refused').toBe(false);
+    expect(schema['required'] ?? []).toEqual([]);
+    expect(properties['sort']?.['enum']).toEqual(['identifier', 'title', 'updatedAt']);
+    expect(properties['order']?.['enum']).toEqual(['asc', 'desc']);
+    expect(properties['pageSize']?.['type']).toBe('integer');
+    for (const name of ['cursor', 'timeZone']) {
+      expect(properties[name]?.['type'], name).toBe('string');
+    }
+  });
+
+  it('answers as entities.list, and needs no step-up', async () => {
+    const operation = await loadOperation();
+    const list = await loadGetOperation(ENTITIES_LIST_PATH);
+    expect(okResponseSchema(operation)).toEqual(okResponseSchema(list));
+    expect(operation['x-tayzu-risk']).toBeUndefined();
   });
 });
 

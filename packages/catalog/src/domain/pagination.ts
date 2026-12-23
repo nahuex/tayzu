@@ -7,7 +7,8 @@
  * within the caller's own data. A malformed cursor fails with
  * `CATALOG_VALIDATION_FAILED`.
  *
- * `entities.list` uses the version-2, sort-bound cursor (003 design D6, Q37):
+ * `entities.list` and `entities.query` use the version-2, sort-bound cursor
+ * (003 design D6, Q37):
  * `{ "v": 2, "s": <sort>, "o": <order>, "id": <uuid of the last row> }`. It
  * carries neither the sort value nor the tenant; the repository reads the
  * anchor row's sort key inside the tenant transaction.
@@ -67,14 +68,17 @@ export function decodeCursor(cursor: string): string {
   return parsed['k'];
 }
 
-/** The sort keys of `entities.list` (003 design D6). */
+/** The sort keys of a page of entities (003 design D6). */
 export type EntitySortField = 'identifier' | 'title' | 'updatedAt';
 
-/** The sort directions of `entities.list` (003 design D6). */
+/** The sort directions of a page of entities (003 design D6). */
 export type EntitySortOrder = 'asc' | 'desc';
 
-/** A decoded `entities.list` cursor: a version-2 anchor row id, or a version-1 identifier key. */
-export type SortCursorPosition = { kind: 'v2'; id: string } | { kind: 'v1'; key: string };
+/** A decoded page cursor: the id of its anchor row. */
+export interface SortCursorPosition {
+  kind: 'v2';
+  id: string;
+}
 
 const SORT_CURSOR_VERSION = 2;
 
@@ -99,7 +103,7 @@ function parseCursorPayload(cursor: string): unknown {
   }
 }
 
-/** Encodes the last row of a sorted `entities.list` page as a version-2 cursor. */
+/** Encodes the last row of a page of entities as a version-2 cursor. */
 export function encodeSortCursor(position: {
   sort: EntitySortField;
   order: EntitySortOrder;
@@ -110,11 +114,10 @@ export function encodeSortCursor(position: {
 }
 
 /**
- * Decodes an `entities.list` cursor issued for `expected`. The length limit
+ * Decodes a page cursor issued for `expected`. The length limit
  * is checked first (`CATALOG_LIMIT_EXCEEDED`); every other rejection (another
- * sort or order, a non-UUID id, malformed or unsafe JSON) is
- * `CATALOG_VALIDATION_FAILED` on `/cursor`. A version-1 `{ "k" }` cursor is
- * accepted for the default sort, `identifier` `asc`, only.
+ * sort or order, a non-UUID id, malformed or unsafe JSON, the
+ * version-1 `{ "k" }` form) is `CATALOG_VALIDATION_FAILED` on `/cursor`.
  */
 export function decodeSortCursor(
   cursor: string,
@@ -124,17 +127,7 @@ export function decodeSortCursor(
   assertCursorLength(cursor, limits);
 
   const parsed = parseCursorPayload(cursor);
-  if (!isRecord(parsed)) invalidCursor();
-
-  if (hasExactKeys(parsed, ['k'])) {
-    const key = parsed['k'];
-    if (expected.sort !== 'identifier' || expected.order !== 'asc' || typeof key !== 'string') {
-      invalidCursor();
-    }
-    return { kind: 'v1', key };
-  }
-
-  if (!hasExactKeys(parsed, ['v', 's', 'o', 'id'])) invalidCursor();
+  if (!isRecord(parsed) || !hasExactKeys(parsed, ['v', 's', 'o', 'id'])) invalidCursor();
 
   // Comparing `s` and `o` to the typed `expected` also rejects unknown values and wrong types.
   const { v, s, o, id } = parsed;

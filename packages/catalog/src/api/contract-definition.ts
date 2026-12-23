@@ -428,6 +428,20 @@ const listEntitiesInputSchema = z.object({
   order: z.enum(['asc', 'desc']).optional(),
 });
 
+/**
+ * 005 design D5. `query` stays unknown here: the operation checks its depth and
+ * size before its shape, and answers with the path of the rule that is wrong.
+ */
+const queryEntitiesInputSchema = z.strictObject({
+  blueprint: z.string(),
+  query: z.unknown().optional(),
+  sort: z.enum(['identifier', 'title', 'updatedAt']).optional(),
+  order: z.enum(['asc', 'desc']).optional(),
+  pageSize: z.number().int().optional(),
+  cursor: z.string().optional(),
+  timeZone: z.string().optional(),
+});
+
 const getEntityInputSchema = withEntityPathParam({});
 
 const upsertEntityInputSchema = withEntityPathParam({
@@ -604,6 +618,10 @@ export const catalogContract = oc.router({
     list: oc
       .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/entities' })
       .input(listEntitiesInputSchema)
+      .output(entityListOutputSchema),
+    query: oc
+      .route({ method: 'POST', path: '/v1/blueprints/{blueprint}/entities/search' })
+      .input(queryEntitiesInputSchema)
       .output(entityListOutputSchema),
     get: oc
       .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/entities/{entity}' })

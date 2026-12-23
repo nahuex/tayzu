@@ -47,8 +47,12 @@ imports from another layer.
     after the context is parsed and before authorization and the tenant
     transaction, so a rejected input opens no connection), `loadAttributes`
     and `authorizationWhenMissing` (the entity attributes the check sends),
-    `additionalAuthorization` (a second check when the entity exists) and
-    `statementTimeoutMs`.
+    `additionalAuthorization` (a second check when the entity exists),
+    `statementTimeoutMs` and `takePlace` (`005` D5: a cap on the calls in
+    progress, checked after `validateInput` and before any connection).
+
+- `compileFilter` (`005` D6) is only safe on a query that also applies the
+  caller's `list` plan to `catalog_entity`.
   - The handler receives `{ ctx, client, input, authorizedAttributes }`, with
     `app.tenant_id` already set on `client`, and returns `{ output, audit? }`.
     `audit`, for a successful mutation, is emitted after commit and never

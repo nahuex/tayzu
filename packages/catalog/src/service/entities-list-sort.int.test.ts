@@ -15,8 +15,8 @@
  * - An anchor that is missing, in another blueprint or tenant, or not readable
  *   answers `CATALOG_VALIDATION_FAILED` on `/cursor`, the same answer as a
  *   cursor of another sort or order or a malformed one.
- * - The default order (`identifier` `asc`) and the version-1 `{ k }` cursor
- *   behave as before.
+ * - The default order is `identifier` `asc`. Its cursor is a version-2 one too, and a
+ *   version-1 `{ k }` cursor is refused (005 task 6.6).
  *
  * Where a caller whose plan limits what it may list is needed, the
  * `planResources` answer is replaced with a conditional plan on
@@ -853,41 +853,51 @@ describe('entities.list sorting (003 task 3.4, design D6, Q37)', () => {
       expect(back.cursor).toBeUndefined();
     });
 
-    it('The default order is unchanged: a version-1 cursor issued before sorting existed stays valid for the default sort', async () => {
+    it('The default order is unchanged: its cursor is a version-2 one, with nothing of the last row but its id', async () => {
       const tenantId = randomTenantId();
+      const long = (letter: string): string => letter.repeat(256);
       await seed(tenantId, 'service', [
-        { identifier: 'a' },
-        { identifier: 'b' },
-        { identifier: 'c' },
-        { identifier: 'd' },
+        { identifier: long('a') },
+        { identifier: long('b') },
+        { identifier: long('c') },
       ]);
+
+      for (const input of [{}, { sort: 'identifier' as const, order: 'asc' as const }]) {
+        const paged = await listAllPages(entities, ctx(tenantId), {
+          blueprint: 'service',
+          pageSize: 1,
+          ...input,
+        });
+
+        expect(identifiersOf(paged)).toEqual(['a', 'b', 'c'].map(long));
+        const ids = await Promise.all(
+          ['a', 'b'].map((letter) => entityRowId(tenantId, 'service', long(letter))),
+        );
+        expect(paged.cursors).toEqual(
+          ids.map((id) => encodeSortCursor({ sort: 'identifier', order: 'asc', id })),
+        );
+        for (const cursor of paged.cursors) {
+          expect(cursor.length).toBeLessThanOrEqual(CURSOR_MAX_LENGTH);
+        }
+      }
+    });
+  });
+
+  describe('A cursor from before sorting existed is rejected', () => {
+    it('A cursor from before sorting existed is rejected: a version-1 cursor sent with the default sort fails on /cursor', async () => {
+      const tenantId = randomTenantId();
+      await seed(tenantId, 'service', [{ identifier: 'a' }, { identifier: 'b' }]);
 
       for (const input of [
         { blueprint: 'service' },
         { blueprint: 'service', sort: 'identifier' as const, order: 'asc' as const },
       ]) {
-        const page = await entities.list(ctx(tenantId), {
-          ...input,
-          pageSize: 2,
-          cursor: encodeCursor('a'),
-        });
-        expect(page.items.map((item) => item.identifier)).toEqual(['b', 'c']);
-        expect(page.cursor).toBeDefined();
-
-        const rest = await entities.list(ctx(tenantId), {
-          ...input,
-          pageSize: 2,
-          cursor: page.cursor,
-        });
-        expect(rest.items.map((item) => item.identifier)).toEqual(['d']);
-        expect(rest.cursor).toBeUndefined();
-
-        // A version-1 key that no longer exists still bounds the keyset, as before.
-        const between = await entities.list(ctx(tenantId), {
-          ...input,
-          cursor: encodeCursor('bb'),
-        });
-        expect(between.items.map((item) => item.identifier)).toEqual(['c', 'd']);
+        // The key of a row, and one of no row.
+        for (const key of ['a', 'aa']) {
+          await expectCursorRejected(
+            entities.list(ctx(tenantId), { ...input, cursor: encodeCursor(key) }),
+          );
+        }
       }
     });
   });

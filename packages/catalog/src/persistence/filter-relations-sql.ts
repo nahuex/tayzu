@@ -86,12 +86,21 @@ function namedTargets(relation: string, names: string[], { tenantId }: RelationS
     where d.tenant_id = ${tenantId} and ${definedAs(relation)}`;
 }
 
-/** The entities whose `relation` points at one of `names`, or at anything without them. */
+/**
+ * The entities whose `relation` points at one of `names`, or at anything without them.
+ *
+ * It leaves the plan out, because the entity that declares the relation is the
+ * result itself, and the page checks the plan on every result with `and`. A
+ * hidden entity in this set can only change the rule for its own row, which the
+ * page drops, also under `or` and `not`. Repeating the plan would run it on
+ * every entity of the tenant that has the relation.
+ */
 export function relationSet(
   relation: string,
   names: string[] | undefined,
-  scope: RelationScope,
+  { tenantId }: RelationScope,
 ): SQL {
+  const scope: RelationScope = { tenantId };
   const definition = definedAs(relation);
   return names === undefined
     ? sql`select ${DECLARING} from ${visibleRelations(definition, scope)}`

@@ -1,4 +1,4 @@
-/** Blueprints and direct seeding for the `../filter-sql*.int.test.ts` files (005 groups 3 to 5). */
+/** Blueprints and direct seeding for the filter tests (005 groups 3 to 7). */
 import { randomUUID } from 'node:crypto';
 
 import { parseBlueprintDefinition } from '../../domain/blueprint-definition.js';
@@ -154,12 +154,13 @@ export async function seedCatalog(owner: TestDb, seed: CatalogSeed): Promise<Wor
   const blueprintIds = new Map(definitions.map((item) => [item.identifier, randomUUID()]));
   const blueprintId = getter(blueprintIds);
   await owner.insert(catalogBlueprint).values(
-    definitions.map(({ identifier }) => ({
+    definitions.map(({ identifier, schema, statusSchema }) => ({
       id: blueprintId(identifier),
       tenantId,
       identifier,
       title,
-      schema: {},
+      schema,
+      statusSchema: statusSchema ?? null,
       version: 1,
       ...audit,
     })),

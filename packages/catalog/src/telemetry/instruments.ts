@@ -48,6 +48,11 @@ export const validationFailuresCounter = meter.createCounter('tayzu.catalog.vali
   unit: '{failure}',
 });
 
+/** 005 design, Observability contract: searches refused for their duration or their number. */
+export const queryRefusalsCounter = meter.createCounter('tayzu.catalog.query.refusals', {
+  unit: '{query}',
+});
+
 /** design.md, Metrics table: "Schema churn" (task 7.x). */
 export const blueprintMutationsCounter = meter.createCounter('tayzu.catalog.blueprint.mutations', {
   unit: '{mutation}',

@@ -123,6 +123,30 @@ export async function findBlueprintIdByIdentifier(
   return result.rows[0]?.id;
 }
 
+/** One relation of a blueprint, or a blueprint with none: then both are null. */
+export type BlueprintRelationTargetRow = {
+  readonly blueprint: string;
+  readonly relation: string | null;
+  readonly target: string | null;
+};
+
+/** Every blueprint of the tenant with the targets of its relations, without the schemas. */
+export async function selectBlueprintRelationTargets(
+  tx: BlueprintRepositoryTx,
+  tenantId: string,
+): Promise<BlueprintRelationTargetRow[]> {
+  const result = await tx.execute<BlueprintRelationTargetRow>(sql`
+    select b.identifier as blueprint, rd.identifier as relation, tb.identifier as target
+    from catalog_blueprint b
+    left join catalog_relation_definition rd
+      on rd.tenant_id = b.tenant_id and rd.source_blueprint_id = b.id
+    left join catalog_blueprint tb
+      on tb.tenant_id = b.tenant_id and tb.id = rd.target_blueprint_id
+    where b.tenant_id = ${tenantId}
+  `);
+  return result.rows;
+}
+
 export interface InsertBlueprintRowParams {
   readonly id: string;
   readonly tenantId: string;

@@ -17,7 +17,8 @@
  * 1a. `validateInput(input)`, when declared (003 design D5): input limits
  *    checked inside the span but before authorization and the tenant
  *    transaction, so a rejected input makes no Cerbos or database call. A
- *    thrown `CatalogError` is mapped as in step 4.
+ *    thrown `CatalogError` is mapped as in step 4. Then `takePlace(ctx)`, when
+ *    declared (005 design D5), whose place is freed when the operation ends.
  * 1b. Authorization (task 9.1, 002 design D10): Cerbos `CheckResources`,
  *    before the tenant transaction opens. A deny throws `AUTH_FORBIDDEN`,
  *    emits `catalog.security.authz_denied` and counts
@@ -218,6 +219,12 @@ export interface DefineCatalogOperationOptions<Input, Output> {
    * pure (no I/O).
    */
   readonly validateInput?: (input: Input) => void;
+  /**
+   * Optional (005 design D5): takes a place among the calls in progress, after
+   * `validateInput` and before any Cerbos call or connection. It throws a
+   * `CatalogError` when there is none, else returns the function that frees it.
+   */
+  readonly takePlace?: (ctx: CatalogContext) => () => void;
   /**
    * Overrides `withTenantTransaction`'s default 5 s `statement_timeout`
    * (design D5). Design Risks: "`statement_timeout` raised only for this
@@ -605,6 +612,7 @@ export function defineCatalogOperation<Input, Output>(
     authz,
     authorization,
     validateInput,
+    takePlace,
     loadAttributes,
     authorizationWhenMissing,
     additionalAuthorization,
@@ -633,8 +641,10 @@ export function defineCatalogOperation<Input, Output>(
     const startedAtMillis = Date.now();
 
     return context.with(trace.setSpan(context.active(), span), async () => {
+      let freePlace: (() => void) | undefined;
       try {
         validateInput?.(input);
+        freePlace = takePlace?.(ctx);
         let authorized: AuthorizationDeclaration['attributes'];
         if (typeof authorization === 'function') {
           const declaration = authorization({ ctx, input });
@@ -727,6 +737,8 @@ export function defineCatalogOperation<Input, Output>(
 
         span.end();
         throw error;
+      } finally {
+        freePlace?.();
       }
     });
   };

@@ -11,7 +11,7 @@
  * `./errors.js`'s `toApiError` before it leaves this module (task 9.2).
  *
  * `./contract.ts`'s path-level leaves (`blueprints.get`/`update`/`delete`,
- * every `entities.*` leaf but `create`/`list`) rename the OpenAPI route's
+ * every `entities.*` leaf but `create`/`list`/`query`) rename the OpenAPI route's
  * path-parameter field (`blueprint`, `entity`) back to the plain TS service
  * field (`identifier`) here, the other way around from the contract's own
  * `identifier` -> path-parameter rename. The `views.*` leaves on one view do
@@ -85,6 +85,9 @@ export function createCatalogRouter(services: CatalogRouterServices) {
       ),
       list: os.entities.list.handler(({ context, input }) =>
         run(() => services.entities.list(context, input)),
+      ),
+      query: os.entities.query.handler(({ context, input }) =>
+        run(() => services.entities.query(context, input)),
       ),
       get: os.entities.get.handler(({ context, input }) =>
         run(() =>

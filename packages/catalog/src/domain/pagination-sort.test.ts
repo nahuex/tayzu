@@ -15,7 +15,7 @@
  *   cursor: string,
  *   expected: { sort: EntitySortField; order: EntitySortOrder },
  *   limits: CatalogLimits,
- * ): { kind: 'v2'; id: string } | { kind: 'v1'; key: string };
+ * ): { kind: 'v2'; id: string };
  * ```
  *
  * `encodeSortCursor` returns the base64url encoding of the JSON
@@ -30,8 +30,8 @@
  * - a version-2 cursor whose `s` and `o` equal `expected` and whose `id` is a
  *   UUID yields `{ kind: 'v2', id }`;
  * - a version-1 cursor `{ "k": <identifier> }` (what `encodeCursor` writes,
- *   and `blueprints.list` keeps using) yields `{ kind: 'v1', key }` for the
- *   default sort only, `identifier` `asc`;
+ *   and only `blueprints.list` keeps using) is refused for every sort, the
+ *   default one included (005 task 6.6);
  * - anything else (another sort or order, a non-UUID `id`, malformed base64url
  *   or JSON, wrong types, an unsafe key `__proto__`, `constructor` or
  *   `prototype`) fails with `CATALOG_VALIDATION_FAILED` and the single issue
@@ -357,21 +357,12 @@ describe('the 512-character limit is checked before decoding', () => {
   });
 });
 
-describe('a version-1 cursor stays valid for the default sort only (D6)', () => {
+describe('A cursor from before sorting existed is rejected (005 task 6.6)', () => {
   const identifier = 'payments-api';
 
-  it('accepts a version-1 cursor written by encodeCursor for identifier asc', () => {
-    expect(
-      decodeSortCursor(encodeCursor(identifier), { sort: 'identifier', order: 'asc' }, limits),
-    ).toEqual({ kind: 'v1', key: identifier });
+  it.each(COMBINATIONS)('rejects a version-1 cursor for sort $sort, order $order', (bound) => {
+    expectInvalidCursor(encodeCursor(identifier), bound);
   });
-
-  it.each(COMBINATIONS.filter((c) => !(c.sort === 'identifier' && c.order === 'asc')))(
-    'rejects a version-1 cursor for sort $sort, order $order',
-    (bound) => {
-      expectInvalidCursor(encodeCursor(identifier), bound);
-    },
-  );
 
   it('leaves the version-1 functions of blueprints.list unchanged', () => {
     const cursor = encodeCursor(identifier);

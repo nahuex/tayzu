@@ -352,10 +352,24 @@ describe('A `_user` identifier never reaches catalog telemetry (task 4.1d)', () 
     const recorded = createEntityService({ pool, authz: recorder.client });
     await harness.reset();
 
-    // WHEN the caller writes, reads and lists
+    // WHEN the caller writes, reads, lists and searches with a filter
     await recorded.create(caller, entityInput('service', 'payments-api'));
     await recorded.get(caller, { blueprint: 'service', identifier: 'payments-api' });
     await recorded.list(caller, { blueprint: 'service' });
+    // 005 task 6.7: "me" in a filter is the user identifier.
+    await recorded.query(caller, {
+      blueprint: 'service',
+      query: {
+        combinator: 'and',
+        rules: [
+          {
+            property: '$createdBy',
+            operator: '=',
+            value: { context: 'user', property: '$identifier' },
+          },
+        ],
+      },
+    });
     await harness.forceFlush();
 
     const requests = JSON.stringify(recorder.raw);

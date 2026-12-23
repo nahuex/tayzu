@@ -234,7 +234,11 @@ function compileRule(rule: ResolvedRule, options: CompileFilterOptions): SQL {
   return matchRule(filled, options);
 }
 
-/** One condition in parentheses, on the row of `catalog_entity` without an alias. */
+/**
+ * One condition in parentheses, on the row of `catalog_entity` without an alias.
+ * The query must also check `authorizationFilter` on that row, with `and`: a rule
+ * on a relation of the row itself does not repeat it.
+ */
 export function compileFilter(filter: ResolvedGroup, options: CompileFilterOptions): SQL {
   const rules = filter.rules.map((rule) => compileRule(rule, options));
   return sql`(${sql.join(rules, filter.combinator === 'and' ? sql` and ` : sql` or `)})`;
