@@ -444,6 +444,31 @@ const queryEntitiesInputSchema = z.strictObject({
   timeZone: z.string().optional(),
 });
 
+/** Valid for every blueprint. The security scan of the API also starts from it. */
+const QUERY_EXAMPLE = {
+  query: {
+    combinator: 'and',
+    rules: [
+      { property: '$title', operator: 'contains', value: 'payments' },
+      { property: '$updatedAt', operator: 'between', value: { preset: 'lastMonth' } },
+    ],
+  },
+  sort: 'title',
+  order: 'asc',
+  pageSize: 25,
+  timeZone: 'UTC',
+};
+
+/** The content of a generated JSON body, with an example. */
+function withJsonExample(body: object | undefined, example: unknown) {
+  const content = body !== undefined && 'content' in body ? body.content : undefined;
+  const json =
+    typeof content === 'object' && content !== null && 'application/json' in content
+      ? content['application/json']
+      : undefined;
+  return { 'application/json': { ...(typeof json === 'object' ? json : {}), example } };
+}
+
 const getEntityInputSchema = withEntityPathParam({});
 
 const upsertEntityInputSchema = withEntityPathParam({
@@ -624,7 +649,17 @@ export const catalogContract = oc.router({
       .input(listEntitiesInputSchema)
       .output(entityListOutputSchema),
     query: oc
-      .route({ method: 'POST', path: '/v1/blueprints/{blueprint}/entities/search' })
+      .route({
+        method: 'POST',
+        path: '/v1/blueprints/{blueprint}/entities/search',
+        spec: (operation) => ({
+          ...operation,
+          requestBody: {
+            ...operation.requestBody,
+            content: withJsonExample(operation.requestBody, QUERY_EXAMPLE),
+          },
+        }),
+      })
       .input(queryEntitiesInputSchema)
       .output(entityListOutputSchema),
     get: oc

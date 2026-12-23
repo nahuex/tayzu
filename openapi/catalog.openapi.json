@@ -5142,6 +5142,29 @@
         "requestBody": {
           "content": {
             "application/json": {
+              "example": {
+                "order": "asc",
+                "pageSize": 25,
+                "query": {
+                  "combinator": "and",
+                  "rules": [
+                    {
+                      "operator": "contains",
+                      "property": "$title",
+                      "value": "payments"
+                    },
+                    {
+                      "operator": "between",
+                      "property": "$updatedAt",
+                      "value": {
+                        "preset": "lastMonth"
+                      }
+                    }
+                  ]
+                },
+                "sort": "title",
+                "timeZone": "UTC"
+              },
               "schema": {
                 "additionalProperties": false,
                 "properties": {
