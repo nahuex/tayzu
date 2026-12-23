@@ -59,10 +59,10 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 5. The caller (D4)
 
-- [ ] 5.1 `principal.userIdentifier` in the context's parser. Verify: unit tests of `context.ts`, a malformed
+- [x] 5.1 `principal.userIdentifier` in the context's parser. Verify: unit tests of `context.ts`, a malformed
       one included.
-- [ ] 5.2 The host sets it. Verify: "A session", "A value in the request" and "A machine".
-- [ ] 5.3 It reaches neither Cerbos nor telemetry. Verify: the captured request, spans and logs hold no
+- [x] 5.2 The host sets it. Verify: "A session", "A value in the request" and "A machine".
+- [x] 5.3 It reaches neither Cerbos nor telemetry. Verify: the captured request, spans and logs hold no
       email.
 - [x] 5.4 Contextual rules in the compiler. Verify: "The services of my teams", "Created by me" and "A
       machine asks for its own".

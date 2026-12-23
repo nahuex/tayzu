@@ -5,6 +5,7 @@
  * cannot fully validate.
  */
 import { CatalogError } from './errors.js';
+import { ENTITY_IDENTIFIER_PATTERN } from './identifiers.js';
 
 export type ActorType = 'user' | 'agent' | 'integration' | 'system';
 
@@ -35,6 +36,11 @@ export interface AuthorizationPrincipal {
   roles: readonly string[];
   teams?: readonly string[];
   moderatedBlueprints?: readonly string[];
+  /**
+   * The identifier of the caller's `_user` entity (005 D4). It is an email, so
+   * it never reaches Cerbos or telemetry.
+   */
+  userIdentifier?: string;
 }
 
 const TENANT_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -84,7 +90,8 @@ function parseStringList(value: unknown): string[] | undefined {
 
 /**
  * A malformed `principal` is dropped, never repaired: the missing principal
- * then denies at the authorization stage (fail closed, design Q26).
+ * then denies at the authorization stage (fail closed, design Q26). A malformed
+ * `userIdentifier` grants nothing, so it drops only itself (005 D4).
  */
 function parseAuthorizationPrincipal(value: unknown): AuthorizationPrincipal | undefined {
   if (!isRecord(value)) return undefined;
@@ -100,6 +107,10 @@ function parseAuthorizationPrincipal(value: unknown): AuthorizationPrincipal | u
     const moderatedBlueprints = parseStringList(value['moderatedBlueprints']);
     if (!moderatedBlueprints) return undefined;
     principal.moderatedBlueprints = moderatedBlueprints;
+  }
+  const userIdentifier = value['userIdentifier'];
+  if (typeof userIdentifier === 'string' && ENTITY_IDENTIFIER_PATTERN.test(userIdentifier)) {
+    principal.userIdentifier = userIdentifier;
   }
   return principal;
 }

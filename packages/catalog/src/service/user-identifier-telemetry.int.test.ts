@@ -23,7 +23,7 @@ import { sharedAttributeKeys } from '@tayzu/observability';
 import { runMigrations } from '@tayzu/db';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
-import { authz } from './__fixtures__/authz-test-helpers.js';
+import { ADMIN_PRINCIPAL, authz } from './__fixtures__/authz-test-helpers.js';
 // Import order is load-bearing: see `entity-status.int.test.ts`.
 import { registration, type TelemetryTestHarness } from './__fixtures__/registered-harness.js';
 import {
@@ -91,7 +91,9 @@ function recordingAuthz(): {
       const value: unknown = Reflect.get(target, prop);
       if (typeof value !== 'function') return value;
       return (...args: unknown[]): unknown => {
-        if (prop === 'checkResources' || prop === 'planResources') raw.push(args[0]);
+        if (prop === 'checkResources' || prop === 'checkResource' || prop === 'planResources') {
+          raw.push(args[0]);
+        }
         return Reflect.apply(value as (...a: unknown[]) => unknown, target, args);
       };
     },
@@ -334,6 +336,68 @@ describe('A `_user` identifier never reaches catalog telemetry (task 4.1d)', () 
     expect(serviceEvents.map((record) => record.attributes[RESOURCE_IDENTIFIER_ATTRIBUTE])).toEqual(
       ['payments-api'],
     );
+  });
+
+  // 005 task 5.3 (design D4; spec auth-and-rbac, "The context names the caller's user entity":
+  // "It MUST NOT be sent to Cerbos or to telemetry").
+  it("The context's userIdentifier reaches neither Cerbos nor telemetry", async () => {
+    // GIVEN a context that names the caller's `_user` entity
+    const tenantId = randomTenantId();
+    const marker = 'person-marker@example.com';
+    const actorId = `actor-${randomUUID()}`;
+    const principal = { ...ADMIN_PRINCIPAL, userIdentifier: marker };
+    const caller = { tenantId, actor: { type: 'user' as const, id: actorId }, principal };
+    await blueprints.create(ctx(tenantId), blueprintInput('service'));
+    const recorder = recordingAuthz();
+    const recorded = createEntityService({ pool, authz: recorder.client });
+    await harness.reset();
+
+    // WHEN the caller writes, reads and lists
+    await recorded.create(caller, entityInput('service', 'payments-api'));
+    await recorded.get(caller, { blueprint: 'service', identifier: 'payments-api' });
+    await recorded.list(caller, { blueprint: 'service' });
+    await harness.forceFlush();
+
+    const requests = JSON.stringify(recorder.raw);
+    const spans = JSON.stringify(
+      harness.spanExporter.getFinishedSpans().map((span) => ({
+        name: span.name,
+        attributes: span.attributes,
+        events: span.events,
+        status: span.status,
+      })),
+    );
+    const metrics = JSON.stringify(
+      harness.metricExporter
+        .getMetrics()
+        .flatMap((resource) => resource.scopeMetrics)
+        .flatMap((scope) => scope.metrics)
+        .map((metric) => ({
+          name: metric.descriptor.name,
+          points: metric.dataPoints.map((point) => point.attributes),
+        })),
+    );
+    const logs = JSON.stringify(
+      harness.logExporter.getFinishedLogRecords().map((record) => ({
+        eventName: record.eventName,
+        body: record.body,
+        attributes: record.attributes,
+      })),
+    );
+
+    // THEN each capture holds what is sent (so it would show the marker too) ...
+    expect(recorder.checks().length, 'the checks were captured').toBeGreaterThan(0);
+    expect(recorder.raw.length, 'the plan was captured').toBeGreaterThan(recorder.checks().length);
+    expect(requests).toContain(actorId);
+    expect(spans).toContain(actorId);
+    expect(logs).toContain(actorId);
+    expect(metrics).toContain('"tayzu.actor.type":"user"');
+
+    // ... and none holds the user identifier
+    expect(requests).not.toContain(marker);
+    expect(spans).not.toContain(marker);
+    expect(metrics).not.toContain(marker);
+    expect(logs).not.toContain(marker);
   });
 
   describe('A `_user` email never reaches the Cerbos decision log', () => {
