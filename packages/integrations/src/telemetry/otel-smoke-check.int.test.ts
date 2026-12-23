@@ -104,6 +104,20 @@ const failRequests = (path: RegExp, status: number, message = 'Unavailable'): vo
   cleanups.push(world.stub.fail({ path, failure: { kind: 'status', status, message } }));
 };
 
+const ago = (count: number): Date => new Date(Date.now() - minutes(count));
+
+/** The queue of the worker of another process, as it was at `at`. */
+const otherQueue = (at: Date): Queue => createQueue({ pool: world.db.workers[1], now: () => at });
+
+/** A run that two workers took, one after the other, and neither ended. Both leases are over. */
+async function runThatDiedTwice(github: LiveIntegration): Promise<string> {
+  const id = await world.db.run(github, { createdAt: ago(20) });
+  for (const at of [ago(15), ago(10)]) {
+    expect((await otherQueue(at).takeRun({ leaseMs: minutes(1) }))?.id).toBe(id);
+  }
+  return id;
+}
+
 const eventually = (check: () => unknown): Promise<unknown> => vi.waitFor(check, WAIT);
 
 /** Asks for a run, and gives it when it ended. */
@@ -342,6 +356,47 @@ describe('what the worker emits is what the contract declares (9.2)', () => {
     await expectOnlyDeclared();
   });
 
+  it('A run that ends the worker: the one that finds it counts it and logs it, once', async () => {
+    const { github } = await connected();
+    const { github: healthy } = await connected();
+    const runId = await runThatDiedTwice(github);
+    const stop = await startWorker();
+    await eventually(async () => {
+      expect(await world.db.runRow(runId)).toMatchObject({
+        state: 'failed',
+        reason: 'worker_died',
+        attempts: 2,
+      });
+    });
+    // It looks again, and the run that failed is not there any more.
+    expect((await synced(healthy)).state).toBe('succeeded');
+    await stop();
+
+    expect(await sumBy(RUNS, OUTCOME)).toEqual({ failed: 1, succeeded: 1 });
+    expect(logs('integrations.run_failed')).toEqual([problem(github, 'worker_died')]);
+    expect(logs('integrations.internal_error')).toEqual([]);
+    await expectOnlyDeclared();
+  });
+
+  it('two runs that ended their workers: each one with its own tenant', async () => {
+    const { github: one } = await connected();
+    const { github: two } = await connected();
+    const runIds = [await runThatDiedTwice(one), await runThatDiedTwice(two)];
+    const stop = await startWorker();
+    await eventually(async () => {
+      for (const id of runIds) expect((await world.db.runRow(id))?.state).toBe('failed');
+    });
+    await stop();
+
+    expect(await sumBy(RUNS, OUTCOME)).toEqual({ failed: 2 });
+    const failures = logs('integrations.run_failed');
+    expect(failures).toHaveLength(2);
+    expect(failures).toEqual(
+      expect.arrayContaining([problem(one, 'worker_died'), problem(two, 'worker_died')]),
+    );
+    await expectOnlyDeclared();
+  });
+
   it('all of it together: every signal of the worker, and no other', async () => {
     const { github } = await connected();
     await startWorker();
@@ -376,7 +431,6 @@ describe('the age of the queue (9.2)', () => {
     takeRun: () => Promise.resolve(null),
     takeEvents: () => Promise.resolve(null),
   };
-  const ago = (count: number): Date => new Date(Date.now() - minutes(count));
 
   /** The last age, in seconds, of `runs` and of `events`. */
   async function ages(): Promise<Record<string, unknown>> {
@@ -456,6 +510,56 @@ describe('the age of the queue (9.2)', () => {
     await startWorker(TAKES_NOTHING);
 
     await expectMinutes({ runs: 2, events: 4 });
+  });
+
+  /** A run and an event that waited for long, and that another worker took at `at`. */
+  async function takenAt(at: Date, leaseMs: number): Promise<void> {
+    const target = await world.db.integration();
+    const runId = await world.db.run(target, { createdAt: ago(90) });
+    const eventId = await world.db.event(target.externalId, { receivedAt: ago(90) });
+    const queue = otherQueue(at);
+    expect((await queue.takeRun({ leaseMs }))?.id).toBe(runId);
+    const batch = await queue.takeEvents({ leaseMs, limit: 1 });
+    expect(batch?.events.map(({ id }) => id)).toEqual([eventId]);
+  }
+
+  it('counts from the end of a lease that was lost', async () => {
+    await takenAt(ago(13), minutes(10));
+    await startWorker(TAKES_NOTHING);
+
+    await expectMinutes({ runs: 3, events: 3 });
+  });
+
+  it('never counts what a worker has', async () => {
+    await takenAt(ago(5), minutes(10));
+    await startWorker(TAKES_NOTHING);
+
+    await expectMinutes({ runs: 0, events: 0 });
+  });
+
+  it('has no point when its query fails, and the rest goes on', async () => {
+    const { github } = await connected();
+    world.stub.addRepository(github.account, { name: 'api' });
+    const stop = await startWorker({ ages: () => Promise.reject(new RangeError(MARKER)) });
+    expect((await synced(github)).state).toBe('succeeded');
+
+    await eventually(async () => {
+      expect((await exportedNames()).metrics).toEqual(
+        METRICS.map(({ name }) => name)
+          .filter((name) => name !== QUEUE_AGE && name !== EVENTS)
+          .sort(),
+      );
+    });
+    const errors = logs('integrations.internal_error');
+    expect(errors.length).toBeGreaterThan(0);
+    for (const attributes of errors) expect(attributes).toEqual({ 'exception.type': 'RangeError' });
+
+    expect((await synced(github)).state).toBe('succeeded');
+    await stop();
+    expect(await sumBy(RUNS, OUTCOME)).toEqual({ succeeded: 2 });
+    expect(await points(QUEUE_AGE)).toEqual([]);
+    expect(await exportedText()).not.toContain(MARKER);
+    await expectOnlyDeclared();
   });
 
   it('goes back to 0 when the work is done', async () => {

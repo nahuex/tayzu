@@ -58,26 +58,35 @@ export interface ObservedRun {
   readonly type: string;
 }
 
-/** `work` calls `ended` once the queue has the end of the run. `reason` is a code. */
-export function observeRun<Result>(
+/** Once the queue has the end of the run. `reason` is a code. */
+export function countRun(
   { tenantId, kind, type }: ObservedRun,
+  state: string,
+  reason?: string,
+): void {
+  runs.add(1, { [KEYS.kind]: kind, [KEYS.runType]: type, [KEYS.outcome]: state });
+  if (reason === undefined) return;
+  logger.emit({
+    // A run that did not fail and has a reason is one that deleted nothing.
+    eventName:
+      state === 'failed' ? 'integrations.run_failed' : 'integrations.reconciliation_skipped',
+    severityNumber: SeverityNumber.WARN,
+    attributes: { [TENANT]: tenantId, [KEYS.kind]: kind, [KEYS.reason]: reason },
+  });
+}
+
+/** `work` calls `ended` as `countRun` is called. */
+export function observeRun<Result>(
+  run: ObservedRun,
   work: (ended: (state: string, reason?: string) => void) => Promise<Result>,
 ): Promise<Result> {
   const startedAt = performance.now();
-  const measured = { [KEYS.kind]: kind, [KEYS.runType]: type };
-  return withOutcome('integrations.run', { [TENANT]: tenantId, ...measured }, (tell) =>
+  const measured = { [KEYS.kind]: run.kind, [KEYS.runType]: run.type };
+  return withOutcome('integrations.run', { [TENANT]: run.tenantId, ...measured }, (tell) =>
     work((state, reason) => {
       tell(state);
-      runs.add(1, { ...measured, [KEYS.outcome]: state });
+      countRun(run, state, reason);
       runDuration.record((performance.now() - startedAt) / 1000, measured);
-      if (reason === undefined) return;
-      logger.emit({
-        // A run that did not fail and has a reason is one that deleted nothing.
-        eventName:
-          state === 'failed' ? 'integrations.run_failed' : 'integrations.reconciliation_skipped',
-        severityNumber: SeverityNumber.WARN,
-        attributes: { [TENANT]: tenantId, [KEYS.kind]: kind, [KEYS.reason]: reason },
-      });
     }),
   );
 }

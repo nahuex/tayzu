@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { CatalogContext } from '@tayzu/catalog/pipeline';
 
+import { countRun, type ObservedRun } from '../telemetry/instruments.js';
 import {
   type LeaseOptions,
   NOW,
@@ -15,6 +16,7 @@ import { WAKE_CHANNEL } from './listen.js';
 
 /** A run that ends the process twice would do it again (design D4). */
 const MAX_ATTEMPTS = 2;
+const WORKER_DIED = 'worker_died';
 const MAX_PROBLEMS = 100;
 const MAX_REQUEST_TRIES = 5;
 
@@ -64,17 +66,21 @@ export async function takeRun(
   { leaseMs }: LeaseOptions,
 ): Promise<RunToDo | null> {
   const now = time();
-  return transaction(pool, async (client) => {
-    await client.query(
-      `update integration_run
-          set state = 'failed', reason = 'worker_died', finished_at = ${NOW},
+  let died: readonly ObservedRun[] = [];
+  const taken = await transaction(pool, async (client) => {
+    ({ rows: died } = await client.query<ObservedRun>(
+      `update integration_run r
+          set state = 'failed', reason = '${WORKER_DIED}', finished_at = ${NOW},
               lease_id = null, lease_until = null
-        where id in (
-          select id from integration_run
-           where state = 'running' and lease_until <= ${NOW} and attempts >= $2
-             for update skip locked)`,
+         from integration i
+        where i.tenant_id = r.tenant_id and i.id = r.integration_id
+          and r.id in (
+            select id from integration_run
+             where state = 'running' and lease_until <= ${NOW} and attempts >= $2
+               for update skip locked)
+        returning r.tenant_id as "tenantId", i.kind, r.type`,
       [now, MAX_ATTEMPTS],
-    );
+    ));
 
     const { rows } = await client.query<Omit<RunToDo, 'attempts' | 'leaseId'> & { state: string }>(
       `select r.id, r.tenant_id as "tenantId", r.integration_id as "integrationId", r.type, r.state,
@@ -108,6 +114,9 @@ export async function takeRun(
     const [row] = updated;
     return row === undefined ? null : { ...run, leaseId, attempts: row.attempts };
   });
+  // No worker has these, so nobody else tells their end.
+  for (const run of died) countRun(run, 'failed', WORKER_DIED);
+  return taken;
 }
 
 /** False when the worker must stop: it lost the run, or the organization is being deleted. */
