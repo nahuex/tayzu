@@ -42,8 +42,9 @@
  * per minute and client IP applies to the whole suite, which reaches the API from one
  * address. The context records every sign-in request in the run's ledger, and before a
  * test starts the fixture waits until the trailing minute leaves room for the sign-ins
- * the test declares (`signInBudget`, one by default), extending the test's timeout by
- * the wait. A test that signs in more than once declares it with `test.use`.
+ * the test declares (`signInBudget`, one by default). The wait has a timeout of its own,
+ * apart from the test's, so a test that sets its timeout does not lose it. A test that
+ * signs in more than once declares it with `test.use`.
  */
 import { expect, test as base, type Page } from '@playwright/test';
 
@@ -102,6 +103,9 @@ export interface E2eFixtures {
   /** Waits, before the test, for room in the sign-in limit's trailing window (automatic). */
   readonly signInPace: undefined;
 }
+
+/** Over the longest wait of `./sign-in-pace.ts`, a whole window of the limit. */
+const SIGN_IN_PACE_TIMEOUT_MS = 90_000;
 
 const CSP_BINDING = '__tayzuCspViolation';
 
@@ -254,15 +258,12 @@ export const test = base.extend<E2eFixtures & E2eOptions>({
   signInBudget: [1, { option: true }],
 
   signInPace: [
-    async ({ signInBudget }, provide, testInfo) => {
+    async ({ signInBudget }, provide) => {
       const wait = signInWaitMs(signInBudget);
-      if (wait > 0) {
-        testInfo.setTimeout(testInfo.timeout + wait);
-        await new Promise((resolve) => setTimeout(resolve, wait));
-      }
+      if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
       await provide(undefined);
     },
-    { auto: true },
+    { auto: true, timeout: SIGN_IN_PACE_TIMEOUT_MS },
   ],
 
   // eslint-disable-next-line no-empty-pattern -- Playwright reads the fixture's dependencies from this pattern
