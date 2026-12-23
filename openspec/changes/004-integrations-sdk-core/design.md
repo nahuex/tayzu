@@ -306,3 +306,5 @@ None.
 | Q6 | OQ3, who manages integrations | Only administrators, to see them too (D9). **The human, 2026-12-23.** |
 | Q7 | OQ4, disconnecting | The entities stay (D9). Rejected: deleting them. **The human, 2026-12-23.** |
 | Q8 | Checkpoint 1 | Approved in chat. **The human, 2026-12-23.** |
+| Q9 | Checkpoint 3 of task 2.1 | The migration `0021`: the four tables of D10, their row-level security and the role `tayzu_integrations`. Approved in chat. **The human, 2026-12-23.** |
+| Q10 | Checkpoint 3 of task 2.4 | The policy of the kind `integration` for administrators only, its entry in the role policy of the administrator, and tests of the role `integration` on entities. Approved in chat. **The human, 2026-12-23.** |
