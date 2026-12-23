@@ -10,7 +10,7 @@ meta-property, an operator its type accepts and a value of that type. The operat
 shape MUST be Port's. Without a stored value, a negative operator MUST match and any other MUST NOT.
 Equality MUST be exact, and text searches MUST ignore letter case. A filter that names something
 unknown, or whose operator or value does not fit the property, MUST fail with
-`CATALOG_VALIDATION_FAILED` and the path of the rule, without repeating the value.
+`CATALOG_VALIDATION_FAILED` and the path of the rule, without repeating the value or the unknown name.
 
 #### Scenario: Nested groups
 
@@ -71,8 +71,9 @@ MUST be periods that end or start at the time of the request.
 The system MUST filter by the target of a relation, by a direct relation in one or both directions
 (`relatedTo`), and by a path of relations (`matchAny`), with `maxHops` from 1 to 15 for one step on a
 relation from a blueprint to itself. A relation MUST count only when the caller may list the entity
-that declares it, at every step. A rule that names an entity that is hidden, missing or of another
-tenant MUST give the same answer.
+that declares it, at every step, and otherwise MUST be treated as absent. A target the caller may not
+list MUST be treated only as the identifier that the declaring entity already shows. Naming an entity
+of another tenant MUST give the same answer as naming one that does not exist.
 
 #### Scenario: Along a path
 
@@ -85,6 +86,13 @@ tenant MUST give the same answer.
 - **GIVEN** the same path, and a caller who may not list that service
 - **WHEN** they run the same filter
 - **THEN** the deployment is not returned, exactly as if no such service existed
+
+#### Scenario: Only the declaring entity is hidden
+
+- **GIVEN** a caller who may list a system `payments`, but not the service that points at it
+- **WHEN** they filter systems by `relatedTo` that service, and by the same rule with a service that
+  does not exist
+- **THEN** both return nothing
 
 #### Scenario: An entity of another tenant
 
@@ -157,13 +165,21 @@ or the values of the filter.
 
 The system MUST limit a filter's size, rules, depth, relation rules, path steps, list values and text
 length, and MUST check them before the database reads any entity, with `CATALOG_LIMIT_EXCEEDED` and the
-name of the limit. A search that takes longer than the statement timeout MUST fail with the same code.
+name of the limit. A search that takes longer than its time limit MUST fail with the same code. The
+searches that run at once MUST be limited for each caller and each tenant, and one more MUST fail with
+the same code and use no database connection.
 Every name and value MUST reach the database as a parameter.
 
 #### Scenario: Too many rules
 
 - **WHEN** a caller sends one rule more than the limit, in nested groups
 - **THEN** it fails with `CATALOG_LIMIT_EXCEEDED` and no entity is read
+
+#### Scenario: Too many searches at once
+
+- **GIVEN** a caller with the maximum number of searches running
+- **WHEN** they start one more, and another caller of the tenant starts one
+- **THEN** the first fails with `CATALOG_LIMIT_EXCEEDED` and the second runs
 
 #### Scenario: A value that looks like SQL
 

@@ -6,7 +6,7 @@
 
 For a session, the host MUST put the identifier of the caller's `_user` entity in the catalog context,
 when that entity exists. It MUST come from the verified session and never from the request. For a
-machine credential it MUST be absent. It MUST NOT be sent to Cerbos or to telemetry.
+machine credential, a service account included, it MUST be absent. It MUST NOT be sent to Cerbos or to telemetry.
 
 #### Scenario: A session
 

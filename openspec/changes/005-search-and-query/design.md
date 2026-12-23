@@ -98,8 +98,10 @@ Port's files would need a translation.
 - Only the `spec` relations count, the ones people declare.
 - **What the caller cannot list stays unknown.** A relation belongs to the entity that declares it, and
   the API already returns it with that entity. So a relation counts only when the caller may list the
-  entity that declares it, at every step. An entity that is hidden, missing or of another tenant gives
-  the same answer: no match.
+  entity that declares it, at every step; otherwise it is absent. A target the caller cannot list is
+  only the identifier that the declaring entity already shows. Naming an entity of another tenant gives
+  the same answer as naming one that does not exist.
+- The hops of one filter add up to 15 at most, over all its rules.
 
 ### D4. "Me" and "my teams"
 
@@ -111,8 +113,12 @@ Port's files would need a translation.
 - `principal.userIdentifier`, a new optional field of the context, names the `_user` entity. Only the
   host sets it (`packages/auth/src/context-resolver.ts`), never the request. It is an email, so it never
   reaches telemetry or the Cerbos request.
-- A caller without a `_user` entity, such as a machine, matches nothing with a contextual rule, whatever
-  the operator. No code looks at `actor.type`.
+- A caller without that field matches nothing with a contextual rule, whatever the operator. No code
+  looks at `actor.type`. The host leaves it out for every machine credential, also for a service account
+  that has a `_user` entity: "me" is a person here.
+- The caller is accepted only on a relation, or a path, that ends in `_user`, and their teams on one
+  that ends in `_team`, besides `$createdBy`, `$updatedBy` and `$team`.
+- A malformed `userIdentifier` drops only itself, and the rest of the context stays.
 - Other properties of the user are refused here; `014` needs them in policies.
 
 ### D5. The operation
@@ -125,22 +131,34 @@ Port's files would need a translation.
 - **Paging.** The version-2 cursor of the list. It is a position, so it stays valid when the row it
   names stops matching the filter; the caller must still be able to list that row.
 - **Authorization.** `PLAN_AUTHORIZED` with the existing `list` plan, joined to the filter with `and`. A
-  denied plan is an empty page.
-- `entities.list` stays, and both share the query of the page. The version-1 cursor goes: nothing is
-  deployed, so no client holds one.
+  denied plan is an empty page, answered before the filter is checked against the blueprint, so a
+  refusal never reveals a property name.
+- **A share of the database.** Authentication and the catalog share one pool of 10 connections. A
+  search has a statement timeout of 3 s, and each replica runs at most 3 at a time for a caller and 5
+  for a tenant. One more fails at once with `CATALOG_LIMIT_EXCEEDED` (`filter.concurrency`), and the app
+  offers to try again.
+- `entities.list` stays, and both share the query of the page. The version-1 cursor goes, and the default
+  sort, which still issues it, gets the version-2 one: nothing is deployed, so no client holds an old
+  one. `blueprints.list` keeps its own.
 
 _Rejected:_ a `query` parameter on the `GET` list: values would be in the access logs.
 
 ### D6. From filter to SQL
 
-- A pure parser (`domain/filter.ts`) checks the limits, then the shape, then every rule against the
-  blueprint. It runs before the page is read, and imports nothing of the server, so the app uses it too
+- A pure parser (`domain/filter.ts`) checks the depth and the unsafe keys, then the other limits, then
+  the shape, then every rule against the blueprint. It runs before the page is read, and imports nothing of the server, so the app uses it too
   through `@tayzu/catalog/filter`.
 - A compiler (`persistence/filter-sql.ts`) turns the parsed filter into one `sql` fragment. Every name
   and value is a bind parameter; the operators come from a fixed table. `sql.raw` stays banned.
-- No conversion can fail on stored data. Values compare as `jsonb`, and a date is converted only when
-  `pg_input_is_valid` accepts it, so an old value of another type is "no value".
-- Relation rules are subqueries that carry the tenant and the Cerbos plan of their own.
+- No conversion can fail on stored data. Values compare as `jsonb`, and a date is converted only when it
+  has the ISO shape and `pg_input_is_valid` accepts it (alone, it accepts `now` and `infinity`), so an
+  old value of another type is "no value".
+- **Relation rules are sets of ids.** The Cerbos plan becomes SQL that names `catalog_entity`, so in a
+  subquery with an alias it would check the outer row, not the one that declares the relation. The
+  declaring entity is therefore read in a subquery whose `from` is `catalog_entity`, without an alias,
+  with its own tenant and plan, and only its id leaves it. Nothing inside refers to a column outside.
+  Every table in it, and both terms of a recursive one, filter by `tenant_id`.
+- A walk uses `union` on the id and the depth, so a cycle or a dense graph cannot grow without end.
 - **No index.** Measured on 2026-12-23 with PostgreSQL 18, 100,000 entities of one blueprint and filters
   that match few or none: 79 to 184 ms per page. A walk of 15 hops that reaches all of them took 1.4 s.
   Task 7.4 measures the real queries. If a property filter needs more than one second, a GIN index is
@@ -154,11 +172,12 @@ _Rejected:_ a `query` parameter on the `GET` list: values would be in the access
 | Depth of groups | 5 |
 | Relation rules | 5 |
 | Steps in a path | 5 |
+| Hops, all rules together | 15 |
 | Values in a list | 100 |
 | Length of a text value | 256 |
 
-- A query that passes the statement timeout (5 s) fails with `CATALOG_LIMIT_EXCEEDED`
-  (`filter.duration`) instead of an internal error.
+- A search that passes its timeout fails with `CATALOG_LIMIT_EXCEEDED` (`filter.duration`) instead of an
+  internal error. Only this operation maps it.
 
 _Rejected:_ filtering in JavaScript (it reads the whole blueprint); a table with one row per property
 value (a migration, and every write gets slower).
@@ -174,7 +193,9 @@ value (a migration, and every write gets slower).
 - **In the URL.** The filter is the `filter` parameter, up to 2,000 characters, so a link shows the
   same table. A longer one is refused with a message; the API and views accept it.
 - **In a view.** The config gets an optional `filter`. It is checked against the blueprint on every
-  save, and it is an unsaved change like the columns.
+  save, and it is an unsaved change like the columns. On read it is returned as stored, never dropped,
+  because a view without its filter would show everything. A shared view shows the values of its filter
+  to everyone who may see the blueprint; the save dialog says so.
 - **Never wider than asked.** If a filter names a property that no longer exists, the table shows no
   rows, says why, and offers to edit or remove the filter.
 - The table calls the search only with a filter; without one it uses the list as before.
@@ -194,6 +215,7 @@ never appear.
 | --- | --- | --- |
 | Span | `catalog.entity.query` | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.page.size`, `tayzu.catalog.sort.field`, `tayzu.catalog.sort.order`, `tayzu.catalog.filter.rule.count`, `tayzu.catalog.filter.relation.count`; `tayzu.catalog.result.count` when it succeeds |
 | Metric | `tayzu.catalog.operation.duration` | Existing; `tayzu.catalog.operation` gains `entity.query` |
+| Metric | `tayzu.catalog.query.refusals` (counter, `{query}`) | `tayzu.catalog.query.refusal.reason`: `duration` or `concurrency` |
 | Metric | `tayzu.catalog.validation.failures` | Existing, unchanged |
 
 No browser telemetry (`003`).
@@ -206,7 +228,7 @@ No browser telemetry (`003`).
 | SEC02 Attack surfaces | Yes | One authenticated operation; `attack-surfaces.md` updated |
 | SEC03 Access control | Yes | The existing plan on the results and on every relation step (D3); tenant isolation tests for each kind of rule |
 | SEC04, SEC05 | N/A | Unchanged |
-| SEC06 Misuse | Yes | Limits before any work, statement timeout, the shared rate limit |
+| SEC06 Misuse | Yes | Limits before any work, a shorter timeout, a cap on searches at once, the shared rate limit |
 | SEC07 Dependencies | N/A | None added |
 | SEC08 to SEC10 | N/A | No upload and no secret |
 | SEC11 Phishing | No | A filter from a link is drawn as text, never as markup or a link |
@@ -221,7 +243,8 @@ in a view only when the user saves it.
 
 - **[A filter used to discover hidden entities]** → D3's rule at every step, with a test for each kind of
   relation rule that compares a hidden entity with a missing one.
-- **[A slow filter]** → The limits, the timeout and the measurement of task 7.4.
+- **[A slow filter]** → The limits, the timeout, the cap on searches at once and the measurement of task 7.4.
+  The timeout is for one statement, and the page reads the relations of each row, as the list does.
 - **[The meaning differs from Port's]** → The points Port does not state are marked and listed in the
   documentation, so they can be corrected when someone observes them in a real Port.
 - **[A rollback hides a view's filter]** → The previous image ignores `filter` and shows the whole
@@ -240,6 +263,7 @@ No database step. The contract only gains an operation and optional fields.
 | T2: filters and paths on the Related tab (parity row 23.3) | With the tabs of `020` |
 | T3: a JSON editor, and Port's `include`, `exclude` and count | No user of them yet; `012` and `020` need the count |
 | T4: `052-full-text-search` | Q7 |
+| T5: the `list` plan on the entities that `listRelated` returns | Found by task 1.1: an older gap, harmless while every member may list everything |
 
 ## Resolved decisions
 
@@ -253,7 +277,13 @@ No database step. The contract only gains an operation and optional fields.
 | Q6 | The filter in the URL | D7. **Orchestrator choice, approved at Checkpoint 1.** |
 | Q7 | OQ1, full-text search | A new change, `052-full-text-search`. **The human, 2026-12-23.** |
 | Q8 | OQ2, Checkpoint 1 | Approved with Q1 to Q6. **The human, 2026-12-23.** |
+| Q9 | Task 1.1, the pre-assessment of 2026-12-23 (SSA Mode A) | Three blocking gaps. Two are closed here: the plan in a subquery (D6) and the rule for hidden entities (D3). The third is OQ3. Its other findings are in D3 to D7, the telemetry and T5. |
 
 ## Open Questions
 
-None. OQ1 and OQ2 were answered in chat on 2026-12-23 (Q7, Q8).
+OQ1 and OQ2 were answered in chat on 2026-12-23 (Q7, Q8).
+
+- **OQ3. The filter in the URL, and the access log.** Front Door keeps the address of every page load, with
+  its query, for up to 24 months, and a filter may hold an email. (a) After the `#`, which the browser
+  never sends _(recommended: links still work, and `044` does it with its tokens)_; (b) in the query, as
+  Q6 says, with the risk accepted and recorded. It stops only group 9.

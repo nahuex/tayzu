@@ -13,7 +13,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 1. Pre-assessment
 
-- [ ] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over these artifacts, with a drift check of
+- [x] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over these artifacts, with a drift check of
       the design's Context against `master`. Verify: zero open blocking gaps.
 - [x] 1.2 _(setup)_ Amend `openspec/project.md` as OQ1 decides. Verify: the amendment is dated and
       names the decision.
@@ -30,10 +30,10 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 2.6 Dates: values, `from` and `to`, presets and the time zone, with a fixed clock. Verify: "Today
       in another time zone", a day with a clock change, and an unknown zone.
 - [ ] 2.7 Relation rules: `relation`, `relatedTo`, `matchAny`, `maxHops`. Verify: unit tests for each
-      shape and each limit.
+      shape and each limit, the total of hops included.
 - [ ] 2.8 Contextual values. Verify: unit tests for the two contexts, `My Teams`, and a refused
-      property of the user.
-- [ ] 2.9 No message repeats a value, and the module is free of server imports. Verify: a test over
+      property of the user, and a relation that ends in another blueprint.
+- [ ] 2.9 No message repeats a value or an unknown name, and the module is free of server imports. Verify: a test over
       every refusal, and an import test like the one of the contract.
 
 ### 3. The compiler, properties (D6)
@@ -53,12 +53,14 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 4.2 `relatedTo`, with `direction` and `required`. Verify: both directions and neither.
 - [ ] 4.3 `matchAny` with a path and with `fromBlueprint`. Verify: "Along a path".
 - [ ] 4.4 `maxHops`. Verify: "Descendants with a limit and a cycle".
-- [ ] 4.5 The plan at every step. Verify: "Through a hidden entity" for each kind of relation rule, with
-      a hidden and a missing entity compared.
+- [ ] 4.5 The plan at every step. Verify: "Through a hidden entity" and "Only the declaring entity is
+      hidden" for each kind of relation rule, with a stubbed conditional plan (on `createdBy` and on
+      `ownerTeam`) where the result may be listed and the declaring entity may not.
 
 ### 5. The caller (D4)
 
-- [ ] 5.1 `principal.userIdentifier` in the context's parser. Verify: unit tests of `context.ts`.
+- [ ] 5.1 `principal.userIdentifier` in the context's parser. Verify: unit tests of `context.ts`, a malformed
+      one included.
 - [ ] 5.2 The host sets it. Verify: "A session", "A value in the request" and "A machine".
 - [ ] 5.3 It reaches neither Cerbos nor telemetry. Verify: the captured request, spans and logs hold no
       email.
@@ -71,12 +73,13 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       blueprint", and no filter gives the list.
 - [ ] 6.2 The cursor. Verify: "The last row stops matching", and an unreadable anchor.
 - [ ] 6.3 Authorization. Verify: "A filter does not widen what is seen", and a denied plan.
-- [ ] 6.4 The statement timeout. Verify: `CATALOG_LIMIT_EXCEEDED` with `filter.duration`.
+- [ ] 6.4 The time limit and the searches at once. Verify: `filter.duration`, "Too many searches at once",
+      and a place that is free again after a failure.
 - [ ] 6.5 The route and the contract. Verify: `contract:check`, a round trip over the router, and an
       entity called `search` that is still readable.
-- [ ] 6.6 Remove the version-1 cursor of the list. Verify: "A cursor from before sorting existed is
-      rejected".
-- [ ] 6.7 The span and the metric value. Verify: `otel-smoke-check`.
+- [ ] 6.6 Remove the version-1 cursor of the entity list, which the default sort still issues. Verify: "A
+      cursor from before sorting existed is rejected", and the pages of the default sort.
+- [ ] 6.7 The span, the metric value and the counter of refusals. Verify: `otel-smoke-check`.
 
 ### 7. Shared guarantees
 
