@@ -177,6 +177,10 @@ export const integrationEvent = pgTable(
     unique('integration_event_delivery_id_uq').on(t.deliveryId),
     // The batch of an installation, oldest first, and its purge.
     index('integration_event_external_id_idx').on(t.externalId, t.receivedAt),
+    // The events nobody processed: the worker looks for them every 15 seconds.
+    index('integration_event_pending_idx')
+      .on(t.externalId, t.receivedAt)
+      .where(sql`${t.processedAt} is null`),
     pgPolicy('app_insert', { for: 'insert', to: tayzuApp, withCheck: sql`true` }),
   ],
 );

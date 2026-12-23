@@ -652,6 +652,37 @@ describe('the integration tables (004 task 2.1; design D5, D6, D7, D10)', () => 
     expect(rows.length).toBeGreaterThan(0);
   });
 
+  it('the events nobody processed have a partial index, beside the index of every event (Q11)', async () => {
+    const { rows } = await attempt(
+      OWNER,
+      `select c.relname::text as name, i.indisunique as "unique", i.indisvalid as valid,
+              array(select pg_get_indexdef(i.indexrelid, k, true)
+                      from generate_series(1, i.indnatts) k order by k) as columns,
+              pg_get_expr(i.indpred, i.indrelid) as predicate
+         from pg_index i join pg_class c on c.oid = i.indexrelid
+        where i.indrelid = to_regclass('public.${EVENT}')
+          and c.relname in ('integration_event_external_id_idx', 'integration_event_pending_idx')
+        order by c.relname`,
+    );
+    const columns = ['external_id', 'received_at'];
+    expect(rows).toEqual([
+      {
+        name: 'integration_event_external_id_idx',
+        unique: false,
+        valid: true,
+        columns,
+        predicate: null,
+      },
+      {
+        name: 'integration_event_pending_idx',
+        unique: false,
+        valid: true,
+        columns,
+        predicate: '(processed_at IS NULL)',
+      },
+    ]);
+  });
+
   it('a delivery is stored once', async () => {
     const row = eventRow(newInstallationId());
     expectDone(await insert(OWNER, EVENT, row), 'the first');

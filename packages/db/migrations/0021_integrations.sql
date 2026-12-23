@@ -103,6 +103,9 @@ CREATE TABLE "integration_event" (
 -- The batch of an installation, oldest first, and its purge.
 CREATE INDEX "integration_event_external_id_idx" ON "integration_event" ("external_id", "received_at");
 --> statement-breakpoint
+-- The events nobody processed: the worker looks for them every 15 seconds.
+CREATE INDEX "integration_event_pending_idx" ON "integration_event" ("external_id", "received_at") WHERE "processed_at" is null;
+--> statement-breakpoint
 -- ---- integration: isolation, grants and purge
 ALTER TABLE integration ENABLE ROW LEVEL SECURITY;
 --> statement-breakpoint
