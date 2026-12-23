@@ -284,7 +284,7 @@ prepare_zap() {
   local line
   while IFS= read -r line; do
     case "$line" in
-      ZAP_AUTH_HEADER=* | ZAP_AUTH_HEADER_VALUE=* | ZAP_TARGET_USER_ID=*)
+      ZAP_AUTH_HEADER=* | ZAP_AUTH_HEADER_VALUE=* | ZAP_TARGET_USER_ID=* | ZAP_TARGET_VIEW_ID=*)
         export "${line%%=*}=${line#*=}"
         ;;
     esac
@@ -292,9 +292,10 @@ prepare_zap() {
   export ZAP_AUTH_HEADER_SITE="localhost"
 
   # ZAP gets each contract without its excluded operations, never the committed
-  # file; every `{user}` parameter of the identity one is ZAP_TARGET_USER_ID,
-  # and its operations that take a body get their example from IDENTITY_BODIES_FILE.
-  (cd "$REPO_ROOT" && pnpm exec tsx scripts/ci/dast-openapi.ts "$EXCLUSIONS_FILE" "$OPENAPI_FILE" "$ZAP_WORK/catalog.openapi.json")
+  # file; every `{view}` parameter of the catalog one is ZAP_TARGET_VIEW_ID,
+  # every `{user}` parameter of the identity one is ZAP_TARGET_USER_ID, and its
+  # operations that take a body get their example from IDENTITY_BODIES_FILE.
+  (cd "$REPO_ROOT" && ZAP_TARGET_VIEW_ID="$ZAP_TARGET_VIEW_ID" pnpm exec tsx scripts/ci/dast-openapi.ts "$EXCLUSIONS_FILE" "$OPENAPI_FILE" "$ZAP_WORK/catalog.openapi.json")
   (cd "$REPO_ROOT" && ZAP_TARGET_USER_ID="$ZAP_TARGET_USER_ID" pnpm exec tsx scripts/ci/dast-openapi.ts "$EXCLUSIONS_FILE" "$IDENTITY_OPENAPI_FILE" "$ZAP_WORK/identity.openapi.json" "$IDENTITY_BODIES_FILE")
   cp "$REPO_ROOT/$HOOK_FILE" "$ZAP_WORK/zap-api-hook.py"
   finish_zap_work

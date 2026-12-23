@@ -42,6 +42,7 @@
     "returned": "Has vuelto. Repite la acción para continuar."
   },
   "announcement": {
+    "source": "Mensaje de tu organización",
     "dismiss": "Cerrar el anuncio",
     "level": {
       "info": "Información",

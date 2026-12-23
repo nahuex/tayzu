@@ -96,7 +96,11 @@ function convert(
   args: readonly string[],
   targetUserId: string | null = TARGET_USER_ID,
 ): { status: number | null; stdout: string; stderr: string } {
-  const env: Record<string, string> = { PATH: process.env['PATH'] ?? '' };
+  const env: Record<string, string> = {
+    PATH: process.env['PATH'] ?? '',
+    // 047 task 14.3: the conversion of the catalog document needs the seeded view.
+    ZAP_TARGET_VIEW_ID: '0198c5a2-6f1e-7c3b-9d4a-2b7e5f8a1c60',
+  };
   if (targetUserId !== null) env['ZAP_TARGET_USER_ID'] = targetUserId;
   const result = spawnSync(process.execPath, ['--import', 'tsx', CONVERTER, ...args], {
     cwd: repoRoot,

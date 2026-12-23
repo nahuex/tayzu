@@ -5,6 +5,7 @@
  * disallowed keyword such as `$ref` is rejected purely because it is not a
  * known keyword for the declared `type`, without ever being dereferenced.
  */
+import { isIconName } from './customization-document.js';
 import { CatalogError } from './errors.js';
 import { parseLocalizedText, type LocalizedText } from './localized-text.js';
 import { parsePattern } from './pattern.js';
@@ -376,7 +377,7 @@ function parseCommonKeywords(
   if (!('icon' in value)) return { title };
 
   const icon = value['icon'];
-  if (typeof icon !== 'string' || icon.length > iconLimits.maxLength) fail(`${path}/icon`);
+  if (!isIconName(icon, iconLimits.maxLength)) fail(`${path}/icon`);
   return { title, icon };
 }
 

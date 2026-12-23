@@ -336,6 +336,8 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
       'tayzu.catalog.resource.identifier',
       'tayzu.catalog.version',
       'tayzu.catalog.change_event.seq',
+      // 047 design D9: present only for a `saved_view`.
+      'tayzu.catalog.view.visibility',
     ],
   },
   {

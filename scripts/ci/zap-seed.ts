@@ -359,30 +359,91 @@ async function assertCatalogReachable(client: SeedClient, cookie: string): Promi
 const ZAP_BLUEPRINT = 'blueprint';
 const ZAP_ENTITY = 'entity';
 
+/** One request to the API as the seeded admin. A 409 is for the caller; any other refusal fails. */
+async function requestApi(
+  client: SeedClient,
+  cookie: string,
+  method: 'GET' | 'POST' | 'PUT',
+  path: string,
+  body?: unknown,
+): Promise<Response> {
+  const response = await client.fetch(`${client.baseUrl}${path}`, {
+    method,
+    headers: { 'content-type': 'application/json', 'x-csrf-token': 'orpc', cookie },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  if (!response.ok && response.status !== 409) {
+    const code = await readErrorCode(response);
+    throw new Error(
+      `${path} failed with status ${String(response.status)}${code === undefined ? '' : ` (${code})`}.`,
+    );
+  }
+  return response;
+}
+
 async function seedPlaceholderResources(client: SeedClient, cookie: string): Promise<void> {
-  const post = async (path: string, body: unknown): Promise<void> => {
-    const response = await client.fetch(`${client.baseUrl}${path}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-csrf-token': 'orpc', cookie },
-      body: JSON.stringify(body),
-    });
-    if (!response.ok && response.status !== 409) {
-      const code = await readErrorCode(response);
-      throw new Error(
-        `${path} failed with status ${String(response.status)}${code === undefined ? '' : ` (${code})`}.`,
-      );
-    }
-  };
-  await post('/v1/blueprints', {
+  await requestApi(client, cookie, 'POST', '/v1/blueprints', {
     identifier: ZAP_BLUEPRINT,
     title: { en: 'ZAP blueprint' },
     schema: { properties: { note: { type: 'string', title: { en: 'Note' } } } },
   });
-  await post(`/v1/blueprints/${ZAP_BLUEPRINT}/entities`, {
+  await requestApi(client, cookie, 'POST', `/v1/blueprints/${ZAP_BLUEPRINT}/entities`, {
     identifier: ZAP_ENTITY,
     title: 'ZAP entity',
     spec: { properties: { note: 'seed' } },
   });
+}
+
+const ZAP_VIEW_NAME = 'ZAP view';
+const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/**
+ * 047 design SEC12: a layout, a shared view and an appearance, so the scan reaches the
+ * customization routes with something to answer. Returns the id of the view, which the
+ * server chooses. Idempotent: a 409 means the resource already exists.
+ */
+export async function seedCustomization(client: SeedClient, cookie: string): Promise<string> {
+  const columns = [
+    { id: 'identifier', hidden: false },
+    { id: 'property:note', hidden: false },
+  ];
+  await requestApi(client, cookie, 'PUT', `/v1/blueprints/${ZAP_BLUEPRINT}/layout`, {
+    layout: { table: { columns } },
+  });
+  await requestApi(client, cookie, 'PUT', '/v1/appearance', {
+    displayName: 'ZAP organization',
+    banner: { text: { en: 'ZAP announcement' }, level: 'info' },
+  });
+
+  const viewsPath = `/v1/blueprints/${ZAP_BLUEPRINT}/views`;
+  const created = await requestApi(client, cookie, 'POST', viewsPath, {
+    visibility: 'shared',
+    name: ZAP_VIEW_NAME,
+    config: { formatVersion: 1, columns },
+  });
+  const id =
+    created.status === 409
+      ? await findSharedViewId(client, cookie, viewsPath)
+      : ((await created.json()) as { id?: unknown } | null)?.id;
+  if (typeof id !== 'string' || !UUID_PATTERN.test(id)) {
+    throw new Error(`${viewsPath} returned no usable view id.`);
+  }
+  return id;
+}
+
+/** The names of the shared views of a blueprint are unique, so at most one matches. */
+async function findSharedViewId(
+  client: SeedClient,
+  cookie: string,
+  viewsPath: string,
+): Promise<unknown> {
+  const response = await requestApi(client, cookie, 'GET', viewsPath);
+  const list = (await response.json()) as {
+    items?: readonly { id?: unknown; name?: unknown; visibility?: unknown }[];
+  } | null;
+  return list?.items?.find(
+    ({ name, visibility }) => name === ZAP_VIEW_NAME && visibility === 'shared',
+  )?.id;
 }
 
 /** The DAST target user (046 design D13, N17): a second, non-admin human of the organization. */
@@ -476,11 +537,23 @@ export function publishTargetUser(env: Env, userId: string): void {
   if (!USER_ID_PATTERN.test(userId)) {
     throw new Error('The DAST target user id is malformed.');
   }
+  publishTarget(env, 'ZAP_TARGET_USER_ID', userId);
+}
+
+/** Appends `ZAP_TARGET_VIEW_ID=<id>` to the same file (047 design SEC12). */
+export function publishTargetView(env: Env, viewId: string): void {
+  if (!UUID_PATTERN.test(viewId)) {
+    throw new Error('The DAST target view id is malformed.');
+  }
+  publishTarget(env, 'ZAP_TARGET_VIEW_ID', viewId);
+}
+
+function publishTarget(env: Env, name: string, id: string): void {
   const file = env['ZAP_ENV_FILE'] ?? env['GITHUB_ENV'];
   if (file === undefined || file === '') {
-    throw new Error('GITHUB_ENV or ZAP_ENV_FILE is required to hand the target user to ZAP.');
+    throw new Error(`GITHUB_ENV or ZAP_ENV_FILE is required to hand ${name} to ZAP.`);
   }
-  appendFileSync(file, `ZAP_TARGET_USER_ID=${userId}\n`);
+  appendFileSync(file, `${name}=${id}\n`);
 }
 
 /**
@@ -501,13 +574,15 @@ async function main(): Promise<void> {
   });
   await assertCatalogReachable(client, cookie);
   await seedPlaceholderResources(client, cookie);
+  const viewId = await seedCustomization(client, cookie);
   const target = await seedTargetUser(client, cookie, config.adminEmail);
   await enrollAndDisableTargetUser(client, cookie, target);
   writeFileSync(secretFile(process.env), secret, { mode: 0o600 });
   publishHeader(process.env, cookie);
   publishTargetUser(process.env, target.userId);
+  publishTargetView(process.env, viewId);
   console.log(
-    'ZAP session seeded (MFA-enrolled admin, catalog reachable, placeholder blueprint and entity, enrolled and disabled DAST target user).',
+    'ZAP session seeded (MFA-enrolled admin, catalog reachable, placeholder blueprint and entity, its customization, enrolled and disabled DAST target user).',
   );
 }
 

@@ -67,6 +67,11 @@ is called in-process only; it is not served over the network until 002
   `expectedVersion`.
 - A saved view is `personal` or `shared`. Another person's personal view is
   `CATALOG_NOT_FOUND`, also for an administrator. No answer names the owner.
+- The name of a saved view, the texts and the icon of the appearance, and the
+  `icon` of a property need one visible character. They refuse the characters
+  that hide or turn text, U+202A to U+202E, U+2066 to U+2069, U+200B, U+2060 and
+  U+FEFF, with `CATALOG_VALIDATION_FAILED`. The joiners U+200C and U+200D are
+  accepted.
 - Entity identifiers may contain `/`. In a path, they are percent-encoded
   as a single segment.
 - Operations marked `high` carry `x-tayzu-risk: high` in the OpenAPI
@@ -237,12 +242,12 @@ tenant:
 
 ### Log events
 
-| Event                                         | Severity | Attributes                                                                                                                                                                                                                                                                                                             |
-| --------------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `catalog.audit.mutation`                      | INFO     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.actor.on_behalf_of.type`, `tayzu.actor.on_behalf_of.id`, `tayzu.catalog.mutation`, `tayzu.catalog.resource.kind`, `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.resource.identifier`, `tayzu.catalog.version`, `tayzu.catalog.change_event.seq` |
-| `catalog.security.context_rejected`           | WARN     | `tayzu.catalog.operation`, `tayzu.catalog.context.reason`                                                                                                                                                                                                                                                              |
-| `catalog.security.reserved_identifier_denied` | WARN     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.catalog.blueprint.identifier`                                                                                                                                                                                                                          |
-| `catalog.internal_error`                      | ERROR    | `tayzu.catalog.operation`, `exception.type`, `db.response.status_code`, `tayzu.db.constraint`, `exception.stacktrace`                                                                                                                                                                                                  |
+| Event                                         | Severity | Attributes                                                                                                                                                                                                                                                                                                                                              |
+| --------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog.audit.mutation`                      | INFO     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.actor.on_behalf_of.type`, `tayzu.actor.on_behalf_of.id`, `tayzu.catalog.mutation`, `tayzu.catalog.resource.kind`, `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.resource.identifier`, `tayzu.catalog.version`, `tayzu.catalog.change_event.seq`, `tayzu.catalog.view.visibility` |
+| `catalog.security.context_rejected`           | WARN     | `tayzu.catalog.operation`, `tayzu.catalog.context.reason`                                                                                                                                                                                                                                                                                               |
+| `catalog.security.reserved_identifier_denied` | WARN     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.catalog.blueprint.identifier`                                                                                                                                                                                                                                                           |
+| `catalog.internal_error`                      | ERROR    | `tayzu.catalog.operation`, `exception.type`, `db.response.status_code`, `tayzu.db.constraint`, `exception.stacktrace`                                                                                                                                                                                                                                   |
 
 Every log record carries the active trace and span IDs. `catalog_change_event`
 rows store the same `trace_id`, so an audit entry, its trace and its database
@@ -257,6 +262,8 @@ record and has no `tayzu.catalog.change_event.seq`. The appearance belongs to
 no blueprint, so it has no `tayzu.catalog.blueprint.identifier` either. The
 resource identifier is the blueprint's for a layout, the UUID for a saved view
 and `appearance` for the appearance. A layout that is reset is a `deleted`.
+Only a saved view has `tayzu.catalog.view.visibility` (`personal` or `shared`),
+so a change to a view that everyone sees can be told from one to a personal view.
 
 A `_user` identifier is the member's email, so for an entity of the reserved
 `_user` blueprint the placeholder `_user_redacted`

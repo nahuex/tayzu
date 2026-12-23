@@ -35,6 +35,9 @@
  *   level) of the converted document to `ZAP_TARGET_USER_ID`. A document with a
  *   `{user}` path parameter and no (or a blank) `ZAP_TARGET_USER_ID` fails closed
  *   with a `DAST ...` message. A document without one (the catalog) needs none.
+ * - `047` (design SEC12, task 14.3): the same for every `{view}` path parameter, from
+ *   `ZAP_TARGET_VIEW_ID`, the id of the shared view the seed creates. Only the catalog
+ *   document has one, so only its conversion needs the id.
  * - `excludeOperations(document, exclusions)` throws a `DAST ...` error when an
  *   entry it is given matches no operation of `document`.
  */
@@ -55,6 +58,7 @@ const HTTP_METHODS = new Set(['get', 'put', 'post', 'delete', 'options', 'head',
 
 /** A seeded target user id, distinctive so a stray copy is easy to spot. */
 const TARGET_USER_ID = 'zapTargetUser0000000000000000001';
+const TARGET_VIEW_ID = '0198c5a2-6f1e-7c3b-9d4a-2b7e5f8a1c60';
 
 type Parameter = Record<string, unknown>;
 type Operation = Record<string, unknown> & { parameters?: Parameter[] };
@@ -97,19 +101,22 @@ function operationKeys(document: OpenApiDocument): string[] {
   );
 }
 
-/** Every `{user}` path parameter of the document, operation and path-item level, labelled. */
-function userPathParameters(document: OpenApiDocument): { label: string; parameter: Parameter }[] {
+/** Every path parameter called `name` of the document, operation and path-item level, labelled. */
+function pathParametersNamed(
+  document: OpenApiDocument,
+  name: string,
+): { label: string; parameter: Parameter }[] {
   const found: { label: string; parameter: Parameter }[] = [];
   for (const [path, item] of Object.entries(document.paths)) {
     for (const parameter of item.parameters ?? []) {
-      if (parameter['in'] === 'path' && parameter['name'] === 'user') {
+      if (parameter['in'] === 'path' && parameter['name'] === name) {
         found.push({ label: `${path} (path item)`, parameter });
       }
     }
     for (const [method, value] of Object.entries(item)) {
       if (!HTTP_METHODS.has(method.toLowerCase())) continue;
       for (const parameter of (value as Operation).parameters ?? []) {
-        if (parameter['in'] === 'path' && parameter['name'] === 'user') {
+        if (parameter['in'] === 'path' && parameter['name'] === name) {
           found.push({ label: `${method.toUpperCase()} ${path}`, parameter });
         }
       }
@@ -118,15 +125,19 @@ function userPathParameters(document: OpenApiDocument): { label: string; paramet
   return found;
 }
 
+const userPathParameters = (document: OpenApiDocument) => pathParametersNamed(document, 'user');
+
 /** Runs the converter from source, the way `dast.sh` does, with a controlled environment. */
 function convert(
   exclusionsPath: string,
   inputPath: string,
   outputPath: string,
   targetUserId: string | undefined,
+  targetViewId?: string,
 ): { status: number | null; stdout: string; stderr: string } {
   const env: Record<string, string> = { PATH: process.env['PATH'] ?? '' };
   if (targetUserId !== undefined) env['ZAP_TARGET_USER_ID'] = targetUserId;
+  if (targetViewId !== undefined) env['ZAP_TARGET_VIEW_ID'] = targetViewId;
   const result = spawnSync(
     process.execPath,
     ['--import', 'tsx', CONVERTER, exclusionsPath, inputPath, outputPath],
@@ -233,10 +244,46 @@ describe('Targeted operations hit the seeded user (046 task 11.1, design D13)', 
       },
     ]);
     const output = join(dir, 'out.openapi.json');
-    const result = convert(exclusions, input, output, undefined);
+    const result = convert(exclusions, input, output, undefined, TARGET_VIEW_ID);
 
     expect(result.status, result.stderr).toBe(0);
     expect(operationKeys(readJson(output)).sort()).toEqual(operationKeys(catalog).sort());
+  });
+});
+
+describe('The operations of a saved view hit the seeded view (047 task 14.3, design SEC12)', () => {
+  it('every {view} path parameter of the converted catalog document carries the seeded view as its example', () => {
+    const declared = pathParametersNamed(readJson(CATALOG_PATH), 'view').map(({ label }) => label);
+    expect(declared.sort()).toEqual([
+      'DELETE /v1/views/{view}',
+      'GET /v1/views/{view}',
+      'PUT /v1/views/{view}',
+    ]);
+
+    const output = join(scratchDir(), 'catalog.openapi.json');
+    const result = convert(EXCLUSIONS_PATH, CATALOG_PATH, output, undefined, TARGET_VIEW_ID);
+
+    expect(result.status, result.stderr).toBe(0);
+    const converted = pathParametersNamed(readJson(output), 'view');
+    expect(converted.map(({ label }) => label).sort()).toEqual(declared);
+    for (const { label, parameter } of converted) {
+      expect(parameter['example'], label).toBe(TARGET_VIEW_ID);
+    }
+    for (const { label, parameter } of pathParametersNamed(readJson(output), 'blueprint')) {
+      expect(parameter['example'], label).toBeUndefined();
+    }
+  });
+
+  it('the catalog conversion fails closed, with a DAST message and no output, without a view id', () => {
+    for (const targetViewId of [undefined, '', '   ']) {
+      const output = join(scratchDir(), 'catalog.openapi.json');
+      // The id of the target user does not stand in for it.
+      const result = convert(EXCLUSIONS_PATH, CATALOG_PATH, output, TARGET_USER_ID, targetViewId);
+
+      expect(result.status, String(targetViewId)).not.toBe(0);
+      expect(result.stderr.trim()).toMatch(/^DAST /);
+      expect(existsSync(output)).toBe(false);
+    }
   });
 });
 
@@ -315,7 +362,13 @@ describe('An exclusion that matches no operation fails the conversion (046 task 
     // The same entry, converting the catalog document, matches nothing there: it fails.
     const catalogInput = scratchCopy(CATALOG_PATH, 'catalog.openapi.json', dir);
     const catalogOutput = join(dir, 'catalog-out.openapi.json');
-    const catalogResult = convert(exclusions, catalogInput, catalogOutput, undefined);
+    const catalogResult = convert(
+      exclusions,
+      catalogInput,
+      catalogOutput,
+      undefined,
+      TARGET_VIEW_ID,
+    );
     expect(catalogResult.status).not.toBe(0);
     expect(catalogResult.stderr.trim()).toMatch(/^DAST /);
     expect(catalogResult.stderr).not.toContain('DAST exclusion list is malformed');

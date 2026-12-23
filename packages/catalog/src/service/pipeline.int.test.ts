@@ -867,23 +867,32 @@ describe('defineCatalogOperation (design D3, D5, D9; tasks 6.2, 6.3)', () => {
           'tayzu.catalog.version': 3,
         },
       },
-      {
-        name: 'a saved view: the resource identifier is its UUID, with no change_event.seq',
+      // 047 design D9: only a saved view carries its visibility. The audit names it `visibility`.
+      ...(
+        [
+          ['created', 'personal'],
+          ['updated', 'shared'],
+          ['deleted', 'shared'],
+        ] as const
+      ).map(([mutation, visibility]) => ({
+        name: `a saved view, ${visibility}, ${mutation}`,
         audit: {
-          mutation: 'created',
-          resourceKind: 'saved_view',
+          mutation,
+          resourceKind: 'saved_view' as const,
           blueprintIdentifier: DUMMY_BLUEPRINT_IDENTIFIER,
           resourceIdentifier: VIEW_ID,
+          visibility,
           version: 1,
         },
         attributes: {
-          'tayzu.catalog.mutation': 'created',
+          'tayzu.catalog.mutation': mutation,
           'tayzu.catalog.resource.kind': 'saved_view',
           'tayzu.catalog.blueprint.identifier': DUMMY_BLUEPRINT_IDENTIFIER,
           'tayzu.catalog.resource.identifier': VIEW_ID,
+          'tayzu.catalog.view.visibility': visibility,
           'tayzu.catalog.version': 1,
         },
-      },
+      })),
       {
         name: 'the appearance: the resource identifier is `appearance`, with no blueprint and no change_event.seq',
         audit: {

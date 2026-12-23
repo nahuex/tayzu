@@ -53,6 +53,12 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 
 import { validatePassword } from '../../../packages/auth/src/identity/password-policy.js';
+import { parseAppearance } from '../../../packages/catalog/src/domain/appearance.js';
+import { parseLayout } from '../../../packages/catalog/src/domain/layout.js';
+import {
+  parseSavedViewConfig,
+  parseSavedViewName,
+} from '../../../packages/catalog/src/domain/saved-view.js';
 
 // The module under test. Does not exist yet.
 import {
@@ -968,5 +974,229 @@ describe('ZAP seed script: the target user is enrolled, then disabled (046 Q112)
     for (const statement of statements.filter((s) => sinks.test(s))) {
       expect(statement).not.toMatch(/temporaryPassword/);
     }
+  });
+});
+
+/**
+ * `047` task 14.3 (design SEC12): the DAST scan reaches the customization routes with a
+ * seeded layout, shared view and appearance. A view is addressed by a UUID the server
+ * chooses, so its id goes to `dast.sh` through the seed's env file, as the target user's.
+ *
+ * ## Production symbols expected
+ *
+ * ```ts
+ * // scripts/ci/zap-seed.ts
+ * // As the seeded admin (its cookie, `x-csrf-token: orpc`): sets the layout of the
+ * // placeholder blueprint, creates a shared view of it and sets the appearance. Resolves
+ * // to the id of the view. Idempotent: a 409 means the resource exists, and the id is
+ * // then the one of the shared view in the list of the blueprint. Fails closed on any
+ * // other refusal and on an id that is not a UUID.
+ * export function seedCustomization(
+ *   client: { baseUrl: string; origin: string; fetch: typeof fetch },
+ *   cookie: string,
+ * ): Promise<string>;
+ * // Appends `ZAP_TARGET_VIEW_ID=<id>`, like `publishTargetUser`.
+ * export function publishTargetView(env: Readonly<Record<string, string | undefined>>, viewId: string): void;
+ * ```
+ *
+ * `main` calls the first after `seedPlaceholderResources`; `--refresh` calls neither.
+ */
+describe('ZAP seed script: the customization of the placeholder blueprint (047 task 14.3)', () => {
+  interface CustomizationModule {
+    readonly seedCustomization: (
+      client: { baseUrl: string; origin: string; fetch: typeof fetch },
+      cookie: string,
+    ) => Promise<string>;
+    readonly publishTargetView: (
+      env: Readonly<Record<string, string | undefined>>,
+      viewId: string,
+    ) => void;
+  }
+  const load = async (): Promise<CustomizationModule> =>
+    (await import('../../../scripts/ci/zap-seed.js')) satisfies CustomizationModule;
+
+  const ADMIN_COOKIE = 'better-auth.session_token=admin.sig';
+  const VIEW_ID = '0198c5a2-6f1e-7c3b-9d4a-2b7e5f8a1c60';
+  const OTHER_ID = '0198c5a2-6f1e-7c3b-9d4a-2b7e5f8a1c61';
+  const LAYOUT = '/v1/blueprints/blueprint/layout';
+  const VIEWS = '/v1/blueprints/blueprint/views';
+  const APPEARANCE = '/v1/appearance';
+
+  interface Call {
+    readonly operation: string;
+    readonly body: Record<string, unknown>;
+    readonly headers: Headers;
+  }
+
+  /** The three resources of the API, with its conflicts. `answers` replaces an operation. */
+  function fakeApi(answers: Readonly<Record<string, () => Response>> = {}) {
+    const calls: Call[] = [];
+    const versions = new Map<string, number>();
+    let view: Record<string, unknown> | undefined;
+    const json = (body: unknown, status = 200): Response =>
+      new Response(JSON.stringify(body), { status });
+    const conflict = (code: string): Response => json({ code }, 409);
+
+    const respond = (operation: string, body: Record<string, unknown>): Response => {
+      const [method, path = ''] = operation.split(' ');
+      if (operation === `POST ${VIEWS}`) {
+        if (view !== undefined) return conflict('CATALOG_ALREADY_EXISTS');
+        view = { ...body, id: VIEW_ID, version: 1 };
+        return json(view);
+      }
+      if (operation === `GET ${VIEWS}`) {
+        const decoys = [
+          { ...view, id: OTHER_ID, visibility: 'personal' },
+          { ...view, id: OTHER_ID, name: 'Another view' },
+        ];
+        return json({ items: view === undefined ? [] : [...decoys, view] });
+      }
+      if (path !== LAYOUT && path !== APPEARANCE) return json({ code: 'NOT_FOUND' }, 404);
+      const version = versions.get(path);
+      if (method === 'PUT') {
+        if (body['expectedVersion'] !== version) return conflict('CATALOG_VERSION_CONFLICT');
+        versions.set(path, (version ?? 0) + 1);
+      }
+      return json({ version: versions.get(path) ?? null, canUpdate: true });
+    };
+
+    const fakeFetch = vi.fn<typeof fetch>((input, init) => {
+      const url = new URL(
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+      );
+      const operation = `${init?.method ?? 'GET'} ${url.pathname}`;
+      const body =
+        typeof init?.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+      calls.push({ operation, body, headers: new Headers(init?.headers) });
+      return Promise.resolve(answers[operation]?.() ?? respond(operation, body));
+    });
+    const client = {
+      baseUrl: 'http://127.0.0.1:3000',
+      origin: 'https://localhost:3000',
+      fetch: fakeFetch,
+    };
+    return { calls, client, versions };
+  }
+
+  it('creates a layout, a shared view and an appearance as the seeded admin, and returns the id of the view', async () => {
+    const { seedCustomization } = await load();
+    expect(typeof seedCustomization).toBe('function');
+    const { calls, client } = fakeApi();
+
+    expect(await seedCustomization(client, ADMIN_COOKIE)).toBe(VIEW_ID);
+
+    const writes = calls.filter(({ operation }) => !operation.startsWith('GET '));
+    expect(writes.map(({ operation }) => operation).sort()).toEqual([
+      `POST ${VIEWS}`,
+      `PUT ${APPEARANCE}`,
+      `PUT ${LAYOUT}`,
+    ]);
+    for (const { operation, headers } of calls) {
+      expect(headers.get('cookie'), operation).toBe(ADMIN_COOKIE);
+    }
+    for (const { operation, headers } of writes) {
+      expect(headers.get('x-csrf-token'), operation).toBe('orpc');
+      expect(headers.get('content-type'), operation).toMatch(/^application\/json/);
+    }
+
+    // What the API accepts.
+    const bodyOf = (operation: string) => writes.find((call) => call.operation === operation)?.body;
+    expect(() => parseLayout(bodyOf(`PUT ${LAYOUT}`)?.['layout'])).not.toThrow();
+    const view = bodyOf(`POST ${VIEWS}`);
+    expect(view?.['visibility']).toBe('shared');
+    expect(() => parseSavedViewName(view?.['name'])).not.toThrow();
+    expect(() => parseSavedViewConfig(view?.['config'])).not.toThrow();
+    const appearance = parseAppearance(bodyOf(`PUT ${APPEARANCE}`));
+    expect(Object.keys(appearance)).not.toEqual([]);
+  });
+
+  it('is idempotent: a second run succeeds and returns the id of the same shared view', async () => {
+    const { seedCustomization } = await load();
+    expect(typeof seedCustomization).toBe('function');
+    const { client, versions } = fakeApi();
+    await seedCustomization(client, ADMIN_COOKIE);
+
+    expect(await seedCustomization(client, ADMIN_COOKIE)).toBe(VIEW_ID);
+    expect([...versions.keys()].sort()).toEqual([APPEARANCE, LAYOUT]);
+  });
+
+  const refused = () => new Response(JSON.stringify({ code: 'AUTH_FORBIDDEN' }), { status: 403 });
+  const answer =
+    (body: unknown, status = 200) =>
+    () =>
+      new Response(JSON.stringify(body), { status });
+
+  it.each<[string, Readonly<Record<string, () => Response>>]>([
+    ['a refused layout', { [`PUT ${LAYOUT}`]: refused }],
+    ['a refused view', { [`POST ${VIEWS}`]: refused }],
+    ['a refused appearance', { [`PUT ${APPEARANCE}`]: refused }],
+    ['a view with no id', { [`POST ${VIEWS}`]: answer({ name: 'x' }) }],
+    ['a view whose id is not a UUID', { [`POST ${VIEWS}`]: answer({ id: 'view\nX=1' }) }],
+    [
+      'a view that exists and is not in the list',
+      {
+        [`POST ${VIEWS}`]: answer({ code: 'CATALOG_ALREADY_EXISTS' }, 409),
+        [`GET ${VIEWS}`]: answer({ items: [] }),
+      },
+    ],
+  ])('fails closed on %s, without quoting the cookie', async (_label, answers) => {
+    const { seedCustomization } = await load();
+    expect(typeof seedCustomization).toBe('function');
+
+    const error: unknown = await seedCustomization(fakeApi(answers).client, ADMIN_COOKIE).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).not.toContain('admin.sig');
+  });
+
+  it('publishes ZAP_TARGET_VIEW_ID into the seed env file, keeping what is there', async () => {
+    const { publishTargetView } = await load();
+    expect(typeof publishTargetView).toBe('function');
+    const file = join(mkdtempSync(join(tmpdir(), 'zap-seed-')), 'zap.env');
+    writeFileSync(file, 'ZAP_AUTH_HEADER=Cookie\n');
+
+    publishTargetView({ ZAP_ENV_FILE: file }, VIEW_ID);
+
+    const lines = readFileSync(file, 'utf8').split('\n');
+    expect(lines).toContain('ZAP_AUTH_HEADER=Cookie');
+    expect(lines).toContain(`ZAP_TARGET_VIEW_ID=${VIEW_ID}`);
+  });
+
+  it('refuses to publish without an env file, or an id that is not a UUID', async () => {
+    const { publishTargetView } = await load();
+    expect(typeof publishTargetView).toBe('function');
+    expect(() => {
+      publishTargetView({}, VIEW_ID);
+    }).toThrow();
+    const file = join(mkdtempSync(join(tmpdir(), 'zap-seed-')), 'zap.env');
+    for (const id of ['', '  ', 'view', `${VIEW_ID}\nZAP_AUTH_HEADER=evil`]) {
+      expect(() => {
+        publishTargetView({ ZAP_ENV_FILE: file }, id);
+      }, JSON.stringify(id)).toThrow();
+    }
+  });
+
+  it('main seeds the customization after the placeholder blueprint and publishes the view; --refresh does neither', () => {
+    const source = readFileSync(
+      fileURLToPath(new URL('../../../scripts/ci/zap-seed.ts', import.meta.url)),
+      'utf8',
+    );
+    const mainStart = source.indexOf('async function main(');
+    const refreshStart = source.indexOf('async function refresh(');
+    expect(mainStart).toBeGreaterThan(-1);
+    expect(refreshStart).toBeGreaterThan(mainStart);
+    const main = source.slice(mainStart, refreshStart);
+    const refresh = source.slice(refreshStart, source.indexOf('\n}\n', refreshStart));
+
+    const placeholderAt = main.indexOf('seedPlaceholderResources(');
+    const seedAt = main.indexOf('seedCustomization(');
+    expect(placeholderAt).toBeGreaterThan(-1);
+    expect(seedAt).toBeGreaterThan(placeholderAt);
+    expect(main.indexOf('publishTargetView(')).toBeGreaterThan(seedAt);
+    expect(refresh).not.toContain('seedCustomization(');
+    expect(refresh).not.toContain('publishTargetView(');
   });
 });

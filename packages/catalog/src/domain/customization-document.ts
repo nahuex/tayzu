@@ -60,20 +60,43 @@ export function parseObject(
 }
 
 /**
- * A one-line name: trimmed and NFC-normalized, then checked. An unpaired surrogate is
- * refused, because PostgreSQL cannot store it as it was written.
+ * Characters that hide or turn text (D6): the bidirectional embeddings, overrides and
+ * isolates, and three invisible ones. The zero-width joiners are not here, because emoji
+ * and some scripts need them.
  */
+const HIDING_CHARACTER = /[\u202A-\u202E\u2066-\u2069\u200B\u2060\uFEFF]/u;
+const VISIBLE_CHARACTER = /[^\p{White_Space}\p{Cc}\p{Default_Ignorable_Code_Point}]/u;
+
+/**
+ * Whether `text` has a visible character and none that hides or turns text. A null
+ * character and an unpaired surrogate are refused, because PostgreSQL cannot store them.
+ */
+export function isReadableText(text: string): boolean {
+  return (
+    VISIBLE_CHARACTER.test(text) &&
+    !HIDING_CHARACTER.test(text) &&
+    !text.includes('\0') &&
+    text.isWellFormed()
+  );
+}
+
+/** Readable text of at most `maxLength` characters with no control character, so on one line. */
+function isReadableLine(text: string, maxLength: number): boolean {
+  return text.length <= maxLength && !CONTROL_CHARACTER.test(text) && isReadableText(text);
+}
+
+/** Any name is accepted: the app falls back when its library has no such icon (Q3). */
+export function isIconName(value: unknown, maxLength: number): value is string {
+  return typeof value === 'string' && isReadableLine(value, maxLength);
+}
+
+/** A one-line name: trimmed and NFC-normalized, then checked. */
 export function parseLabel(value: unknown, path: string, maxLength: number): string {
   const label = typeof value === 'string' ? value.trim().normalize('NFC') : '';
-  if (
-    label === '' ||
-    label.length > maxLength ||
-    CONTROL_CHARACTER.test(label) ||
-    !label.isWellFormed()
-  ) {
+  if (!isReadableLine(label, maxLength)) {
     invalidField(
       path,
-      `Text must have 1 to ${String(maxLength)} characters and no control characters`,
+      `Text must have 1 to ${String(maxLength)} characters, a visible one, and no control or hidden characters`,
     );
   }
   return label;

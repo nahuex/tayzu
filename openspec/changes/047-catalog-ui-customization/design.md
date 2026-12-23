@@ -151,6 +151,13 @@ the `table` part of D4 plus `pageSize`, with a `formatVersion`, so `005` can add
   shows either: before sign-in the tenant is not known.
 - The banner is React text in a live region. It has no link, so it cannot carry a phishing address
   that a person can click (SEC11). `info` and `warning` can be dismissed for the session, by version.
+- Every banner starts with a fixed, translated label, "Message from your organization", so it never
+  reads as a message from Tayzu. **Orchestrator choice after the SSA pre-assessment, open to
+  Checkpoint 2.**
+- Names, the banner and the icons of the appearance and of a property refuse characters that hide or turn text: the bidirectional
+  embeddings, overrides and isolates (U+202A to U+202E, U+2066 to U+2069) and the invisible U+200B,
+  U+2060 and U+FEFF. A name or a banner needs one visible character. The zero-width joiners stay,
+  because emoji and some scripts need them.
 - A `critical` banner stays.
 - A dismissal survives a reload and ends at sign-out, so a banner of another organization with the
   same version is never hidden by it. **Orchestrator choice, open to Checkpoint 2.**
@@ -216,6 +223,8 @@ always carries a blueprint and a change-event sequence.
 
 - `tayzu.catalog.change_event.seq` is present only for `blueprint` and `entity`.
 - `tayzu.catalog.blueprint.identifier` is absent for `appearance`.
+- `tayzu.catalog.view.visibility` is present only for `saved_view`, so a change to a shared view can be
+  told from one to a personal view.
 - A reset of a layout is a `deleted`.
 - The resource identifier is the blueprint's for a layout, the UUID for a view and the literal
   `appearance` for the appearance.
@@ -250,7 +259,7 @@ No browser telemetry (`003`).
 | SEC08 File upload | N/A here | No upload; `051` (Q8) |
 | SEC09, SEC10 Secrets | N/A | None |
 | SEC11 Phishing | Yes | The banner is plain text with no link; "Tayzu" always stays in the header; nothing before sign-in |
-| SEC12 Testing | Yes | Isolation, parity and policy tests; DAST covers the new routes |
+| SEC12 Testing | Yes | Isolation, parity and policy tests; DAST reaches the new routes with a seeded layout, view and appearance |
 | SEC13, SEC15 | No | No infrastructure or pipeline change |
 | SEC14 Permissions | Yes | `tayzu_app` gets only what its operations use (no `DELETE` on the appearance); `tayzu_purge` gets `SELECT` and `DELETE` with the due-tenant policies on the three tables |
 | SEC16 Logging | Yes | Every write emits the audit event; free text never does |
@@ -291,6 +300,7 @@ repository.
 | T1: a screen to create and edit blueprints, with icon and color pickers | No roadmap row owns it (parity row 1.1) |
 | T2: the history of layouts, shared views and the appearance on screen | Belongs with `015-platform-admin-audit-log` |
 | T3: `051-custom-images`: a logo and custom icons | Q8 |
+| T5: a deadline for the calls to Cerbos, and the check of `canUpdate` outside the database transaction | An older pattern (`entities.list`) that this change uses more often: a slow Cerbos would hold pool connections |
 | T4: delete the personal views of a person who is deleted, and of a machine whose key is rotated, revoked or deleted | No operation deletes a person today; for machines they are only unused rows |
 
 ## Resolved decisions
@@ -312,6 +322,7 @@ repository.
 | Q12 | OQ4, layouts and shared views of `_user` and `_team` | The same people as for any other blueprint: administrators, and a moderator of that blueprint. A layout is presentation, not the definition, which only the system writes. **The human, 2026-12-22.** |
 | Q13 | Checkpoint 3, migrations `0019` and `0020` | Approved as shown in chat, with their `down` files. The SQL is committed as shown; any difference goes back to the human. **The human, 2026-12-22.** |
 | Q14 | Checkpoint 3, Cerbos: `blueprint_layout`, `saved_view`, `organization_appearance`, and the `admin` and `member` role policies | Approved separately, as shown in chat. **The human, 2026-12-22.** |
+| Q15 | Task 14.3, the pre-assessment of 2026-12-23 (SSA Mode A) | No blocking finding; the five gaps of Q11 are closed in the code. Fixed here: the author of the banner, invisible characters, the visibility in the audit event, the icon of a property, and the DAST seed. T5 is the rest. The telemetry audit passed. `/security-review` found nothing high or medium; its low finding, a save answered after sign-out, is fixed too. |
 
 ## Open Questions
 

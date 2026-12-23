@@ -4,10 +4,16 @@
  * markup in it stays as the same characters. Pure.
  */
 import { z } from 'zod';
-import { invalidField, parseDocument, parseLabel, parseObject } from './customization-document.js';
+import {
+  invalidField,
+  isIconName,
+  isReadableText,
+  parseDocument,
+  parseLabel,
+  parseObject,
+} from './customization-document.js';
 import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
 import { parseLocalizedText, type LocalizedText } from './localized-text.js';
-import { CONTROL_CHARACTER } from './search-query.js';
 
 const DISPLAY_NAME_MAX_LENGTH = 64;
 const BANNER_TEXT_MAX_LENGTH = 280;
@@ -31,25 +37,15 @@ export interface OrganizationAppearance {
 /** Also refuses a date the calendar does not have, which `Date.parse` rolls over. */
 const INSTANT = z.iso.datetime({ offset: true });
 
-/** Any name is accepted: the app falls back when its library has no such icon (Q3). */
 function parseIcon(value: unknown, limits: CatalogLimits): string {
-  if (
-    typeof value !== 'string' ||
-    value.trim() === '' ||
-    value.length > limits.icon.maxLength ||
-    CONTROL_CHARACTER.test(value) ||
-    !value.isWellFormed()
-  ) {
-    invalidField('/icon', 'Icon is invalid');
-  }
+  if (!isIconName(value, limits.icon.maxLength)) invalidField('/icon', 'Icon is invalid');
   return value;
 }
 
 function parseBannerText(value: unknown): LocalizedText {
   const text = parseLocalizedText(value, '/banner/text', BANNER_TEXT_MAX_LENGTH);
   for (const [locale, content] of Object.entries(text) as [string, string][]) {
-    // PostgreSQL cannot store a null character or an unpaired surrogate in `jsonb`.
-    if (content.trim() === '' || content.includes('\0') || !content.isWellFormed()) {
+    if (!isReadableText(content)) {
       invalidField(`/banner/text/${locale}`, 'Banner text is blank or has an invalid character');
     }
   }

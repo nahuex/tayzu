@@ -1091,6 +1091,7 @@ describe('saved views (tasks 7.2 to 7.5; design D5, D7, D9)', () => {
             'tayzu.catalog.resource.kind': 'saved_view',
             'tayzu.catalog.resource.identifier': id,
             'tayzu.catalog.blueprint.identifier': 'service',
+            'tayzu.catalog.view.visibility': visibility,
             'tayzu.catalog.version': version,
           })),
         );

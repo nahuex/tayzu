@@ -86,7 +86,7 @@ function dast(
   if (seeded) {
     writeFileSync(
       join(state, 'zap.env'),
-      `ZAP_AUTH_HEADER=Cookie\nZAP_AUTH_HEADER_VALUE=${SESSION}\nZAP_TARGET_USER_ID=user\n`,
+      `ZAP_AUTH_HEADER=Cookie\nZAP_AUTH_HEADER_VALUE=${SESSION}\nZAP_TARGET_USER_ID=user\nZAP_TARGET_VIEW_ID=0198c5a2-6f1e-7c3b-9d4a-2b7e5f8a1c60\n`,
     );
   }
   const result = spawnSync('bash', [SCRIPT, command], {

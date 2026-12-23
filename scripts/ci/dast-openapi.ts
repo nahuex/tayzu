@@ -5,7 +5,8 @@
  * the operations that `scripts/ci/dast-exclusions.json` lists for that
  * document (the untargetable or destructive routes) and points every `{user}`
  * path parameter at the seeded target user (`ZAP_TARGET_USER_ID`), never the
- * scanning admin. An optional bodies file (`scripts/ci/dast-identity-bodies.json`,
+ * scanning admin, and every `{view}` one at the seeded shared view
+ * (`ZAP_TARGET_VIEW_ID`, 047 design SEC12). An optional bodies file (`scripts/ci/dast-identity-bodies.json`,
  * Q111) gives each listed operation a JSON example request body, and every
  * schema-less path parameter gets a string schema, in the DAST copy only.
  * Error messages are fixed and never carry file contents.
@@ -230,20 +231,23 @@ export function addPathParameterSchemas(document: Record<string, unknown>): void
 }
 
 /**
- * Sets the example of every `{user}` path parameter, path-item or operation
- * level, to the seeded target user (046 design D13, N17), in place: ZAP fills
- * a path parameter from its example. Fails closed when the document has one
- * and no target user is given.
+ * Sets the example of every path parameter called `name`, path-item or operation
+ * level, to the id of the seeded resource (046 design D13, N17; 047 design SEC12),
+ * in place: ZAP fills a path parameter from its example. Fails closed when the
+ * document has one and no id is given.
  */
-export function targetSeededUser(
+export function targetSeededResource(
   document: Record<string, unknown>,
-  userId: string | undefined,
+  name: 'user' | 'view',
+  seededId: string | undefined,
 ): void {
-  const parameters = pathParameters(document).filter((parameter) => parameter['name'] === 'user');
+  const parameters = pathParameters(document).filter((parameter) => parameter['name'] === name);
   if (parameters.length === 0) return;
-  const id = userId?.trim() ?? '';
+  const id = seededId?.trim() ?? '';
   if (id === '') {
-    throw new Error('DAST target user id is not set for a document with user path parameters');
+    throw new Error(
+      `DAST target ${name} id is not set for a document with ${name} path parameters`,
+    );
   }
   for (const parameter of parameters) {
     parameter['example'] = id;
@@ -283,7 +287,8 @@ function main(): void {
     const filtered = excludeOperations(document, exclusions);
     injectRequestBodies(filtered, bodies);
     addPathParameterSchemas(filtered);
-    targetSeededUser(filtered, process.env['ZAP_TARGET_USER_ID']);
+    targetSeededResource(filtered, 'user', process.env['ZAP_TARGET_USER_ID']);
+    targetSeededResource(filtered, 'view', process.env['ZAP_TARGET_VIEW_ID']);
     writeFileSync(outputPath, `${JSON.stringify(filtered, null, 2)}\n`);
     console.log(
       `DAST OpenAPI filter: ${String(exclusions.length)} ${documentName} exclusion list entries applied.`,

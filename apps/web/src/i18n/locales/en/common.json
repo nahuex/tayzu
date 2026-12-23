@@ -42,6 +42,7 @@
     "returned": "You are back. Repeat the action to continue."
   },
   "announcement": {
+    "source": "Message from your organization",
     "dismiss": "Dismiss announcement",
     "level": {
       "info": "Information",

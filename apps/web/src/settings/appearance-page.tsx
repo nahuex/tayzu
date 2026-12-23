@@ -10,7 +10,7 @@
  * - A `conflict` keeps the input and offers to load the version someone else saved.
  * - Any other failure is an alert that depends on the kind only, never on the server's text.
  */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -26,6 +26,7 @@ import { toApiError, type ApiError } from '../api/errors.js';
 import { APPEARANCE_QUERY_KEY, appearanceQuery, type Appearance } from '../app/appearance.js';
 import { NotFoundPage } from '../app/not-found-page.js';
 import { CatalogIcon, useIconNames } from '../lib/icons/catalog-icon.js';
+import { useSessionCacheWrite } from '../state/session-cache.js';
 
 type AppearanceInput = Parameters<ApiClient['appearance']['set']>[0];
 type Level = NonNullable<Appearance['banner']>['level'];
@@ -227,7 +228,7 @@ function AppearanceForm(props: {
 }): React.JSX.Element {
   const { t } = useTranslation('common');
   const apiClient = useApiClient();
-  const queryClient = useQueryClient();
+  const writeToCache = useSessionCacheWrite();
   const formRef = useRef<HTMLFormElement>(null);
   const endsAtRef = useRef<HTMLInputElement>(null);
   const checkboxId = useId();
@@ -247,9 +248,7 @@ function AppearanceForm(props: {
     mutationFn: (input: AppearanceInput) => apiClient.appearance.set(input),
     onSuccess: async (saved) => {
       setStored(saved);
-      // A read that is still on its way may hold the appearance from before the save.
-      await queryClient.cancelQueries({ queryKey: APPEARANCE_QUERY_KEY });
-      queryClient.setQueryData(APPEARANCE_QUERY_KEY, saved);
+      await writeToCache<Appearance>(APPEARANCE_QUERY_KEY, () => saved);
     },
     onError: (error) => {
       refuse(refusedFields(toApiError(error)));

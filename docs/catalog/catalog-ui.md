@@ -130,7 +130,8 @@ the entity page and in the search.
   icon, a box.
 - An entity with no icon shows the icon of its blueprint. A search result
   always shows the icon of its blueprint.
-- A property with no icon shows none.
+- A property with no icon shows none. Its `icon` cannot be blank or have a
+  control or hidden character.
 
 The names (from [Lucide](https://lucide.dev/icons/), in
 `apps/web/src/lib/icons/icon-map.ts`):

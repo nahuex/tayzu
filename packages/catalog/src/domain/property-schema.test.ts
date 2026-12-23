@@ -260,6 +260,35 @@ describe('"icon" on a property definition (047 task 2.1; design D2)', () => {
     expectRejected({ ...valid, icon }, `${PATH}/icon`);
   });
 
+  it.each(['rocket', 'server', 'gauge', 'git-branch', 'Rocket', 'not-an-icon'])(
+    'accepts the name %s',
+    (icon) => {
+      const definition = { type: 'string', title: TITLE, icon };
+
+      expect(parsePropertyDefinition(definition, PATH)).toEqual(definition);
+    },
+  );
+
+  it.each([
+    ['empty', ''],
+    ['blank', ' \t '],
+    ['a name with a null character', 'rocket\u0000'],
+    ['a name with a line break', 'roc\nket'],
+    ['a name with a C1 control character', 'roc\u0085ket'],
+    ['a name with an unpaired high surrogate', 'rocket\ud800'],
+    ['a name with an unpaired low surrogate', '\udc00rocket'],
+    // Design D6: the characters that hide or turn text.
+    ...[
+      0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200b, 0x2060,
+      0xfeff,
+    ].map((code) => [
+      `a name with U+${code.toString(16).toUpperCase()}`,
+      `roc${String.fromCodePoint(code)}ket`,
+    ]),
+  ])('is rejected when it is %s (task 14.3)', (_name, icon) => {
+    expectRejected({ type: 'string', title: TITLE, icon }, `${PATH}/icon`);
+  });
+
   it('is not a keyword of the items of an array', () => {
     const valid = { type: 'array', title: TITLE, icon: 'rocket', items: { type: 'string' } };
 

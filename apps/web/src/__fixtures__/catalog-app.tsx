@@ -2,7 +2,7 @@
  * The whole app (session gate, shell and real pages) over a fake `fetch` that plays the
  * API for a signed-in member, for the tests of the 047 catalog customization.
  */
-import { QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
 import type { RouterHistory } from '@tanstack/react-router';
 import { render } from '@testing-library/react';
@@ -155,7 +155,7 @@ export function createCatalogServer(catalog: CatalogFixture) {
 export async function renderCatalogApp(
   path: string,
   server: Pick<ReturnType<typeof createCatalogServer>, 'fetch'>,
-): Promise<{ history: RouterHistory }> {
+): Promise<{ history: RouterHistory; queryClient: QueryClient }> {
   const queryClient = createQueryClient();
   const authClient = createAuthClient({ fetch: server.fetch });
   const apiClient = createApiClient({ fetch: server.fetch });
@@ -175,7 +175,7 @@ export async function renderCatalogApp(
       </QueryClientProvider>
     </I18nextProvider>,
   );
-  return { history };
+  return { history, queryClient };
 }
 
 const nothing = (): void => undefined;

@@ -23,6 +23,8 @@
  *   any field is checked; everything else with `CATALOG_VALIDATION_FAILED`.
  * - The display name is trimmed, NFC-normalized and refused with a control
  *   character, like the name of a saved view.
+ * - A character that hides or turns text is refused in every text; the display name and
+ *   each banner text need one visible character (D6, task 14.3).
  */
 import { describe, expect, it } from 'vitest';
 import { parseAppearance } from './appearance.js';
@@ -30,6 +32,22 @@ import { isCatalogError, type CatalogError } from './errors.js';
 
 /** Tenant text that no error may repeat. */
 const MARKER = 'tenant-marker-7f3a';
+
+/** Design D6: the characters that hide or turn text. */
+const HIDING_CHARACTERS: readonly [string, string][] = [
+  0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200b, 0x2060, 0xfeff,
+].map((code) => [`U+${code.toString(16).toUpperCase()}`, String.fromCodePoint(code)]);
+
+/** Text that needs a zero-width joiner or non-joiner: an emoji and a Persian word. */
+const JOINED_TEXTS: readonly [string, string][] = [
+  ['an emoji with U+200D', 'Dev \u{1f469}\u200d\u{1f4bb}'],
+  ['a Persian word with U+200C', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645'],
+];
+
+const INVISIBLE_TEXTS: readonly [string, string][] = [
+  ['only U+200D', '\u200d'],
+  ['only spaces and U+200C', ' \u200c \u200c '],
+];
 
 function catchError(run: () => unknown): CatalogError {
   let thrown: unknown;
@@ -137,6 +155,29 @@ describe('parseAppearance (8.1)', () => {
       ['null', null],
     ])('refuses %s', (_label, displayName) => {
       expectInvalid({ displayName }, '/displayName');
+    });
+  });
+
+  describe('characters that hide or turn text (D6, task 14.3)', () => {
+    it.each(HIDING_CHARACTERS)('refuses %s in every text', (_label, character) => {
+      const text = `${MARKER}${character}x`;
+
+      expectInvalid({ displayName: text }, '/displayName');
+      expectInvalid({ icon: text }, '/icon');
+      expectInvalid(bannerWith({ text: { en: text } }), '/banner/text/en');
+      expectInvalid(bannerWith({ text: { en: 'x', es: text } }), '/banner/text/es');
+    });
+
+    it.each(INVISIBLE_TEXTS)('refuses a name or a banner text of %s', (_label, text) => {
+      expectInvalid({ displayName: text }, '/displayName');
+      expectInvalid(bannerWith({ text: { en: text } }), '/banner/text/en');
+      expectInvalid(bannerWith({ text: { en: 'x', es: text } }), '/banner/text/es');
+    });
+
+    it.each(JOINED_TEXTS)('keeps %s unchanged', (_label, text) => {
+      const appearance = { displayName: text, ...bannerWith({ text: { en: text, es: text } }) };
+
+      expect(parseAppearance(appearance)).toEqual(appearance);
     });
   });
 

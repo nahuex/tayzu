@@ -17,7 +17,8 @@
  * - The id fails at `/id` and the name at `/name`. The issues of the config are
  *   JSON Pointers into the config document.
  * - The name is trimmed and NFC-normalized, then checked, like the search query
- *   of `./search-query.js`; a control character is refused.
+ *   of `./search-query.js`; a control character is refused, and so are a character that
+ *   hides or turns text and a name with no visible character (D6, task 14.3).
  * - The config has the limits of the layout, under the same names
  *   (`layout.maxItems`, `layout.maxBytes`). A page size above the maximum fails
  *   as in the list operations: `CATALOG_LIMIT_EXCEEDED`, `pagination.maxPageSize`.
@@ -29,6 +30,22 @@ import { parseSavedViewConfig, parseSavedViewId, parseSavedViewName } from './sa
 
 /** Tenant text that no error may repeat. */
 const MARKER = 'tenant-marker-7f3a';
+
+/** Design D6: the characters that hide or turn text. */
+const HIDING_CHARACTERS: readonly [string, string][] = [
+  0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069, 0x200b, 0x2060, 0xfeff,
+].map((code) => [`U+${code.toString(16).toUpperCase()}`, String.fromCodePoint(code)]);
+
+/** Text that needs a zero-width joiner or non-joiner: an emoji and a Persian word. */
+const JOINED_TEXTS: readonly [string, string][] = [
+  ['an emoji with U+200D', 'Dev \u{1f469}\u200d\u{1f4bb}'],
+  ['a Persian word with U+200C', '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645'],
+];
+
+const INVISIBLE_TEXTS: readonly [string, string][] = [
+  ['only U+200D', '\u200d'],
+  ['only spaces and U+200C', ' \u200c \u200c '],
+];
 
 const shown = (id: string) => ({ id, hidden: false });
 const hidden = (id: string) => ({ id, hidden: true });
@@ -115,6 +132,18 @@ describe('parseSavedViewName (7.1)', () => {
     ['undefined', undefined],
   ])('refuses %s', (_label, name) => {
     expectInvalid(() => parseSavedViewName(name), '/name');
+  });
+
+  it.each(HIDING_CHARACTERS)('refuses %s, which hides or turns text', (_label, character) => {
+    expectInvalid(() => parseSavedViewName(`${MARKER}${character}x`), '/name');
+  });
+
+  it.each(INVISIBLE_TEXTS)('refuses a name of %s', (_label, name) => {
+    expectInvalid(() => parseSavedViewName(name), '/name');
+  });
+
+  it.each(JOINED_TEXTS)('accepts %s unchanged', (_label, name) => {
+    expect(parseSavedViewName(name)).toBe(name);
   });
 });
 

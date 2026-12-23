@@ -9,6 +9,9 @@
  *
  * - The live region (any of `role="status"`, `role="alert"` or `aria-live`) holds the text
  *   and the visible name of the level: "Information", "Warning" or "Critical".
+ * - Before both, in an element of its own, a fixed label says who speaks: "Message from
+ *   your organization" (`common.json`, `announcement.source`), so a banner never reads as a
+ *   message from Tayzu (D6, task 14.3).
  * - "Dismiss announcement" is the button. The dismissal survives a reload of the page, is
  *   not in `localStorage`, and ends with the session: the next one to sign in in the same
  *   tab may belong to another organization, whose banner can have the same version.
@@ -130,6 +133,36 @@ describe('An administrator publishes a banner', () => {
     expect(name).toBeVisible();
     // Seen as well as heard: the color is not the only visual signal.
     expect(name.closest('.sr-only, [hidden]')).toBeNull();
+  });
+
+  it.each([
+    ['info', 'Information'],
+    ['warning', 'Warning'],
+    ['critical', 'Critical'],
+  ] as const)('starts a banner of level %s with who it is from', async (level, label) => {
+    await renderCatalogApp('/', serverWith({ level }));
+
+    const banner = within(await findBanner());
+    const source = banner.getByText('Message from your organization');
+    expect(source).toBeVisible();
+    expect(source.closest('.sr-only, [hidden]')).toBeNull();
+    for (const text of [label, TEXT]) {
+      expect(
+        source.compareDocumentPosition(banner.getByText(text)) & Node.DOCUMENT_POSITION_FOLLOWING,
+        text,
+      ).toBeTruthy();
+    }
+  });
+
+  it('says who the banner is from in Spanish to a Spanish user', async () => {
+    window.localStorage.setItem('tayzu.locale', 'es');
+    await renderCatalogApp('/', serverWith({}));
+
+    const banner = within(await findBanner());
+    const source = localeText('es', 'common', 'announcement.source');
+    expect(source).not.toBe('Message from your organization');
+    expect(banner.getByText(source)).toBeVisible();
+    expect(banner.queryByText('Message from your organization')).not.toBeInTheDocument();
   });
 });
 

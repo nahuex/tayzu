@@ -809,6 +809,22 @@ describe('dast.sh scans the identity document (046 task 11.2, design D13)', () =
     expect(prepare.slice(0, at) + raw).toMatch(/ZAP_TARGET_USER_ID/);
   });
 
+  it('prepare_zap converts the catalog document for the seeded view (047 task 14.3)', () => {
+    const catalog = converterLines().find(({ resolved }) =>
+      resolved.includes('openapi/catalog.openapi.json'),
+    );
+    const raw = catalog?.raw ?? '';
+    const prepare = prepareZapFunction();
+    const readLoopStart = prepare.indexOf('while IFS= read -r line');
+    const readLoopEnd = prepare.indexOf('done <"$env_file"');
+    expect(readLoopStart).toBeGreaterThan(-1);
+    expect(readLoopEnd).toBeGreaterThan(readLoopStart);
+
+    expect(prepare.slice(readLoopStart, readLoopEnd)).toMatch(/\bZAP_TARGET_VIEW_ID=\*/);
+    expect(raw).toMatch(/\bZAP_TARGET_VIEW_ID="\$\{?ZAP_TARGET_VIEW_ID\}?"/);
+    expect(prepare.indexOf(raw.trim())).toBeGreaterThan(readLoopEnd);
+  });
+
   it('Both documents are scanned: api_scan runs a second API scan over the identity document, like the catalog one', () => {
     const catalog = runFor('catalog');
     const identity = runFor('identity');

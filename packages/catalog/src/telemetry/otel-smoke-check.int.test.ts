@@ -175,13 +175,14 @@ const SEVERITY_NUMBER_BY_NAME: Record<LogEventContract['severity'], SeverityNumb
 /**
  * `catalog.audit.mutation`'s on-behalf-of attributes are documented in
  * design.md as present "when present" (an actor delegate), not on every
- * record. None of this file's scenarios use `actor.onBehalfOf`, so they are
- * the only two declared attribute keys this test does not require present on
- * every captured record of that event.
+ * record. None of this file's scenarios use `actor.onBehalfOf`, so this test
+ * does not require them on every captured record of that event. The visibility
+ * is present only for a `saved_view` (047 design D9), which has its own check.
  */
 const CONDITIONAL_LOG_ATTRIBUTES: ReadonlySet<string> = new Set([
   'tayzu.actor.on_behalf_of.type',
   'tayzu.actor.on_behalf_of.id',
+  'tayzu.catalog.view.visibility',
 ]);
 
 /** Tracks new spans of `name` appended after this call, without depending on a `forceFlush()` (`SimpleSpanProcessor` exports synchronously on `span.end()`). */
@@ -1294,6 +1295,18 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
           `log "${logEventContract.name}" is missing declared attribute "${key}"`,
         ).not.toBeUndefined();
       }
+    }
+
+    // 047 design D9: every write of a saved view says whose it is, and nothing else does.
+    const audits = finishedLogRecords(harness.logExporter, 'catalog.audit.mutation');
+    const kindOf = (record: (typeof audits)[number]) =>
+      record.attributes['tayzu.catalog.resource.kind'];
+    expect(audits.filter((record) => kindOf(record) === 'saved_view')).toHaveLength(3);
+    for (const record of audits) {
+      expect(
+        record.attributes['tayzu.catalog.view.visibility'],
+        JSON.stringify(kindOf(record)),
+      ).toBe(kindOf(record) === 'saved_view' ? 'shared' : undefined);
     }
 
     // Named anchor checks for the two counters this test's error scenarios

@@ -3,6 +3,7 @@ import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-q
 
 import { useApiClient } from '../api/api-client-context.js';
 import type { ApiClient } from '../api/client.js';
+import { useSessionCacheWrite } from '../state/session-cache.js';
 
 import type { LayoutAnswer, SavedView } from './resolve-columns.js';
 
@@ -30,29 +31,22 @@ export function useViewsQuery(blueprint: string): UseQueryResult<SavedViews> {
 }
 
 /**
- * Puts the answer of a write in the cache, so the page shows it without another read. A
- * read that is under way is cancelled first: its answer may be older than the write.
+ * Puts the answer of a write in the cache, so the page shows it without another read. An
+ * answer that arrives after the session ended is dropped.
  */
 export function useCustomizationCache(blueprint: string) {
   const queryClient = useQueryClient();
   const apiClient = useApiClient();
+  const write = useSessionCacheWrite();
 
-  const changeViews = async (
+  const changeViews = (
     change: (items: readonly SavedView[]) => readonly SavedView[],
-  ): Promise<void> => {
-    const queryKey = viewsKey(blueprint);
-    await queryClient.cancelQueries({ queryKey });
-    queryClient.setQueryData<SavedViews>(queryKey, (views) => ({
-      items: change(views?.items ?? []),
-    }));
-  };
+  ): Promise<void> =>
+    write<SavedViews>(viewsKey(blueprint), (views) => ({ items: change(views?.items ?? []) }));
 
   return {
-    setLayout: async (layout: LayoutAnswer): Promise<void> => {
-      const queryKey = layoutKey(blueprint);
-      await queryClient.cancelQueries({ queryKey });
-      queryClient.setQueryData<LayoutAnswer>(queryKey, layout);
-    },
+    setLayout: (layout: LayoutAnswer): Promise<void> =>
+      write<LayoutAnswer>(layoutKey(blueprint), () => layout),
     /** Reads the layout again, for the page too. It rejects when it cannot be read. */
     readLayout: async (): Promise<LayoutAnswer> => {
       await queryClient.cancelQueries({ queryKey: layoutKey(blueprint) });

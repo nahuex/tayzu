@@ -1,6 +1,7 @@
 /**
  * The organization's announcement (047 design D6), below the header: plain text with the
- * name of its level, never a link or markup.
+ * name of its level, never a link or markup. It starts with who it is from, so it never
+ * reads as a message from Tayzu.
  *
  * `info` and `warning` can be dismissed for the session, by version; `critical` stays. A
  * banner past its end time is not shown, also when the end passes while the page is open.
@@ -84,9 +85,11 @@ export function AnnouncementBanner({
         {shown && (
           <p className="flex items-start gap-2">
             <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <span className="shrink-0 font-semibold">{t(`announcement.level.${shown.level}`)}</span>
+            {/* Inline, so on a narrow screen the parts wrap as one text. */}
             <span className="min-w-0 wrap-anywhere">
-              {localizedText(shown.text, currentLocale(i18n))}
+              <span className="mr-1">{t('announcement.source')}</span>{' '}
+              <span className="mr-1 font-semibold">{t(`announcement.level.${shown.level}`)}</span>{' '}
+              <span>{localizedText(shown.text, currentLocale(i18n))}</span>
             </span>
           </p>
         )}

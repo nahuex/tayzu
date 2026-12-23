@@ -126,10 +126,17 @@ interface CatalogDataMutationAudit extends MutationAuditBase {
   readonly changeEventSeq: bigint;
 }
 
-/** 047 design D9: a customization of one blueprint, with no change event. */
-interface BlueprintCustomizationMutationAudit extends MutationAuditBase {
-  readonly resourceKind: 'layout' | 'saved_view';
+/** 047 design D9: the layout of a blueprint, with no change event. */
+interface LayoutMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'layout';
   readonly blueprintIdentifier: string;
+}
+
+/** 047 design D9: a saved view, with no change event; the audit tells a shared one from a personal one. */
+interface SavedViewMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'saved_view';
+  readonly blueprintIdentifier: string;
+  readonly visibility: 'personal' | 'shared';
 }
 
 /** 047 design D9: the organization's appearance, with no blueprint and no change event. */
@@ -139,7 +146,7 @@ interface AppearanceMutationAudit extends MutationAuditBase {
 
 /** design.md, log events table ("catalog.audit.mutation"): what a successful mutation reports. */
 export type CatalogMutationAudit =
-  CatalogDataMutationAudit | BlueprintCustomizationMutationAudit | AppearanceMutationAudit;
+  CatalogDataMutationAudit | LayoutMutationAudit | SavedViewMutationAudit | AppearanceMutationAudit;
 
 /**
  * `output` is what the operation returns to its caller. `audit`, present
@@ -348,7 +355,8 @@ export function maskUserIdentifier(blueprint: string, identifier: string): strin
 
 /**
  * Design.md, log events table: `catalog.audit.mutation`, emitted after the transaction commits.
- * The blueprint and the change-event sequence are absent when the resource has none (047 D9).
+ * The blueprint, the change-event sequence and the visibility are absent when the resource has
+ * none (047 D9).
  */
 function emitAuditMutationLog(ctx: CatalogContext, audit: CatalogMutationAudit): void {
   const attributes: Record<string, string | number> = {
@@ -368,6 +376,9 @@ function emitAuditMutationLog(ctx: CatalogContext, audit: CatalogMutationAudit):
   }
   if (audit.resourceKind === 'blueprint' || audit.resourceKind === 'entity') {
     attributes['tayzu.catalog.change_event.seq'] = Number(audit.changeEventSeq);
+  }
+  if (audit.resourceKind === 'saved_view') {
+    attributes['tayzu.catalog.view.visibility'] = audit.visibility;
   }
 
   const onBehalfOf = ctx.actor.onBehalfOf;

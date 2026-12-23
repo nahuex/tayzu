@@ -25,6 +25,12 @@ Every part is optional.
 | End time        | A date and a time. The form uses your local time                                     |
 | All of it, sent | 8 KiB                                                                                |
 
+A name, an icon and an announcement cannot have characters that hide or turn
+text: the bidirectional controls (U+202A to U+202E, U+2066 to U+2069) and the
+invisible U+200B, U+2060 and U+FEFF. Each needs at least one visible character.
+The joiners U+200C and U+200D are accepted, because emoji and some scripts need
+them.
+
 If another administrator saves while you edit, your changes are not saved. The
 page tells you so, keeps what you typed, and can load the new version.
 
@@ -37,6 +43,9 @@ the organization is not known before sign-in.
 ## The announcement
 
 - It is below the header, on every page of the signed-in app.
+- It starts with a fixed label, "Message from your organization", in the user's
+  language, and then its level. So it never reads as a message from Tayzu. An
+  administrator cannot change or remove the label.
 - It is plain text. A web address or HTML in it is shown as the same characters,
   never as a link or as formatting.
 - A Spanish user sees the English text when there is no Spanish one.

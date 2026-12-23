@@ -306,6 +306,7 @@ function auditOf(mutation: MutationKind, row: SavedViewRow): CatalogMutationAudi
     resourceKind: 'saved_view',
     blueprintIdentifier: row.blueprint_identifier,
     resourceIdentifier: row.id,
+    visibility: visibilityOf(row),
     version: row.version,
   };
 }
