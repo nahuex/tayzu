@@ -254,6 +254,17 @@ behind one module, so a later change can replace it.
 - The detail: the last syncs with counts for each kind and their problems, the mapping in a text area with its
   errors by line, sync now, disconnect.
 - While a sync is waiting or running, the page asks again every 5 seconds.
+- The addresses: `/settings/integrations`, `/settings/integrations/{integration}` and `/settings/integrations/github/connected`,
+  the one that GitHub sends the browser back to.
+- That last page takes `state`, `code` and `installation_id` out of the address before anything else, sends them once, and
+  goes to the detail. With `setup_action=request` it says that an owner in GitHub must approve the App. With something
+  missing, or a refusal, it offers to start again and never says why.
+- The browser leaves only for an `https:` address of `github.com`.
+- A run that deleted nothing because they were too many says how many, and offers to sync again accepting them, after a
+  confirmation. A run that waits for more than 5 minutes says that the syncs may be stopped.
+- The page works on the YAML text and sends JSON. An error of the API at `/mapping/resources/0/selector` is shown at the
+  line of that part. A conflict of versions keeps the text and offers to load the saved one.
+- The web may import `@tayzu/integrations/contract` too, and its pages load apart, as those of the teams.
 
 ## Observability contract
 
