@@ -3,23 +3,17 @@
  * and the action. It is mounted only while open.
  *
  * It stays open while the write is pending and when it is refused, with one alert and what
- * was typed. When it closes, the focus goes back to the button that opened it, or to
- * `fallbackFocus` when that button is gone.
+ * was typed.
  */
 import { useMutation } from '@tanstack/react-query';
-import { useState, type ReactNode, type RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog';
+import { DialogFooter } from '@/components/ui/dialog';
+
+import { WriteDialog } from './write-dialog.js';
 
 export function ActionDialog<Result>(props: {
   readonly title: string;
@@ -37,62 +31,44 @@ export function ActionDialog<Result>(props: {
 }): React.JSX.Element {
   const { title, description, confirm, destructive = false, children, action, errorKey } = props;
   const { t } = useTranslation('catalog');
-  const [opener] = useState(() => document.activeElement);
   const mutation = useMutation({ mutationFn: action });
   const pending = mutation.isPending;
   const failure = mutation.error === null ? undefined : errorKey(mutation.error);
 
   return (
-    <Dialog
-      open
-      onOpenChange={() => {
-        if (!pending) props.onClose();
-      }}
+    <WriteDialog
+      title={title}
+      {...(description !== undefined && { description })}
+      pending={pending}
+      onClose={props.onClose}
+      fallbackFocus={props.fallbackFocus}
     >
-      <DialogContent
-        showCloseButton={false}
-        // Radix warns about a dialog with no description, unless it is told so.
-        {...(description === undefined ? { 'aria-describedby': undefined } : {})}
-        onCloseAutoFocus={(event) => {
+      <form
+        className="contents"
+        onSubmit={(event) => {
           event.preventDefault();
-          const target =
-            opener instanceof HTMLElement && opener.isConnected
-              ? opener
-              : props.fallbackFocus.current;
-          target?.focus();
+          if (!pending) mutation.mutate(undefined, { onSuccess: props.onDone });
         }}
       >
-        <form
-          className="contents"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!pending) mutation.mutate(undefined, { onSuccess: props.onDone });
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{title}</DialogTitle>
-            {description !== undefined && <DialogDescription>{description}</DialogDescription>}
-          </DialogHeader>
-          {failure !== undefined && (
-            <Alert variant="destructive">
-              <AlertDescription>{t(failure)}</AlertDescription>
-            </Alert>
-          )}
-          {children}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={pending} onClick={props.onClose}>
-              {t('table.cancel')}
-            </Button>
-            <Button
-              type="submit"
-              variant={destructive ? 'destructive' : 'default'}
-              disabled={pending}
-            >
-              {confirm}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        {failure !== undefined && (
+          <Alert variant="destructive">
+            <AlertDescription>{t(failure)}</AlertDescription>
+          </Alert>
+        )}
+        {children}
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={pending} onClick={props.onClose}>
+            {t('table.cancel')}
+          </Button>
+          <Button
+            type="submit"
+            variant={destructive ? 'destructive' : 'default'}
+            disabled={pending}
+          >
+            {confirm}
+          </Button>
+        </DialogFooter>
+      </form>
+    </WriteDialog>
   );
 }

@@ -544,8 +544,8 @@ limit for any sort; it MUST carry no tenant and no sort value, only the position
 the last row, whose sort key the server reads inside the caller's tenant under the
 same authorization as the list. A cursor used with another sort key or order, a
 malformed cursor, or one whose row is gone, is in another blueprint or tenant, or is
-not readable by the caller, MUST fail with `CATALOG_VALIDATION_FAILED`, and a cursor
-issued before sorting existed MUST stay valid for the default sort. Sorting
+not readable by the caller, or one in the
+format issued before sorting existed, MUST fail with `CATALOG_VALIDATION_FAILED`. Sorting
 MUST NOT change which entities the caller may see. The list operation MAY accept
 additional filters in later changes, but it MUST NOT return entities of other
 blueprints or tenants.
@@ -635,6 +635,11 @@ transaction, and each affected referrer gets a new `version` (not
 - **GIVEN** a member who can read 3 of the 5 entities of a blueprint
 - **WHEN** the member lists them sorted by `updatedAt`
 - **THEN** exactly those 3 are returned
+
+#### Scenario: A cursor from before sorting existed is rejected
+
+- **WHEN** a list with the default sort gets a cursor in the old format
+- **THEN** it fails with `CATALOG_VALIDATION_FAILED` on `/cursor`
 
 ### Requirement: Actor attribution and change events
 Every successful mutation MUST do the following.

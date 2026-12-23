@@ -38,6 +38,12 @@
  * file therefore migrates its own scratch database (the pattern of
  * `packages/catalog/src/persistence/schema.int.test.ts`) and seeds only its
  * own tenants there.
+ *
+ * ## `053` task 2.2 (design D1)
+ *
+ * The backfill also compares the relations of `_user` (`teams`) and also brings
+ * `_team` forward (`description`). The reference is what a new organization
+ * gets, so both blueprints come from the real bootstrap (`createUserSync`).
  */
 import { randomUUID } from 'node:crypto';
 
@@ -45,6 +51,7 @@ import {
   buildUserBlueprintInput,
   createBlueprintService,
   createEntityService,
+  createUserSync,
   type BlueprintService,
 } from '@tayzu/catalog';
 import { createCerbosClient } from '@tayzu/authz';
@@ -100,7 +107,19 @@ async function endQuietly(pool: Pool): Promise<void> {
   await pool.end();
 }
 
-/** The `_user` blueprint as it was before this change: no `accountKind`, two-value `status`. */
+/** `_team` as it was before `053`: no properties. */
+const OLD_TEAM_BLUEPRINT = {
+  identifier: '_team',
+  title: { en: 'Team' },
+  schema: { properties: {} },
+};
+
+/** `_user` as it was right before `053`: the current schema and no relation. */
+function userBlueprintWithoutTeams() {
+  return { ...buildUserBlueprintInput(), relations: {} };
+}
+
+/** `_user` as it was before `043`: no `accountKind`, two-value `status` and no relation. */
 function oldUserBlueprint() {
   const current = buildUserBlueprintInput();
   const kept = { ...current.schema.properties };
@@ -108,6 +127,7 @@ function oldUserBlueprint() {
   delete kept['status'];
   return {
     ...current,
+    relations: {},
     schema: {
       ...current.schema,
       properties: {
@@ -127,6 +147,8 @@ describe('backfill-user-blueprint (task 2.2)', () => {
   let blueprints: ReturnType<typeof createBlueprintService>;
   let entities: ReturnType<typeof createEntityService>;
   let expectedSchema: Awaited<ReturnType<BlueprintService['get']>>['schema'];
+  let expectedRelations: Awaited<ReturnType<BlueprintService['get']>>['relations'];
+  let expectedTeamSchema: Awaited<ReturnType<BlueprintService['get']>>['schema'];
 
   const env = (cerbosAddress: string) => ({
     NODE_ENV: 'test',
@@ -154,12 +176,18 @@ describe('backfill-user-blueprint (task 2.2)', () => {
     blueprints = createBlueprintService({ pool: appPool, authz });
     entities = createEntityService({ pool: appPool, authz });
 
-    // The reference: what a new tenant's `_user` looks like after `buildUserBlueprintInput()`.
-    const reference = await blueprints.create(
-      context(`reference-${randomUUID()}`),
-      buildUserBlueprintInput(),
-    );
-    expectedSchema = reference.schema;
+    // The reference: what a new organization's `_user` and `_team` look like.
+    const reference = `reference-${randomUUID()}`;
+    await createUserSync({ pool: appPool, authz }).upsertUser({
+      tenantId: reference,
+      email: `reference-${randomUUID()}@example.test`,
+      name: 'Reference Person',
+      status: 'Active',
+    });
+    const user = await getBlueprint(reference, '_user');
+    expectedSchema = user.schema;
+    expectedRelations = user.relations;
+    expectedTeamSchema = (await getBlueprint(reference, '_team')).schema;
   }, 120_000);
 
   afterAll(async () => {
@@ -171,14 +199,20 @@ describe('backfill-user-blueprint (task 2.2)', () => {
     await endQuietly(adminPool);
   }, 60_000);
 
-  /** One tenant: an `auth.organization` row, the OLD `_user` blueprint and two `_user` entities. */
-  async function seedTenant(): Promise<{ tenantId: string; emails: string[] }> {
+  /**
+   * One tenant: an `auth.organization` row, the OLD `_team` and `_user` blueprints
+   * and two `_user` entities.
+   */
+  async function seedTenant(
+    userBlueprint: ReturnType<typeof buildUserBlueprintInput> = oldUserBlueprint(),
+  ): Promise<{ tenantId: string; emails: string[] }> {
     const tenantId = `org-${randomUUID()}`;
     await authPool.query(
       'insert into auth.organization (id, name, slug, created_at) values ($1, $2, $3, now())',
       [tenantId, 'Backfill Org', `backfill-${tenantId}`],
     );
-    await blueprints.create(context(tenantId), oldUserBlueprint());
+    await blueprints.create(context(tenantId), OLD_TEAM_BLUEPRINT);
+    await blueprints.create(context(tenantId), userBlueprint);
     const emails = [`a-${randomUUID()}@example.test`, `b-${randomUUID()}@example.test`];
     for (const [index, email] of emails.entries()) {
       await entities.create(context(tenantId), {
@@ -207,7 +241,9 @@ describe('backfill-user-blueprint (task 2.2)', () => {
     }
   }
 
-  const getUser = (tenantId: string) => blueprints.get(context(tenantId), { identifier: '_user' });
+  const getBlueprint = (tenantId: string, identifier: '_user' | '_team') =>
+    blueprints.get(context(tenantId), { identifier });
+  const getUser = (tenantId: string) => getBlueprint(tenantId, '_user');
 
   it('seeds tenants that tayzu_app cannot enumerate (precondition)', async () => {
     await seedTenant();
@@ -262,6 +298,51 @@ describe('backfill-user-blueprint (task 2.2)', () => {
     expect((await getUser(tenant.tenantId)).version).toBe(versionAfterFirst);
     expect(await changeEventCount(tenant.tenantId)).toBe(eventsAfterFirst);
   }, 120_000);
+
+  // `053` task 2.2. The second case is an organization whose `_user` is current and
+  // whose `_team` is not, such as one where an earlier run stopped in between.
+  it.each([
+    {
+      state: '`_user` has no relation `teams`',
+      userBlueprint: userBlueprintWithoutTeams,
+      userVersion: 2,
+    },
+    { state: 'only `_team` is behind', userBlueprint: buildUserBlueprintInput, userVersion: 1 },
+  ])(
+    'An organization from before this change ($state): the first run updates it, the second changes nothing, and every `_user` entity keeps its properties',
+    async ({ userBlueprint, userVersion }) => {
+      const tenant = await seedTenant(userBlueprint());
+      const readEntities = () =>
+        Promise.all(
+          tenant.emails.map((identifier) =>
+            entities.get(context(tenant.tenantId), { blueprint: '_user', identifier }),
+          ),
+        );
+      const entitiesBefore = await readEntities();
+
+      await main({ env: env(CERBOS_ADDRESS), appPool, authPool });
+
+      const user = await getUser(tenant.tenantId);
+      expect(user.relations['teams']).toMatchObject({ target: '_team', many: true });
+      expect(user.relations).toEqual(expectedRelations);
+      expect(user.schema).toEqual(expectedSchema);
+      expect(user.version).toBe(userVersion);
+      const team = await getBlueprint(tenant.tenantId, '_team');
+      expect(team.schema.properties).toHaveProperty('description');
+      expect(team.schema).toEqual(expectedTeamSchema);
+      expect(team.version).toBe(2);
+      expect(await readEntities()).toEqual(entitiesBefore);
+      const eventsAfterFirst = await changeEventCount(tenant.tenantId);
+
+      await main({ env: env(CERBOS_ADDRESS), appPool, authPool });
+
+      expect(await getUser(tenant.tenantId)).toEqual(user);
+      expect(await getBlueprint(tenant.tenantId, '_team')).toEqual(team);
+      expect(await changeEventCount(tenant.tenantId)).toBe(eventsAfterFirst);
+      expect(await readEntities()).toEqual(entitiesBefore);
+    },
+    120_000,
+  );
 
   it('a run whose CERBOS_ADDRESS is unreachable updates no tenant (the pipeline fails closed)', async () => {
     const first = await seedTenant();

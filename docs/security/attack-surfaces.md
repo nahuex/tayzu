@@ -222,6 +222,11 @@ cross-tenant target is `404 CATALOG_NOT_FOUND`. The roles and rules are in
 | `DELETE /v1/views/{view}`                                  | `views.delete`                                | `saved_view`, `delete`              | The same rule as `views.update`                                                                                                                           | Yes         | No                                                 |
 | `GET /v1/appearance`                                       | `appearance.get`                              | `organization_appearance`, `view`   | `admin`, `member`                                                                                                                                         | No          | No                                                 |
 | `PUT /v1/appearance`                                       | `appearance.set`                              | `organization_appearance`, `update` | `admin`                                                                                                                                                   | Yes         | No                                                 |
+| `POST /v1/teams`                                           | `teams.create`                                | `team`, `create`                    | `admin`                                                                                                                                                   | Yes         | No                                                 |
+| `PUT /v1/teams/{team}`                                     | `teams.update`                                | `team`, `update`                    | `admin`                                                                                                                                                   | Yes         | No                                                 |
+| `DELETE /v1/teams/{team}`                                  | `teams.delete`                                | `team`, `delete`                    | `admin`                                                                                                                                                   | Yes         | Yes, `x-tayzu-risk: high`, see [Step-up](#step-up) |
+| `POST /v1/teams/{team}/members`                            | `teams.addMember`                             | `team`, `updateMembers`             | `admin`                                                                                                                                                   | Yes         | Yes, `x-tayzu-risk: high`, see [Step-up](#step-up) |
+| `POST /v1/teams/{team}/members/remove`                     | `teams.removeMember`                          | `team`, `updateMembers`             | `admin`                                                                                                                                                   | Yes         | Yes, `x-tayzu-risk: high`, see [Step-up](#step-up) |
 
 The layout, view and appearance routes (`047` D4 to D7) take documents a person
 wrote. Unknown and unsafe keys are refused. The limits (64 KiB and 256 items for
@@ -231,6 +236,17 @@ owner. Another person's personal view is `404 CATALOG_NOT_FOUND`, exactly like a
 view that does not exist, also for an administrator. The owner is always the
 caller, never an input. The banner is plain text with no link. Names and texts
 never reach telemetry.
+
+The team routes (`053` D2 to D5) are the only ones that write `_team` and the
+teams of a person; the entity routes refuse both blueprints. The caller is
+authorized on `team` with their own principal, and then the system writes on
+their behalf. The person goes in the body, because their identifier is an email.
+A refused deletion never names a person, and shows only what the caller may see.
+A team of another tenant is the same as one that does not exist.
+
+A field that the address names is refused in the body and in the query of every
+catalog route (`053` D2). oRPC would let it replace the one in the address, and
+the access log would name another target.
 
 `GET /v1/search/entities` (`003` D5) takes `q` and an optional `limit` in the
 query string, never a tenant, and answers at most `limit` items (default 20,

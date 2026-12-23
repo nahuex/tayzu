@@ -59,6 +59,15 @@ export async function continueAs(page: Page, user: SeedUser | SeedTotpUser): Pro
   sessions.set(user.email, await context.cookies());
 }
 
+/**
+ * The same, always through a new sign-in. That is itself a verification, so for five minutes
+ * no high-risk operation asks for another one.
+ */
+export async function continueAsJustVerified(page: Page, user: SeedTotpUser): Promise<void> {
+  sessions.delete(user.email);
+  await continueAs(page, user);
+}
+
 /** The next answer to `method` on `path`, which is the exact pathname. */
 export function nextAnswer(
   page: Page,

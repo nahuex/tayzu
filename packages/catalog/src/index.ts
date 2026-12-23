@@ -9,6 +9,7 @@ export { createEntityService, type EntityService } from './service/entities.js';
 export { createLayoutService, type LayoutService } from './service/layouts.js';
 export { createSavedViewService, type SavedViewService } from './service/saved-views.js';
 export { createAppearanceService, type AppearanceService } from './service/appearance.js';
+export { createTeamService, type TeamService } from './service/teams.js';
 export { CATALOG_ERROR_HTTP_STATUS } from './api/errors.js';
 export {
   createUserSync,
@@ -17,6 +18,10 @@ export {
   type UserSync,
   type UserSyncInput,
 } from './service/user-sync.js';
-export { USER_BLUEPRINT, buildUserBlueprintInput } from './service/system-blueprints.js';
+export {
+  USER_BLUEPRINT,
+  buildTeamBlueprintInput,
+  buildUserBlueprintInput,
+} from './service/system-blueprints.js';
 export { ENTITY_IDENTIFIER_PATTERN } from './domain/identifiers.js';
 export { recordAuthzDecision, recordAuthzError } from './service/pipeline.js';

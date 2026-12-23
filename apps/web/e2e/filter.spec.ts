@@ -18,7 +18,16 @@ import {
   openTable,
   tablePath,
 } from './fixtures/customization.js';
-import { STALE, and, filterLink, openLink, searchApiPath, tierIn } from './fixtures/filter.js';
+import {
+  MINE,
+  STALE,
+  and,
+  filterLink,
+  firstCells,
+  openLink,
+  searchApiPath,
+  tierIn,
+} from './fixtures/filter.js';
 import { tabTo } from './fixtures/keyboard.js';
 import { expect, test, type E2eSeed } from './fixtures/test.js';
 
@@ -30,11 +39,6 @@ function identifiers(seed: E2eSeed): string[] {
   return entities
     .filter(({ blueprint }) => blueprint === flows.filter.identifier)
     .map(({ identifier }) => identifier);
-}
-
-/** The first cell of every row. The owner is a link too, so links do not count rows. */
-function firstCells(table: Locator): Locator {
-  return table.locator('tbody tr td:first-child');
 }
 
 /** The filter of the page's address; `undefined` when it has none. */
@@ -193,12 +197,7 @@ test.describe('two users', () => {
     const blueprint = catalog.flows.filter;
     const all = identifiers(seed);
     // GIVEN a URL with a filter by "my teams"
-    const mine = and({
-      property: '$team',
-      operator: 'in',
-      value: { context: 'userTeams', property: '$identifier' },
-    });
-    const link = filterLink(blueprint, mine);
+    const link = filterLink(blueprint, MINE);
     const table = page.getByRole('table', { name: blueprint.title });
 
     // WHEN a user of another team opens it, not signed in yet
@@ -214,7 +213,7 @@ test.describe('two users', () => {
 
     // THEN they see the entities of their own teams
     await expect(firstCells(table)).toHaveText(all.filter((_, index) => index % 2 === 1));
-    await expectAddressFilter(page, mine);
+    await expectAddressFilter(page, MINE);
     await expectNeverInAddresses(requests, 'userTeams');
 
     // The same link shows a user of the first team the others.

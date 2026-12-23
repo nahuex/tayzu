@@ -42,6 +42,7 @@ imports from another layer.
   - Required: `name`, `pool`, `authz`, `handler` and `authorization`, either a
     function returning one `AuthorizationDeclaration` or `PLAN_AUTHORIZED` for
     a list that folds a Cerbos plan into its query.
+  - `compose` replaces `handler` in an operation made of other operations: it gets no connection (`053` D2).
   - Optional: `validateInput` (`003` D5, Q53: a pure check of the untrusted
     input that throws a `CatalogError`; it runs inside the operation span,
     after the context is parsed and before authorization and the tenant

@@ -27,7 +27,9 @@
  * 2. Start span `catalog.<name>` with the common attributes, and make it the
  *    active span for the rest of the operation.
  * 3. Run `withTenantTransaction(pool, ctx, (client) => handler({ ctx, client,
- *    input }))` (`@tayzu/db`, design D5).
+ *    input }))` (`@tayzu/db`, design D5). An operation made of other
+ *    operations declares `compose` instead, which gets no connection (053
+ *    design D2).
  * 4. On a thrown `CatalogError`: span status `ERROR`, `error.type` = the
  *    code, no exception event, the error's own message never reaches the
  *    span. Outcome `client_error`.
@@ -48,6 +50,7 @@ import { SeverityNumber } from '@opentelemetry/api-logs';
 import {
   buildAttributes,
   RESOURCE_KINDS,
+  teamsForAuthz,
   type CerbosClient,
   type ResourceKind,
 } from '@tayzu/authz';
@@ -195,12 +198,11 @@ export interface AuthorizationDeclaration {
  */
 export const PLAN_AUTHORIZED = { mode: 'plan' } as const;
 
-export interface DefineCatalogOperationOptions<Input, Output> {
+interface CommonOperationOptions<Input> {
   /** For example `'entity.upsert'`: span `catalog.entity.upsert`, attribute value `'entity.upsert'`. */
   readonly name: string;
   /** The production connection pool this operation runs against. */
   readonly pool: Pool;
-  readonly handler: CatalogOperationHandler<Input, Output>;
   /** The Cerbos client the authorization stage calls (design Q27). */
   readonly authz: CerbosClient;
   /**
@@ -227,6 +229,11 @@ export interface DefineCatalogOperationOptions<Input, Output> {
    */
   readonly takePlace?: (ctx: CatalogContext) => () => void;
   /**
+   * Optional (053 design D4): the error to record and to throw for the one that ended
+   * the operation, the commit included. Return the same one when it has no other meaning.
+   */
+  readonly mapError?: (error: unknown) => unknown;
+  /**
    * Overrides `withTenantTransaction`'s default 5 s `statement_timeout`
    * (design D5). Design Risks: "`statement_timeout` raised only for this
    * operation (30 s)" -- used by `blueprints.update`'s compatibility check
@@ -252,7 +259,7 @@ export interface DefineCatalogOperationOptions<Input, Output> {
   readonly authorizationWhenMissing?: (params: {
     readonly ctx: CatalogContext;
     readonly input: Input;
-  }) => AuthorizationDeclaration;
+  }) => AuthorizationDeclaration | Promise<AuthorizationDeclaration>;
   /**
    * Optional (design Q63): an additional check run after the main one, only
    * when `loadAttributes` found an entity. `stored` are the loaded
@@ -263,8 +270,27 @@ export interface DefineCatalogOperationOptions<Input, Output> {
     readonly ctx: CatalogContext;
     readonly input: Input;
     readonly stored: NonNullable<AuthorizationDeclaration['attributes']>;
-  }) => AuthorizationDeclaration | undefined;
+  }) => AuthorizationDeclaration | undefined | Promise<AuthorizationDeclaration | undefined>;
 }
+
+/** What the operation does once it is authorized: exactly one of the two. */
+type OperationBody<Input, Output> =
+  | { readonly handler: CatalogOperationHandler<Input, Output>; readonly compose?: undefined }
+  | {
+      readonly handler?: undefined;
+      /**
+       * For an operation made of other operations, each with its own transaction (053
+       * design D2). It runs with no connection held, so that calls waiting for one
+       * cannot block each other. The operations it calls emit their own audit.
+       */
+      readonly compose: (params: {
+        readonly ctx: CatalogContext;
+        readonly input: Input;
+      }) => Promise<Output>;
+    };
+
+export type DefineCatalogOperationOptions<Input, Output> = CommonOperationOptions<Input> &
+  OperationBody<Input, Output>;
 
 /** Reads `error.details.reason`, falling back to `'invalid_actor'` if it is ever missing. */
 function contextRejectionReason(error: CatalogError): string {
@@ -418,6 +444,7 @@ export function inputString(input: unknown, key: string): string {
 const GUARDED_RESOURCE_ID_PATTERNS: Readonly<Partial<Record<ResourceKind, RegExp>>> = {
   [RESOURCE_KINDS.catalogBlueprint]: BLUEPRINT_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.catalogEntity]: ENTITY_IDENTIFIER_PATTERN,
+  [RESOURCE_KINDS.team]: ENTITY_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.blueprintLayout]: BLUEPRINT_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.savedView]: UUID_PATTERN,
   [RESOURCE_KINDS.organizationAppearance]: /^appearance$/,
@@ -432,9 +459,11 @@ const GUARDED_ATTRIBUTE_PATTERNS: Readonly<Record<string, RegExp>> = {
  * 048 design D10 (Q32): shape-guards the resource id and the `blueprintId`,
  * `ownerTeam` and `visibility` attributes of a Cerbos check, so a value that is
  * not valid reaches the engine (and its decision log) as the fixed
- * `_`, which matches no grant. Valid values, the fixed ids and the masked
- * `_user` placeholder pass unchanged. `viewOwnerId` is not guarded: it is a
- * trusted actor id, never caller text (047 design D7). Pure; returns a null-prototype copy.
+ * `_`, which matches no grant: no blueprint can be called `_`, and `teamsForAuthz`
+ * leaves it out of the caller's teams (053 design D6). Valid values, the fixed ids
+ * and the masked `_user` placeholder pass unchanged. `viewOwnerId` is not guarded: it
+ * is a trusted actor id, never caller text (047 design D7). Pure; returns a
+ * null-prototype copy.
  */
 export function guardCheckResource(
   kind: ResourceKind,
@@ -467,7 +496,7 @@ export function buildCheckRequest(ctx: CatalogContext, declaration: Authorizatio
       id: ctx.actor.id,
       roles: [...(ctx.principal?.roles ?? [])],
       attr: buildAttributes(ctx.tenantId, {
-        teams: [...(ctx.principal?.teams ?? [])],
+        teams: teamsForAuthz(ctx.principal?.teams),
         moderatedBlueprints: [...(ctx.principal?.moderatedBlueprints ?? [])],
       }),
     },
@@ -587,12 +616,12 @@ export function defineCatalogOperation<Input, Output>(
   const {
     name,
     pool,
-    handler,
     statementTimeoutMs,
     authz,
     authorization,
     validateInput,
     takePlace,
+    mapError = (error) => error,
     loadAttributes,
     authorizationWhenMissing,
     additionalAuthorization,
@@ -643,24 +672,26 @@ export function defineCatalogOperation<Input, Output>(
             authz,
             ctx,
             missing
-              ? authorizationWhenMissing({ ctx, input })
+              ? await authorizationWhenMissing({ ctx, input })
               : loaded === undefined
                 ? declaration
                 : { ...declaration, attributes: { ...declaration.attributes, ...loaded } },
           );
           if (loaded !== undefined && additionalAuthorization !== undefined) {
-            const extra = additionalAuthorization({ ctx, input, stored: loaded });
+            const extra = await additionalAuthorization({ ctx, input, stored: loaded });
             if (extra !== undefined) await authorize(authz, ctx, extra);
           }
         }
-        const result = await withTenantTransaction(
-          pool,
-          ctx,
-          (client) => handler({ ctx, client, input, authorizedAttributes: authorized }),
-          {
-            statementTimeoutMs,
-          },
-        );
+        const result: CatalogOperationResult<Output> =
+          options.compose !== undefined
+            ? { output: await options.compose({ ctx, input }) }
+            : await withTenantTransaction(
+                pool,
+                ctx,
+                (client) =>
+                  options.handler({ ctx, client, input, authorizedAttributes: authorized }),
+                { statementTimeoutMs },
+              );
 
         if (result.audit) {
           emitAuditMutationLog(ctx, result.audit);
@@ -673,7 +704,8 @@ export function defineCatalogOperation<Input, Output>(
         });
         span.end();
         return result.output;
-      } catch (error) {
+      } catch (thrown) {
+        const error = mapError(thrown);
         span.setStatus({ code: SpanStatusCode.ERROR });
 
         if (isAuthorizationError(error)) {

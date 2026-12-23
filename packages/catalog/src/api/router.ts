@@ -24,6 +24,7 @@ import type { BlueprintService } from '../service/blueprints.js';
 import type { EntityService } from '../service/entities.js';
 import type { LayoutService } from '../service/layouts.js';
 import type { SavedViewService } from '../service/saved-views.js';
+import type { TeamService } from '../service/teams.js';
 import { catalogContract } from './contract.js';
 import { toApiError } from './errors.js';
 
@@ -33,6 +34,7 @@ export interface CatalogRouterServices {
   readonly layouts: LayoutService;
   readonly views: SavedViewService;
   readonly appearance: AppearanceService;
+  readonly teams: TeamService;
 }
 
 /** Runs one service call, converting any thrown error through `toApiError` before it leaves the router (task 9.2). */
@@ -185,6 +187,25 @@ export function createCatalogRouter(services: CatalogRouterServices) {
       get: os.appearance.get.handler(({ context }) => run(() => services.appearance.get(context))),
       set: os.appearance.set.handler(({ context, input }) =>
         run(() => services.appearance.set(context, input)),
+      ),
+    },
+    teams: {
+      create: os.teams.create.handler(({ context, input }) =>
+        run(() => services.teams.create(context, input)),
+      ),
+      update: os.teams.update.handler(({ context, input }) =>
+        run(() => services.teams.update(context, input)),
+      ),
+      delete: os.teams.delete.handler(({ context, input }) =>
+        run(async () => {
+          await services.teams.delete(context, input);
+        }),
+      ),
+      addMember: os.teams.addMember.handler(({ context, input }) =>
+        run(() => services.teams.addMember(context, input)),
+      ),
+      removeMember: os.teams.removeMember.handler(({ context, input }) =>
+        run(() => services.teams.removeMember(context, input)),
       ),
     },
   };

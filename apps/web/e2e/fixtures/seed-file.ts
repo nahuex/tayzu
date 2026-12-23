@@ -13,7 +13,7 @@ import { isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SEED_FILE_NAME = 'seed.json';
-export const SEED_FILE_VERSION = 3;
+export const SEED_FILE_VERSION = 4;
 
 /** A local account: the password is random per run. */
 export interface SeedUser {
@@ -219,8 +219,10 @@ export interface SeedCustomizationTenant {
       readonly views: SeedBlueprint;
       readonly entityPage: SeedBlueprint;
       readonly accessibility: SeedBlueprint;
-      /** The only one whose entities have an owner: the teams of `teams`, in turn. */
+      /** Its entities have an owner: the teams of `teams`, in turn. */
       readonly filter: SeedBlueprint;
+      /** Owned like `filter`. `teams.spec.ts` changes the owner of one, and gives it back. */
+      readonly teams: SeedBlueprint;
     };
     /** The identifiers of the two teams (005 task 10.1). */
     readonly teams: readonly [string, string];

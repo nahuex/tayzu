@@ -28,6 +28,17 @@ export const CERBOS_RESOURCE_ATTRIBUTE_KEYS = [
   'viewOwnerId',
 ] as const;
 
+/** The `ownerTeam` sent for an owner that nobody belongs to (053 design D6). It is also a valid team identifier. */
+const NOBODY_TEAM = '_';
+
+/**
+ * The caller's teams as every Cerbos request sends them: without `_`, so that a
+ * team of that name never matches the owner that nobody belongs to.
+ */
+export function teamsForAuthz(teams: readonly string[] | undefined): string[] {
+  return (teams ?? []).filter((team) => team !== NOBODY_TEAM);
+}
+
 /**
  * Builds a Cerbos attribute map with `tenantId` as the first key. `tenantId`
  * is a plain attribute, never a Cerbos scope (D7). It is placed last in the

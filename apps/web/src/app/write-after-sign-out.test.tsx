@@ -3,7 +3,8 @@
  *
  * Signing out clears the query cache, because the next one to sign in in the same tab may be
  * someone else, of another organization. A write that is still on its way must not put its
- * answer back: no entry of `views`, `layouts` or `appearance` has data afterwards.
+ * answer back: no entry of `views`, `layouts`, `appearance`, `teams` or `entities` has data
+ * afterwards.
  */
 import type { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -29,6 +30,7 @@ import {
   toggleColumn,
   type User,
 } from '../__fixtures__/table-customization.js';
+import { createTeamsServer } from '../__fixtures__/teams-server.js';
 
 beforeEach(() => {
   stubBrowser();
@@ -74,14 +76,16 @@ function holding(server: Pick<ReturnType<typeof tableServer>, 'fetch'>, call: st
   return { fetch, held, release };
 }
 
-/** The customization in the cache: the key of every entry that has data. */
+/** The customization and the entities in the cache: the key of every entry that has data. */
 function cachedCustomization(queryClient: QueryClient): readonly unknown[] {
   return queryClient
     .getQueryCache()
     .getAll()
     .filter(({ state }) => state.data !== undefined)
     .map(({ queryKey }) => queryKey)
-    .filter(([resource]) => ['views', 'layouts', 'appearance'].includes(String(resource)));
+    .filter(([resource]) =>
+      ['views', 'layouts', 'appearance', 'teams', 'entities'].includes(String(resource)),
+    );
 }
 
 async function saveView(user: User): Promise<void> {
@@ -102,6 +106,12 @@ async function saveLayout(user: User): Promise<void> {
 async function saveAppearance(user: User): Promise<void> {
   const main = await screen.findByRole('main');
   await user.type(await within(main).findByLabelText('Display name', {}, WAIT), ' 2');
+  await user.click(within(main).getByRole('button', { name: 'Save' }));
+}
+
+async function saveTeam(user: User): Promise<void> {
+  const main = await screen.findByRole('main');
+  await user.type(await within(main).findByLabelText('Title', {}, WAIT), ' 2');
   await user.click(within(main).getByRole('button', { name: 'Save' }));
 }
 
@@ -127,6 +137,13 @@ describe('a save that is answered after signing out', () => {
       server: appearanceServer,
       call: 'PUT /v1/appearance',
       save: saveAppearance,
+    },
+    {
+      what: 'a team',
+      path: '/settings/teams/payments',
+      server: createTeamsServer,
+      call: 'PUT /v1/teams/payments',
+      save: saveTeam,
     },
   ])('puts nothing of $what back in the cache', async ({ path, server, call, save }) => {
     const user = userEvent.setup();

@@ -5,8 +5,8 @@
  * Each route renders one page slot. `createAppRouter` lays the given pages over the
  * defaults (the real sign-in, forgot-password, reset-password, accept-invitation,
  * change-password, expired-password, MFA enrolment and step-up completion pages, the home
- * page, the catalog table page, the entity page, the search page and the appearance
- * page). Path params may hold `@`, `:` and `=` unencoded, like the API calls of D4, so an entity such as
+ * page, the catalog table page, the entity page, the search page, the appearance page and
+ * the teams pages, which are chunks of their own). Path params may hold `@`, `:` and `=` unencoded, like the API calls of D4, so an entity such as
  * `team@example.com:prod=1` opens. Search params go through `./search-params.js`, and the
  * filter of the table, after the `#`, through `./filter-hash.js` (005 D7).
  *
@@ -16,7 +16,7 @@
  * route reads a session.
  *
  * Given `shell` sources as well (task 5.9, Q69), the signed-in routes (`/`, the table,
- * the entity page, `/search`, `/settings/appearance`) render their page inside the `AppShell` of a pathless
+ * the entity page, `/search`, and those under `/settings`) render their page inside the `AppShell` of a pathless
  * layout route; the public and gate pages never do. Without them, the layout renders
  * the page alone.
  *
@@ -50,6 +50,7 @@ import { EntityPage } from '../catalog/entity-page.js';
 import { HomePage } from '../catalog/home-page.js';
 import { SearchPage } from '../search/search-page.js';
 import { AppearancePage } from '../settings/appearance-page.js';
+import { TeamPage, TeamsPage } from '../settings/lazy-teams-pages.js';
 
 import { AppShell, type ShellSources } from './app-shell.js';
 import { AppErrorBoundary, ErrorPage } from './error-boundary.js';
@@ -85,6 +86,8 @@ export const PAGE_NAMES = [
   'entity',
   'search',
   'settingsAppearance',
+  'settingsTeams',
+  'settingsTeam',
 ] as const;
 
 export type PageName = (typeof PAGE_NAMES)[number];
@@ -112,6 +115,8 @@ const DEFAULT_PAGES: AppPageOptions = {
   entity: EntityPage,
   search: SearchPage,
   settingsAppearance: AppearancePage,
+  settingsTeams: TeamsPage,
+  settingsTeam: TeamPage,
   passwordExpired: PasswordExpiredPage,
 };
 
@@ -259,6 +264,18 @@ function buildRouteTree(
         path: 'settings/appearance',
         beforeLoad: guard('/settings/appearance'),
         component: routeComponent(pages.settingsAppearance),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'settings/teams',
+        beforeLoad: guard('/settings/teams'),
+        component: routeComponent(pages.settingsTeams),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'settings/teams/$team',
+        beforeLoad: guard('/settings/teams/$team'),
+        component: routeComponent(pages.settingsTeam),
       }),
     ]),
   ]);

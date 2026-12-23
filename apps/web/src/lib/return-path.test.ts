@@ -118,6 +118,8 @@ describe('An external return path is ignored', () => {
     '/settings/other',
     '/settings/appearance/x',
     '/settings/appearance/',
+    '/settings/teams/',
+    '/settings/teams/payments/x',
     '/v1/me',
     '/api/auth/sign-out',
     '/assets/index.js',
@@ -156,6 +158,10 @@ describe('safeReturnPath: in-app paths are kept', () => {
     ['the search page', '/search'],
     ['a search with a query string', '/search?q=payments'],
     ['the appearance settings', '/settings/appearance'],
+    // 053: a Visma Connect step-up comes back here.
+    ['the teams', '/settings/teams'],
+    ['a team', '/settings/teams/payments'],
+    ['a team with @, : and =', '/settings/teams/team@example.com:prod=1'],
   ])('keeps %s', (_label, value) => {
     expect(safeReturnPath(value)).toBe(value);
   });

@@ -20,6 +20,9 @@
  * 005 task 9.8 adds the filter of the table, in both languages and also at the width of a
  * phone (`fixtures/filter.ts`): the open panel and a filter that is not valid.
  *
+ * 053 task 8.7 adds the teams pages and their dialogs, in both languages and also at the width
+ * of a phone (`fixtures/teams.ts`).
+ *
  * Operable by keyboard alone (the requirement's first clause): one test walks the main
  * flows with the keyboard only (no click, no `fill`): sign-in, the skip link, opening a
  * blueprint from the sidebar, sorting by title and paging forward, opening an entity,
@@ -45,6 +48,7 @@ import {
 import { tourCustomization } from './fixtures/customization.js';
 import { tourFilter } from './fixtures/filter.js';
 import { tabTo } from './fixtures/keyboard.js';
+import { tourTeams } from './fixtures/teams.js';
 import { expect, test, type SeedUser } from './fixtures/test.js';
 
 /** WCAG 2.2 A and AA, as design D16 names them. */
@@ -261,6 +265,27 @@ for (const theme of THEMES) {
           await page.goto('/sign-in');
           await expectTheme(page, theme);
           await tourFilter(page, seed, guard, axe.checkpoint);
+          await expectTheme(page, theme);
+        } finally {
+          await publishViolations(axe, testInfo);
+        }
+        expect(axe.violations).toEqual([]);
+      });
+    });
+
+    test.describe('teams', () => {
+      test.use({ signInBudget: 1 });
+
+      test(`No accessibility violation on any page: teams, ${theme} theme`, async ({
+        page,
+        seed,
+      }, testInfo) => {
+        test.setTimeout(180_000);
+        const axe = axeChecks(page, theme);
+        try {
+          await page.goto('/sign-in');
+          await expectTheme(page, theme);
+          await tourTeams(page, seed, axe.checkpoint);
           await expectTheme(page, theme);
         } finally {
           await publishViolations(axe, testInfo);

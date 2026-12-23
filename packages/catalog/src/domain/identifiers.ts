@@ -24,6 +24,12 @@ export const ENTITY_IDENTIFIER_PATTERN = /^[A-Za-z0-9@_.:/=-]{1,256}$/;
 /** Rejected in every key position of catalog input (spec Conventions, "Unsafe keys"). */
 const UNSAFE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
+/** The relation that names the team an entity belongs to (053 design D6). */
+export const OWNER_TEAM_RELATION = 'ownerTeam';
+
+/** The blueprint of the teams, the only target `ownerTeam` may have. */
+export const TEAM_BLUEPRINT_IDENTIFIER = '_team';
+
 /** The fixed value a guarded identifier is replaced with (048 design D10, Q32). */
 export const GUARDED_IDENTIFIER_PLACEHOLDER = '_';
 

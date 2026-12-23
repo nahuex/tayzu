@@ -7,6 +7,7 @@ import {
   RESOURCE_KINDS,
   buildAttributes,
   planToFilter,
+  teamsForAuthz,
   type CerbosClient,
   type PlanFilter,
 } from '@tayzu/authz';
@@ -15,6 +16,7 @@ import { sql, type SQL } from 'drizzle-orm';
 import type { CatalogContext } from '../domain/context.js';
 import { catalogEntity } from '../persistence/schema.js';
 import { authzCheckDurationHistogram, tracer } from '../telemetry/instruments.js';
+import { ownerTeamSql } from './entity-authz-attributes.js';
 
 type PlanOperator = 'eq' | 'ne' | 'in' | 'isSet';
 type PlanTransformArgs = { readonly operator: string; readonly value: unknown };
@@ -62,29 +64,18 @@ const BLUEPRINT_IDENTIFIER_SQL = sql`(
   where b.tenant_id = ${catalogEntity.tenantId} and b.id = ${catalogEntity.blueprintId}
 )`;
 
-/** The direct `ownerTeam` relation target's identifier, or NULL when the row has none. */
-const OWNER_TEAM_SQL = sql`(
-  select t.identifier
-  from catalog_entity_relation r
-  join catalog_relation_definition d
-    on d.tenant_id = r.tenant_id and d.id = r.relation_definition_id
-  join catalog_entity t on t.tenant_id = r.tenant_id and t.id = r.target_entity_id
-  where r.tenant_id = ${catalogEntity.tenantId} and r.source_entity_id = ${catalogEntity.id}
-    and r.scope = 'spec' and d.identifier = 'ownerTeam'
-  order by r.position
-  limit 1
-)`;
-
 const LOCKED_SQL = sql`coalesce(${catalogEntity.specProperties} -> 'locked' = 'true'::jsonb, false)`;
 
 /** Plan attribute references (the names in `policies/resource_policies/catalog_entity.yaml`) to `catalog_entity` columns or SQL expressions. */
-const ENTITY_PLAN_MAPPER = {
+const entityPlanMapper = (tenantId: string) => ({
   'request.resource.attr.createdBy': catalogEntity.createdById,
   'request.resource.attr.tenantId': catalogEntity.tenantId,
   'request.resource.attr.blueprintId': textPlanTransform(BLUEPRINT_IDENTIFIER_SQL),
-  'request.resource.attr.ownerTeam': textPlanTransform(OWNER_TEAM_SQL),
+  'request.resource.attr.ownerTeam': textPlanTransform(
+    ownerTeamSql(tenantId, sql`${catalogEntity.id}`),
+  ),
   'request.resource.attr.locked': booleanPlanTransform(LOCKED_SQL),
-};
+});
 
 /**
  * Design D11: `PlanResources` for `list`, folded into the page query. A plan
@@ -123,7 +114,7 @@ async function runEntityListPlan(authz: CerbosClient, ctx: CatalogContext): Prom
       id: ctx.actor.id,
       roles: [...(ctx.principal?.roles ?? [])],
       attr: buildAttributes(ctx.tenantId, {
-        teams: [...(ctx.principal?.teams ?? [])],
+        teams: teamsForAuthz(ctx.principal?.teams),
         moderatedBlueprints: [...(ctx.principal?.moderatedBlueprints ?? [])],
       }),
     },
@@ -133,5 +124,5 @@ async function runEntityListPlan(authz: CerbosClient, ctx: CatalogContext): Prom
     },
     action: 'list',
   });
-  return planToFilter(plan, ENTITY_PLAN_MAPPER);
+  return planToFilter(plan, entityPlanMapper(ctx.tenantId));
 }

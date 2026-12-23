@@ -62,10 +62,10 @@ const URL_ATTRIBUTES = ['url.full', 'http.url', 'http.target', 'url.path', 'http
 const SPA_TEMPLATE = '/{spa}';
 
 /**
- * The seventeen route templates whose path carries an identifier (email, invitation id,
- * credential id): the fourteen path templates of the identity routes (design D10, and
- * `DELETE /v1/organization` of change 045 D9) and the three catalog `_user` routes (D12,
- * Resolved decision Q119). `{x}` matches any non-empty segment, percent-encoded or not.
+ * The twenty route templates whose path carries an identifier (email, invitation id,
+ * credential id, team): the fourteen path templates of the identity routes (design D10, and
+ * `DELETE /v1/organization` of change 045 D9), the three catalog `_user` routes (D12,
+ * Resolved decision Q119) and the three team routes (053 D2). `{x}` matches any non-empty segment, percent-encoded or not.
  */
 const ROUTE_TEMPLATES: readonly (readonly string[])[] = [
   '/v1/users/invitations',
@@ -85,11 +85,14 @@ const ROUTE_TEMPLATES: readonly (readonly string[])[] = [
   '/v1/blueprints/_user/entities/{entity}',
   '/v1/blueprints/_user/entities/{entity}/status',
   '/v1/blueprints/_user/entities/{entity}/related',
+  '/v1/teams/{team}',
+  '/v1/teams/{team}/members',
+  '/v1/teams/{team}/members/remove',
 ].map((template) => template.split('/'));
 
 /**
  * Returns the route template of a parsed pathname, or `undefined` when the path is none of
- * the seventeen templates (the catalog routes of other blueprints keep their paths).
+ * the twenty templates (the catalog routes of other blueprints keep their paths).
  */
 export function routeTemplate(pathname: string): string | undefined {
   const segments = pathname.split('/');

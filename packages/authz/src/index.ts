@@ -12,6 +12,7 @@ export {
   CERBOS_PRINCIPAL_ATTRIBUTE_KEYS,
   CERBOS_RESOURCE_ATTRIBUTE_KEYS,
   buildAttributes,
+  teamsForAuthz,
 } from './attributes.js';
 export { resolveEffectiveOwnerTeam } from './ownership-resolution.js';
 export type {
@@ -21,5 +22,5 @@ export type {
 } from './ownership-resolution.js';
 export { planToFilter } from './plan-filter.js';
 export type { PlanColumnMapper, PlanFilter, QueryPlan } from './plan-filter.js';
-export { redactUnreadable } from './redaction.js';
+export { MAX_RESOURCES_PER_CHECK, redactUnreadable } from './redaction.js';
 export type { RedactionCandidate, RedactionResult, RedactUnreadableInput } from './redaction.js';

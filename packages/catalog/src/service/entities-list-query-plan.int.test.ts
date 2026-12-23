@@ -291,4 +291,162 @@ describe('entities.list query-plan mapper (task 23.3, Q34, D11)', () => {
       );
     expect(outcome).toEqual({ rejected: true });
   });
+
+  describe('an owner that is not an entity of `_team` is a team nobody belongs to (053 task 3.1, design D6)', () => {
+    /** As `newTenant`, where the squad `platform` owns `squad-1` through a planted `ownerTeam` that targets `squad`. */
+    async function squadTenant(): Promise<string> {
+      const tenantId = await newTenant();
+      const admin = ctx(tenantId, 'admin-1', ADMIN);
+      const ownerTeam = { title: { en: 'Owner team' }, target: '_team' };
+      await blueprints.create(admin, blueprintInput('squad'));
+      await seed.create(admin, { blueprint: 'squad', identifier: 'platform', title: 'platform' });
+      await blueprints.create(admin, blueprintInput('legacy', { relations: { ownerTeam } }));
+      // The API refuses this target (053 task 3.2), so it is planted in the stored row.
+      const planted = await ownerDb.$client.query(
+        `update catalog_relation_definition d set target_blueprint_id = squad.id
+         from catalog_blueprint squad, catalog_blueprint source
+         where d.tenant_id = $1 and d.identifier = 'ownerTeam' and d.source_blueprint_id = source.id
+           and source.tenant_id = $1 and source.identifier = 'legacy'
+           and squad.tenant_id = $1 and squad.identifier = 'squad'`,
+        [tenantId],
+      );
+      expect(planted.rowCount, 'precondition: one relation definition planted').toBe(1);
+      const create = (identifier: string, relations: Record<string, string>) =>
+        seed.create(admin, {
+          blueprint: 'legacy',
+          identifier,
+          title: identifier,
+          spec: { properties: {}, relations },
+        });
+      await create('squad-1', { ownerTeam: 'platform' });
+      await create('squad-unowned', {});
+      return tenantId;
+    }
+
+    const member: Principal = { roles: ['member'], teams: ['platform'] };
+
+    /** What the cross-blueprint search returns for a prefix; only `legacy` rows match `squad-`. */
+    async function searched(tenantId: string, plan: FakePlan, q = 'squad-'): Promise<string[]> {
+      const entities = createEntityService({ pool, authz: withPlan(real, plan) });
+      const found = await entities.search(ctx(tenantId, 'lister', member), { q });
+      return found.items.map((item) => item.identifier).sort();
+    }
+
+    it.each([
+      ['in', ['platform']],
+      ['eq', 'platform'],
+    ])(
+      'An owner with the name of a team: a plan `ownerTeam %s` the team lists and finds nothing of it',
+      async (operator, value) => {
+        const tenantId = await squadTenant();
+        const plan = conditional({ operator, operands: [attr('ownerTeam'), { value }] });
+
+        expect(await identifiers(tenantId, member, 'legacy', plan)).toEqual([]);
+        expect(await searched(tenantId, plan)).toEqual([]);
+        // Control: an owner in `_team` still opens its rows to its members.
+        expect(await identifiers(tenantId, member, 'service', plan)).toEqual([
+          'platform-1',
+          'platform-2',
+        ]);
+      },
+    );
+
+    it('An owner with the name of a team: a plan for the entities without an owner never includes it', async () => {
+      const tenantId = await squadTenant();
+      const unowned = conditional({
+        operator: 'isSet',
+        operands: [attr('ownerTeam'), { value: false }],
+      });
+      expect(await identifiers(tenantId, member, 'legacy', unowned)).toEqual(['squad-unowned']);
+      expect(await searched(tenantId, unowned)).toEqual(['squad-unowned']);
+
+      const owned = conditional({
+        operator: 'isSet',
+        operands: [attr('ownerTeam'), { value: true }],
+      });
+      expect(await identifiers(tenantId, member, 'legacy', owned)).toEqual(['squad-1']);
+    });
+
+    it('An owner with the name of a team: an administrator still lists it (real plan)', async () => {
+      const tenantId = await squadTenant();
+      expect(await identifiers(tenantId, ADMIN, 'legacy')).toEqual(['squad-1', 'squad-unowned']);
+    });
+
+    it('A team with the name of the fixed owner: a plan `ownerTeam in` the teams of the caller finds nothing through it', async () => {
+      const tenantId = await squadTenant();
+      const admin = ctx(tenantId, 'admin-1', ADMIN);
+      await seed.create(
+        { tenantId, actor: { type: 'system', id: 'query-plan-seed' }, principal: ADMIN },
+        { blueprint: '_team', identifier: '_', title: '_' },
+      );
+      await seed.create(admin, { blueprint: 'squad', identifier: '_', title: '_' });
+      for (const [blueprint, identifier] of [
+        ['legacy', 'squad-fixed'],
+        ['service', 'fixed-1'],
+      ] as const) {
+        await seed.create(admin, {
+          blueprint,
+          identifier,
+          title: identifier,
+          spec: { properties: {}, relations: { ownerTeam: '_' } },
+        });
+      }
+
+      // Answers as a policy on the team would: with the teams that the request itself carries.
+      const sentTeams: unknown[] = [];
+      const teamPolicy = new Proxy(real, {
+        get(target, prop) {
+          if (prop === 'planResources') {
+            return (request: { principal: { attr: { teams: string[] } } }) => {
+              const { teams } = request.principal.attr;
+              sentTeams.push(teams);
+              return withPlan(
+                real,
+                conditional({ operator: 'in', operands: [attr('ownerTeam'), { value: teams }] }),
+              ).planResources(request as never);
+            };
+          }
+          const value: unknown = Reflect.get(target, prop, target);
+          return typeof value === 'function'
+            ? (value as (...args: unknown[]) => unknown).bind(target)
+            : value;
+        },
+      });
+      const entities = createEntityService({ pool, authz: teamPolicy });
+      const who = ctx(tenantId, 'lister', { roles: ['member'], teams: ['_', 'platform'] });
+      const listed = async (blueprint: string) =>
+        (await entities.list(who, { blueprint })).items.map((item) => item.identifier).sort();
+
+      // `platform`, the other team of the caller, keeps working.
+      expect(await listed('service')).toEqual(['platform-1', 'platform-2']);
+      expect(await listed('legacy')).toEqual([]);
+      expect((await entities.search(who, { q: 'squad-' })).items).toEqual([]);
+      expect(sentTeams).toEqual([['platform'], ['platform'], ['platform']]);
+    });
+
+    it('a stored `ownerTeam` that is many: a plan on the team finds nothing, and an administrator still lists it', async () => {
+      const tenantId = await squadTenant();
+      const planted = await ownerDb.$client.query(
+        `update catalog_relation_definition d set many = true
+         from catalog_blueprint source
+         where d.tenant_id = $1 and d.identifier = 'ownerTeam' and d.source_blueprint_id = source.id
+           and source.tenant_id = $1 and source.identifier = 'deployment'`,
+        [tenantId],
+      );
+      expect(planted.rowCount, 'precondition: one relation definition planted').toBe(1);
+      expect(await identifiers(tenantId, ADMIN, 'deployment')).toEqual(['deploy-1']);
+
+      const unowned = conditional({
+        operator: 'isSet',
+        operands: [attr('ownerTeam'), { value: false }],
+      });
+      expect(await identifiers(tenantId, member, 'deployment', unowned)).toEqual([]);
+      const team = conditional({
+        operator: 'in',
+        operands: [attr('ownerTeam'), { value: ['platform'] }],
+      });
+      expect(await identifiers(tenantId, member, 'deployment', team)).toEqual([]);
+      expect(await searched(tenantId, team, 'deploy-')).toEqual([]);
+    });
+  });
 });

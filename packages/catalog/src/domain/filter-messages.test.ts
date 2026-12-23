@@ -1,5 +1,5 @@
 /**
- * Task 2.9 of openspec/changes/005-search-and-query: "No message repeats a
+ * Task 2.9 of openspec/changes/archive/2026-12-23-005-search-and-query: "No message repeats a
  * value or an unknown name". One row for every refusal of `./filter.js`, each
  * with a marker in the place the caller controls. The path is a pointer of
  * known keys and indexes, and a limit carries its name only.

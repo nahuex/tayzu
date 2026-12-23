@@ -45,6 +45,7 @@ import { sidebarBlueprintsQuery, systemLast } from '../app/blueprint-sidebar.js'
 import { isAddressableIdentifier } from '../catalog/columns.js';
 import { currentLocale, localizedText, type Locale } from '../i18n/i18n.js';
 import { CatalogIcon } from '../lib/icons/catalog-icon.js';
+import { useDebouncedValue } from '../lib/use-debounced-value.js';
 
 import {
   MIN_QUERY_LENGTH,
@@ -168,20 +169,6 @@ function SearchDialog({
       />
     </CommandDialog>
   );
-}
-
-/** `value` once it has stayed the same for `delay` milliseconds. */
-function useDebouncedValue<T>(value: T, delay: number): T {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setDebounced(value);
-    }, delay);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [value, delay]);
-  return debounced;
 }
 
 /** The blueprints whose identifier or localized title holds `query`, any case. */

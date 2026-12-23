@@ -229,6 +229,37 @@ export const SPANS: readonly SpanContract[] = [
     conditionalAttributes: [],
   },
   {
+    // 053-teams-and-membership design, Observability contract.
+    name: 'catalog.team.create',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.team.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.team.update',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.team.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.team.delete',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.team.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.team.member.add',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.team.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.team.member.remove',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.team.identifier'],
+    conditionalAttributes: [],
+  },
+  {
     name: 'catalog.schema.compile',
     kind: 'child',
     requiredAttributes: ['tayzu.catalog.blueprint.identifier', 'tayzu.catalog.blueprint.version'],
@@ -380,6 +411,30 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
     ],
   },
   {
+    // 053 design, Observability contract: `entity.id` is the internal id, never the email.
+    name: 'catalog.security.team_membership_changed',
+    severity: 'WARN',
+    attributes: [
+      sharedAttributeKeys.tenantId,
+      sharedAttributeKeys.actorType,
+      sharedAttributeKeys.actorId,
+      'tayzu.catalog.team.identifier',
+      'tayzu.catalog.team.change',
+      'tayzu.catalog.entity.id',
+    ],
+  },
+  {
+    name: 'catalog.security.team_deleted',
+    severity: 'WARN',
+    attributes: [
+      sharedAttributeKeys.tenantId,
+      sharedAttributeKeys.actorType,
+      sharedAttributeKeys.actorId,
+      'tayzu.catalog.team.identifier',
+      'tayzu.catalog.team.members_removed',
+    ],
+  },
+  {
     name: 'catalog.internal_error',
     severity: 'ERROR',
     attributes: [
@@ -416,8 +471,8 @@ export const SLIS: { readonly availability: SliDefinition; readonly latency: Sli
 };
 
 /**
- * design.md, "Sampling exemption": `catalog.audit.mutation`, both
- * `catalog.security.*` events, and the two counters T5b alerts on MUST be
+ * design.md, "Sampling exemption": `catalog.audit.mutation`, every
+ * `catalog.security.*` event, and the two counters T5b alerts on MUST be
  * exempt from sampling and from filter or drop rules in any downstream
  * telemetry pipeline. `catalog.internal_error` is deliberately not named
  * here (it is not part of design.md's sampling-exemption paragraph).
@@ -426,6 +481,8 @@ export const SAMPLING_EXEMPT_SIGNALS: readonly string[] = [
   'catalog.audit.mutation',
   'catalog.security.context_rejected',
   'catalog.security.reserved_identifier_denied',
+  'catalog.security.team_membership_changed',
+  'catalog.security.team_deleted',
   'tayzu.catalog.context.rejections',
   'tayzu.catalog.validation.failures',
 ];

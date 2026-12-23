@@ -1,5 +1,5 @@
 /**
- * Unit test for task 2.9 of openspec/changes/005-search-and-query (design D6):
+ * Unit test for task 2.9 of openspec/changes/archive/2026-12-23-005-search-and-query (design D6):
  * `./filter.ts` "imports nothing of the server, so the app uses it too through
  * `@tayzu/catalog/filter`". It reaches relative modules only: no package, no
  * `node:` module and no Node global, in itself or in any module it reaches.

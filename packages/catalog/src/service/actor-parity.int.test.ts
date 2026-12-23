@@ -253,11 +253,13 @@ import {
   selectChangeEventActors,
 } from './__fixtures__/entity-b-test-helpers.js';
 import { customizationServices } from './__fixtures__/customization-services.js';
+import { answer, teamSeeds } from './__fixtures__/team-test-helpers.js';
 import { finishedLogRecords } from './__fixtures__/telemetry-assertions.js';
 import type { CatalogContext } from '../domain/context.js';
 import type { CatalogErrorCode } from '../domain/errors.js';
 import { createBlueprintService, type BlueprintService } from './blueprints.js';
 import { createEntityService, type EntityService } from './entities.js';
+import { createTeamService } from './teams.js';
 
 function registeredHarness(): TelemetryTestHarness {
   if ('error' in registration) {
@@ -951,6 +953,132 @@ describe('actor parity and the audit trail (task 8.10; spec "Actor attribution a
 
       for (const kind of ACTOR_KINDS) {
         expect(await run(kind, principal), kind).toEqual(asUser);
+      }
+    });
+  });
+
+  /**
+   * 053 task 7.1 (design D2): the system writes a team on behalf of the caller, so these
+   * operations are not in the matrix above. Each actor type runs the same ones with the same
+   * roles, and the answers, what is stored, the change events and the security events are
+   * compared. Only a person has a step-up to do, and that is over HTTP.
+   */
+  describe('the five operations on teams behave the same for every actor type (053 task 7.1)', () => {
+    async function run(kind: ActorKind, principal: NonNullable<CatalogContext['principal']>) {
+      const seeds = teamSeeds(pool, db);
+      const tenantId = await seeds.newTenant('payments');
+      const person = await seeds.seedPerson(tenantId, { teams: ['payments'] });
+      const disabled = await seeds.seedPerson(tenantId, { status: 'Disabled' });
+      const seeded = await countChangeEventsForTenant(db, tenantId);
+      await harness.reset();
+
+      const c: CatalogContext = { tenantId, actor: actorFor(kind), principal };
+      const teams = createTeamService({ pool, authz });
+      const platform = { team: 'platform', user: person };
+      const answers: Record<string, unknown> = {};
+      for (const [name, call] of [
+        ['create', () => teams.create(c, { identifier: 'platform', title: 'Platform' })],
+        ['create again', () => teams.create(c, { identifier: 'platform', title: 'Platform' })],
+        ['update', () => teams.update(c, { team: 'payments', title: 'New', expectedVersion: 1 })],
+        [
+          'update stale',
+          () => teams.update(c, { team: 'payments', title: 'Newer', expectedVersion: 1 }),
+        ],
+        ['add', () => teams.addMember(c, platform)],
+        ['add again', () => teams.addMember(c, platform)],
+        ['add a disabled person', () => teams.addMember(c, { ...platform, user: disabled })],
+        ['remove', () => teams.removeMember(c, platform)],
+        ['remove again', () => teams.removeMember(c, platform)],
+        ['delete', () => teams.delete(c, { team: 'payments' })],
+        ['delete again', () => teams.delete(c, { team: 'payments' })],
+      ] as const) {
+        const result = call();
+        answers[name] = { ...(await answer(result)), output: await result.catch(() => null) };
+      }
+
+      const stored = {
+        payments: await seeds.storedTeam(tenantId, 'payments'),
+        platform: await seeds.storedTeam(tenantId, 'platform'),
+        person: await seeds.storedPerson(tenantId, person),
+      };
+      const { rows: changes } = await db.$client.query(
+        `select action, resource_identifier, actor_type, actor_id, on_behalf_of_type, on_behalf_of_id
+           from catalog_change_event where tenant_id = $1 order by seq offset $2`,
+        [tenantId, seeded],
+      );
+      const events = [...harness.logExporter.getFinishedLogRecords()]
+        .filter(({ eventName }) => eventName?.startsWith('catalog.security.') === true)
+        .map(({ eventName, attributes }) => ({
+          eventName,
+          attributes: { ...attributes, 'tayzu.catalog.entity.id': undefined },
+        }));
+
+      // The tenant, the people, the actor and the times differ between two runs.
+      const text = JSON.stringify({ answers, stored, changes, events })
+        .replaceAll(tenantId, 'tenant')
+        .replaceAll(person, 'person')
+        .replaceAll(disabled, 'disabled')
+        .replaceAll(`"${actorFor(kind).id}"`, '"actor"')
+        .replaceAll(`"${kind}"`, '"actor-type"')
+        .replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, 'time');
+      return JSON.parse(text) as {
+        answers: Record<string, { code: string }>;
+        changes: Record<string, unknown>[];
+        events: { eventName: string; attributes: Record<string, unknown> }[];
+      };
+    }
+
+    it('by an administrator', async () => {
+      const asUser = await run('user', ADMIN_PRINCIPAL);
+
+      // Not vacuous: each call has its answer, and each write says who asked for it.
+      expect(Object.values(asUser.answers).map(({ code }) => code)).toEqual([
+        'ok',
+        'CATALOG_ALREADY_EXISTS',
+        'ok',
+        'CATALOG_VERSION_CONFLICT',
+        'ok',
+        'ok',
+        'CATALOG_VALIDATION_FAILED',
+        'ok',
+        'ok',
+        'ok',
+        'CATALOG_NOT_FOUND',
+      ]);
+      expect(asUser.changes.length).toBeGreaterThanOrEqual(5);
+      for (const change of asUser.changes) {
+        expect(change).toMatchObject({
+          actor_type: 'system',
+          on_behalf_of_type: 'actor-type',
+          on_behalf_of_id: 'actor',
+        });
+      }
+      expect(asUser.events.map(({ eventName }) => eventName)).toEqual([
+        'catalog.security.team_membership_changed',
+        'catalog.security.team_membership_changed',
+        'catalog.security.team_deleted',
+      ]);
+      for (const { attributes } of asUser.events) {
+        expect(attributes).toMatchObject({
+          'tayzu.actor.type': 'actor-type',
+          'tayzu.actor.id': 'actor',
+        });
+      }
+
+      for (const kind of ACTOR_KINDS) {
+        expect(await run(kind, ADMIN_PRINCIPAL), kind).toEqual(asUser);
+      }
+    });
+
+    it('by a member, who is refused each one', async () => {
+      const asUser = await run('user', { roles: ['member'] });
+
+      expect(new Set(Object.values(asUser.answers).map(({ code }) => code))).toEqual(
+        new Set(['AUTH_FORBIDDEN']),
+      );
+      expect(asUser.changes).toEqual([]);
+      for (const kind of ACTOR_KINDS) {
+        expect(await run(kind, { roles: ['member'] }), kind).toEqual(asUser);
       }
     });
   });

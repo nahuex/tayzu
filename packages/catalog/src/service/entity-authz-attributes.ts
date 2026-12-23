@@ -8,16 +8,49 @@
  * applies and the handler answers `CATALOG_NOT_FOUND`.
  */
 import { resolveEffectiveOwnerTeam, type OwnershipConfig } from '@tayzu/authz';
-import { sql } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import type { PoolClient } from 'pg';
 
 import type { CatalogContext } from '../domain/context.js';
 import { AuthorizationError } from '../domain/errors.js';
+import {
+  BLUEPRINT_IDENTIFIER_PATTERN,
+  GUARDED_IDENTIFIER_PLACEHOLDER,
+  OWNER_TEAM_RELATION,
+  TEAM_BLUEPRINT_IDENTIFIER,
+  guardIdentifier,
+} from '../domain/identifiers.js';
 import { inputString } from './pipeline.js';
 
-/** The relation naming an entity's direct owner team. */
-const OWNER_TEAM_RELATION = 'ownerTeam';
+/**
+ * Whether the relation definition `d` can name an owner: single, and of `_team` (053
+ * design D6). The subquery depends on no row, so PostgreSQL runs it once per query.
+ */
+const namesOneTeamSql = (tenantId: string): SQL => sql`(
+  not d.many and d.target_blueprint_id = (
+    select b.id from catalog_blueprint b
+    where b.tenant_id = ${tenantId} and b.identifier = ${TEAM_BLUEPRINT_IDENTIFIER}
+  )
+)`;
+
+/**
+ * The `ownerTeam` attribute of the stored entity `entityId`, for one check and for the
+ * plan of a list: NULL without an owner, and the fixed `_`, which nobody belongs to,
+ * when the owner is not one team (053 design D6).
+ */
+export const ownerTeamSql = (tenantId: string, entityId: SQL): SQL => sql`(
+  select case when ${namesOneTeamSql(tenantId)} then t.identifier
+    else ${GUARDED_IDENTIFIER_PLACEHOLDER} end
+  from catalog_entity_relation r
+  join catalog_relation_definition d
+    on d.tenant_id = r.tenant_id and d.id = r.relation_definition_id
+  join catalog_entity t on t.tenant_id = r.tenant_id and t.id = r.target_entity_id
+  where r.tenant_id = ${tenantId} and r.source_entity_id = ${entityId}
+    and r.scope = 'spec' and d.identifier = ${OWNER_TEAM_RELATION}
+  order by r.position
+  limit 1
+)`;
 
 /**
  * Optional ownership resolution (Q137). The default is the `ownerTeam` direct
@@ -36,6 +69,7 @@ const DEFAULT_OWNERSHIP: EntityOwnershipOptions = {
 export type EntityAuthzAttributes = Readonly<Record<string, string | number | boolean>>;
 
 interface EntityAuthzRow extends Record<string, unknown> {
+  readonly id: string;
   readonly tenant_id: string;
   readonly created_by_id: string;
   readonly locked: unknown;
@@ -65,6 +99,35 @@ function toAttributes(params: {
   return attributes;
 }
 
+/** The authorization rows of the entities `e`, of the blueprint `b`, that `filter` selects. */
+async function selectAuthzRows(
+  client: PoolClient,
+  tenantId: string,
+  filter: SQL,
+): Promise<readonly EntityAuthzRow[]> {
+  const result = await drizzle(client).execute<EntityAuthzRow>(sql`
+    select e.id, e.tenant_id, e.created_by_id, e.spec_properties -> 'locked' as locked,
+      ${ownerTeamSql(tenantId, sql`e.id`)} as owner_team
+    from catalog_entity e
+    join catalog_blueprint b on b.tenant_id = e.tenant_id and b.id = e.blueprint_id
+    where e.tenant_id = ${tenantId} and ${filter}
+  `);
+  return result.rows;
+}
+
+function storedAttributes(
+  row: EntityAuthzRow,
+  ownership: EntityOwnershipOptions | undefined,
+): EntityAuthzAttributes {
+  return toAttributes({
+    ownerTeam: row.owner_team ?? undefined,
+    createdBy: row.created_by_id,
+    locked: row.locked,
+    tenantId: row.tenant_id,
+    ownership,
+  });
+}
+
 /** The stored attributes of an existing entity, or `undefined` when it is not visible. */
 export async function loadEntityAuthzAttributes(params: {
   readonly ctx: CatalogContext;
@@ -73,35 +136,29 @@ export async function loadEntityAuthzAttributes(params: {
   readonly ownership?: EntityOwnershipOptions;
 }): Promise<EntityAuthzAttributes | undefined> {
   const { ctx, client, input, ownership } = params;
-  const tx = drizzle(client);
-  const result = await tx.execute<EntityAuthzRow>(sql`
-    select e.tenant_id, e.created_by_id, e.spec_properties -> 'locked' as locked,
-      (
-        select t.identifier
-        from catalog_entity_relation r
-        join catalog_relation_definition d
-          on d.tenant_id = r.tenant_id and d.id = r.relation_definition_id
-        join catalog_entity t on t.tenant_id = r.tenant_id and t.id = r.target_entity_id
-        where r.tenant_id = e.tenant_id and r.source_entity_id = e.id
-          and r.scope = 'spec' and d.identifier = ${OWNER_TEAM_RELATION}
-        order by r.position
-        limit 1
-      ) as owner_team
-    from catalog_entity e
-    join catalog_blueprint b on b.tenant_id = e.tenant_id and b.id = e.blueprint_id
-    where e.tenant_id = ${ctx.tenantId}
-      and b.identifier = ${inputString(input, 'blueprint')}
-      and e.identifier = ${inputString(input, 'identifier')}
-  `);
-  const row = result.rows[0];
-  if (row === undefined) return undefined;
-  return toAttributes({
-    ownerTeam: row.owner_team ?? undefined,
-    createdBy: row.created_by_id,
-    locked: row.locked,
-    tenantId: row.tenant_id,
-    ownership,
-  });
+  const [row] = await selectAuthzRows(
+    client,
+    ctx.tenantId,
+    sql`b.identifier = ${inputString(input, 'blueprint')}
+      and e.identifier = ${inputString(input, 'identifier')}`,
+  );
+  return row && storedAttributes(row, ownership);
+}
+
+/** The same for many entities, by internal id. One that is not visible is not in the answer. */
+export async function loadEntityAuthzAttributesByIds(params: {
+  readonly ctx: CatalogContext;
+  readonly client: PoolClient;
+  readonly entityIds: readonly string[];
+  readonly ownership?: EntityOwnershipOptions;
+}): Promise<ReadonlyMap<string, EntityAuthzAttributes>> {
+  const { ctx, client, entityIds, ownership } = params;
+  const rows = await selectAuthzRows(
+    client,
+    ctx.tenantId,
+    sql`e.id = any(${sql.param([...entityIds])}::uuid[])`,
+  );
+  return new Map(rows.map((row) => [row.id, storedAttributes(row, ownership)]));
 }
 
 /**
@@ -128,13 +185,37 @@ export async function assertAuthorizedStateUnchanged(params: {
   }
 }
 
-/** The attributes of the entity a `create` is about to write, read defensively from the untrusted input. */
-export function newEntityAuthzAttributes(params: {
+/** Whether `ownerTeam` of the blueprint that `input` names is one team. No such relation: it is not. */
+async function inputNamesOneTeam(
+  ctx: CatalogContext,
+  client: PoolClient,
+  input: unknown,
+): Promise<boolean> {
+  // Shape-guarded: no blueprint is called `_`, so a value that is not an identifier finds nothing.
+  const blueprint = guardIdentifier(inputString(input, 'blueprint'), BLUEPRINT_IDENTIFIER_PATTERN);
+  const result = await drizzle(client).execute<{ names_one_team: boolean | null }>(sql`
+    select ${namesOneTeamSql(ctx.tenantId)} as names_one_team
+    from catalog_relation_definition d
+    join catalog_blueprint source
+      on source.tenant_id = d.tenant_id and source.id = d.source_blueprint_id
+    where d.tenant_id = ${ctx.tenantId} and source.identifier = ${blueprint}
+      and d.identifier = ${OWNER_TEAM_RELATION}
+  `);
+  return result.rows[0]?.names_one_team === true;
+}
+
+/**
+ * The attributes of the entity a write is about to create or hand over, read
+ * defensively from the untrusted input. `withClient` lends a connection of the
+ * tenant, and is called only when the input names an owner.
+ */
+export async function newEntityAuthzAttributes(params: {
   readonly ctx: CatalogContext;
   readonly input: unknown;
+  readonly withClient: (read: (client: PoolClient) => Promise<boolean>) => Promise<boolean>;
   readonly ownership?: EntityOwnershipOptions;
-}): EntityAuthzAttributes {
-  const { ctx, input, ownership } = params;
+}): Promise<EntityAuthzAttributes> {
+  const { ctx, input, withClient, ownership } = params;
   const spec = readRecord(input, 'spec');
   const properties = readRecord(spec, 'properties');
   const relations = readRecord(spec, 'relations');
@@ -144,8 +225,10 @@ export function newEntityAuthzAttributes(params: {
       : undefined;
   // Fail closed (design Q53): an owner that is not a single identifier is never "no owner".
   if (owner !== undefined && typeof owner !== 'string') throw new AuthorizationError();
+  const counts =
+    owner === undefined || (await withClient((client) => inputNamesOneTeam(ctx, client, input)));
   return toAttributes({
-    ownerTeam: owner,
+    ownerTeam: counts ? owner : GUARDED_IDENTIFIER_PLACEHOLDER,
     createdBy: ctx.actor.id,
     locked:
       properties !== undefined && Object.hasOwn(properties, 'locked')

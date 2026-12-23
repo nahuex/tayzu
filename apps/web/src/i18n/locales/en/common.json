@@ -78,5 +78,107 @@
       "text": "Use 1 to 280 characters.",
       "endsAt": "Enter a complete date and time."
     }
+  },
+  "teams": {
+    "title": "Teams",
+    "description": "Teams own what is in the catalog. The members of a team can edit what it owns.",
+    "loading": "Loading teams...",
+    "loadingTeam": "Loading team...",
+    "empty": "No teams yet.",
+    "notAddressable": "This team cannot be opened by URL.",
+    "fields": {
+      "title": "Title",
+      "identifier": "Identifier",
+      "identifierHint": "It cannot be changed later.",
+      "description": "Description",
+      "descriptionHint": "Optional."
+    },
+    "pagination": {
+      "previous": "Previous",
+      "next": "Next"
+    },
+    "create": {
+      "open": "Create team",
+      "title": "Create a team",
+      "confirm": "Create",
+      "cancel": "Cancel",
+      "error": {
+        "limit": "Your organization has the maximum number of teams. Delete one and try again.",
+        "server": "The team could not be created. Try again later."
+      }
+    },
+    "validation": {
+      "title": "Use 1 to 256 characters, on one line.",
+      "identifier": "Use letters without accents, numbers, hyphens or underscores, with no spaces and no \"/\".",
+      "identifierTaken": "A team with this identifier already exists.",
+      "description": "Use up to 500 characters."
+    },
+    "save": "Save",
+    "saved": "The team was saved.",
+    "conflict": "Someone else changed this team while you were editing. Your changes were not saved. Loading the new version replaces what you typed.",
+    "loadNew": "Load the new version",
+    "error": {
+      "load": "The teams could not be loaded. Try again later.",
+      "loadTeam": "The team could not be loaded. Try again later.",
+      "save": "The team could not be saved. Try again later.",
+      "forbidden": "You do not have permission to manage teams.",
+      "notFound": "This team no longer exists.",
+      "busy": "Someone else changed this at the same time. Try again.",
+      "rateLimited": "Too many requests. Wait a moment and try again."
+    },
+    "members": {
+      "title": "Members",
+      "person": "Person",
+      "state": "Status",
+      "actions": "Actions",
+      "status": {
+        "Staged": "Not invited yet",
+        "Invited": "Invited",
+        "Active": "Active",
+        "Disabled": "Disabled"
+      },
+      "loading": "Loading members...",
+      "empty": "Nobody is in this team yet.",
+      "remove": "Remove {{name}}",
+      "added": "{{name}} is now in the team.",
+      "removed": "{{name}} is no longer in the team.",
+      "error": {
+        "load": "The members could not be loaded. Try again later.",
+        "remove": "The person could not be removed. Try again later.",
+        "notFound": "This person or this team no longer exists."
+      }
+    },
+    "add": {
+      "open": "Add person",
+      "title": "Add a person",
+      "description": "Members can edit everything the team owns.",
+      "search": "Search by name or email",
+      "people": "People",
+      "loading": "Searching...",
+      "adding": "Adding {{name}}...",
+      "empty": "Nobody to add matches.",
+      "more": "More people match. Keep typing to find them.",
+      "cancel": "Cancel",
+      "error": {
+        "limit": "This person is in the maximum number of teams.",
+        "notAllowed": "This person cannot be in a team.",
+        "search": "The search failed. Try again later.",
+        "server": "The person could not be added. Try again later."
+      }
+    },
+    "delete": {
+      "open": "Delete team",
+      "title": "Delete this team?",
+      "description": "The team is deleted permanently and its members leave it.",
+      "confirm": "Delete",
+      "cancel": "Cancel",
+      "blocked": "This team cannot be deleted because some entities still name it.",
+      "referrers": "Entities that name it",
+      "notVisible": "+{{count}} not visible",
+      "error": {
+        "limit": "This team has too many members to be deleted at once. Remove some of them and try again.",
+        "server": "The team could not be deleted. Try again later."
+      }
+    }
   }
 }

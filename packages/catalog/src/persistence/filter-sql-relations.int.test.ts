@@ -25,7 +25,16 @@ import {
   randomTenantId,
   type TestDb,
 } from '../service/__fixtures__/blueprint-test-helpers.js';
-import { and, or, render, runFilter, select } from './__fixtures__/filter-sql-helpers.js';
+import {
+  and,
+  nodesOf,
+  or,
+  render,
+  runFilter,
+  select,
+  worstPlan,
+  type PlanNode,
+} from './__fixtures__/filter-sql-helpers.js';
 import {
   seedCatalog,
   type CatalogSeed,
@@ -327,6 +336,122 @@ it('a dense graph: 30 entities related to each other, 15 hops, under a second', 
     expect(performance.now() - start).toBeLessThan(1000);
     expect(found).toEqual([...names].sort());
   }
+});
+
+/**
+ * The entities a relation rule starts from, and each step of a path, are read
+ * once, whatever plan PostgreSQL chooses. The last step is free: it is the one
+ * that meets the results, and may run once for each of them.
+ */
+describe('the start and each step are read once, with the worst plan', () => {
+  let world: World;
+
+  beforeAll(async () => {
+    // Four of each, so that a step has several rows to repeat the one before it for.
+    const four = (name: string, relations: (index: number) => EntitySeed['relations']) =>
+      Object.fromEntries(
+        [0, 1, 2, 3].map((index) => [`${name}-${String(index)}`, { relations: relations(index) }]),
+      );
+    world = await seedCatalog(owner, {
+      domain: four('dom', () => ({})),
+      system: four('sys', (index) => ({ domain: `dom-${String(index)}` })),
+      service: four('svc', (index) => ({
+        system: `sys-${String(index)}`,
+        dependsOn: [0, 1, 2, 3].filter((other) => other !== index).map((id) => `svc-${String(id)}`),
+      })),
+      deployment: four('dep', (index) => ({ service: `svc-${String(index)}` })),
+    });
+  });
+
+  /** The conditions of one node name it: the values of a filter are constants in its plan. */
+  const names = (node: PlanNode, value: string) =>
+    JSON.stringify({ ...node, Plans: [] }).includes(value);
+
+  const reads = (plan: PlanNode, wanted: (node: PlanNode) => boolean) =>
+    nodesOf(plan)
+      .filter((node) => node['Relation Name'] !== undefined && wanted(node))
+      .map((node) => node['Actual Loops']);
+
+  /** What a node runs itself, without the InitPlans, which run apart. */
+  const ownNodes = (node: PlanNode): PlanNode[] => [
+    node,
+    ...(node.Plans ?? [])
+      .filter((child) => child['Parent Relationship'] !== 'InitPlan')
+      .flatMap(ownNodes),
+  ];
+
+  /** The times a step ran: the top nodes that read its relation and none of a later step. */
+  function runsOf(node: PlanNode, step: string, later: string[]): number[] {
+    const own = ownNodes(node);
+    const has = (name: string) => own.some((item) => names(item, `'${name}'`));
+    if (has(step) && !later.some(has)) return [node['Actual Loops']];
+    return (node.Plans ?? []).flatMap((child) => runsOf(child, step, later));
+  }
+
+  function expectOnce(loops: number[], what: string): void {
+    expect(loops.length, `the plan does not read ${what}`).toBeGreaterThan(0);
+    expect(new Set(loops), `times it reads ${what}`).toEqual(new Set([1]));
+  }
+
+  const deep = hops('dependsOn', 3);
+
+  /** The rule, the entity it starts from, and the relations of its path in the order it walks them. */
+  it.each<[string, string, object, string, string[]]>([
+    [
+      'a path of two steps with fromBlueprint',
+      'system',
+      path(['service', 'system'], 'dep-0', 'deployment'),
+      'dep-0',
+      ['service', 'system'],
+    ],
+    [
+      'a path of three steps with fromBlueprint',
+      'domain',
+      path(['service', 'system', 'domain'], 'dep-0', 'deployment'),
+      'dep-0',
+      ['service', 'system', 'domain'],
+    ],
+    [
+      'maxHops in the middle of a path with fromBlueprint',
+      'system',
+      path(['service', deep, 'system'], 'dep-0', 'deployment'),
+      'dep-0',
+      ['service', 'dependsOn', 'system'],
+    ],
+    [
+      'maxHops alone with fromBlueprint',
+      'service',
+      path([deep], 'svc-0', 'service'),
+      'svc-0',
+      ['dependsOn'],
+    ],
+    ['relatedTo downstream', 'service', relatedTo('system', 'sys-0', downstream), 'sys-0', []],
+    ['relatedTo upstream', 'system', relatedTo('service', 'svc-0', upstream), 'svc-0', []],
+    [
+      'a path without fromBlueprint',
+      'deployment',
+      path(['service', 'system', 'domain'], 'dom-0'),
+      'dom-0',
+      ['domain', 'system', 'service'],
+    ],
+    ['a relation', 'service', relation('system', '=', 'sys-0'), 'sys-0', []],
+  ])('%s', async (_name, blueprint, rule, start, steps) => {
+    const plan = await worstPlan(app, world, blueprint, and(rule));
+    expectOnce(
+      reads(plan, (node) => names(node, start)),
+      'the entities it starts from',
+    );
+    // The start of these rules is the only thing that reads a blueprint.
+    if ('blueprint' in rule || JSON.stringify(rule).includes('fromBlueprint')) {
+      expectOnce(
+        reads(plan, (node) => node['Relation Name'] === 'catalog_blueprint'),
+        'the blueprint it starts from',
+      );
+    }
+    for (const [index, step] of steps.slice(0, -1).entries()) {
+      expectOnce(runsOf(plan, step, steps.slice(index + 1)), `the step ${step}`);
+    }
+  });
 });
 
 it('every name and value of a relation rule is a parameter', async () => {

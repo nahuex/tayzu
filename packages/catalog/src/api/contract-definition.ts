@@ -4,8 +4,9 @@
  * schema, the routes mirror design D11's table exactly (percent-encoding an
  * entity identifier containing `/` only matters once an actual HTTP
  * transport exists, from 002 onward -- there is none in 001, design D2), and
- * the three high-risk leaves (`blueprints.update`, `blueprints.delete`,
- * `entities.delete`) carry `x-tayzu-risk: high`.
+ * the high-risk leaves (`blueprints.update`, `blueprints.delete`,
+ * `entities.delete`, and `teams.delete`, `teams.addMember` and
+ * `teams.removeMember` of 053 design D2) carry `x-tayzu-risk: high`.
  *
  * The context (`tenantId`, `actor`) is host-supplied only and never a field
  * of any input schema here (design D3). `./contract.ts`'s `checkContract`
@@ -33,7 +34,8 @@
  * preprocess pipe's "input" JSON Schema to its wrapped object schema (not to
  * "any"), so the renamed field still satisfies `checkParamsSchema`.
  *
- * The customization operations (047 design D4 to D6) are the exception to the
+ * The customization operations (047 design D4 to D6) and the ones on teams (053
+ * design D2) are the exception to the
  * permissive inputs: the objects of their writes are strict, because `z.object`
  * drops an unknown key without telling the caller. Their size and count limits
  * stay in the service, which answers `CATALOG_LIMIT_EXCEEDED`.
@@ -332,6 +334,9 @@ const appearanceOutputSchema = z.object({
   canUpdate: z.boolean(),
 });
 
+/** `../service/teams.ts`'s `TeamMembershipOutput`. */
+const teamMembershipOutputSchema = z.object({ changed: z.boolean() });
+
 // ---------------------------------------------------------------------------
 // Path-parameter bridging (see the module doc comment above)
 // ---------------------------------------------------------------------------
@@ -606,6 +611,24 @@ const setAppearanceInputSchema = z.strictObject({
   expectedVersion: z.number().int().optional(),
 });
 
+const createTeamInputSchema = z.strictObject({
+  identifier: z.string(),
+  title: z.string(),
+  description: z.string().optional(),
+});
+
+/** An operation on one team: path `{team}`. */
+const teamInputSchema = z.strictObject({ team: z.string() });
+
+const updateTeamInputSchema = teamInputSchema.extend({
+  title: z.string(),
+  description: z.string().optional(),
+  expectedVersion: z.number().int(),
+});
+
+/** `user` is an email, so it goes in the body: an address ends in the access log. */
+const teamMemberInputSchema = teamInputSchema.extend({ user: z.string() });
+
 // ---------------------------------------------------------------------------
 // The contract (design D11)
 // ---------------------------------------------------------------------------
@@ -739,6 +762,28 @@ export const catalogContract = oc.router({
       .route({ method: 'PUT', path: '/v1/appearance' })
       .input(setAppearanceInputSchema)
       .output(appearanceOutputSchema),
+  },
+  teams: {
+    create: oc
+      .route({ method: 'POST', path: '/v1/teams' })
+      .input(createTeamInputSchema)
+      .output(entityOutputSchema),
+    update: oc
+      .route({ method: 'PUT', path: '/v1/teams/{team}' })
+      .input(updateTeamInputSchema)
+      .output(entityOutputSchema),
+    delete: oc
+      .route({ method: 'DELETE', path: '/v1/teams/{team}', spec: markHighRisk })
+      .input(teamInputSchema)
+      .output(z.void()),
+    addMember: oc
+      .route({ method: 'POST', path: '/v1/teams/{team}/members', spec: markHighRisk })
+      .input(teamMemberInputSchema)
+      .output(teamMembershipOutputSchema),
+    removeMember: oc
+      .route({ method: 'POST', path: '/v1/teams/{team}/members/remove', spec: markHighRisk })
+      .input(teamMemberInputSchema)
+      .output(teamMembershipOutputSchema),
   },
 });
 

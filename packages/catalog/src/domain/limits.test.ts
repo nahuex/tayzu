@@ -130,6 +130,10 @@ describe('defaultCatalogLimits', () => {
       maxTextLength: 256,
     });
   });
+
+  it('sets the team limits of the 053 design (D4)', () => {
+    expect(defaultCatalogLimits).toHaveProperty('team', { teamsPerUser: 50, teamsPerTenant: 500 });
+  });
 });
 
 describe('mergeCatalogLimits', () => {

@@ -126,7 +126,7 @@ const LOCALE_FILES: Record<string, unknown> = import.meta.glob('../i18n/locales/
 /** The text of a dotted `key`, with its `{{name}}` values filled in. A missing key throws. */
 export function localeText(
   locale: 'en' | 'es',
-  namespace: 'catalog' | 'common',
+  namespace: 'auth' | 'catalog' | 'common',
   key: string,
   values: Readonly<Record<string, string>> = {},
 ): string {

@@ -830,6 +830,18 @@ describe('the guard covers the layout, the saved view and the appearance (047 ta
     }
   });
 
+  it('team: an entity identifier passes, anything else becomes `_` (053 design D2)', () => {
+    const guardedId = (id: string): string =>
+      guardCheckResource(RESOURCE_KINDS.team, id, undefined).id;
+
+    for (const id of ['payments', 'platform/core', PLACEHOLDER]) {
+      expect(guardedId(id)).toBe(id);
+    }
+    for (const { name, value } of HOSTILE_ENTITY_VALUES) {
+      expect(guardedId(value), name).toBe(PLACEHOLDER);
+    }
+  });
+
   it('organization_appearance: only the literal `appearance` passes, anything else becomes `_`', () => {
     const guardedId = (id: string): string =>
       guardCheckResource(RESOURCE_KINDS.organizationAppearance, id, undefined).id;
