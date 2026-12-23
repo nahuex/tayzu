@@ -47,13 +47,13 @@ The entity routes refuse to write `_team` and `_user`, for an administrator too.
 
 ## What a team can have
 
-| Part                     | Limit                                               |
-| ------------------------ | --------------------------------------------------- |
-| Identifier               | As every entity. It cannot change, and is never `_` |
-| Title                    | 1 to 256 characters                                 |
-| Description              | Up to 500 characters                                |
-| Teams of a person        | 50                                                  |
-| Teams in an organization | 500                                                 |
+| Part                     | Limit                                                                             |
+| ------------------------ | --------------------------------------------------------------------------------- |
+| Identifier               | As every entity, but with no `/`. It cannot change, and is never `_` or only dots |
+| Title                    | 1 to 256 characters                                                               |
+| Description              | Up to 500 characters                                                              |
+| Teams of a person        | 50                                                                                |
+| Teams in an organization | 500                                                                               |
 
 A service account or a disabled person cannot join a team. A person who is disabled stays
 in their teams, and can be removed.

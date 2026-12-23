@@ -267,6 +267,9 @@ its time limit) or `concurrency` (too many at once for the caller or the tenant)
 | `tayzu.catalog.schema.cache.lookups`    | counter    | `{lookup}`    | `tayzu.cache.result`                                                                                    |
 | `tayzu.catalog.schema.compile.duration` | histogram  | `s`           | —                                                                                                       |
 
+An operation on a team runs entity operations inside, as the system. A failure
+of one is counted for both, each with its own `tayzu.catalog.operation`.
+
 SLIs, derived from `tayzu.catalog.operation.duration` per operation and
 tenant:
 

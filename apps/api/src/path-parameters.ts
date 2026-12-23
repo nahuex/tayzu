@@ -34,7 +34,8 @@ function topLevelField(key: string): string {
  * Throws oRPC's own input error, which `errorMappingInterceptor` turns into the 400 of
  * `CATALOG_VALIDATION_FAILED`. It has the names of the contract and nothing of the caller.
  *
- * `request` is Fastify's: its `body` is the parsed one that oRPC reads, and a `GET` has none.
+ * `request` is Fastify's: its `body` is the one that oRPC reads only for JSON, and a hook of
+ * `server.ts` refuses any other type with 415 before this runs.
  */
 export function refuseRepeatedParameters(
   procedurePath: readonly string[],

@@ -74,6 +74,10 @@ export function parseCreateTeamInput(input: unknown, limits: CatalogLimits): Cre
   if (identifier === GUARDED_IDENTIFIER_PLACEHOLDER) {
     invalidField('/identifier', 'Identifier is reserved');
   }
+  // D2: no address could name the team, so nobody could change or delete it.
+  if (identifier.includes('/') || /^\.+$/.test(identifier)) {
+    invalidField('/identifier', 'Identifier must have no "/" and not be made only of dots');
+  }
   return { identifier, ...parseTexts(fields) };
 }
 

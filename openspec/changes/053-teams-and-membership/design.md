@@ -61,6 +61,9 @@ change rewrites, and the context would need a reverse read).
 - **A field of the address is refused in the body and in the query**, in every catalog route and in one place
   of `apps/api`. oRPC merges the three, and the body wins: a `DELETE` to one team could delete another. The
   authorization used the real target, but the access log named the wrong one.
+- The identifier of a team has no `/` and is not made of dots only: no address could name it, so nobody could
+  change or delete it.
+- The address of a team route is exported as its template, so that what a caller writes there reaches no span.
 - The kind `team` joins the resource ids whose shape is checked before Cerbos sees them
   (`GUARDED_RESOURCE_ID_PATTERNS`), so that no text of the caller reaches the decision log.
 
@@ -102,6 +105,8 @@ change rewrites, and the context would need a reverse read).
 - The existing limit of 1,000 references detached at once applies. A larger team is emptied first. If it also
   owns something, that is what the answer says.
 - If PostgreSQL ends the deletion to break a deadlock, it is tried again as in D4.
+- Each entity it detaches is read with its row locked, in every deletion of the catalog. Without the lock, a person
+  disabled at that moment kept a history that said `Active`, and two changes had the same version.
 - The checks of the people it detaches go to Cerbos in batches of 50, which is the most it takes at once. The
   redaction of a refusal does the same: with more than 50 references it was an internal error, in every
   deletion of the catalog.
@@ -213,3 +218,4 @@ None.
 | Q6 | Checkpoint 1 | Approved in chat. **The human, 2026-12-23.** |
 | Q7 | Found while writing the tests of D6, 2026-12-23 | The fixed owner `_` could be the name of a real team, and an owner that is many was not decided. Both closed in D6. |
 | Q8 | Found while reviewing the API, 2026-12-23 | A `team` in the body replaced the one of the address, as in every route since `001`. Refused in all of them (D2, `catalog-core`). |
+| Q9 | Second Mode A and the telemetry audit, 2026-12-23: no blocking finding | Four small findings fixed here: the lock of a detached entity (D5), a team with a `/`, the address of a team in the spans (D2), and a comment. One was wrong: `catalog.audit.mutation` already has who asked. |

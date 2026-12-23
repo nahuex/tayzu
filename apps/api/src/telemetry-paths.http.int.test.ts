@@ -293,6 +293,35 @@ describe('identifiers in URL paths never reach telemetry over HTTP (task 15.5)',
       exported: `/v1/blueprints/component/entities/${v1KeptEntity}`,
     },
   ];
+  // 053 design D2: the address of a team, whoever asks and whatever the answer.
+  const teamMarker = `team-marker-${suffix}`;
+  const TEAM_PATHS: readonly (AppPathCase & { readonly exported: string })[] = [
+    { id: 'teams', method: 'POST', path: '/v1/teams', exported: '/v1/teams' },
+    {
+      id: 'team',
+      method: 'GET',
+      path: `/v1/teams/${teamMarker}`,
+      exported: '/v1/teams/{team}',
+    },
+    {
+      id: 'team-encoded',
+      method: 'GET',
+      path: `/v1/teams/${teamMarker}%20x`,
+      exported: '/v1/teams/{team}',
+    },
+    {
+      id: 'team-members',
+      method: 'POST',
+      path: `/v1/teams/${teamMarker}/members`,
+      exported: '/v1/teams/{team}/members',
+    },
+    {
+      id: 'team-members-remove',
+      method: 'POST',
+      path: `/v1/teams/${teamMarker}/members/remove`,
+      exported: '/v1/teams/{team}/members/remove',
+    },
+  ];
   /** The status each labelled request was answered with. */
   const appPathStatuses = new Map<string, number>();
 
@@ -478,7 +507,13 @@ describe('identifiers in URL paths never reach telemetry over HTTP (task 15.5)',
           await served.app.listen({ host: '127.0.0.1', port: 0 });
           const { port } = served.app.server.address() as AddressInfo;
           const base = `http://127.0.0.1:${String(port)}`;
-          for (const item of [...APP_PATHS, ...REFUSED_PATHS, ...KEPT_PATHS, ...V1_PATHS]) {
+          for (const item of [
+            ...APP_PATHS,
+            ...REFUSED_PATHS,
+            ...KEPT_PATHS,
+            ...V1_PATHS,
+            ...TEAM_PATHS,
+          ]) {
             const label = caseLabel(suffix, name, item);
             const response = await fetch(`${base}${item.path}`, {
               method: item.method,
@@ -740,6 +775,11 @@ describe('identifiers in URL paths never reach telemetry over HTTP (task 15.5)',
     expect(everything).toContain(v1KeptEntity);
   });
 
+  it('the address of a team is exported as its template, and the team is in no span (053 D2)', () => {
+    for (const item of TEAM_PATHS) expectExportedPath('plain', item, item.exported);
+    expect(JSON.stringify(spans).includes(teamMarker), 'the team in an exported span').toBe(false);
+  });
+
   it('every exported HTTP server span whose path satisfies `isSpaPath` exports `/{spa}` (003 task 4.6)', () => {
     const server = spans.filter((s) => s.kind === 2);
     expect(server.length).toBeGreaterThan(0);
@@ -828,5 +868,21 @@ describe('the admin MFA reset template matcher (044 task 10.5)', () => {
   it('the template matcher covers the reset route whatever the identifier spelling', () => {
     expect(routeTemplate('/v1/users/a@b.test/mfa/reset')).toBe(MFA_RESET);
     expect(routeTemplate('/v1/users/a%40b.test/mfa/reset')).toBe(MFA_RESET);
+  });
+});
+
+/** 053 design D2: the template matcher covers the routes of a team. */
+describe('the team template matcher (053 D2)', () => {
+  it.each([
+    ['/v1/teams/payments', '/v1/teams/{team}'],
+    ['/v1/teams/a%40b.test', '/v1/teams/{team}'],
+    ['/v1/teams/payments/members', '/v1/teams/{team}/members'],
+    ['/v1/teams/payments/members/remove', '/v1/teams/{team}/members/remove'],
+  ])('%s resolves to %s', (path, template) => {
+    expect(routeTemplate(path)).toBe(template);
+  });
+
+  it('`/v1/teams` is exported as it is', () => {
+    expect(routeTemplate('/v1/teams') ?? '/v1/teams').toBe('/v1/teams');
   });
 });

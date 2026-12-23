@@ -101,6 +101,19 @@ it('a new team is not named `_`, the fixed owner that nobody belongs to (D6)', (
   expectInvalid(parseCreateTeamInput, { ...CREATE, identifier: '_' }, '/identifier');
 });
 
+it.each(['a/b', '.', '..', '...'])(
+  'a new team is not named %j, which no address could name (D2)',
+  (identifier) => {
+    expectInvalid(parseCreateTeamInput, { ...CREATE, identifier }, '/identifier');
+  },
+);
+
+it.each(['a.b', '.a', 'a..'])('a new team can be named %j (D2)', (identifier) => {
+  const input = { ...CREATE, identifier };
+
+  expect(parseCreateTeamInput(input, defaultCatalogLimits)).toEqual(input);
+});
+
 describe.each<[string, Parse, Input]>([
   ['create', parseCreateTeamInput, CREATE],
   ['update', parseUpdateTeamInput, UPDATE],

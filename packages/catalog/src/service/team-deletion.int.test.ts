@@ -30,6 +30,7 @@ import {
   entityRowId,
   relationDefinitionRowId,
   seedManyReferrers,
+  selectChangeEventActors,
 } from './__fixtures__/entity-b-test-helpers.js';
 import {
   afterDecision,
@@ -75,12 +76,13 @@ function hidingEntitiesFrom(callerId: string): CerbosClient {
   });
 }
 
-/**
- * The real pool, with `hook(pid)` awaited just before each commit of a transaction that wrote or
- * locked something: all its locks are held, and nobody else sees what it did. A hook that throws
- * makes that commit fail.
- */
-function beforeWriteCommit(pool: Pool, hook: (pid: number) => Promise<void>): Pool {
+type HookedPool = (pool: Pool, hook: (pid: number) => Promise<void>) => Pool;
+
+/** The real pool, with `before` awaited before each query of the connections it gives. */
+function beforeQueries(
+  pool: Pool,
+  before: (text: string, client: PoolClient) => Promise<void>,
+): Pool {
   const holding = (client: PoolClient): PoolClient =>
     new Proxy(client, {
       get(target, prop) {
@@ -89,12 +91,8 @@ function beforeWriteCommit(pool: Pool, hook: (pid: number) => Promise<void>): Po
         const method = value as (...args: unknown[]) => unknown;
         if (prop !== 'query') return method.bind(target);
         return async (...args: unknown[]) => {
-          if (args[0] === 'COMMIT') {
-            const { rows } = await target.query<{ pid: number; xid: string | null }>(
-              'select pg_backend_pid() as pid, pg_current_xact_id_if_assigned()::text as xid',
-            );
-            if (rows[0] && rows[0].xid !== null) await hook(rows[0].pid);
-          }
+          const [query] = args as [string | { readonly text: string }];
+          await before(typeof query === 'string' ? query : query.text, target);
           return method.apply(target, args);
         };
       },
@@ -108,6 +106,28 @@ function beforeWriteCommit(pool: Pool, hook: (pid: number) => Promise<void>): Po
     },
   });
 }
+
+/**
+ * `hook(pid)` is awaited just before each commit of a transaction that wrote or locked something:
+ * all its locks are held, and nobody else sees what it did. A hook that throws makes that commit
+ * fail.
+ */
+const beforeWriteCommit: HookedPool = (pool, hook) =>
+  beforeQueries(pool, async (text, client) => {
+    if (text !== 'COMMIT') return;
+    const { rows } = await client.query<{ pid: number; xid: string | null }>(
+      'select pg_backend_pid() as pid, pg_current_xact_id_if_assigned()::text as xid',
+    );
+    if (rows[0] && rows[0].xid !== null) await hook(rows[0].pid);
+  });
+
+/** `hook(pid)` is awaited after an entity is read, and just before its new version is written. */
+const beforeEntityUpdate: HookedPool = (pool, hook) =>
+  beforeQueries(pool, async (text, client) => {
+    if (!/^\s*update catalog_entity\s/.test(text)) return;
+    const { rows } = await client.query<{ pid: number }>('select pg_backend_pid() as pid');
+    if (rows[0]) await hook(rows[0].pid);
+  });
 
 describe('deletion of a team (6.1, 6.2; design D5)', () => {
   const pool = connect(databaseUrl()).$client;
@@ -504,9 +524,10 @@ describe('deletion of a team (6.1, 6.2; design D5)', () => {
     async function overlapped(
       first: (held: Pool) => Promise<unknown>,
       second: () => Promise<unknown>,
+      startsSecond: HookedPool = beforeWriteCommit,
     ): Promise<{ readonly first: unknown; readonly second: unknown }> {
       const started: Promise<unknown>[] = [];
-      const held = beforeWriteCommit(pool, async (pid) => {
+      const held = startsSecond(pool, async (pid) => {
         if (started.length > 0) return;
         const other = outcome(second());
         started.push(other);
@@ -595,6 +616,57 @@ describe('deletion of a team (6.1, 6.2; design D5)', () => {
       });
       expect(await seeds.storedTeam(tenantId, 'payments')).toBeNull();
       expect(await outcome(storedService(tenantId, 'ledger'))).toBe('CATALOG_NOT_FOUND');
+    }, 30_000);
+
+    /** The history of one entity, oldest first. */
+    async function history(tenantId: string, identifier: string) {
+      const events = await selectChangeEventActors(ownerDb, tenantId, identifier);
+      return events
+        .toSorted((one, other) => Number(one.seq) - Number(other.seq))
+        .map(({ action, version, snapshot }) => ({ action, version, snapshot }));
+    }
+
+    it('a member disabled while they are detached: each change has its version, and the history says so', async () => {
+      const tenantId = await newTenant('payments');
+      const user = await seeds.seedPerson(tenantId, { teams: ['payments'] });
+
+      const result = await overlapped(
+        (held) => deleteWith(createTeamService({ pool: held, authz }), tenantId),
+        () => seeds.setStatus(tenantId, user, 'Disabled'),
+        beforeEntityUpdate,
+      );
+
+      expect(result).toEqual({ first: { membersRemoved: 1 }, second: undefined });
+      const events = await history(tenantId, user);
+      expect(events.map(({ version }) => version)).toEqual([1, 2, 3]);
+      expect(events[2]?.snapshot).toMatchObject({
+        spec: { properties: { status: 'Disabled' }, relations: {} },
+      });
+      expect(await seeds.storedPerson(tenantId, user)).toEqual({
+        status: 'Disabled',
+        teams: [],
+        version: 3,
+      });
+    }, 30_000);
+
+    it('a member deleted while they are detached: both succeed, and nothing follows their deletion', async () => {
+      const tenantId = await newTenant('payments');
+      const user = await seeds.seedPerson(tenantId, { teams: ['payments'] });
+
+      const result = await overlapped(
+        (held) => deleteWith(createTeamService({ pool: held, authz }), tenantId),
+        () => seeds.deleteEntity(tenantId, '_user', user),
+        beforeEntityUpdate,
+      );
+
+      expect(result).toEqual({ first: { membersRemoved: 1 }, second: undefined });
+      expect((await history(tenantId, user)).map(({ action }) => action)).toEqual([
+        'created',
+        'updated',
+        'deleted',
+      ]);
+      expect(await seeds.storedPerson(tenantId, user)).toBeNull();
+      expect(await seeds.storedTeam(tenantId, 'payments')).toBeNull();
     }, 30_000);
   });
 

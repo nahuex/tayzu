@@ -62,14 +62,17 @@ export async function selectEntityRow(
   return result.rows[0];
 }
 
-/** The `catalog_entity` row of internal `id`, or `undefined` when it does not exist. Used to rebuild a referrer after a detach. */
+/**
+ * The `catalog_entity` row of internal `id`, locked, or `undefined` when it does not exist. Used to
+ * rebuild a referrer after a detach: the lock keeps right the absolute version written next.
+ */
 export async function selectEntityRowById(
   tx: EntityRepositoryTx,
   tenantId: string,
   id: string,
 ): Promise<EntityRow | undefined> {
   const result = await tx.execute<EntityRow>(sql`
-    select ${ENTITY_COLUMNS} from catalog_entity where tenant_id = ${tenantId} and id = ${id}
+    select ${ENTITY_COLUMNS} from catalog_entity where tenant_id = ${tenantId} and id = ${id} for update
   `);
   return result.rows[0];
 }

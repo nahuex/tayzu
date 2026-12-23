@@ -801,7 +801,7 @@ async function bumpReferrerAndAppendEvent(
   options: BumpReferrerOptions,
 ): Promise<void> {
   const referrerRow = await selectEntityRowById(tx, ctx.tenantId, referrerId);
-  if (!referrerRow) return; // defensive: the referrer exists within this same transaction
+  if (!referrerRow) return; // deleted by another transaction since the referrers were read
 
   const relationDefs = await relationDefsFor(tx, ctx.tenantId, referrerRow.blueprint_id, cache);
   const blueprintIdentifier = await blueprintIdentifierFor(

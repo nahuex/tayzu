@@ -435,8 +435,8 @@ const DESIGN_LOG_EVENTS: readonly LogEventContract[] = [
       'tayzu.catalog.blueprint.identifier',
     ],
   },
-  // 053-teams-and-membership design, Observability contract. It gives no severity: WARN is the
-  // one of every other `catalog.security.*` event.
+  // 053-teams-and-membership design, Observability contract: warnings, like the other events of
+  // `catalog.security`.
   {
     name: 'catalog.security.team_membership_changed',
     severity: 'WARN',
