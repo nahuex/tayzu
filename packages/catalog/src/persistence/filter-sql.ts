@@ -1,0 +1,241 @@
+/**
+ * Turns a checked filter into one SQL condition on `catalog_entity` (005 design
+ * D6). Every name and value is a bind parameter, and the operators come from the
+ * tables below.
+ *
+ * A rule is true or false, never null. A negative operator is the `not` of its
+ * positive one, so it also matches an entity without a value (D2).
+ */
+import { sql, type SQL } from 'drizzle-orm';
+
+import type { FilterOperator } from '../domain/filter-operators.js';
+import type {
+  ContextValue,
+  PlainValue,
+  ResolvedField,
+  ResolvedGroup,
+  ResolvedProperty,
+  ResolvedRule,
+} from '../domain/filter-types.js';
+import { pathSet, relatedToSet, relationSet, type RelationScope } from './filter-relations-sql.js';
+import { catalogEntity } from './schema.js';
+
+/** Who is asking, from the trusted context. Only a person has a `userIdentifier`. */
+export interface FilterCaller {
+  readonly actorId: string;
+  readonly userIdentifier?: string;
+  readonly teams: readonly string[];
+}
+
+export interface CompileFilterOptions extends RelationScope {
+  readonly caller: FilterCaller;
+}
+
+type Rule = Exclude<ResolvedRule, ResolvedGroup>;
+type Value = ResolvedProperty['value'];
+type MetaName = Extract<ResolvedField, { source: 'meta' }>['name'];
+
+const NEGATED: Partial<Record<FilterOperator, FilterOperator>> = {
+  '!=': '=',
+  notIn: 'in',
+  doesNotContains: 'contains',
+  doesNotBeginsWith: 'beginsWith',
+  doesNotEndsWith: 'endsWith',
+  notBetween: 'between',
+  isEmpty: 'isNotEmpty',
+};
+
+const COMPARISONS: Partial<Record<FilterOperator, SQL>> = {
+  '=': sql`=`,
+  '>': sql`>`,
+  '>=': sql`>=`,
+  '<': sql`<`,
+  '<=': sql`<=`,
+};
+
+const JSON_TYPES = {
+  text: 'string',
+  number: 'number',
+  boolean: 'boolean',
+  date: 'string',
+  list: 'array',
+  object: 'object',
+} as const;
+
+const META_COLUMNS = {
+  identifier: catalogEntity.identifier,
+  title: catalogEntity.title,
+  createdAt: catalogEntity.createdAt,
+  updatedAt: catalogEntity.updatedAt,
+  createdBy: catalogEntity.createdById,
+  updatedBy: catalogEntity.updatedById,
+} as const satisfies Record<Exclude<MetaName, 'team'>, unknown>;
+
+const OWNER_TEAM_RELATION = 'ownerTeam';
+
+/** The parser refuses these first. The message has no value and no name in it. */
+function unsupported(): never {
+  throw new Error('Unsupported filter rule');
+}
+
+function listOf(value: Value): PlainValue[] {
+  if (Array.isArray(value)) return value;
+  return value === undefined || typeof value === 'object' ? unsupported() : [value];
+}
+
+const textsOf = (value: Value): string[] => listOf(value).map(String);
+
+const textArray = (value: Value): SQL => sql`${sql.param(textsOf(value))}::text[]`;
+
+const jsonArray = (value: Value): SQL =>
+  sql`${sql.param(listOf(value).map((item) => JSON.stringify(item)))}::jsonb[]`;
+
+function comparison(operator: FilterOperator): SQL {
+  return COMPARISONS[operator] ?? unsupported();
+}
+
+/** Ignores letter case. Not `like`, where `%` and `_` in the value would be patterns. */
+function searchText(text: SQL, operator: FilterOperator, value: Value): SQL {
+  const [searched] = textsOf(value);
+  const lower = sql`lower(${searched}::text)`;
+  switch (operator) {
+    case 'contains':
+      return sql`strpos(lower(${text}), ${lower}) > 0`;
+    case 'beginsWith':
+      return sql`starts_with(lower(${text}), ${lower})`;
+    case 'endsWith':
+      return sql`right(lower(${text}), length(${lower})) = ${lower}`;
+    default:
+      return unsupported();
+  }
+}
+
+function compareInstant(instant: SQL, operator: FilterOperator, value: Value): SQL {
+  const bind = (date: Date) => sql`${date.toISOString()}::timestamptz`;
+  if (value instanceof Date) return sql`${instant} ${comparison(operator)} ${bind(value)}`;
+  if (operator !== 'between' || typeof value !== 'object' || !('from' in value)) {
+    return unsupported();
+  }
+  const end = value.toInclusive ? sql`<=` : sql`<`;
+  return sql`${instant} >= ${bind(value.from)} and ${instant} ${end} ${bind(value.to)}`;
+}
+
+/**
+ * A stored date, or null. The shape comes first because PostgreSQL also reads
+ * `now`, `infinity` and dates without an offset; `case` keeps the cast after both.
+ */
+function storedInstant(stored: SQL): SQL {
+  const text = sql`(${stored} #>> '{}')`;
+  return sql`(case when jsonb_typeof(${stored}) = 'string'
+    and ${text} ~* '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$'
+    and pg_input_is_valid(${text}, 'timestamptz')
+    then ${text}::timestamptz end)`;
+}
+
+function matchMeta(name: MetaName, operator: FilterOperator, value: Value): SQL {
+  if (name === 'team') return unsupported();
+  const column = sql`${META_COLUMNS[name]}`;
+  if (name === 'createdAt' || name === 'updatedAt') return compareInstant(column, operator, value);
+  if (operator === '=' || operator === 'in') return sql`${column} = any(${textArray(value)})`;
+  return searchText(column, operator, value);
+}
+
+/** A positive operator on a property. Null when a key is missing. */
+function matchProperty({ field, operator, value }: ResolvedProperty): SQL {
+  if (field.source === 'meta') return matchMeta(field.name, operator, value);
+
+  const { source, name, valueType } = field;
+  const properties =
+    source === 'spec' ? catalogEntity.specProperties : catalogEntity.statusProperties;
+  const stored = sql`(${properties} -> ${name}::text)`;
+  if (valueType === 'date') {
+    const instant = storedInstant(stored);
+    return operator === 'isNotEmpty'
+      ? sql`${instant} is not null`
+      : compareInstant(instant, operator, value);
+  }
+
+  // `jsonb` orders and contains across types, so only `=` can go without this.
+  const hasType = sql`jsonb_typeof(${stored}) = ${JSON_TYPES[valueType]}`;
+  if (operator === 'isNotEmpty') {
+    return sql`${hasType} and ${stored} <> all('{"\\"\\"","[]","{}"}'::jsonb[])`;
+  }
+  if (valueType === 'list') {
+    return sql`${hasType} and ${stored} @> any(${jsonArray(value)})`;
+  }
+  if (operator === '=' || operator === 'in') return sql`${stored} = any(${jsonArray(value)})`;
+  if (valueType === 'number') {
+    const [number] = listOf(value);
+    return sql`${hasType} and ${stored} ${comparison(operator)} ${JSON.stringify(number)}::jsonb`;
+  }
+  return sql`${hasType} and ${searchText(sql`(${stored} #>> '{}')`, operator, value)}`;
+}
+
+/** Both id columns are `not null`, so `in` and its `not` are never null. */
+const isIn = (ids: SQL): SQL => sql`${catalogEntity.id} in (${ids})`;
+
+/** A rule with a positive operator, and no contextual value left in it. */
+function matchRule(rule: Rule, scope: RelationScope): SQL {
+  switch (rule.kind) {
+    case 'property':
+      if (rule.field.source === 'meta' && rule.field.name === 'team') {
+        return matchRelation(OWNER_TEAM_RELATION, rule.operator, rule.value, scope);
+      }
+      return sql`coalesce(${matchProperty(rule)}, false)`;
+    case 'relation':
+      return matchRelation(rule.relation, rule.operator, rule.value, scope);
+    case 'relatedTo':
+      return isIn(relatedToSet(rule, textsOf(rule.values), scope));
+    case 'path':
+      return isIn(pathSet(rule, textsOf(rule.values), scope));
+  }
+}
+
+function matchRelation(
+  relation: string,
+  operator: FilterOperator,
+  value: Value,
+  scope: RelationScope,
+): SQL {
+  return isIn(relationSet(relation, operator === 'isNotEmpty' ? undefined : textsOf(value), scope));
+}
+
+function isContextValue(value: Value): value is ContextValue {
+  return typeof value === 'object' && 'context' in value;
+}
+
+/** Puts the caller in a contextual rule. `undefined` when the caller is not a person (D4). */
+function fillCaller(rule: Rule, caller: FilterCaller): Rule | undefined {
+  const value = 'values' in rule ? rule.values : rule.value;
+  if (!isContextValue(value)) return rule;
+  const { actorId, userIdentifier, teams } = caller;
+  if (userIdentifier === undefined) return undefined;
+
+  const names =
+    value.context === 'userTeams'
+      ? [...teams]
+      : // `$createdBy` and `$updatedBy` store the actor, not the `_user` entity.
+        [rule.kind === 'property' ? actorId : userIdentifier];
+  return 'values' in rule ? { ...rule, values: names } : { ...rule, value: names };
+}
+
+function compileRule(rule: ResolvedRule, options: CompileFilterOptions): SQL {
+  if (rule.kind === 'group') return compileFilter(rule, options);
+
+  const filled = fillCaller(rule, options.caller);
+  // Also with a negative operator: a rule about nobody matches nothing.
+  if (filled === undefined) return sql`false`;
+  if ('operator' in filled) {
+    const positive = NEGATED[filled.operator];
+    if (positive !== undefined) {
+      return sql`not (${matchRule({ ...filled, operator: positive }, options)})`;
+    }
+  }
+  return matchRule(filled, options);
+}
+
+/** One condition in parentheses, on the row of `catalog_entity` without an alias. */
+export function compileFilter(filter: ResolvedGroup, options: CompileFilterOptions): SQL {
+  const rules = filter.rules.map((rule) => compileRule(rule, options));
+  return sql`(${sql.join(rules, filter.combinator === 'and' ? sql` and ` : sql` or `)})`;
+}

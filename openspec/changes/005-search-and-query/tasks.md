@@ -38,22 +38,22 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 3. The compiler, properties (D6)
 
-- [ ] 3.1 Groups, text and enum equality and lists. Verify: "Nested groups" and "An entity without a
+- [x] 3.1 Groups, text and enum equality and lists. Verify: "Nested groups" and "An entity without a
       value" against PostgreSQL.
-- [ ] 3.2 Text searches. Verify: "Letter case" and "A value that looks like SQL".
-- [ ] 3.3 Numbers and booleans. Verify: integers, decimals, and a stored text in a number property.
-- [ ] 3.4 Dates and presets. Verify: "Two offsets, one instant" and "A stored value of an older type".
-- [ ] 3.5 Lists, objects, `isEmpty` and `isNotEmpty`. Verify: whole items, an empty list, an empty text.
-- [ ] 3.6 Status and meta-properties, `$team` included. Verify: an entity with no status and one with no
+- [x] 3.2 Text searches. Verify: "Letter case" and "A value that looks like SQL".
+- [x] 3.3 Numbers and booleans. Verify: integers, decimals, and a stored text in a number property.
+- [x] 3.4 Dates and presets. Verify: "Two offsets, one instant" and "A stored value of an older type".
+- [x] 3.5 Lists, objects, `isEmpty` and `isNotEmpty`. Verify: whole items, an empty list, an empty text.
+- [x] 3.6 Status and meta-properties, `$team` included. Verify: an entity with no status and one with no
       team.
 
 ### 4. The compiler, relations (D3)
 
-- [ ] 4.1 `relation` rules. Verify: each operator, a relation with many targets, and none.
-- [ ] 4.2 `relatedTo`, with `direction` and `required`. Verify: both directions and neither.
-- [ ] 4.3 `matchAny` with a path and with `fromBlueprint`. Verify: "Along a path".
-- [ ] 4.4 `maxHops`. Verify: "Descendants with a limit and a cycle".
-- [ ] 4.5 The plan at every step. Verify: "Through a hidden entity" and "Only the declaring entity is
+- [x] 4.1 `relation` rules. Verify: each operator, a relation with many targets, and none.
+- [x] 4.2 `relatedTo`, with `direction` and `required`. Verify: both directions and neither.
+- [x] 4.3 `matchAny` with a path and with `fromBlueprint`. Verify: "Along a path".
+- [x] 4.4 `maxHops`. Verify: "Descendants with a limit and a cycle".
+- [x] 4.5 The plan at every step. Verify: "Through a hidden entity" and "Only the declaring entity is
       hidden" for each kind of relation rule, with a stubbed conditional plan (on `createdBy` and on
       `ownerTeam`) where the result may be listed and the declaring entity may not.
 
@@ -64,7 +64,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 5.2 The host sets it. Verify: "A session", "A value in the request" and "A machine".
 - [ ] 5.3 It reaches neither Cerbos nor telemetry. Verify: the captured request, spans and logs hold no
       email.
-- [ ] 5.4 Contextual rules in the compiler. Verify: "The services of my teams", "Created by me" and "A
+- [x] 5.4 Contextual rules in the compiler. Verify: "The services of my teams", "Created by me" and "A
       machine asks for its own".
 
 ### 6. The operation (D5)
