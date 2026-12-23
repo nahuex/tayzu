@@ -131,7 +131,10 @@ leave); an App per tenant (a private key per tenant to store and rotate).
   in constant time and before it parses anything, and then only stores what the event points at: its type, its action
   and the ids of the installation, the organization, the repository, the pull request or the team. The body is not stored.
 - Limits: 1 MiB for a body, and requests by address and by installation. Anybody can install the App and send events with
-  a good signature, so the address alone is not enough. What is refused arrives with the next full sync.
+  a good signature, so the address alone is not enough. What is refused arrives with the next full sync. By default 3,000 a
+  minute for an address, because GitHub sends the events of every installation from the same ones, and 300 a minute for an
+  installation, counted after the signature. Each replica counts its own.
+- Without the variables of the App, the route does not exist (`404`).
 - An event is a hint, not the truth: the worker reads the object again from GitHub and writes what it says now. So an old, repeated
   or disordered event does no harm.
 - When GitHub says that the object is gone, or that the repositories of the installation changed, the worker asks for a
@@ -182,6 +185,7 @@ behind one module, so a later change can replace it.
 | `integrations.listRuns` | `GET /v1/integrations/{integration}/runs` | `view` | No |
 | `integrations.disconnect` | `DELETE /v1/integrations/{integration}` | `delete` | Yes |
 
+- The contract and the router live in `packages/integrations/src/api`, as those of the catalog, and `apps/api` mounts them.
 - They run in the pipeline of `@tayzu/catalog` (authentication, limits, authorization, transaction, errors, audit), which
   is exported as `@tayzu/catalog/pipeline` and takes the name of the span. There is no second pipeline.
 - The kind `integration` joins `RESOURCE_KINDS`, and the role policy of the administrator (`role_policies/admin.yaml`)
