@@ -159,6 +159,12 @@ MUST NOT delete anything when it could not read everything.
 - **WHEN** it is no longer in GitHub
 - **THEN** it stays, and it is a problem of the run
 
+#### Scenario: A blueprint that leaves the mapping
+
+- **GIVEN** entities that the integration created in a blueprint
+- **WHEN** an administrator takes that blueprint out of the mapping and a sync runs
+- **THEN** those entities stay
+
 #### Scenario: A page that moves
 
 - **GIVEN** a pull request that is open, and another one that closes while the list is read

@@ -109,7 +109,12 @@ leave); an App per tenant (a private key per tenant to store and rotate).
 - **It reads twice before it deletes.** Pages move while they are read: when a pull request closes, another one can jump
   to a page that was already read. When something is missing, the sync reads the resources of its blueprint once more and deletes only
   what is missing in both.
-- **A locked entity is not deleted.** The policy's lock denies only `update`, so the sync checks it. It stays and is a
+- **Only the blueprints of the mapping are reconciled.** When an administrator takes one out, its entities stay, as when
+  they disconnect. A blueprint that does not exist is a resource that failed.
+- Two new entities that point at each other: the first is written without the relation, and once more at the end.
+- **A locked entity is not deleted.** The policy's lock denies only `update`, so the sync checks it, and
+  deletes only the version that it checked. For that the entity service takes an expected version when it deletes; the
+  contract of the API does not change. It stays and is a
   problem of the run.
 - The title is always the mapping's. The icon of an entity is sent back as it is, because an upsert without it clears it.
 - **It deletes nothing after a doubtful read**: when any resource failed, when the App lost a permission, or when
