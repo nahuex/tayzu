@@ -34,6 +34,11 @@ for an installation that is known and for one that is not.
 - **WHEN** a request with an administrator's cookie and no signature arrives
 - **THEN** it is answered `401`
 
+#### Scenario: Too many events of one installation
+
+- **WHEN** an installation sends more events than its limit
+- **THEN** the rest is refused with `429`, and the events of other installations are accepted
+
 #### Scenario: An installation that nobody connected
 
 - **WHEN** a signed event names an unknown installation

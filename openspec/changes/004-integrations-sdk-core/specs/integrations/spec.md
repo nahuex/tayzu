@@ -5,8 +5,8 @@
 ### Requirement: An administrator connects a GitHub organization
 
 The system MUST let an administrator connect a GitHub organization through the Tayzu GitHub App. It MUST
-accept an installation only when GitHub confirms that the person who connects can reach it, and MUST NOT
-trust the installation id that the browser brings. An installation MUST belong to one integration at most.
+accept an installation only when GitHub confirms that the person who connects is an owner of its account,
+and MUST NOT trust the installation id that the browser brings. An installation MUST belong to one integration at most.
 The system MUST NOT store a token of the person or a secret of the organization.
 
 #### Scenario: A first connection
@@ -19,9 +19,15 @@ The system MUST NOT store a token of the person or a secret of the organization.
 - **WHEN** the address that comes back has an installation id that the person cannot reach in GitHub
 - **THEN** it fails with `INTEGRATION_CONNECTION_REFUSED`, no integration exists, and a security event records it
 
+#### Scenario: A member who is not an owner
+
+- **GIVEN** a person who can read an organization in GitHub and is not one of its owners
+- **WHEN** they try to connect it to their own organization of Tayzu
+- **THEN** it fails with `INTEGRATION_CONNECTION_REFUSED`, and the owner can still connect it
+
 #### Scenario: A state that is not theirs
 
-- **WHEN** the `state` is altered, older than 10 minutes, already used, or of another session or organization
+- **WHEN** the `state` is altered, older than 10 minutes, or of another session, person or organization
 - **THEN** it fails with `INTEGRATION_CONNECTION_REFUSED` and GitHub is not called
 
 #### Scenario: An installation already connected
@@ -77,7 +83,7 @@ its limits, does not compile, or uses something this version does not support, a
 
 #### Scenario: A mapping that gives access
 
-- **WHEN** a mapping writes the relation `ownerTeam`, or a blueprint that starts with `_`
+- **WHEN** a mapping writes the relation `ownerTeam`, the property `locked`, or a blueprint that starts with `_`
 - **THEN** it is refused
 
 #### Scenario: Two administrators at once
@@ -106,6 +112,11 @@ another organization beyond the time that it takes.
 - **WHEN** a mapping uses `env`, `$ENV`, `input`, `import` or another function that is not allowed
 - **THEN** it is refused when it is saved
 
+#### Scenario: An expression that uses all the memory
+
+- **WHEN** an expression makes the evaluator run out of memory
+- **THEN** its resource fails, and the next resource and the next run work
+
 #### Scenario: A run that ends the worker
 
 - **GIVEN** a run whose worker died twice
@@ -130,6 +141,18 @@ MUST NOT delete anything when it could not read everything.
 - **WHEN** it is no longer in GitHub
 - **THEN** the entity stays
 
+#### Scenario: A person created it again
+
+- **GIVEN** an entity that the integration created, that a person deleted and created again with the same identifier
+- **WHEN** it is no longer in GitHub
+- **THEN** the entity stays
+
+#### Scenario: A locked entity that is no longer in the source
+
+- **GIVEN** a locked entity that this integration created
+- **WHEN** it is no longer in GitHub
+- **THEN** it stays, and it is a problem of the run
+
 #### Scenario: A read that fails
 
 - **WHEN** GitHub fails while the pull requests are read
@@ -142,9 +165,9 @@ MUST NOT delete anything when it could not read everything.
 
 #### Scenario: What people add stays
 
-- **GIVEN** a repository's entity with an owner team and a property that the mapping does not write
+- **GIVEN** a repository's entity with an owner team, an icon and a property that the mapping does not write
 - **WHEN** it is synced
-- **THEN** both stay, and the mapped properties have the values of GitHub
+- **THEN** the three stay, and the mapped properties have the values of GitHub
 
 #### Scenario: A target that arrives later
 
@@ -198,6 +221,12 @@ what GitHub says at that moment. A repeated, late or disordered event MUST NOT l
 The system MUST write through the catalog's own operations, with the integration as the actor, under the same
 validation and policies. An integration MUST reach only the blueprints of its mapping in its own organization.
 
+#### Scenario: A blueprint outside its mapping
+
+- **WHEN** the principal of an integration creates or updates an entity of a blueprint that its mapping does not name,
+  also one without an owner team
+- **THEN** it is refused
+
 #### Scenario: Who changed it
 
 - **WHEN** a sync creates an entity
@@ -235,7 +264,7 @@ the problems of each run. Disconnecting MUST stop its syncs at once and MUST kee
 #### Scenario: Disconnecting
 
 - **WHEN** an administrator disconnects an integration that is syncing
-- **THEN** the run stops, the integration, its runs and its events are gone, and the entities stay
+- **THEN** the run stops before its next page, the integration and its runs are gone, and the entities stay
 
 #### Scenario: The limits of GitHub
 

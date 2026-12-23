@@ -15,7 +15,8 @@
 - ADR-0012 chose `jq-wasm` and asks for a time limit, an output limit and no reach outside the input.
   Measured on 2026-12-23 with `jq-wasm` 3.0.0 (jq 1.8.2) on Node 22: `env` gives an invented environment and
   never the real one, `import` finds no module, `input` is empty, and one evaluation takes about 1.1 ms. It has
-  no limit of its own, and a call cannot be interrupted from its own thread.
+  no limit of time, and a call cannot be interrupted from its own thread. Its memory ends at 256 MiB: it aborts,
+  Node survives, and that instance answers nothing more.
 - `openspec/project.md` §2 names BullMQ and Redis for the queue. Nothing uses Redis yet (OQ1).
 
 ## Goals
@@ -47,8 +48,12 @@
 - **The `installation_id` of that address is not trusted**: anybody can write another one there. Tayzu exchanges the
   `code` for the user's token, asks GitHub which installations that user can reach, and accepts the id only if
   it is in the list. The token is used once, never stored or logged.
-- The `state` is signed, lasts 10 minutes, works once, and names the tenant and the person. The session that
-  comes back must be the same.
+- **Only an owner of the organization in GitHub can connect it** (OQ2). That list also has the installations that a
+  person can only read, so a contractor could take a customer's organization to their own tenant and lock its owner
+  out. Tayzu also asks GitHub for the person's membership, which must be active and `admin`, or for the same account
+  when the installation is of a person.
+- The `state` is signed with a key derived from the session secret, lasts 10 minutes, and names the tenant, the person
+  and the session. The session that comes back must be the same. It needs no storage: GitHub's `code` works once.
 - An installation belongs to one integration of one tenant. A second one is refused.
 - When the person may only _request_ the App in GitHub, there is no installation yet; the page says so.
 - Connecting creates the default blueprints that do not exist, as the administrator who connects, and does
@@ -64,11 +69,12 @@ leave); an App per tenant (a private key per tenant to store and rotate).
   (`identifier`, `title`, `blueprint`, `properties`, `relations`), with `port.itemsToParse` and
   `port.itemsToParseName`. What this change does not support yet is refused by name, never ignored.
 - The page edits YAML and sends JSON, so the server reads no YAML.
-- Limits, checked first: 128 KiB, 30 resources, 100 expressions in each, 4 KiB for an expression.
-- Each expression is compiled on its own before it is put in a program, so one cannot close a parenthesis of
-  another.
-- **Refused in a mapping**: a blueprint that starts with `_`, a `blueprint` that is not a literal text, and the
-  relation `ownerTeam`, because it would let whoever renames things in GitHub give write access in Tayzu.
+- Limits, checked first: 128 KiB, 20 resources, 50 expressions in each, 300 in all, 4 KiB for an expression.
+- Each expression is compiled on its own, so one cannot close a parenthesis of another, and then the final program of
+  each resource, because a comment at the end of one is valid alone and breaks what follows.
+- **Refused in a mapping**: a blueprint that starts with `_`, a `blueprint` that is not a literal text, the relation
+  `ownerTeam`, because it would let whoever renames things in GitHub give write access in Tayzu, and the property
+  `locked`, which would let GitHub decide who can edit an entity.
 - `null` or nothing for a property removes it from the entity. An expression that fails makes the object a
   problem of the sync, with the name of the field and no value.
 
@@ -79,9 +85,10 @@ leave); an App per tenant (a private key per tenant to store and rotate).
   resource fails.
 - `env`, `$ENV`, `input`, `inputs`, `input_filename`, `debug`, `stderr`, `halt`, `halt_error`, `import`, `include`,
   `modulemeta` and `get_search_list` are refused when the mapping is saved. `now` stays: Port's examples use it.
-- A thread does not limit the memory of the module. The memory of the container does, and it is the worker's, not
-  the API's. A run that ends the process twice is failed, so it cannot loop.
-- Saving a mapping compiles it in a thread of the API with 1 second, on no data.
+- Each run has its own instance of the module, and an instance that aborts is discarded: its resource fails. A run that
+  ends the process twice is failed, so it cannot loop.
+- Saving a mapping compiles it in a thread of the API, on no data, within 2 seconds and one at a time in a replica.
+  Another one waits for its turn, up to 5 seconds.
 
 ### D5. The full sync
 
@@ -89,8 +96,13 @@ leave); an App per tenant (a private key per tenant to store and rotate).
 2. An entity that fails because a target does not exist yet is tried again once, at the end.
 3. **Reconciliation**: entities this integration created, that this sync did not see, are deleted.
 
-- **It deletes only what it created.** `integration_entity` records each entity that an integration wrote and if
-  it created it. One that a person made, or another integration, is updated and never deleted.
+- **It deletes only what it created.** `integration_entity` records each entity that an integration wrote, by its
+  internal id. Before deleting, the author of the entity must be this integration too: the two writes are separate, and
+  a person can delete an entity and create another with the same identifier. One that a person made, or another
+  integration, is updated and never deleted.
+- **A locked entity is not deleted.** The policy's lock denies only `update`, so the sync checks it. It stays and is a
+  problem of the run.
+- The title is always the mapping's. The icon of an entity is sent back as it is, because an upsert without it clears it.
 - **It deletes nothing after a doubtful read**: when any resource failed, when the App lost a permission, or when
   more than half of what it created would go. The run says why, and an administrator can confirm that one by
   asking for a sync that accepts it.
@@ -102,10 +114,13 @@ leave); an App per tenant (a private key per tenant to store and rotate).
 ### D6. Live events
 
 - `POST /v1/integrations/github/webhook` is public. It checks GitHub's HMAC-SHA256 signature over the raw body,
-  in constant time and before it parses anything, and then only stores the event. The worker does the rest.
+  in constant time and before it parses anything, and then only stores what the event points at: its type, its action
+  and the ids of the installation, the repository, the pull request or the team. The body is not stored.
+- Limits: 1 MiB for a body, and requests by address and by installation. Anybody can install the App and send events with
+  a good signature, so the address alone is not enough. What is refused arrives with the next full sync.
 - An event is a hint, not the truth: the worker reads the object again from GitHub, or removes it when GitHub
   says it is gone. So an old, repeated or disordered event does no harm.
-- The delivery id is unique, so a repeated delivery is stored once. An installation that no tenant has is
+- The delivery id is unique and stays 7 days, also when the event was processed, so a repeated delivery is stored once. An installation that no tenant has is
   answered `202`, like the others, and dropped.
 - `installation` events end the integration's connection, or suspend it. Its entities stay.
 - An event that fails is tried 5 times, with more time in between, and then waits for the next full sync.
@@ -114,6 +129,8 @@ leave); an App per tenant (a private key per tenant to store and rotate).
 
 - Runs and events are rows. A worker takes one with `for update skip locked` and a lease of 2 minutes that it
   renews; a worker that dies loses the lease and another continues.
+- Before each page and before it deletes, the worker checks that it still has the lease, that the integration exists and
+  that the organization is not being deleted.
 - Fair between tenants: at most one run and one batch of events at once for an integration, and the oldest first.
 - The worker creates the hourly run of each integration, with some minutes of difference between them.
 - `LISTEN` wakes the worker, and it also looks every 15 seconds.
@@ -126,10 +143,12 @@ behind one module, so a later change can replace it.
 
 - The worker writes through the entity service, one entity at a time, as
   `{ type: 'integration', id: <integration id> }`. Same validation, same policies, same events.
-- Its principal is a `member` with no teams, and moderates the blueprints that its mapping names, read from the
-  stored mapping on every run. So it can update an entity that got an owner team, a locked one stays as it is, and
-  no other blueprint is within reach. It needs no change in the policies.
-- Before each run and each batch of events the worker checks that the organization is not being deleted.
+- Its principal has the role `integration`, no teams, and moderates the blueprints that its mapping names. One function
+  of the worker builds it, from the stored row. No rule gives anything to that role, so the derived role of the
+  moderator is all it has: it can update an entity that got an owner team, a locked one stays as it is, and any other
+  blueprint is denied. Checked against the current policies on 2026-12-23. The role `member` was rejected: a member
+  may create and update every entity without an owner team, of any blueprint.
+- The policies of entities do not change. Their test suites gain the role, so that a later rule cannot widen it.
 
 ### D9. The operations
 
@@ -144,35 +163,46 @@ behind one module, so a later change can replace it.
 | `integrations.listRuns` | `GET /v1/integrations/{integration}/runs` | `view` | No |
 | `integrations.disconnect` | `DELETE /v1/integrations/{integration}` | `delete` | Yes |
 
+- They run in the pipeline of `@tayzu/catalog` (authentication, limits, authorization, transaction, errors, audit), which
+  is exported as `@tayzu/catalog/pipeline` and takes the name of the span. There is no second pipeline.
+- The kind `integration` joins `RESOURCE_KINDS`, and the role policy of the administrator (`role_policies/admin.yaml`)
+  names it: without that entry an administrator is denied.
+- `INTEGRATION_CONNECTION_REFUSED` (403) and `INTEGRATION_NOT_AVAILABLE` (409) join the table of errors of the API, the
+  contract and the web.
 - Only administrators, for all of them (OQ3). A problem of a run can name a private repository.
 - High risk needs a verification from the last 5 minutes, as in `053`.
 - Finishing needs no second verification: its `state` proves the first and lasts 10 minutes.
 - `updateMapping` takes the version it is based on, and starts a full sync.
-- Disconnecting deletes the integration, its runs and its events. The entities stay (OQ4). It does not uninstall
+- Disconnecting deletes the integration and its runs. The worker drops the events of an installation that no tenant has.
+  The entities stay (OQ4). It does not uninstall
   the App in GitHub; the page gives the address where the person does it.
 - At most 10 integrations for a tenant, and 1 requested sync a minute for each.
 
 ### D10. The data
 
-| Table | Holds | Read by |
-| --- | --- | --- |
-| `integration` | Kind, title, installation id (unique), account name, mapping, state, version | `tayzu_app` in its tenant |
-| `integration_run` | The queue and the history: kind, state, lease, counts, up to 100 problems | `tayzu_app` in its tenant; the worker's role takes one |
-| `integration_entity` | Which entity it wrote, if it created it, and the last run that saw it | `tayzu_app` in its tenant |
-| `integration_event` | Delivery id, installation id, type, body, attempts | Inserted by `tayzu_app`, read by the worker's role only |
+| Table | Holds | `tayzu_app`, in its tenant | `tayzu_integrations`, all tenants | `tayzu_purge` |
+| --- | --- | --- | --- | --- |
+| `integration` | Kind, title, installation id (unique), account name, mapping, state, version | All | Read id, tenant, kind, installation and state, never the mapping | Read, delete |
+| `integration_run` | The queue and the history: type, state, lease, counts, up to 100 problems | All | Create; take one (state, lease and attempts); delete the old ones | Read, delete |
+| `integration_entity` | Which entity it wrote and the last run that saw it | All | Nothing | Read, delete |
+| `integration_event` | Delivery id, installation id, type, action, ids, attempts | Insert only | All | Delete by installation |
 
-- `integration_event` has no tenant when it arrives: the worker finds it by the installation. It is the only table
-  here without `tenant_id`, the API can only insert in it, and nothing returns it.
-- `tayzu_integrations` is the worker's role for what crosses tenants: finding the tenant of an installation, taking
-  runs and events, creating the hourly runs. It reaches no table of the catalog. Everything else the worker does
+- Row-level security is enabled and forced on the four, with a policy for each role, and the grants are by column where
+  the table says so.
+- `integration_event` has no tenant when it arrives: the worker finds it by the installation. It is the only table here
+  without `tenant_id`, and no operation returns it.
+- The purge deletes the events of an installation before its integration. The coverage test finds tables by their
+  `tenant_id`, so this one gets an entry of its own there.
+- `tayzu_integrations` reaches no table of the catalog and no table of the authentication. Everything else the worker does
   as `tayzu_app`, inside a tenant.
-- A stored event is deleted when it is processed, and after 7 days in any case. Runs stay 30 days.
-- The purge of a tenant covers the three tables with a tenant, and the events of its installations.
+- Events are deleted after 7 days and runs after 30.
 
 ### D11. Talking to GitHub
 
 - `fetch` to `https://api.github.com` and `https://github.com` only, written in the code. No redirects, 15 seconds a
   request, 10 MiB a response. Another host is possible in tests only.
+- The secrets are the App's private key, its client secret and the webhook's secret, in Key Vault. GitHub lets the first
+  two have two values at once, so they rotate without a stop. The webhook's variable accepts two values for that reason.
 - The token of an installation lasts an hour and lives in the memory of the worker.
 - It stops at 90% of the installation's rate limit and continues when GitHub says it resets; the run waits, it does
   not fail.
@@ -192,7 +222,7 @@ Spans, by the worker unless it says otherwise:
 
 | Span | Attributes |
 | --- | --- |
-| `integrations.<operation>` (API) | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.integration.kind`, `tayzu.integration.outcome` |
+| `integrations.<operation>` (API, by the shared pipeline) | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.integration.kind`, `tayzu.integration.outcome` |
 | `integrations.run` | `tayzu.tenant.id`, `tayzu.integration.kind`, `tayzu.integration.run.type`, `tayzu.integration.outcome` |
 | `integrations.resource` | `tayzu.integration.object_kind`, `tayzu.integration.outcome` |
 | `integrations.event` | `tayzu.tenant.id`, `tayzu.integration.kind`, `tayzu.integration.event_type`, `tayzu.integration.outcome` |
@@ -215,7 +245,8 @@ Spans, by the worker unless it says otherwise:
 | `integrations.run_failed`, `integrations.reconciliation_skipped` | warn |
 | `integrations.internal_error` | error |
 
-An expression, a value, the name of a repository or an account, and an installation id never reach any of them.
+An expression, a value, the name of a repository or an account, and an installation id never reach these signals. The
+spans and the audit log of the catalog already have the identifier of an entity, and for a repository that is its name.
 
 ## Security assessment (SSA)
 
@@ -226,20 +257,20 @@ An expression, a value, the name of a repository or an account, and an installat
 | SEC05 Cryptography | Yes | HMAC-SHA256 and RS256 with `node:crypto`; the inventory gets both |
 | SEC06 Misuse | Yes | Limits before work (D3, D4), the rate limit of the public route, one run at a time |
 | SEC07 Dependencies | Yes | `jq-wasm`, `yaml` |
-| SEC09, SEC10 Secrets | Yes | Four secrets of the environment, none of a tenant (D2) |
+| SEC09, SEC10 Secrets | Yes | Three secrets of the environment with their rotation (D11), none of a tenant (D2) |
 | SEC12 Tests | Yes | A stub of GitHub; every limit has a test (ADR-0012) |
-| SEC14, SEC15 Infrastructure | Yes | The worker has no ingress, its own identity and its own role |
+| SEC14, SEC15 Infrastructure | Yes | The worker has no ingress, its own identity, its own role and its own Cerbos beside it |
 | SEC16 Logging | Yes | The contract above |
 | SEC04, SEC08, SEC11, SEC13 | No | No passwords, uploads or emails; the deployment path does not change |
 
 ## Risks
 
-- **[A mapping that runs out of memory ends the worker]** → It is not the API, the run fails at the second time (D4),
-  and the others continue.
+- **[A mapping that uses all its memory]** → The module stops at 256 MiB, its resource fails (D4), and the others continue.
 - **[A wrong mapping deletes many entities]** → The rule of the half (D5).
 - **[jq in the API when a mapping is saved]** → A thread, 1 second, no data, high-risk operation.
-- **[Personal data]** → A pull request has the login of its author, and a team has its members' count only. The
-  retention document gets a row, and no email is read.
+- **[Personal data]** → A pull request has the login of its author, and a team has its members' count only. No email is
+  read. The login stays in the history of changes, which nothing edits, until the organization is purged; the retention
+  document says so.
 - **[A flood of events from one organization]** → One batch at a time for an integration; the oldest waits, and
   the age of the queue has an alert.
 - **[GitHub changes its API]** → The version goes in a header, and a refused call is `needs_attention`, not a deletion.
@@ -263,8 +294,8 @@ An expression, a value, the name of a repository or an account, and an installat
 
 | Id | Question | Recommendation |
 | --- | --- | --- |
-| OQ1 | The queue: PostgreSQL now, or BullMQ with Redis as `project.md` §2 says | PostgreSQL (D7) |
-| OQ2 | How GitHub connects: one App of Tayzu, or a token of the customer | One App (D2) |
+| OQ1 | The queue: PostgreSQL now, or BullMQ with Redis as `project.md` §2 and §7 say | PostgreSQL (D7), and both sections are amended |
+| OQ2 | How GitHub connects, and who can: one App of Tayzu that only an owner of the organization in GitHub connects, or a token of the customer | One App, only owners (D2) |
 | OQ3 | Who sees and manages integrations | Only administrators (D9) |
 | OQ4 | What happens to the entities when an integration is disconnected | They stay (D9) |
 
@@ -274,3 +305,4 @@ An expression, a value, the name of a repository or an account, and an installat
 | --- | --- | --- |
 | Q1 | Order | `004` after `053`. **The human, 2026-12-23.** |
 | Q2 | Size | Split in two: the framework and basic GitHub here, the rest in `054-integrations-github-depth` (D20 of `openspec/project.md`). **The human, 2026-12-23.** |
+| Q3 | Mode A, 2026-12-23: five blocking gaps | Closed here: the role of the integration (D8), who can connect an organization (D2), locked entities (D3, D5), the grants of the four tables (D10), and the pipeline of the operations (D9). Its small findings are in D2 to D11. |

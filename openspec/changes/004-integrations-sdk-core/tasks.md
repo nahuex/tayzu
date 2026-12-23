@@ -12,29 +12,33 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 1. Pre-assessment
 
-- [ ] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over these artifacts, with a drift check of the design's
+- [x] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over these artifacts, with a drift check of the design's
       Context against `master`. Verify: zero open blocking gaps.
-- [ ] 1.2 _(setup)_ The package `@tayzu/integrations` with its `CLAUDE.md`, `jq-wasm` and `yaml` pinned, and their rows
+- [ ] 1.2 _(setup)_ `openspec/project.md` §2 and §7 say what OQ1 decided. Verify: read.
+- [ ] 1.3 _(setup)_ The package `@tayzu/integrations` with its `CLAUDE.md`, `jq-wasm` and `yaml` pinned, and their rows
       in `docs/security/dependencies.md`. Verify: `pnpm lint`, `pnpm typecheck` and `pnpm audit`.
 
 ### 2. Data and permissions (D8, D9, D10)
 
-- [ ] 2.1 **Checkpoint 3.** The migration: four tables, their row-level security, and the role `tayzu_integrations` with
-      its grants, with the way down. Verify: the migration tests, and the isolation of each table.
+- [ ] 2.1 **Checkpoint 3.** The migration: four tables, their row-level security, and the grants of each role,
+      `tayzu_integrations` included, with the way down. Verify: the migration tests, and the isolation of each table.
 - [ ] 2.2 What the worker's role can and cannot do. Verify: "What its database role can reach".
 - [ ] 2.3 The purge covers the new tables. Verify: "The purge of an organization", and the coverage test.
-- [ ] 2.4 **Checkpoint 3.** The policy of the kind `integration`. Verify: `pnpm policy:compile`, with an administrator, a
+- [ ] 2.4 **Checkpoint 3.** The policy of the kind `integration`, its entry in the role policy of the administrator, and the
+      role `integration` in the suites of the entities. Verify: `pnpm policy:compile`, with an administrator, a
       member, a moderator, a machine and another tenant.
 - [ ] 2.5 The principal of an integration, with the blueprints of its mapping. Verify: against real Cerbos, an entity with
-      an owner team, a locked one, and a blueprint that is not in the mapping.
+      an owner team, a locked one, and "A blueprint outside its mapping".
+- [ ] 2.6 The pipeline of the catalog, exported and with the name of the span. Verify: its tests pass unchanged, and a
+      span `integrations.*`.
 
 ### 3. The mapping (D3, D4)
 
 - [ ] 3.1 Parsing and limits. Verify: "Something not supported", "A mapping that gives access", unsafe keys, each limit.
 - [ ] 3.2 jq in a thread: time, output and the functions that are not allowed. Verify: the scenarios of "Expressions of a
       tenant are contained", except the last.
-- [ ] 3.3 Compiling each expression on its own. Verify: "An expression that does not compile", and an expression that
-      tries to close the one around it.
+- [ ] 3.3 Compiling each expression and the final program. Verify: "An expression that does not compile", an expression
+      that tries to close the one around it, one that ends in a comment or in `\\`, and the turn of the API.
 - [ ] 3.4 From objects to entities. Verify: "Objects that the selector leaves out", "One object, many entities", and an
       expression that fails for one object of a page.
 
@@ -43,7 +47,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 4.1 Taking, renewing and finishing a run. Verify: two workers never take the same one, and a lost lease continues.
 - [ ] 4.2 One run at a time, and the oldest first. Verify: "Two at once", and two integrations at the same time.
 - [ ] 4.3 A run that ends the worker. Verify: "A run that ends the worker".
-- [ ] 4.4 The hourly runs and the cleaning. Verify: with a fixed clock, and "An event that nobody could process".
+- [ ] 4.4 The hourly runs and the cleaning. Verify: with a fixed clock, and "An old event".
 
 ### 5. GitHub (D2, D11)
 
@@ -61,8 +65,8 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 - [ ] 6.1 Creating and updating. Verify: "Who changed it", "Nothing changed", "What people add stays".
 - [ ] 6.2 Targets that arrive later. Verify: "A target that arrives later", and one that never does.
-- [ ] 6.3 Reconciliation. Verify: "A repository that was deleted", "An entity that a person created", and an entity that
-      another one needs.
+- [ ] 6.3 Reconciliation. Verify: "A repository that was deleted", "An entity that a person created", "A person created
+      it again", "A locked entity that is no longer in the source", and an entity that another one needs.
 - [ ] 6.4 When it deletes nothing. Verify: "A read that fails", "Too many deletions", and the sync that accepts it.
 - [ ] 6.5 The isolation. Verify: "Two organizations with the same names", "An organization that is being deleted".
 - [ ] 6.6 The problems and counts of a run. Verify: "A run with problems", "A locked entity", and more than 100 problems.
@@ -70,7 +74,8 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 ### 7. The operations (D2, D9)
 
 - [ ] 7.1 Starting a connection and its `state`. Verify: "A state that is not theirs", each case.
-- [ ] 7.2 Finishing it. Verify: "A first connection", "An installation of somebody else", "An installation already
+- [ ] 7.2 Finishing it. Verify: "A first connection", "An installation of somebody else", "A member who is not
+      an owner", "An installation already
       connected", "Blueprints that exist", and that no token is stored or logged.
 - [ ] 7.3 List, get and runs. Verify: "A member opens the integrations", "An integration of another organization".
 - [ ] 7.4 Changing the mapping. Verify: "Two administrators at once", and that it starts a sync.
@@ -82,7 +87,8 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 ### 8. Live events (D6)
 
 - [ ] 8.1 The webhook: signature, size, limit and storage. Verify: "A signature that is not valid", "The same delivery
-      twice", "A session on the webhook", "An installation that nobody connected".
+      twice", "A session on the webhook", "An installation that nobody connected", "Too many events of one
+      installation", "What an event keeps".
 - [ ] 8.2 Processing them. Verify: "A new pull request", "Events out of order", an object that no longer exists.
 - [ ] 8.3 Retries. Verify: an event that fails five times, and one that works at the third.
 - [ ] 8.4 The state of the installation. Verify: "The App is removed in GitHub", suspended and active again.
