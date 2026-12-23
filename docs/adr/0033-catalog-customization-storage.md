@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-23
-- **Change**: [`047-catalog-ui-customization`](../../openspec/changes/047-catalog-ui-customization/design.md) (design D1, D3 to D7; Resolved decisions Q9, Q12, Q13 and Q14)
+- **Change**: [`047-catalog-ui-customization`](../../openspec/changes/archive/2026-12-23-047-catalog-ui-customization/design.md) (design D1, D3 to D7; Resolved decisions Q9, Q12, Q13 and Q14)
 
 ## Context
 

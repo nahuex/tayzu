@@ -176,7 +176,7 @@ Each blueprint can have one **layout**, the same for everyone, for its table
 and [its entity pages](#the-layout-of-the-entity-page). Each user can
 also keep **saved views** of the table, and a view can be shared with the
 organization (change
-[`047-catalog-ui-customization`](../../openspec/changes/047-catalog-ui-customization/design.md)).
+[`047-catalog-ui-customization`](../../openspec/changes/archive/2026-12-23-047-catalog-ui-customization/design.md)).
 
 **Hiding a column is not access control.** The API still returns the value,
 and any user can show the column again. Never use a layout or a view to

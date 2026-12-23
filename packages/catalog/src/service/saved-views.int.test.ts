@@ -1,5 +1,5 @@
 /**
- * Integration tests for tasks 7.2 to 7.5 of openspec/changes/047-catalog-ui-customization
+ * Integration tests for tasks 7.2 to 7.5 of openspec/changes/archive/2026-12-23-047-catalog-ui-customization
  * (design D5, D7, D9; spec catalog-ui-customization, "Users save table views"), against a real
  * PostgreSQL and the real Cerbos container with the repo's `policies/`.
  *
