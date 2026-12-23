@@ -44,6 +44,7 @@ import {
   selectBlueprintRow,
 } from '../persistence/blueprints-repository.js';
 import {
+  DEADLOCK_DETECTED_SQLSTATE,
   UNIQUE_VIOLATION_SQLSTATE,
   isForeignKeyViolationCode,
   pgErrorInfo,
@@ -253,10 +254,25 @@ interface InternalEntityServiceOptions {
     /** Who a refusal is for: it names only what they may see. */
     readonly refusalReader: CatalogContext;
   };
+  /**
+   * A deadlock that ends `upsert` or `delete` is `CATALOG_VERSION_CONFLICT`, for a caller
+   * that tries again (053 design D4). Otherwise it is an internal error.
+   */
+  readonly deadlockIsConflict?: boolean;
 }
 
-/** The entity service, whose `delete` also answers how many entities it detached. */
-type InternalEntityService = Omit<EntityService, 'delete'> & {
+interface InternalUpsertOutput {
+  readonly entity: UpsertEntityOutput;
+  /** The internal id, which no answer of the API has. */
+  readonly entityId: string;
+}
+
+/**
+ * The entity service, whose `upsert` also answers the internal id of the entity, and
+ * whose `delete` answers how many entities it detached.
+ */
+type InternalEntityService = Omit<EntityService, 'upsert' | 'delete'> & {
+  readonly upsert: (rawContext: unknown, input: UpsertEntityInput) => Promise<InternalUpsertOutput>;
   readonly delete: (
     rawContext: unknown,
     input: DeleteEntityInput,
@@ -838,10 +854,18 @@ async function bumpReferrerAndAppendEvent(
   );
 }
 
+/** PostgreSQL ended the transaction because of another one, so nothing is wrong inside. */
+function deadlockAsConflict(error: unknown): unknown {
+  return pgErrorInfo(error).code === DEADLOCK_DETECTED_SQLSTATE
+    ? new CatalogError('CATALOG_VERSION_CONFLICT', 'Entity was updated by someone else')
+    : error;
+}
+
 export function createEntityService(options: CreateEntityServiceOptions): EntityService {
   const service = createInternalEntityService(options, {});
   return {
     ...service,
+    upsert: async (rawContext, input) => (await service.upsert(rawContext, input)).entity,
     delete: async (rawContext, input) => {
       await service.delete(rawContext, input);
     },
@@ -850,7 +874,7 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
 
 export function createInternalEntityService(
   options: CreateEntityServiceOptions,
-  { upsertMustExist = false, deletion }: InternalEntityServiceOptions,
+  { upsertMustExist = false, deletion, deadlockIsConflict = false }: InternalEntityServiceOptions,
 ): InternalEntityService {
   const { pool, authz } = options;
   const limits = options.limits ?? defaultCatalogLimits;
@@ -1010,10 +1034,11 @@ export function createInternalEntityService(
     },
   });
 
-  const upsert = defineCatalogOperation<UpsertEntityInput, UpsertEntityOutput>({
+  const upsert = defineCatalogOperation<UpsertEntityInput, InternalUpsertOutput>({
     name: 'entity.upsert',
     pool,
     authz,
+    ...(deadlockIsConflict && { mapError: deadlockAsConflict }),
     loadAttributes: loadEntityAttributes,
     ...(!upsertMustExist && {
       authorizationWhenMissing: async ({ ctx, input }) => ({
@@ -1181,7 +1206,7 @@ export function createInternalEntityService(
           // counter increment, no change event), but it is still one of the
           // attribute's three enumerated values.
           trace.getActiveSpan()?.setAttribute('tayzu.catalog.mutation', 'unchanged');
-          return { output };
+          return { output: { entity: output, entityId: currentRow.id } };
         }
 
         const specUnchanged = propertiesUnchanged && relationsUnchanged;
@@ -1242,7 +1267,7 @@ export function createInternalEntityService(
         trace.getActiveSpan()?.setAttribute('tayzu.catalog.mutation', 'updated');
 
         return {
-          output,
+          output: { entity: output, entityId: currentRow.id },
           audit: {
             mutation: 'updated',
             resourceKind: 'entity',
@@ -1310,7 +1335,7 @@ export function createInternalEntityService(
       trace.getActiveSpan()?.setAttribute('tayzu.catalog.mutation', 'created');
 
       return {
-        output,
+        output: { entity: output, entityId: id },
         audit: {
           mutation: 'created',
           resourceKind: 'entity',
@@ -1548,6 +1573,7 @@ export function createInternalEntityService(
     name: 'entity.delete',
     pool,
     authz,
+    ...(deadlockIsConflict && { mapError: deadlockAsConflict }),
     loadAttributes: loadEntityAttributes,
     authorization: ({ input }) => ({
       kind: RESOURCE_KINDS.catalogEntity,

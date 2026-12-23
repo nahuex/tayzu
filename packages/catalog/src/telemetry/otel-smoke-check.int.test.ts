@@ -121,6 +121,7 @@ import {
   rule,
 } from '../service/__fixtures__/entities-query-helpers.js';
 import { seedCatalog } from '../persistence/__fixtures__/filter-seed.js';
+import { teamSeeds } from '../service/__fixtures__/team-test-helpers.js';
 import {
   finishedLogRecords,
   finishedSpans,
@@ -267,6 +268,15 @@ const CUSTOMIZATION_OPERATIONS = [
   'view.delete',
   'appearance.get',
   'appearance.set',
+] as const;
+
+/** 053 design, Observability contract: the values `tayzu.catalog.operation` gains. */
+const TEAM_OPERATIONS = [
+  'team.create',
+  'team.update',
+  'team.member.add',
+  'team.member.remove',
+  'team.delete',
 ] as const;
 
 /**
@@ -958,6 +968,79 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     }
 
     // ---------------------------------------------------------------
+    // The five operations on teams (053 task 7.3), in an organization that has the
+    // system blueprints. The last span of each name is a success, as above. What the
+    // two security events say is in `./security-events-of-teams.int.test.ts`.
+    // ---------------------------------------------------------------
+    const seeds = teamSeeds(pool, db);
+    const teamsTenantId = await seeds.newTenant('payments');
+    const teamsContext = { context: ctx(teamsTenantId) };
+    const person = await seeds.seedPerson(teamsTenantId);
+    const serviceAccount = await seeds.seedPerson(teamsTenantId, { accountKind: 'service' });
+    const refusedTeamCalls: readonly (readonly [
+      string,
+      CatalogErrorCode,
+      () => Promise<unknown>,
+    ])[] = [
+      [
+        'team.create',
+        'CATALOG_ALREADY_EXISTS',
+        () => client.teams.create({ identifier: 'payments', title: 'Again' }, teamsContext),
+      ],
+      [
+        'team.update',
+        'CATALOG_VERSION_CONFLICT',
+        () =>
+          client.teams.update({ team: 'payments', title: 'New', expectedVersion: 9 }, teamsContext),
+      ],
+      [
+        'team.member.add',
+        'CATALOG_VALIDATION_FAILED',
+        () => client.teams.addMember({ team: 'payments', user: serviceAccount }, teamsContext),
+      ],
+      [
+        'team.member.remove',
+        'CATALOG_NOT_FOUND',
+        () => client.teams.removeMember({ team: 'missing', user: person }, teamsContext),
+      ],
+      [
+        'team.delete',
+        'CATALOG_NOT_FOUND',
+        () => client.teams.delete({ team: 'missing' }, teamsContext),
+      ],
+    ];
+    for (const [operation, code, call] of refusedTeamCalls) {
+      const captureRefused = spanTracker(harness.spanExporter, `catalog.${operation}`);
+      await expectCatalogErrorCode(call(), code);
+      expect(captureRefused().attributes['error.type'], `${operation} ${code}`).toBe(code);
+    }
+
+    const captureTeams = TEAM_OPERATIONS.map(
+      (operation) =>
+        [operation, spanTracker(harness.spanExporter, `catalog.${operation}`)] as const,
+    );
+    const createdTeam = await client.teams.create(
+      { identifier: 'platform', title: 'Platform', description: 'Runs it' },
+      teamsContext,
+    );
+    await client.teams.update(
+      { team: 'platform', title: 'The Platform', expectedVersion: createdTeam.version },
+      teamsContext,
+    );
+    const member = { team: 'platform', user: person };
+    await client.teams.addMember(member, teamsContext);
+    await client.teams.removeMember(member, teamsContext);
+    await client.teams.addMember(member, teamsContext);
+    await client.teams.delete({ team: 'platform' }, teamsContext);
+    for (const [operation, capture] of captureTeams) {
+      const { attributes, status } = capture();
+      expect(status.code, operation).not.toBe(2 /* SpanStatusCode.ERROR */);
+      expect(attributes['tayzu.catalog.operation']).toBe(operation);
+      expect(attributes['tayzu.catalog.team.identifier'], operation).toBe('platform');
+      expectOnlyDeclaredAttributes(capture());
+    }
+
+    // ---------------------------------------------------------------
     // Error matrix: one scenario per applicable CATALOG_* code, plus the
     // context-required rejection (no span at all) and the forced,
     // unmapped internal error (below, its own scenario).
@@ -1520,6 +1603,19 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
         `expected a tayzu.catalog.operation.duration data point for a successful ${operation}`,
       ).toBe(true);
     }
+
+    // 053 design, Observability contract: and the five of teams.
+    const successfulTeamOperations = allMetricDataPointAttributes(
+      harness.metricExporter,
+      'tayzu.catalog.operation.duration',
+    )
+      .filter(
+        (attributes) =>
+          attributes['tayzu.tenant.id'] === teamsTenantId &&
+          attributes['tayzu.catalog.outcome'] === 'success',
+      )
+      .map((attributes) => attributes['tayzu.catalog.operation']);
+    expect(successfulTeamOperations).toEqual(expect.arrayContaining([...TEAM_OPERATIONS]));
   }, 120_000);
 
   it('every metric data point carries only attribute keys in its declared allowed set — the cardinality guard (design.md, "Cardinality budget"; task 10.2)', async () => {

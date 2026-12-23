@@ -58,6 +58,9 @@ change rewrites, and the context would need a reverse read).
   `team` with the caller's own principal. Then it writes through the entity service as the `system`
   actor on behalf of the caller, which checks its own actions as it does today. It holds no database
   connection in between, so that waiting requests cannot block each other.
+- **A field of the address is refused in the body and in the query**, in every catalog route and in one place
+  of `apps/api`. oRPC merges the three, and the body wins: a `DELETE` to one team could delete another. The
+  authorization used the real target, but the access log named the wrong one.
 - The kind `team` joins the resource ids whose shape is checked before Cerbos sees them
   (`GUARDED_RESOURCE_ID_PATTERNS`), so that no text of the caller reaches the decision log.
 
@@ -131,13 +134,16 @@ The security assessment found that an entity whose `ownerTeam` points at another
   in `/v1/me` only decides what is shown; the server decides what is allowed. For anyone else the page
   is the not-found page, as Appearance is.
 - The list shows title, identifier and description, with paging, and a button to create one. The
-  identifier is proposed from the title and can be changed until it is created.
+  identifier is proposed from the title and can be changed until it is created. The form refuses one with
+  a `/`, which has no address in the app. A new team opens its page.
 - **One team**, at `/settings/teams/{team}`: its title and description, its members (name, email, status), "Add
-  person", and "Delete team". "Add person" searches by name or email with the search of `_user` and hides
-  who is in the team already.
+  person", and "Delete team". "Add person" searches by name or email with the search of `_user` and leaves out
+  who is in the team already, disabled people and service accounts. The filter of the search does it, so that
+  nobody is lost between pages. Removing a person asks for no confirmation, because adding them again undoes it.
 - The step-up dialog of `003` covers the high-risk operations. A refused deletion shows what the
   deletion of an entity shows: the first ten entities that name the team, and how many more are hidden.
-- After a change of the caller's own teams, the app drops the cached lists and searches.
+- After a change of members, a new team or a deletion, the app drops the cached lists and searches. It does so
+  whoever the person is, because it would have to compare emails to know that it is the caller.
 - Both languages, both themes, keyboard and phone width, as every page.
 - Members of the organization see teams where they do today: in the catalog, with their people in the
   Related tab.
@@ -206,3 +212,4 @@ None.
 | Q5 | OQ3, deleting a team that owns entities | Refused, naming the entities (D5). Rejected: leaving them with no owner, or moving them to another team (T3). **The human, 2026-12-23.** |
 | Q6 | Checkpoint 1 | Approved in chat. **The human, 2026-12-23.** |
 | Q7 | Found while writing the tests of D6, 2026-12-23 | The fixed owner `_` could be the name of a real team, and an owner that is many was not decided. Both closed in D6. |
+| Q8 | Found while reviewing the API, 2026-12-23 | A `team` in the body replaced the one of the address, as in every route since `001`. Refused in all of them (D2, `catalog-core`). |

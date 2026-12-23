@@ -52,6 +52,7 @@ import {
   createEntityService,
   createLayoutService,
   createSavedViewService,
+  createTeamService,
   createUserSync,
 } from '@tayzu/catalog';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -87,6 +88,7 @@ import { createNoticeDispatcher } from './identity/notices.js';
 import { createSsoLinkShed } from './identity/sso-link-shed.js';
 import { createUserSyncAdapter } from './identity/user-sync-adapter.js';
 import { errorMappingInterceptor, toOrpcError } from './error-mapping.js';
+import { refuseRepeatedParameters } from './path-parameters.js';
 import { createReauthorization, type Reauthorization } from './reauthorization.js';
 import { assertDiscoverable } from './sso-discovery.js';
 import { DEFAULT_SPA_FALLBACK_RATE_LIMIT, registerSpaFallback } from './spa-fallback.js';
@@ -279,6 +281,13 @@ interface AuthSessionSurface {
 const STEP_UP_HEADERS = '__stepUpHeaders';
 /** Resolved decision Q42: the key `identity-router.ts` reads the request's session headers from. */
 const REQUEST_HEADERS = '__requestHeaders';
+
+/** The request as it came, for the fields that oRPC merges with the ones of its address. */
+const HTTP_REQUEST = '__httpRequest';
+
+interface HttpRequestContext {
+  readonly [HTTP_REQUEST]: FastifyRequest;
+}
 
 interface StepUpHandlerContext {
   readonly [STEP_UP_HEADERS]: Headers;
@@ -632,6 +641,7 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
       layouts: createLayoutService({ pool: appPool, authz }),
       views: createSavedViewService({ pool: appPool, authz }),
       appearance: createAppearanceService({ pool: appPool, authz }),
+      teams: createTeamService({ pool: appPool, authz }),
     }),
     ...(identityEmail === undefined
       ? {}
@@ -692,6 +702,13 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
   const openApiHandler = new OpenAPIHandler(router, {
     clientInterceptors: [
       errorMappingInterceptor,
+      // 053 D2: before the step-up, because such a request is malformed.
+      async (interceptorOptions) => {
+        const { context, path, procedure } = interceptorOptions;
+        const { [HTTP_REQUEST]: request } = context as unknown as HttpRequestContext;
+        refuseRepeatedParameters(path, procedure['~orpc'].route.path, request);
+        return interceptorOptions.next();
+      },
       async (interceptorOptions) => {
         const { context, path, procedure } = interceptorOptions;
         const route = procedure['~orpc'].route;
@@ -1498,6 +1515,7 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
           [STEP_UP_HEADERS]: toWebHeaders(request),
           // Q42: the session headers `invite` and `cancelInvitation` forward to Better Auth.
           [REQUEST_HEADERS]: toWebHeaders(request),
+          [HTTP_REQUEST]: request,
         },
       });
       if (!result.matched) {

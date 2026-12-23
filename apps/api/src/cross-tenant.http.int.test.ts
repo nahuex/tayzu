@@ -677,6 +677,49 @@ describe('cross-tenant requests over HTTP, called by the admin of t1 (task 14.8)
     expect(await stateOfT2(), 'nothing of the other tenant changed').toEqual(before);
   }, 120_000);
 
+  // ---- Teams and their members (053 task 7.1) ------------------------------------------------
+
+  it("A team or a person of another tenant answers like one that does not exist, and the other tenant's team does not change", async () => {
+    const { t1, t2 } = await twoTenants();
+    const theirs = await memberOfTenant(t2);
+    const ours = await memberOfTenant(t1);
+    ok(await send(t2.cookie, 'POST', '/v1/teams', { identifier: 'secret', title: 'Secret' }));
+    ok(await send(t2.cookie, 'POST', '/v1/teams/secret/members', { user: theirs }));
+    ok(await send(t1.cookie, 'POST', '/v1/teams', { identifier: 'own', title: 'Own' }));
+    const stateOfT2 = async () => [
+      await send(t2.cookie, 'GET', '/v1/blueprints/_team/entities'),
+      await send(t2.cookie, 'GET', `/v1/blueprints/_user/entities/${theirs}`),
+    ];
+    const before = await stateOfT2();
+    for (const answer of before) ok(answer);
+    expect(before[1]?.body, 'not vacuous').toContain('secret');
+
+    for (const [method, path, body] of [
+      ['PUT', '', { title: 'Taken', expectedVersion: 1 }],
+      ['PUT', '', { title: 'Taken', expectedVersion: 9 }],
+      ['DELETE', '', undefined],
+      ['POST', '/members', { user: ours }],
+      ['POST', '/members/remove', { user: ours }],
+    ] as const) {
+      expectLikeUnknown(
+        await send(t1.cookie, method, `/v1/teams/secret${path}`, body),
+        await send(t1.cookie, method, `/v1/teams/missing${path}`, body),
+      );
+    }
+    for (const path of ['/v1/teams/own/members', '/v1/teams/own/members/remove']) {
+      expectLikeUnknown(
+        await send(t1.cookie, 'POST', path, { user: theirs }),
+        await send(t1.cookie, 'POST', path, { user: `nobody-${randomUUID()}@example.test` }),
+      );
+    }
+
+    expect(await stateOfT2(), 'nothing of the other tenant changed').toEqual(before);
+
+    // The same identifier is free in each tenant.
+    ok(await send(t1.cookie, 'POST', '/v1/teams', { identifier: 'secret', title: 'Other' }));
+    expect(await stateOfT2()).toEqual(before);
+  }, 120_000);
+
   // ---- Routes without a target ---------------------------------------------------------------
 
   it('POST /v1/users/invitations lands only in t1 and rejects a body that names t2', async () => {

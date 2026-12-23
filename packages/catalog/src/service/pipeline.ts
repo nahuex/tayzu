@@ -229,6 +229,11 @@ interface CommonOperationOptions<Input> {
    */
   readonly takePlace?: (ctx: CatalogContext) => () => void;
   /**
+   * Optional (053 design D4): the error to record and to throw for the one that ended
+   * the operation, the commit included. Return the same one when it has no other meaning.
+   */
+  readonly mapError?: (error: unknown) => unknown;
+  /**
    * Overrides `withTenantTransaction`'s default 5 s `statement_timeout`
    * (design D5). Design Risks: "`statement_timeout` raised only for this
    * operation (30 s)" -- used by `blueprints.update`'s compatibility check
@@ -616,6 +621,7 @@ export function defineCatalogOperation<Input, Output>(
     authorization,
     validateInput,
     takePlace,
+    mapError = (error) => error,
     loadAttributes,
     authorizationWhenMissing,
     additionalAuthorization,
@@ -698,7 +704,8 @@ export function defineCatalogOperation<Input, Output>(
         });
         span.end();
         return result.output;
-      } catch (error) {
+      } catch (thrown) {
+        const error = mapError(thrown);
         span.setStatus({ code: SpanStatusCode.ERROR });
 
         if (isAuthorizationError(error)) {

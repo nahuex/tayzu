@@ -179,6 +179,12 @@ const OPERATIONS: readonly OperationExpectation[] = [
   { operationId: 'views.delete', method: 'delete', path: '/v1/views/{view}', queryParams: [] },
   { operationId: 'appearance.get', method: 'get', path: '/v1/appearance', queryParams: [] },
   { operationId: 'appearance.set', method: 'put', path: '/v1/appearance' },
+  // 053-teams-and-membership task 7.1 (design D2).
+  { operationId: 'teams.create', method: 'post', path: '/v1/teams' },
+  { operationId: 'teams.update', method: 'put', path: '/v1/teams/{team}' },
+  { operationId: 'teams.delete', method: 'delete', path: '/v1/teams/{team}', queryParams: [] },
+  { operationId: 'teams.addMember', method: 'post', path: '/v1/teams/{team}/members' },
+  { operationId: 'teams.removeMember', method: 'post', path: '/v1/teams/{team}/members/remove' },
 ];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -569,12 +575,20 @@ describe('the customization operations in the contract (047 task 9.1)', () => {
     'visibility',
   ];
 
-  it('none is high risk: only the three operations of 001 are (design D7)', async () => {
+  it('none is high risk: only the three operations of 001 and three of 053 are (design D7)', async () => {
     const highRisk = [...(await loadOperations())]
       .filter(([, operation]) => operation['x-tayzu-risk'] !== undefined)
       .map(([operationId]) => operationId);
 
-    expect(highRisk.sort()).toEqual(['blueprints.delete', 'blueprints.update', 'entities.delete']);
+    expect(highRisk.sort()).toEqual([
+      'blueprints.delete',
+      'blueprints.update',
+      'entities.delete',
+      // 053 design D2 and D3: they change who has access.
+      'teams.addMember',
+      'teams.delete',
+      'teams.removeMember',
+    ]);
     // Not vacuous: the new operations are in the document.
     await loadOperation('appearance.set');
   });
@@ -664,5 +678,55 @@ describe('the customization operations in the contract (047 task 9.1)', () => {
     for (const field of [...FORBIDDEN_CONTEXT_FIELDS, 'owner', 'ownerId', 'ownerType']) {
       expect(names.has(field), `${operationId}: ${field}`).toBe(false);
     }
+  });
+});
+
+describe('the operations on teams in the contract (053 task 7.1, design D2)', () => {
+  const TEAM_OPERATIONS = [
+    ['teams.create', [], ['description', 'identifier', 'title'], ['identifier', 'title']],
+    [
+      'teams.update',
+      ['path:team'],
+      ['description', 'expectedVersion', 'title'],
+      ['expectedVersion', 'title'],
+    ],
+    ['teams.delete', ['path:team'], undefined, undefined],
+    // The person is in the body: their identifier is an email, and an address ends in a log.
+    ['teams.addMember', ['path:team'], ['user'], ['user']],
+    ['teams.removeMember', ['path:team'], ['user'], ['user']],
+  ] as const;
+
+  it.each(TEAM_OPERATIONS)(
+    '%s has exactly the parameters %j and a strict body with %j',
+    async (operationId, parameters, fields, required) => {
+      const operation = await loadOperation(operationId);
+      const declared = (operation['parameters'] ?? []) as { in: string; name: string }[];
+      expect(declared.map((parameter) => `${parameter.in}:${parameter.name}`)).toEqual(parameters);
+
+      const body = operation['requestBody'] as
+        { content?: Record<string, { schema?: Record<string, unknown> }> } | undefined;
+      const schema = body?.content?.['application/json']?.schema;
+      if (fields === undefined) {
+        expect(schema).toBeUndefined();
+        return;
+      }
+      expect(Object.keys(schema?.['properties'] ?? {}).sort()).toEqual(fields);
+      expect(sortedStrings(schema?.['required'])).toEqual(required);
+      expect(schema?.['additionalProperties'], 'an unknown key is refused').toBe(false);
+    },
+  );
+
+  it.each(['teams.create', 'teams.update'])('%s answers the team as an entity', async (id) => {
+    expect(okResponseSchema(await loadOperation(id))).toEqual(
+      okResponseSchema(await loadOperation('entities.get')),
+    );
+  });
+
+  it.each(['teams.addMember', 'teams.removeMember'])('%s answers `changed`', async (id) => {
+    const schema = okResponseSchema(await loadOperation(id));
+    const properties = schema['properties'] as Record<string, { type?: unknown }>;
+    expect(Object.keys(properties)).toEqual(['changed']);
+    expect(properties['changed']?.type).toBe('boolean');
+    expect(schema['required']).toEqual(['changed']);
   });
 });

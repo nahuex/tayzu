@@ -91,7 +91,7 @@ import {
   type SpanContract,
 } from './contract.js';
 
-/** Design.md, "Observability contract" -> the 28 spans table (16 from 001, 003's catalog.entity.search, the 10 of 047 and 005's catalog.entity.query), transcribed verbatim. */
+/** Design.md, "Observability contract" -> the 33 spans table (16 from 001, 003's catalog.entity.search, the 10 of 047, 005's catalog.entity.query and the 5 of 053), transcribed verbatim. */
 const DESIGN_SPANS: readonly SpanContract[] = [
   {
     name: 'catalog.blueprint.create',
@@ -275,6 +275,37 @@ const DESIGN_SPANS: readonly SpanContract[] = [
     requiredAttributes: [],
     conditionalAttributes: [],
   },
+  // 053-teams-and-membership design, Observability contract.
+  {
+    name: 'catalog.team.create',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.team.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.team.update',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.team.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.team.delete',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.team.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.team.member.add',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.team.identifier'],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.team.member.remove',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.team.identifier'],
+    conditionalAttributes: [],
+  },
   {
     name: 'catalog.schema.compile',
     kind: 'child',
@@ -404,6 +435,31 @@ const DESIGN_LOG_EVENTS: readonly LogEventContract[] = [
       'tayzu.catalog.blueprint.identifier',
     ],
   },
+  // 053-teams-and-membership design, Observability contract. It gives no severity: WARN is the
+  // one of every other `catalog.security.*` event.
+  {
+    name: 'catalog.security.team_membership_changed',
+    severity: 'WARN',
+    attributes: [
+      'tayzu.tenant.id',
+      'tayzu.actor.type',
+      'tayzu.actor.id',
+      'tayzu.catalog.team.identifier',
+      'tayzu.catalog.team.change',
+      'tayzu.catalog.entity.id',
+    ],
+  },
+  {
+    name: 'catalog.security.team_deleted',
+    severity: 'WARN',
+    attributes: [
+      'tayzu.tenant.id',
+      'tayzu.actor.type',
+      'tayzu.actor.id',
+      'tayzu.catalog.team.identifier',
+      'tayzu.catalog.team.members_removed',
+    ],
+  },
   {
     name: 'catalog.internal_error',
     severity: 'ERROR',
@@ -422,6 +478,9 @@ const DESIGN_SAMPLING_EXEMPT_SIGNALS: readonly string[] = [
   'catalog.audit.mutation',
   'catalog.security.context_rejected',
   'catalog.security.reserved_identifier_denied',
+  // 053: a change of access is never silent.
+  'catalog.security.team_membership_changed',
+  'catalog.security.team_deleted',
   'tayzu.catalog.context.rejections',
   'tayzu.catalog.validation.failures',
 ];
@@ -462,7 +521,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Spans', () => {
-    it('declares exactly the 28 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query), no more and no fewer', () => {
+    it('declares exactly the 33 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams), no more and no fewer', () => {
       expect(SPANS.map((span) => span.name).sort()).toEqual(
         DESIGN_SPANS.map((span) => span.name).sort(),
       );
@@ -513,7 +572,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Log events', () => {
-    it('declares exactly the 4 log events design.md names, no more and no fewer', () => {
+    it('declares exactly the 6 log events design.md names, no more and no fewer', () => {
       expect(LOG_EVENTS.map((event) => event.name).sort()).toEqual(
         DESIGN_LOG_EVENTS.map((event) => event.name).sort(),
       );
@@ -556,7 +615,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Sampling exemption (design.md, "Sampling exemption")', () => {
-    it('exempts catalog.audit.mutation, both catalog.security.* events, and the two counters T5b alerts on -- and nothing else', () => {
+    it('exempts catalog.audit.mutation, every catalog.security.* event, and the two counters T5b alerts on -- and nothing else', () => {
       expect(SAMPLING_EXEMPT_SIGNALS.slice().sort()).toEqual(
         DESIGN_SAMPLING_EXEMPT_SIGNALS.slice().sort(),
       );

@@ -61,7 +61,16 @@ is called in-process only; it is not served over the network until 002
 | `views.delete`         | `DELETE /v1/views/{view}`                                                                      |      |
 | `appearance.get`       | `GET /v1/appearance`                                                                           |      |
 | `appearance.set`       | `PUT /v1/appearance`                                                                           |      |
+| `teams.create`         | `POST /v1/teams`                                                                               |      |
+| `teams.update`         | `PUT /v1/teams/{team}`                                                                         |      |
+| `teams.delete`         | `DELETE /v1/teams/{team}`                                                                      | high |
+| `teams.addMember`      | `POST /v1/teams/{team}/members`                                                                | high |
+| `teams.removeMember`   | `POST /v1/teams/{team}/members/remove`                                                         | high |
 
+- A field that the address of a request names, such as `{blueprint}`, is refused
+  in its body and in its query with `CATALOG_VALIDATION_FAILED`, even with the
+  same value.
+- The operations on teams are described in [Teams](teams.md).
 - A layout, a saved view and the appearance change how the catalog looks, never
   who can read it. Their writes refuse an unknown field with
   `CATALOG_VALIDATION_FAILED`. A write that changes one takes its
@@ -190,6 +199,11 @@ catalog error code, or to `internal` for unexpected errors.
 | `catalog.view.delete`                   | operation | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | `tayzu.catalog.view.visibility`               |
 | `catalog.appearance.get`                | operation | —                                                                                                                                                                                                 | —                                             |
 | `catalog.appearance.set`                | operation | —                                                                                                                                                                                                 | —                                             |
+| `catalog.team.create`                   | operation | `tayzu.catalog.team.identifier`                                                                                                                                                                   | —                                             |
+| `catalog.team.update`                   | operation | `tayzu.catalog.team.identifier`                                                                                                                                                                   | —                                             |
+| `catalog.team.delete`                   | operation | `tayzu.catalog.team.identifier`                                                                                                                                                                   | —                                             |
+| `catalog.team.member.add`               | operation | `tayzu.catalog.team.identifier`                                                                                                                                                                   | —                                             |
+| `catalog.team.member.remove`            | operation | `tayzu.catalog.team.identifier`                                                                                                                                                                   | —                                             |
 | `catalog.schema.compile`                | child     | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.blueprint.version`                                                                                                                           | —                                             |
 | `catalog.blueprint.compatibility_check` | child     | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.compatibility.entities_checked`                                                                                                              | `tayzu.catalog.compatibility.violation.count` |
 | `catalog.entity.validate`               | child     | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | `tayzu.catalog.validation.issue.count`        |
@@ -216,6 +230,10 @@ The spans of one saved view record its visibility (`personal` or `shared`) as
 `tayzu.catalog.view.visibility` once the view is known, so a view that is not
 found has neither it nor the blueprint. The name of a view never reaches any
 signal.
+
+The spans of the operations on teams record the team as
+`tayzu.catalog.team.identifier`, or `_` when what the caller sent is not an
+identifier. The person of a membership is in none of them.
 
 Database spans (`pg.*`) come from `@opentelemetry/instrumentation-pg`, with
 `enhancedDatabaseReporting: false`, so bind values are never recorded.
@@ -264,6 +282,8 @@ tenant:
 | `catalog.audit.mutation`                      | INFO     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.actor.on_behalf_of.type`, `tayzu.actor.on_behalf_of.id`, `tayzu.catalog.mutation`, `tayzu.catalog.resource.kind`, `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.resource.identifier`, `tayzu.catalog.version`, `tayzu.catalog.change_event.seq`, `tayzu.catalog.view.visibility` |
 | `catalog.security.context_rejected`           | WARN     | `tayzu.catalog.operation`, `tayzu.catalog.context.reason`                                                                                                                                                                                                                                                                                               |
 | `catalog.security.reserved_identifier_denied` | WARN     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.catalog.blueprint.identifier`                                                                                                                                                                                                                                                           |
+| `catalog.security.team_membership_changed`    | WARN     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.catalog.team.identifier`, `tayzu.catalog.team.change`, `tayzu.catalog.entity.id`                                                                                                                                                                                                        |
+| `catalog.security.team_deleted`               | WARN     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.catalog.team.identifier`, `tayzu.catalog.team.members_removed`                                                                                                                                                                                                                          |
 | `catalog.internal_error`                      | ERROR    | `tayzu.catalog.operation`, `exception.type`, `db.response.status_code`, `tayzu.db.constraint`, `exception.stacktrace`                                                                                                                                                                                                                                   |
 
 Every log record carries the active trace and span IDs. `catalog_change_event`
@@ -282,6 +302,13 @@ and `appearance` for the appearance. A layout that is reset is a `deleted`.
 Only a saved view has `tayzu.catalog.view.visibility` (`personal` or `shared`),
 so a change to a view that everyone sees can be told from one to a personal view.
 
+The two events of teams are emitted after the commit, and only when something
+changed. Their actor is who asked for the change, while the
+`catalog.audit.mutation` of the same change has the `system` actor on behalf of
+them. `tayzu.catalog.team.change` is `added` or `removed`,
+`tayzu.catalog.entity.id` is the internal id of the person's `_user` entity,
+never the email, and `tayzu.catalog.team.members_removed` is a count.
+
 A `_user` identifier is the member's email, so for an entity of the reserved
 `_user` blueprint the placeholder `_user_redacted`
 (`USER_ENTITY_IDENTIFIER_PLACEHOLDER`) replaces the identifier in
@@ -295,7 +322,7 @@ real identifier (find it by `tayzu.tenant.id` and
 position as its `resource.id` for every blueprint.
 
 These signals must never be sampled or dropped by a downstream pipeline:
-`catalog.audit.mutation`, `catalog.security.context_rejected`, `catalog.security.reserved_identifier_denied`, `tayzu.catalog.context.rejections`, `tayzu.catalog.validation.failures`.
+`catalog.audit.mutation`, `catalog.security.context_rejected`, `catalog.security.reserved_identifier_denied`, `catalog.security.team_membership_changed`, `catalog.security.team_deleted`, `tayzu.catalog.context.rejections`, `tayzu.catalog.validation.failures`.
 
 ### Example queries (Application Insights, KQL)
 

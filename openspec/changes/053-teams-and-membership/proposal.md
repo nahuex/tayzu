@@ -42,6 +42,7 @@ Not in this change:
 - `auth-and-rbac`: the system blueprints hold the membership, and only these operations write it;
   an owner is an entity of `_team`.
 - `catalog-ui-core`: the settings have a Teams page.
+- `catalog-core`: a field that the address of a request names is refused in its body and its query.
 
 ## Impact
 

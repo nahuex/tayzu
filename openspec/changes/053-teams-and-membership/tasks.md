@@ -52,7 +52,7 @@ Before any membership exists, so that no version of the code has the gap.
 - [x] 5.3 Retry on a version conflict. Verify: "At the same time as a change of status", and two teams
       added to one person at once, "A person deleted in between", and
       a deadlock.
-- [ ] 5.4 End to end through the session. Verify: "Access follows the membership" and "My teams".
+- [x] 5.4 End to end through the session. Verify: "Access follows the membership" and "My teams".
 
 ### 6. Deletion (D5)
 
@@ -64,15 +64,17 @@ Before any membership exists, so that no version of the code has the gap.
 
 ### 7. The API and its telemetry (D2)
 
-- [ ] 7.1 The five routes in the contract, with the high-risk mark on three. Verify: `contract:check`,
+- [x] 7.1 The five routes in the contract, with the high-risk mark on three. Verify: `contract:check`,
       "No recent verification", and the actor-parity matrix.
-- [ ] 7.2 "Writing the membership through the entity routes". Verify: the test passes for every role.
-- [ ] 7.3 The spans, the metric names and the two security events. Verify: `otel-smoke-check` and "The
+- [x] 7.2 "Writing the membership through the entity routes". Verify: the test passes for every role.
+- [x] 7.3 The spans, the metric names and the two security events. Verify: `otel-smoke-check` and "The
       event of a change".
-- [ ] 7.4 No free text in any signal, error or address. Verify: marker strings in a name, an email, a
+- [x] 7.4 No free text in any signal, error or address. Verify: marker strings in a name, an email, a
       title and a description, over every operation and refusal.
 - [x] 7.5 _(setup)_ `team_test.yaml` covers `updateMembers` for each role. Verify: `pnpm policy:compile`. No
       policy changes; the test file is shown to the human with the pull request.
+- [x] 7.6 A field of the address in the body or the query, in every catalog route. Verify: "The body names another
+      target" and "The query names another target", over the routes of the contract.
 
 ### 8. The app (D7)
 
