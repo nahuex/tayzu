@@ -52,6 +52,7 @@ change rewrites, and the context would need a reverse read).
   `_user` with a rule on `teams`. Both already apply the caller's `list` plan.
 - The identifier of a team does not change; its title does. `teams.update` takes the version it is based
   on, as the other updates do, and it replaces: without a description, the team has none.
+- `teams.delete` answers with no body, as every deletion does. The other member operations answer `{ changed }`.
 - Adding someone who is in the team, or removing someone who is not, succeeds and changes nothing.
 - **The caller is authorized first, then the system writes.** Each operation is authorized on the kind
   `team` with the caller's own principal. Then it writes through the entity service as the `system`
@@ -166,7 +167,8 @@ In `packages/catalog/src/telemetry/contract.ts`.
 | Log event | `catalog.security.team_deleted` | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.catalog.team.identifier`, `tayzu.catalog.team.members_removed` (a count) |
 
 The actor of both events is the person who asked, not the system. They are emitted after the commit, and
-an operation that changes nothing emits none. The change-event log of the catalog also records each
+an operation that changes nothing emits none. Like the other events of `catalog.security`, they are warnings
+and no sampling drops them. The change-event log of the catalog also records each
 write, with who asked for it.
 
 ## Risks

@@ -71,7 +71,7 @@ Before any membership exists, so that no version of the code has the gap.
       event of a change".
 - [ ] 7.4 No free text in any signal, error or address. Verify: marker strings in a name, an email, a
       title and a description, over every operation and refusal.
-- [ ] 7.5 _(setup)_ `team_test.yaml` covers `updateMembers` for each role. Verify: `pnpm policy:compile`. No
+- [x] 7.5 _(setup)_ `team_test.yaml` covers `updateMembers` for each role. Verify: `pnpm policy:compile`. No
       policy changes; the test file is shown to the human with the pull request.
 
 ### 8. The app (D7)
