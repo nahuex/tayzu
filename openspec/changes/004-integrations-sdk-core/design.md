@@ -273,6 +273,10 @@ behind one module, so a later change can replace it.
   confirmation. A run that waits for more than 5 minutes says that the syncs may be stopped.
 - The page works on the YAML text and sends JSON. An error of the API at `/mapping/resources/0/selector` is shown at the
   line of that part. A conflict of versions keeps the text and offers to load the saved one.
+- With an organization connected, the page still offers to connect another one, up to the limit of D9.
+- The address to remove the App is that of an organization. The page says in words where it is for a personal account.
+- **Known limit:** a verification with Visma Connect leaves the page, so a mapping that was not saved is lost. The browser
+  asks before it leaves.
 - The web may import `@tayzu/integrations/contract` too, and its pages load apart, as those of the teams.
 
 ## Observability contract
