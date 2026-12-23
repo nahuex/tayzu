@@ -98,7 +98,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 9. The app (D7)
 
-- [ ] 9.1 The `filter` parameter: read, written, limited, and kept through sign-in. Verify: "A malformed
+- [ ] 9.1 The filter after the `#`: read, written, limited, and kept through sign-in. Verify: "A malformed
       filter in the URL" and unit tests.
 - [ ] 9.2 The table calls the search with a filter and the list without one. Verify: component tests, the
       first page after a change included.

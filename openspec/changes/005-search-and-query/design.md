@@ -208,8 +208,14 @@ value (a migration, and every write gets slower).
   "Me" and "My teams" where they apply. It works with the keyboard alone.
 - **What the editor cannot draw** (nested groups, paths) is shown as "Advanced condition", which can be
   removed and not changed. Nothing is lost when the rest is edited.
-- **In the URL.** The filter is the `filter` parameter, up to 2,000 characters, so a link shows the
-  same table. A longer one is refused with a message; the API and views accept it.
+- **In the link, after the `#`** (Q10): `#filter=<JSON>`, up to 2,000 characters of JSON. The browser
+  never sends that part, so a filter, which may hold an email, reaches no access log. A longer one is
+  refused with a message; the API and views accept it. `#filter=` with nothing means "no filter", over a
+  view that has one; without it, the filter is the view's.
+- **Through sign-in and the gate pages.** `returnTo` is part of a query and never carries the filter.
+  The sign-in page and the gate pages keep `#filter=…` in their own link, and put it back when they
+  leave. A step-up through Visma Connect keeps the path in `sessionStorage` without the filter, as it
+  does with the text of a search (`003` Q65). A sign-in through Visma Connect returns to `/`, as today.
 - **In a view.** The config gets an optional `filter`. It is checked against the blueprint on every
   save, and it is an unsaved change like the columns. On read it is returned as stored, never dropped,
   because a view without its filter would show everything. A shared view shows the values of its filter
@@ -231,7 +237,7 @@ never appear.
 
 | Signal | Name | Attributes |
 | --- | --- | --- |
-| Span | `catalog.entity.query` | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.page.size`, `tayzu.catalog.sort.field`, `tayzu.catalog.sort.order`, `tayzu.catalog.filter.rule.count`, `tayzu.catalog.filter.relation.count`; `tayzu.catalog.result.count` when it succeeds |
+| Span | `catalog.entity.query` | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.page.size`, `tayzu.catalog.sort.field`, `tayzu.catalog.sort.order`; `tayzu.catalog.filter.rule.count` and `tayzu.catalog.filter.relation.count` when the filter has a valid shape; `tayzu.catalog.result.count` when it succeeds |
 | Metric | `tayzu.catalog.operation.duration` | Existing; `tayzu.catalog.operation` gains `entity.query` |
 | Metric | `tayzu.catalog.query.refusals` (counter, `{query}`) | `tayzu.catalog.query.refusal.reason`: `duration` or `concurrency` |
 | Metric | `tayzu.catalog.validation.failures` | Existing, unchanged |
@@ -254,8 +260,9 @@ No browser telemetry (`003`).
 | SEC13 to SEC15 | No | No infrastructure, permission or pipeline change |
 | SEC16 Logging | Yes | Counts only. Reads are not audited (`001` R2) |
 
-Personal data: a filter may hold an email. It is in the page's URL, as the search text of `003` is, and
-in a view only when the user saves it.
+Personal data: a filter may hold an email. In a link it is after the `#`, so it reaches no server log
+(Q10), and in the API it is in the body of a `POST`. It stays in a saved view, which `047` already
+purges with the tenant. It never reaches telemetry, an error message or an audit event.
 
 ## Risks / Trade-offs
 
@@ -282,6 +289,7 @@ No database step. The contract only gains an operation and optional fields.
 | T3: a JSON editor, and Port's `include`, `exclude` and count | No user of them yet; `012` and `020` need the count |
 | T4: `052-full-text-search` | Q7 |
 | T5: the `list` plan on the entities that `listRelated` returns | Found by task 1.1: an older gap, harmless while every member may list everything |
+| T6: the search text `q` of `/search` in the access log | Found with OQ3: it is in the query of the address since `003`. It may hold a name or an email. The fix is the one of Q10 |
 
 ## Resolved decisions
 
@@ -296,12 +304,8 @@ No database step. The contract only gains an operation and optional fields.
 | Q7 | OQ1, full-text search | A new change, `052-full-text-search`. **The human, 2026-12-23.** |
 | Q8 | OQ2, Checkpoint 1 | Approved with Q1 to Q6. **The human, 2026-12-23.** |
 | Q9 | Task 1.1, the pre-assessment of 2026-12-23 (SSA Mode A) | Three blocking gaps. Two are closed here: the plan in a subquery (D6) and the rule for hidden entities (D3). The third is OQ3. Its other findings are in D3 to D7, the telemetry and T5. |
+| Q10 | OQ3, the filter in the link | After the `#`, so it is in no access log (D7). It replaces the `filter` parameter of Q6. **The human, 2026-12-23.** |
 
 ## Open Questions
 
-OQ1 and OQ2 were answered in chat on 2026-12-23 (Q7, Q8).
-
-- **OQ3. The filter in the URL, and the access log.** Front Door keeps the address of every page load, with
-  its query, for up to 24 months, and a filter may hold an email. (a) After the `#`, which the browser
-  never sends _(recommended: links still work, and `044` does it with its tokens)_; (b) in the query, as
-  Q6 says, with the risk accepted and recorded. It stops only group 9.
+OQ1 and OQ2 were answered in chat on 2026-12-23 (Q7, Q8). OQ3 was answered on the same day (Q10).

@@ -6,8 +6,8 @@
 
 A user MUST be able to add, change and remove conditions on the table with the keyboard alone, joined
 by all or any, with only the operators that the property accepts and a control for its type. The filter
-MUST be in the URL, and a link MUST show the same filter to another user, with the entities that user
-may see. A condition the editor cannot draw MUST be shown and kept, and MUST be removable. If a filter
+MUST be in the link, in the part that the browser never sends to the server, and a link MUST show the
+same filter to another user, with the entities that user may see. A condition the editor cannot draw MUST be shown and kept, and MUST be removable. If a filter
 is not valid any more, the table MUST show no entity and say why, and never the unfiltered list. An
 empty result MUST say that the filter matches nothing.
 
