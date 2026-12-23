@@ -1,0 +1,188 @@
+# Design: 053-teams-and-membership
+
+## Context
+
+- `readUserEntityGrants` (`packages/auth/src/context-resolver.ts`) reads the relation `teams` of the
+  caller's `_user` entity on every request of a session, so a change needs no new sign-in. A machine
+  credential never has teams.
+- `USER_BLUEPRINT` declares no `teams`, and `_team` has no properties
+  (`packages/catalog/src/service/system-blueprints.ts`). The bootstrap leaves an existing blueprint
+  alone. `backfill-user-blueprint` updates it, but compares the schema only, not the relations.
+- Entities of `_` blueprints are written by the `system` actor only (`domain/reserved.ts`), through the
+  entity service, on behalf of the person who asked (`user-sync.ts`).
+- The policy `team` allows everything to `admin`, and `view` and `list` to `member`.
+- Without an `ownerTeam`, any member may create and update an entity (`catalog_entity.yaml`).
+- `ownerTeam` is compared by the identifier of its target only, and a blueprint may point that relation at
+  any other blueprint. Nobody has teams today, so nothing follows from it yet.
+
+## Goals
+
+- Team ownership and "My teams" work in a real organization.
+- No change of access is silent, and no operation of this change widens access by accident.
+
+## Decisions
+
+### D1. Where teams and membership live
+
+- `_user` gains the relation `teams`, many, to `_team`: what the API already reads. `_team` gains one
+  property, `description`, a text of up to 500 characters.
+- `_team` is created before `_user`, because a relation needs its target.
+- `backfill-user-blueprint` also compares relations and also updates `_team`. It is the job that
+  already exists, and a second run changes nothing.
+- A membership whose blueprint is not updated yet fails with `CATALOG_VALIDATION_FAILED`; the runbook says to
+  run the job first.
+
+_Rejected:_ a membership table (a migration, a second source for what the policies read, and filters
+could not follow it); a relation from the team to its people (a team of 1,000 is one row that every
+change rewrites, and the context would need a reverse read).
+
+### D2. The operations
+
+| Operation | Route | Action on `team` | High risk |
+| --- | --- | --- | --- |
+| `teams.create` | `POST /v1/teams` | `create` | No |
+| `teams.update` | `PUT /v1/teams/{team}` | `update` | No |
+| `teams.delete` | `DELETE /v1/teams/{team}` | `delete` | Yes |
+| `teams.addMember` | `POST /v1/teams/{team}/members` | `updateMembers` | Yes |
+| `teams.removeMember` | `POST /v1/teams/{team}/members/remove` | `updateMembers` | Yes |
+
+- **The person goes in the body**, as `{ "user": "<identifier>" }`: the identifier of a `_user` entity is an
+  email, and an address ends in the access log (`005` T6). Hence the `POST` to remove.
+- **No read operation.** Teams and their members are entities: the list of `_team`, and the search of
+  `_user` with a rule on `teams`. Both already apply the caller's `list` plan.
+- The identifier of a team does not change; its title does. `teams.update` takes the version it is based
+  on, as the other updates do.
+- Adding someone who is in the team, or removing someone who is not, succeeds and changes nothing.
+- **The caller is authorized first, then the system writes.** Each operation is authorized on the kind
+  `team` with the caller's own principal. Then it writes through the entity service as the `system`
+  actor on behalf of the caller, which checks its own actions as it does today. It holds no database
+  connection in between, so that waiting requests cannot block each other.
+- The kind `team` joins the resource ids whose shape is checked before Cerbos sees them
+  (`GUARDED_RESOURCE_ID_PATTERNS`), so that no text of the caller reaches the decision log.
+
+### D3. Who may change a membership
+
+- An administrator (OQ1). The policy says so today, and it needs no change.
+- Membership gives write access to what the team owns, so `teams.addMember`, `teams.removeMember` and `teams.delete`
+  are high-risk operations: a person needs a verification from the last 5 minutes (OQ2).
+- A service account is refused as a member. Its principal never has teams (`043`), so a membership
+  would be a promise the platform does not keep.
+- A person in the state `Invited` or `Staged` can be added before their first sign-in. A `Disabled` person can
+  be removed but not added.
+- A missing team and a missing person both answer `CATALOG_NOT_FOUND`, and so does another tenant's.
+
+### D4. Changing one person's teams
+
+- The operation reads the `_user` entity, changes the list and writes it with `merge` and the version it
+  read. On a version conflict it tries again, three times in total, then answers
+  `CATALOG_VERSION_CONFLICT`. A change of status at the same time is therefore never lost.
+- The write needs an existing row: a person who is deleted in between is `CATALOG_NOT_FOUND`, never
+  created again. A deadlock with the deletion of the team (SQLSTATE `40P01`) counts as a conflict and is
+  tried again.
+- Limits, in `CatalogLimits.team`: 50 teams for a person, because the list goes to Cerbos with every
+  request, and 500 teams for an organization. The second is checked with a count and can be passed by a
+  few under concurrency, which harms nothing.
+
+### D5. Deleting a team
+
+- In one transaction, with the team's row locked: if any `spec` relation other than `_user.teams` names the
+  team, it is refused with `CATALOG_REFERENCE_VIOLATION` (OQ3). Otherwise it leaves its members' lists and is
+  deleted. A relation of the observed `status` does not hold it, as for every entity.
+- The refusal counts and names only those other relations, and hides what the caller may not see with the
+  caller's own principal, not the system's. A person is never in it, because their identifier is an email.
+- The entity service gets one internal option for it, the blueprints whose references it may detach. It
+  is not in the contract.
+- The existing limit of 1,000 references detached at once applies. A larger team is emptied first.
+
+_Rejected:_ detaching what it owns, which would let every member edit it, in silence.
+
+### D6. An owner is a team of `_team`
+
+The security assessment found that an entity whose `ownerTeam` points at another blueprint, for example a
+`squad` named `payments`, would open to the members of the team `payments`.
+
+- **When access is decided**, in the check of one entity, of a new one and in the plan of a list: an
+  `ownerTeam` that is not an entity of `_team` is an owner that nobody belongs to. Only administrators and
+  moderators may then edit the entity. It is never read as "no owner", which would open it to every member.
+- **When a blueprint is written**: a relation named `ownerTeam` that is many, or whose target is not `_team`,
+  fails with `CATALOG_VALIDATION_FAILED`. An existing blueprint like that keeps working, closed as above, and is
+  corrected on its next update.
+
+### D7. The app
+
+- **Settings, Teams**, at `/settings/teams`, in the user menu next to Appearance, for administrators. The role
+  in `/v1/me` only decides what is shown; the server decides what is allowed. For anyone else the page
+  is the not-found page, as Appearance is.
+- The list shows title, identifier and description, with paging, and a button to create one. The
+  identifier is proposed from the title and can be changed until it is created.
+- **One team**, at `/settings/teams/{team}`: its title and description, its members (name, email, status), "Add
+  person", and "Delete team". "Add person" searches by name or email with the search of `_user` and hides
+  who is in the team already.
+- The step-up dialog of `003` covers the high-risk operations. A refused deletion says how many entities
+  still name the team and shows the identifiers of the first ten, as the deletion of an entity does.
+- After a change of the caller's own teams, the app drops the cached lists and searches.
+- Both languages, both themes, keyboard and phone width, as every page.
+- Members of the organization see teams where they do today: in the catalog, with their people in the
+  Related tab.
+
+### D8. What an attacker could try
+
+| Threat | Answer |
+| --- | --- |
+| A member adds themselves to a team | Cerbos `team` denies every action except `view` and `list` |
+| Writing `_user.teams` or `_team` through the entity routes | Reserved blueprints refuse every actor except `system` |
+| A stolen administrator session widens access | Step-up on every change of membership, and a security event |
+| Deleting a team to open its entities to everyone | Refused while it owns something (D5) |
+| An entity owned by something that only has the name of a team | It belongs to nobody (D6) |
+| Reading emails in a refused deletion | People are never in it (D5) |
+| Finding out who exists in another tenant | Same answer for missing and foreign |
+| Free text in logs | Titles, descriptions, names and emails are in no signal and no error |
+
+## Observability contract
+
+In `packages/catalog/src/telemetry/contract.ts`.
+
+| Signal | Name | Attributes |
+| --- | --- | --- |
+| Span | `catalog.team.create`, `catalog.team.update`, `catalog.team.delete`, `catalog.team.member.add`, `catalog.team.member.remove` | The existing attributes of an operation; `tayzu.catalog.team.identifier` |
+| Metric | `tayzu.catalog.operation.duration` | Existing; `tayzu.catalog.operation` gains the five names |
+| Log event | `catalog.security.team_membership_changed` | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.catalog.team.identifier`, `tayzu.catalog.team.change` (`added` or `removed`), `tayzu.catalog.entity.id`: the internal id of the `_user` entity, never the email |
+| Log event | `catalog.security.team_deleted` | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.catalog.team.identifier`, `tayzu.catalog.team.members_removed` (a count) |
+
+The actor of both events is the person who asked, not the system. They are emitted after the commit, and
+an operation that changes nothing emits none. The change-event log of the catalog also records each
+write, with who asked for it.
+
+## Risks
+
+- **An organization that already has `ownerTeam` values** gets working ownership when people are added.
+  That is the intent, and only an administrator's action starts it.
+- **A person with no team** still edits only entities that no team owns, as today.
+- **A disabled person who is enabled again** has the teams they had. The page of the team shows their state,
+  so that an administrator can remove them. An operation that removes a person from the organization does
+  not exist yet; the change that adds it must also clear their teams.
+- **Rollback**: the relation and the property can stay unused. Going back needs no data change.
+
+## Tickets
+
+| Ticket | Why not here |
+| --- | --- |
+| T1: a parent team | Port has it for reports only, and does not say whether access follows it. With `020` |
+| T2: a person who manages their own team, and requests to join | It needs a policy change and a flow; with `010` or `036` |
+| T3: move everything a team owns to another team | It is a mass change with its own limits; useful once someone needs it |
+| T4: the number of members in the list of teams | It needs a count for each row; with the aggregations of `011` |
+
+## Open questions
+
+| Id | Question | Options |
+| --- | --- | --- |
+| OQ1 | Who manages the members of a team? | **Only administrators (recommended)**: it is what the policy says today, and a membership gives write access. Or also the team's own members: less work for administrators, but any member can widen who edits the team's entities, and the policy changes. Or a "lead" in each team: finer, with a policy change and one more role to explain. |
+| OQ2 | Does a change of membership ask the administrator to verify their identity again? | **Yes, as deleting a blueprint does (recommended)**: once every 5 minutes at most, and it stops a stolen session. Or no: quicker, with the security event only. |
+| OQ3 | What happens when a team that owns entities is deleted? | **It is refused, and the entities are listed (recommended)**. Or they are left with no owner: then every member of the organization can edit them. Or the administrator picks another team in the same step: comfortable, but a mass change (T3). |
+
+## Resolved decisions
+
+| Id | Topic | Resolution |
+| --- | --- | --- |
+| Q1 | This change exists, right after `005` | D19 of `openspec/project.md`. **The human, 2026-12-23.** |
+| Q2 | First Mode A, 2026-12-23: two blocking gaps | Emails in a refused deletion (D5), and an owner that is not a team (D6). Both closed in this design. |
