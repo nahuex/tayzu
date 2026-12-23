@@ -38,7 +38,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 3.2 jq in a thread: time, output and the functions that are not allowed. Verify: the scenarios of "Expressions of a
       tenant are contained", except the last.
 - [ ] 3.3 Compiling each expression and the final program. Verify: "An expression that does not compile", an expression
-      that tries to close the one around it, one that ends in a comment or in `\\`, and the turn of the API.
+      that tries to close the one around it, one that ends in a comment or in a backslash, and the turn of the API.
 - [ ] 3.4 From objects to entities. Verify: "Objects that the selector leaves out", "One object, many entities", and an
       expression that fails for one object of a page.
 
