@@ -121,4 +121,4 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       markdownlint, and the documentation tests.
 - [x] 10.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and
       `/security-review`. Verify: the results are in the pull request's description.
-- [ ] 10.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
+- [x] 10.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.

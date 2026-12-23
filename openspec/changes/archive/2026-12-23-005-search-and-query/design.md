@@ -315,3 +315,4 @@ No database step. The contract only gains an operation and optional fields.
 ## Open Questions
 
 OQ1 and OQ2 were answered in chat on 2026-12-23 (Q7, Q8). OQ3 was answered on the same day (Q10).
+| Q11 | Checkpoint 2 | Approved in chat, with the merge of nahuex/tayzu#81. **The human, 2026-12-23.** |

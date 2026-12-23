@@ -42,7 +42,8 @@ when another write came first. Deleting the blueprint MUST delete its layout.
 ### Requirement: Users save table views
 
 A user MUST be able to create, rename, change and delete personal views of a blueprint's table. A view
-holds a name, the columns in order, the sort and the page size, and no entity data. A personal view
+holds a name, the columns in order, the sort, the page size and an optional filter, and no other data. The
+filter MUST be valid for the blueprint when the view is saved, and MUST be returned as it was saved. A personal view
 MUST be visible to its owner only: for anyone else, an administrator included, it MUST look exactly
 like a view that does not exist. An administrator and a moderator of the blueprint MUST be able to
 create, change and delete shared views, which every user of the tenant who may view the blueprint
@@ -87,6 +88,23 @@ if the user is enabled.
 - **GIVEN** a user with personal views and one shared view they created
 - **WHEN** the user is disabled, and later enabled again
 - **THEN** the shared view stays available meanwhile, and the personal ones are theirs again
+
+#### Scenario: A view with a filter
+
+- **GIVEN** a shared view with a filter by "my teams"
+- **WHEN** two users of different teams open it
+- **THEN** each sees the entities of their own teams, with the view's columns and sort
+
+#### Scenario: A filter that is not valid
+
+- **WHEN** a user saves a view whose filter names a property the blueprint does not have
+- **THEN** it fails with `CATALOG_VALIDATION_FAILED` and nothing is saved
+
+#### Scenario: The blueprint changes later
+
+- **GIVEN** a view with a filter on `tier`
+- **WHEN** `tier` is removed from the blueprint and the view is read
+- **THEN** the view still has its filter, and a search with it fails with `CATALOG_VALIDATION_FAILED`
 
 ### Requirement: The organization sets its appearance
 

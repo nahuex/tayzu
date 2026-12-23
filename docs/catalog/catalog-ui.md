@@ -210,7 +210,7 @@ While there are unsaved changes, a newer version is not shown.
 ### The filter
 
 "Filter" opens a panel with the conditions (change
-[`005-search-and-query`](../../openspec/changes/005-search-and-query/design.md)).
+[`005-search-and-query`](../../openspec/changes/archive/2026-12-23-005-search-and-query/design.md)).
 "Apply" starts on the first page. With a filter the table calls
 `entities.query`, with the time zone of the browser for the dates. Without one
 it calls `entities.list`.

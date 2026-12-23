@@ -1,6 +1,6 @@
 # Proposal: 005-search-and-query
 
-**Status:** Checkpoint 1 approved by the human in chat on 2026-12-23 (`design.md` Q7 and Q8).
+**Status:** Implemented and merged on 2026-12-23 (`design.md` Q11).
 
 ## Why
 

@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-23
-- **Change**: [`005-search-and-query`](../../openspec/changes/005-search-and-query/design.md) (design D1 to D6; Resolved decisions Q1 to Q9)
+- **Change**: [`005-search-and-query`](../../openspec/changes/archive/2026-12-23-005-search-and-query/design.md) (design D1 to D6; Resolved decisions Q1 to Q9)
 
 ## Context
 
