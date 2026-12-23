@@ -55,7 +55,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       limit and failures. Verify: its own tests.
 - [x] 5.2 The client: the App's signature, the installation's token, the hosts, the limits of time and size. Verify: a
       redirect to the same host and to another, a slow answer and a large one.
-- [ ] 5.3 The rate limit and the retries. Verify: "The limits of GitHub", and a `502` once and always.
+- [x] 5.3 The rate limit and the retries. Verify: "The limits of GitHub", and a `502` once and always.
 - [x] 5.4 Reading repositories, pull requests and teams, page by page. Verify: 250 repositories, and the limits of the
       pull requests.
 - [x] 5.5 The default blueprints and mapping. Verify: "The default mapping", for the three kinds.

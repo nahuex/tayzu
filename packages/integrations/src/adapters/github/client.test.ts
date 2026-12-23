@@ -1,6 +1,7 @@
 /**
- * Unit tests for task 5.2 of openspec/changes/004-integrations-sdk-core (design D2, D11): the
- * signature of the App, the token of an installation, the hosts, and the limits of time and size.
+ * Unit tests for tasks 5.2 and 5.3 of openspec/changes/004-integrations-sdk-core (design D2, D11):
+ * the signature of the App, the token of an installation, the hosts, the limits of time and size, and
+ * the retries. The rate limit is in `rate-limit.test.ts`.
  *
  * Assumed API of `./client.js`: `createGithubClient({ config, baseUrls?: { api, web }, limits?:
  * { timeoutMs, maxBytes }, now?, sleep?(ms, signal), fetch? })` with `get(installationId, path,
@@ -22,6 +23,8 @@ import { GITHUB_LIMITS, createGithubClient } from './client.js';
 
 const LIST = '/installation/repositories';
 const MINUTE = 60_000;
+/** The waits before the second and the third try of a `GET`. */
+const RETRY_WAITS = [1000, 5000];
 
 const github = useGithub();
 
@@ -109,12 +112,15 @@ describe('the errors (5.2)', () => {
   ])('answers a %i with %s, and no text of GitHub', async (status, code) => {
     github.fail({ path: LIST, failure: { kind: 'status', status, message: MARKER } });
     expectSourceError(await rejection(github.client().get(id(), LIST)), code);
-    expect(github.waits.every((ms) => status >= 500 && ms > 0)).toBe(true);
+    expect(github.waits).toEqual(status >= 500 ? RETRY_WAITS : []);
+    expect(github.stub.countRequests('GET', LIST)).toBe(status >= 500 ? 3 : 1);
   });
 
   it('says that the answer is not valid when it is not JSON', async () => {
     github.fail({ path: LIST, failure: { kind: 'broken-json' } });
     expectSourceError(await rejection(github.client().get(id(), LIST)), 'source_response_invalid');
+    expect(github.stub.countRequests('GET', LIST)).toBe(1);
+    expect(github.waits).toEqual([]);
   });
 
   it('hides the address when the connection fails', async () => {
@@ -258,8 +264,11 @@ describe('the limits of time and size (5.2)', () => {
   it.each(['slow', 'slow-body'] as const)('gives up on an answer that is %s', async (kind) => {
     const client = github.client({ limits: { ...GITHUB_LIMITS, timeoutMs: 250 } });
     await client.get(id(), LIST);
+    github.stub.clearRequests();
     github.fail({ path: LIST, failure: { kind, delayMs: 600_000 } });
     expectSourceError(await rejection(client.get(id(), LIST)), 'source_unavailable');
+    expect(github.stub.countRequests('GET', LIST)).toBe(3);
+    expect(github.waits).toEqual(RETRY_WAITS);
   });
 
   it.each([true, false])('refuses one byte too many (size declared: %s)', async (declared) => {
@@ -275,5 +284,105 @@ describe('the limits of time and size (5.2)', () => {
 
     github.fail({ ...large(maxBytes + 1), times: 100 });
     expectSourceError(await rejection(client.get(id(), LIST)), 'source_response_invalid');
+  });
+});
+
+describe('the retries (5.3)', () => {
+  const BAD_GATEWAY = { kind: 'status', status: 502, message: MARKER } as const;
+  const reads = (): number => github.stub.countRequests('GET', LIST);
+
+  /** The real `fetch`, except that the first `times` requests of `method` lose the connection. */
+  function losing(method: string, times: number) {
+    const lost = { count: 0 };
+    const request: typeof fetch = (input, init) => {
+      if (init?.method !== method || lost.count === times) return fetch(input, init);
+      lost.count += 1;
+      return Promise.reject(new TypeError('fetch failed', { cause: new Error(MARKER) }));
+    };
+    return { lost, request };
+  }
+
+  it('reads again after a 502', async () => {
+    github.stub.addRepository(github.organization.account, { name: 'lighthouse' });
+    github.fail({ path: LIST, times: 1, failure: BAD_GATEWAY });
+    expect(names((await github.client().get(id(), LIST)).data)).toEqual(['lighthouse']);
+    expect(reads()).toBe(2);
+    expect(github.waits).toEqual([1000]);
+  });
+
+  it('is unavailable after three requests when the 502 stays', async () => {
+    github.fail({ path: LIST, failure: BAD_GATEWAY });
+    expectSourceError(await rejection(github.client().get(id(), LIST)), 'source_unavailable');
+    expect(reads()).toBe(3);
+    expect(github.waits).toEqual(RETRY_WAITS);
+  });
+
+  it('reads the account of the installation again after a 502', async () => {
+    const path = `/app/installations/${id()}`;
+    github.fail({ method: 'GET', path, times: 1, failure: BAD_GATEWAY });
+    const account = await github.client().account(id());
+    expect(account.id).toBe(github.organization.account.id);
+    expect(github.waits).toEqual([1000]);
+  });
+
+  it('reads again after an answer that is slow', async () => {
+    const client = github.client({ limits: { ...GITHUB_LIMITS, timeoutMs: 250 } });
+    await client.get(id(), LIST);
+    github.stub.clearRequests();
+    github.fail({ path: LIST, times: 1, failure: { kind: 'slow', delayMs: 600_000 } });
+    await expect(client.get(id(), LIST)).resolves.toBeDefined();
+    expect(reads()).toBe(2);
+    expect(github.waits).toEqual([1000]);
+  });
+
+  it('reads again when the connection is lost, twice at most', async () => {
+    const twice = losing('GET', 2);
+    const client = github.client({ fetch: twice.request });
+    await expect(client.get(id(), LIST)).resolves.toBeDefined();
+    expect(github.waits).toEqual(RETRY_WAITS);
+
+    github.waits.length = 0;
+    const always = losing('GET', Infinity);
+    const error = await rejection(github.client({ fetch: always.request }).get(id(), LIST));
+    expectSourceError(error, 'source_unavailable');
+    expect(always.lost.count).toBe(3);
+    expect(github.waits).toEqual(RETRY_WAITS);
+  });
+
+  it('asks for a token only once when the answer is a 502', async () => {
+    github.fail({ method: 'POST', path: /\/access_tokens$/, failure: BAD_GATEWAY });
+    expectSourceError(await rejection(github.client().get(id(), LIST)), 'source_unavailable');
+    expect(github.tokenRequests()).toBe(1);
+    expect(reads()).toBe(0);
+    expect(github.waits).toEqual([]);
+  });
+
+  it('asks for a token only once when the connection is lost', async () => {
+    const { lost, request } = losing('POST', Infinity);
+    const error = await rejection(github.client({ fetch: request }).get(id(), LIST));
+    expectSourceError(error, 'source_unavailable');
+    expect(lost.count).toBe(1);
+    expect(github.waits).toEqual([]);
+  });
+
+  it('ends the wait when it is aborted', async () => {
+    github.fail({ path: LIST, failure: BAD_GATEWAY });
+    const controller = new AbortController();
+    const waits: number[] = [];
+    const client = github.client({
+      sleep: (ms, signal) =>
+        new Promise((_resolve, reject) => {
+          waits.push(ms);
+          signal?.addEventListener('abort', () => {
+            reject(new Error('aborted'));
+          });
+          setImmediate(() => {
+            controller.abort();
+          });
+        }),
+    });
+    await rejection(client.get(id(), LIST, { signal: controller.signal }));
+    expect(waits).toEqual([1000]);
+    expect(reads()).toBe(1);
   });
 });

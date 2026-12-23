@@ -220,7 +220,7 @@ behind one module, so a later change can replace it.
   remains; without both, a minute, and longer each time.
 - It stops at 90% of the installation's rate limit and continues when GitHub says it resets; the run waits, it does
   not fail.
-- A `GET` that fails by the network or with a `5xx` is tried again twice, after 1 and 5 seconds. After five waits for
+- A `GET` that fails by the network, by its time or with a `5xx` is tried again twice, after 1 and 5 seconds. After five waits for
   the rate limit in a row a request fails.
 - A refused token or a removed App changes the state of the integration to `needs_attention`.
 - No library for GitHub: it is four calls and one signature, which `node:crypto` makes.

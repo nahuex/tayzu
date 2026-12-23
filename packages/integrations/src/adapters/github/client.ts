@@ -19,6 +19,8 @@ const MINUTE = 60_000;
 const TOKEN_MARGIN = MINUTE;
 /** After these waits, half an hour when GitHub gives no time, the request fails. */
 const MAX_WAITS = 5;
+/** Before each new try of a `GET` that got no answer, or a 5xx. */
+const RETRY_WAITS = [1000, 5000] as const;
 
 export interface GithubClientOptions {
   readonly config: GithubConfig;
@@ -155,6 +157,7 @@ export function createGithubClient(options: GithubClientOptions): GithubClient {
         signal: signal === undefined ? timeout : AbortSignal.any([signal, timeout]),
       });
       const text = await readBody(response, limits.maxBytes);
+      if (response.status >= 500) throw new SourceError('source_unavailable');
       return { status: response.status, headers: response.headers, text };
     } catch (error: unknown) {
       signal?.throwIfAborted();
@@ -188,6 +191,24 @@ export function createGithubClient(options: GithubClientOptions): GithubClient {
     signal?.throwIfAborted();
   }
 
+  /** Tries a `GET` again when GitHub is unavailable. A `POST` creates a token, so it goes once. */
+  async function sendRetrying(
+    url: URL,
+    method: Method,
+    token: string,
+    signal?: AbortSignal,
+  ): Promise<Answer> {
+    for (const wait of method === 'GET' ? RETRY_WAITS : []) {
+      try {
+        return await sendFollowing(url, method, token, signal);
+      } catch (error: unknown) {
+        if (!(error instanceof SourceError) || error.code !== 'source_unavailable') throw error;
+      }
+      await pause(wait, signal);
+    }
+    return await sendFollowing(url, method, token, signal);
+  }
+
   /** Repeats `attempt` while GitHub refuses it by the rate limit. */
   async function patiently(attempt: () => Promise<Answer>, signal?: AbortSignal): Promise<Answer> {
     for (let waits = 0; ; waits += 1) {
@@ -205,7 +226,7 @@ export function createGithubClient(options: GithubClientOptions): GithubClient {
     signal?: AbortSignal,
   ): Promise<Record<string, unknown>> {
     const url = addressOf(path);
-    const answer = await patiently(() => sendFollowing(url, method, appToken(), signal), signal);
+    const answer = await patiently(() => sendRetrying(url, method, appToken(), signal), signal);
     // Here a 404 is a removed App. "Gone" would delete the entities of its objects.
     if (answer.status === 404) throw new SourceError('source_unauthorized');
     return readObject(readAnswer(answer));
@@ -231,7 +252,7 @@ export function createGithubClient(options: GithubClientOptions): GithubClient {
       if (wait !== undefined) await pause(wait, signal);
       // After the wait, which can be longer than the life of a token.
       const token = await installationToken(installationId, signal);
-      const answer = await sendFollowing(url, 'GET', token, signal);
+      const answer = await sendRetrying(url, 'GET', token, signal);
       const rate = readRateLimit(answer.headers);
       if (rate !== undefined) rateLimits.set(installationId, rate);
       return answer;
