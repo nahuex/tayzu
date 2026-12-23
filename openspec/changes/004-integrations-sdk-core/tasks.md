@@ -51,7 +51,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 5. GitHub (D2, D11)
 
-- [ ] 5.1 _(setup)_ A stub of GitHub for the tests: installations, tokens, repositories, pull requests, teams, pages, rate
+- [x] 5.1 _(setup)_ A stub of GitHub for the tests: installations, tokens, repositories, pull requests, teams, pages, rate
       limit and failures. Verify: its own tests.
 - [ ] 5.2 The client: the App's signature, the installation's token, the hosts, the limits of time and size. Verify: a
       redirect, a slow answer and a large one.
