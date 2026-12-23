@@ -1,6 +1,6 @@
 # Proposal: 053-teams-and-membership
 
-**Status:** Waiting for Checkpoint 1.
+**Status:** Checkpoint 1 approved by the human in chat on 2026-12-23 (`design.md` Q3 to Q6).
 
 ## Why
 

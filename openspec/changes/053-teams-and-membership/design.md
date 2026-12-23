@@ -62,9 +62,9 @@ change rewrites, and the context would need a reverse read).
 
 ### D3. Who may change a membership
 
-- An administrator (OQ1). The policy says so today, and it needs no change.
+- An administrator (Q3). The policy says so today, and it needs no change.
 - Membership gives write access to what the team owns, so `teams.addMember`, `teams.removeMember` and `teams.delete`
-  are high-risk operations: a person needs a verification from the last 5 minutes (OQ2).
+  are high-risk operations: a person needs a verification from the last 5 minutes (Q4).
 - A service account is refused as a member. Its principal never has teams (`043`), so a membership
   would be a promise the platform does not keep.
 - A person in the state `Invited` or `Staged` can be added before their first sign-in. A `Disabled` person can
@@ -86,7 +86,7 @@ change rewrites, and the context would need a reverse read).
 ### D5. Deleting a team
 
 - In one transaction, with the team's row locked: if any `spec` relation other than `_user.teams` names the
-  team, it is refused with `CATALOG_REFERENCE_VIOLATION` (OQ3). Otherwise it leaves its members' lists and is
+  team, it is refused with `CATALOG_REFERENCE_VIOLATION` (Q5). Otherwise it leaves its members' lists and is
   deleted. A relation of the observed `status` does not hold it, as for every entity.
 - The refusal counts and names only those other relations, and hides what the caller may not see with the
   caller's own principal, not the system's. A person is never in it, because their identifier is an email.
@@ -174,11 +174,7 @@ write, with who asked for it.
 
 ## Open questions
 
-| Id | Question | Options |
-| --- | --- | --- |
-| OQ1 | Who manages the members of a team? | **Only administrators (recommended)**: it is what the policy says today, and a membership gives write access. Or also the team's own members: less work for administrators, but any member can widen who edits the team's entities, and the policy changes. Or a "lead" in each team: finer, with a policy change and one more role to explain. |
-| OQ2 | Does a change of membership ask the administrator to verify their identity again? | **Yes, as deleting a blueprint does (recommended)**: once every 5 minutes at most, and it stops a stolen session. Or no: quicker, with the security event only. |
-| OQ3 | What happens when a team that owns entities is deleted? | **It is refused, and the entities are listed (recommended)**. Or they are left with no owner: then every member of the organization can edit them. Or the administrator picks another team in the same step: comfortable, but a mass change (T3). |
+None.
 
 ## Resolved decisions
 
@@ -186,3 +182,7 @@ write, with who asked for it.
 | --- | --- | --- |
 | Q1 | This change exists, right after `005` | D19 of `openspec/project.md`. **The human, 2026-12-23.** |
 | Q2 | First Mode A, 2026-12-23: two blocking gaps | Emails in a refused deletion (D5), and an owner that is not a team (D6). Both closed in this design. |
+| Q3 | OQ1, who manages the members of a team | Only administrators, as the policy says (D3). Rejected: the team's own members, or a lead in each team, which need a policy change. **The human, 2026-12-23.** |
+| Q4 | OQ2, step-up | Adding and removing a member and deleting a team need a verification from the last 5 minutes (D3). **The human, 2026-12-23.** |
+| Q5 | OQ3, deleting a team that owns entities | Refused, naming the entities (D5). Rejected: leaving them with no owner, or moving them to another team (T3). **The human, 2026-12-23.** |
+| Q6 | Checkpoint 1 | Approved in chat. **The human, 2026-12-23.** |

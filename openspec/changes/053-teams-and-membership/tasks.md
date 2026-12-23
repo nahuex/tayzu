@@ -6,14 +6,13 @@ for the expected reason; the `implementer` makes it pass without touching the te
 tests, `pnpm lint` and `pnpm typecheck` are green; the orchestrator ticks the box and commits with
 the task number.
 
-**No task stops at Checkpoint 3** if OQ1 keeps administrators only: there is no migration and no policy
-change. Another answer adds a policy task, which stops there.
+**No task stops at Checkpoint 3**: there is no migration and no policy change (Q3).
 
 Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 1. Pre-assessment
 
-- [ ] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over these artifacts, with a drift check of
+- [x] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over these artifacts, with a drift check of
       the design's Context against `master`. Verify: zero open blocking gaps.
 
 ### 2. The system blueprints (D1)
