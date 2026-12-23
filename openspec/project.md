@@ -369,7 +369,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `001-catalog-core` | Catalog core (Blueprint/Entity/Relation/Property) | none |
 | `002-auth-and-rbac` | Authentication, RBAC and multi-tenant isolation | 001 |
 | `003-catalog-ui-core` | Catalog UI core: the web app shell (navigation, blueprint sidebar, light and dark theme), every authentication page, i18n (en, es), the per-blueprint catalog table (schema columns, keyset pagination, meta-field sort), the entity page (Details and Related tabs) and a minimal server-side search; page layouts, saved views, branding, banner, icons and enum colors moved to `047` (decision D13) | 001, 002 |
-| `004-integrations-sdk-core` | Integrations SDK ("Ocean" in TypeScript) + GitHub adapter | 001, 002 |
+| `004-integrations-sdk-core` | Integrations SDK ("Ocean" in TypeScript): the adapter framework, the jq mapping, full sync and live events, the Integrations page, and the basic GitHub adapter (repositories, pull requests, teams); the rest of GitHub moved to `054` (decision D20) | 001, 002 |
 | `005-search-and-query` | Unified search & query engine | 001, 002, 003 |
 | `006-workflow-engine-core` | Workflow graph engine (unified triggers/actions/conditions/input) | 001, 002, 005 |
 | `007-workflow-runs-and-execution` | Workflow run management & execution observability | 006 |
@@ -419,6 +419,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `051-custom-images` | Custom images: an uploaded organization logo and custom icons, with their storage, content checks and the SEC08 review (decision D17); runs on demand after `047` | 047 |
 | `052-full-text-search` | Full-text search: search inside the properties of every blueprint, with its indexes, the choice of indexed blueprints, and the replacement of the minimal search of `003` (decision D18); runs on demand after `005` | 005 |
 | `053-teams-and-membership` | Teams and membership: create, rename and delete teams, and put people in them, in the organization settings and the API, so that "My teams" and team ownership work (decision D19) | 043, 005 |
+| `054-integrations-github-depth` | GitHub in depth: files, README and CODEOWNERS, monorepos, issues and workflows, several accounts, incremental sync, relations by search and the flags for related entities, reusable custom authentication, and the lock of a service by a status check (decision D20) | 004 |
 
 **Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27, 2026-11-30 and 2026-12-21):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
@@ -566,3 +567,7 @@ dependency chain, not its position in the table.
   actor may write `_team`, `_user` has no `teams` relation outside the tests, and no row of the table
   owned it. A new change, `053-teams-and-membership`, does, right after `005`. Teams that come from an
   identity provider stay out of it.
+- **D20. `004` is split in two: approved (2026-12-23, `004` Q2).** The scope of `004` is over the size of
+  a change. `004-integrations-sdk-core` keeps the framework, the mapping, the sync, the live events and
+  basic GitHub, so that real data arrives first. A new change, `054-integrations-github-depth` (a new id,
+  not a renumbering), has the rest and runs when it is prioritized; `021`, `022` and `023` need only `004`.
