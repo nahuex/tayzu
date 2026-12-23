@@ -53,19 +53,19 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 - [x] 5.1 _(setup)_ A stub of GitHub for the tests: installations, tokens, repositories, pull requests, teams, pages, rate
       limit and failures. Verify: its own tests.
-- [ ] 5.2 The client: the App's signature, the installation's token, the hosts, the limits of time and size. Verify: a
+- [x] 5.2 The client: the App's signature, the installation's token, the hosts, the limits of time and size. Verify: a
       redirect to the same host and to another, a slow answer and a large one.
-- [ ] 5.3 The rate limit. Verify: "The limits of GitHub".
-- [ ] 5.4 Reading repositories, pull requests and teams, page by page. Verify: 250 repositories, and the limits of the
+- [ ] 5.3 The rate limit and the retries. Verify: "The limits of GitHub", and a `502` once and always.
+- [x] 5.4 Reading repositories, pull requests and teams, page by page. Verify: 250 repositories, and the limits of the
       pull requests.
-- [ ] 5.5 The default blueprints and mapping. Verify: "The default mapping", for the three kinds.
-- [ ] 5.6 The configuration. Verify: none, all, and a part of the variables.
+- [x] 5.5 The default blueprints and mapping. Verify: "The default mapping", for the three kinds.
+- [x] 5.6 The configuration. Verify: none, all, and a part of the variables.
 
 ### 6. The full sync (D5, D8)
 
 - [ ] 6.1 Creating and updating. Verify: "Who changed it", "Nothing changed", "What people add stays".
 - [ ] 6.2 Targets that arrive later. Verify: "A target that arrives later", and one that never does.
-- [ ] 6.3 Reconciliation. Verify: "A repository that was deleted", "An entity that a person created", "A person created
+- [ ] 6.3 Reconciliation. Verify: "A repository that was deleted", "A page that moves", "An entity that a person created", "A person created
       it again", "A locked entity that is no longer in the source", "An object that the
       mapping cannot read any more", and an entity that another one needs.
 - [ ] 6.4 When it deletes nothing. Verify: "A read that fails", "Too many deletions", and the sync that accepts it.

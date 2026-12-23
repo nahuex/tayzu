@@ -1,0 +1,66 @@
+/** The one interface of every source (004 design D1). An adapter never touches the database. */
+
+/** Where to read: the columns of `integration` that an adapter needs. */
+export interface Installation {
+  readonly externalId: string;
+  readonly accountName: string;
+}
+
+/** An object of the source, with only the ids that a webhook gives. */
+export type ObjectRef =
+  | { readonly kind: 'repository'; readonly repository: number }
+  /** `pullRequest` is its number in the repository. */
+  | { readonly kind: 'pull-request'; readonly repository: number; readonly pullRequest: number }
+  | { readonly kind: 'team'; readonly organization: number; readonly team: number };
+
+/** Objects as the source gives them: untrusted, and only for the mapping. */
+export interface ObjectPage {
+  readonly kind: string;
+  readonly objects: unknown[];
+}
+
+export interface ReadOptions {
+  readonly signal: AbortSignal;
+}
+
+export interface SourceDefaults {
+  /** In the order to create them: the target of a relation comes first. */
+  readonly blueprints: readonly Readonly<Record<string, unknown>>[];
+  readonly mapping: Readonly<Record<string, unknown>>;
+}
+
+export interface SourceAdapter {
+  readonly kind: string;
+  readonly objectKinds: readonly string[];
+  readonly defaults: SourceDefaults;
+  /** Ends only when everything was read. Any failure rejects, so it never looks like the end. */
+  readAll: (
+    installation: Installation,
+    kind: string,
+    options: ReadOptions,
+  ) => AsyncIterable<ObjectPage>;
+  /** `gone` only when the source says that this object is not there. */
+  readOne: (
+    installation: Installation,
+    ref: ObjectRef,
+    options: ReadOptions,
+  ) => Promise<ObjectPage | 'gone'>;
+}
+
+const MESSAGES = {
+  source_unauthorized: 'The source refused the access',
+  source_gone: 'The source does not have this object',
+  source_rate_limited: 'The source keeps refusing by its rate limit',
+  source_unavailable: 'The source did not answer',
+  source_response_invalid: 'The answer of the source is not valid',
+} as const;
+
+export type SourceErrorCode = keyof typeof MESSAGES;
+
+/** It takes only a code and has no `cause`, so nothing of the source can reach a log. */
+export class SourceError extends Error {
+  constructor(readonly code: SourceErrorCode) {
+    super(MESSAGES[code]);
+    this.name = 'SourceError';
+  }
+}

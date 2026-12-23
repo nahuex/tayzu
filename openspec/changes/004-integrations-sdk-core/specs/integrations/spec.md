@@ -159,6 +159,12 @@ MUST NOT delete anything when it could not read everything.
 - **WHEN** it is no longer in GitHub
 - **THEN** it stays, and it is a problem of the run
 
+#### Scenario: A page that moves
+
+- **GIVEN** a pull request that is open, and another one that closes while the list is read
+- **WHEN** the first read does not see the open one
+- **THEN** its entity stays
+
 #### Scenario: A read that fails
 
 - **WHEN** GitHub fails while the pull requests are read

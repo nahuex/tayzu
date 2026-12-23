@@ -106,6 +106,9 @@ leave); an App per tenant (a private key per tenant to store and rotate).
 - A personal account has no teams: that is an empty list, not a failed read. A repository or a team that disappears while
   the sync reads (`404`) is skipped. Of the pull requests, the open ones come first and then the closed ones, the most
   recently updated first in both. A suspended or removed App is a failed read, never an empty source.
+- **It reads twice before it deletes.** Pages move while they are read: when a pull request closes, another one can jump
+  to a page that was already read. When something is missing, the sync reads that resource once more and deletes only
+  what is missing in both.
 - **A locked entity is not deleted.** The policy's lock denies only `update`, so the sync checks it. It stays and is a
   problem of the run.
 - The title is always the mapping's. The icon of an entity is sent back as it is, because an upsert without it clears it.
@@ -217,6 +220,8 @@ behind one module, so a later change can replace it.
   remains; without both, a minute, and longer each time.
 - It stops at 90% of the installation's rate limit and continues when GitHub says it resets; the run waits, it does
   not fail.
+- A `GET` that fails by the network or with a `5xx` is tried again twice, after 1 and 5 seconds. After five waits for
+  the rate limit in a row a request fails.
 - A refused token or a removed App changes the state of the integration to `needs_attention`.
 - No library for GitHub: it is four calls and one signature, which `node:crypto` makes.
 
