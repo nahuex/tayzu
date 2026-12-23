@@ -35,28 +35,54 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   'context',
 ]);
 
+/** The bytes that `maxBytes` leaves for the rest of the filter. */
+interface Budget {
+  left: number;
+}
+
+function spend(budget: Budget, bytes: number): void {
+  budget.left -= bytes;
+  if (budget.left < 0) exceeded('maxBytes');
+}
+
 /**
  * Copies JSON data into null-prototype objects. `depthLeft` bounds the
  * recursion. Below an unknown key, `path` stays at the object that holds it.
+ *
+ * `budget` stops the copy of a filter that cannot fit. It spends the least that
+ * JSON can take: a byte per value, and one per character of a text or a key.
+ * `checkLimits` measures the exact size.
  */
-function copyJson(value: unknown, path: string, depthLeft: number, pathIsKnown = true): unknown {
+function copyJson(
+  value: unknown,
+  path: string,
+  depthLeft: number,
+  budget: Budget,
+  pathIsKnown = true,
+): unknown {
+  spend(budget, typeof value === 'string' ? 1 + value.length : 1);
   if (value === null || ['string', 'number', 'boolean'].includes(typeof value)) return value;
   if (typeof value !== 'object') invalid(path, 'Must be JSON data');
   if (depthLeft === 0) exceeded('maxDepth');
 
   if (Array.isArray(value)) {
-    return value.map((item: unknown, index) =>
-      copyJson(item, pathIsKnown ? `${path}/${String(index)}` : path, depthLeft - 1, pathIsKnown),
-    );
+    const items: unknown[] = [];
+    for (const [index, item] of (value as unknown[]).entries()) {
+      const itemPath = pathIsKnown ? `${path}/${String(index)}` : path;
+      items.push(copyJson(item, itemPath, depthLeft - 1, budget, pathIsKnown));
+    }
+    return items;
   }
 
   const copy = Object.create(null) as UnknownRecord;
-  for (const [key, item] of Object.entries(value) as [string, unknown][]) {
+  for (const key of Object.keys(value)) {
     if (UNSAFE_KEYS.has(key)) invalid(path, 'Unsafe key');
+    const item = (value as UnknownRecord)[key];
     // As in JSON, an undefined field is a missing one.
     if (item === undefined) continue;
+    spend(budget, key.length);
     const isKnown = pathIsKnown && KNOWN_KEYS.has(key);
-    copy[key] = copyJson(item, isKnown ? `${path}/${key}` : path, depthLeft - 1, isKnown);
+    copy[key] = copyJson(item, isKnown ? `${path}/${key}` : path, depthLeft - 1, budget, isKnown);
   }
   return copy;
 }
@@ -65,11 +91,15 @@ function isGroup(rule: unknown): rule is UnknownRecord {
   return isRecord(rule) && ('rules' in rule || 'combinator' in rule);
 }
 
+/** A rule that costs a relation subquery. `$team` is one, and it has no path. */
 function isRelationRule(rule: unknown): rule is UnknownRecord {
   return (
     isRecord(rule) &&
     !isGroup(rule) &&
-    (rule['operator'] === 'relatedTo' || 'relation' in rule || isRecord(rule['property']))
+    (rule['operator'] === 'relatedTo' ||
+      'relation' in rule ||
+      rule['property'] === '$team' ||
+      isRecord(rule['property']))
   );
 }
 
@@ -212,7 +242,9 @@ function checkGroup(group: UnknownRecord, path: string): void {
 export function parseFilter(input: unknown, limits: CatalogLimits = defaultCatalogLimits): Filter {
   // A group and its list take two levels. The deepest rule adds four: itself,
   // a path object, its list and a step.
-  const filter = copyJson(input, '', 2 * limits.filter.maxDepth + 4);
+  const filter = copyJson(input, '', 2 * limits.filter.maxDepth + 4, {
+    left: limits.filter.maxBytes,
+  });
   if (!isRecord(filter)) invalid('', 'Must be an object');
   checkLimits(filter, limits.filter);
   checkGroup(filter, '');

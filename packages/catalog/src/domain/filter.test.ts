@@ -48,7 +48,10 @@
  * Counting. The top-level filter is not a rule: `maxRules` counts every item of
  * every `rules` list, groups included. Its group is depth 1. A plain step costs
  * one hop and a step with `maxHops` that many; `relation` and `relatedTo` rules
- * cost none. All three kinds of relation rule count for `maxRelationRules`.
+ * cost none. All three kinds of relation rule count for `maxRelationRules`, and
+ * so does a rule on `$team`, which is compiled to a relation subquery.
+ *
+ * Size. The walk stops as soon as what it has read cannot fit in `maxBytes`.
  *
  * Failures. A limit is `CATALOG_LIMIT_EXCEEDED` with `details.limit`
  * `filter.<name>`. Anything else is `CATALOG_VALIDATION_FAILED` with one issue,
@@ -97,6 +100,18 @@ function filterOfBytes(bytes: number): unknown {
   return languageIn([...values, 'a'.repeat(rest)]);
 }
 
+/** `target`, and how many times one of its items or fields was read. */
+function countReads(target: object): { spied: object; reads: () => number } {
+  let count = 0;
+  const spied = new Proxy(target, {
+    get(from, key, receiver): unknown {
+      if (key !== 'length' && Object.hasOwn(from, key)) count += 1;
+      return Reflect.get(from, key, receiver);
+    },
+  });
+  return { spied, reads: () => count };
+}
+
 describe('limits (2.1)', () => {
   it('Too many rules: one more than the limit, in nested groups', () => {
     expect(() => parseFilter(and(...times(50, tier)))).not.toThrow();
@@ -112,6 +127,55 @@ describe('limits (2.1)', () => {
   it('accepts 16 KiB and refuses one byte more', () => {
     expect(() => parseFilter(filterOfBytes(16 * 1024))).not.toThrow();
     expectLimit(() => parseFilter(filterOfBytes(16 * 1024 + 1)), 'filter.maxBytes');
+  });
+
+  it('measures the JSON of every kind of value, to the byte', () => {
+    const filter = and(
+      { ...tier, value: '"\\/\n\u0001\u007f\u2028 \u00e9 \u20ac \u{1f600} \ud800' },
+      { ...tier, value: [0, -0, -1.5, 1e21, 1e-7, true, false, null, '', [], {}] },
+      or({ ...tier, value: { from: 'a', to: undefined, other: { '\u00e9"': [1, 2] } } }),
+      { property: 'tier', operator: 'isEmpty', value: undefined },
+    );
+    const bytes = Buffer.byteLength(JSON.stringify(filter));
+    const limits = (maxBytes: number) => mergeCatalogLimits({ filter: { maxBytes } });
+    expect(() => parseFilter(filter, limits(bytes))).not.toThrow();
+    expectLimit(() => parseFilter(filter, limits(bytes - 1)), 'filter.maxBytes');
+  });
+
+  describe.each([16 * 1024, 1024])('stops reading at a size of %i bytes', (maxBytes) => {
+    const limits = mergeCatalogLimits({ filter: { maxBytes } });
+    const manyKeys = Object.fromEntries(
+      Array.from({ length: 100_000 }, (_, index) => [`key${String(index)}`, 1]),
+    );
+
+    it.each<[string, object, (spied: object) => unknown]>([
+      ['rules', times(100_000, {}), (rules) => ({ combinator: 'and', rules })],
+      ['keys in a rule', manyKeys, (rule) => and(rule)],
+      ['keys in a value', manyKeys, (value) => and({ ...tier, value })],
+      ['values in a list', times(100_000, 'a'), (value) => and({ ...tier, value })],
+    ])('100,000 %s', (_name, target, filterWith) => {
+      const { spied, reads } = countReads(target);
+      expectLimit(() => parseFilter(filterWith(spied), limits), 'filter.maxBytes');
+      expect(reads()).toBeLessThanOrEqual(maxBytes);
+    });
+
+    it('nothing after a text that does not fit', () => {
+      const { spied, reads } = countReads(['a'.repeat(maxBytes), ...times(1000, 'a')]);
+      expectLimit(() => parseFilter(and({ ...tier, value: spied }), limits), 'filter.maxBytes');
+      expect(reads()).toBe(1);
+    });
+  });
+
+  it('keeps the order of the other checks under the size', () => {
+    const list = { ...tier, value: times(101, 'a') };
+    const relations = [...times(6, system1), list];
+    const rules = [...relations, ...times(50, tier)];
+    const deep = [...rules, nested(5)];
+    const unsafe: unknown = JSON.parse('{"__proto__":1}');
+    expectLimit(() => parseFilter(and(...relations)), 'filter.maxRelationRules');
+    expectLimit(() => parseFilter(and(...rules)), 'filter.maxRules');
+    expectLimit(() => parseFilter(and(...deep)), 'filter.maxDepth');
+    expectInvalid(() => parseFilter(and(...deep, unsafe)), '/rules/58');
   });
 
   it('counts UTF-8 bytes, not characters', () => {
@@ -286,6 +350,14 @@ describe('groups and the shape of a condition (2.2)', () => {
     );
     expect(countFilterRules(filter)).toEqual({ rules: 5, relations: 3 });
     expect(countFilterRules(parseFilter(and(tier)))).toEqual({ rules: 1, relations: 0 });
+  });
+
+  it('counts a rule on $team as a relation rule, and no other meta-property', () => {
+    const onTeam = { property: '$team', operator: '=', value: 'platform' };
+    const createdBy = { property: '$createdBy', operator: '=', value: 'ana' };
+    const updatedBy = { property: '$updatedBy', operator: '=', value: 'ana' };
+    const filter = parseFilter(and(tier, system1, onTeam, createdBy, or(onTeam, updatedBy)));
+    expect(countFilterRules(filter)).toEqual({ rules: 7, relations: 3 });
   });
 });
 

@@ -29,6 +29,11 @@ const relation = (name: string, operator: string, value?: unknown) => ({
   operator,
   ...(value === undefined ? {} : { value }),
 });
+const property = (name: string, operator: string, value?: unknown) => ({
+  property: name,
+  operator,
+  ...(value === undefined ? {} : { value }),
+});
 const relatedTo = (rest: object = {}) => ({
   operator: 'relatedTo',
   blueprint: 'system',
@@ -230,6 +235,39 @@ describe('the limits of relation rules (2.7)', () => {
     for (const sixth of [direct, relatedTo(), path(['system'])]) {
       expectLimit(() => parseFilter(and(...five, or(sixth))), 'filter.maxRelationRules');
     }
+  });
+
+  it.each([
+    ['=', 'platform'],
+    ['!=', 'platform'],
+    ['in', ['platform']],
+    ['in', userTeams],
+    ['notIn', ['platform']],
+    ['notIn', userTeams],
+    ['isEmpty', undefined],
+    ['isNotEmpty', undefined],
+  ])('counts $team %s %j: accepts five and refuses six', (operator, value) => {
+    const rule = property('$team', operator, value);
+    const four = [rule, rule, or(rule, rule)];
+    expect(() => parseFilter(and(...four, rule))).not.toThrow();
+    expectLimit(() => parseFilter(and(...four, rule, rule)), 'filter.maxRelationRules');
+    expectLimit(() => parseFilter(and(...four, or(rule, and(rule)))), 'filter.maxRelationRules');
+  });
+
+  it('counts $team together with the other kinds, inside groups too', () => {
+    const onTeam = property('$team', '=', 'platform');
+    const five = [direct, onTeam, or(relatedTo(), and(path(['system']), onTeam))];
+    expect(() => parseFilter(and(...five))).not.toThrow();
+    for (const sixth of [onTeam, direct, relatedTo(), path(['system'])]) {
+      expectLimit(() => parseFilter(and(...five, sixth)), 'filter.maxRelationRules');
+      expectLimit(() => parseFilter(and(...five, or(sixth))), 'filter.maxRelationRules');
+    }
+  });
+
+  it.each(['tier', '$createdBy', '$updatedBy'])('does not count %s', (name) => {
+    const others = Array.from({ length: 6 }, () => property(name, '=', 'a'));
+    const five = Array.from({ length: 5 }, () => direct);
+    expect(() => parseFilter(and(...others, ...five, or(...others)))).not.toThrow();
   });
 
   it('accepts five steps and refuses six', () => {

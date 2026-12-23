@@ -337,25 +337,37 @@ it('every name and value of a relation rule is a parameter', async () => {
     userIdentifier: 'markerUser@example.com',
     teams: ['markerTeam'],
   };
-  const filter = or(
-    relation('markerRelation', '!=', 'markerTarget'),
-    relation('markerLead', '=', me),
-    relatedTo('markerBlueprint', ['markerTarget'], { required: false }),
-    path([hops('markerRelation', 3), 'markerRelation'], 'markerTarget'),
-    path(['markerRelation'], 'markerTarget', 'markerBlueprint'),
-    { property: '$createdBy', operator: '=', value: me },
-    { property: '$team', operator: 'in', value: { ...me, context: 'userTeams' } },
-  );
-  const { sql: text, params } = render(world, 'markerBlueprint', filter, { caller });
-  expect(text).not.toMatch(/marker/i);
-  expect(text).not.toContain(world.tenantId);
-  const bound = JSON.stringify(params);
-  for (const name of ['markerRelation', 'markerLead', 'markerBlueprint', world.tenantId]) {
-    expect(bound).toContain(name);
+  // Two filters, because one takes five relation rules at most, `$team` included.
+  // `selecting` is the rule that selects the entity.
+  const selecting = relation('markerRelation', '!=', 'markerTarget');
+  const filters = [
+    or(
+      selecting,
+      relation('markerLead', '=', me),
+      path([hops('markerRelation', 3), 'markerRelation'], 'markerTarget'),
+      path(['markerRelation'], 'markerTarget', 'markerBlueprint'),
+    ),
+    or(
+      selecting,
+      relatedTo('markerBlueprint', ['markerTarget'], { required: false }),
+      { property: '$createdBy', operator: '=', value: me },
+      { property: '$team', operator: 'in', value: { ...me, context: 'userTeams' } },
+    ),
+  ];
+  const bound: string[] = [];
+  for (const filter of filters) {
+    const { sql: text, params } = render(world, 'markerBlueprint', filter, { caller });
+    expect(text).not.toMatch(/marker/i);
+    expect(text).not.toContain(world.tenantId);
+    expect(JSON.stringify(params)).toContain(world.tenantId);
+    bound.push(JSON.stringify(params));
+    expect(await runFilter(app, world, 'markerBlueprint', filter, { caller })).toEqual([
+      'markerEntity',
+    ]);
   }
-  expect(await runFilter(app, world, 'markerBlueprint', filter, { caller })).toEqual([
-    'markerEntity',
-  ]);
+  for (const name of ['markerRelation', 'markerLead', 'markerBlueprint']) {
+    expect(bound.join()).toContain(name);
+  }
 });
 
 /** As `ENTITY_PLAN_MAPPER` renders a condition on `createdBy` and one on `ownerTeam`. */
