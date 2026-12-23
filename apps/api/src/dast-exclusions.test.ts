@@ -81,11 +81,11 @@ function identityExclusions(): RawExclusion[] {
 }
 
 describe('Destructive operations are excluded with a reason (046 task 11.1, design D13)', () => {
-  it('every entry names a committed document, catalog or identity', () => {
+  it('every entry names a committed document: catalog, identity or integrations', () => {
     const entries = rawExclusions();
     expect(entries.length).toBeGreaterThan(0);
     for (const entry of entries) {
-      expect(['catalog', 'identity'], label(entry)).toContain(entry['document']);
+      expect(['catalog', 'identity', 'integrations'], label(entry)).toContain(entry['document']);
       expect(existsSync(documentPath(String(entry['document']))), label(entry)).toBe(true);
     }
   });
@@ -177,5 +177,44 @@ describe('Destructive operations are excluded with a reason (046 task 11.1, desi
     const expected = operationKeys(identity).filter((key) => !excluded.has(key));
 
     expect(operationKeys(converted).sort()).toEqual(expected.sort());
+  });
+});
+
+/**
+ * `004` task 7.7 (design D9): the scanned stack has no GitHub App, and the scan never calls GitHub, so
+ * the two operations of the connection cannot succeed there. The webhook needs a signature; it is a
+ * plain route in no OpenAPI document, so the scan never sends it.
+ */
+describe('The integrations that need GitHub are excluded with a reason (004 task 7.7)', () => {
+  const entries = () => rawExclusions().filter((entry) => entry['document'] === 'integrations');
+
+  it('the two operations of the connection are excluded, with a reason and the test that covers them', () => {
+    const byKey = new Map(
+      entries().map((entry) => [`${String(entry['method'])} ${String(entry['path'])}`, entry]),
+    );
+    for (const key of [
+      'POST /v1/integrations/github/connection',
+      'POST /v1/integrations/github/connection/finish',
+    ]) {
+      const entry = byKey.get(key);
+      expect(entry, key).toBeDefined();
+      expect(String(entry?.['reason']).trim(), key).not.toBe('');
+      const coveredBy = String(entry?.['coveredBy']);
+      expect(coveredBy, key).toMatch(/\.test\.ts$/);
+      expect(existsSync(join(repoRoot, coveredBy)), `${key} -> ${coveredBy}`).toBe(true);
+    }
+  });
+
+  it('the list of integrations is scanned', () => {
+    expect(operationKeys(readDocument('integrations'))).toContain('GET /v1/integrations');
+    expect(entries().map((entry) => entry['path'])).not.toContain('/v1/integrations');
+  });
+
+  it('the webhook is in no document', () => {
+    for (const name of ['catalog', 'identity', 'integrations']) {
+      expect(Object.keys(readDocument(name).paths), name).not.toContain(
+        '/v1/integrations/github/webhook',
+      );
+    }
   });
 });

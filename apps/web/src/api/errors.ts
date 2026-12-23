@@ -143,6 +143,7 @@ function fromCode(code: unknown, data: unknown, body?: unknown): ApiError {
   switch (code) {
     case 'AUTH_FORBIDDEN':
     case 'CATALOG_RESERVED_IDENTIFIER':
+    case 'INTEGRATION_CONNECTION_REFUSED':
       return { kind: 'forbidden' };
     case 'CATALOG_NOT_FOUND':
       return { kind: 'not_found' };
@@ -168,6 +169,7 @@ function fromCode(code: unknown, data: unknown, body?: unknown): ApiError {
     case 'CATALOG_ALREADY_EXISTS':
     case 'CATALOG_VERSION_CONFLICT':
     case 'CATALOG_SCHEMA_INCOMPATIBLE':
+    case 'INTEGRATION_NOT_AVAILABLE':
       return { kind: 'conflict' };
     default:
       return SERVER;
@@ -194,12 +196,15 @@ export function toApiError(error: unknown): ApiError {
 
 /**
  * The error codes that a kind merges with others and a page must tell apart: a taken name
- * from a version conflict, and a limit from an invalid value (047 design D8).
+ * from a version conflict, and a limit from an invalid value (047 design D8); a refused
+ * connection from a missing role, and a source that is not available (004 design D9).
  */
 const DISTINCT_CODES = [
   'CATALOG_ALREADY_EXISTS',
   'CATALOG_VERSION_CONFLICT',
   'CATALOG_LIMIT_EXCEEDED',
+  'INTEGRATION_CONNECTION_REFUSED',
+  'INTEGRATION_NOT_AVAILABLE',
 ] as const;
 
 export type DistinctErrorCode = (typeof DISTINCT_CODES)[number];

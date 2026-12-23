@@ -7,7 +7,7 @@ import {
   type SourceAdapter,
 } from '../types.js';
 import type { GithubClient } from './client.js';
-import { GITHUB_DEFAULTS } from './defaults.js';
+import { GITHUB_DEFAULTS, GITHUB_OBJECT_KINDS } from './defaults.js';
 import { invalidAnswer, readIdentified, readObject, readTime, type JsonObject } from './shape.js';
 
 const PAGE_SIZE = 100;
@@ -34,6 +34,8 @@ const isGone = (error: unknown): boolean =>
 function withRepository(pull: JsonObject): JsonObject {
   return { ...pull, repository: readIdentified(readObject(pull['base'])['repo']) };
 }
+
+type Reader = (reading: Reading) => AsyncGenerator<JsonObject[]>;
 
 export function createGithubAdapter({
   client,
@@ -125,11 +127,13 @@ export function createGithubAdapter({
     }
   }
 
-  const readers = new Map<string, (reading: Reading) => AsyncGenerator<JsonObject[]>>([
-    ['repository', repositoryPages],
-    ['pull-request', pullPages],
-    ['team', teamPages],
-  ]);
+  const readers = new Map<string, Reader>(
+    Object.entries({
+      repository: repositoryPages,
+      'pull-request': pullPages,
+      team: teamPages,
+    } satisfies Record<(typeof GITHUB_OBJECT_KINDS)[number], Reader>),
+  );
 
   async function readRef(reading: Reading, ref: ObjectRef): Promise<JsonObject> {
     switch (ref.kind) {
@@ -151,7 +155,7 @@ export function createGithubAdapter({
 
   return {
     kind: 'github',
-    objectKinds: [...readers.keys()],
+    objectKinds: GITHUB_OBJECT_KINDS,
     defaults: GITHUB_DEFAULTS,
     readAll: async function* (installation, kind, { signal }): AsyncGenerator<ObjectPage> {
       const reader = readers.get(kind);

@@ -68,6 +68,7 @@ import {
   registerCspReportsRoute,
   type CspReportBudget,
 } from './csp-reports-route.js';
+import { registerGithubWebhookRoute } from './github-webhook-route.js';
 import { createIdentityRouter } from './identity-router.js';
 import { createAcceptFlow } from './identity/accept-flow.js';
 import { createAcceptRateLimitPreHandler } from './identity/accept-rate-limit.js';
@@ -88,6 +89,7 @@ import { createNoticeDispatcher } from './identity/notices.js';
 import { createSsoLinkShed } from './identity/sso-link-shed.js';
 import { createUserSyncAdapter } from './identity/user-sync-adapter.js';
 import { errorMappingInterceptor, toOrpcError } from './error-mapping.js';
+import { createIntegrationsHost, type GithubOptions } from './integrations-host.js';
 import { refuseRepeatedParameters } from './path-parameters.js';
 import { createReauthorization, type Reauthorization } from './reauthorization.js';
 import { assertDiscoverable } from './sso-discovery.js';
@@ -255,6 +257,11 @@ export interface CreateAppOptions {
    * each app builds its own `createCspReportBudget(CSP_REPORT_BUDGET)`.
    */
   readonly cspReportBudget?: CspReportBudget;
+  /**
+   * 004 D2, D6: the GitHub App. Omitted: GitHub is not available and its webhook answers `404`.
+   * Only a test gives other hosts or limits.
+   */
+  readonly github?: GithubOptions;
 }
 
 export interface App {
@@ -271,11 +278,12 @@ interface AuthHandlerSurface {
   handler(request: Request): Promise<Response>;
 }
 
-/** The slice of `auth.api.getSession` the MFA enrollment gate reads. */
+/** The slice of `auth.api.getSession` that the `/v1/*` handler reads. */
 interface AuthSessionSurface {
-  getSession(args: {
-    headers: Headers;
-  }): Promise<{ user?: { twoFactorEnabled?: boolean | null } } | null>;
+  getSession(args: { headers: Headers }): Promise<{
+    readonly session?: { readonly id: string };
+    readonly user?: { readonly twoFactorEnabled?: boolean | null };
+  } | null>;
 }
 
 const STEP_UP_HEADERS = '__stepUpHeaders';
@@ -633,7 +641,19 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     accountNoticeMailer.current = (await buildEmailPath(email, recipientKeySecret)).recoveryMailer;
   }
 
-  // D10: one router, one handler, one interceptor chain for the catalog and identity routes.
+  const sessionSecret = options.authSecrets?.[0]?.value ?? options.authSecret;
+  if (sessionSecret === undefined) {
+    // `createAuth` already refused it.
+    throw new Error('An authentication secret is required.');
+  }
+  const integrations = createIntegrationsHost({
+    pool: appPool,
+    authz,
+    sessionSecret,
+    github: options.github,
+  });
+
+  // D10: one router, one handler, one interceptor chain for every operation.
   const router = {
     ...createCatalogRouter({
       blueprints: createBlueprintService({ pool: appPool, authz }),
@@ -643,6 +663,7 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
       appearance: createAppearanceService({ pool: appPool, authz }),
       teams: createTeamService({ pool: appPool, authz }),
     }),
+    ...integrations.router,
     ...(identityEmail === undefined
       ? {}
       : createIdentityRouter({
@@ -1111,6 +1132,14 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     options.cspReportBudget ?? createCspReportBudget(CSP_REPORT_BUDGET),
   );
 
+  // 004 D6: the events of GitHub; public, authenticated by their signature.
+  await registerGithubWebhookRoute(app, {
+    pool: appPool,
+    secrets: options.github?.config.webhookSecrets ?? null,
+    rateLimits: options.github?.webhookRateLimits,
+  });
+  app.addHook('onClose', () => integrations.close());
+
   // Q36: the re-authorization callback, a `GET` query redirect only (048 D6: a `POST`
   // reaches the `/v1/*` catch-all). The single-use `state`, the nonce and the session
   // cookie bind it to the session; it answers a bare 200 or 400, or, with the web app
@@ -1500,6 +1529,7 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
       // Q43, D4: an `admin`/`owner` user without an enrolled factor may only reach
       // MFA enrollment (the `/api/auth/two-factor/*` routes, outside `/v1`). Machine
       // principals are always `member` (Q28), so only a user can carry `admin` here.
+      let sessionId: string | undefined;
       if (context.principal?.roles.includes('admin') === true) {
         const session = await (auth.api as AuthSessionSurface).getSession({
           headers: toWebHeaders(request),
@@ -1508,10 +1538,13 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
           const mapped = toOrpcError(new AuthStepUpError());
           return reply.status(mapped.status).send(mapped.toJSON());
         }
+        // 004 D2: only an administrator connects a source, and the `state` names their session.
+        sessionId = session.session?.id;
       }
       const result = await openApiHandler.handle(request, reply, {
         context: {
           ...context,
+          ...(sessionId === undefined ? {} : { sessionId }),
           [STEP_UP_HEADERS]: toWebHeaders(request),
           // Q42: the session headers `invite` and `cancelInvitation` forward to Better Auth.
           [REQUEST_HEADERS]: toWebHeaders(request),

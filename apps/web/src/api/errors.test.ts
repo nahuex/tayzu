@@ -67,6 +67,7 @@ import { createApiClient } from './client.js';
 import {
   API_ERROR_KINDS,
   apiErrorFromResponse,
+  distinctErrorCode,
   exceededLimit,
   toApiError,
   type ApiError,
@@ -273,6 +274,19 @@ describe('the error model (design D4)', () => {
         expectNoServerText(model);
       },
     );
+
+    // 004 task 7.7 (design D9): a page must tell both from any other refusal or conflict.
+    it.each([
+      ['INTEGRATION_CONNECTION_REFUSED', 403, 'forbidden'],
+      ['INTEGRATION_NOT_AVAILABLE', 409, 'conflict'],
+    ] as const)('maps %s (%i) to %s, with a code of its own', async (code, status, kind) => {
+      const failure = await catalogRejection(() =>
+        Promise.resolve(jsonResponse(status, errorBody(code, status, {}))),
+      );
+      expect(toApiError(failure)).toEqual({ kind });
+      expect(distinctErrorCode(failure)).toBe(code);
+      expectNoServerText(toApiError(failure));
+    });
 
     it('maps CATALOG_SCHEMA_INCOMPATIBLE (409) to conflict', async () => {
       const model = await mapCatalogAnswer(

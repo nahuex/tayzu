@@ -200,7 +200,8 @@ behind one module, so a later change can replace it.
 - `sync` also works on an integration that is suspended or needs attention: it is active again, and the run says if the
   problem is still there. Without this, one refused token would stop it for good.
 - When a default blueprint cannot be created, there is no integration, and the ones already created stay for the next try.
-- `packages/integrations` also takes `@orpc/{contract,openapi,server,zod}` and `zod`, in the versions of the catalog.
+- `packages/integrations` also takes `@orpc/{contract,server}` and `zod`, in the versions of the catalog. The document of
+  the contract is made with the catalog's code.
 - A machine is always a member (002 Q28), so over HTTP it gets `AUTH_FORBIDDEN`, as any member. The operations themselves
   do not look at the type of actor.
 - The logs of this package use `@opentelemetry/api-logs`, the version that the workspace already has.
@@ -265,6 +266,8 @@ Spans, by the worker unless it says otherwise:
 | `integrations.resource` | `tayzu.integration.object_kind`, `tayzu.integration.outcome` |
 | `integrations.event` | `tayzu.tenant.id`, `tayzu.integration.kind`, `tayzu.integration.event_type`, `tayzu.integration.outcome` |
 | `integrations.webhook` (API) | `tayzu.integration.kind`, `tayzu.integration.outcome` |
+
+The outcomes of the webhook are `accepted`, `ignored`, `invalid`, `unauthorized` and `rate_limited`.
 
 | Metric | Type, unit | Attributes |
 | --- | --- | --- |

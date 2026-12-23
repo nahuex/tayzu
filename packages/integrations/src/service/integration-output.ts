@@ -12,12 +12,12 @@ import type { PoolClient } from '../queue/database.js';
 
 export interface RunOutput {
   readonly id: string;
-  readonly type: string;
-  readonly state: string;
+  readonly type: RunRow['type'];
+  readonly state: RunRow['state'];
   readonly acceptDeletions: boolean;
   /** By kind of object, and then by result. */
-  readonly counts: unknown;
-  readonly problems: unknown;
+  readonly counts: RunRow['counts'];
+  readonly problems: RunRow['problems'][number][];
   readonly reason: string | null;
   readonly createdAt: string;
   readonly startedAt: string | null;
@@ -26,10 +26,10 @@ export interface RunOutput {
 
 export interface IntegrationOutput {
   readonly id: string;
-  readonly kind: string;
+  readonly kind: IntegrationRow['kind'];
   readonly title: string;
   readonly accountName: string;
-  readonly state: string;
+  readonly state: IntegrationRow['state'];
   readonly version: number;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -39,7 +39,7 @@ export interface IntegrationOutput {
 
 export interface IntegrationWithMappingOutput extends IntegrationOutput {
   /** As it was saved. */
-  readonly mapping: unknown;
+  readonly mapping: IntegrationRow['mapping'];
 }
 
 /** The same for one that does not exist and one of another tenant. */
@@ -54,7 +54,7 @@ export function toRunOutput(row: RunRow): RunOutput {
     state: row.state,
     acceptDeletions: row.accept_deletions,
     counts: row.counts,
-    problems: row.problems,
+    problems: [...row.problems],
     reason: row.reason,
     createdAt: row.created_at.toISOString(),
     startedAt: row.started_at?.toISOString() ?? null,

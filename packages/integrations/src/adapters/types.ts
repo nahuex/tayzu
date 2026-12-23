@@ -13,6 +13,23 @@ export type ObjectRef =
   | { readonly kind: 'pull-request'; readonly repository: number; readonly pullRequest: number }
   | { readonly kind: 'team'; readonly organization: number; readonly team: number };
 
+/** What is kept of an event of a source, and never its text. */
+export interface LiveEvent {
+  /** The installation, as in `integration.external_id`. */
+  readonly externalId: string;
+  readonly type: string;
+  readonly action: string | null;
+  /** The ids that the event points at. */
+  readonly object: unknown;
+}
+
+/** What an event asks for: to read one object again, a full sync, or another state. */
+export type EventRequest =
+  | { readonly read: ObjectRef }
+  | { readonly sync: true }
+  | { readonly state: 'active' | 'suspended' | 'needs_attention'; readonly sync: boolean }
+  | 'ignored';
+
 /** Objects as the source gives them: untrusted, and only for the mapping. */
 export interface ObjectPage {
   readonly kind: string;

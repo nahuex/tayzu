@@ -26,7 +26,7 @@ import type { LayoutService } from '../service/layouts.js';
 import type { SavedViewService } from '../service/saved-views.js';
 import type { TeamService } from '../service/teams.js';
 import { catalogContract } from './contract.js';
-import { toApiError } from './errors.js';
+import { withApiErrors as run } from './errors.js';
 
 export interface CatalogRouterServices {
   readonly blueprints: BlueprintService;
@@ -35,15 +35,6 @@ export interface CatalogRouterServices {
   readonly views: SavedViewService;
   readonly appearance: AppearanceService;
   readonly teams: TeamService;
-}
-
-/** Runs one service call, converting any thrown error through `toApiError` before it leaves the router (task 9.2). */
-async function run<Output>(operation: () => Promise<Output>): Promise<Output> {
-  try {
-    return await operation();
-  } catch (error) {
-    throw toApiError(error);
-  }
 }
 
 /** The raw, host-supplied context every leaf below forwards unvalidated (design D3). */

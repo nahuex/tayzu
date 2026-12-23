@@ -55,9 +55,9 @@ const MAX_CURSOR_LENGTH = 128;
 
 export type ListIntegrationsInput = Readonly<Record<string, never>>;
 export interface ListIntegrationsOutput {
-  readonly items: readonly IntegrationOutput[];
+  readonly items: IntegrationOutput[];
   /** Every source, also the ones that this environment does not have. */
-  readonly sources: readonly { readonly kind: string; readonly available: boolean }[];
+  readonly sources: { readonly kind: 'github'; readonly available: boolean }[];
 }
 
 export interface SyncInput extends IntegrationInput {
@@ -71,7 +71,7 @@ export interface ListRunsInput extends IntegrationInput {
 }
 export interface ListRunsOutput {
   /** The newest first. */
-  readonly items: readonly RunOutput[];
+  readonly items: RunOutput[];
   readonly cursor?: string;
 }
 

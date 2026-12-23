@@ -74,6 +74,11 @@ export const PUBLIC_ROUTE_ALLOWLIST: readonly PublicRoute[] = [
     path: '/v1/csp-reports',
     reason: 'browser CSP violation reports: no session, counted by directive only (048 D9)',
   },
+  {
+    method: 'POST',
+    path: '/v1/integrations/github/webhook',
+    reason: 'GitHub webhook: authenticated by its HMAC signature over the raw body (004 D6).',
+  },
   // 003 D9 (Q39): the web build's routes, registered only with `WEB_DIST_DIR`.
   {
     method: 'GET',

@@ -83,12 +83,12 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [x] 7.4 Changing the mapping. Verify: "Two administrators at once", and that it starts a sync.
 - [x] 7.5 Sync now and its limit. Verify: "A stopped worker".
 - [x] 7.6 Disconnecting. Verify: "Disconnecting".
-- [ ] 7.7 The routes in `apps/api`, the contract and the parity of actors. Verify: over HTTP, "An old session",
+- [x] 7.7 The routes in `apps/api`, the contract and the parity of actors. Verify: over HTTP, "An old session",
       `contract:check`, the actor-parity matrix and the DAST exclusions.
 
 ### 8. Live events (D6)
 
-- [ ] 8.1 The webhook: signature, size, limit and storage. Verify: "A signature that is not valid", "The same delivery
+- [x] 8.1 The webhook: signature, size, limit and storage. Verify: "A signature that is not valid", "The same delivery
       twice", "A session on the webhook", "An installation that nobody connected", "Too many events of one
       installation", "What an event keeps".
 - [ ] 8.2 Processing them. Verify: "A new pull request", "Events out of order", an object that no longer exists.

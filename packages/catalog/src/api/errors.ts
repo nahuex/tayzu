@@ -95,3 +95,12 @@ export function toApiError(
     message: INTERNAL_ERROR_MESSAGE,
   });
 }
+
+/** Runs one service call, converting any thrown error through `toApiError` before it leaves the router (task 9.2). */
+export async function withApiErrors<Output>(operation: () => Promise<Output>): Promise<Output> {
+  try {
+    return await operation();
+  } catch (error) {
+    throw toApiError(error);
+  }
+}

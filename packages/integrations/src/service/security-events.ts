@@ -11,6 +11,15 @@ const SEVERITIES = {
   'catalog.security.integration_connection_refused': SeverityNumber.WARN,
 } as const;
 
+/** A webhook that was refused. No tenant is known, and the event says nothing of the request. */
+export function emitWebhookRejected(): void {
+  logger.emit({
+    eventName: 'integrations.webhook_rejected',
+    severityNumber: SeverityNumber.WARN,
+    attributes: { 'tayzu.integration.kind': 'github' },
+  });
+}
+
 /** Call it after the commit. It has who did it, and nothing of the source or the mapping. */
 export function emitSecurityEvent(
   eventName: keyof typeof SEVERITIES,

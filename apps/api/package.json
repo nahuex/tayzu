@@ -44,6 +44,7 @@
     "@tayzu/authz": "workspace:*",
     "@tayzu/catalog": "workspace:*",
     "@tayzu/db": "workspace:*",
+    "@tayzu/integrations": "workspace:*",
     "drizzle-orm": "^0.45.3",
     "fastify": "^5.12.6",
     "pg": "^8.23.0",

@@ -5,16 +5,17 @@
 import type { CatalogContext } from '@tayzu/catalog/pipeline';
 
 import type { PoolClient } from '../queue/database.js';
+import type { FinalState, RunReport } from '../queue/runs.js';
 
 type Actor = CatalogContext['actor'];
 
 export interface IntegrationRow {
   readonly id: string;
-  readonly kind: string;
+  readonly kind: 'github';
   readonly title: string;
   readonly account_name: string;
-  readonly mapping: unknown;
-  readonly state: string;
+  readonly mapping: Readonly<Record<string, unknown>>;
+  readonly state: 'active' | 'suspended' | 'needs_attention';
   readonly version: number;
   readonly created_at: Date;
   readonly updated_at: Date;
@@ -23,11 +24,11 @@ export interface IntegrationRow {
 export interface RunRow {
   readonly id: string;
   readonly integration_id: string;
-  readonly type: string;
-  readonly state: string;
+  readonly type: 'full';
+  readonly state: 'queued' | 'running' | FinalState;
   readonly accept_deletions: boolean;
-  readonly counts: unknown;
-  readonly problems: unknown;
+  readonly counts: RunReport['counts'];
+  readonly problems: RunReport['problems'];
   readonly reason: string | null;
   readonly created_at: Date;
   readonly started_at: Date | null;

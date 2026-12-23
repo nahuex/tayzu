@@ -1,5 +1,11 @@
 /** What a new integration of GitHub starts with (004 design D1, D3). An administrator can change it. */
-import type { SourceDefaults } from '../types.js';
+import type { ObjectRef, SourceDefaults } from '../types.js';
+
+export const GITHUB_OBJECT_KINDS = [
+  'repository',
+  'pull-request',
+  'team',
+] as const satisfies readonly ObjectRef['kind'][];
 
 const text = (title: string) => ({ type: 'string', title: { en: title } });
 const integer = (title: string) => ({ type: 'integer', title: { en: title }, minimum: 0 });

@@ -111,9 +111,10 @@ digest in `scripts/ci/Dockerfile.images`:
 
 - **Baseline scan** of the running API, through the pinned
   `zaproxy/action-baseline`.
-- **API scan** of `openapi/catalog.openapi.json`, then a
-  second pass over `openapi/identity.openapi.json` (`046` design D13, I2).
-  Both are passive (`-S`); active DAST belongs to `022`. Each document goes
+- **API scan** of `openapi/catalog.openapi.json`, then of
+  `openapi/integrations.openapi.json` (`004` design D9), then a
+  last pass over `openapi/identity.openapi.json` (`046` design D13, I2).
+  All are passive (`-S`); active DAST belongs to `022`. Each document goes
   through `scripts/ci/dast-openapi.ts`, which drops the excluded operations
   of that document and fails on an exclusion that matches nothing (Q110).
   In the catalog copy, every `{view}` parameter names the shared view that

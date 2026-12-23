@@ -930,3 +930,32 @@ describe('dast.sh passes the identity example bodies to the converter (046 Q111)
     expect(catalog[0]).not.toMatch(/IDENTITY_BODIES_FILE|dast-identity-bodies/);
   });
 });
+
+/** `004` task 7.7: the document of the integrations is scanned like the other two. */
+describe('dast.sh scans the integrations document (004 task 7.7)', () => {
+  it('converts it with the exclusions, scans it, and checks the coverage of its messages', () => {
+    const conversions = shellCodeLines(prepareZapFunction()).filter(
+      (line) =>
+        line.includes('scripts/ci/dast-openapi.ts') && line.includes('integrations.openapi.json'),
+    );
+    expect(conversions).toHaveLength(1);
+    expect(conversions[0]).toMatch(/\$\{?EXCLUSIONS_FILE\}?/);
+    expect(script).toContain('openapi/integrations.openapi.json');
+
+    const lines = shellCodeLines(shellFunctionBody('api_scan'));
+    const scanAt = lines.findIndex((line) =>
+      /zap-api-scan\.py\s+-t\s+integrations\.openapi\.json(\s|$)/.test(line),
+    );
+    expect(scanAt).toBeGreaterThan(-1);
+    for (const flag of [
+      /\s-f openapi(\s|$)/,
+      /\s-S(\s|$)/,
+      /\s-z "\$csrf"(\s|$)/,
+      /\s--hook \/zap\/wrk\/zap-api-hook\.py(\s|$)/,
+    ]) {
+      expect(lines[scanAt], String(flag)).toMatch(flag);
+    }
+    const coverage = lines.slice(scanAt + 1).filter((line) => line.includes('dast-coverage.ts'));
+    expect(coverage.join('\n')).toMatch(/integrations[A-Za-z0-9_.-]*messages[A-Za-z0-9_.-]*\.json/);
+  });
+});

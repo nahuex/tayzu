@@ -5,13 +5,7 @@
  * in any procedure input (spec "Contract cannot carry the tenant"). Run with
  * `tsx` (root CLAUDE.md).
  */
-import { checkContract } from './contract.js';
+import { catalogDocument } from './contract.js';
+import { reportContractCheck } from './contract-document.js';
 
-const result = await checkContract();
-
-if (!result.ok) {
-  for (const reason of result.reasons) {
-    console.error(reason);
-  }
-  process.exitCode = 1;
-}
+await reportContractCheck(catalogDocument);

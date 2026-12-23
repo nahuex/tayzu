@@ -114,6 +114,9 @@ importers:
       '@tayzu/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@tayzu/integrations':
+        specifier: workspace:*
+        version: link:../../packages/integrations
       drizzle-orm:
         specifier: ^0.45.3
         version: 0.45.3(@opentelemetry/api@1.9.1)(kysely@0.29.6)(pg@8.23.0)
@@ -407,6 +410,12 @@ importers:
       '@opentelemetry/api-logs':
         specifier: ^0.222.0
         version: 0.222.0
+      '@orpc/contract':
+        specifier: ^1.15.4
+        version: 1.15.4(@opentelemetry/api@1.9.1)
+      '@orpc/server':
+        specifier: ^1.15.4
+        version: 1.15.4(@opentelemetry/api@1.9.1)(fastify@5.12.6)
       '@tayzu/catalog':
         specifier: workspace:*
         version: link:../catalog
@@ -422,6 +431,9 @@ importers:
       jq-wasm:
         specifier: 3.0.0-jq-1.8.2
         version: 3.0.0-jq-1.8.2
+      zod:
+        specifier: ^4.6.6
+        version: 4.6.7
 
   packages/observability:
     dependencies:
