@@ -693,10 +693,11 @@ describe('deletion of a team (6.1, 6.2; design D5)', () => {
       const person = await seeds.seedPerson(tenantId, { teams: ['payments'] });
       const before = await stored(tenantId, [person], []);
       const known: DeleteEntityInput = { blueprint: '_team', identifier: 'payments' };
+      const optional: readonly (string | symbol)[] = ['detachReferences', 'expectedVersion'];
       // Any other name that is read answers with the blueprint of people.
       const input = new Proxy(known, {
         get: (target, prop, receiver): unknown =>
-          prop in target || typeof prop === 'symbol' || prop === 'detachReferences'
+          prop in target || typeof prop === 'symbol' || optional.includes(prop)
             ? Reflect.get(target, prop, receiver)
             : ['_user'],
       });
