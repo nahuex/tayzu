@@ -119,7 +119,8 @@ export async function registerGithubWebhookRoute(
   async function answer(decide: () => Outcome | Promise<Outcome>) {
     const outcome = await withIdentitySpan(
       'integrations.webhook',
-      { 'tayzu.integration.kind': 'github' },
+      // `failed` stays when the event could not be stored.
+      { 'tayzu.integration.kind': 'github', 'tayzu.integration.outcome': 'failed' },
       async (span) => {
         const decided = await decide();
         span.setAttributes({ 'tayzu.integration.outcome': decided });

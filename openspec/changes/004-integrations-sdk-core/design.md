@@ -315,7 +315,9 @@ another type is refused before the route and has only the span of the HTTP serve
 | `integrations.run_failed`, `integrations.reconciliation_skipped` | warn |
 | `integrations.internal_error` | error |
 
-A run ends as its state in the table, or as `interrupted` when it was given back or lost. An event ends as `processed`,
+A run ends as its state in the table, or as `interrupted` when it was given back or lost. `interrupted`
+is only in the span: the metrics count runs that ended. The webhook ends as its answer, or as `failed` when it could not
+store the event, and its span belongs to the instrumentation of the routes of the API. An event ends as `processed`,
 `retried`, `given_up` or `lost`. A run whose worker died twice is counted and logged as `run_failed` by the worker that
 finds it.
 
@@ -387,3 +389,4 @@ None.
 | Q9 | Checkpoint 3 of task 2.1 | The migration `0021`: the four tables of D10, their row-level security and the role `tayzu_integrations`. Approved in chat. **The human, 2026-12-23.** |
 | Q10 | Checkpoint 3 of task 2.4 | The policy of the kind `integration` for administrators only, its entry in the role policy of the administrator, and tests of the role `integration` on entities. Approved in chat. **The human, 2026-12-23.** |
 | Q11 | Checkpoint 3, an index more in `0021` | A partial index on `integration_event` for the events that nobody processed, so that the worker does not read seven days of them every 15 seconds. Approved in chat. **The human, 2026-12-23.** |
+| Q12 | (Implementation, task 11.1, orchestrator choice, open to Checkpoint 2) An entity whose identifier has a `/` cannot be opened by its address (`003` Q18), so no repository could | The default mapping uses `:`, which no name of GitHub can have: `acme:api` and `acme:api:pull:12`. The rule of the addresses does not change. A mapping of the tenant can still use `/`, and the documentation says what it costs. |

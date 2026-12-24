@@ -17,6 +17,7 @@ import {
   type Answer,
   type IntegrationsApp,
 } from './__fixtures__/integrations-app.js';
+import { harnessPools } from './__fixtures__/pools.js';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 
@@ -349,6 +350,46 @@ describe('POST /v1/integrations/github/webhook (task 8.1, design D6)', () => {
     expect(rejected.length).toBeGreaterThan(0);
     for (const { severityNumber } of rejected) expect(severityNumber).toBe(WARN);
   });
+
+  it('a failed store answers 5xx, its span says failed, and the error text is nowhere', async () => {
+    // A pool whose every query rejects with an error that holds the marker.
+    const { appPool } = await harnessPools();
+    const failing = new Proxy(appPool, {
+      get(target, property) {
+        if (property === 'query') return () => Promise.reject(new Error(MARKER));
+        const value: unknown = Reflect.get(target, property, target);
+        if (typeof value !== 'function') return value;
+        const method = value as (...args: unknown[]) => unknown;
+        return method.bind(target) as unknown;
+      },
+    });
+    const broken = await openIntegrationsApp({ appPool: failing });
+    try {
+      const one = sourceIn(broken);
+      const { event, body } = pullEvent(broken, one);
+      await telemetry().reset();
+
+      const answered = await deliver(broken, { event, body });
+      expect(answered.status).toBeGreaterThanOrEqual(500);
+      expect(answered.status).toBeLessThan(600);
+      expect(answered.body).not.toContain(MARKER);
+
+      await telemetry().forceFlush();
+      const spans = telemetry()
+        .spanExporter.getFinishedSpans()
+        .filter(({ name }) => name === 'integrations.webhook');
+      expect(spans).toHaveLength(1);
+      const [span] = spans;
+      expect(span?.attributes).toEqual({
+        'tayzu.integration.kind': 'github',
+        'tayzu.integration.outcome': 'failed',
+        'error.type': 'internal',
+      });
+      expect(await telemetryText()).not.toContain(MARKER);
+    } finally {
+      await broken.close();
+    }
+  }, 60_000);
 
   it('accepts the two secrets while they rotate', async () => {
     const two = await openIntegrationsApp({
