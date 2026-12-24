@@ -90,7 +90,7 @@ export const MAPPING = {
       port: {
         entity: {
           mappings: {
-            identifier: '.full_name',
+            identifier: '.owner.login + ":" + .name',
             title: '.name',
             blueprint: '"githubRepository"',
             properties: { url: '.html_url' },

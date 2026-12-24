@@ -55,9 +55,9 @@ async function entitiesOf(kind: string, objects: unknown[]) {
 }
 
 /** What a full read gives for a kind, through the default mapping. */
-async function synced(kind: string) {
+async function synced(kind: string, organization = github.organization) {
   const objects: unknown[] = [];
-  const pages = adapter().readAll(installationOf(github.organization), kind, { signal });
+  const pages = adapter().readAll(installationOf(organization), kind, { signal });
   for await (const page of pages) objects.push(...page.objects);
   return await entitiesOf(kind, objects);
 }
@@ -128,7 +128,7 @@ describe('The default mapping (5.5)', () => {
         defaultBranch: 'trunk',
       },
     });
-    expect(entity?.identifier).toContain('lighthouse');
+    expect(entity?.identifier).toBe(`${account().login}:lighthouse`);
   });
 
   it('accepts a repository with no description and no language', async () => {
@@ -143,10 +143,13 @@ describe('The default mapping (5.5)', () => {
       title: 'Brighter lamp',
       author: 'dependabot[bot]',
     });
+    const repositoryIdentifier = `${account().login}:lighthouse`;
     const [target] = await synced('repository');
+    expect(target?.identifier).toBe(repositoryIdentifier);
     const [entity, ...rest] = await synced('pull-request');
     expect(rest).toEqual([]);
     expect(entity).toMatchObject({
+      identifier: `${repositoryIdentifier}:pull:${String(pull.number)}`,
       blueprint: 'githubPullRequest',
       title: 'Brighter lamp',
       properties: {
@@ -155,7 +158,7 @@ describe('The default mapping (5.5)', () => {
         author: 'dependabot[bot]',
         url: `${github.stub.url}/${account().login}/lighthouse/pull/${String(pull.number)}`,
       },
-      relations: { repository: target?.identifier },
+      relations: { repository: repositoryIdentifier },
     });
     const definition = blueprints().find(({ identifier }) => identifier === 'githubPullRequest');
     expect(definition?.relations['repository']).toMatchObject({
@@ -180,8 +183,9 @@ describe('The default mapping (5.5)', () => {
       state: 'open',
       html_url: 'https://example.com/1',
     };
-    const full_name = `${account().login}/lighthouse`;
-    const repository = { id: 2, name: 'lighthouse', full_name };
+    const { login } = account();
+    const full_name = `${login}/lighthouse`;
+    const repository = { id: 2, name: 'lighthouse', full_name, owner: { login } };
     const [entity] = await entitiesOf('pull-request', [{ ...pull, user: null, repository }]);
     expect(entity?.properties['author']).toBeNull();
   });
@@ -230,6 +234,43 @@ describe('The default mapping (5.5)', () => {
       const identifiers = (await synced(kind)).map(({ identifier }) => identifier);
       expect(new Set(identifiers).size).toBe(count);
     }
+  });
+
+  it('gives identifiers with no `/`, and never the same one to two repositories (Q12)', async () => {
+    // Joined with a character that a name can have, some of these would be the same.
+    const namesOf = {
+      'a-b': ['c', 'c.d', 'c_d', 'c-d'],
+      a: ['b-c', 'b-c.d', 'b-c_d', 'b-c-d', 'b.c', 'b_c'],
+    };
+    const repositories: string[] = [];
+    const pullRequests: string[] = [];
+    const targets: unknown[] = [];
+    for (const [login, names] of Object.entries(namesOf)) {
+      const organization = github.stub.addOrganization(login);
+      github.stub.addTeam(organization.account);
+      for (const name of names) {
+        github.stub.addPull(github.stub.addRepository(organization.account, { name }));
+      }
+      // `synced` checks each identifier with the catalog's parser.
+      for (const { identifier } of await synced('repository', organization)) {
+        repositories.push(identifier);
+      }
+      for (const { identifier, relations } of await synced('pull-request', organization)) {
+        pullRequests.push(identifier);
+        targets.push(relations['repository']);
+      }
+      const teams = await synced('team', organization);
+      expect(teams).toHaveLength(1);
+      for (const { identifier } of teams) expect(identifier).not.toContain('/');
+    }
+
+    const expected = Object.entries(namesOf).flatMap(([login, names]) =>
+      names.map((name) => `${login}:${name}`),
+    );
+    expect(new Set(expected).size).toBe(10);
+    expect(repositories.sort()).toEqual([...expected].sort());
+    expect(pullRequests.sort()).toEqual(expected.map((one) => `${one}:pull:1`).sort());
+    expect(targets.sort()).toEqual([...expected].sort());
   });
 
   it('gives the same entity after an event as in a full read', async () => {

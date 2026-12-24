@@ -328,6 +328,17 @@ describe('GitHub stub: limits and failures', () => {
     expect(started.status).toBe(200);
     await expect(started.text()).rejects.toThrow(/timeout/i);
   });
+
+  it('holds a request until the rule is removed', async () => {
+    const path = '/user';
+    const release = stub.fail({ path, failure: { kind: 'held' } });
+    await expect(fetch(`${stub.url}${path}`, { signal: AbortSignal.timeout(100) })).rejects.toThrow(
+      /timeout/i,
+    );
+    const held = fetch(`${stub.url}${path}`);
+    release();
+    expect((await held).status).toBe(401);
+  });
 });
 
 describe('GitHub stub: webhooks', () => {
@@ -397,5 +408,22 @@ describe('GitHub stub: standalone', () => {
       await proxied.close();
     }
     await expect(startGithubStub({ publicUrl: 'http://localhost' })).rejects.toThrow(/https/);
+  });
+
+  it('plays an App whose key and client somebody else made', async () => {
+    const { privateKey } = generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+    });
+    const given = await startGithubStub({ privateKeyPem: privateKey, clientId: 'given-client' });
+    try {
+      expect(given).toMatchObject({ privateKeyPem: privateKey, clientId: 'given-client' });
+      const address = `${given.url}/app/installations/${String(given.organization.id)}`;
+      expect((await get(address, appJwt({}, privateKey))).status).toBe(200);
+      expect((await get(address, appJwt())).status).toBe(401);
+    } finally {
+      await given.close();
+    }
   });
 });

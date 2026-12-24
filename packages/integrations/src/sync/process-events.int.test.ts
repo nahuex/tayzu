@@ -134,9 +134,9 @@ describe('processing the events (task 8.2)', () => {
 
     await processNext(github);
 
-    const name = `${github.account.login}/api`;
+    const name = `${github.account.login}:api`;
     expect(await tenant.find(REPOSITORY, name)).toMatchObject({ title: 'api' });
-    expect(await tenant.find(PULL_REQUEST, `${name}/pull/1`)).toMatchObject({
+    expect(await tenant.find(PULL_REQUEST, `${name}:pull:1`)).toMatchObject({
       title: 'Add a cache',
       spec: { properties: { number: 1, state: 'open' }, relations: { repository: name } },
     });
@@ -155,7 +155,7 @@ describe('processing the events (task 8.2)', () => {
     const opened = world.stub.pullRequestEvent('opened', repository, pull);
     pull.state = 'closed';
     const closed = world.stub.pullRequestEvent('closed', repository, pull);
-    const identifier = `${github.account.login}/api/pull/1`;
+    const identifier = `${github.account.login}:api:pull:1`;
     await receive(world.stub.repositoryEvent('edited', repository), closed);
     await processNext(github);
 

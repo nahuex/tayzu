@@ -65,11 +65,13 @@ export const GITHUB_DEFAULTS: SourceDefaults = {
       },
     },
   ],
+  // An identifier has `:` where GitHub has `/`, because the web cannot open one with `/` (Q12). No name
+  // of GitHub has a `:`.
   mapping: {
     resources: [
       resource('repository', {
         // With the owner: a name alone can be one that the catalog refuses, such as `constructor`.
-        identifier: '.full_name',
+        identifier: '.full_name | split("/") | join(":")',
         title: '.name',
         blueprint: '"githubRepository"',
         properties: {
@@ -81,7 +83,7 @@ export const GITHUB_DEFAULTS: SourceDefaults = {
         },
       }),
       resource('pull-request', {
-        identifier: '"\\(.repository.full_name)/pull/\\(.number)"',
+        identifier: '"\\(.repository.full_name | split("/") | join(":")):pull:\\(.number)"',
         title: '.title',
         blueprint: '"githubPullRequest"',
         properties: {
@@ -90,7 +92,7 @@ export const GITHUB_DEFAULTS: SourceDefaults = {
           author: '.user.login',
           url: '.html_url',
         },
-        relations: { repository: '.repository.full_name' },
+        relations: { repository: '.repository.full_name | split("/") | join(":")' },
       }),
       resource('team', {
         // A slug can have letters that an identifier of the catalog cannot.

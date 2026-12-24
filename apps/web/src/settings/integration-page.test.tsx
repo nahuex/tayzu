@@ -318,7 +318,7 @@ const problems = (reasons: readonly string[]) =>
   reasons.map((reason, index) => ({
     kind: 'repository',
     blueprint: 'githubRepository',
-    object: `acme/repo-${String(index)}`,
+    object: `acme:repo-${String(index)}`,
     field: 'properties.url',
     reason,
   }));
@@ -335,7 +335,7 @@ describe('the syncs', () => {
     for (const [index, reason] of REASONS.entries()) {
       const item = items[index];
       expect(item).toHaveTextContent(en('kind.repository'));
-      expect(item).toHaveTextContent(`acme/repo-${String(index)}`);
+      expect(item).toHaveTextContent(`acme:repo-${String(index)}`);
       expect(item).toHaveTextContent('properties.url');
       expect(item).toHaveTextContent(en(`reason.${reason}`));
       expect(item).not.toHaveTextContent(reason);

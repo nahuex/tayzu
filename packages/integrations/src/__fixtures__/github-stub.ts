@@ -128,6 +128,8 @@ export type StubFailure =
   | { kind: 'status'; status: number; message?: string; headers?: Record<string, string> }
   /** Waits, then answers as usual. */
   | { kind: 'slow'; delayMs: number }
+  /** Waits until the rule is removed, then answers as usual. */
+  | { kind: 'held' }
   /** Sends the headers at once and ends the body after the wait. */
   | { kind: 'slow-body'; delayMs: number }
   | { kind: 'redirect'; location: string; status?: number }
@@ -174,6 +176,9 @@ export interface GithubStubOptions {
   publicUrl?: string;
   /** Where the App sends the browser back. It can be set later. */
   callbackUrl?: string;
+  /** PEM of an RSA key, when somebody else makes the key of the App. */
+  privateKeyPem?: string;
+  clientId?: string;
   clientSecret?: string;
   webhookSecret?: string;
 }
@@ -188,7 +193,7 @@ export interface GithubStub {
   readonly clientId: string;
   readonly clientSecret: string;
   readonly webhookSecret: string;
-  /** PKCS#1 PEM, the format that GitHub gives. */
+  /** PKCS#1 PEM, the format that GitHub gives, unless the options had another one. */
   readonly privateKeyPem: string;
   readonly world: StubWorld;
   /** The installation of the organization, and the one of the personal account. */
@@ -284,15 +289,17 @@ export async function startGithubStub(options: GithubStubOptions = {}): Promise<
   const listenPort = options.port === undefined ? 0 : parsePort(options.port);
   const publicUrl = options.publicUrl === undefined ? undefined : parsePublicUrl(options.publicUrl);
   const publicPath = publicUrl === undefined ? '' : new URL(publicUrl).pathname.replace(/\/$/, '');
-  const clientId = `stub-client-${randomBytes(4).toString('hex')}`;
+  const clientId = options.clientId ?? `stub-client-${randomBytes(4).toString('hex')}`;
   const clientSecret = options.clientSecret ?? randomBytes(20).toString('hex');
   const webhookSecret = options.webhookSecret ?? randomBytes(20).toString('hex');
-  const pair = generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: 'spki', format: 'pem' },
-    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
-  });
-  const publicKey = createPublicKey(pair.publicKey);
+  const privateKeyPem =
+    options.privateKeyPem ??
+    generateKeyPairSync('rsa', {
+      modulusLength: 2048,
+      publicKeyEncoding: { type: 'spki', format: 'pem' },
+      privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
+    }).privateKey;
+  const publicKey = createPublicKey(privateKeyPem);
 
   let url = '';
   let callbackUrl = options.callbackUrl;
@@ -305,7 +312,13 @@ export async function startGithubStub(options: GithubStubOptions = {}): Promise<
   const codes = new Map<string, { persona: StubPersona; expiresAt: number }>();
   const oldNames = new Map<string, StubRepository>();
   const rateLimits = new Map<string, StubRateLimit>();
-  const rules = new Set<{ rule: StubFailureRule; left: number }>();
+  interface ActiveRule {
+    readonly rule: StubFailureRule;
+    left: number;
+    /** Ends when the rule is removed. */
+    readonly removed: Promise<void>;
+  }
+  const rules = new Set<ActiveRule>();
   const requests: StubRequest[] = [];
   const timers = new Set<NodeJS.Timeout>();
 
@@ -1025,8 +1038,14 @@ export async function startGithubStub(options: GithubStubOptions = {}): Promise<
   };
 
   /** True when the failure already answered. */
-  const applyFailure = async (res: ServerResponse, failure: StubFailure): Promise<boolean> => {
+  const applyFailure = async (
+    res: ServerResponse,
+    { rule: { failure }, removed }: ActiveRule,
+  ): Promise<boolean> => {
     switch (failure.kind) {
+      case 'held':
+        await removed;
+        return false;
       case 'status':
         throw new HttpError(failure.status, failure.message ?? 'Stub failure', failure.headers);
       case 'slow':
@@ -1074,7 +1093,7 @@ export async function startGithubStub(options: GithubStubOptions = {}): Promise<
     if (active !== undefined) {
       active.left -= 1;
       if (active.left <= 0) rules.delete(active);
-      if (await applyFailure(res, active.rule.failure)) return;
+      if (await applyFailure(res, active)) return;
     }
     await route(req, res, path, parsed.searchParams);
   };
@@ -1128,7 +1147,7 @@ export async function startGithubStub(options: GithubStubOptions = {}): Promise<
     clientId,
     clientSecret,
     webhookSecret,
-    privateKeyPem: pair.privateKey,
+    privateKeyPem,
     world,
     organization,
     personal,
@@ -1170,10 +1189,15 @@ export async function startGithubStub(options: GithubStubOptions = {}): Promise<
       });
     },
     fail: (rule) => {
-      const entry = { rule, left: rule.times ?? Infinity };
+      let endHold = (): void => undefined;
+      const removed = new Promise<void>((resolve) => {
+        endHold = resolve;
+      });
+      const entry: ActiveRule = { rule, left: rule.times ?? Infinity, removed };
       rules.add(entry);
       return () => {
         rules.delete(entry);
+        endHold();
       };
     },
     requests,

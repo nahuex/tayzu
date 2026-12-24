@@ -378,7 +378,7 @@ describe('the events', () => {
     await wake();
 
     await eventually(async () => {
-      expect(await tenant.find(PULL_REQUEST, `${github.account.login}/api/pull/1`)).toMatchObject({
+      expect(await tenant.find(PULL_REQUEST, `${github.account.login}:api:pull:1`)).toMatchObject({
         title: 'Add a cache',
       });
     });
