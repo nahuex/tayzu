@@ -23,7 +23,10 @@ Front Door Premium with its WAF in front of an internal Container Apps
 environment, the OpenTelemetry collector app, Log Analytics and Application
 Insights, every Container Apps Job of `infra/workloads.json`, the private
 database and vault, the deployment workflow and the operator path through
-Cloud Shell. None of it is deployed: each Azure node says so, and the
+Cloud Shell. Since 004, GitHub is a source of the catalog: `apps/api` has the
+routes of the integrations and a public webhook, and a second container app, the
+integrations worker, reads GitHub and writes the entities. The worker exists only in
+an environment with the GitHub App. None of it is deployed: each Azure node says so, and the
 deployment is `049`. The parts that exist in the repository are drawn solid,
 the declared Azure components with a green border, and everything else is
 planned and drawn dashed, labeled with the change that introduces it.
@@ -42,7 +45,7 @@ flowchart TB
         user(["End user (human)"])
         admin(["Administrator (human)<br/>organization administrator role"])
         agent(["AI agent"])
-        integ(["Integration<br/>GitHub, Jira Cloud, Azure DevOps, Aikido,<br/>Orca Security, Escape, CodeRabbit"])
+        integ(["Integration<br/>Jira Cloud, Azure DevOps, Aikido,<br/>Orca Security, Escape, CodeRabbit"])
         invitee(["Invitee (human)<br/>with their mailbox"])
         mailClient(["Mail client (044)<br/>the end user's mailbox, receives reset and notice mail"])
         browserSpa(["Browser running the web app SPA (003)<br/>apps/web, loaded from the apps/api origin"])
@@ -86,13 +89,17 @@ flowchart TB
                 resetConfirmApi["Public reset confirm route (044)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/auth/password-reset/confirm<br/>unauthenticated, reset token"]
                 orgDeleteApi["Organization deletion route (045)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>DELETE /v1/organization<br/>admin with fresh step-up, high-risk"]
                 meApi["Session state route (003)<br/>GET /v1/me<br/>session cookie only, uniform 401, per-principal rate limit"]
+                integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
+                githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
                 webRoutesApi["Web app routes (003)<br/>mounted only when WEB_DIST_DIR is set<br/>GET /assets/* (hashed, immutable) · root build files<br/>SPA fallback: index.html for / and every app page"]
             end
             authn["Better Auth (002)<br/>in-process library"]
             cerbos["Cerbos PDP sidecar (002)<br/>same ACA revision, loopback only<br/>no external arrow<br/>gRPC uses TLS on any other address"]
+            integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
+            cerbosIntegrations["Cerbos sidecar of the integrations worker<br/>own container, loopback only"]
             mcp["MCP server (013)<br/>MCP endpoint"]
-            workers["BullMQ workers (004)<br/>workflow engine, outbox consumer"]
-            intg["Integration adapters (008/009)<br/>Integration webhook endpoints<br/>pollers (ACA Jobs), JSONata mapping"]
+            workers["Workflow engine workers (006)<br/>runs of the workflows"]
+            intg["More integration adapters (021/022)<br/>Integration webhook endpoints<br/>in the framework of 004, jq mapping"]
         end
 
         system(["System<br/>internal actor: Tayzu's own automation"])
@@ -101,11 +108,10 @@ flowchart TB
             catalog["@tayzu/catalog (library)<br/>domain · persistence · service pipeline<br/>oRPC router + OpenAPI contract (in-process only)"]
             db["@tayzu/db<br/>pg pool · tenant transaction (app.tenant_id)<br/>migration runner · migrations"]
             obs["@tayzu/observability<br/>OTel test harness (in-memory exporters)<br/>SDK bootstrap helper for host apps"]
-            pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
+            pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
         end
 
         subgraph azure["Azure platform services (046)"]
-            redis[("Redis (004)<br/>Azure Cache for Redis (004)")]
             monitor["Log Analytics workspace (declared in 046, deployed in 049)<br/>Azure Monitor, one per environment, local authentication off<br/>365 days interactive, 730 days for the security tables"]
             acr["Azure Container Registry (declared in 046, deployed in 049)<br/>Standard, Entra tokens only, admin user and anonymous pull off"]
             frontDoor["Front Door Premium endpoint (declared in 046, deployed in 049)<br/>custom domain, managed certificate, TLS 1.2 minimum, default domain off<br/>WAF policy in prevention mode: default and bot manager rule sets, per-address rate limits"]
@@ -123,7 +129,8 @@ flowchart TB
     subgraph external["Supporting systems (external)"]
         entraId(["Microsoft Entra ID<br/>issues the workload tokens of the managed identities<br/>and the operator's az login tokens"])
         llm["LLM API: Anthropic Claude<br/>via DecisionProvider (004/006/014)"]
-        toolApis["Integration tool APIs<br/>GitHub, Jira Cloud, Azure DevOps, Aikido, Escape"]
+        toolApis["Integration tool APIs<br/>Jira Cloud, Azure DevOps, Aikido, Escape"]
+        githubApp(["GitHub (004)<br/>api.github.com and github.com<br/>one read-only GitHub App of Tayzu per environment"])
         visma(["Visma Connect (002)<br/>external OIDC identity provider<br/>connect.visma.com"])
         emailProvider(["Email relay (SMTP submission, TLS)<br/>vendor relay with EU processing, chosen in 049 (050)<br/>send-only credential per environment, sender domain only"])
         ghcr(["ghcr.io container registry<br/>Cerbos and ZAP images, pinned by digest"])
@@ -248,16 +255,28 @@ flowchart TB
     browserSpa -->|"HTTPS (browser redirect to the Visma Connect step-up re-authorization)"| visma
     browserSpa -->|"HTTPS GET (step-up callback, query): 303 See Other to /step-up/complete"| reauthApi
 
+    %% Current interactions (004): the integration with GitHub and its worker
+    admin -->|"HTTPS (browser, session cookie, step-up): connects GitHub, changes the mapping, asks for a sync, disconnects"| integrationsApi
+    admin -->|"HTTPS (browser redirect): installs the App and comes back with state, code and installation_id"| githubApp
+    integrationsApi -->|"outbound HTTPS: exchanges the code, reads the installations and the membership of the person"| githubApp
+    githubApp -->|"inbound HTTPS POST: events of the App, signed with HMAC-SHA256"| githubWebhookApi
+    integrationsApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): integrations and runs of one tenant"| pg
+    githubWebhookApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): inserts into integration_event, reads nothing"| pg
+    integrationsWorker -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_integrations): takes runs and events across tenants, LISTEN"| pg
+    integrationsWorker -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_app): reads the mapping and writes the entities of one tenant"| pg
+    integrationsWorker -->|"gRPC on a loopback link, no TLS"| cerbosIntegrations
+    integrationsWorker -->|"outbound HTTPS (api.github.com, token of the installation): reads repositories, pull requests and teams"| githubApp
+    integrationsWorker -->|"OTLP/HTTP over HTTPS (traces, metrics, logs), OTEL_EXPORTER_OTLP_ENDPOINT set by 046"| otelCollector
+    deployWorkflow -->|"HTTPS (Azure Resource Manager, OIDC): az containerapp update of the integrations worker by @sha256 digest"| integrationsWorker
+
     %% Planned interactions
     agent -.->|"MCP Streamable HTTP over HTTPS"| mcp
     integ -.->|"HTTPS (inbound webhooks)"| intg
-    intg -.->|"HTTPS (API polling from ACA Jobs)"| toolApis
+    intg -.->|"HTTPS (reads of the tool APIs)"| toolApis
     mcp -.->|"in-process call (same oRPC procedures,<br/>Better Auth and Cerbos)"| api
-    api -.->|"Redis protocol (RESP) over TLS"| redis
-    workers -.->|"Redis protocol (RESP) over TLS"| redis
     workers -.->|"in-process call"| catalog
     workers -.->|"HTTPS"| llm
-    intg -.->|"in-process call (status writes)"| catalog
+    intg -.->|"in-process call (entity writes)"| catalog
     system -.->|"in-process call (actor type system)"| catalog
     acaEnv -.->|"HTTPS (secret references, managed identity,<br/>resolved into environment variables at container start)"| kv
     acaEnv -.->|"HTTPS (image pull, managed identity)"| acr
@@ -317,11 +336,11 @@ flowchart TB
     classDef externalSys fill:#ffffff,stroke:#555555,stroke-width:1px,color:#222222
     classDef declared fill:#edf7ee,stroke:#2e7d32,stroke-width:2px,color:#0b2e12
 
-    class catalog,db,obs,pg,api,catalogApi,webRoutesApi,healthApi,authApi,tokenApi,ssoApi,bclApi,reauthApi,inviteApi,acceptApi,resetRequestApi,resetConfirmApi,orgDeleteApi,breakGlass,userApi,saApi,credApi,backfillJob,reconcileJob,cerbosBackfill,cerbosReconcile,purgeJob,reversalJob,authn,cerbos,lgCurrent,lgStore,meApi,migrateJob,rateLimitPruneJob,orphanCheckJob,purgeWarningJob current
-    class mcp,workers,intg,redis,lgPlanned planned
+    class catalog,db,obs,pg,api,catalogApi,webRoutesApi,healthApi,authApi,tokenApi,ssoApi,bclApi,reauthApi,inviteApi,acceptApi,resetRequestApi,resetConfirmApi,orgDeleteApi,breakGlass,userApi,saApi,credApi,backfillJob,reconcileJob,cerbosBackfill,cerbosReconcile,purgeJob,reversalJob,authn,cerbos,lgCurrent,lgStore,meApi,migrateJob,rateLimitPruneJob,orphanCheckJob,purgeWarningJob,cerbosIntegrations,githubWebhookApi,integrationsApi,integrationsWorker current
+    class mcp,workers,intg,lgPlanned planned
     class monitor,acr,frontDoor,otelCollector,appInsights,stateStorage,bootstrapVault,azureDns,privateDns,actionGroup,defender,cloudShell,lgDeclared declared
     class user,admin,agent,integ,invitee,mailClient,browserSpa,operator,maintenanceWorkflow,visma,kv,dev,ci,dast,system,lgActor,e2e,deployWorkflow,secondHuman,owner,gsoc actor
-    class gh,npm,ghcr,llm,toolApis,emailProvider,pwned,lgExternal,playwrightCdn externalSys
+    class gh,npm,ghcr,llm,toolApis,emailProvider,pwned,lgExternal,playwrightCdn,githubApp externalSys
 
     style tayzu fill:#fbfdff,stroke:#1f5f99,stroke-width:3px
     style acaEnv fill:#f7fbf7,stroke:#2e7d32
@@ -359,7 +378,7 @@ flowchart TB
         user(["End user (human)"])
         admin(["Administrator (human)<br/>organization administrator role"])
         agent(["AI agent"])
-        integ(["Integration<br/>GitHub, Jira Cloud, Azure DevOps, Aikido,<br/>Orca Security, Escape, CodeRabbit"])
+        integ(["Integration<br/>Jira Cloud, Azure DevOps, Aikido,<br/>Orca Security, Escape, CodeRabbit"])
         invitee(["Invitee (human)<br/>with their mailbox"])
         mailClient(["Mail client (044)<br/>the end user's mailbox, receives reset and notice mail"])
         browserSpa(["Browser running the web app SPA (003)<br/>apps/web, loaded from the apps/api origin"])
@@ -384,7 +403,7 @@ flowchart TB
     emailProvider(["Email relay (SMTP submission, TLS)<br/>vendor relay with EU processing, chosen in 049 (050)<br/>send-only credential per environment, sender domain only"])
     acceptApi["Public accept route (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/auth/invitations/accept<br/>unauthenticated, invitation token"]
     mcp["MCP server (013)<br/>MCP endpoint"]
-    intg["Integration adapters (008/009)<br/>Integration webhook endpoints<br/>pollers (ACA Jobs), JSONata mapping"]
+    intg["More integration adapters (021/022)<br/>Integration webhook endpoints<br/>in the framework of 004, jq mapping"]
     resetRequestApi["Public reset request route (044)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/auth/password-reset/request<br/>unauthenticated, uniform response"]
     resetConfirmApi["Public reset confirm route (044)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/auth/password-reset/confirm<br/>unauthenticated, reset token"]
     orgDeleteApi["Organization deletion route (045)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>DELETE /v1/organization<br/>admin with fresh step-up, high-risk"]
@@ -429,15 +448,20 @@ flowchart TB
     agent -->|"HTTPS (custom domain, TLS 1.2 or later)"| frontDoor
     user -->|"DNS protocol (public resolution of the custom domain to the Front Door endpoint)"| azureDns
 
+    integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
+    githubApp(["GitHub (004)<br/>api.github.com and github.com<br/>one read-only GitHub App of Tayzu per environment"])
+    admin -->|"HTTPS (browser, session cookie, step-up): connects GitHub, changes the mapping, asks for a sync, disconnects"| integrationsApi
+    admin -->|"HTTPS (browser redirect): installs the App and comes back with state, code and installation_id"| githubApp
+
     classDef current fill:#e8f1fb,stroke:#1f5f99,stroke-width:2px,color:#0b2540
     classDef planned fill:#f6f6f6,stroke:#777777,stroke-width:1.5px,stroke-dasharray:6 4,color:#333333
     classDef actor fill:#fff4e0,stroke:#b36b00,stroke-width:2px,color:#3d2400
     classDef externalSys fill:#ffffff,stroke:#555555,stroke-width:1px,color:#222222
     classDef declared fill:#edf7ee,stroke:#2e7d32,stroke-width:2px,color:#0b2e12
-    class catalogApi,webRoutesApi,ssoApi,authApi,healthApi,tokenApi,reauthApi,inviteApi,userApi,saApi,credApi,acceptApi,resetRequestApi,resetConfirmApi,orgDeleteApi,meApi current
+    class catalogApi,webRoutesApi,ssoApi,authApi,healthApi,tokenApi,reauthApi,inviteApi,userApi,saApi,credApi,acceptApi,resetRequestApi,resetConfirmApi,orgDeleteApi,meApi,integrationsApi current
     class mcp,intg planned
     class user,admin,agent,integ,invitee,visma,mailClient,browserSpa actor
-    class emailProvider externalSys
+    class emailProvider,githubApp externalSys
     class frontDoor,azureDns declared
     style zone fill:#f3f8fd,stroke:#1f5f99,stroke-width:2px
     cspReportsApi["CSP violation reports (048)<br/>POST /v1/csp-reports<br/>no session, counted by directive only, per-address budget"]
@@ -482,7 +506,7 @@ flowchart TB
     catalog["@tayzu/catalog (library)<br/>domain · persistence · service pipeline<br/>oRPC router + OpenAPI contract (in-process only)"]
     db["@tayzu/db<br/>pg pool · tenant transaction (app.tenant_id)<br/>migration runner · migrations"]
     api["Fastify + oRPC API server<br/>onRequest allowlist · CORS · helmet · CSRF · body limit<br/>rate limits · resolveContext · error mapping<br/>Web UI (003)"]
-    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
+    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
     ghcr(["ghcr.io container registry<br/>Cerbos and ZAP images, pinned by digest"])
     backfillJob["Backfill job<br/>Container Apps Job tayzu-backfill-user-blueprint<br/>scripts/backfill-user-blueprint.ts"]
     reconcileJob["Reconcile job<br/>Container Apps Job tayzu-reconcile-users<br/>scripts/reconcile-users.ts"]
@@ -526,12 +550,15 @@ flowchart TB
     operator -->|"HTTPS (Azure portal, personal Entra account of the PIM operator group)"| cloudShell
     actionGroup -->|"SMTP (alert email to the owner)"| owner
 
+    integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
+    deployWorkflow -->|"HTTPS (Azure Resource Manager, OIDC): az containerapp update of the integrations worker by @sha256 digest"| integrationsWorker
+
     classDef current fill:#e8f1fb,stroke:#1f5f99,stroke-width:2px,color:#0b2540
     classDef planned fill:#f6f6f6,stroke:#777777,stroke-width:1.5px,stroke-dasharray:6 4,color:#333333
     classDef actor fill:#fff4e0,stroke:#b36b00,stroke-width:2px,color:#3d2400
     classDef externalSys fill:#ffffff,stroke:#555555,stroke-width:1px,color:#222222
     classDef declared fill:#edf7ee,stroke:#2e7d32,stroke-width:2px,color:#0b2e12
-    class catalog,db,api,pg,backfillJob,reconcileJob,breakGlass,reversalJob,migrateJob current
+    class catalog,db,api,pg,backfillJob,reconcileJob,breakGlass,reversalJob,migrateJob,integrationsWorker current
     class acr,stateStorage,bootstrapVault,cloudShell,actionGroup declared
     class dev,ci,dast,operator,maintenanceWorkflow,e2e,deployWorkflow,secondHuman,owner,entraId actor
     class gh,npm,ghcr,playwrightCdn externalSys
@@ -540,7 +567,7 @@ flowchart TB
 
 ### Azure Container Apps environment (046): API, sidecars and the collector
 
-`apps/api` with its routes (the two public password-reset routes of 044, the session state route `GET /v1/me` of 003 and the web app routes of 003 included, the web app routes mounted only when `WEB_DIST_DIR` is set), its in-process libraries and its Cerbos sidecar, plus the planned workers, MCP server and integration adapters. Arrows between nodes of this zone are only in the full diagram. Since 046, the zone also holds the OpenTelemetry collector app `tayzu-otel-collector`, which receives OTLP from every workload and exports to Application Insights, and Front Door reaches the API over Private Link. PNG: `system-diagram-api-app.png`.
+`apps/api` with its routes (the two public password-reset routes of 044, the session state route `GET /v1/me` of 003 and the web app routes of 003 included, the web app routes mounted only when `WEB_DIST_DIR` is set), its in-process libraries and its Cerbos sidecar, the integration routes, the GitHub webhook and the integrations worker with its own Cerbos sidecar (004), plus the planned workflow workers, MCP server and other integration adapters. Arrows between nodes of this zone are only in the full diagram. Since 046, the zone also holds the OpenTelemetry collector app `tayzu-otel-collector`, which receives OTLP from every workload and exports to Application Insights, and Front Door reaches the API over Private Link. PNG: `system-diagram-api-app.png`.
 
 ```mermaid
 ---
@@ -574,9 +601,13 @@ flowchart TB
         authn["Better Auth (002)<br/>in-process library"]
         cerbos["Cerbos PDP sidecar (002)<br/>same ACA revision, loopback only<br/>no external arrow<br/>gRPC uses TLS on any other address"]
         mcp["MCP server (013)<br/>MCP endpoint"]
-        workers["BullMQ workers (004)<br/>workflow engine, outbox consumer"]
-        intg["Integration adapters (008/009)<br/>Integration webhook endpoints<br/>pollers (ACA Jobs), JSONata mapping"]
+        workers["Workflow engine workers (006)<br/>runs of the workflows"]
+        intg["More integration adapters (021/022)<br/>Integration webhook endpoints<br/>in the framework of 004, jq mapping"]
         webRoutesApi["Web app routes (003)<br/>mounted only when WEB_DIST_DIR is set<br/>GET /assets/* (hashed, immutable) · root build files<br/>SPA fallback: index.html for / and every app page"]
+        integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
+        githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
+        integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
+        cerbosIntegrations["Cerbos sidecar of the integrations worker<br/>own container, loopback only"]
         api ~~~ catalogApi
         catalogApi ~~~ healthApi
         healthApi ~~~ authApi
@@ -599,6 +630,10 @@ flowchart TB
         workers ~~~ intg
         intg ~~~ webRoutesApi
         webRoutesApi ~~~ otelCollector
+        otelCollector ~~~ integrationsApi
+        integrationsApi ~~~ githubWebhookApi
+        githubWebhookApi ~~~ integrationsWorker
+        integrationsWorker ~~~ cerbosIntegrations
     end
 
     user(["End user (human)"])
@@ -612,13 +647,12 @@ flowchart TB
     invitee(["Invitee (human)<br/>with their mailbox"])
     pwned(["Pwned Passwords (043)<br/>api.pwnedpasswords.com range API"])
     monitor["Log Analytics workspace (declared in 046, deployed in 049)<br/>Azure Monitor, one per environment, local authentication off<br/>365 days interactive, 730 days for the security tables"]
-    integ(["Integration<br/>GitHub, Jira Cloud, Azure DevOps, Aikido,<br/>Orca Security, Escape, CodeRabbit"])
-    toolApis["Integration tool APIs<br/>GitHub, Jira Cloud, Azure DevOps, Aikido, Escape"]
-    redis[("Redis (004)<br/>Azure Cache for Redis (004)")]
+    integ(["Integration<br/>Jira Cloud, Azure DevOps, Aikido,<br/>Orca Security, Escape, CodeRabbit"])
+    toolApis["Integration tool APIs<br/>Jira Cloud, Azure DevOps, Aikido, Escape"]
     llm["LLM API: Anthropic Claude<br/>via DecisionProvider (004/006/014)"]
     kv(["Azure Key Vault (002/046, declared in 046, deployed in 049)<br/>external secret store, private endpoint only, RBAC<br/>values set by the operator, read by the workloads' secret references"])
     acr["Azure Container Registry (declared in 046, deployed in 049)<br/>Standard, Entra tokens only, admin user and anonymous pull off"]
-    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
+    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
 
     user -->|"HTTPS (browser, session cookie)"| catalogApi
     user -->|"HTTPS (browser, sign-in, session, MFA; anonymous JWKS read)"| authApi
@@ -645,12 +679,10 @@ flowchart TB
     acceptApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>createUser of the new-account path, through Better Auth"| pwned
     agent -.->|"MCP Streamable HTTP over HTTPS"| mcp
     integ -.->|"HTTPS (inbound webhooks)"| intg
-    intg -.->|"HTTPS (API polling from ACA Jobs)"| toolApis
-    api -.->|"Redis protocol (RESP) over TLS"| redis
-    workers -.->|"Redis protocol (RESP) over TLS"| redis
+    intg -.->|"HTTPS (reads of the tool APIs)"| toolApis
     workers -.->|"in-process call"| catalog
     workers -.->|"HTTPS"| llm
-    intg -.->|"in-process call (status writes)"| catalog
+    intg -.->|"in-process call (entity writes)"| catalog
     zone -.->|"HTTPS (secret references, managed identity,<br/>resolved into environment variables at container start)"| kv
     zone -.->|"HTTPS (image pull, managed identity)"| acr
     user -->|"HTTPS/JSON (browser, request a reset link)"| resetRequestApi
@@ -698,16 +730,27 @@ flowchart TB
     orphanCheckJob -->|"OTLP/HTTP over HTTPS (traces, metrics, logs): the job refuses to start without<br/>OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled"| otelCollector
     breakGlass -->|"OTLP/HTTP over HTTPS (traces, metrics, logs) from Cloud Shell, admitted by the collector's IP restriction:<br/>the CLI refuses to start without OTEL_EXPORTER_OTLP_ENDPOINT or with telemetry disabled"| otelCollector
 
+    githubApp(["GitHub (004)<br/>api.github.com and github.com<br/>one read-only GitHub App of Tayzu per environment"])
+    admin -->|"HTTPS (browser, session cookie, step-up): connects GitHub, changes the mapping, asks for a sync, disconnects"| integrationsApi
+    integrationsApi -->|"outbound HTTPS: exchanges the code, reads the installations and the membership of the person"| githubApp
+    githubApp -->|"inbound HTTPS POST: events of the App, signed with HMAC-SHA256"| githubWebhookApi
+    integrationsApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): integrations and runs of one tenant"| pg
+    githubWebhookApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): inserts into integration_event, reads nothing"| pg
+    integrationsWorker -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_integrations): takes runs and events across tenants, LISTEN"| pg
+    integrationsWorker -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_app): reads the mapping and writes the entities of one tenant"| pg
+    integrationsWorker -->|"outbound HTTPS (api.github.com, token of the installation): reads repositories, pull requests and teams"| githubApp
+    deployWorkflow -->|"HTTPS (Azure Resource Manager, OIDC): az containerapp update of the integrations worker by @sha256 digest"| integrationsWorker
+
     classDef current fill:#e8f1fb,stroke:#1f5f99,stroke-width:2px,color:#0b2540
     classDef planned fill:#f6f6f6,stroke:#777777,stroke-width:1.5px,stroke-dasharray:6 4,color:#333333
     classDef actor fill:#fff4e0,stroke:#b36b00,stroke-width:2px,color:#3d2400
     classDef externalSys fill:#ffffff,stroke:#555555,stroke-width:1px,color:#222222
     classDef declared fill:#edf7ee,stroke:#2e7d32,stroke-width:2px,color:#0b2e12
-    class api,catalogApi,webRoutesApi,healthApi,authApi,tokenApi,ssoApi,bclApi,reauthApi,inviteApi,acceptApi,userApi,saApi,credApi,authn,cerbos,db,catalog,resetRequestApi,resetConfirmApi,orgDeleteApi,pg,meApi,migrateJob,backfillJob,reconcileJob,reversalJob,purgeJob,purgeWarningJob,rateLimitPruneJob,orphanCheckJob,breakGlass current
-    class mcp,workers,intg,redis planned
+    class api,catalogApi,webRoutesApi,healthApi,authApi,tokenApi,ssoApi,bclApi,reauthApi,inviteApi,acceptApi,userApi,saApi,credApi,authn,cerbos,db,catalog,resetRequestApi,resetConfirmApi,orgDeleteApi,pg,meApi,migrateJob,backfillJob,reconcileJob,reversalJob,purgeJob,purgeWarningJob,rateLimitPruneJob,orphanCheckJob,breakGlass,cerbosIntegrations,githubWebhookApi,integrationsApi,integrationsWorker current
+    class mcp,workers,intg planned
     class monitor,acr,otelCollector,frontDoor,appInsights,privateDns declared
     class user,agent,visma,browserSpa,dast,admin,invitee,integ,kv,deployWorkflow actor
-    class emailProvider,pwned,toolApis,llm externalSys
+    class emailProvider,pwned,toolApis,llm,githubApp externalSys
     style zone fill:#f3f8fd,stroke:#1f5f99,stroke-width:2px
     browserSpa -->|"HTTPS POST (same origin, browser CSP violation report): /v1/csp-reports"| cspReportsApi
     logSink -->|"HTTPS (Container Apps log streaming of the console logs, the Cerbos decision log included)"| monitor
@@ -730,7 +773,7 @@ flowchart TB
         catalog["@tayzu/catalog (library)<br/>domain · persistence · service pipeline<br/>oRPC router + OpenAPI contract (in-process only)"]
         db["@tayzu/db<br/>pg pool · tenant transaction (app.tenant_id)<br/>migration runner · migrations"]
         obs["@tayzu/observability<br/>OTel test harness (in-memory exporters)<br/>SDK bootstrap helper for host apps"]
-        pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
+        pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
         system ~~~ catalog
         catalog ~~~ db
         db ~~~ obs
@@ -744,8 +787,8 @@ flowchart TB
     dast(["CI: DAST job dast-zap<br/>scripts/ci/dast.sh, throwaway stack per run<br/>ZAP baseline (authenticated, seeded session)<br/>ZAP OpenAPI API scan (safe mode, passive)"])
     backfillJob["Backfill job<br/>Container Apps Job tayzu-backfill-user-blueprint<br/>scripts/backfill-user-blueprint.ts"]
     reconcileJob["Reconcile job<br/>Container Apps Job tayzu-reconcile-users<br/>scripts/reconcile-users.ts"]
-    workers["BullMQ workers (004)<br/>workflow engine, outbox consumer"]
-    intg["Integration adapters (008/009)<br/>Integration webhook endpoints<br/>pollers (ACA Jobs), JSONata mapping"]
+    workers["Workflow engine workers (006)<br/>runs of the workflows"]
+    intg["More integration adapters (021/022)<br/>Integration webhook endpoints<br/>in the framework of 004, jq mapping"]
     resetRequestApi["Public reset request route (044)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/auth/password-reset/request<br/>unauthenticated, uniform response"]
     resetConfirmApi["Public reset confirm route (044)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/auth/password-reset/confirm<br/>unauthenticated, reset token"]
     breakGlass["Break-glass CLI (044)<br/>recover:admin-mfa, named approver, telemetry required"]
@@ -761,7 +804,7 @@ flowchart TB
     backfillJob -->|"PostgreSQL wire protocol over TLS (roles tayzu_auth and tayzu_app)"| pg
     reconcileJob -->|"PostgreSQL wire protocol over TLS (roles tayzu_auth and tayzu_app)"| pg
     workers -.->|"in-process call"| catalog
-    intg -.->|"in-process call (status writes)"| catalog
+    intg -.->|"in-process call (entity writes)"| catalog
     resetRequestApi -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification writes (token digest)"| pg
     resetConfirmApi -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification, auth.account, auth.session writes in one transaction"| pg
     breakGlass -->|"PostgreSQL wire protocol over TLS (role tayzu_auth): auth.verification and auth.two_factor writes"| pg
@@ -778,12 +821,20 @@ flowchart TB
     rateLimitPruneJob -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_rate_limit_prune): deletes expired auth.rate_limit rows"| pg
     cloudShell -->|"PostgreSQL wire protocol over TLS (operator path: creates the database, tayzu_migrator and the runtime roles, sets the role passwords)"| pg
 
+    integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
+    integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
+    githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
+    integrationsApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): integrations and runs of one tenant"| pg
+    githubWebhookApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): inserts into integration_event, reads nothing"| pg
+    integrationsWorker -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_integrations): takes runs and events across tenants, LISTEN"| pg
+    integrationsWorker -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_app): reads the mapping and writes the entities of one tenant"| pg
+
     classDef current fill:#e8f1fb,stroke:#1f5f99,stroke-width:2px,color:#0b2540
     classDef planned fill:#f6f6f6,stroke:#777777,stroke-width:1.5px,stroke-dasharray:6 4,color:#333333
     classDef actor fill:#fff4e0,stroke:#b36b00,stroke-width:2px,color:#3d2400
     classDef externalSys fill:#ffffff,stroke:#555555,stroke-width:1px,color:#222222
     classDef declared fill:#edf7ee,stroke:#2e7d32,stroke-width:2px,color:#0b2e12
-    class catalog,db,obs,pg,authn,api,backfillJob,reconcileJob,resetRequestApi,resetConfirmApi,breakGlass,purgeJob,reversalJob,migrateJob,rateLimitPruneJob current
+    class catalog,db,obs,pg,authn,api,backfillJob,reconcileJob,resetRequestApi,resetConfirmApi,breakGlass,purgeJob,reversalJob,migrateJob,rateLimitPruneJob,githubWebhookApi,integrationsApi,integrationsWorker current
     class cloudShell declared
     class workers,intg planned
     class system,dev,ci,dast,e2e actor
@@ -806,7 +857,6 @@ config:
 flowchart TB
     subgraph zone["Azure platform services (046)"]
         direction TB
-        redis[("Redis (004)<br/>Azure Cache for Redis (004)")]
         monitor["Log Analytics workspace (declared in 046, deployed in 049)<br/>Azure Monitor, one per environment, local authentication off<br/>365 days interactive, 730 days for the security tables"]
         acr["Azure Container Registry (declared in 046, deployed in 049)<br/>Standard, Entra tokens only, admin user and anonymous pull off"]
         frontDoor["Front Door Premium endpoint (declared in 046, deployed in 049)<br/>custom domain, managed certificate, TLS 1.2 minimum, default domain off<br/>WAF policy in prevention mode: default and bot manager rule sets, per-address rate limits"]
@@ -818,7 +868,6 @@ flowchart TB
         actionGroup["Action group (declared in 046, deployed in 049)<br/>fired by the alert rules and the budget notifications"]
         defender["Defender for Cloud (declared in 046, deployed in 049)<br/>plans for Key Vault, PostgreSQL, Resource Manager and storage"]
         cloudShell["Cloud Shell with VNET isolation (declared in 046, deployed in 049)<br/>operator path: PIM operator group only, own subnet<br/>relay and storage behind private endpoints"]
-        redis ~~~ monitor
         monitor ~~~ acr
         acr ~~~ frontDoor
         frontDoor ~~~ appInsights
@@ -832,12 +881,10 @@ flowchart TB
     end
 
     api["Fastify + oRPC API server<br/>onRequest allowlist · CORS · helmet · CSRF · body limit<br/>rate limits · resolveContext · error mapping<br/>Web UI (003)"]
-    workers["BullMQ workers (004)<br/>workflow engine, outbox consumer"]
+    workers["Workflow engine workers (006)<br/>runs of the workflows"]
     acaEnv["Azure Container Apps environment (declared in 046, deployed in 049)<br/>internal, workload profiles, no public endpoint, mTLS between apps"]
     dev(["Developer<br/>humans and their Claude Code sessions"])
 
-    api -.->|"Redis protocol (RESP) over TLS"| redis
-    workers -.->|"Redis protocol (RESP) over TLS"| redis
     acaEnv -.->|"HTTPS (image pull, managed identity)"| acr
     dev -.->|"HTTPS (Azure portal / CLI, Entra ID)"| zone
 
@@ -846,7 +893,7 @@ flowchart TB
     otelCollector["OpenTelemetry collector app tayzu-otel-collector (declared in 046, deployed in 049)<br/>contrib image pinned by digest, one replica, own identity<br/>environment-only OTLP ingress, redaction processors, persistent sending queue"]
     deployWorkflow(["Deployment workflow (046)<br/>GitHub Actions deploy.yml, inert until TAYZU_DEPLOY_ENABLED is set in 049<br/>plan, apply and release jobs, each in its own environment with the second human as reviewer"])
     operator(["Platform operator (human)<br/>starts the identity jobs, not an Administrator"])
-    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
+    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
     kv(["Azure Key Vault (002/046, declared in 046, deployed in 049)<br/>external secret store, private endpoint only, RBAC<br/>values set by the operator, read by the workloads' secret references"])
     owner(["Tayzu owner (human)<br/>receives the alert email"])
     gsoc(["Visma GSOC channel<br/>security operations mailbox, receives the alert email"])
@@ -875,7 +922,7 @@ flowchart TB
     classDef externalSys fill:#ffffff,stroke:#555555,stroke-width:1px,color:#222222
     classDef declared fill:#edf7ee,stroke:#2e7d32,stroke-width:2px,color:#0b2e12
     class api,pg,orphanCheckJob current
-    class redis,workers planned
+    class workers planned
     class monitor,acr,frontDoor,appInsights,stateStorage,bootstrapVault,azureDns,privateDns,actionGroup,defender,cloudShell,otelCollector declared
     class dev,user,agent,operator,kv,deployWorkflow,owner,gsoc actor
     class emailProvider externalSys
@@ -900,13 +947,14 @@ flowchart TB
         direction TB
         playwrightCdn(["Playwright CDN<br/>Chromium builds for the pinned @playwright/test"])
         llm["LLM API: Anthropic Claude<br/>via DecisionProvider (004/006/014)"]
-        toolApis["Integration tool APIs<br/>GitHub, Jira Cloud, Azure DevOps, Aikido, Escape"]
+        toolApis["Integration tool APIs<br/>Jira Cloud, Azure DevOps, Aikido, Escape"]
         visma(["Visma Connect (002)<br/>external OIDC identity provider<br/>connect.visma.com"])
         emailProvider(["Email relay (SMTP submission, TLS)<br/>vendor relay with EU processing, chosen in 049 (050)<br/>send-only credential per environment, sender domain only"])
         ghcr(["ghcr.io container registry<br/>Cerbos and ZAP images, pinned by digest"])
         pwned(["Pwned Passwords (043)<br/>api.pwnedpasswords.com range API"])
         kv(["Azure Key Vault (002/046, declared in 046, deployed in 049)<br/>external secret store, private endpoint only, RBAC<br/>values set by the operator, read by the workloads' secret references"])
         gsoc(["Visma GSOC channel<br/>security operations mailbox, receives the alert email"])
+        githubApp(["GitHub (004)<br/>api.github.com and github.com<br/>one read-only GitHub App of Tayzu per environment"])
         llm ~~~ toolApis
         toolApis ~~~ visma
         visma ~~~ emailProvider
@@ -914,6 +962,7 @@ flowchart TB
         ghcr ~~~ pwned
         pwned ~~~ kv
         kv ~~~ gsoc
+        gsoc ~~~ githubApp
     end
 
     user(["End user (human)"])
@@ -926,8 +975,8 @@ flowchart TB
     acceptApi["Public accept route (043)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/auth/invitations/accept<br/>unauthenticated, invitation token"]
     ci(["CI: GitHub Actions CI<br/>.github/workflows/ci.yml<br/>lint · typecheck · test (postgres:18 service)<br/>contract:check · otel-smoke-check · pnpm audit · gitleaks<br/>web build · bundle check · gitleaks dir scan of apps/web/dist"])
     dev(["Developer<br/>humans and their Claude Code sessions"])
-    intg["Integration adapters (008/009)<br/>Integration webhook endpoints<br/>pollers (ACA Jobs), JSONata mapping"]
-    workers["BullMQ workers (004)<br/>workflow engine, outbox consumer"]
+    intg["More integration adapters (021/022)<br/>Integration webhook endpoints<br/>in the framework of 004, jq mapping"]
+    workers["Workflow engine workers (006)<br/>runs of the workflows"]
     acaEnv["Azure Container Apps environment (declared in 046, deployed in 049)<br/>internal, workload profiles, no public endpoint, mTLS between apps"]
     resetRequestApi["Public reset request route (044)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/auth/password-reset/request<br/>unauthenticated, uniform response"]
     resetConfirmApi["Public reset confirm route (044)<br/>mounted only when MOUNT_IDENTITY_ROUTES=true (off by default)<br/>POST /v1/auth/password-reset/confirm<br/>unauthenticated, reset token"]
@@ -947,7 +996,7 @@ flowchart TB
     acceptApi -->|"HTTPS (Pwned Passwords range query, k-anonymity prefix only):<br/>createUser of the new-account path, through Better Auth"| pwned
     ci -->|"HTTPS (docker pull of the Cerbos and ZAP images by digest)"| ghcr
     dev -->|"HTTPS (docker pull of the Cerbos image:<br/>compose, start-cerbos.sh, policy:compile)"| ghcr
-    intg -.->|"HTTPS (API polling from ACA Jobs)"| toolApis
+    intg -.->|"HTTPS (reads of the tool APIs)"| toolApis
     workers -.->|"HTTPS"| llm
     acaEnv -.->|"HTTPS (secret references, managed identity,<br/>resolved into environment variables at container start)"| kv
     resetRequestApi -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): reset email"| emailProvider
@@ -975,16 +1024,25 @@ flowchart TB
     cloudShell -->|"SMTP submission over TLS (port 587 with STARTTLS required or 465, TLS 1.2 or newer, SMTP AUTH with the relay credential): smtp-email-smoke.ts test message from the operator path"| emailProvider
     actionGroup -->|"SMTP (alert email to the Visma GSOC channel)"| gsoc
 
+    integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
+    integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
+    githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
+    admin(["Administrator (human)<br/>organization administrator role"])
+    admin -->|"HTTPS (browser redirect): installs the App and comes back with state, code and installation_id"| githubApp
+    integrationsApi -->|"outbound HTTPS: exchanges the code, reads the installations and the membership of the person"| githubApp
+    githubApp -->|"inbound HTTPS POST: events of the App, signed with HMAC-SHA256"| githubWebhookApi
+    integrationsWorker -->|"outbound HTTPS (api.github.com, token of the installation): reads repositories, pull requests and teams"| githubApp
+
     classDef current fill:#e8f1fb,stroke:#1f5f99,stroke-width:2px,color:#0b2540
     classDef planned fill:#f6f6f6,stroke:#777777,stroke-width:1.5px,stroke-dasharray:6 4,color:#333333
     classDef actor fill:#fff4e0,stroke:#b36b00,stroke-width:2px,color:#3d2400
     classDef externalSys fill:#ffffff,stroke:#555555,stroke-width:1px,color:#222222
     classDef declared fill:#edf7ee,stroke:#2e7d32,stroke-width:2px,color:#0b2e12
-    class ssoApi,reauthApi,bclApi,inviteApi,authn,acceptApi,resetRequestApi,resetConfirmApi,orgDeleteApi,breakGlass,orphanCheckJob current
+    class ssoApi,reauthApi,bclApi,inviteApi,authn,acceptApi,resetRequestApi,resetConfirmApi,orgDeleteApi,breakGlass,orphanCheckJob,githubWebhookApi,integrationsApi,integrationsWorker current
     class cloudShell,actionGroup declared
     class intg,workers planned
-    class visma,kv,user,browserSpa,invitee,ci,dev,mailClient,e2e,deployWorkflow,gsoc actor
-    class llm,toolApis,emailProvider,ghcr,pwned,playwrightCdn externalSys
+    class visma,kv,user,browserSpa,invitee,ci,dev,mailClient,e2e,deployWorkflow,gsoc,admin actor
+    class llm,toolApis,emailProvider,ghcr,pwned,playwrightCdn,githubApp externalSys
     style zone fill:#f3f8fd,stroke:#1f5f99,stroke-width:2px
     purgeWarningJob["Pre-purge warning job (048)<br/>daily Container Apps Job tayzu-purge-warning, scripts/purge-warning-job.ts<br/>own identity, warns the administrators 24 to 48 hours before the purge"]
     api["Fastify + oRPC API server<br/>onRequest allowlist · CORS · helmet · CSRF · body limit<br/>rate limits · resolveContext · error mapping<br/>Web UI (003)"]
@@ -1027,7 +1085,7 @@ flowchart TB
     end
 
     operator(["Platform operator (human)<br/>starts the identity jobs, not an Administrator"])
-    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
+    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
     emailProvider(["Email relay (SMTP submission, TLS)<br/>vendor relay with EU processing, chosen in 049 (050)<br/>send-only credential per environment, sender domain only"])
     otelCollector["OpenTelemetry collector app tayzu-otel-collector (declared in 046, deployed in 049)<br/>contrib image pinned by digest, one replica, own identity<br/>environment-only OTLP ingress, redaction processors, persistent sending queue"]
     maintenanceWorkflow(["Maintenance workflow (045)<br/>GitHub Actions identity-maintenance<br/>.github/workflows/identity-maintenance.yml<br/>workflow_dispatch from master, environment with required reviewers"])
@@ -1113,8 +1171,10 @@ flowchart TB
 | `GitHub Actions DAST job` (`dast-zap`)                                                                                                                                                                                                                                                     | Current (002)                   | `.github/workflows/ci.yml` and `scripts/ci/dast.sh`. Per run: a throwaway PostgreSQL 18 behind verified TLS (a per-run CA), migrations as the owner, `apps/api` as the runtime roles `tayzu_app` and `tayzu_auth`. Since 003, `apps/api` also serves the web build (`WEB_DIST_DIR`). Then an authenticated ZAP baseline scan with one seeded session, which also spiders the served web app (`/`, the app pages and `/assets/*`), and a ZAP API scan of the catalog OpenAPI document in safe mode (passive). Any alert fails the job.                                                                                                                                                                                                                                                                                                                                                                                              |
 | `GitHub Actions E2E job` (`e2e`)                                                                                                                                                                                                                                                           | Current (003)                   | `.github/workflows/ci.yml` and `scripts/ci/e2e.sh`, a throwaway stack per run: the pinned Cerbos image pulled from ghcr.io by digest, Chromium downloaded from the `Playwright CDN` for the pinned `@playwright/test`, PostgreSQL 18 behind verified TLS (a per-run CA, `sslmode=verify-full`), migrations as the owner, `apps/api` serving the web build and the seed as `tayzu_app` and `tayzu_auth`, a test-only TLS proxy and the OIDC stub of `@tayzu/auth` in place of Visma Connect. Then the Playwright suite of `apps/web` on Chromium. Every secret is random per run and never printed.                                                                                                                                                                                                                                                                                                                                 |
 | `Azure Key Vault`                                                                                                                                                                                                                                                                          | Declared (046), external        | Secret store outside the boundary, private endpoint only, RBAC. The operator sets the secret values through Cloud Shell under PIM in `049`; the running containers read them through versionless Container Apps secret references, each workload's identity scoped to its own secrets. The application reads environment variables only and uses no Key Vault SDK.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `BullMQ workers`, `Redis`                                                                                                                                                                                                                                                                  | Planned (004)                   | Workflow engine and change-event outbox consumer. Redis is Azure Cache for Redis from 004.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `Integration adapters`                                                                                                                                                                                                                                                                     | Planned (008/009)               | Webhook receivers and pollers that write `status` through the catalog.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `Integrations worker`, `Integration routes`, `GitHub webhook`                                                                                                                                                                                                                              | Current (004), deployed in 049  | `@tayzu/integrations`. The routes and the webhook are in `apps/api`. The worker is `apps/api/src/integrations-worker.ts`, the container app `tayzu-integrations-worker` of `infra/workloads.json`: the same image, no ingress, one replica, its own identity and Cerbos sidecar. It takes work as `tayzu_integrations` and writes as `tayzu_app`. The queue is in PostgreSQL ([ADR-0038](../adr/0038-integration-queue-in-postgresql.md)).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `GitHub`                                                                                                                                                                                                                                                                                   | Current (004), external         | The source, through one read-only GitHub App of Tayzu for each environment ([ADR-0036](../adr/0036-one-github-app-and-proof-of-ownership.md)). The API proves in it who connects, the worker reads it, and it sends the live events. It is not the `GitHub repository` of the delivery zone.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `Workflow engine workers`                                                                                                                                                                                                                                                                  | Planned (006)                   | The runs of the workflows.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `More integration adapters`                                                                                                                                                                                                                                                                | Planned (021/022)               | Other sources, in the framework of 004: an adapter is a folder of `@tayzu/integrations` that runs in the integrations worker.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `MCP server`                                                                                                                                                                                                                                                                               | Planned (013)                   | Exposes the same oRPC procedures as MCP tools, through the same authentication and Cerbos path.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `Azure Container Apps environment`, `Azure Container Registry`, `Log Analytics workspace`, `Application Insights`, `Front Door Premium endpoint`, `OpenTelemetry collector app`, `Azure DNS`, `Private DNS zones`, `Action group`, `Defender for Cloud`, `Cloud Shell with VNET isolation` | Declared (046), deployed in 049 | Hosting (internal environment, reached only through Front Door over Private Link), image registry, the telemetry path (every workload exports OTLP to the collector app, which exports to Application Insights in the workspace), alerting to the owner and the Visma GSOC channel, and the operator path. Design D3 to D11, D16 and D17 of `046`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `Migration job`, `Rate-limit prune job`, `Orphan-marker check job`                                                                                                                                                                                                                         | Current (046), deployed in 049  | Container Apps Jobs of `infra/workloads.json`: `tayzu-migrate` (`tayzu_migrator`, started only by the deployment workflow), `tayzu-rate-limit-prune` (`tayzu_rate_limit_prune`, daily) and `tayzu-orphan-marker-check` (no database access; queries `AppTraces` through the Log Analytics query API with its managed identity, daily).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -1126,7 +1186,8 @@ flowchart TB
 | ---------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | End user                     | `user`             | Current (002): browser to the `/v1 catalog API` and the Better Auth allowlisted routes with a session cookie, signing in locally or through `Visma Connect`. Current (044, routes mounted only with `MOUNT_IDENTITY_ROUTES=true`): the two public password-reset routes, without a session; the reset and notice mail reaches the user's mail client through the email provider. Current (003): the web app SPA in the browser, loaded from the `Web app routes` and calling `/v1` and `/api/auth` on the same origin. |
 | AI agent                     | `agent`            | Current (002): the `/v1 catalog API` with a machine access token, obtained at `POST /v1/auth/token`. Planned: the `MCP endpoint` (013). Tayzu's own agents (014) run inside the boundary and take the same path.                                                                                                                                                                                                                                                                                                       |
-| Integration                  | `integration`      | Current (002): the same machine-token path as an agent. Planned: pushes to the `Integration webhook endpoints` (008/009). The adapters' pollers call the `Integration tool APIs` outbound, so polling is not an inbound surface.                                                                                                                                                                                                                                                                                       |
+| Integration                  | `integration`      | Current (002): the same machine-token path as an agent. Current (004): an integration of the tenant, which the integrations worker runs inside the boundary. It has no credential for the API. Planned: other sources at the `Integration webhook endpoints` (021/022).                                                                                                                                                                                                                                                |
+| GitHub                       | none               | Current (004): it sends events to the `GitHub webhook`, with a signature and no session.                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | Visma Connect                | none               | External identity provider. Sign-in callback and userinfo round trip with `apps/api`, the step-up re-authorization callback, plus an unauthenticated inbound back-channel logout POST validated by signature, issuer, audience and replay (002).                                                                                                                                                                                                                                                                       |
 | System                       | `system`           | Internal only: Tayzu's own automation (reserved `_` blueprints, schedules, the workflow engine). It is never mapped from an external credential (follow-up T3).                                                                                                                                                                                                                                                                                                                                                        |
 | Administrator                | `user`             | Current (043, routes mounted only with `MOUNT_IDENTITY_ROUTES=true`, off by default): a human with the organization administrator role, through a browser session with step-up, on the invitation, user lifecycle and credential routes. Distinct from the Platform operator.                                                                                                                                                                                                                                          |
@@ -1161,6 +1222,8 @@ category, authentication, authorization) is in
 | `CSP violation reports` (048)        | Browsers (unauthenticated)             | None, by design: reads no cookie or session and always answers `204`. Only the effective directive is read and counted (`tayzu.web.csp_violations`); the body is bounded (8 KiB, two media types) and screened, and a per-address budget drops a flood silently (048 D9).                                                                    |
 | `Web app routes` (003)               | End user (unauthenticated)             | None, by design: static, public by nature, no data. Mounted only when `WEB_DIST_DIR` is set. `/assets/*` is one route per build file (no client path reaches the file system); the SPA fallback answers `index.html` and has its own per-IP rate limit. Strict CSP. Every data request the app then makes goes through `/v1` or `/api/auth`. |
 | `Session state route` (003)          | End user (browser session)             | Session cookie only: a bearer token is no session, and every rejection is the `/v1/*` catch-all's uniform `401`. No Cerbos check: it returns the caller's own session state, read from the session, never from the path, query or body. Per-principal rate limit.                                                                            |
+| `Integration routes` (004)           | Administrator (browser session)        | As the `/v1 catalog API`, then Cerbos on the kind `integration`, for administrators only. Connecting, changing a mapping and disconnecting need a fresh step-up.                                                                                                                                                                             |
+| `GitHub webhook` (004)               | GitHub (no session)                    | The HMAC-SHA256 signature over the raw body, checked in constant time before the body is parsed. Budgets for each address and installation. `404` without the GitHub App. It stores ids, never the body.                                                                                                                                     |
 | `Public reset request route` (044)   | End user (unauthenticated)             | None, by design. Mounted only when `MOUNT_IDENTITY_ROUTES=true`. CSRF header and `Origin` allowlist, recipient, IP and global caps, one uniform `200` with a minimum response time.                                                                                                                                                          |
 | `Public reset confirm route` (044)   | End user (unauthenticated)             | The reset token in the body is the credential, plus the second factor when the user has one. Mounted only when `MOUNT_IDENTITY_ROUTES=true`. CSRF header and `Origin` allowlist, one uniform `404` for every token or account refusal.                                                                                                       |
 | `Azure Key Vault` (deploy time)      | Platform operator, through Cloud Shell | Private endpoint only. The operator sets the values under PIM; the workloads read them through secret references with their managed identities, declared in 046. Not reachable by any end user.                                                                                                                                              |
@@ -1194,7 +1257,7 @@ against a throwaway stack of its own: PostgreSQL 18 over verified TLS,
 
 | Attack surface                  | Introduced by         | Actors                                 | Authentication and authorization                                                                                                                                                                   |
 | ------------------------------- | --------------------- | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Integration webhook endpoints` | 008/009               | Integration                            | Specified in 008/009.                                                                                                                                                                              |
+| `Integration webhook endpoints` | 021/022               | Integration                            | Of the sources after GitHub, specified in 021/022.                                                                                                                                                 |
 | `MCP endpoint`                  | 013                   | AI agent                               | The same Better Auth and Cerbos path as the `/v1 catalog API`, specified in 013.                                                                                                                   |
 | `Front Door Premium endpoint`   | 046 (deployed in 049) | End user, AI agent, Integration        | The only public application endpoint: HTTPS only, default domain off, WAF in prevention mode with per-address rate limits, fixed origin host header over Private Link to the internal environment. |
 | `Azure platform services`       | 046 (deployed in 049) | Platform operator, deployment workflow | Entra ID and Azure RBAC (SEC13, SEC14): the operator through Cloud Shell under PIM, the workflow through OIDC federated identities.                                                                |

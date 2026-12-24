@@ -105,6 +105,10 @@ not due, whatever the request path does.
      policies that restate the due predicate. The tables stay `FORCE`d.
      `0020` (`047`) adds `catalog_blueprint_layout`, `catalog_saved_view` and
      `catalog_organization_appearance` with the same grants and policies.
+     `0021` (`004`) adds `integration`, `integration_run` and
+     `integration_entity`, also with the same. `integration_event` has no tenant:
+     there it holds `SELECT (external_id), DELETE`, for the installations of a
+     due tenant.
    - The append-only trigger of `0001` is amended: a `DELETE` passes only when
      `current_user = 'tayzu_purge'`, a real identity rather than a settable
      flag. `UPDATE` and `TRUNCATE` still raise for every role, and a `DELETE`
@@ -143,7 +147,10 @@ not due, whatever the request path does.
    `current_user = 'tayzu_purge'` before any other query, then starts and
    flushes telemetry (Q79). Each pass lists the due tenants and runs two
    idempotent steps per tenant, with progress on the marker:
-   - **Step 1, catalog**: deletes in foreign-key order (entity relations,
+   - **Step 1, catalog**: deletes in foreign-key order (since `004`, first the
+     events, entity records and runs of the integrations and then the
+     integrations, because an event is found only through its integration;
+     entity relations,
      entities, relation definitions, page layouts, saved views, the
      organization's appearance, blueprints, change events, the tenant
      sequence, credential revocations), each delete committed on its own,

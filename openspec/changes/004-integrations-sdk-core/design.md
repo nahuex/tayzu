@@ -233,7 +233,9 @@ behind one module, so a later change can replace it.
   `tenant_id`, so this one gets an entry of its own there.
 - `tayzu_integrations` reaches no table of the catalog and no table of the authentication. Everything else the worker does
   as `tayzu_app`, inside a tenant.
-- Events are deleted after 7 days and runs after 30.
+- Events are deleted after 7 days, or after 1 hour when no tenant has the installation, and runs after 30.
+- `tayzu_integrations` also writes `integration.state`, for an account that stopped answering, and reads which tenants are
+  being deleted.
 
 ### D11. Talking to GitHub
 
@@ -244,8 +246,9 @@ behind one module, so a later change can replace it.
 - The secrets are the App's private key, its client secret and the webhook's secret, in Key Vault. GitHub lets the first
   two have two values at once, so they rotate without a stop. The webhook's variable accepts two values for that reason.
 - The token of an installation lasts an hour and lives in the memory of the worker.
-- The worker gets only the id of the App and its private key. The client secret and the secret of the webhook are of the
-  API, and the worker does not start if it receives them.
+- Each process gets only what it uses, and does not start if it receives a secret of the other. The worker has the id of
+  the App and its private key, which reads the accounts of every customer. The API, which faces the internet, has the
+  slug, the client id, the client secret and the secret of the webhook, and never the private key.
 - An environment has the App or not: `github_app_enabled`, off in both until the App is registered. Without it there is no
   worker, and nothing names the secrets of GitHub. With it, the release identity may also update the worker, the eleventh
   resource of its role, and `TAYZU_ID_005` accepts that one only.
@@ -346,7 +349,7 @@ spans and the audit log of the catalog already have the identifier of an entity,
 
 - **[A mapping that uses all its memory]** → The module stops at 256 MiB, its resource fails (D4), and the others continue.
 - **[A wrong mapping deletes many entities]** → The rule of the half (D5).
-- **[jq in the API when a mapping is saved]** → A thread, 1 second, no data, high-risk operation.
+- **[jq in the API when a mapping is saved]** → A thread, 2 seconds, no data, high-risk operation.
 - **[Personal data]** → A pull request has the login of its author, and a team has its members' count only. No email is
   read. The login stays in the history of changes, which nothing edits, until the organization is purged; the retention
   document says so.
@@ -369,6 +372,7 @@ spans and the audit log of the catalog already have the identifier of an entity,
 | T3: ownership from GitHub's teams or CODEOWNERS | It gives access; it needs its own rules, with `054` |
 | T4: GitHub Enterprise Server | Another host for each tenant is a request to an address that a tenant chooses |
 | T5: try the connection with the real App, before the first use | GitHub does not document that `state` and `code` come back together after an installation, nor what comes when a person can only ask for it. The code refuses whatever lacks either |
+| T6: try the edge with real events of GitHub, with `049` Part B | Its firewall reads the bodies, and the description of a pull request can hold code that looks like an attack. It also allows 1,000 requests a minute for each address, and GitHub sends from few. A refused event is only late: the sync of each hour brings it. An exception for this address of the API is a decision of security, so it waits for the test |
 
 ## Open questions
 
@@ -390,3 +394,4 @@ None.
 | Q10 | Checkpoint 3 of task 2.4 | The policy of the kind `integration` for administrators only, its entry in the role policy of the administrator, and tests of the role `integration` on entities. Approved in chat. **The human, 2026-12-23.** |
 | Q11 | Checkpoint 3, an index more in `0021` | A partial index on `integration_event` for the events that nobody processed, so that the worker does not read seven days of them every 15 seconds. Approved in chat. **The human, 2026-12-23.** |
 | Q12 | (Implementation, task 11.1, orchestrator choice, open to Checkpoint 2) An entity whose identifier has a `/` cannot be opened by its address (`003` Q18), so no repository could | The default mapping uses `:`, which no name of GitHub can have: `acme:api` and `acme:api:pull:12`. The rule of the addresses does not change. A mapping of the tenant can still use `/`, and the documentation says what it costs. |
+| Q13 | (Implementation, task 11.2, orchestrator choice, open to Checkpoint 2) The API received the private key of the App and never used it | It does not receive it, nor the id of the App, and refuses to start with the key (D11). |

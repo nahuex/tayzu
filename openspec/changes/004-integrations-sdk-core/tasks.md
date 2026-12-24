@@ -116,7 +116,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 - [ ] 11.1 End-to-end, with the stub of GitHub: connect, see the repositories, change the mapping, receive an event,
       disconnect. Verify: `scripts/ci/e2e.sh`.
-- [ ] 11.2 _(setup)_ Documentation: the ADRs of D2, D4 and D7, `docs/integrations/`, how to register the GitHub App, the
+- [x] 11.2 _(setup)_ Documentation: the ADRs of D2, D5 and D7, `docs/integrations/`, how to register the GitHub App, the
       system diagram, attack surfaces, secrets, crypto inventory, retention, and how to write an adapter.
 - [ ] 11.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and a security review. Verify: zero blocking
       findings.

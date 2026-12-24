@@ -233,8 +233,9 @@ data is still there. There is no in-product cancel.
 Once `purge_after` has passed, the purge job
 (`pnpm --filter @tayzu/api identity:purge`, a Container Apps Job that runs as `tayzu_purge` and holds no
 other role) purges the tenant on its next scheduled run, in two idempotent steps
-that resume where a failed run stopped: the catalog data (the append-only change
-events and the revocation rows included), then the Better Auth data (invitation
+that resume where a failed run stopped: the catalog data (the integrations with
+their events, runs and records, the append-only change events and the revocation
+rows included), then the Better Auth data (invitation
 tokens and shed records, invitations, each user left with no other membership
 with that user's accounts, sessions, second-factor and `verification` rows, API
 keys, the tenant's remaining sessions, members, and the organization row last).
@@ -420,6 +421,24 @@ never tenant free text. `046` declares this retention as code (design D10,
 Resolved decision Q156) and `049` applies it, a first-deployment gate; it
 matches [Security log retention](#security-log-retention). The org-wide
 audit-log product surface, with its own retention and export tooling, is `015`.
+
+## Integrations
+
+What `004` keeps, and for how long (design D5 to D7). The worker deletes the old
+rows once an hour.
+
+| Data                 | What it holds                                                                                            | Kept                                                                      |
+| -------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `integration`        | The id and the name of the GitHub account, the mapping, the state, who connected it                      | Until an administrator disconnects it, or the purge                       |
+| `integration_run`    | The states, counts and reasons of a sync, and up to 100 problems with a kind, an identifier and a reason | 30 days after it ends. With the integration when it is disconnected       |
+| `integration_entity` | Which entity each integration wrote, and whether it created it                                           | As the entity, or until the integration is disconnected                   |
+| `integration_event`  | The type and the ids of an event of GitHub. Never its body                                               | 7 days, processed or not. 1 hour when no integration has the installation |
+
+The entities that a sync wrote are catalog data. They stay when the integration
+is disconnected. The default mapping copies the login of the author of a pull
+request, which is personal data. It leaves the entity when the pull request does,
+but the change history of the catalog keeps it until the purge of the
+organization. Tayzu stores no token of GitHub.
 
 ## Security log retention
 

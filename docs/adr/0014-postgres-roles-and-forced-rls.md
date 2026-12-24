@@ -6,8 +6,9 @@
 
 Amended 2026-11-18 by `045-org-deletion-and-data-retention`: see the
 [addendum](#addendum-2026-11-18-five-roles-and-better-auth-row-level-security)
-at the end. The sections before the addendum are the original decision,
-unchanged.
+at the end. Amended 2026-12-23 by `004-integrations-sdk-core`: see the
+[second addendum](#addendum-2026-12-23-the-role-of-the-integrations-worker).
+The sections before the addenda are the original decision, unchanged.
 
 ## Context
 
@@ -174,3 +175,37 @@ on nine Better Auth tables. Everything else above still holds: no role has
    (the two roles, the marker's grants and policies, the catalog purge
    policies and the trigger amendment; amended before it reached `master`,
    Q171) and `0014_tenant_deletion_auth_grants` (the Better Auth side, Q82).
+
+## Addendum, 2026-12-23: the role of the integrations worker
+
+- **Change**: [`004-integrations-sdk-core`](../../openspec/changes/004-integrations-sdk-core/design.md) (design D10; migration `0021_integrations`)
+
+The integrations worker ([ADR-0038](0038-integration-queue-in-postgresql.md))
+has to find work before it knows the tenant, which `tayzu_app` cannot do. `0021`
+adds one role and four tables. No other role changes what it could do before.
+
+1. **`tayzu_integrations`.** `LOGIN`, with none of the attributes that pass over
+   row-level security, no password in the migration and no membership in another
+   role, as the roles of the first addendum. It reads the queue of every tenant
+   and nothing of what a tenant wrote:
+
+   | Table                    | What it can do                                                                                                                   |
+   | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+   | `integration`            | Read `id`, `tenant_id`, `kind`, `external_id` and `state`. Change `state` and `updated_at`. Never the mapping or the title.      |
+   | `integration_run`        | Read the columns of the queue, never the counts or the problems. Add a run, change its state, delete one that ended 30 days ago. |
+   | `integration_event`      | Read, change and delete.                                                                                                         |
+   | `tenant_deletion_marker` | Read the tenant and the state of a pending deletion, so that it gives no work for that organization.                             |
+
+   It has no grant on `integration_entity`, on a catalog table or on `auth`.
+   Once it has the work, the worker reads and writes as `tayzu_app` with the
+   tenant set.
+
+2. **Three tenant tables.** `integration`, `integration_run` and
+   `integration_entity` follow decision 2: forced row-level security, with
+   `tenant_isolation` for `tayzu_app` and the policies of `tayzu_purge`.
+
+3. **One table with no tenant.** GitHub sends an event with the id of an
+   installation and not of a tenant, and it can come before the integration
+   exists. `integration_event` has forced row-level security too. `tayzu_app` can
+   only insert, so nothing that serves a request can read the events of anybody.
+   `tayzu_purge` finds them through the integration of the tenant it deletes.

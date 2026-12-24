@@ -62,6 +62,15 @@ Tayzu runs on **Azure Container Apps**, one environment per Azure environment
      `GET /healthz`; an ingress reachable only from the VNET;
    - `tayzu-otel-collector`: exactly one replica (Q44), with an ingress
      reachable only from the Container Apps and Cloud Shell subnets (Q67).
+
+   _Amended 2026-12-23 by `004` (D7, D11):_ a third app,
+   `tayzu-integrations-worker`, exists only where `github_app_enabled` is on. It
+   runs the API's image with another command and its own Cerbos sidecar, one
+   replica exactly, no ingress, and probes on its own `/healthz`. It has its own
+   identity, `integrations-worker`, and the release identity can update it like
+   the others. It is an app and not a job because it waits for events all the
+   time ([ADR-0038](0038-integration-queue-in-postgresql.md)).
+
 3. **Eight jobs** (D6, Q87, Q96), from `infra/workloads.json`, each with its own
    identity and only the variables its script declares:
 
@@ -104,7 +113,8 @@ Tayzu runs on **Azure Container Apps**, one environment per Azure environment
 Not built by `046`: §7 also names BullMQ workers on Azure Cache for Redis,
 with KEDA autoscaling on queue length, and event-triggered jobs for
 integration resyncs. No change has needed them yet; the change that does
-adds them to the same environment.
+adds them to the same environment. `004` needed a queue for the integrations and
+put it in PostgreSQL, with no Redis (ADR-0038).
 
 ## Alternatives considered
 
