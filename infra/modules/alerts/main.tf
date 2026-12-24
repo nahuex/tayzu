@@ -14,9 +14,12 @@ locals {
   # rule that fires when a count is below one among them) would page on every
   # first apply. The manifest marks those entries `reads_workload`; they exist
   # only with the gate on. Every other rule is active from the first apply.
+  # The entries marked `reads_integrations_worker` also need the GitHub App:
+  # without it there is no worker, and its silence is no alert (`004` D2).
   active = [
     for alert in local.manifest.alerts : alert
-    if var.workload_secrets_ready || !lookup(alert, "reads_workload", false)
+    if(var.workload_secrets_ready || !lookup(alert, "reads_workload", false)) &&
+    (var.github_app_enabled || !lookup(alert, "reads_integrations_worker", false))
   ]
 
   scheduled = { for alert in local.active : alert.name => alert if alert.kind == "scheduled_query" }

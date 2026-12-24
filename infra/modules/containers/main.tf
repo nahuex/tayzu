@@ -320,6 +320,121 @@ resource "azurerm_container_app" "otel_collector" {
   }
 }
 
+# The integrations worker (`004` design D1, D7, D11): another entry point of the
+# API's image, with no ingress, so nothing reaches it. It exists only in an
+# environment with the GitHub App. Its variables and Key Vault references are
+# the manifest's tayzu-integrations-worker entry: its two database addresses
+# and the App's id and private key, nothing of sessions, email or migrations.
+# One replica: nothing from outside would start it, and one is enough for now.
+resource "azurerm_container_app" "integrations_worker" {
+  count = var.workload_secrets_ready && var.github_app_enabled ? 1 : 0
+
+  name                         = "tayzu-integrations-worker"
+  container_app_environment_id = azurerm_container_app_environment.this.id
+  resource_group_name          = var.resource_group_name
+  revision_mode                = "Single"
+  workload_profile_name        = "Consumption"
+
+  identity {
+    type         = "UserAssigned"
+    identity_ids = [var.workload_identities[local.integrations_worker.identity].id]
+  }
+
+  # Pulls with its own identity's AcrPull, never an admin user (design D5, Q39).
+  registry {
+    server   = var.registry_login_server
+    identity = var.workload_identities[local.integrations_worker.identity].id
+  }
+
+  dynamic "secret" {
+    for_each = local.integrations_worker.secrets
+    content {
+      name                = secret.value.keyVaultSecret
+      identity            = var.workload_identities[local.integrations_worker.identity].id
+      key_vault_secret_id = "${var.vault_uri}secrets/${secret.value.keyVaultSecret}"
+    }
+  }
+
+  template {
+    min_replicas = 1
+    max_replicas = 1
+
+    # The worker gives its work back in 25 seconds (integrations-worker.ts).
+    termination_grace_period_seconds = 30
+
+    container {
+      name   = "integrations-worker"
+      image  = var.api_image
+      args   = local.integrations_worker.command
+      cpu    = 0.5
+      memory = "1Gi"
+
+      dynamic "env" {
+        for_each = local.integrations_worker.env
+        content {
+          name  = env.value.name
+          value = templatestring(env.value.value, local.integrations_worker_values)
+        }
+      }
+
+      dynamic "env" {
+        for_each = local.integrations_worker.secrets
+        content {
+          name        = env.value.name
+          secret_name = env.value.keyVaultSecret
+        }
+      }
+
+      # GET /healthz on the manifest's PORT, with the API's times.
+      startup_probe {
+        transport               = "HTTP"
+        port                    = 3000
+        path                    = "/healthz"
+        interval_seconds        = 5
+        timeout                 = 3
+        failure_count_threshold = 10
+      }
+
+      liveness_probe {
+        transport               = "HTTP"
+        port                    = 3000
+        path                    = "/healthz"
+        interval_seconds        = 10
+        timeout                 = 3
+        failure_count_threshold = 3
+      }
+    }
+
+    # The Cerbos sidecar, as the API's (design D7), on loopback only (Q50).
+    container {
+      name   = "cerbos"
+      image  = var.cerbos_image
+      cpu    = 0.25
+      memory = "0.5Gi"
+    }
+  }
+
+  lifecycle {
+    # The pipeline owns the images, always by digest (design D6, D9; Q28).
+    ignore_changes = [
+      template[0].container[0].image,
+      template[0].container[1].image,
+    ]
+
+    precondition {
+      condition     = var.api_image != null && var.cerbos_image != null
+      error_message = "The integrations worker needs the application and the Cerbos sidecar images (004 design D1)."
+    }
+
+    precondition {
+      condition = alltrue([
+        for entry in local.integrations_worker.env : can(templatestring(entry.value, local.integrations_worker_values))
+      ])
+      error_message = "A plain value of tayzu-integrations-worker in infra/workloads.json names a placeholder this root does not provide yet."
+    }
+  }
+}
+
 # The workloads of design D6, the apps and one job per entry of
 # infra/workloads.json (design D1, Q23), so a workload receives exactly the
 # variables the manifest declares for it (tasks 6.1 and 6.2, Q86). A plain
@@ -330,8 +445,23 @@ resource "azurerm_container_app" "otel_collector" {
 locals {
   workloads = jsondecode(file("${path.module}/../../workloads.json"))
   jobs      = local.workloads.jobs
-  api       = local.workloads.apps["tayzu-api"]
   collector = local.workloads.apps["tayzu-otel-collector"]
+
+  # The manifest lists what the API receives with the GitHub App. Without it
+  # the API receives none of the App's variables, so GitHub is "not available"
+  # (`004` design D2), and no reference names a secret that may not exist.
+  api = merge(local.workloads.apps["tayzu-api"], {
+    env = [
+      for entry in local.workloads.apps["tayzu-api"].env : entry
+      if var.github_app_enabled || !startswith(entry.name, "GITHUB_")
+    ]
+    secrets = [
+      for entry in local.workloads.apps["tayzu-api"].secrets : entry
+      if var.github_app_enabled || !startswith(entry.name, "GITHUB_")
+    ]
+  })
+
+  integrations_worker = local.workloads.apps["tayzu-integrations-worker"]
 
   # The placeholders this root can resolve; one it cannot yet is left out,
   # and the workload that names it fails its precondition (fail closed).
@@ -357,8 +487,8 @@ locals {
 
   # The API's own values (design D3, D6; Q18, Q25): the one public origin,
   # the infrastructure subnet's range its proxy trust admits, the Visma
-  # Connect client, the identity routes' mount switch and the password
-  # reset's minimum response time (`049` D3).
+  # Connect client, the identity routes' mount switch, the password reset's
+  # minimum response time (`049` D3) and the GitHub App's ids (`004` D11).
   api_values = merge(local.platform_values, {
     client_id                      = var.workload_identities[local.api.identity].client_id
     public_host_name               = var.public_host_name
@@ -367,6 +497,14 @@ locals {
     visma_connect_client_id        = var.visma_connect_client_id
     mount_identity_routes          = var.mount_identity_routes
     password_reset_min_response_ms = var.password_reset_min_response_ms
+    github_app_id                  = var.github_app_id
+    github_app_slug                = var.github_app_slug
+    github_app_client_id           = var.github_app_client_id
+  })
+
+  integrations_worker_values = merge(local.platform_values, {
+    client_id     = var.workload_identities[local.integrations_worker.identity].client_id
+    github_app_id = var.github_app_id
   })
 
   collector_values = merge(local.base_values, {
@@ -579,7 +717,9 @@ resource "azurerm_role_assignment" "maintenance_job_starter" {
 # (policy TAYZU_APP_006).
 
 # Reads and writes the two apps and the eight jobs of infra/workloads.json,
-# listed one by one: Checkov does not render a for expression (TAYZU_ID_005).
+# and the integrations worker where the environment has the GitHub App (`004`
+# design D11). Two lists, one by one: Checkov does not render a for expression
+# or a concat (TAYZU_ID_005).
 # No start, no delete, no data action.
 resource "azurerm_role_definition" "release" {
   count = var.workload_secrets_ready ? 1 : 0
@@ -592,7 +732,19 @@ resource "azurerm_role_definition" "release" {
   name        = "Tayzu Release"
   description = "Reads and updates the Tayzu container apps and jobs, nothing else (046 design D5, D9; Q46)."
   scope       = azurerm_container_app.api[0].id
-  assignable_scopes = [
+  assignable_scopes = var.github_app_enabled ? [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.otel_collector[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+    azurerm_container_app_job.this["tayzu-purge-warning"].id,
+    azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
+    azurerm_container_app.integrations_worker[0].id,
+    ] : [
     azurerm_container_app.api[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
@@ -630,6 +782,16 @@ resource "azurerm_role_assignment" "release_otel_collector" {
   count = var.workload_secrets_ready ? 1 : 0
 
   scope              = azurerm_container_app.otel_collector[0].id
+  role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id
+  principal_id       = var.release_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+# Only where the environment has the worker (`004` design D11).
+resource "azurerm_role_assignment" "release_integrations_worker" {
+  count = var.workload_secrets_ready && var.github_app_enabled ? 1 : 0
+
+  scope              = azurerm_container_app.integrations_worker[0].id
   role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id
   principal_id       = var.release_identity_principal_id
   principal_type     = "ServicePrincipal"

@@ -37,3 +37,8 @@ variable "application_insights_id" {
   description = "The environment's Application Insights component's resource id, the only scope of the collector's Monitoring Metrics Publisher assignment (design D5, Q65)."
   type        = string
 }
+
+variable "github_app_enabled" {
+  description = "The environment has the GitHub App: the integrations worker reads its secrets, and the API the App's (`004` design D2, D11)."
+  type        = bool
+}

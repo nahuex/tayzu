@@ -79,6 +79,12 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import {
+  GITHUB_PLAIN_VARIABLES,
+  GITHUB_SWITCH,
+  WORKER_APP,
+  WORKER_IDENTITY as WORKER_CONTAINER,
+} from './__fixtures__/integrations-worker-infra.js';
+import {
   PINNED_ACTION,
   type YamlNode,
   child,
@@ -3270,8 +3276,8 @@ describe('task 9.4 an apply waits for a human and applies the approved file', ()
         gatedJobViolations,
         () =>
           mutate([
-            "needs: [apply, images]\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' &&",
-            "needs: [apply, images]\n    if: github.event_name == 'workflow_dispatch' &&",
+            "needs: [apply, images, plan]\n    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' &&",
+            "needs: [apply, images, plan]\n    if: github.event_name == 'workflow_dispatch' &&",
           ]),
       ],
       [
@@ -3442,7 +3448,7 @@ describe('task 9.5 migrations first, then the release, by digest', () => {
       [
         'a release that does not need the images job',
         releaseFromImagesViolations,
-        () => mutate(['needs: [apply, images]', 'needs: apply']),
+        () => mutate(['needs: [apply, images, plan]', 'needs: [apply, plan]']),
       ],
       [
         'no wait for the migration',
@@ -4506,7 +4512,13 @@ const YQ_VERSION = 'yq (https://github.com/mikefarah/yq/) version v4.99.7';
 const SMOKE_BODY = 'smoke-body-canary';
 
 const RELEASE_STUBS: Record<string, string> = {
+  // An environment without the GitHub App has no worker, so Azure does not find it.
   az: `#!/usr/bin/env bash
+printf '%s\\n' "$*" >>"$STUB_DIR/calls"
+case "$*" in
+  *${WORKER_APP}*)
+    if [ "$STUB_WORKER" != present ]; then echo 'ERROR: (ResourceNotFound)' >&2; exit 3; fi ;;
+esac
 case "$*" in
   *'job execution show'*)
     head -n 1 "$STUB_DIR/statuses"
@@ -4546,10 +4558,49 @@ fi
 `,
 };
 
-/** Runs the release job's `run:` blocks in order, up to the first that fails, as GitHub does. */
-function runRelease(statuses: readonly string[], httpStatus = 200): { ok: boolean; log: string } {
-  const release = releaseJob(parseYaml(readFileSync(WORKFLOW_PATH, 'utf8')));
+interface ReleaseRun {
+  /** The workflow; the real one by default. */
+  text?: string;
+  /** What an expression that reads `github_app_enabled` gives; unset by default. */
+  githubApp?: string;
+  /** Whether Azure answers for the worker; by default, only in an environment with the App. */
+  workerAnswers?: boolean;
+}
+
+/** `vars.X`, `needs.<job>.outputs.x` or `steps.<id>.outputs.x` that reads the App's switch. */
+const SWITCH_REF = new RegExp(`\\b(?:vars|needs|steps)\\.[\\w.-]*${GITHUB_SWITCH}\\b`, 'gi');
+
+/** The `env` of a step that is a literal or the App's switch, the step's own first. */
+function releaseEnv(job: YamlNode, step: YamlNode, githubApp: string): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const entry of [job, step].flatMap((scope) => child(scope, 'env')?.children ?? [])) {
+    const expression = /^\$\{\{\s*(.*?)\s*\}\}$/.exec(entry.value)?.[1];
+    if (expression === undefined) env[entry.key ?? ''] = unquote(entry.value);
+    else if (expression.replace(SWITCH_REF, '') === '') env[entry.key ?? ''] = githubApp;
+    else if (expression.search(SWITCH_REF) >= 0) {
+      throw new Error(`unsupported use of the switch: ${entry.value}`);
+    }
+  }
+  return env;
+}
+
+/**
+ * Runs the release job's `run:` blocks in order, up to the first that fails, as GitHub does;
+ * `calls` are the arguments of each `az`.
+ */
+function runRelease(
+  statuses: readonly string[],
+  httpStatus = 200,
+  options: ReleaseRun = {},
+): { ok: boolean; log: string; calls: string[] } {
+  const text = options.text ?? readFileSync(WORKFLOW_PATH, 'utf8');
+  const githubApp = options.githubApp ?? '';
+  const workerAnswers = options.workerAnswers ?? githubApp === 'true';
+  const release = releaseJob(parseYaml(text));
   if (typeof release === 'string') throw new Error(release);
+  const switches = Object.fromEntries(
+    [...text.matchAll(SWITCH_REF)].map((match) => [match[0], githubApp]),
+  );
   const dir = mkdtempSync(join(tmpdir(), 'tayzu-release-'));
   try {
     const bin = join(dir, 'bin');
@@ -4559,16 +4610,29 @@ function runRelease(statuses: readonly string[], httpStatus = 200): { ok: boolea
     }
     writeFileSync(join(dir, 'statuses'), `${statuses.join('\n')}\n`);
     let log = '';
-    for (const run of stepsOf(release)
-      .map(runOf)
-      .filter((text) => text !== '')) {
+    const calls = (): string[] =>
+      existsSync(join(dir, 'calls'))
+        ? readFileSync(join(dir, 'calls'), 'utf8').trimEnd().split('\n')
+        : [];
+    for (const step of stepsOf(release)) {
+      const run = runOf(step);
+      if (run === '') continue;
+      const own = releaseEnv(release, step, githubApp);
+      const env = Object.entries(own).map(([name, value]) => [`env.${name}`, value]);
+      const runs = evaluateCondition(normalizeExpression(textOf(child(step, 'if'))), {
+        values: { ...switches, ...(Object.fromEntries(env) as Record<string, string>) },
+        status: { always: true, cancelled: false, failure: false, success: true },
+      });
+      if (!runs) continue;
       const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', run], {
         encoding: 'utf8',
         timeout: 30_000,
         env: {
+          ...own,
           PATH: `${bin}:${process.env['PATH'] ?? ''}`,
           STUB_DIR: dir,
           STUB_HTTP_STATUS: String(httpStatus),
+          STUB_WORKER: workerAnswers ? 'present' : 'absent',
           RUNNER_TEMP: dir,
           GITHUB_STEP_SUMMARY: join(dir, 'summary'),
           REGISTRY: 'registry.example',
@@ -4580,9 +4644,9 @@ function runRelease(statuses: readonly string[], httpStatus = 200): { ok: boolea
         },
       });
       log += `${result.stdout}${result.stderr}`;
-      if (result.status !== 0) return { ok: false, log };
+      if (result.status !== 0) return { ok: false, log, calls: calls() };
     }
-    return { ok: true, log };
+    return { ok: true, log, calls: calls() };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -4634,4 +4698,211 @@ describe('049 task 3.6 the release prints the evidence of its gates (Q32)', () =
     expect(mentions(log, String(status))).toBeGreaterThan(0);
     expect(log).not.toContain(SMOKE_BODY);
   });
+});
+
+// ---------------------------------------------------------------------------
+// 004 task 9.3 (D11): the release gives the worker of integrations the API's image.
+// ---------------------------------------------------------------------------
+//
+// "A deployment gives the worker the same image, by digest, after the migration and with the
+// API", and only an environment with `github_app_enabled` has a worker. `digestViolations` and
+// `migrationOrderViolations` already hold for every app that the release updates: the digests,
+// `--yaml`, after the migration and the jobs, before the smoke request. Where the release takes
+// the switch from is open, as long as the expression names `github_app_enabled`.
+
+function workerReleaseViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const release = releaseJob(root);
+  if (typeof release === 'string') return [release];
+  const violations = [...digestViolations(text), ...migrationOrderViolations(text)];
+  const calls = azCalls(release).filter((c) => c.kind === 'update');
+  const updatesOf = (app: string): { position: number; file: string }[] =>
+    calls.flatMap((c) =>
+      c.targets
+        .filter((t) => t.name === app)
+        .map((t) => ({ position: c.position, file: pathNorm(t.file ?? '') })),
+    );
+  const updates = updatesOf(WORKER_APP);
+  const [update] = updates;
+  if (update === undefined || updates.length !== 1) {
+    return [...violations, `${WORKER_APP} is updated ${String(updates.length)} times, not once`];
+  }
+  const collector = updatesOf(COLLECTOR_APP)[0];
+  if (collector !== undefined && update.position < collector.position) {
+    violations.push(
+      `${WORKER_APP} is updated before ${COLLECTOR_APP}, which it sends telemetry to`,
+    );
+  }
+
+  const showOf = (target: { position: number; file: string }): Show | undefined =>
+    shows(release)
+      .filter((s) => s.file === target.file && s.position < target.position)
+      .pop();
+  const show = showOf(update);
+  if (show === undefined || !show.names.includes(WORKER_APP) || show.output !== 'yaml') {
+    violations.push(`the YAML of ${WORKER_APP} is not the one az containerapp show gives for it`);
+  }
+  const from = show?.position ?? -1;
+  const containers = imageSettings(root, release)
+    .filter((s) => pathNorm(s.file) === update.file)
+    .filter((s) => s.position > from && s.position < update.position)
+    .map((s) => s.container)
+    .sort();
+  if (containers.join() !== [SIDECAR_CONTAINER, WORKER_CONTAINER].sort().join()) {
+    violations.push(`the YAML of ${WORKER_APP} gives an image to [${containers.join(', ')}]`);
+  }
+
+  const all = strips(release);
+  const stripped = strippedFrom(all, update.file, from, update.position);
+  const api = updatesOf(API_APP)[0];
+  const required = new Set([SECRETS_PATH]);
+  if (api !== undefined) {
+    const shown = showOf(api)?.position ?? -1;
+    for (const path of strippedFrom(all, api.file, shown, api.position)) required.add(path);
+  }
+  const kept = [...required].filter((path) => !stripped.has(path)).sort();
+  if (kept.length > 0) violations.push(`the YAML of ${WORKER_APP} keeps ${kept.join(', ')}`);
+  return violations;
+}
+
+/** Runs the release in an environment with the App, without it, and with a worker that fails. */
+function workerSwitchViolations(text: string): string[] {
+  const violations: string[] = [];
+  const updated = (calls: string[], app: string): boolean =>
+    calls.some((call) => call.startsWith('containerapp update ') && call.includes(`${app} `));
+
+  const enabled = runRelease(['Succeeded'], 200, { text, githubApp: 'true' });
+  if (!enabled.ok) violations.push(`with the App the release fails: ${enabled.log}`);
+  if (!updated(enabled.calls, WORKER_APP)) {
+    violations.push('with the App the release does not update the worker');
+  }
+  for (const githubApp of ['false', '']) {
+    const without = runRelease(['Succeeded'], 200, { text, githubApp });
+    const label = `with the switch '${githubApp}'`;
+    if (!without.ok) violations.push(`${label} the release fails: ${without.log}`);
+    if (!updated(without.calls, API_APP)) violations.push(`${label} the API is not updated`);
+    if (updated(without.calls, WORKER_APP)) violations.push(`${label} the worker is updated`);
+  }
+  // A worker left on the old image, after the migration, must not look like a good release.
+  const failing = runRelease(['Succeeded'], 200, { text, githubApp: 'true', workerAnswers: false });
+  if (failing.ok) violations.push('with the App a worker that cannot be updated goes unnoticed');
+  return violations;
+}
+
+function githubIdViolations(text: string): string[] {
+  const root = parseYaml(text);
+  const plan = single(root, 'plan-');
+  if (typeof plan === 'string') return [plan];
+  const entries = envEntries(root, plan);
+  const violations = Object.values(GITHUB_PLAIN_VARIABLES).flatMap((name) => {
+    const expected = `\${{ vars.TF_VAR_${name.toUpperCase()} }}`;
+    const own = entries.filter((e) => e.key === `TF_VAR_${name}`).map((e) => squash(e.value));
+    return own.length === 1 && own[0] === expected
+      ? []
+      : [`the plan job does not read TF_VAR_${name} once from ${expected}`];
+  });
+  // GitHub refuses a variable or a secret whose name starts with GITHUB_.
+  for (const match of text.matchAll(/\b(?:vars|secrets)\.(GITHUB_\w+)/gi)) {
+    if (match[1] !== 'GITHUB_TOKEN') violations.push(`${match[0]} cannot exist on GitHub`);
+  }
+  return violations;
+}
+
+describe('004 task 9.3 the release updates the worker of integrations (D11)', () => {
+  it('A deployment gives the worker the same image, by digest, after the migration and with the API', () => {
+    expect(onRealFile(workerReleaseViolations)).toEqual([]);
+  });
+
+  it('Without github_app_enabled the release updates no worker, and with it a worker that fails stops the release', () => {
+    expect(onRealFile(workerSwitchViolations)).toEqual([]);
+  }, 30_000);
+
+  it("the plan reads the three ids of the App from the environment's variables", () => {
+    expect(onRealFile(githubIdViolations)).toEqual([]);
+  });
+
+  const UPDATE =
+    'az containerapp update --name tayzu-integrations-worker --resource-group "$RESOURCE_GROUP" --output none \\\n            --yaml "$RUNNER_TEMP/revisions/tayzu-integrations-worker.yaml"\n';
+  const WORKER_IMAGE = 'select(.name == "integrations-worker")).image = strenv(APP_IMAGE)';
+  const CONDITION = "        if: needs.plan.outputs.github_app_enabled == 'true'\n";
+  const GUARD = `if [ "$WORKER_ENABLED" = 'true' ]; then`;
+  selfTest(
+    {
+      workerRelease: workerReleaseViolations,
+      workerSwitch: workerSwitchViolations,
+      githubIds: githubIdViolations,
+    },
+    [
+      ['no update of the worker', workerReleaseViolations, () => mutate([UPDATE, 'true\n'])],
+      [
+        'the worker updated twice',
+        workerReleaseViolations,
+        () => mutate([UPDATE, `${UPDATE}          ${UPDATE}`]),
+      ],
+      [
+        'the worker updated before the migration',
+        workerReleaseViolations,
+        () =>
+          mutate(
+            [UPDATE, 'true\n'],
+            [
+              '          az containerapp job update --name tayzu-migrate',
+              `          ${UPDATE}          az containerapp job update --name tayzu-migrate`,
+            ],
+          ),
+      ],
+      [
+        'the worker given the image of Cerbos',
+        workerReleaseViolations,
+        () => mutate([WORKER_IMAGE, WORKER_IMAGE.replace('APP_IMAGE', 'SIDECAR_IMAGE')]),
+      ],
+      [
+        'the worker left on its old image',
+        workerReleaseViolations,
+        () => mutate([WORKER_IMAGE, WORKER_IMAGE.replace('integrations-worker', 'api')]),
+      ],
+      [
+        'the YAML of the API used for the worker',
+        workerReleaseViolations,
+        () => mutate(['show --name tayzu-integrations-worker', 'show --name tayzu-api']),
+      ],
+      [
+        'the worker updated in every environment',
+        workerSwitchViolations,
+        () => mutate([CONDITION, ''], [GUARD, 'if true; then']),
+      ],
+      [
+        'the worker updated only without the App',
+        workerSwitchViolations,
+        () => mutate([CONDITION, CONDITION.replace('==', '!=')]),
+      ],
+      [
+        'a failed update of the worker ignored',
+        workerSwitchViolations,
+        () =>
+          mutate(
+            [UPDATE, UPDATE.replace(/\n$/, ' || true\n')],
+            [
+              '--output yaml > "$RUNNER_TEMP/revisions/tayzu-integrations-worker.yaml"',
+              '--output yaml > "$RUNNER_TEMP/revisions/tayzu-integrations-worker.yaml" || true',
+            ],
+          ),
+      ],
+      ...Object.values(GITHUB_PLAIN_VARIABLES).flatMap((name): Mutation[] => {
+        const reference = `vars.TF_VAR_${name.toUpperCase()}`;
+        return [
+          [
+            `${name} from a secret`,
+            githubIdViolations,
+            () => mutate([reference, reference.replace('vars', 'secrets')]),
+          ],
+          [
+            `${name} from a name that GitHub refuses`,
+            githubIdViolations,
+            () => mutate([reference, `vars.${name.toUpperCase()}`]),
+          ],
+        ];
+      }),
+    ],
+  );
 });

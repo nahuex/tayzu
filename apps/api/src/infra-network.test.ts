@@ -77,6 +77,11 @@ import {
 } from './__fixtures__/checkov-runner.js';
 import { loadInfraTree, treeFromText, type InfraTree } from './__fixtures__/email-infra.js';
 import { attribute, childBlocks, type Expr, type HclBody } from './__fixtures__/hcl-eval.js';
+import {
+  appBlock,
+  containersModule,
+  WORKER_APP,
+} from './__fixtures__/integrations-worker-infra.js';
 
 const POLICY = 'TAYZU_NET_006';
 
@@ -1581,7 +1586,7 @@ function destinationPorts(body: HclBody): (string | undefined)[] {
   return ports;
 }
 
-function coversSubmission(port: string | undefined): boolean {
+function covers(ports: readonly number[], port: string | undefined): boolean {
   if (port === undefined) return true;
   const text = port.trim();
   if (text === '*') return true;
@@ -1589,9 +1594,9 @@ function coversSubmission(port: string | undefined): boolean {
   if (range !== null) {
     const low = Number(range[1]);
     const high = Number(range[2]);
-    return SUBMISSION_PORTS.some((p) => p >= low && p <= high);
+    return ports.some((p) => p >= low && p <= high);
   }
-  return SUBMISSION_PORTS.some((p) => String(p) === text);
+  return ports.some((p) => String(p) === text);
 }
 
 /** Literal equal to one of `values` (case-insensitive), or not a literal (fails closed). */
@@ -1602,19 +1607,19 @@ function mayBe(body: HclBody, name: string, values: readonly string[]): boolean 
   return text === undefined || values.includes(text.toLowerCase());
 }
 
-function blocksSubmission(rule: HclBody): boolean {
+function blocksOutbound(rule: HclBody, ports: readonly number[]): boolean {
   return (
     mayBe(rule, 'direction', ['outbound']) &&
     mayBe(rule, 'access', ['deny']) &&
     mayBe(rule, 'protocol', ['tcp', '*']) &&
-    destinationPorts(rule).some(coversSubmission)
+    destinationPorts(rule).some((port) => covers(ports, port))
   );
 }
 
 interface EgressReading {
   /** Every rule read, `<module>: <resource address> <rule name>`. */
   readonly rules: string[];
-  /** The rules that deny outbound TCP 587 or 465. */
+  /** The rules that deny outbound TCP to one of the ports, 587 and 465 unless said. */
   readonly denying: string[];
   /** The target subnets found, `<module>: <subnet name>`. */
   readonly targetSubnets: string[];
@@ -1626,7 +1631,7 @@ function where(source: string): string {
   return source === '' ? 'infra (root)' : source;
 }
 
-function readEgress(tree: InfraTree): EgressReading {
+function readEgress(tree: InfraTree, ports: readonly number[] = SUBMISSION_PORTS): EgressReading {
   const reading: EgressReading = { rules: [], denying: [], targetSubnets: [], routeTables: [] };
   const modules: [string, InfraTree['root']][] = [['', tree.root], ...tree.children];
   for (const [source, module] of modules) {
@@ -1645,7 +1650,7 @@ function readEgress(tree: InfraTree): EgressReading {
             : [];
       for (const [label, body] of rules) {
         reading.rules.push(label);
-        if (blocksSubmission(body)) reading.denying.push(label);
+        if (blocksOutbound(body, ports)) reading.denying.push(label);
       }
       const subnets: [string | undefined, HclBody][] =
         type === VNET
@@ -1811,5 +1816,24 @@ describe('infra: the egress reading is not vacuous (self-test over inline HCL, 0
       'infra (root): container-apps',
       'infra (root): cloud-shell',
     ]);
+  });
+});
+
+/*
+ * `004` task 9.3 (design D1, D11): the worker calls `api.github.com` and nothing calls the worker.
+ * The network does not limit the egress of the Container Apps subnet by name (`046`), so the list of
+ * hosts is of the code; the database, the vault and the collector already admit that whole subnet
+ * (TAYZU_NET_002, TAYZU_NET_004 and TAYZU_NET_007 above).
+ */
+describe('infra: the network of the integrations worker (004 task 9.3)', () => {
+  it('What the worker can reach: the subnet of the apps, with 443, 5432 and no route that takes it away', () => {
+    // The worker takes the network of its environment, the one of the API.
+    const worker = appBlock(containersModule(), WORKER_APP);
+    expect(attribute(worker.body, 'container_app_environment_id')?.source).toBe(
+      'azurerm_container_app_environment.this.id',
+    );
+    const reading = readEgress(loadInfraTree(), [443, 5432]);
+    expect(reading.denying, 'NSG rules that deny outbound TCP 443 or 5432').toEqual([]);
+    expect(reading.routeTables).toEqual([]);
   });
 });

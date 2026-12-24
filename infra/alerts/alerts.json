@@ -562,6 +562,36 @@
       "reads_workload": true
     },
     {
+      "name": "integrations-queue-age",
+      "gate": "004-INTEGRATIONS",
+      "severity": 2,
+      "kind": "scheduled_query",
+      "query": "integrations-queue-age.kql",
+      "frequency": "PT5M",
+      "window": "PT15M",
+      "operator": "GreaterThan",
+      "threshold": 900,
+      "action_group": "environment",
+      "signals": ["tayzu.integrations.queue.age"],
+      "measure_column": "OldestSeconds"
+    },
+    {
+      "name": "integrations-worker-telemetry-absent",
+      "gate": "004-INTEGRATIONS",
+      "severity": 2,
+      "kind": "scheduled_query",
+      "query": "integrations-worker-telemetry-absent.kql",
+      "frequency": "PT5M",
+      "window": "PT15M",
+      "operator": "LessThan",
+      "threshold": 1,
+      "action_group": "environment",
+      "signals": [],
+      "measure_column": "WorkerSignals",
+      "reads_workload": true,
+      "reads_integrations_worker": true
+    },
+    {
       "name": "platform-api-restarts",
       "gate": "Platform",
       "severity": 2,

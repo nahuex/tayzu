@@ -301,6 +301,8 @@ export function scenarios(
           ...ROOT_SENTINELS,
           public_host_name: host,
           workload_secrets_ready: gate,
+          // `004` task 9.3: the worker of integrations and its alerts need both switches.
+          github_app_enabled: gate,
         },
       })),
     ),

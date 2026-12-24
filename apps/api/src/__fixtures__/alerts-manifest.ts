@@ -69,6 +69,7 @@ import * as authContract from '../../../../packages/auth/src/telemetry/contract.
 import * as identityContract from '../../../../packages/auth/src/telemetry/identity-contract.js';
 import * as authzContract from '../../../../packages/authz/src/telemetry/contract.js';
 import * as catalogContract from '../../../../packages/catalog/src/telemetry/contract.js';
+import * as integrationsContract from '../../../../packages/integrations/src/telemetry/contract.js';
 
 export const MANIFEST_FILE = 'alerts.json';
 
@@ -221,6 +222,16 @@ function authOrAuthzNames(contract: typeof authContract | typeof authzContract):
   ];
 }
 
+function integrationsNames(): string[] {
+  const { SPANS, METRICS, LOG_EVENTS } = integrationsContract;
+  return [
+    ...namesOf(SPANS, METRICS, LOG_EVENTS),
+    ...SPANS.flatMap((span) => span.requiredAttributes),
+    ...METRICS.flatMap((metric) => metric.attributes),
+    ...LOG_EVENTS.flatMap((event) => event.attributes),
+  ];
+}
+
 function identityNames(): string[] {
   const { IDENTITY_SPANS, IDENTITY_METRICS, IDENTITY_LOG_EVENTS, IDENTITY_ATTRIBUTE_VALUES } =
     identityContract;
@@ -241,7 +252,7 @@ function identityNames(): string[] {
   ];
 }
 
-/** The four contract modules D11 names, each with the names it declares. */
+/** The four contract modules D11 names and the one of `004`, each with the names it declares. */
 export const CONTRACT_MODULES: readonly ContractModule[] = [
   { path: 'packages/catalog/src/telemetry/contract.ts', names: new Set(catalogNames()) },
   {
@@ -255,6 +266,10 @@ export const CONTRACT_MODULES: readonly ContractModule[] = [
   {
     path: 'packages/authz/src/telemetry/contract.ts',
     names: new Set(authOrAuthzNames(authzContract)),
+  },
+  {
+    path: 'packages/integrations/src/telemetry/contract.ts',
+    names: new Set(integrationsNames()),
   },
 ];
 

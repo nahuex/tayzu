@@ -317,3 +317,47 @@ variable "email_provider_failure_threshold" {
     error_message = "email_provider_failure_threshold must be a positive whole number of failures (050 Observability contract, Q30)."
   }
 }
+
+# ---- The GitHub App (`004` D2, D11) ----
+
+variable "github_app_enabled" {
+  description = "The environment has the GitHub App: creates the integrations worker and gives the API the App's variables. Off by default and committed in each variables file; only a reviewed pull request that also changes the environment's declared stage turns it on, after the App is registered and its secrets are in Key Vault, and never before workload_secrets_ready (`004` D11)."
+  type        = bool
+  default     = false
+}
+
+variable "github_app_id" {
+  description = "The GitHub App's id, GITHUB_APP_ID of the API and of the integrations worker (`004` D11). Never committed: supplied as TF_VAR_github_app_id; empty while github_app_enabled is off."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = !var.github_app_enabled || can(regex("^[0-9]+$", var.github_app_id))
+    error_message = "github_app_id must be the numeric id of the GitHub App when github_app_enabled is on (004 design D11)."
+  }
+}
+
+variable "github_app_slug" {
+  description = "The GitHub App's slug, the last part of its address in GitHub, the API's GITHUB_APP_SLUG (`004` D2). Never committed: supplied as TF_VAR_github_app_slug; empty while github_app_enabled is off."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = !var.github_app_enabled || can(regex("^[a-z0-9][a-z0-9-]*$", var.github_app_slug))
+    error_message = "github_app_slug must be the slug of the GitHub App, lowercase letters, digits and hyphens, when github_app_enabled is on (004 design D2)."
+  }
+}
+
+variable "github_app_client_id" {
+  description = "The GitHub App's OAuth client id, the API's GITHUB_APP_CLIENT_ID (`004` D2). Never committed: supplied as TF_VAR_github_app_client_id; empty while github_app_enabled is off."
+  type        = string
+  default     = ""
+  nullable    = false
+
+  validation {
+    condition     = !var.github_app_enabled || can(regex("^[A-Za-z0-9._-]+$", var.github_app_client_id))
+    error_message = "github_app_client_id must be the client id of the GitHub App when github_app_enabled is on (004 design D2)."
+  }
+}

@@ -1,0 +1,8 @@
+// 004 (Risks, Sev 2): no telemetry from the worker of integrations in the window (PT15M, evaluated
+// every PT5M). Its service.name lands in AppRoleName, and one replica always runs, so silence
+// means that it is stopped or that its telemetry is lost. A stopped worker also reports no age of
+// the queue, so integrations-queue-age cannot see it. Nothing is lost: the work waits. The rule
+// fires when the count is below one; the result is a single count.
+union AppRequests, AppTraces, AppMetrics
+| where AppRoleName == "tayzu-integrations-worker"
+| summarize WorkerSignals = count()

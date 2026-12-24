@@ -27,7 +27,8 @@
  *   `048-Q41` (Q98; this change has a Q41 of its own); "Platform" is `Platform`; every other
  *   gate is written as in the table (`G7` ... `G13`, `H2`, `N16`, `D8`, `Q44`). The two
  *   rules of `050`'s "Observability contract" (its "Alert rules" table names no gate) are the
- *   gate `050-EMAIL`.
+ *   gate `050-EMAIL`, and the two of the integrations worker (`004` task 9.3) are the gate
+ *   `004-INTEGRATIONS`.
  * - `query_time_range_override` (optional, scheduled queries only): the rule's query time
  *   range when it differs from its window (Q97: the CSP rule's `P2D`), an ISO 8601 duration the
  *   provider accepts (`PT5M` ... `PT6H`, `P1D`, `P2D`), not shorter than the window.
@@ -82,6 +83,7 @@ import * as authContract from '../../../../packages/auth/src/telemetry/contract.
 import * as identityContract from '../../../../packages/auth/src/telemetry/identity-contract.js';
 import * as authzContract from '../../../../packages/authz/src/telemetry/contract.js';
 import * as catalogContract from '../../../../packages/catalog/src/telemetry/contract.js';
+import * as integrationsContract from '../../../../packages/integrations/src/telemetry/contract.js';
 import { telemetryNamesIn, type AlertDefinition, type AlertsDirectory } from './alerts-manifest.js';
 import { kqlTables } from './kql-tables.js';
 
@@ -104,6 +106,7 @@ export const GATE_IDS = [
   'Q44',
   'Platform',
   '050-EMAIL',
+  '004-INTEGRATIONS',
 ] as const;
 
 export type GateId = (typeof GATE_IDS)[number];
@@ -185,6 +188,13 @@ export const EMAIL_PROVIDER_ALERTS = {
 export const EMAIL_FAILURE_THRESHOLD_VARIABLE = 'email_provider_failure_threshold';
 /** The orchestrator default of the threshold (tuned in `049`). */
 export const EMAIL_FAILURE_THRESHOLD_DEFAULT = 5;
+
+/** `004` task 9.3: how long the oldest run or event waits, and the silence of the worker. */
+export const INTEGRATIONS_QUEUE_AGE = 'tayzu.integrations.queue.age';
+export const INTEGRATIONS_ALERTS = {
+  queueAge: 'integrations-queue-age',
+  telemetryAbsent: 'integrations-worker-telemetry-absent',
+} as const;
 
 /** The actor attribute key of `auth.security.active_organization_rejected` (G13, Q98). */
 export const ACTOR_ATTRIBUTE: string = (() => {
@@ -550,6 +560,27 @@ export const GATE_ROWS: readonly GateRow[] = [
     ],
   },
   // `050` "Observability contract", "Alert rules": the two rules on the SMTP adapter's counter.
+  {
+    id: '004 queue age',
+    gate: '004-INTEGRATIONS',
+    severity: 2,
+    condition: `${INTEGRATIONS_QUEUE_AGE} over 15 minutes, for runs or for events`,
+    window: 'PT15M',
+    requirements: eachOf(INTEGRATIONS_QUEUE_AGE),
+  },
+  {
+    id: '004 worker telemetry absent',
+    gate: '004-INTEGRATIONS',
+    severity: 2,
+    condition: 'no telemetry from the service.name of the worker for 15 min',
+    window: 'PT15M',
+    requirements: [
+      {
+        label: 'the service.name of the worker',
+        anyOf: [{ kind: 'mentions', text: '"tayzu-integrations-worker"' }],
+      },
+    ],
+  },
   {
     id: '050 email provider authentication or TLS',
     gate: '050-EMAIL',
@@ -950,20 +981,22 @@ function names(list: readonly { readonly name: string }[]): string[] {
   return list.map(({ name }) => name);
 }
 
-/** Every log event name the four contract modules declare. */
+/** Every log event name the five contract modules declare. */
 export const LOG_EVENT_NAMES: ReadonlySet<string> = new Set([
   ...names(catalogContract.LOG_EVENTS),
   ...names(authContract.LOG_EVENTS),
   ...names(authzContract.LOG_EVENTS),
   ...names(identityContract.IDENTITY_LOG_EVENTS),
+  ...names(integrationsContract.LOG_EVENTS),
 ]);
 
-/** Every metric name the four contract modules declare. */
+/** Every metric name the five contract modules declare. */
 export const METRIC_NAMES: ReadonlySet<string> = new Set([
   ...names(catalogContract.METRICS),
   ...names(authContract.METRICS),
   ...names(authzContract.METRICS),
   ...names(identityContract.IDENTITY_METRICS),
+  ...names(integrationsContract.METRICS),
 ]);
 
 /** `Properties["event.name"]` (Q95), with either quote. */

@@ -39,7 +39,7 @@
  *     `anonymous_pull_enabled = false`, `public_network_access_enabled = true` (Q39), its
  *     name `tayzu${var.environment}acr` passed from the root, its location the root region
  *     (`TAYZU_NET_006` of `infra-network.test.ts` covers the location of every resource);
- *   - `azurerm_user_assigned_identity.workload`, `for_each` over the ten workload names, each
+ *   - `azurerm_user_assigned_identity.workload`, `for_each` over the eleven workload names, each
  *     named `tayzu-<name>-id`;
  *   - `azurerm_role_assignment.acr_pull`, `for_each` over the same names, `AcrPull`, scope
  *     `azurerm_container_registry.this.id`, principal
@@ -58,8 +58,8 @@
  * - Not vacuous: `TAYZU_ACR_001` evaluates exactly the one registry; `TAYZU_ACR_002`
  *   evaluates exactly one `AcrPush` assignment, `acr_push` ("its one push assignment": YAML
  *   cannot count, so this file counts the `AcrPush` assignments the policy evaluates);
- *   `TAYZU_ACR_003` passes exactly the ten `acr_pull` instances, each naming its identity's
- *   `principal_id`, and the assignments scoped to the registry are exactly those ten and
+ *   `TAYZU_ACR_003` passes exactly the eleven `acr_pull` instances, each naming its identity's
+ *   `principal_id`, and the assignments scoped to the registry are exactly those eleven and
  *   `acr_push`.
  * - "From a variable", which a value check cannot see (an unset variable renders as unknown,
  *   and Checkov reports nothing for a condition on it): each environment is scanned again
@@ -159,6 +159,8 @@ const WORKLOADS: readonly string[] = [
   'purge-warning',
   'rate-limit-prune',
   'orphan-marker-check',
+  // `004` task 9.3.
+  'integrations-worker',
 ];
 
 const REGISTRY = `module.identities.${REGISTRY_TYPE}.this`;
@@ -841,7 +843,7 @@ describe('infra: pull only by the workload identities, and no other role on the 
   );
 
   it.each(environmentNames)(
-    '%s: the role assignments on the registry are exactly the ten AcrPull and the one AcrPush',
+    '%s: the role assignments on the registry are exactly the eleven AcrPull and the one AcrPush',
     (environment) => {
       const outcome = outcomeOf(envRuns(environment).real, 'TAYZU_ACR_003');
       expect(
@@ -1167,7 +1169,7 @@ describe('infra: the registry policies are not vacuous (self-tests over __fixtur
     expect(text).toContain(`value: '${SENTINEL_REGISTRY_NAME}'`);
   });
 
-  it('the name probe allows exactly the ten workloads of D5 and D19', () => {
+  it('the name probe allows exactly the ten workloads of D5 and D19 and the integrations worker', () => {
     const text = readFileSync(join(NAME_CHECKS_DIR, `${NAME_PROBE}.yaml`), 'utf8');
     expect(text).toContain(`id: '${NAME_PROBE}'`);
     const alternation = /\^tayzu-\(([^)]*)\)-id\$/.exec(text)?.[1] ?? '';

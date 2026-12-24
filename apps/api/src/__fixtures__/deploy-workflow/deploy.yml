@@ -144,6 +144,9 @@ jobs:
     if: always() && vars.TAYZU_DEPLOY_ENABLED == 'true' && needs.images.result != 'failure' && needs.images.result != 'cancelled' && (github.event_name == 'pull_request' || github.ref == 'refs/heads/master') && (github.event_name == 'pull_request' || (inputs.scope == 'full' && needs.images.result == 'success') || (inputs.scope == 'infrastructure' && needs.images.result == 'skipped'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # 004 D11: the release has no checkout, so the plan reads the switch it plans with.
+    outputs:
+      github_app_enabled: ${{ steps.switches.outputs.github_app_enabled }}
     environment: plan-${{ inputs.environment || 'sandbox' }}
     permissions:
       contents: read
@@ -168,6 +171,10 @@ jobs:
       TF_VAR_email_spf_include: ${{ vars.TF_VAR_EMAIL_SPF_INCLUDE }}
       TF_VAR_email_dkim_records: ${{ vars.TF_VAR_EMAIL_DKIM_RECORDS }}
       TF_VAR_email_domain_verification_values: ${{ vars.TF_VAR_EMAIL_DOMAIN_VERIFICATION_VALUES }}
+      # 004 D11: the ids of the GitHub App, empty in an environment without it.
+      TF_VAR_github_app_id: ${{ vars.TF_VAR_GITHUB_APP_ID }}
+      TF_VAR_github_app_slug: ${{ vars.TF_VAR_GITHUB_APP_SLUG }}
+      TF_VAR_github_app_client_id: ${{ vars.TF_VAR_GITHUB_APP_CLIENT_ID }}
       TF_VAR_alert_owner_email: ${{ secrets.TF_VAR_ALERT_OWNER_EMAIL }}
       TF_VAR_alert_gsoc_email: ${{ secrets.TF_VAR_ALERT_GSOC_EMAIL }}
       TF_VAR_monthly_budget_amount: ${{ secrets.TF_VAR_MONTHLY_BUDGET_AMOUNT }}
@@ -283,6 +290,14 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Read whether the environment has the GitHub App
+        id: switches
+        shell: bash
+        run: |
+          set -euo pipefail
+          enabled="$(jq --raw-output '.github_app_enabled // false' "infra/environments/${TARGET_ENVIRONMENT}.tfvars.json")"
+          echo "github_app_enabled=$enabled" >> "$GITHUB_OUTPUT"
+
       - name: Upload the encrypted plan file
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -353,7 +368,7 @@ jobs:
 
   release:
     name: Release
-    needs: [apply, images]
+    needs: [apply, images, plan]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && vars.TAYZU_DEPLOY_ENABLED == 'true' && !cancelled() && needs.apply.result == 'success' && needs.images.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -369,6 +384,8 @@ jobs:
       APP_DIGEST: ${{ needs.images.outputs.app_digest }}
       SIDECAR_DIGEST: ${{ needs.images.outputs.sidecar_digest }}
       COLLECTOR_DIGEST: ${{ needs.images.outputs.collector_digest }}
+      # 004 D11: 'true' in an environment with the worker of integrations.
+      WORKER_ENABLED: ${{ needs.plan.outputs.github_app_enabled }}
     steps:
       - name: Azure login (OIDC, the release identity)
         uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
@@ -412,6 +429,14 @@ jobs:
             --output yaml > "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
           yq -i '(.properties.template.containers[] | select(.name == "otel-collector")).image = strenv(COLLECTOR_IMAGE)' \
             "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
+          if [ "$WORKER_ENABLED" = 'true' ]; then
+            az containerapp show --name tayzu-integrations-worker --resource-group "$RESOURCE_GROUP" \
+              --output yaml > "$RUNNER_TEMP/revisions/tayzu-integrations-worker.yaml"
+            yq -i '(.properties.template.containers[] | select(.name == "integrations-worker")).image = strenv(APP_IMAGE)' \
+              "$RUNNER_TEMP/revisions/tayzu-integrations-worker.yaml"
+            yq -i '(.properties.template.containers[] | select(.name == "cerbos")).image = strenv(SIDECAR_IMAGE)' \
+              "$RUNNER_TEMP/revisions/tayzu-integrations-worker.yaml"
+          fi
           for file in "$RUNNER_TEMP"/revisions/*.yaml; do
             yq -i 'del(.properties.configuration.secrets) |
               del(.id) | del(.type) | del(.systemData) | del(.resourceGroup) |
@@ -462,6 +487,15 @@ jobs:
           set -euo pipefail
           az containerapp update --name tayzu-otel-collector --resource-group "$RESOURCE_GROUP" --output none \
             --yaml "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
+
+      # 004 D11: the same image as the API, after the migration.
+      - name: Update the worker of integrations
+        if: needs.plan.outputs.github_app_enabled == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          az containerapp update --name tayzu-integrations-worker --resource-group "$RESOURCE_GROUP" --output none \
+            --yaml "$RUNNER_TEMP/revisions/tayzu-integrations-worker.yaml"
 
       - name: Update the API revision
         shell: bash

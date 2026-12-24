@@ -101,7 +101,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [x] 9.1 The entry point: start, stop without losing work, health. Verify: a stop in the middle of a run, a mapping that
       changed during a run, and that an idle evaluator lets the process end.
 - [x] 9.2 The telemetry contract. Verify: `otel-smoke-check`, and that no value of a tenant reaches it.
-- [ ] 9.3 Container App, identity, role, secrets and alert of the age of the queue, in OpenTofu. Verify: "What the worker
+- [x] 9.3 Container App, identity, role, secrets and alert of the age of the queue, in OpenTofu. Verify: "What the worker
       can reach", `infra` tests and Checkov with no new exception.
 
 ### 10. The page (D12)
