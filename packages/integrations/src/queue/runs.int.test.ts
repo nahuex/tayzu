@@ -299,9 +299,12 @@ describe('a run that goes back until a time (design D7, Q15)', () => {
 });
 
 describe('the turns of the tenants (design D7, Q15)', () => {
-  /** Another integration of the tenant, whose run ended `minutesAgo`. */
-  async function finished(tenantId: string, minutesAgo: number): Promise<void> {
-    const at = before(NOW, minutes(minutesAgo));
+  /** A run of another integration of the tenant, which is ready since `minutesAgo`. */
+  const another = async (tenantId: string, minutesAgo: number): Promise<string> =>
+    db.run(await db.integration({ tenantId }), { createdAt: before(NOW, minutes(minutesAgo)) });
+
+  /** A run of the tenant that ended, whoever took it. */
+  async function finished(tenantId: string, at: Date): Promise<void> {
     await db.run(await db.integration({ tenantId }), {
       state: 'succeeded',
       createdAt: at,
@@ -309,17 +312,55 @@ describe('the turns of the tenants (design D7, Q15)', () => {
     });
   }
 
-  it('the tenant whose last run ended longest ago goes first, and before all one with none', async () => {
-    const recent = await ready(30);
-    await finished(recent.tenantId, 600);
-    await finished(recent.tenantId, 1);
-    const earlier = await ready(5);
-    await finished(earlier.tenantId, 60);
-    const never = await ready(1);
+  it('a tenant not taken yet goes first, then the one taken longest ago, then the oldest run', async () => {
+    const first = await ready(30);
+    const second = await ready(20);
+    const taken = [await take(), await take()];
+    expect(taken.map(({ id }) => id)).toEqual([first.runId, second.runId]);
+    // They end in the other order, and what is stored of a tenant does not count.
+    for (const run of taken.reverse()) {
+      clock.at = after(clock.at, 1_000);
+      await worker.finish(run, 'succeeded');
+    }
+    const secondAgain = await another(second.tenantId, 15);
+    const firstAgain = await another(first.tenantId, 10);
+    const older = await ready(5);
+    const newer = await ready(1);
+    await finished(older.tenantId, after(clock.at, 1_000));
 
-    const order = [(await take()).id, (await take()).id, (await take()).id];
+    const order = [await take(), await take(), await take(), await take()];
 
-    expect(order).toEqual([never.runId, earlier.runId, recent.runId]);
+    expect(order.map(({ id }) => id)).toEqual([older.runId, newer.runId, firstAgain, secondAgain]);
+  });
+
+  it('a tenant that disconnects and connects again does not go before the others', async () => {
+    const busy = await ready(30);
+    const other = await ready(1);
+    await finished(other.tenantId, before(NOW, minutes(600)));
+    const run = await take();
+    expect(run.id).toBe(busy.runId);
+    await worker.finish(run, 'failed', 'sync_too_long');
+    await db.deleteIntegration(busy);
+    const again = await another(busy.tenantId, 20);
+
+    const order = [await take(), await take()];
+
+    expect(order.map(({ id }) => id)).toEqual([other.runId, again]);
+  });
+
+  it('a tenant whose run was postponed does not go before the others', async () => {
+    const busy = await ready(30);
+    const other = await ready(1);
+    await finished(other.tenantId, before(NOW, minutes(600)));
+    const run = await take();
+    expect(run.id).toBe(busy.runId);
+    const until = after(NOW, minutes(1));
+    await worker.postponeRun(run, until);
+    clock.at = until;
+
+    const order = [await take(), await take()];
+
+    expect(order.map(({ id }) => id)).toEqual([other.runId, busy.runId]);
   });
 
   it('a tenant with three integrations does not go three times before another tenant', async () => {
@@ -604,8 +645,9 @@ describe('4.2 one run at a time, and the oldest first', () => {
     const newer = await ready(1);
     loseTheLease();
 
-    expect((await take()).id).toBe(oldest.runId);
-    expect((await take()).id).toBe(newer.runId);
+    // For a worker that took nothing yet: the first one gave a turn to that tenant.
+    expect((await take(otherWorker)).id).toBe(oldest.runId);
+    expect((await take(otherWorker)).id).toBe(newer.runId);
   });
 
   describe('a request wakes the workers', () => {

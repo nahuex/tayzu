@@ -34,7 +34,7 @@ export interface ProcessEventsOptions {
   readonly pool: Pool;
   readonly leaseMs: number;
   readonly signal: AbortSignal;
-  /** True when its time is over: other tenants wait for it. It is not for the event under way. */
+  /** True when its time is over: other tenants wait for it. */
   readonly deadline: () => boolean;
   /** An error that is not of the source or of the mapping. Its events are tried again. */
   readonly onUnexpected?: (error: unknown) => void;
@@ -43,6 +43,9 @@ export interface ProcessEventsOptions {
 
 /** The batch was lost, its organization is being deleted, or the worker stops. */
 class BatchStopped extends Error {}
+
+/** The time ended in the middle of an event. It counts as a failed try, or it could go on for ever. */
+class EventTooLong extends Error {}
 
 /** What is left goes back to the queue. */
 class BatchPostponed extends Error {
@@ -151,7 +154,11 @@ export async function processEvents(
         if (error instanceof SourceError && error.retryAt !== undefined) {
           throw new BatchPostponed(error.retryAt);
         }
-        if (!(error instanceof SourceError || error instanceof MappingError)) {
+        if (!(
+          error instanceof SourceError ||
+          error instanceof MappingError ||
+          error instanceof EventTooLong
+        )) {
           // Nothing is wrong when the integration was disconnected meanwhile.
           await checkpoint();
           options.onUnexpected?.(error);
@@ -170,6 +177,10 @@ export async function processEvents(
         return;
       }
       await checkpoint();
+      const stopIfEnded = (): void => {
+        stopIfAborted();
+        if (options.deadline()) throw new EventTooLong();
+      };
       const context = integrationPrincipal(integration);
       const objects = createObjectWriter({
         evaluator,
@@ -177,10 +188,11 @@ export async function processEvents(
         record: await openRecord({ pool, context }),
         // Nobody reads it: a problem of one object is in the report of the next full sync.
         report: new ReportBuilder(options.onCount),
-        stopIfAborted,
+        stopIfAborted: stopIfEnded,
         checkpoint,
       });
       for (const resource of resources) {
+        stopIfEnded();
         try {
           await objects.write(resource, page.objects);
         } catch (error: unknown) {

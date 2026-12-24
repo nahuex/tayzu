@@ -87,7 +87,8 @@ The limits of a mapping are in [Mapping](mapping.md#limits).
   minutes, and it has to fit in the requests that GitHub allows in an hour: about
   4,000 repositories with the default mapping. A larger one brings what it
   reached and deletes nothing. The limits keep one organization from holding back
-  the others.
+  the others, which can still wait up to 30 minutes for each organization with a
+  very long sync.
 - **The members of a team change with the next full sync.** The App does not receive
   the events of the members.
 - **A personal account has no teams.**

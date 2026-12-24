@@ -181,6 +181,58 @@ describe('taking a batch of events', () => {
   });
 });
 
+describe('the turns of the tenants (design D7, Q15)', () => {
+  it('a tenant with many old events does not take the turn of another one', async () => {
+    const busy = await db.integration();
+    const other = await db.integration();
+    await Promise.all(
+      Array.from({ length: 120 }, (_, index) => received(busy.externalId, 200 - index)),
+    );
+    const otherEvent = await received(other.externalId, 1);
+    const options = { ...BATCH, limit: 50 };
+
+    const first = await take(worker, options);
+    expect(first).toMatchObject({ tenantId: busy.tenantId });
+    expect(first.events).toHaveLength(50);
+    for (const event of first.events) await worker.finishEvent(event);
+
+    expect(ids(await take(worker, options))).toEqual([otherEvent]);
+    const third = await take(worker, options);
+    expect(third).toMatchObject({ tenantId: busy.tenantId });
+    expect(third.events).toHaveLength(50);
+  });
+
+  it('the turn is of the tenant, not of each of its installations', async () => {
+    const busy = await db.integration();
+    const second = await db.integration({ tenantId: busy.tenantId });
+    const other = await db.integration();
+    const busyEvent = await received(busy.externalId, 9);
+    const secondEvent = await received(second.externalId, 8);
+    const otherEvent = await received(other.externalId, 1);
+
+    const order = [ids(await take()), ids(await take()), ids(await take())];
+
+    expect(order).toEqual([[busyEvent], [otherEvent], [secondEvent]]);
+  });
+
+  it('the turns of the events are not those of the runs', async () => {
+    const busy = await db.integration();
+    const other = await db.integration();
+    const one = { ...BATCH, limit: 1 };
+    for (const minutesAgo of [9, 8]) await received(busy.externalId, minutesAgo);
+    await received(other.externalId, 1);
+    await db.run(busy, { createdAt: before(NOW, minutes(9)) });
+    await db.run(other, { createdAt: before(NOW, minutes(1)) });
+
+    const batch = await take(worker, one);
+    expect(batch.tenantId).toBe(busy.tenantId);
+    for (const event of batch.events) await worker.finishEvent(event);
+
+    expect(await worker.takeRun({ leaseMs: LEASE_MS })).toMatchObject({ tenantId: busy.tenantId });
+    expect((await take(worker, one)).tenantId).toBe(other.tenantId);
+  });
+});
+
 describe('ending an event', () => {
   it('The same delivery twice: a processed event stays stored and is not taken again', async () => {
     const { externalId } = await db.integration();

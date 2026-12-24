@@ -11,6 +11,8 @@ import type { EntityProblem, ReportBuilder } from './report.js';
 import { writeEntity, type EntityWriter, type MissingTargets } from './write-entity.js';
 
 const BATCH_SIZE = 100;
+/** What waits for its targets is in memory for the whole run, so it has a limit (D4). */
+export const MAX_WAITING_BYTES = 4 * 1024 * 1024;
 
 export interface ObjectWriterOptions {
   readonly evaluator: Pick<Evaluator, 'evaluate'>;
@@ -21,6 +23,7 @@ export interface ObjectWriterOptions {
   readonly stopIfAborted: () => void;
   /** Throws when the run may not continue. */
   readonly checkpoint: () => Promise<void>;
+  readonly maxWaitingBytes?: number | undefined;
 }
 
 export interface ObjectWriter {
@@ -72,8 +75,21 @@ export function createObjectWriter({
   report,
   stopIfAborted,
   checkpoint,
+  maxWaitingBytes = MAX_WAITING_BYTES,
 }: ObjectWriterOptions): ObjectWriter {
   let waitingForTarget: Waiting[] = [];
+  let waitingBytes = 0;
+
+  /** The next sync writes what does not fit, if its target exists then. */
+  function keepForLater(waiting: Waiting): void {
+    const bytes = Buffer.byteLength(JSON.stringify(waiting.entity));
+    if (waitingBytes + bytes > maxWaitingBytes) {
+      report.entityFailed(waiting.resource, waiting.entity.identifier, waiting.problem);
+      return;
+    }
+    waitingBytes += bytes;
+    waitingForTarget.push(waiting);
+  }
 
   /** Undefined when it can only be written later. */
   async function writeOne(
@@ -153,7 +169,7 @@ export function createObjectWriter({
         if (problems.length === 0) {
           for (const entity of entities) {
             const waiting = await writeOne(resource, entity, seen);
-            if (waiting) waitingForTarget.push(waiting);
+            if (waiting) keepForLater(waiting);
           }
           continue;
         }
@@ -175,6 +191,7 @@ export function createObjectWriter({
       const writeAll = (items: readonly Waiting[]) => writeBatches(items, writeWhole);
       let waiting = await repeatWhileItHelps(waitingForTarget, writeAll);
       waitingForTarget = [];
+      waitingBytes = 0;
 
       const group = waitingForEachOther(waiting);
       if (group.size > 0) {

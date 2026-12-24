@@ -83,7 +83,7 @@ leave); an App per tenant (a private key per tenant to store and rotate).
 - Expressions are the tenant's own and are treated as hostile. They run in a worker thread, one page of objects
   at a time: 5 seconds a page, 1 MiB for the result of an object and 8 MiB for those of a page. Past the time, the thread
   is ended and the resource fails. An object past the 8 MiB is a problem of the sync, as one past its own limit: without
-  the limit of the page, a hundred of them took more memory than the container has.
+  the limit of the page, a hundred of them took more memory than the container has. What waits for a target that does not exist yet has 4 MiB for the whole run; past them the entity is a problem of the sync, and the next one writes it.
 - `env`, `$ENV`, `input`, `inputs`, `input_filename`, `debug`, `stderr`, `halt`, `halt_error`, `import`, `include`,
   `modulemeta` and `get_search_list` are refused when the mapping is saved. `now` stays: Port's examples use it.
 - Each run has its own instance of the module, and an instance that aborts is discarded: its resource fails. A run that
@@ -157,11 +157,11 @@ leave); an App per tenant (a private key per tenant to store and rotate).
   renews; a worker that dies loses the lease and another continues.
 - Before each page and before it deletes, the worker checks that it still has the lease, that the integration exists and
   that the organization is not being deleted.
-- Fair between tenants: at most one run and one batch of events at once for an integration. The next run is of the tenant
-  whose last one ended longest ago, and then the oldest; the next batch is of the installation that waits longest.
+- Fair between tenants: at most one run and one batch of events at once for an integration. The tenants take turns, for the runs and for the events: first those with no turn yet, then the one of longest ago, and of its work the oldest. Each worker keeps its turns in memory, because what is stored of a tenant goes away when it disconnects.
 - **No tenant holds the worker.** It never sleeps for the limit of requests of one: past a minute, the work goes back to the
   queue until the time that GitHub gives, without spending an attempt. A run goes back once and starts again; if it meets
-  the limit a second time, it ends with `source_rate_limited`. A run ends after 30 minutes with `sync_too_long`, and from then on it deletes nothing. A batch of events goes back after 2 minutes, for a minute.
+  the limit a second time, it ends with `source_rate_limited`. A run ends after 30 minutes with `sync_too_long`, and from then on it deletes nothing. A batch of events goes back after 2 minutes, for a minute; the event under way counts a failed try.
+- **Known limit**: a sync can wait up to 30 minutes for each tenant with a very long one. More workers at once shorten it.
 - **Known limit**: a sync has to fit in 30 minutes and in the requests of an hour, about 4,000 repositories with the default
   mapping. A larger one brings what it reached, and never deletes.
 - The worker creates the hourly run of each integration, with some minutes of difference between them.

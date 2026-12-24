@@ -44,12 +44,14 @@ export const isWaiting = (maxAttempts: string): string =>
     and (lease_until is null or lease_until <= ${NOW}))`;
 
 /**
- * The events of the installation that waits longest, or null. A suspended integration too: one
+ * The events of one installation, or null: of a tenant with no turn yet, and then by `past`, and of
+ * the one that waits longest. A suspended integration too: one
  * of its events can say that it is active again.
  */
 export async function takeEvents(
   { pool, time }: QueueContext,
   { leaseMs, limit }: BatchOptions,
+  past: readonly string[],
 ): Promise<EventBatch | null> {
   const now = time();
   return transaction(pool, async (client) => {
@@ -66,10 +68,10 @@ export async function takeEvents(
                  having not coalesce(bool_or(lease_until > ${NOW}), false)) e
              on e.external_id = i.external_id
           where e.since is not null and ${notBeingDeleted('i.tenant_id')}
-          order by e.since
+          order by array_position($3::text[], i.tenant_id) nulls first, e.since
           limit 1
             for no key update of i skip locked`,
-        [now, MAX_ATTEMPTS],
+        [now, MAX_ATTEMPTS, past],
       );
       const [target] = rows;
       if (target === undefined) return null;

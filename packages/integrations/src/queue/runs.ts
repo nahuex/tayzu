@@ -63,12 +63,13 @@ export interface RunRequest {
 }
 
 /**
- * A run that is ready or whose worker died, or null. The tenant whose last run ended longest ago goes
- * first, so one with many integrations, or with long runs, does not hold back the others.
+ * A run that is ready or whose worker died, or null. The tenants with no turn yet go first, and then
+ * by `past`, so one with many integrations, or with long runs, does not hold back the others.
  */
 export async function takeRun(
   { pool, time }: QueueContext,
   { leaseMs }: LeaseOptions,
+  past: readonly string[],
 ): Promise<RunToDo | null> {
   const now = time();
   let died: readonly ObservedRun[] = [];
@@ -96,12 +97,10 @@ export async function takeRun(
             or (r.state = 'running' and r.lease_until <= ${NOW} and r.attempts < $2))
           and i.state = 'active'
           and ${notBeingDeleted('r.tenant_id')}
-        order by (select max(ended.finished_at) from integration_run ended
-                   where ended.tenant_id = r.tenant_id) nulls first,
-              r.created_at
+        order by array_position($3::text[], r.tenant_id) nulls first, r.created_at
         limit 1
           for update of r skip locked`,
-      [now, MAX_ATTEMPTS],
+      [now, MAX_ATTEMPTS, past],
     );
     const [picked] = rows;
     if (picked === undefined) return null;

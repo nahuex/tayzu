@@ -16,6 +16,7 @@ import {
   repository,
   TEAM,
 } from './__fixtures__/sync-world.js';
+import { MAX_WAITING_BYTES } from './write-objects.js';
 
 const world = openSyncWorld();
 
@@ -286,5 +287,88 @@ describe('targets that arrive later (task 6.2)', () => {
       });
     }
     expect(await tenant.identifiers('half')).toEqual([]);
+  });
+});
+
+describe('the limit of what waits for a target (design D4, Q15)', () => {
+  /** A `service` that depends on another one, which is read later. */
+  const DEPENDENTS = {
+    kind: 'pull-request',
+    blueprint: '"service"',
+    title: '.name',
+    properties: { notes: '.notes' },
+    relations: { dependsOn: '.dependsOn' },
+  };
+  const dependent = (name: string, notes = '') => ({ name, notes, dependsOn: 'api' });
+  const targetNotFound = (entity: string) => ({
+    kind: 'pull-request',
+    code: 'target_not_found',
+    blueprint: 'service',
+    entity,
+    field: 'relations.dependsOn',
+  });
+
+  it('is of the whole run and in bytes: what is past it is a problem, and the rest is written', async () => {
+    const tenant = await world.newTenant();
+    const github = await tenant.connect(
+      { ...DEPENDENTS, query: '.name != "three"' },
+      { ...DEPENDENTS, query: '.name == "three"' },
+      REPOSITORIES,
+    );
+    // More than 2,000 bytes each, and fewer than 1,300 characters.
+    const notes = 'ñ'.repeat(1_000);
+    github.source.set(
+      'pull-request',
+      ...['one', 'two', 'three'].map((name) => [dependent(name, notes)]),
+    );
+    github.source.set('repository', [repository('api')]);
+
+    const report = await github.sync({ maxWaitingBytes: 5_000 });
+
+    expect(report).toMatchObject({ state: 'with_problems', problemCount: 1 });
+    expect(report.problems).toEqual([targetNotFound('three')]);
+    expect(countsOf(report, 'pull-request')).toEqual(counts({ created: 2, failed: 1 }));
+    expect(await tenant.identifiers('service')).toEqual(['api', 'one', 'two']);
+    for (const name of ['one', 'two']) {
+      expect((await tenant.find('service', name))?.spec.relations).toEqual({ dependsOn: 'api' });
+    }
+  });
+
+  it('an entity past it was seen: it stays as it was, and what is gone is deleted', async () => {
+    const tenant = await world.newTenant();
+    const github = await tenant.connect(DEPENDENTS, REPOSITORIES);
+    github.source.set('pull-request', [dependent('one'), dependent('gone')]);
+    github.source.set('repository', [repository('api')]);
+    await github.sync();
+    const before = await tenant.find('service', 'one');
+    expect(before).toBeDefined();
+    github.source.set('pull-request', [{ ...dependent('one', 'moved'), dependsOn: 'web' }]);
+    github.source.set('repository', [repository('api'), repository('web')]);
+
+    const report = await github.sync({ maxWaitingBytes: 1 });
+
+    expect(report.problems).toEqual([targetNotFound('one')]);
+    expect(countsOf(report, 'pull-request')).toMatchObject({ updated: 0, failed: 1 });
+    expect(await tenant.find('service', 'one')).toEqual(before);
+    expect(await tenant.identifiers('service')).toEqual(['api', 'one', 'web']);
+  });
+
+  it('is 4 MiB when the run does not say another one', async () => {
+    const tenant = await world.newTenant();
+    const github = await tenant.connect(DEPENDENTS, REPOSITORIES);
+    // 19 of them fit, and the pages are far from their own limit.
+    const notes = 'x'.repeat(220_000);
+    const names = Array.from({ length: 20 }, (_, index) => `large-${String(index + 10)}`);
+    const pages = [0, 10].map((start) =>
+      names.slice(start, start + 10).map((name) => dependent(name, notes)),
+    );
+    github.source.set('pull-request', ...pages);
+    github.source.set('repository', [repository('api')]);
+
+    const report = await github.sync();
+
+    expect(MAX_WAITING_BYTES).toBe(4 * 1024 * 1024);
+    expect(report.problems).toEqual(names.slice(19).map(targetNotFound));
+    expect(countsOf(report, 'pull-request')).toEqual(counts({ created: 19, failed: 1 }));
   });
 });

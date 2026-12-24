@@ -38,6 +38,7 @@ export interface FullSyncOptions {
   /** True when its time is over: other tenants wait for it. */
   readonly deadline: () => boolean;
   readonly onCount?: CountListener;
+  readonly maxWaitingBytes?: number;
 }
 
 class RunStopped extends Error {}
@@ -110,6 +111,7 @@ export async function runFullSync(options: FullSyncOptions): Promise<RunReport> 
       report,
       stopIfAborted: stopIfEnded,
       checkpoint,
+      maxWaitingBytes: options.maxWaitingBytes,
     });
 
     let failed = 0;

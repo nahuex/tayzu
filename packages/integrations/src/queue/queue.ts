@@ -28,6 +28,7 @@ import {
   takeRun,
 } from './runs.js';
 import { clean, requestHourly, requestSync, setState } from './schedule.js';
+import { createTurns, type Turns } from './turns.js';
 
 export type { IntegrationRef, LeaseOptions } from './database.js';
 export type { BatchOptions, EventBatch, RetryAnswer, TakenEvent } from './events.js';
@@ -68,15 +69,26 @@ export interface Queue {
   listen(onWake: () => void): Promise<Listener>;
 }
 
+async function inTurn<Work extends { readonly tenantId: string }>(
+  { past, took }: Turns,
+  take: (past: readonly string[]) => Promise<Work | null>,
+): Promise<Work | null> {
+  const work = await take(past());
+  if (work !== null) took(work.tenantId);
+  return work;
+}
+
+/** One for each worker: it knows whose turn is next. */
 export function createQueue({ pool, now }: QueueOptions): Queue {
   const context: QueueContext = { pool, time: () => now?.() ?? null };
+  const [runTurns, eventTurns] = [createTurns(), createTurns()];
   return {
-    takeRun: (options) => takeRun(context, options),
+    takeRun: (options) => inTurn(runTurns, (past) => takeRun(context, options, past)),
     renew: (run, options) => renew(context, run, options),
     finish: (run, state, reason) => finish(context, run, state, reason),
     release: (run) => release(context, run),
     postponeRun: (run, until) => postponeRun(context, run, until),
-    takeEvents: (options) => takeEvents(context, options),
+    takeEvents: (options) => inTurn(eventTurns, (past) => takeEvents(context, options, past)),
     renewEvents: (batch, options) => renewEvents(context, batch, options),
     finishEvent: (event) => finishEvent(context, event),
     retryEvent: (event) => retryEvent(context, event),

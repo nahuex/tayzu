@@ -122,6 +122,7 @@ ones. When they are many, it [asks first](operations.md#accept-the-deletions).
 | Time for one page of objects, for each resource | 5 seconds                    |
 | Result of one object                            | 1 MiB                        |
 | Results of a page of objects                    | 8 MiB                        |
+| Entities that wait for the target of a relation | 4 MiB in a sync              |
 
 An expression cannot read the environment, files or other inputs. These functions
 are refused: `env`, `$ENV`, `input`, `inputs`, `input_filename`, `debug`, `stderr`,

@@ -7,7 +7,7 @@ import type { EntityService } from '@tayzu/catalog';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { SourceError } from '../adapters/types.js';
-import { mappingInput } from '../mapping/__fixtures__/mapping.js';
+import { mappingInput, type ResourceParts } from '../mapping/__fixtures__/mapping.js';
 import type { Evaluator } from '../mapping/evaluator.js';
 import { MappingError } from '../mapping/jq-thread.js';
 import {
@@ -87,6 +87,7 @@ interface ProcessOptions {
   readonly queue?: Queue;
   /** True when its time is over. */
   readonly deadline?: () => boolean;
+  readonly onUnexpected?: (error: unknown) => void;
 }
 
 /** Takes the events that wait and processes them, as the worker does. */
@@ -106,6 +107,7 @@ async function processNext(
     leaseMs,
     signal: options.signal ?? new AbortController().signal,
     deadline: options.deadline ?? (() => false),
+    ...(options.onUnexpected && { onUnexpected: options.onUnexpected }),
   });
 }
 
@@ -709,6 +711,83 @@ describe('a batch that goes back (design D7, Q15)', () => {
     expect(one?.getTime()).toBeGreaterThanOrEqual(startedAt + minutes(1));
     expect(one?.getTime()).toBeLessThanOrEqual(Date.now() + minutes(1));
     expect(source.read).toHaveLength(1);
+  });
+
+  describe('its time is over during an event', () => {
+    const SEVERAL = {
+      ...REPOSITORY_BY_NAME,
+      itemsToParse: '[range(3)]',
+      identifier: '"\\(.name)-\\(.item)"',
+    };
+
+    /** Three events, each of its own repository. The first one is of `api`. */
+    async function threeEvents(...resources: readonly ResourceParts[]) {
+      const { tenant, github } = await connected({ mapping: mappingInput(...resources) });
+      const ids = await receive(
+        ...['api', 'web', 'docs'].map((name) =>
+          world.stub.repositoryEvent('created', world.stub.addRepository(github.account, { name })),
+        ),
+      );
+      return { tenant, github, ids };
+    }
+
+    /** The first one failed once, and the others only wait for a minute. */
+    async function expectToGoBack(ids: readonly string[], startedAt: number): Promise<void> {
+      expect(await progressOf(ids)).toEqual([1, 0, 0]);
+      const [underWay, one, other] = await notBefore(ids);
+      expect(underWay).toEqual(after(clock.at, 30_000));
+      expect(one).toEqual(other);
+      expect(one?.getTime()).toBeGreaterThanOrEqual(startedAt + minutes(1));
+      expect(one?.getTime()).toBeLessThanOrEqual(Date.now() + minutes(1));
+      expect(source.read).toHaveLength(1);
+    }
+
+    it('stops between two writes of one object, and that event is tried again', async () => {
+      const { tenant, github, ids } = await threeEvents(SEVERAL);
+      let isOver = false;
+      const onUnexpected = vi.fn();
+      const startedAt = Date.now();
+
+      await processNext(github, {
+        deadline: () => isOver,
+        onUnexpected,
+        entities: {
+          ...world.entities,
+          create: async (...args) => {
+            const created = await world.entities.create(...args);
+            isOver = true;
+            return created;
+          },
+        },
+      });
+
+      expect(await tenant.identifiers(REPOSITORY)).toEqual(['api-0']);
+      await expectToGoBack(ids, startedAt);
+      expect(onUnexpected).not.toHaveBeenCalled();
+
+      clock.at = after(clock.at, LONG_WAIT_MS);
+      await processNext(github);
+      expect(await progressOf(ids)).toEqual(['done', 'done', 'done']);
+      expect(await tenant.identifiers(REPOSITORY)).toHaveLength(9);
+    });
+
+    it('stops before the next resource, also after one that failed', async () => {
+      const { tenant, github, ids } = await threeEvents(REPOSITORY_BY_NAME, SEVERAL);
+      let isOver = false;
+      const onUnexpected = vi.fn();
+      const evaluate = vi.fn<Evaluator['evaluate']>(() => {
+        isOver = true;
+        return Promise.reject(new MappingError('mapping_timeout'));
+      });
+      const startedAt = Date.now();
+
+      await processNext(github, { deadline: () => isOver, onUnexpected, evaluator: { evaluate } });
+
+      expect(evaluate).toHaveBeenCalledTimes(1);
+      expect(await tenant.events()).toEqual([]);
+      await expectToGoBack(ids, startedAt);
+      expect(onUnexpected).not.toHaveBeenCalled();
+    });
   });
 });
 

@@ -79,6 +79,8 @@ export interface SyncOptions {
   readonly mayWait?: boolean;
   /** True when its time is over. */
   readonly deadline?: () => boolean;
+  /** Of what waits for a target, in the whole run. The default of the sync when absent. */
+  readonly maxWaitingBytes?: number;
   readonly signal?: AbortSignal;
   readonly entities?: EntityService;
   readonly evaluator?: Evaluator;
@@ -181,6 +183,9 @@ export function openSyncWorld() {
           mayContinue: () => Promise.resolve(mayContinue()),
           mayWait: options.mayWait ?? false,
           deadline: options.deadline ?? (() => false),
+          ...(options.maxWaitingBytes !== undefined && {
+            maxWaitingBytes: options.maxWaitingBytes,
+          }),
           signal: options.signal ?? new AbortController().signal,
         });
       },
