@@ -229,7 +229,7 @@
       "more": "Mostrar sincronizaciones anteriores",
       "empty": "No hay sincronizaciones en los últimos 30 días."
     },
-    "waiting": "Esta sincronización espera desde hace más de 5 minutos. Es posible que las sincronizaciones estén detenidas.",
+    "waiting": "Esta sincronización espera hace más de 5 minutos. Puede que GitHub haya pedido esperar, o que las sincronizaciones estén detenidas.",
     "unknownReason": "Otro problema ({{code}}).",
     "connect": {
       "open": "Conectar GitHub",
@@ -328,6 +328,7 @@
       "object_not_identified": "No se pudo identificar un objeto, así que no se eliminó nada.",
       "too_many_deletions": "Había demasiadas eliminaciones, así que no se eliminó nada.",
       "internal_error": "Algo falló en Tayzu. Inténtalo de nuevo más tarde.",
+      "sync_too_long": "La sincronización tardó más de 30 minutos y se detuvo antes de terminar.",
       "worker_died": "La sincronización se interrumpió dos veces."
     }
   }

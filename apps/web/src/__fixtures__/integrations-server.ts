@@ -2,8 +2,8 @@
  * The fake API of `catalog-app.tsx` with integrations and their runs, for an administrator with
  * a second factor, for the tests of 004 tasks 10.1 to 10.5 (design D2, D9 and D12).
  *
- * It answers as the API does: to connect, to change a mapping and to disconnect need a
- * verification, a mapping must be based on the stored version, and a sync joins the active run.
+ * It answers as the API does: to connect, to change a mapping, to accept the deletions and to
+ * disconnect need a verification, a mapping must be based on the stored version, and a sync joins the active run.
  * No worker runs: a test moves the newest run with `setRun`.
  */
 import { blueprintFixture, createCatalogServer } from './catalog-app.js';
@@ -78,6 +78,7 @@ export const ROUTES = {
   finish: 'POST /v1/integrations/github/connection/finish',
   updateMapping: `PUT /v1/integrations/${INTEGRATION_ID}/mapping`,
   sync: `POST /v1/integrations/${INTEGRATION_ID}/runs`,
+  acceptDeletions: `POST /v1/integrations/${INTEGRATION_ID}/runs/accept-deletions`,
   listRuns: `GET /v1/integrations/${INTEGRATION_ID}/runs`,
   disconnect: `DELETE /v1/integrations/${INTEGRATION_ID}`,
 } as const;
@@ -228,9 +229,13 @@ export function createIntegrationsServer(
     return changed;
   }
 
-  /** The active run, or a new one. */
+  /** The active run, or a new one. One that waits can start to accept the deletions. */
   function withRun({ runs }: IntegrationFixture, acceptDeletions = false): readonly RunFixture[] {
-    if (runs[0]?.state === 'queued' || runs[0]?.state === 'running') return runs;
+    const [newest, ...older] = runs;
+    if (newest?.state === 'running') return runs;
+    if (newest?.state === 'queued') {
+      return acceptDeletions ? [{ ...newest, acceptDeletions }, ...older] : runs;
+    }
     created += 1;
     return [queuedRun({ id: `run-new-${String(created)}`, acceptDeletions }), ...runs];
   }
@@ -261,8 +266,15 @@ export function createIntegrationsServer(
     });
   }
 
+  function sync(stored: IntegrationFixture, acceptDeletions: boolean): Response {
+    const runs = withRun(stored, acceptDeletions);
+    return answer(200, change(stored.id, { state: 'active', runs }).runs[0]);
+  }
+
   function integrationRoute(method: string, url: URL, body: Json): Response | undefined {
-    const match = /^\/v1\/integrations\/([^/]+)(?:\/(mapping|runs))?$/.exec(url.pathname);
+    const match = /^\/v1\/integrations\/([^/]+)(?:\/(mapping|runs|runs\/accept-deletions))?$/.exec(
+      url.pathname,
+    );
     if (match === null) return undefined;
     const stored = integrations.find(({ id }) => id === match[1]);
     if (stored === undefined) return failed({ status: 404, code: 'CATALOG_NOT_FOUND' });
@@ -271,14 +283,14 @@ export function createIntegrationsServer(
         return answer(200, detail(stored));
       case 'GET runs':
         return listRuns(stored, url.searchParams);
-      case 'POST runs': {
-        const runs = withRun(stored, body['acceptDeletions'] === true);
-        return answer(200, change(stored.id, { state: 'active', runs }).runs[0]);
-      }
+      case 'POST runs':
+        // It has no input, so that nothing else can accept the deletions.
+        return Object.keys(body).length > 0 ? failed(refusalAt('')) : sync(stored, false);
       default:
         break;
     }
     if (!verified) return failed({ status: 403, code: 'AUTH_STEP_UP_REQUIRED' });
+    if (method === 'POST') return sync(stored, true);
     if (method === 'PUT') return updateMapping(stored, body);
     integrations = integrations.filter((item) => item !== stored);
     return new Response(null, { status: 204 });

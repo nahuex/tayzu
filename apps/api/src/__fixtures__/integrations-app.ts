@@ -136,6 +136,11 @@ export function requestsFor(integration: string) {
       body: { mapping: GITHUB_DEFAULTS.mapping, expectedVersion: 1 },
     },
     sync: { method: 'POST', url: `/v1/integrations/${integration}/runs`, body: {} },
+    acceptDeletions: {
+      method: 'POST',
+      url: `/v1/integrations/${integration}/runs/accept-deletions`,
+      body: {},
+    },
     listRuns: { method: 'GET', url: `/v1/integrations/${integration}/runs` },
     disconnect: { method: 'DELETE', url: `/v1/integrations/${integration}` },
   } satisfies Record<string, Request>;

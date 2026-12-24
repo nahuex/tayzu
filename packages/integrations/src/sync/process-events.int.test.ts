@@ -85,6 +85,8 @@ interface ProcessOptions {
   readonly leaseMs?: number;
   readonly signal?: AbortSignal;
   readonly queue?: Queue;
+  /** True when its time is over. */
+  readonly deadline?: () => boolean;
 }
 
 /** Takes the events that wait and processes them, as the worker does. */
@@ -103,6 +105,7 @@ async function processNext(
     pool: world.db.app,
     leaseMs,
     signal: options.signal ?? new AbortController().signal,
+    deadline: options.deadline ?? (() => false),
   });
 }
 
@@ -376,6 +379,7 @@ describe('processing the events (task 8.2)', () => {
       pool: world.db.app,
       leaseMs: LEASE_MS,
       signal: new AbortController().signal,
+      deadline: () => false,
     });
 
     expect(source.read).toEqual([]);
@@ -494,6 +498,8 @@ async function syncOf(github: LiveIntegration, entities: EntityService = world.e
     pool: world.db.app,
     acceptDeletions: false,
     mayContinue: () => Promise.resolve(true),
+    mayWait: false,
+    deadline: () => false,
     signal: new AbortController().signal,
   });
 }
@@ -635,6 +641,74 @@ describe('retries (task 8.3)', () => {
     });
 
     expect(await progressOf(ids)).toEqual([1]);
+  });
+});
+
+describe('a batch that goes back (design D7, Q15)', () => {
+  const notBefore = (ids: readonly string[]) =>
+    Promise.all(ids.map(async (id) => (await world.db.eventRow(id))?.not_before));
+
+  it('the limit of the source: every event that did not end waits until its time', async () => {
+    const { tenant, github } = await connected();
+    const team = world.stub.addTeam(github.account);
+    const [one, other] = [
+      world.stub.addRepository(github.account),
+      world.stub.addRepository(github.account),
+    ];
+    const [done = '', ...left] = await receive(
+      world.stub.teamEvent('created', team),
+      world.stub.repositoryEvent('created', one),
+      world.stub.repositoryEvent('created', other),
+      world.stub.repositoryEvent('edited', one),
+    );
+    const until = after(clock.at, minutes(50));
+    source.onRead = ({ kind }) => {
+      if (kind === 'repository') throw new SourceError('source_rate_limited', until.getTime());
+    };
+
+    await processNext(github);
+
+    expect(await progressOf([done, ...left])).toEqual(['done', 0, 0, 0]);
+    expect(await notBefore(left)).toEqual([until, until, until]);
+    expect(source.read).toHaveLength(2);
+
+    source.onRead = undefined;
+    clock.at = before(until, 1);
+    expect(await queue.takeEvents(BATCH)).toBeNull();
+    clock.at = until;
+    await processNext(github);
+    expect(await progressOf(left)).toEqual(['done', 'done', 'done']);
+    expect(await tenant.identifiers(REPOSITORY)).toHaveLength(2);
+  });
+
+  it('its time is over: those that are left wait for a minute', async () => {
+    const { github } = await connected();
+    const [first = '', ...left] = await receive(
+      ...[1, 2, 3].map(() =>
+        world.stub.repositoryEvent('created', world.stub.addRepository(github.account)),
+      ),
+    );
+    let isOver = false;
+    const startedAt = Date.now();
+
+    await processNext(github, {
+      deadline: () => isOver,
+      queue: {
+        ...queue,
+        finishEvent: async (event) => {
+          isOver = true;
+          return queue.finishEvent(event);
+        },
+      },
+    });
+
+    expect(await progressOf([first, ...left])).toEqual(['done', 0, 0]);
+    // From the time that it stopped, which is of the process and not of the queue.
+    const [one, other] = await notBefore(left);
+    expect(one).toEqual(other);
+    expect(one?.getTime()).toBeGreaterThanOrEqual(startedAt + minutes(1));
+    expect(one?.getTime()).toBeLessThanOrEqual(Date.now() + minutes(1));
+    expect(source.read).toHaveLength(1);
   });
 });
 

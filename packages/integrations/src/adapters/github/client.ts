@@ -26,8 +26,8 @@ export { GITHUB_LIMITS } from './http.js';
 const MINUTE = 60_000;
 /** A token is not used in its last minute, so it does not expire on the way. */
 const TOKEN_MARGIN = MINUTE;
-/** After these waits, half an hour when GitHub gives no time, the request fails. */
-const MAX_WAITS = 5;
+/** What a request waits in all. Past it, the work goes back to the queue: others wait too (D7). */
+const LONGEST_PAUSE = 65_000;
 /** Before each new try of a `GET` that got no answer, or a 5xx. */
 const RETRY_WAITS = [1000, 5000] as const;
 
@@ -58,6 +58,13 @@ export interface GithubClient {
   account: (installationId: string, options?: RequestOptions) => Promise<GithubAccount>;
 }
 
+interface Turn {
+  readonly installationId: string;
+  readonly signal?: AbortSignal | undefined;
+  /** Rejects at once when it would be too long. */
+  readonly wait: (ms: number) => Promise<void>;
+}
+
 export function createGithubClient(options: GithubClientOptions): GithubClient {
   const {
     config,
@@ -71,6 +78,8 @@ export function createGithubClient(options: GithubClientOptions): GithubClient {
   const privateKey = createPrivateKey(config.privateKey);
   const tokens = new Map<string, { readonly value: string; readonly expiresAt: number }>();
   const rateLimits = new Map<string, RateLimit>();
+  /** Until when GitHub refuses each installation, in epoch milliseconds. */
+  const refusedUntil = new Map<string, number>();
 
   function addressOf(path: string): URL {
     const url = new URL(`${baseUrls.api}${path}`);
@@ -143,69 +152,88 @@ export function createGithubClient(options: GithubClientOptions): GithubClient {
     return await sendFollowing(url, method, token, signal);
   }
 
+  /** The waits of one request, with all that it needs. */
+  function createTurn(installationId: string, signal?: AbortSignal): Turn {
+    let left = LONGEST_PAUSE;
+    const wait = async (ms: number): Promise<void> => {
+      if (ms > left) {
+        const retryAt = now() + ms;
+        refusedUntil.set(installationId, retryAt);
+        throw new SourceError('source_rate_limited', retryAt);
+      }
+      left -= ms;
+      await pause(ms, signal);
+    };
+    return { installationId, signal, wait };
+  }
+
   /** Repeats `attempt` while GitHub refuses it by the rate limit. */
-  async function patiently(attempt: () => Promise<Answer>, signal?: AbortSignal): Promise<Answer> {
-    for (let waits = 0; ; waits += 1) {
+  async function patiently(turn: Turn, attempt: () => Promise<Answer>): Promise<Answer> {
+    for (let refusals = 0; ; refusals += 1) {
+      const refused = (refusedUntil.get(turn.installationId) ?? 0) - now();
+      if (refused > 0) await turn.wait(refused);
       const answer = await attempt();
-      const wait = refusalWait(answer, waits, now());
+      const wait = refusalWait(answer, refusals, now());
       if (wait === undefined) return answer;
-      if (waits === MAX_WAITS) throw new SourceError('source_rate_limited');
-      await pause(wait, signal);
+      await turn.wait(wait);
     }
   }
 
   async function requestAsApp(
     method: Method,
     path: string,
-    signal?: AbortSignal,
+    turn: Turn,
   ): Promise<Record<string, unknown>> {
     const url = addressOf(path);
-    const answer = await patiently(() => sendRetrying(url, method, appToken(), signal), signal);
+    const answer = await patiently(turn, () => sendRetrying(url, method, appToken(), turn.signal));
     // Here a 404 is a removed App. "Gone" would delete the entities of its objects.
     if (answer.status === 404) throw new SourceError('source_unauthorized');
     return readObject(readAnswer(answer));
   }
 
-  async function installationToken(installationId: string, signal?: AbortSignal): Promise<string> {
+  async function installationToken(turn: Turn): Promise<string> {
+    const { installationId } = turn;
     const known = tokens.get(installationId);
     if (known !== undefined && known.expiresAt - TOKEN_MARGIN > now()) return known.value;
     const path = `${installationPath(installationId)}/access_tokens`;
-    const answer = await requestAsApp('POST', path, signal);
+    const answer = await requestAsApp('POST', path, turn);
     const value = readText(answer['token']);
     tokens.set(installationId, { value, expiresAt: readTime(answer['expires_at']) });
     return value;
   }
 
-  async function requestAsInstallation(
-    installationId: string,
-    url: URL,
-    signal?: AbortSignal,
-  ): Promise<Answer> {
-    return await patiently(async () => {
+  async function requestAsInstallation(url: URL, turn: Turn): Promise<Answer> {
+    const { installationId, signal } = turn;
+    return await patiently(turn, async () => {
       const wait = reserveWait(rateLimits.get(installationId), now());
-      if (wait !== undefined) await pause(wait, signal);
-      // After the wait, which can be longer than the life of a token.
-      const token = await installationToken(installationId, signal);
+      if (wait !== undefined) await turn.wait(wait);
+      // After the wait: the token can expire meanwhile.
+      const token = await installationToken(turn);
       const answer = await sendRetrying(url, 'GET', token, signal);
       const rate = readRateLimit(answer.headers);
       if (rate !== undefined) rateLimits.set(installationId, rate);
       return answer;
-    }, signal);
+    });
   }
 
   return {
     get: async (installationId, path, { signal } = {}) => {
       const url = addressOf(path);
-      let answer = await requestAsInstallation(installationId, url, signal);
+      const turn = createTurn(installationId, signal);
+      let answer = await requestAsInstallation(url, turn);
       if (answer.status === 401) {
         tokens.delete(installationId);
-        answer = await requestAsInstallation(installationId, url, signal);
+        answer = await requestAsInstallation(url, turn);
       }
       const data = readAnswer(answer);
       return { data, hasNext: hasNextPage(answer) };
     },
     account: async (installationId, { signal } = {}) => {
-      const answer = await requestAsApp('GET', installationPath(installationId), signal);
+      const answer = await requestAsApp(
+        'GET',
+        installationPath(installationId),
+        createTurn(installationId, signal),
+      );
       if (answer['suspended_at'] !== null && answer['suspended_at'] !== undefined) {
         throw new SourceError('source_unauthorized');
       }

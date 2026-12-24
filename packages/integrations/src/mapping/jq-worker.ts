@@ -13,7 +13,9 @@ export type JqRequest =
       readonly type: 'evaluate';
       readonly program: string;
       readonly objects: readonly unknown[];
-      readonly maxOutputBytes: number;
+      readonly maxObjectBytes: number;
+      /** Of all the objects that are answered. */
+      readonly maxPageBytes: number;
     };
 
 /** What the program gave for one object, as JSON. */
@@ -45,16 +47,20 @@ function compile(jq: Jq, programs: readonly string[]): JqReply {
   return { type: 'compiled', crashed: false };
 }
 
-function evaluateObject(
+function evaluate(
   jq: Jq,
-  program: string,
-  object: unknown,
-  maxOutputBytes: number,
-): JqObjectOutput {
-  const { stdout, exitCode } = jq.raw(JSON.stringify(object), program, ['-c']);
-  if (exitCode !== 0 || stdout === '') return { type: 'failed' };
-  if (Buffer.byteLength(stdout) > maxOutputBytes) return { type: 'too_large' };
-  return { type: 'output', text: stdout };
+  { program, objects, maxObjectBytes, maxPageBytes }: Extract<JqRequest, { type: 'evaluate' }>,
+): JqReply {
+  let left = maxPageBytes;
+  const outputs = objects.map((object): JqObjectOutput => {
+    const { stdout, exitCode } = jq.raw(JSON.stringify(object), program, ['-c']);
+    if (exitCode !== 0 || stdout === '') return { type: 'failed' };
+    const bytes = Buffer.byteLength(stdout);
+    if (bytes > Math.min(maxObjectBytes, left)) return { type: 'too_large' };
+    left -= bytes;
+    return { type: 'output', text: stdout };
+  });
+  return { type: 'evaluated', outputs };
 }
 
 /** The module calls `abort()` when it has no memory left. Its other errors are of WebAssembly. */
@@ -67,11 +73,7 @@ async function answer(request: JqRequest): Promise<JqReply> {
     // A new instance each time: nothing passes from one mapping, or one page, to another.
     const jq = await loadJq();
     if (request.type === 'compile') return compile(jq, request.programs);
-    const { program, objects, maxOutputBytes } = request;
-    return {
-      type: 'evaluated',
-      outputs: objects.map((object) => evaluateObject(jq, program, object, maxOutputBytes)),
-    };
+    return evaluate(jq, request);
   } catch (error: unknown) {
     return { type: 'crashed', outOfMemory: isOutOfMemory(error) };
   }

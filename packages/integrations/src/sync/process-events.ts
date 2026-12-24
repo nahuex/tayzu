@@ -23,7 +23,7 @@ import { createObjectWriter } from './write-objects.js';
 export interface ProcessEventsOptions {
   readonly queue: Pick<
     Queue,
-    'renewEvents' | 'finishEvent' | 'retryEvent' | 'requestSync' | 'setState'
+    'renewEvents' | 'finishEvent' | 'retryEvent' | 'postponeEvent' | 'requestSync' | 'setState'
   >;
   readonly integration: Installation &
     IntegrationPrincipalInput & { readonly state: IntegrationState };
@@ -34,6 +34,8 @@ export interface ProcessEventsOptions {
   readonly pool: Pool;
   readonly leaseMs: number;
   readonly signal: AbortSignal;
+  /** True when its time is over: other tenants wait for it. It is not for the event under way. */
+  readonly deadline: () => boolean;
   /** An error that is not of the source or of the mapping. Its events are tried again. */
   readonly onUnexpected?: (error: unknown) => void;
   readonly onCount?: CountListener;
@@ -41,6 +43,16 @@ export interface ProcessEventsOptions {
 
 /** The batch was lost, its organization is being deleted, or the worker stops. */
 class BatchStopped extends Error {}
+
+/** What is left goes back to the queue. */
+class BatchPostponed extends Error {
+  constructor(readonly until: number) {
+    super();
+  }
+}
+
+/** For a batch whose time is over: what waits of the others goes first. */
+const NEXT_TURN_MS = 60_000;
 
 type StateChange = Extract<EventRequest, { state: unknown }>;
 
@@ -128,6 +140,7 @@ export async function processEvents(
     ): Promise<void> {
       if (events.length === 0) return;
       await checkpoint();
+      if (options.deadline()) throw new BatchPostponed(Date.now() + NEXT_TURN_MS);
       try {
         await work();
         await settle(events, (event) => queue.finishEvent(event));
@@ -135,6 +148,9 @@ export async function processEvents(
         // The source fails too when it is told to stop.
         stopIfAborted();
         if (error instanceof BatchStopped) throw error;
+        if (error instanceof SourceError && error.retryAt !== undefined) {
+          throw new BatchPostponed(error.retryAt);
+        }
         if (!(error instanceof SourceError || error instanceof MappingError)) {
           // Nothing is wrong when the integration was disconnected meanwhile.
           await checkpoint();
@@ -190,6 +206,11 @@ export async function processEvents(
       await attempt(syncs, () => queue.requestSync(batch));
       for (const { ref, events } of reads.values()) await attempt(events, () => update(ref));
     } catch (error: unknown) {
+      if (error instanceof BatchPostponed) {
+        const until = new Date(error.until);
+        await settle([...waiting], (event) => queue.postponeEvent(event, until));
+        return;
+      }
       if (!(error instanceof BatchStopped)) throw error;
       // A worker that stops gives them back, so the lease does not hold the next events.
       if (lease.lost() === undefined)

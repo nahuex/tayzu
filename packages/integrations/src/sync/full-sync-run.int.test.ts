@@ -146,6 +146,92 @@ describe('a run that has to stop', () => {
   });
 });
 
+describe('a run that has to wait, or that takes too long (design D7, Q15)', () => {
+  const RETRY_AT = Date.now() + 50 * 60_000;
+
+  /** A second run: `old` is gone, `late` is in the last page. */
+  async function secondRun() {
+    const tenant = await world.newTenant();
+    const github = await tenant.connect(REPOSITORIES, PULL_REQUESTS);
+    github.source.set('repository', [repository('old')]);
+    await github.sync();
+    github.source.set('repository', [repository('api')], [repository('web')], [repository('late')]);
+    return { tenant, github };
+  }
+
+  it.each([
+    { kind: 'pull-request', read: 1, page: 1 },
+    // Before it deletes.
+    { kind: 'repository', read: 2, page: 1 },
+  ])('rejects with the time of the source, and deletes nothing: %o', async (at) => {
+    const { tenant, github } = await secondRun();
+    github.source.failAt(at, new SourceError('source_rate_limited', RETRY_AT));
+
+    const error: unknown = await github.sync({ mayWait: true }).catch((thrown: unknown) => thrown);
+
+    expect(error).toBeInstanceOf(SourceError);
+    expect(error).toMatchObject({ code: 'source_rate_limited', retryAt: RETRY_AT });
+    expect(await tenant.identifiers('service')).toEqual(['api', 'late', 'old', 'web']);
+  });
+
+  it.each([
+    { mayWait: false, retryAt: RETRY_AT },
+    { mayWait: true, retryAt: undefined },
+  ])('the resource fails as with any other error: %o', async ({ mayWait, retryAt }) => {
+    const { tenant, github } = await secondRun();
+    github.source.failAt(
+      { kind: 'pull-request', read: 1, page: 1 },
+      new SourceError('source_rate_limited', retryAt),
+    );
+
+    const report = await github.sync({ mayWait });
+
+    expect(report).toMatchObject({ state: 'with_problems', reason: 'source_rate_limited' });
+    expect(report.problems).toMatchObject([{ kind: 'pull-request', code: 'source_rate_limited' }]);
+    expect(await tenant.identifiers('service')).toEqual(['api', 'late', 'old', 'web']);
+  });
+
+  it('stops when its time is over, and what it wrote stays', async () => {
+    const { tenant, github } = await secondRun();
+
+    const report = await github.sync({ deadline: () => github.source.pagesRead.length >= 2 });
+
+    expect(report).toMatchObject({ state: 'failed', reason: 'sync_too_long' });
+    expect(github.source.pagesRead).toHaveLength(2);
+    const names = await tenant.identifiers('service');
+    expect(names).toEqual(expect.arrayContaining(['api', 'old']));
+    expect(names).not.toContain('late');
+  });
+
+  it.each([1, 2])('deletes nothing when its time is over in its read %i', async (read) => {
+    const { tenant, github } = await secondRun();
+
+    const report = await github.sync({
+      acceptDeletions: true,
+      deadline: () => github.source.timesRead('repository') >= read,
+    });
+
+    expect(report).toMatchObject({ state: 'failed', reason: 'sync_too_long' });
+    expect(await tenant.identifiers('service')).toContain('old');
+  });
+
+  it('says that it took too long, also when a resource failed before', async () => {
+    const tenant = await world.newTenant();
+    const github = await tenant.connect(PULL_REQUESTS, REPOSITORIES);
+    github.source.set('repository', [repository('api')]);
+    github.source.failAt(
+      { kind: 'pull-request', read: 1, page: 1 },
+      new SourceError('source_unavailable'),
+    );
+
+    const report = await github.sync({
+      deadline: () => github.source.timesRead('repository') > 0,
+    });
+
+    expect(report).toMatchObject({ state: 'failed', reason: 'sync_too_long' });
+  });
+});
+
 describe('the problems and counts of a run (task 6.6)', () => {
   it('A run with problems: the kind, the object, the field and a reason of each', async () => {
     const tenant = await world.newTenant();

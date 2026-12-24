@@ -7,6 +7,7 @@ import { logger } from '../telemetry/instruments.js';
 const SEVERITIES = {
   'catalog.security.integration_connected': SeverityNumber.INFO,
   'catalog.security.integration_mapping_changed': SeverityNumber.INFO,
+  'catalog.security.integration_deletions_accepted': SeverityNumber.INFO,
   'catalog.security.integration_disconnected': SeverityNumber.INFO,
   'catalog.security.integration_connection_refused': SeverityNumber.WARN,
 } as const;

@@ -1,7 +1,7 @@
 /** One full sync, from the queue to its report (004 design D5, D7, D9). */
 import { withTenantTransaction } from '@tayzu/db';
 
-import type { SourceAdapter } from '../adapters/types.js';
+import { type SourceAdapter, SourceError } from '../adapters/types.js';
 import type { Evaluator } from '../mapping/evaluator.js';
 import {
   selectAcceptDeletions,
@@ -28,6 +28,8 @@ export interface TurnOptions {
   readonly leaseMs: number;
   readonly signal: AbortSignal;
   readonly beat: () => void;
+  /** True when the turn took its time. */
+  readonly deadline: () => boolean;
   readonly onUnexpected: (error: unknown) => void;
 }
 
@@ -91,6 +93,9 @@ async function syncAndFinish(
         acceptDeletions,
         mayContinue: lease.check,
         signal: lease.signal,
+        // Once: a source that never has room for the whole sync would keep it going for ever.
+        mayWait: !run.hasWaited,
+        deadline: options.deadline,
         onCount: entityCounter(run.kind),
       });
     } finally {
@@ -129,6 +134,10 @@ async function syncAndFinish(
     try {
       version = await sync(lease);
     } catch (error: unknown) {
+      if (error instanceof SourceError && error.retryAt !== undefined) {
+        await queue.postponeRun(run, new Date(error.retryAt));
+        return 'worked';
+      }
       // Nothing is wrong when the integration was disconnected meanwhile.
       if (!(await lease.check())) {
         await letGo(lease);

@@ -103,7 +103,7 @@ export function observeResource(
   });
 }
 
-export type EventOutcome = 'processed' | 'retried' | 'given_up' | 'lost';
+export type EventOutcome = 'processed' | 'retried' | 'postponed' | 'given_up' | 'lost';
 
 /**
  * For the events of one batch, which are processed one after another: the span of each one starts

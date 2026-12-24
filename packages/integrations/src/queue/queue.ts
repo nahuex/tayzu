@@ -9,6 +9,7 @@ import {
   type BatchOptions,
   type EventBatch,
   finishEvent,
+  postponeEvent,
   renewEvents,
   retryEvent,
   type RetryAnswer,
@@ -19,6 +20,7 @@ import { listen, type Listener } from './listen.js';
 import {
   type FinalState,
   finish,
+  postponeRun,
   release,
   renew,
   type RunToDo,
@@ -52,10 +54,12 @@ export interface Queue {
   renew(run: TakenRun, options: LeaseOptions): Promise<boolean>;
   finish(run: TakenRun, state: FinalState, reason?: string): Promise<boolean>;
   release(run: TakenRun): Promise<boolean>;
+  postponeRun(run: TakenRun, until: Date): Promise<boolean>;
   takeEvents(options: BatchOptions): Promise<EventBatch | null>;
   renewEvents(batch: EventBatch, options: LeaseOptions): Promise<boolean>;
   finishEvent(event: TakenEvent): Promise<boolean>;
   retryEvent(event: TakenEvent): Promise<RetryAnswer>;
+  postponeEvent(event: TakenEvent, until: Date): Promise<boolean>;
   requestSync(integration: IntegrationRef): Promise<void>;
   setState(integration: IntegrationRef, state: IntegrationState): Promise<void>;
   requestHourly(): Promise<void>;
@@ -71,10 +75,12 @@ export function createQueue({ pool, now }: QueueOptions): Queue {
     renew: (run, options) => renew(context, run, options),
     finish: (run, state, reason) => finish(context, run, state, reason),
     release: (run) => release(context, run),
+    postponeRun: (run, until) => postponeRun(context, run, until),
     takeEvents: (options) => takeEvents(context, options),
     renewEvents: (batch, options) => renewEvents(context, batch, options),
     finishEvent: (event) => finishEvent(context, event),
     retryEvent: (event) => retryEvent(context, event),
+    postponeEvent: (event, until) => postponeEvent(context, event, until),
     requestSync: (integration) => requestSync(context, integration),
     setState: (integration, state) => setState(context, integration, state),
     requestHourly: () => requestHourly(context),

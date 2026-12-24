@@ -70,10 +70,11 @@ Of the catalog:
 
 Of Tayzu:
 
-| Code             | What to do                                                                                                      |
-| ---------------- | --------------------------------------------------------------------------------------------------------------- |
-| `internal_error` | Look for `integrations.internal_error` in the logs, at the time of the run. It has the type of the error        |
-| `worker_died`    | The worker stopped twice in this run. Look at its restarts and its memory. A new sync starts from the beginning |
+| Code             | What to do                                                                                                                 |
+| ---------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `internal_error` | Look for `integrations.internal_error` in the logs, at the time of the run. It has the type of the error                   |
+| `sync_too_long`  | The sync took more than 30 minutes, see [Known limits](README.md#known-limits). Take out of the mapping what is not needed |
+| `worker_died`    | The worker stopped twice in this run. Look at its restarts and its memory. A new sync starts from the beginning            |
 
 ## Accept the deletions
 
@@ -85,7 +86,8 @@ repositories, or an identifier of the mapping changed.
    can read.
 2. If something is missing there, add it and choose "Sync now".
 3. If the entities really have to go, choose "Sync and delete them", and confirm. In the
-   API it is `POST /v1/integrations/{integration}/runs` with `acceptDeletions: true`.
+   API it is `POST /v1/integrations/{integration}/runs/accept-deletions`. It asks for a
+   fresh second factor, as deleting one entity does.
 
 It accepts the deletions of that sync only. If a sync is already running, it does not
 change: ask again when it ends. A sync that could not read everything deletes nothing,
@@ -115,10 +117,10 @@ settings of the App. GitHub can send one again from there.
 Both have severity 2, are checked every 5 minutes, and exist only where
 `github_app_enabled` is on. They are in `infra/alerts/alerts.json`.
 
-| Alert                                  | When                                            | What to do                                                                                                                                                        |
-| -------------------------------------- | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `integrations-queue-age`               | The oldest work has waited more than 15 minutes | Look at the replica of `tayzu-integrations-worker` and at its last logs. One very large sync also makes the others wait: look at the spans `integrations.run`     |
-| `integrations-worker-telemetry-absent` | The worker sent nothing for 15 minutes          | The worker is stopped, or cannot reach the collector. Look at its restarts. If it does not start, a variable or a secret is missing, and its first log says which |
+| Alert                                  | When                                            | What to do                                                                                                                                                                                 |
+| -------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `integrations-queue-age`               | The oldest work has waited more than 15 minutes | Look at the replica of `tayzu-integrations-worker` and at its last logs. A sync lasts 30 minutes at most, and several long ones make the others wait: look at the spans `integrations.run` |
+| `integrations-worker-telemetry-absent` | The worker sent nothing for 15 minutes          | The worker is stopped, or cannot reach the collector. Look at its restarts. If it does not start, a variable or a secret is missing, and its first log says which                          |
 
 Nothing is lost while the worker is stopped. The runs and the events wait in the
 database, and it continues where it was. An event waits up to 7 days.
@@ -133,6 +135,6 @@ It is unhealthy when it shows no activity for 3 minutes, and then Azure restarts
 | Spans         | `integrations.<operation>`, `integrations.run`, `integrations.resource`, `integrations.event`, `integrations.webhook`            |
 | Metrics       | `tayzu.integrations.runs`, `.run.duration`, `.entities`, `.events`, `.queue.age`, `.source.requests`                             |
 | Logs          | `integrations.run_failed`, `integrations.reconciliation_skipped`, `integrations.webhook_rejected`, `integrations.internal_error` |
-| Security logs | `catalog.security.integration_connected`, `_mapping_changed`, `_disconnected`, `_connection_refused`                             |
+| Security logs | `catalog.security.integration_connected`, `_mapping_changed`, `_deletions_accepted`, `_disconnected`, `_connection_refused`      |
 
 None of them has a name, a title or an expression of the organization.

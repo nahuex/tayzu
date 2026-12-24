@@ -36,7 +36,7 @@ export function IntegrationHeader(props: {
             type="button"
             disabled={sync.isPending}
             onClick={() => {
-              sync.mutate({ acceptDeletions: false });
+              sync.mutate();
             }}
           >
             {t('integrations.sync.open')}

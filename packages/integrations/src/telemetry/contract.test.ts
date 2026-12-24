@@ -60,6 +60,7 @@ const OPERATIONS = [
   'finishConnection',
   'updateMapping',
   'sync',
+  'acceptDeletions',
   'listRuns',
   'disconnect',
 ].map((operation) => ({
@@ -131,6 +132,11 @@ const DESIGN_LOG_EVENTS = [
   { name: 'catalog.security.integration_connected', severity: 'INFO', attributes: ACTOR },
   { name: 'catalog.security.integration_mapping_changed', severity: 'INFO', attributes: ACTOR },
   { name: 'catalog.security.integration_disconnected', severity: 'INFO', attributes: ACTOR },
+  {
+    name: 'catalog.security.integration_deletions_accepted',
+    severity: 'INFO',
+    attributes: ACTOR,
+  },
   { name: 'catalog.security.integration_connection_refused', severity: 'WARN', attributes: ACTOR },
   { name: 'integrations.webhook_rejected', severity: 'WARN', attributes: [KIND] },
   { name: 'integrations.run_failed', severity: 'WARN', attributes: [TENANT, KIND, REASON] },

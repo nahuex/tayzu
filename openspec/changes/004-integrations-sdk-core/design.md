@@ -81,8 +81,9 @@ leave); an App per tenant (a private key per tenant to store and rotate).
 ### D4. Running jq
 
 - Expressions are the tenant's own and are treated as hostile. They run in a worker thread, one page of objects
-  at a time: 5 seconds a page and 1 MiB for the result of an object. Past the time, the thread is ended and the
-  resource fails.
+  at a time: 5 seconds a page, 1 MiB for the result of an object and 8 MiB for those of a page. Past the time, the thread
+  is ended and the resource fails. An object past the 8 MiB is a problem of the sync, as one past its own limit: without
+  the limit of the page, a hundred of them took more memory than the container has.
 - `env`, `$ENV`, `input`, `inputs`, `input_filename`, `debug`, `stderr`, `halt`, `halt_error`, `import`, `include`,
   `modulemeta` and `get_search_list` are refused when the mapping is saved. `now` stays: Port's examples use it.
 - Each run has its own instance of the module, and an instance that aborts is discarded: its resource fails. A run that
@@ -156,7 +157,13 @@ leave); an App per tenant (a private key per tenant to store and rotate).
   renews; a worker that dies loses the lease and another continues.
 - Before each page and before it deletes, the worker checks that it still has the lease, that the integration exists and
   that the organization is not being deleted.
-- Fair between tenants: at most one run and one batch of events at once for an integration, and the oldest first.
+- Fair between tenants: at most one run and one batch of events at once for an integration. The next run is of the tenant
+  whose last one ended longest ago, and then the oldest; the next batch is of the installation that waits longest.
+- **No tenant holds the worker.** It never sleeps for the limit of requests of one: past a minute, the work goes back to the
+  queue until the time that GitHub gives, without spending an attempt. A run goes back once and starts again; if it meets
+  the limit a second time, it ends with `source_rate_limited`. A run ends after 30 minutes with `sync_too_long`, and from then on it deletes nothing. A batch of events goes back after 2 minutes, for a minute.
+- **Known limit**: a sync has to fit in 30 minutes and in the requests of an hour, about 4,000 repositories with the default
+  mapping. A larger one brings what it reached, and never deletes.
 - The worker creates the hourly run of each integration, with some minutes of difference between them.
 - That run is created when it is due, 60 to 70 minutes after the last one, so a waiting one never delays an administrator.
 - An administrator who accepts the deletions while a run waits changes that run. One that is already running does not change.
@@ -187,6 +194,7 @@ behind one module, so a later change can replace it.
 | `integrations.finishConnection` | `POST /v1/integrations/github/connection/finish` | `create` | No |
 | `integrations.updateMapping` | `PUT /v1/integrations/{integration}/mapping` | `update` | Yes |
 | `integrations.sync` | `POST /v1/integrations/{integration}/runs` | `sync` | No |
+| `integrations.acceptDeletions` | `POST /v1/integrations/{integration}/runs/accept-deletions` | `sync` | Yes |
 | `integrations.listRuns` | `GET /v1/integrations/{integration}/runs` | `view` | No |
 | `integrations.disconnect` | `DELETE /v1/integrations/{integration}` | `delete` | Yes |
 
@@ -202,6 +210,10 @@ behind one module, so a later change can replace it.
 - Finishing needs no second verification: its `state` proves the first and lasts 10 minutes.
 - `updateMapping` takes the version it is based on, and starts a full sync. When one is already running, the worker
   creates another as soon as it ends, because the first one read the old mapping.
+- `acceptDeletions` is a `sync` that lifts the limit of deletions for that run (D5). It is an operation of its own because
+  deleting one entity already asks for a verification, and a plain `sync` should not. The run keeps who accepted, also when
+  somebody else had asked for it and it was waiting, and a security event says it. A run that is under way does not accept
+  them, and then there is no event.
 - `sync` also works on an integration that is suspended or needs attention: it is active again, and the run says if the
   problem is still there. Without this, one refused token would stop it for good.
 - When a default blueprint cannot be created, there is no integration, and the ones already created stay for the next try.
@@ -257,10 +269,9 @@ behind one module, so a later change can replace it.
   `INTEGRATIONS_DATABASE_URL` as `tayzu_integrations`. Its port serves only `/healthz`, for the probes, with no ingress.
 - A refusal by the rate limit (`403` or `429`) waits for `retry-after`; without it, for `x-ratelimit-reset` when nothing
   remains; without both, a minute, and longer each time.
-- It stops at 90% of the installation's rate limit and continues when GitHub says it resets; the run waits, it does
-  not fail.
-- A `GET` that fails by the network, by its time or with a `5xx` is tried again twice, after 1 and 5 seconds. After five waits for
-  the rate limit in a row a request fails.
+- It stops at 90% of the installation's rate limit. A request waits up to a minute in all, and past it the work goes back to
+  the queue (D7). Until then no other request goes out for that installation.
+- A `GET` that fails by the network, by its time or with a `5xx` is tried again twice, after 1 and 5 seconds.
 - A refused token or a removed App changes the state of the integration to `needs_attention`.
 - No library for GitHub: it is four calls and one signature, which `node:crypto` makes.
 
@@ -313,6 +324,7 @@ another type is refused before the route and has only the span of the HTTP serve
 | Log event | Level |
 | --- | --- |
 | `catalog.security.integration_connected`, `_mapping_changed`, `_disconnected` | info |
+| `catalog.security.integration_deletions_accepted` | info |
 | `catalog.security.integration_connection_refused` | warn |
 | `integrations.webhook_rejected` | warn |
 | `integrations.run_failed`, `integrations.reconciliation_skipped` | warn |
@@ -321,7 +333,7 @@ another type is refused before the route and has only the span of the HTTP serve
 A run ends as its state in the table, or as `interrupted` when it was given back or lost. `interrupted`
 is only in the span: the metrics count runs that ended. The webhook ends as its answer, or as `failed` when it could not
 store the event, and its span belongs to the instrumentation of the routes of the API. An event ends as `processed`,
-`retried`, `given_up` or `lost`. A run whose worker died twice is counted and logged as `run_failed` by the worker that
+`retried`, `postponed`, `given_up` or `lost`. A run whose worker died twice is counted and logged as `run_failed` by the worker that
 finds it.
 
 The age of the queue counts from when the work was due: the time of its next try, or the end of a lease that was lost. Work
@@ -343,7 +355,8 @@ spans and the audit log of the catalog already have the identifier of an entity,
 | SEC12 Tests | Yes | A stub of GitHub; every limit has a test (ADR-0012) |
 | SEC14, SEC15 Infrastructure | Yes | The worker has no ingress, its own identity, its own role and its own Cerbos beside it |
 | SEC16 Logging | Yes | The contract above |
-| SEC04, SEC08, SEC11, SEC13 | No | No passwords, uploads or emails; the deployment path does not change |
+| SEC13 Deployment | Yes | The worker gets the image of the API by its digest, and the release role gets one resource more, only where the App is (D11) |
+| SEC04, SEC08, SEC11 | No | No passwords, uploads or emails |
 
 ## Risks
 
@@ -373,6 +386,8 @@ spans and the audit log of the catalog already have the identifier of an entity,
 | T4: GitHub Enterprise Server | Another host for each tenant is a request to an address that a tenant chooses |
 | T5: try the connection with the real App, before the first use | GitHub does not document that `state` and `code` come back together after an installation, nor what comes when a person can only ask for it. The code refuses whatever lacks either |
 | T6: try the edge with real events of GitHub, with `049` Part B | Its firewall reads the bodies, and the description of a pull request can hold code that looks like an attack. It also allows 1,000 requests a minute for each address, and GitHub sends from few. A refused event is only late: the sync of each hour brings it. An exception for this address of the API is a decision of security, so it waits for the test |
+| T7: alerts on `integrations.webhook_rejected` and `integration_connection_refused`, with `049` Part B | They are logged and nothing reads them. A threshold needs the traffic of a real environment, or it only makes noise |
+| T8: a load test of the memory of the worker, with `049` Part B | A run and a batch of events each have a thread of jq. The worst mapping that the security review found takes 355 MiB of the 1 GiB of the container, down from 1,755 before the limit of a page (D4). A container that dies gives its work to the next one, and a run that kills two fails with `worker_died` |
 
 ## Open questions
 
@@ -395,3 +410,5 @@ None.
 | Q11 | Checkpoint 3, an index more in `0021` | A partial index on `integration_event` for the events that nobody processed, so that the worker does not read seven days of them every 15 seconds. Approved in chat. **The human, 2026-12-23.** |
 | Q12 | (Implementation, task 11.1, orchestrator choice, open to Checkpoint 2) An entity whose identifier has a `/` cannot be opened by its address (`003` Q18), so no repository could | The default mapping uses `:`, which no name of GitHub can have: `acme:api` and `acme:api:pull:12`. The rule of the addresses does not change. A mapping of the tenant can still use `/`, and the documentation says what it costs. |
 | Q13 | (Implementation, task 11.2, orchestrator choice, open to Checkpoint 2) The API received the private key of the App and never used it | It does not receive it, nor the id of the App, and refuses to start with the key (D11). |
+| Q14 | (Mode A before Checkpoint 2, recommended option, open to Checkpoint 2) Accepting the deletions of a sync deleted many entities with no second factor and no record of who accepted, when deleting one asks for it | An operation of its own, high risk, with a security event (D9). A plain sync stays as it was. |
+| Q15 | (Security review before Checkpoint 2, open to Checkpoint 2) Two ways for a tenant to stop the syncs of the others: the worker slept up to an hour for the limit of one installation, and a valid mapping took all of its memory | The work goes back to the queue instead of waiting, with limits of time and turns between tenants (D7), and a limit of output for a page (D4). No change to the migration. |

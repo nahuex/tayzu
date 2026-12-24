@@ -21,7 +21,8 @@ import {
   type RunRow,
   type SeededIntegration,
 } from './__fixtures__/queue-database.js';
-import { createQueue, requestRun, saveReport, type TakenRun } from './queue.js';
+import type { RunRequest } from './runs.js';
+import { createQueue, requestRun, type RunToDo, saveReport, type TakenRun } from './queue.js';
 
 const NOW = new Date('2026-03-02T10:00:00.000Z');
 const LEASE_MS = minutes(2);
@@ -48,7 +49,7 @@ beforeEach(async () => {
   otherWorker = createQueue({ pool: db.workers[1], now: clock.now });
 });
 
-async function take(queue = worker): Promise<TakenRun> {
+async function take(queue = worker): Promise<RunToDo> {
   const run = await queue.takeRun(LEASE);
   if (run === null) throw new Error('no run was taken');
   return run;
@@ -234,6 +235,114 @@ describe('4.1 renewing a run', () => {
   });
 });
 
+describe('a run that goes back until a time (design D7, Q15)', () => {
+  const until = after(NOW, minutes(50));
+
+  it('waits until then, and spends no attempt', async () => {
+    const { runId } = await ready();
+    const run = await take();
+
+    expect(await worker.postponeRun(run, until)).toBe(true);
+
+    expect(await row(runId)).toMatchObject({
+      state: 'queued',
+      attempts: 0,
+      not_before: until,
+      lease_id: null,
+      lease_until: null,
+      finished_at: null,
+      reason: null,
+    });
+    clock.at = before(until, 1);
+    expect(await otherWorker.takeRun(LEASE)).toBeNull();
+    clock.at = until;
+    expect(await otherWorker.takeRun(LEASE)).toMatchObject({ id: runId, attempts: 1 });
+  });
+
+  it('only then it says that it waited, also after another worker gives it back', async () => {
+    await ready();
+    const first = await take();
+    expect(first).toMatchObject({ hasWaited: false });
+    await worker.release(first);
+    const again = await take();
+    expect(again).toMatchObject({ hasWaited: false });
+
+    await worker.postponeRun(again, until);
+    clock.at = until;
+    const waited = await take();
+    expect(waited).toMatchObject({ hasWaited: true });
+    await worker.release(waited);
+
+    expect(await take(otherWorker)).toMatchObject({ hasWaited: true });
+  });
+
+  it('is false when another worker has the lease, and that run goes on', async () => {
+    const { runId } = await ready();
+    const lost = await take(worker);
+    loseTheLease();
+    await take(otherWorker);
+    const stored = await row(runId);
+
+    expect(await worker.postponeRun(lost, until)).toBe(false);
+    expect(await row(runId)).toEqual(stored);
+  });
+
+  it('is false for a run that already finished', async () => {
+    const { runId } = await ready();
+    const run = await take();
+    await worker.finish(run, 'succeeded');
+    const stored = await row(runId);
+
+    expect(await worker.postponeRun(run, until)).toBe(false);
+    expect(await row(runId)).toEqual(stored);
+  });
+});
+
+describe('the turns of the tenants (design D7, Q15)', () => {
+  /** Another integration of the tenant, whose run ended `minutesAgo`. */
+  async function finished(tenantId: string, minutesAgo: number): Promise<void> {
+    const at = before(NOW, minutes(minutesAgo));
+    await db.run(await db.integration({ tenantId }), {
+      state: 'succeeded',
+      createdAt: at,
+      finishedAt: at,
+    });
+  }
+
+  it('the tenant whose last run ended longest ago goes first, and before all one with none', async () => {
+    const recent = await ready(30);
+    await finished(recent.tenantId, 600);
+    await finished(recent.tenantId, 1);
+    const earlier = await ready(5);
+    await finished(earlier.tenantId, 60);
+    const never = await ready(1);
+
+    const order = [(await take()).id, (await take()).id, (await take()).id];
+
+    expect(order).toEqual([never.runId, earlier.runId, recent.runId]);
+  });
+
+  it('a tenant with three integrations does not go three times before another tenant', async () => {
+    const busy = await ready(30);
+    for (const minutesAgo of [29, 28]) {
+      await db.run(await db.integration({ tenantId: busy.tenantId }), {
+        createdAt: before(NOW, minutes(minutesAgo)),
+      });
+    }
+    const other = await ready(1);
+
+    const order: string[] = [];
+    for (let turn = 0; turn < 4; turn += 1) {
+      const run = await take();
+      order.push(run.tenantId);
+      clock.at = after(clock.at, minutes(1));
+      await worker.finish(run, 'succeeded');
+    }
+
+    expect(order).toEqual([busy.tenantId, other.tenantId, busy.tenantId, busy.tenantId]);
+  });
+});
+
 describe('4.1 finishing a run', () => {
   it.each([
     ['succeeded', undefined],
@@ -341,7 +450,7 @@ describe('4.1 the report of a run, written as `tayzu_app`', () => {
 describe('4.2 one run at a time, and the oldest first', () => {
   const ask = (
     { tenantId, integrationId }: SeededIntegration,
-    options: { readonly acceptDeletions?: boolean } = {},
+    options: Partial<Pick<RunRequest, 'acceptDeletions' | 'requestedBy'>> = {},
   ) =>
     withTenantTransaction(db.app, { tenantId }, (client) =>
       requestRun(client, { tenantId, integrationId, requestedBy: ADMIN, ...options }),
@@ -370,7 +479,7 @@ describe('4.2 one run at a time, and the oldest first', () => {
       },
     ]);
     passTheRequest();
-    expect((await take()).id).toBe(answer.runId);
+    expect(await worker.takeRun(LEASE)).toMatchObject({ id: answer.runId, hasWaited: false });
   });
 
   it('a requested run does not accept the deletions unless it says so', async () => {
@@ -378,6 +487,45 @@ describe('4.2 one run at a time, and the oldest first', () => {
     await ask(target);
 
     expect(await db.runsOf(target)).toMatchObject([{ accept_deletions: false }]);
+  });
+
+  const AGENT = { type: 'agent', id: 'a-1' } as const;
+
+  it('who accepts the deletions of a run that waits is who asked for it', async () => {
+    const target = await db.integration();
+    const { runId } = await ask(target, { requestedBy: AGENT });
+
+    expect(await ask(target, { acceptDeletions: true })).toMatchObject({ runId });
+
+    expect(await db.runsOf(target)).toMatchObject([
+      {
+        id: runId,
+        state: 'queued',
+        accept_deletions: true,
+        requested_by_type: 'user',
+        requested_by_id: 'u-admin',
+      },
+    ]);
+  });
+
+  it('asking for a run that waits, without accepting, does not change it', async () => {
+    const target = await db.integration();
+    await ask(target, { acceptDeletions: true });
+    const stored = await db.runsOf(target);
+
+    await ask(target, { requestedBy: AGENT });
+
+    expect(await db.runsOf(target)).toEqual(stored);
+  });
+
+  it('accepting the deletions does not change a run under way', async () => {
+    const target = await ready();
+    await take();
+    const stored = await db.runsOf(target);
+
+    expect(await ask(target, { acceptDeletions: true })).toMatchObject({ runId: target.runId });
+
+    expect(await db.runsOf(target)).toEqual(stored);
   });
 
   it('Two at once: the answer is the run that is running', async () => {

@@ -18,6 +18,7 @@ import {
   person,
   type Caller,
   type IntegrationWorld,
+  type Pool,
 } from './__fixtures__/integration-world.js';
 import { authz } from '../../../catalog/src/service/__fixtures__/authz-test-helpers.js';
 import { getIntegrationsTestDatabase } from '../../../db/src/harness.js';
@@ -239,37 +240,29 @@ describe('asking for a sync (task 7.5)', () => {
     expect(await world.storedRuns(second.tenantId)).toHaveLength(1);
   });
 
-  it('accepts the deletions in a new run, and in one that waits', async () => {
-    const accept = { acceptDeletions: true };
-    const fresh = await connected();
-    const input = { integration: fresh.integration };
-    expect(await world.integrations.sync(fresh.admin, { ...input, ...accept })).toMatchObject(
-      accept,
-    );
-
-    const waiting = await connected();
-    const run = await world.seedRun(waiting.tenantId, waiting.integration, {
-      state: 'queued',
-      ageSeconds: 10,
-    });
-    const target = { integration: waiting.integration };
-    const expected = { id: run, state: 'queued', ...accept };
-    const accepted = await world.integrations.sync(waiting.admin, { ...target, ...accept });
-    expect(accepted).toMatchObject(expected);
-    // Asking again without it does not take it back.
-    expect(await world.integrations.sync(waiting.admin, target)).toMatchObject(expected);
-    expect(await world.storedRuns(waiting.tenantId)).toMatchObject([
-      { id: run, accept_deletions: true },
-    ]);
+  it('does not take `acceptDeletions`, as any unknown field', async () => {
+    const { admin, tenantId, integration } = await connected();
+    const refusals = [];
+    for (const field of ['acceptDeletions', 'unknown']) {
+      refusals.push(await answer(world.integrations.sync(admin, { integration, [field]: true })));
+    }
+    expect(refusals[0]).toMatchObject({ code: 'CATALOG_VALIDATION_FAILED' });
+    expect(refusals[0]).toEqual(refusals[1]);
+    expect(await world.storedRuns(tenantId)).toEqual([]);
   });
 
-  it.each(['suspended', 'needs_attention'])('makes one that is %s active again', async (state) => {
+  it.each([
+    ['sync', 'suspended'],
+    ['sync', 'needs_attention'],
+    ['acceptDeletions', 'suspended'],
+    ['acceptDeletions', 'needs_attention'],
+  ] as const)('%s makes one that is %s active again', async (operation, state) => {
     const { admin, tenantId, integration } = await connected();
     await world.owner.query('update integration set state = $2 where id = $1', [
       integration,
       state,
     ]);
-    expect(await world.integrations.sync(admin, { integration })).toMatchObject({
+    expect(await world.integrations[operation](admin, { integration })).toMatchObject({
       state: 'queued',
     });
 
@@ -283,15 +276,129 @@ describe('asking for a sync (task 7.5)', () => {
     expect(await codeOf(world.integrations.updateMapping(admin, change))).toBe('ok');
   });
 
-  it('does not change a run that already started', async () => {
+  it('does not change a run that already started, and is no security event', async () => {
     const { admin, tenantId, integration } = await connected();
     const run = await world.seedRun(tenantId, integration, { state: 'running', ageSeconds: 10 });
     const before = await world.storedRuns(tenantId);
-    // The answer shows that the deletions were not accepted.
-    expect(
-      await world.integrations.sync(admin, { integration, acceptDeletions: true }),
-    ).toMatchObject({ id: run, state: 'running', acceptDeletions: false });
+    expect(await world.integrations.sync(admin, { integration })).toMatchObject({
+      id: run,
+      state: 'running',
+      acceptDeletions: false,
+    });
     expect(await world.storedRuns(tenantId)).toEqual(before);
+    expect(await world.events('deletions_accepted')).toEqual([]);
+  });
+});
+
+/** The pool of the API when the database refuses every commit. */
+function withoutCommits(pool: Pool): Pool {
+  const bound = (target: object, property: string | symbol): unknown => {
+    const value: unknown = Reflect.get(target, property, target);
+    return typeof value === 'function' ? (value.bind(target) as unknown) : value;
+  };
+  return new Proxy(pool, {
+    get(target, property) {
+      if (property !== 'connect') return bound(target, property);
+      return async () =>
+        new Proxy(await target.connect(), {
+          get(client, name) {
+            const value = bound(client, name);
+            if (name !== 'query') return value;
+            return (...args: unknown[]) =>
+              /^commit$/i.test(String(args[0]))
+                ? Promise.reject(new Error('the commit failed'))
+                : (value as (...given: unknown[]) => unknown)(...args);
+          },
+        });
+    },
+  });
+}
+
+describe('accepting the deletions (design D9, Q14)', () => {
+  it('makes a new run that accepts them, and says who did it', async () => {
+    const { admin, tenantId, integration } = await connected();
+    const run = await world.integrations.acceptDeletions(admin, { integration });
+    expect(run).toMatchObject({ type: 'full', state: 'queued', acceptDeletions: true });
+
+    const { lastRun } = await world.integrations.get(admin, { integration });
+    expect(lastRun).toEqual(run);
+    expect(await world.storedRuns(tenantId)).toMatchObject([
+      { id: run.id, accept_deletions: true, requested_by_id: admin.actor.id },
+    ]);
+    expectOneEvent(await world.events('deletions_accepted'), admin, 'INFO');
+  });
+
+  it('changes the run that waits, which is now of who accepted', async () => {
+    const { admin, tenantId, integration } = await connected();
+    const colleague = person(tenantId);
+    const { id } = await world.integrations.sync(colleague, { integration });
+    expect(await world.events('deletions_accepted')).toEqual([]);
+
+    const expected = { id, state: 'queued', acceptDeletions: true };
+    expect(await world.integrations.acceptDeletions(admin, { integration })).toMatchObject(
+      expected,
+    );
+    // A plain sync does not take it back, and does not change who accepted.
+    expect(await world.integrations.sync(colleague, { integration })).toMatchObject(expected);
+    expect(await world.storedRuns(tenantId)).toMatchObject([
+      {
+        id,
+        accept_deletions: true,
+        requested_by_type: 'user',
+        requested_by_id: admin.actor.id,
+      },
+    ]);
+    expectOneEvent(await world.events('deletions_accepted'), admin, 'INFO');
+  });
+
+  it.each([false, true])(
+    'does not change a run under way, and then there is no event (it accepted them: %s)',
+    async (acceptDeletions) => {
+      const { admin, tenantId, integration } = await connected();
+      const seed = { state: 'running', ageSeconds: 10, acceptDeletions };
+      const id = await world.seedRun(tenantId, integration, seed);
+      const before = await world.storedRuns(tenantId);
+      // The answer shows whether they were accepted.
+      expect(await world.integrations.acceptDeletions(admin, { integration })).toMatchObject({
+        id,
+        state: 'running',
+        acceptDeletions,
+      });
+      expect(await world.storedRuns(tenantId)).toEqual(before);
+      expect(await world.events('deletions_accepted')).toEqual([]);
+    },
+  );
+
+  it('has the limit of a sync: at most one a minute, whichever was asked', async () => {
+    const { admin, tenantId, integration } = await connected();
+    const run = await world.seedRun(tenantId, integration, { ageSeconds: 20 });
+    const tooSoon = await answer(world.integrations.sync(admin, { integration }));
+    expect(tooSoon).toMatchObject({ code: 'CATALOG_LIMIT_EXCEEDED' });
+    expect(await answer(world.integrations.acceptDeletions(admin, { integration }))).toEqual(
+      tooSoon,
+    );
+    expect(await world.storedRuns(tenantId)).toMatchObject([{ id: run, state: 'succeeded' }]);
+    expect(await world.events('deletions_accepted')).toEqual([]);
+  });
+
+  it('takes only the integration', async () => {
+    const { admin, tenantId, integration } = await connected();
+    const input = { integration, acceptDeletions: true };
+    expect(await answer(world.integrations.acceptDeletions(admin, input))).toMatchObject({
+      code: 'CATALOG_VALIDATION_FAILED',
+    });
+    expect(await world.storedRuns(tenantId)).toEqual([]);
+    expect(await world.events('deletions_accepted')).toEqual([]);
+  });
+
+  it('is no security event when the change is not committed', async () => {
+    const { admin, tenantId, integration } = await connected();
+    const failing = world.service({ pool: withoutCommits(world.pool) });
+    await expect(failing.acceptDeletions(admin, { integration })).rejects.toThrow(
+      'the commit failed',
+    );
+    expect(await world.storedRuns(tenantId)).toEqual([]);
+    expect(await world.events('deletions_accepted')).toEqual([]);
   });
 });
 

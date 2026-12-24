@@ -33,6 +33,9 @@ export function createIntegrationRouter({ integrations: service }: IntegrationRo
       sync: os.sync.handler(({ context, input }) =>
         withApiErrors(() => service.sync(context, input)),
       ),
+      acceptDeletions: os.acceptDeletions.handler(({ context, input }) =>
+        withApiErrors(() => service.acceptDeletions(context, input)),
+      ),
       listRuns: os.listRuns.handler(({ context, input }) =>
         withApiErrors(() => service.listRuns(context, input)),
       ),

@@ -30,10 +30,18 @@ export interface FullSyncOptions {
   /** False when the run was lost or its organization is being deleted. Nothing is written after it. */
   readonly mayContinue: () => Promise<boolean>;
   readonly signal: AbortSignal;
+  /**
+   * When the source refuses until some time, the run can go back to the queue: it rejects with that
+   * `SourceError`. If not, the resource fails as with any other error.
+   */
+  readonly mayWait: boolean;
+  /** True when its time is over: other tenants wait for it. */
+  readonly deadline: () => boolean;
   readonly onCount?: CountListener;
 }
 
 class RunStopped extends Error {}
+class RunTooLong extends Error {}
 
 function failureOf(error: unknown): ResourceFailureCode | undefined {
   if (error instanceof SourceError || error instanceof MappingError) return error.code;
@@ -42,17 +50,28 @@ function failureOf(error: unknown): ResourceFailureCode | undefined {
 
 /** It rejects only for what is not about the source, the mapping or an entity. */
 export async function runFullSync(options: FullSyncOptions): Promise<RunReport> {
-  const { integration, adapter, evaluator, entities, pool, mayContinue, signal } = options;
+  const {
+    integration,
+    adapter,
+    evaluator,
+    entities,
+    pool,
+    mayContinue,
+    signal,
+    mayWait,
+    deadline,
+  } = options;
   const { resources } = integration.mapping;
   const report = new ReportBuilder(options.onCount);
 
-  const stopIfAborted = () => {
+  const stopIfEnded = () => {
     if (signal.aborted) throw new RunStopped();
+    if (deadline()) throw new RunTooLong();
   };
   const checkpoint = async () => {
-    stopIfAborted();
+    stopIfEnded();
     if (!(await mayContinue())) throw new RunStopped();
-    stopIfAborted();
+    stopIfEnded();
   };
 
   /** False when it could not read everything. */
@@ -63,14 +82,15 @@ export async function runFullSync(options: FullSyncOptions): Promise<RunReport> 
     await checkpoint();
     try {
       for await (const { objects } of adapter.readAll(integration, resource.kind, { signal })) {
-        stopIfAborted();
+        stopIfEnded();
         await onObjects(resource, objects);
         await checkpoint();
       }
       return true;
     } catch (error: unknown) {
       // The source fails too when it is told to stop.
-      stopIfAborted();
+      stopIfEnded();
+      if (mayWait && error instanceof SourceError && error.retryAt !== undefined) throw error;
       const code = failureOf(error);
       if (code === undefined) throw error;
       report.resourceFailed(resource, code);
@@ -88,7 +108,7 @@ export async function runFullSync(options: FullSyncOptions): Promise<RunReport> 
       writer,
       record,
       report,
-      stopIfAborted,
+      stopIfAborted: stopIfEnded,
       checkpoint,
     });
 
@@ -115,6 +135,7 @@ export async function runFullSync(options: FullSyncOptions): Promise<RunReport> 
     return report.finish(failed === resources.length);
   } catch (error: unknown) {
     if (error instanceof RunStopped) return report.abort();
+    if (error instanceof RunTooLong) return report.timeOut();
     throw error;
   }
 }

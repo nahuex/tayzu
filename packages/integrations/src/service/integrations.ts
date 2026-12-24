@@ -3,6 +3,7 @@
  * that connect GitHub and that change a mapping have their own files.
  */
 import {
+  type CatalogContext,
   decodeCursor,
   defineCatalogOperation,
   encodeCursor,
@@ -23,6 +24,7 @@ import {
   selectLastRuns,
   selectRuns,
 } from '../persistence/integrations-repository.js';
+import type { PoolClient } from '../queue/database.js';
 import { requestRun } from '../queue/queue.js';
 import {
   defineConnectionOperations,
@@ -60,11 +62,6 @@ export interface ListIntegrationsOutput {
   readonly sources: { readonly kind: 'github'; readonly available: boolean }[];
 }
 
-export interface SyncInput extends IntegrationInput {
-  /** The run may delete more than its limit. It has no effect on one that is already running. */
-  readonly acceptDeletions?: boolean;
-}
-
 export interface ListRunsInput extends IntegrationInput {
   readonly pageSize?: number;
   readonly cursor?: string;
@@ -84,21 +81,15 @@ export interface IntegrationService {
   readonly finishConnection: Operation<FinishConnectionInput, IntegrationWithMappingOutput>;
   readonly updateMapping: Operation<UpdateMappingInput, IntegrationWithMappingOutput>;
   /** The answer is the active run when there is one. */
-  readonly sync: Operation<SyncInput, RunOutput>;
+  readonly sync: Operation<IntegrationInput, RunOutput>;
+  /** A sync that may delete more than its limit. It changes a run that waits, not one under way. */
+  readonly acceptDeletions: Operation<IntegrationInput, RunOutput>;
   readonly listRuns: Operation<ListRunsInput, ListRunsOutput>;
   readonly disconnect: Operation<IntegrationInput, undefined>;
 }
 
 function parseIntegrationInput(input: unknown): void {
   parseObject(input, '', ['integration']);
-}
-
-function parseSyncInput(input: unknown): { acceptDeletions: boolean } {
-  const { acceptDeletions = false } = parseObject(input, '', ['integration', 'acceptDeletions']);
-  if (typeof acceptDeletions !== 'boolean') {
-    invalidField('/acceptDeletions', 'Must be true or false');
-  }
-  return { acceptDeletions };
 }
 
 function parseRunCursor(cursor: unknown): string | null {
@@ -157,25 +148,48 @@ export function createIntegrationService(options: IntegrationServiceOptions): In
     }),
   });
 
-  const sync = defineCatalogOperation<SyncInput, RunOutput>({
+  async function requestSync(
+    client: PoolClient,
+    { tenantId, actor }: CatalogContext,
+    { input, acceptDeletions }: { input: IntegrationInput; acceptDeletions: boolean },
+  ): Promise<RunOutput> {
+    const integrationId = integrationIdOf(input);
+    if (!(await activateIntegration(client, tenantId, integrationId, actor))) {
+      throw integrationNotFound();
+    }
+    if (await isSyncTooSoon(client, tenantId, integrationId)) {
+      limitExceeded('integrations.syncsPerMinute', 'A sync was requested less than a minute ago');
+    }
+    const request = { tenantId, integrationId, requestedBy: actor, acceptDeletions };
+    const { runId } = await requestRun(client, request);
+    return readRun(client, tenantId, runId);
+  }
+
+  const sync = defineCatalogOperation<IntegrationInput, RunOutput>({
     ...common,
     name: 'sync',
     authorization: ({ input }) => integrationCheck('sync', input.integration),
-    validateInput: parseSyncInput,
-    handler: async ({ ctx, client, input }) => {
-      const { tenantId, actor } = ctx;
-      const integrationId = integrationIdOf(input);
-      // Pure and already checked by `validateInput`; parsed again for its value.
-      const { acceptDeletions } = parseSyncInput(input);
-      if (!(await activateIntegration(client, tenantId, integrationId, actor))) {
-        throw integrationNotFound();
+    validateInput: parseIntegrationInput,
+    handler: async ({ ctx, client, input }) => ({
+      output: await requestSync(client, ctx, { input, acceptDeletions: false }),
+    }),
+  });
+
+  const acceptDeletions = defineCatalogOperation<IntegrationInput, RunOutput>({
+    ...common,
+    name: 'acceptDeletions',
+    authorization: ({ input }) => integrationCheck('sync', input.integration),
+    validateInput: parseIntegrationInput,
+    // Not a `handler`: the event is only for a change that was committed.
+    compose: async ({ ctx, input }) => {
+      const run = await withTenantTransaction(pool, ctx, (client) =>
+        requestSync(client, ctx, { input, acceptDeletions: true }),
+      );
+      // One under way did not change.
+      if (run.state === 'queued') {
+        emitSecurityEvent('catalog.security.integration_deletions_accepted', ctx);
       }
-      if (await isSyncTooSoon(client, tenantId, integrationId)) {
-        limitExceeded('integrations.syncsPerMinute', 'A sync was requested less than a minute ago');
-      }
-      const request = { tenantId, integrationId, requestedBy: actor, acceptDeletions };
-      const { runId } = await requestRun(client, request);
-      return { output: await readRun(client, tenantId, runId) };
+      return run;
     },
   });
 
@@ -223,6 +237,7 @@ export function createIntegrationService(options: IntegrationServiceOptions): In
     ...defineConnectionOperations(options),
     updateMapping: defineMappingOperation(options),
     sync,
+    acceptDeletions,
     listRuns,
     disconnect,
   };

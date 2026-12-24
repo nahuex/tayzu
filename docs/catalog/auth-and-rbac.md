@@ -516,7 +516,7 @@ with `pnpm policy:compile`, and every policy change is a Checkpoint 3 review.
 | `integrations.get`, `integrations.listRuns`                          | `integration`             | `view`                                                    |
 | `integrations.startConnection`, `integrations.finishConnection`      | `integration`             | `create`                                                  |
 | `integrations.updateMapping`                                         | `integration`             | `update`                                                  |
-| `integrations.sync`                                                  | `integration`             | `sync`                                                    |
+| `integrations.sync`, `integrations.acceptDeletions`                  | `integration`             | `sync`                                                    |
 | `integrations.disconnect`                                            | `integration`             | `delete`                                                  |
 | `identity.users.create`                                              | `user`                    | `create`                                                  |
 | `identity.users.invite`                                              | `user`                    | `invite`                                                  |

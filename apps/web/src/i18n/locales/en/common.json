@@ -229,7 +229,7 @@
       "more": "Show older syncs",
       "empty": "No syncs in the last 30 days."
     },
-    "waiting": "This sync has waited for more than 5 minutes. The syncs may be stopped.",
+    "waiting": "This sync has waited for more than 5 minutes. GitHub may have asked to wait, or the syncs may be stopped.",
     "unknownReason": "Another problem ({{code}}).",
     "connect": {
       "open": "Connect GitHub",
@@ -328,6 +328,7 @@
       "object_not_identified": "An object could not be identified, so nothing was deleted.",
       "too_many_deletions": "There were too many deletions, so nothing was deleted.",
       "internal_error": "Something failed in Tayzu. Try again later.",
+      "sync_too_long": "The sync took more than 30 minutes and stopped before it ended.",
       "worker_died": "The sync was interrupted twice."
     }
   }

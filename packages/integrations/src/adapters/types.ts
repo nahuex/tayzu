@@ -80,7 +80,11 @@ export type SourceErrorCode = keyof typeof MESSAGES;
 
 /** It takes only a code and has no `cause`, so nothing of the source can reach a log. */
 export class SourceError extends Error {
-  constructor(readonly code: SourceErrorCode) {
+  constructor(
+    readonly code: SourceErrorCode,
+    /** When the source answers again, in epoch milliseconds. Only it knows, so it can be absent. */
+    readonly retryAt?: number,
+  ) {
     super(MESSAGES[code]);
     this.name = 'SourceError';
   }

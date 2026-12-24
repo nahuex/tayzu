@@ -8,6 +8,8 @@ export interface MappingLimits {
   readonly expressionLength: number;
   /** The result of one object of the source, with all its entities. */
   readonly objectOutputBytes: number;
+  /** Those of a page together: the worker keeps them all in memory. */
+  readonly pageOutputBytes: number;
   readonly pageTimeoutMs: number;
   readonly compileTimeoutMs: number;
   /** How long a check waits for the ones before it. */
@@ -21,6 +23,7 @@ export const MAPPING_LIMITS: MappingLimits = {
   expressions: 300,
   expressionLength: 4096,
   objectOutputBytes: 1024 * 1024,
+  pageOutputBytes: 8 * 1024 * 1024,
   pageTimeoutMs: 5000,
   compileTimeoutMs: 2000,
   compileQueueMs: 5000,

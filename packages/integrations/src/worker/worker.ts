@@ -21,6 +21,10 @@ export interface WorkerIntervals {
   readonly cleanMs: number;
   /** After this long with no sign of a turn, the worker is not healthy. */
   readonly stalledMs: number;
+  /** The longest run. */
+  readonly runMs: number;
+  /** After this long, a batch of events starts no other one. */
+  readonly batchMs: number;
 }
 
 const DEFAULT_INTERVALS: WorkerIntervals = {
@@ -29,6 +33,8 @@ const DEFAULT_INTERVALS: WorkerIntervals = {
   hourlyMs: 60_000,
   cleanMs: 3_600_000,
   stalledMs: 180_000,
+  runMs: 1_800_000,
+  batchMs: 120_000,
 };
 
 export interface WorkerOptions extends Pick<
@@ -46,6 +52,11 @@ export interface Worker {
   stop(): Promise<void>;
   /** False when a loop is stuck, so that the process can be started again. */
   health(): boolean;
+}
+
+function deadlineAfter(ms: number): () => boolean {
+  const endsAt = performance.now() + ms;
+  return () => performance.now() >= endsAt;
 }
 
 export function createWorker(options: WorkerOptions): Worker {
@@ -80,8 +91,9 @@ export function createWorker(options: WorkerOptions): Worker {
     });
 
   function startLoops(): void {
-    const turnOptions = (beat: () => void): TurnOptions => ({
+    const turnOptions = (beat: () => void, longestMs: number): TurnOptions => ({
       ...options,
+      deadline: deadlineAfter(longestMs),
       leaseMs,
       signal,
       beat,
@@ -89,13 +101,13 @@ export function createWorker(options: WorkerOptions): Worker {
     });
     const events = startTurns(intervals.lookMs, async (beat) => {
       const batch = await queue.takeEvents({ leaseMs, limit: EVENTS_PER_BATCH });
-      return batch === null ? 'idle' : processBatch(batch, turnOptions(beat));
+      return batch === null ? 'idle' : processBatch(batch, turnOptions(beat, intervals.batchMs));
     });
     const runs = startTurns(intervals.lookMs, async (beat) => {
       const run = await queue.takeRun({ leaseMs });
       if (run === null) return 'idle';
       try {
-        return await processRun(run, turnOptions(beat));
+        return await processRun(run, turnOptions(beat, intervals.runMs));
       } finally {
         // The end of a run locks its integration, and the queue skips the events of a locked one.
         events.wake();

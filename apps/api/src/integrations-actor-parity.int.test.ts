@@ -90,6 +90,7 @@ async function resultsFor(kind: Kind, role?: 'member'): Promise<Record<string, u
     getMissing: await resultOf(operations.get({ integration: missing })),
     sync: await resultOf(operations.sync({ integration })),
     syncAgain: await resultOf(operations.sync({ integration })),
+    acceptDeletions: await resultOf(operations.acceptDeletions({ integration })),
     syncMissing: await resultOf(operations.sync({ integration: missing })),
     listRuns: await resultOf(operations.listRuns({ integration })),
     listRunsBadPage: await resultOf(operations.listRuns({ integration, pageSize: 0 })),
@@ -101,19 +102,23 @@ async function resultsFor(kind: Kind, role?: 'member'): Promise<Record<string, u
 }
 
 describe('every actor gets the same results (task 7.7)', () => {
-  it.each(MACHINES)('%s as an administrator: list, get, sync and listRuns', async (kind) => {
-    const person = await resultsFor('user');
-    expect(person).toMatchObject({
-      list: { value: { items: [{ kind: 'github' }] } },
-      get: { value: { state: 'active' } },
-      getMissing: { code: 'CATALOG_NOT_FOUND', status: 404 },
-      sync: { value: { state: 'queued' } },
-      listRuns: { value: { items: [{ state: 'queued' }, { state: 'with_problems' }] } },
-      listRunsBadPage: { code: 'CATALOG_VALIDATION_FAILED' },
-      requestedBy: [true],
-    });
-    expect(await resultsFor(kind)).toEqual(person);
-  });
+  it.each(MACHINES)(
+    '%s as an administrator: list, get, sync, acceptDeletions and listRuns',
+    async (kind) => {
+      const person = await resultsFor('user');
+      expect(person).toMatchObject({
+        list: { value: { items: [{ kind: 'github' }] } },
+        get: { value: { state: 'active' } },
+        getMissing: { code: 'CATALOG_NOT_FOUND', status: 404 },
+        sync: { value: { state: 'queued', acceptDeletions: false } },
+        acceptDeletions: { value: { state: 'queued', acceptDeletions: true } },
+        listRuns: { value: { items: [{ state: 'queued' }, { state: 'with_problems' }] } },
+        listRunsBadPage: { code: 'CATALOG_VALIDATION_FAILED' },
+        requestedBy: [true],
+      });
+      expect(await resultsFor(kind)).toEqual(person);
+    },
+  );
 
   it.each(MACHINES)('%s as a member: the same refusals', async (kind) => {
     const person = await resultsFor('user', 'member');
@@ -123,6 +128,7 @@ describe('every actor gets the same results (task 7.7)', () => {
       get: forbidden,
       getMissing: forbidden,
       sync: forbidden,
+      acceptDeletions: forbidden,
       listRuns: forbidden,
       requestedBy: [],
     });

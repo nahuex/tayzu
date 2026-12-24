@@ -94,6 +94,7 @@ export interface Integrations {
   finishConnection(context: unknown, input: unknown): Promise<IntegrationWithMapping>;
   updateMapping(context: unknown, input: unknown): Promise<IntegrationWithMapping>;
   sync(context: unknown, input: unknown): Promise<Run>;
+  acceptDeletions(context: unknown, input: unknown): Promise<Run>;
   listRuns(
     context: unknown,
     input: unknown,

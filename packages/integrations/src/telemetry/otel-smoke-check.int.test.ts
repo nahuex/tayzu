@@ -17,13 +17,22 @@ import {
   sumBy,
 } from './__fixtures__/exported.js';
 
+import { randomBytes } from 'node:crypto';
+
+import { createBlueprintService } from '@tayzu/catalog';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import {
+  ADMIN_PRINCIPAL,
+  authz,
+} from '../../../catalog/src/service/__fixtures__/authz-test-helpers.js';
 import { GITHUB_DEFAULTS } from '../adapters/github/defaults.js';
+import { SourceError } from '../adapters/types.js';
 import { mappingInput, MARKER } from '../mapping/__fixtures__/mapping.js';
 import { createEvaluator } from '../mapping/evaluator.js';
 import { minutes } from '../queue/__fixtures__/queue-database.js';
 import { createQueue, type Queue } from '../queue/queue.js';
+import { createIntegrationService } from '../service/integrations.js';
 import {
   openLiveWorld,
   PULL_REQUEST,
@@ -339,6 +348,32 @@ describe('what the worker emits is what the contract declares (9.2)', () => {
     await expectOnlyDeclared();
   });
 
+  it('a run and an event that go back for the limit of the source', async () => {
+    const { github } = await connected();
+    const repository = world.stub.addRepository(github.account, { name: 'api' });
+    const until = new Date(Date.now() + minutes(50));
+    source.onPage = source.onRead = () => {
+      throw new SourceError('source_rate_limited', until.getTime());
+    };
+    const eventId = await world.receive(world.stub.repositoryEvent('created', repository));
+    const runId = await github.queueRun();
+    const stop = await startWorker();
+    await eventually(async () => {
+      expect(await world.db.runRow(runId)).toMatchObject({ state: 'queued', not_before: until });
+      expect(await world.db.eventRow(eventId)).toMatchObject({ not_before: until });
+    });
+    await stop();
+
+    expect(spans('integrations.event')).toMatchObject([{ [OUTCOME]: 'postponed' }]);
+    expect(await sumBy(EVENTS, OUTCOME)).toEqual({ postponed: 1 });
+    // The run did not end, so it is only in its span.
+    expect(spans('integrations.run')).toEqual([runSpan(github, 'interrupted')]);
+    expect(await points(RUNS)).toEqual([]);
+    expect(await points('tayzu.integrations.run.duration')).toEqual([]);
+    expect((await exportedNames()).logs).toEqual([]);
+    await expectOnlyDeclared();
+  });
+
   it('an unexpected error', async () => {
     const { github } = await connected();
     source.onPage = () => {
@@ -421,6 +456,38 @@ describe('what the worker emits is what the contract declares (9.2)', () => {
           .sort(),
       });
     });
+    await expectOnlyDeclared();
+  });
+});
+
+describe('what accepting the deletions emits (design D9, Q14)', () => {
+  it('the span of the operation, and one security event', async () => {
+    const { github } = await connected();
+    const { tenantId, integrationId: integration } = github;
+    const operations = createIntegrationService({
+      pool: world.db.app,
+      authz,
+      blueprints: createBlueprintService({ pool: world.db.app, authz }),
+      evaluator: world.evaluator,
+      stateKey: randomBytes(32),
+      sources: { github: { objectKinds: [], defaults: GITHUB_DEFAULTS, connection: null } },
+    });
+    const actor = { type: 'user', id: 'u-admin' };
+    await harness().reset();
+
+    await operations.acceptDeletions(
+      { tenantId, actor, principal: ADMIN_PRINCIPAL },
+      { integration },
+    );
+
+    expect(await exportedNames()).toEqual({
+      spans: ['integrations.acceptDeletions'],
+      metrics: [],
+      logs: ['catalog.security.integration_deletions_accepted'],
+    });
+    expect(logs('catalog.security.integration_deletions_accepted')).toEqual([
+      { 'tayzu.tenant.id': tenantId, 'tayzu.actor.type': 'user', 'tayzu.actor.id': 'u-admin' },
+    ]);
     await expectOnlyDeclared();
   });
 });

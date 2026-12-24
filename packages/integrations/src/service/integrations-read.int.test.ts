@@ -41,6 +41,7 @@ const ON_ONE: Readonly<Record<string, (integration: string) => Record<string, un
   get: (integration) => ({ integration }),
   updateMapping: (integration) => ({ integration, mapping: mappingInput(), expectedVersion: 1 }),
   sync: (integration) => ({ integration }),
+  acceptDeletions: (integration) => ({ integration }),
   listRuns: (integration) => ({ integration }),
   disconnect: (integration) => ({ integration }),
 };

@@ -223,6 +223,57 @@ describe('ending an event', () => {
     expect(await worker.takeEvents(BATCH)).toBeNull();
   });
 
+  it('an event that is postponed waits until that time, and spends no attempt', async () => {
+    const { externalId } = await db.integration();
+    const id = await received(externalId, 1);
+    const until = after(NOW, minutes(50));
+
+    // More times than the attempts that an event has.
+    for (let times = 0; times < 6; times += 1) {
+      const event = await takeOne();
+      expect(event.attempts).toBe(1);
+      expect(await worker.postponeEvent(event, until)).toBe(true);
+      expect(await row(id)).toMatchObject({ attempts: 0, not_before: until, processed_at: null });
+      if (times < 5) {
+        clock.at = before(until, 1);
+        expect(await worker.takeEvents(BATCH), 'before its time').toBeNull();
+        await db.owner.query('update integration_event set not_before = $1', [NOW]);
+      }
+    }
+
+    // It has no lease, so another worker does not wait for one to end.
+    clock.at = until;
+    expect(ids(await take(otherWorker))).toEqual([id]);
+  });
+
+  it('postponing keeps the attempts that failed before', async () => {
+    const { externalId } = await db.integration();
+    const id = await received(externalId, 1);
+    await worker.retryEvent(await takeOne());
+    clock.at = after(NOW, minutes(40));
+
+    await worker.postponeEvent(await takeOne(), after(clock.at, minutes(1)));
+
+    expect((await row(id)).attempts).toBe(1);
+  });
+
+  it('does not postpone an event whose lease was lost, or that ended', async () => {
+    const { externalId } = await db.integration();
+    const id = await received(externalId, 1);
+    const lost = await takeOne();
+    loseTheLease();
+    const [current] = (await take(otherWorker)).events;
+    const stored = await row(id);
+
+    expect(await worker.postponeEvent(lost, after(NOW, minutes(50)))).toBe(false);
+    expect(await row(id)).toEqual(stored);
+
+    if (current === undefined) throw new Error('no event was taken');
+    expect(await otherWorker.finishEvent(current)).toBe(true);
+    expect(await otherWorker.postponeEvent(current, after(NOW, minutes(50)))).toBe(false);
+    expect((await row(id)).processed_at).toEqual(clock.at);
+  });
+
   it('an event whose worker died 5 times is not taken again', async () => {
     const { externalId } = await db.integration();
     await received(externalId, 1);

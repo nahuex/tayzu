@@ -34,6 +34,8 @@ export interface TakenRun {
 export interface RunToDo extends TakenRun {
   /** Of its integration. */
   readonly kind: string;
+  /** Whether it went back to the queue once, for the limit of the source. */
+  readonly hasWaited: boolean;
 }
 
 export type FinalState = 'succeeded' | 'with_problems' | 'failed' | 'aborted';
@@ -60,7 +62,10 @@ export interface RunRequest {
   readonly acceptDeletions?: boolean;
 }
 
-/** The oldest run that is ready or whose worker died, or null. */
+/**
+ * A run that is ready or whose worker died, or null. The tenant whose last run ended longest ago goes
+ * first, so one with many integrations, or with long runs, does not hold back the others.
+ */
 export async function takeRun(
   { pool, time }: QueueContext,
   { leaseMs }: LeaseOptions,
@@ -84,14 +89,16 @@ export async function takeRun(
 
     const { rows } = await client.query<Omit<RunToDo, 'attempts' | 'leaseId'> & { state: string }>(
       `select r.id, r.tenant_id as "tenantId", r.integration_id as "integrationId", r.type, r.state,
-              i.kind
+              i.kind, r.not_before > r.created_at as "hasWaited"
          from integration_run r
          join integration i on i.tenant_id = r.tenant_id and i.id = r.integration_id
         where ((r.state = 'queued' and r.not_before <= ${NOW})
             or (r.state = 'running' and r.lease_until <= ${NOW} and r.attempts < $2))
           and i.state = 'active'
           and ${notBeingDeleted('r.tenant_id')}
-        order by r.created_at
+        order by (select max(ended.finished_at) from integration_run ended
+                   where ended.tenant_id = r.tenant_id) nulls first,
+              r.created_at
         limit 1
           for update of r skip locked`,
       [now, MAX_ATTEMPTS],
@@ -150,6 +157,25 @@ export async function release({ pool }: QueueContext, run: TakenRun): Promise<bo
   return rowCount === 1;
 }
 
+/**
+ * Back to the queue until the time that the source gives. The attempt does not count, and
+ * `hasWaited` is true from now on. False when the worker had lost it.
+ */
+export async function postponeRun(
+  { pool }: QueueContext,
+  run: TakenRun,
+  until: Date,
+): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `update integration_run
+        set state = 'queued', attempts = greatest(attempts - 1, 0), started_at = null,
+            lease_id = null, lease_until = null, not_before = $4
+      where tenant_id = $1 and id = $2 and lease_id = $3 and state = 'running'`,
+    [run.tenantId, run.id, run.leaseId, until],
+  );
+  return rowCount === 1;
+}
+
 /** `reason` is a code, never a text of the source. False when the worker lost the run. */
 export async function finish(
   { pool, time }: QueueContext,
@@ -191,7 +217,7 @@ export async function saveReport(
 
 /**
  * As `tayzu_app`, in the transaction of the caller. The answer is the active run if there is one:
- * `acceptDeletions` changes it while it waits, and never when it is already running.
+ * `acceptDeletions` changes it, and who asked for it, while it waits and never when it is running.
  */
 export async function requestRun(
   client: PoolClient,
@@ -214,9 +240,10 @@ export async function requestRun(
 
     if (acceptDeletions) {
       await client.query(
-        `update integration_run set accept_deletions = true
+        `update integration_run
+            set accept_deletions = true, requested_by_type = $3, requested_by_id = $4
           where tenant_id = $1 and integration_id = $2 and state = 'queued'`,
-        [tenantId, integrationId],
+        [tenantId, integrationId, requestedBy.type, requestedBy.id],
       );
     }
     const { rows } = await client.query<{ id: string }>(

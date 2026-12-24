@@ -181,6 +181,13 @@ MUST NOT delete anything when it could not read everything.
 - **WHEN** a sync would delete more than half of what the integration created, and more than 5 entities
 - **THEN** it deletes nothing, says how many, and an administrator can ask for a sync that accepts it
 
+#### Scenario: Accepting the deletions
+
+- **GIVEN** an administrator without a fresh second factor
+- **WHEN** they ask for a sync that accepts the deletions
+- **THEN** it is refused until they verify again, and once it is accepted a security event says who did it
+- **AND** a sync that does not accept them asks for no verification
+
 #### Scenario: What people add stays
 
 - **GIVEN** a repository's entity with an owner team, an icon and a property that the mapping does not write
@@ -287,4 +294,11 @@ the problems of each run. Disconnecting MUST stop its syncs at once and MUST kee
 #### Scenario: The limits of GitHub
 
 - **WHEN** a sync reaches the reserve of the installation's rate limit
-- **THEN** it waits and continues later, and does not fail
+- **THEN** it goes back to the queue, starts again when GitHub allows it, and does not fail
+
+#### Scenario: One organization does not hold back the others
+
+- **GIVEN** an organization whose installation is at its limit, or whose sync is very long
+- **WHEN** another organization has a sync or an event that waits
+- **THEN** the other one is served without waiting for that limit, and the long sync ends after 30 minutes and deletes nothing
+  more

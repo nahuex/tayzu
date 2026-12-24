@@ -75,6 +75,10 @@ interface ChangeEvent {
 export interface SyncOptions {
   readonly acceptDeletions?: boolean;
   readonly mayContinue?: () => boolean;
+  /** It goes back to the queue when the source says when to come back. */
+  readonly mayWait?: boolean;
+  /** True when its time is over. */
+  readonly deadline?: () => boolean;
   readonly signal?: AbortSignal;
   readonly entities?: EntityService;
   readonly evaluator?: Evaluator;
@@ -175,6 +179,8 @@ export function openSyncWorld() {
           pool,
           acceptDeletions: options.acceptDeletions ?? false,
           mayContinue: () => Promise.resolve(mayContinue()),
+          mayWait: options.mayWait ?? false,
+          deadline: options.deadline ?? (() => false),
           signal: options.signal ?? new AbortController().signal,
         });
       },

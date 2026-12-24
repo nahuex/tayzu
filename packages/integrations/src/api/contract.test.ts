@@ -1,5 +1,5 @@
 /**
- * Task 7.7 of 004-integrations-sdk-core: the contract of the eight operations (design D9). It has the
+ * Task 7.7 of 004-integrations-sdk-core: the contract of the nine operations (design D9). It has the
  * same parts as the contract of the catalog, and its document is `openapi/integrations.openapi.json`.
  */
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -19,6 +19,12 @@ const OPERATIONS = [
   ['integrations.finishConnection', 'post', '/v1/integrations/github/connection/finish', false],
   ['integrations.updateMapping', 'put', '/v1/integrations/{integration}/mapping', true],
   ['integrations.sync', 'post', '/v1/integrations/{integration}/runs', false],
+  [
+    'integrations.acceptDeletions',
+    'post',
+    '/v1/integrations/{integration}/runs/accept-deletions',
+    true,
+  ],
   ['integrations.listRuns', 'get', '/v1/integrations/{integration}/runs', false],
   ['integrations.disconnect', 'delete', '/v1/integrations/{integration}', true],
 ] as const;
@@ -60,7 +66,7 @@ function writeDocument(document: unknown): string {
 }
 
 describe('the contract of the integrations (task 7.7, design D9)', () => {
-  it('has exactly the eight operations, with their routes, methods and risk', async () => {
+  it('has exactly the nine operations, with their routes, methods and risk', async () => {
     const found = operationsOf(await generate()).map(({ path, method, operation }) => [
       operation.operationId,
       method,
@@ -85,7 +91,8 @@ describe('the contract of the integrations (task 7.7, design D9)', () => {
       'integrations.startConnection': [],
       'integrations.finishConnection': ['code', 'installationId', 'state'],
       'integrations.updateMapping': ['expectedVersion', 'integration', 'mapping'],
-      'integrations.sync': ['acceptDeletions', 'integration'],
+      'integrations.sync': ['integration'],
+      'integrations.acceptDeletions': ['integration'],
       'integrations.listRuns': ['cursor', 'integration', 'pageSize'],
       'integrations.disconnect': ['integration'],
     });

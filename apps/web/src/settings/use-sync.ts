@@ -2,6 +2,7 @@
 import { useMutation } from '@tanstack/react-query';
 
 import { useApiClient } from '../api/api-client-context.js';
+import { withStepUp } from '../state/step-up.js';
 
 import { failureKey } from './failure-key.js';
 import { useRefreshIntegrations } from './integration-queries.js';
@@ -9,8 +10,16 @@ import { useRefreshIntegrations } from './integration-queries.js';
 export function useSync(integration: string) {
   const apiClient = useApiClient();
   return useMutation({
-    mutationFn: ({ acceptDeletions }: { readonly acceptDeletions: boolean }) =>
-      apiClient.integrations.sync({ integration, ...(acceptDeletions && { acceptDeletions }) }),
+    mutationFn: () => apiClient.integrations.sync({ integration }),
+    onSuccess: useRefreshIntegrations(),
+  });
+}
+
+/** A sync that may delete more than its limit. It asks for a recent verification. */
+export function useAcceptDeletions(integration: string) {
+  const apiClient = useApiClient();
+  return useMutation({
+    mutationFn: () => withStepUp(() => apiClient.integrations.acceptDeletions({ integration })),
     onSuccess: useRefreshIntegrations(),
   });
 }

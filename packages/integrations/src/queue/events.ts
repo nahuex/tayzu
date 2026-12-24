@@ -137,6 +137,22 @@ export async function finishEvent(
   return rowCount === 1;
 }
 
+/** Not before `until`, and the attempt does not count. False when the lease was lost. */
+export async function postponeEvent(
+  { pool }: QueueContext,
+  event: TakenEvent,
+  until: Date,
+): Promise<boolean> {
+  const { rowCount } = await pool.query(
+    `update integration_event
+        set lease_id = null, lease_until = null, not_before = $1,
+            attempts = greatest(attempts - 1, 0)
+      where id = $2 and lease_id = $3 and processed_at is null`,
+    [until, event.id, event.leaseId],
+  );
+  return rowCount === 1;
+}
+
 /** After the last attempt it is given up, and the next full sync does its work. */
 export async function retryEvent(
   { pool, time }: QueueContext,

@@ -23,7 +23,7 @@ import {
   type ResourceParts,
 } from './__fixtures__/mapping.js';
 import { createEvaluator, type Evaluator } from './evaluator.js';
-import type { MappingLimits } from './limits.js';
+import { MAPPING_LIMITS, type MappingLimits } from './limits.js';
 import { parseMapping } from './parse.js';
 
 const LONG_MS = 60_000;
@@ -314,6 +314,36 @@ describe('Expressions of a tenant are contained (3.2)', () => {
     expect(few?.entities).toHaveLength(2);
     expect(many?.entities).toEqual([]);
     expect(many?.problems).toHaveLength(1);
+  });
+
+  it('Results that are too large together: those that do not fit are a problem, and the others stay', async () => {
+    const jq = evaluator({ objectOutputBytes: 2000, pageOutputBytes: 3000 });
+    const resource = resourceOf({ properties: { text: '"x" * .size' } });
+    const page = [1200, 1200, 1200, 10, 1200].map((size, index) => ({
+      name: `repo-${String(index)}`,
+      size,
+    }));
+
+    const results = await jq.evaluate(resource, page);
+
+    expect(results.map(({ entities }) => entities[0]?.identifier)).toEqual([
+      'repo-0',
+      'repo-1',
+      undefined,
+      'repo-3',
+      undefined,
+    ]);
+    const tooLarge = { entities: [], problems: [{ field: 'object', code: 'output_too_large' }] };
+    expect([results[2], results[4]]).toEqual([tooLarge, tooLarge]);
+    // Each page has the whole limit.
+    expect((await jq.evaluate(resource, page.slice(2, 4))).map((one) => one.problems)).toEqual([
+      [],
+      [],
+    ]);
+  });
+
+  it('A result that is too large: 8 MiB for a page when nobody says another limit', () => {
+    expect(MAPPING_LIMITS).toMatchObject({ pageOutputBytes: 8 * 1024 * 1024 });
   });
 
   it('runs a page of 100 objects of 5 KB in half of its time', async () => {

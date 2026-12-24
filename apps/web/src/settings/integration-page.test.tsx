@@ -312,6 +312,7 @@ const REASONS = [
   'too_many_deletions',
   'internal_error',
   'worker_died',
+  'sync_too_long',
 ];
 
 const problems = (reasons: readonly string[]) =>
@@ -425,7 +426,8 @@ describe('sync now', () => {
       expect(liveRegion(en('run.state.queued'))).toBeInTheDocument();
       expect(await main().findByText(en('state.active'))).toBeVisible();
       expect(server.callsTo(ROUTES.sync)).toHaveLength(1);
-      expect(server.callsTo(ROUTES.sync)[0]?.body?.['acceptDeletions']).not.toBe(true);
+      expect(server.callsTo(ROUTES.sync)[0]?.body ?? {}).toEqual({});
+      expect(server.callsTo(ROUTES.acceptDeletions)).toEqual([]);
     },
   );
 
@@ -461,22 +463,40 @@ describe('Too many deletions', () => {
     return screen.findByRole('dialog', { name: en('tooManyDeletions.title') });
   }
 
-  it('says how many, and syncs again accepting them after a confirmation', async () => {
+  const confirm = (user: UserEvent, dialog: HTMLElement): Promise<void> =>
+    user.click(within(dialog).getByRole('button', { name: en('tooManyDeletions.confirm') }));
+
+  it('says how many, and accepts them after a confirmation and the verification', async () => {
     const user = userEvent.setup();
     const dialog = await openAccept(user);
-    expect(server.callsTo(ROUTES.sync)).toEqual([]);
+    expect(server.callsTo(ROUTES.acceptDeletions)).toEqual([]);
 
-    await user.click(within(dialog).getByRole('button', { name: en('tooManyDeletions.confirm') }));
+    await confirm(user, dialog);
+    await verify(user);
 
-    await waitFor(() => {
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    });
-    expect(server.callsTo(ROUTES.sync).map(({ body }) => body)).toEqual([
-      { acceptDeletions: true },
-    ]);
     await waitFor(() => {
       expect(newestRun()).toHaveTextContent(en('run.state.queued'));
     });
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    // The one that was refused, and the one after the verification.
+    expect(server.callsTo(ROUTES.acceptDeletions).map(({ body }) => body ?? {})).toEqual([{}, {}]);
+    expect(server.callsTo(ROUTES.sync)).toEqual([]);
+  });
+
+  it('syncs nothing when the verification is cancelled', async () => {
+    const user = userEvent.setup();
+    await confirm(user, await openAccept(user));
+    await cancelVerification(user);
+
+    const dialog = await screen.findByRole('dialog', { name: en('tooManyDeletions.title') });
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+    expect(server.callsTo(ROUTES.acceptDeletions)).toHaveLength(1);
+    expect(server.callsTo(ROUTES.sync)).toEqual([]);
+    // The page behind an open dialog is hidden from the accessibility tree.
+    await user.click(within(dialog).getByRole('button', { name: en('tooManyDeletions.cancel') }));
+    expect(newestRun()).toHaveTextContent(en('run.state.with_problems'));
   });
 
   it('syncs nothing when it is cancelled, and gives the focus back', async () => {
@@ -488,15 +508,16 @@ describe('Too many deletions', () => {
     await waitFor(() => {
       expect(button(en('tooManyDeletions.open'))).toHaveFocus();
     });
+    expect(server.callsTo(ROUTES.acceptDeletions)).toEqual([]);
     expect(server.callsTo(ROUTES.sync)).toEqual([]);
   });
 
   it('says that the last one was less than a minute ago', async () => {
     const user = userEvent.setup();
     const dialog = await openAccept(user);
-    server.fail(ROUTES.sync, TOO_SOON);
+    server.fail(ROUTES.acceptDeletions, TOO_SOON);
 
-    await user.click(within(dialog).getByRole('button', { name: en('tooManyDeletions.confirm') }));
+    await confirm(user, dialog);
 
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(en('sync.error.limit'));
   });

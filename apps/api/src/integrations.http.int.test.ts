@@ -70,7 +70,7 @@ describe('Only administrators manage integrations (spec, task 7.7)', () => {
     expect(await api.rowsOf('integration_run', admin.tenantId)).toEqual([]);
   }, 60_000);
 
-  it.each(['startConnection', 'updateMapping', 'disconnect'] as const)(
+  it.each(['startConnection', 'updateMapping', 'acceptDeletions', 'disconnect'] as const)(
     'An old session: %s fails with AUTH_STEP_UP_REQUIRED',
     async (name) => {
       const admin = await api.newAdmin();
@@ -109,7 +109,14 @@ describe('Only administrators manage integrations (spec, task 7.7)', () => {
       type: headers['content-type'],
     });
 
-    for (const name of ['get', 'updateMapping', 'sync', 'listRuns', 'disconnect'] as const) {
+    for (const name of [
+      'get',
+      'updateMapping',
+      'sync',
+      'acceptDeletions',
+      'listRuns',
+      'disconnect',
+    ] as const) {
       const theirs = await api.send(admin, requestsFor(foreign)[name]);
       const nobodys = await api.send(admin, requestsFor(randomUUID())[name]);
       expect(outcome(theirs), name).toEqual({ status: 404, code: 'CATALOG_NOT_FOUND' });
@@ -179,6 +186,21 @@ describe('an administrator connects, manages and disconnects (spec, task 7.7)', 
       expect(JSON.stringify(headers)).not.toContain(session);
     }
     expect(await telemetryText()).not.toContain(session);
+  }, 60_000);
+
+  it('accepts the deletions only in their own operation, and the run says who did', async () => {
+    const admin = await api.newAdmin();
+    const { sync, acceptDeletions } = requestsFor(await api.seedIntegration(admin.tenantId));
+
+    const refused = await api.send(admin, { ...sync, body: { acceptDeletions: true } });
+    expect(refused.status, refused.body).toBe(400);
+    expect(await api.rowsOf('integration_run', admin.tenantId)).toEqual([]);
+
+    const accepted = expectOk(await api.send(admin, acceptDeletions));
+    expect(accepted.json).toMatchObject({ state: 'queued', acceptDeletions: true });
+    expect(await api.rowsOf('integration_run', admin.tenantId)).toMatchObject([
+      { id: accepted.json['id'], accept_deletions: true, requested_by_id: admin.userId },
+    ]);
   }, 60_000);
 
   it('A state that is not theirs: another session of the same person is refused', async () => {

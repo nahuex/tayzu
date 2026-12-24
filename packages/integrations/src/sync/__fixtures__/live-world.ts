@@ -20,7 +20,7 @@ import {
 } from '../../__fixtures__/github-stub.js';
 import { credentialsOf } from '../../adapters/github/__fixtures__/harness.js';
 import { createGithubAdapter } from '../../adapters/github/adapter.js';
-import { createGithubClient } from '../../adapters/github/client.js';
+import { createGithubClient, type GithubClientOptions } from '../../adapters/github/client.js';
 import { GITHUB_DEFAULTS } from '../../adapters/github/defaults.js';
 import { readGithubEvent } from '../../adapters/github/events.js';
 import type { ObjectPage, ObjectRef, SourceAdapter } from '../../adapters/types.js';
@@ -161,13 +161,14 @@ export async function openLiveWorld() {
   let sequence = 0;
 
   /** Another one for each test, so nobody else reads with it. */
-  const newSource = (): WatchedSource =>
+  const newSource = (options: Pick<GithubClientOptions, 'now' | 'sleep'> = {}): WatchedSource =>
     watch(
       createGithubAdapter({
         client: createGithubClient({
           config: credentialsOf(stub),
           baseUrls: { api: stub.url, web: stub.url },
           sleep: () => Promise.resolve(),
+          ...options,
         }),
       }),
     );

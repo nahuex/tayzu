@@ -25,7 +25,12 @@ export type EntityProblemCode =
 export type SyncProblemCode = ResourceFailureCode | EntityProblemCode | MappingProblem['code'];
 
 /** Why a run deleted nothing. */
-export type RunReason = ResourceFailureCode | 'object_not_identified' | 'too_many_deletions';
+export type RunReason =
+  | ResourceFailureCode
+  | 'object_not_identified'
+  | 'too_many_deletions'
+  /** It ends the run. */
+  | 'sync_too_long';
 
 export interface SyncProblem {
   readonly kind: string;
@@ -115,6 +120,12 @@ export class ReportBuilder {
     if (everyResourceFailed) return this.#end('failed');
     const clean = this.#reason === undefined && this.#problemCount === 0;
     return this.#end(clean ? 'succeeded' : 'with_problems');
+  }
+
+  /** It explains more than what failed before. */
+  timeOut(): RunReport {
+    this.#reason = 'sync_too_long';
+    return this.#end('failed');
   }
 
   abort(): RunReport {

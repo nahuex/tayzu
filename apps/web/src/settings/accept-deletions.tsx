@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button';
 
 import { ConfirmDialog } from './confirm-dialog.js';
 import { FailureAlert } from './failure-alert.js';
-import { syncFailureKey, useSync } from './use-sync.js';
+import { syncFailureKey, useAcceptDeletions } from './use-sync.js';
 
 export function AcceptDeletions(props: {
   readonly integration: string;
@@ -17,7 +17,7 @@ export function AcceptDeletions(props: {
 }): React.JSX.Element {
   const { t } = useTranslation('common');
   const [isOpen, setIsOpen] = useState(false);
-  const sync = useSync(props.integration);
+  const sync = useAcceptDeletions(props.integration);
   const close = (): void => {
     setIsOpen(false);
     sync.reset();
@@ -43,7 +43,7 @@ export function AcceptDeletions(props: {
           cancel={t('integrations.tooManyDeletions.cancel')}
           pending={sync.isPending}
           onConfirm={() => {
-            sync.mutate({ acceptDeletions: true }, { onSuccess: close });
+            sync.mutate(undefined, { onSuccess: close });
           }}
           onClose={close}
           fallbackFocus={props.fallbackFocus}

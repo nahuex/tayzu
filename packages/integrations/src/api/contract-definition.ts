@@ -87,7 +87,15 @@ export const integrationsContract = oc.router({
       .output(integrationWithMappingSchema),
     sync: oc
       .route({ method: 'POST', path: '/v1/integrations/{integration}/runs' })
-      .input(integrationInputSchema.extend({ acceptDeletions: z.boolean().optional() }))
+      .input(integrationInputSchema)
+      .output(runSchema),
+    acceptDeletions: oc
+      .route({
+        method: 'POST',
+        path: '/v1/integrations/{integration}/runs/accept-deletions',
+        spec: markHighRisk,
+      })
+      .input(integrationInputSchema)
       .output(runSchema),
     listRuns: oc
       .route({ method: 'GET', path: '/v1/integrations/{integration}/runs' })

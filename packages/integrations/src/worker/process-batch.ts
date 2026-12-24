@@ -7,7 +7,8 @@ import type { TurnResult } from './loop.js';
 import type { TurnOptions } from './process-run.js';
 
 export async function processBatch(batch: EventBatch, options: TurnOptions): Promise<TurnResult> {
-  const { queue, appPool, sources, entities, evaluatorFactory, leaseMs, signal, beat } = options;
+  const { queue, appPool, sources, entities, evaluatorFactory, leaseMs, signal, beat, deadline } =
+    options;
   const integration = await loadIntegration(appPool, sources, batch);
   // Its events are never taken again, and the retention deletes them.
   if (integration === undefined) return 'worked';
@@ -35,6 +36,11 @@ export async function processBatch(batch: EventBatch, options: TurnOptions): Pro
           observe(event.type, answer === 'waiting' ? 'retried' : answer);
           return answer;
         },
+        postponeEvent: async (event, until) => {
+          const isPostponed = await queue.postponeEvent(event, until);
+          observe(event.type, isPostponed ? 'postponed' : 'lost');
+          return isPostponed;
+        },
       },
       // Without a valid mapping nothing is read, and the state of the installation still changes.
       integration: { ...integration, mapping: integration.mapping ?? { resources: [] } },
@@ -44,6 +50,7 @@ export async function processBatch(batch: EventBatch, options: TurnOptions): Pro
       pool: appPool,
       leaseMs,
       signal,
+      deadline,
       onCount: entityCounter(kind),
       onUnexpected: (error) => {
         result = 'failed';

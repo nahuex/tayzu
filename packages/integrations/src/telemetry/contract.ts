@@ -45,6 +45,7 @@ export const SPANS: readonly SpanContract[] = [
   operation('finishConnection'),
   operation('updateMapping'),
   operation('sync'),
+  operation('acceptDeletions'),
   operation('listRuns'),
   operation('disconnect'),
   {
@@ -126,6 +127,7 @@ const securityEvent = (name: string, severity: 'INFO' | 'WARN'): LogEventContrac
 export const LOG_EVENTS: readonly LogEventContract[] = [
   securityEvent('connected', 'INFO'),
   securityEvent('mapping_changed', 'INFO'),
+  securityEvent('deletions_accepted', 'INFO'),
   securityEvent('disconnected', 'INFO'),
   securityEvent('connection_refused', 'WARN'),
   { name: 'integrations.webhook_rejected', severity: 'WARN', attributes: [kind] },

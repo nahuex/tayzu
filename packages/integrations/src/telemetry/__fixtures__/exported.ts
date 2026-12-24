@@ -120,7 +120,11 @@ export async function expectOnlyDeclared(): Promise<void> {
   for (const { name, attributes } of ownSpans()) {
     const declared = SPANS.find((span) => span.name === name);
     expect(declared, `the span ${name} is not declared`).toBeDefined();
-    expect(keysOf(attributes), name).toEqual([...(declared?.requiredAttributes ?? [])].sort());
+    const required = [...(declared?.requiredAttributes ?? [])].sort();
+    // The pipeline of the catalog adds others to an operation, and its own check has them.
+    const expected: unknown =
+      declared?.kind === 'operation' ? expect.arrayContaining(required) : required;
+    expect(keysOf(attributes), name).toEqual(expected);
   }
   for (const { scope, metric } of ownMetrics()) {
     const { name, unit } = metric.descriptor;

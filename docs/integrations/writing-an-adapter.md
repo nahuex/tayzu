@@ -33,6 +33,9 @@ is `packages/integrations/src/adapters/github`.
   design of its own.
 - **It has limits.** A time and a size for each answer, a number of pages, and a stop
   before the limit of requests of the service.
+- **It never waits long.** Other organizations wait for the same worker. Past a
+  minute it throws `source_rate_limited` with `retryAt`, the time when the service
+  answers again, and the worker gives the work back to the queue until then.
 - **It obeys `signal`.** The worker uses it to stop.
 - **It asks only to read**, and for the fewest permissions.
 

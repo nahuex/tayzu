@@ -27,6 +27,11 @@ the personal account ([ADR-0036](../adr/0036-one-github-app-and-proof-of-ownersh
 3. GitHub sends you back. Tayzu checks that you own the account, creates the
    blueprints that do not exist yet, and starts the first sync.
 
+**Every member of the organization in Tayzu sees what a sync brings.** The names,
+descriptions and pull requests of private repositories are there too. Before you
+connect, choose in GitHub only the repositories that everybody may know about, or
+leave the others out with the `selector` of the [mapping](mapping.md).
+
 If you are not an owner, GitHub can send a request to one. When they approve it,
 connect GitHub again in Tayzu.
 
@@ -72,12 +77,17 @@ does not change that owner. It cannot write a locked entity.
 | Pull requests                   | The open ones, and those closed in the last 30 days. 500 for each repository, the open ones first |
 | Problems kept of a sync         | The first 100                                                                                     |
 | History of the syncs            | 30 days                                                                                           |
-| Use of GitHub                   | Up to 90% of its limit of requests, then the sync waits                                           |
+| Use of GitHub                   | Up to 90% of its limit of requests, then the sync starts again when GitHub allows it              |
 
 The limits of a mapping are in [Mapping](mapping.md#limits).
 
 ## Known limits
 
+- **A very large account does not fit in one sync.** A sync ends after 30
+  minutes, and it has to fit in the requests that GitHub allows in an hour: about
+  4,000 repositories with the default mapping. A larger one brings what it
+  reached and deletes nothing. The limits keep one organization from holding back
+  the others.
 - **The members of a team change with the next full sync.** The App does not receive
   the events of the members.
 - **A personal account has no teams.**

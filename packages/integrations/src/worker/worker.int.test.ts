@@ -13,6 +13,7 @@ import { withTenantTransaction } from '@tayzu/db';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { GITHUB_DEFAULTS } from '../adapters/github/defaults.js';
+import { SourceError } from '../adapters/types.js';
 import { mappingInput, MARKER } from '../mapping/__fixtures__/mapping.js';
 import { createEvaluator, type Evaluator } from '../mapping/evaluator.js';
 import { WAKE_CHANNEL } from '../queue/listen.js';
@@ -89,7 +90,7 @@ function openAtTheEnd(held: Gate): void {
 }
 
 interface StartOptions {
-  readonly intervals?: Partial<typeof INTERVALS>;
+  readonly intervals?: Partial<typeof INTERVALS & { runMs: number; batchMs: number }>;
   readonly queue?: Partial<Queue>;
   readonly entities?: Partial<EntityService>;
   readonly source?: WatchedSource;
@@ -603,6 +604,122 @@ describe('the loop', () => {
     await eventually(async () => {
       expect((await github.runs()).map(({ state }) => state)).toEqual(['succeeded']);
     });
+  });
+});
+
+describe('no tenant holds the worker (design D7, Q15)', () => {
+  const MINUTE = 60_000;
+  const LIMITED_MS = 50 * MINUTE;
+  const slowly = () => new Promise((resolve) => setTimeout(resolve, 400));
+
+  it('The limits of GitHub: the others go on meanwhile, and it continues after them', async () => {
+    let passed = 0;
+    const now = () => Date.now() + passed;
+    queue = createQueue({ pool: world.db.workers[0], now: () => new Date(now()) });
+    // A long wait does not end, as in the real one.
+    source = world.newSource({
+      now,
+      sleep: (ms, signal) => (ms > 65_000 ? gate().pass(signal) : Promise.resolve()),
+    });
+    const limited = await connected();
+    const other = await connected();
+    const remain = (remaining: number) => {
+      world.stub.setRateLimit(limited.github.installation.id, {
+        remaining,
+        reset: Math.floor((now() + LIMITED_MS) / 1000),
+        retryAfter: null,
+      });
+    };
+    remain(0);
+    // Its work is the oldest, so the worker takes it first.
+    const limitedRun = await limited.github.queueRun();
+    const otherRun = await other.github.queueRun();
+    const [limitedEvent, otherEvent] = [
+      await world.receive(world.stub.repositoryEvent('created', limited.addRepository('api')), {
+        at: new Date(Date.now() - 2000),
+      }),
+      await world.receive(world.stub.repositoryEvent('created', other.addRepository('web')), {
+        at: new Date(Date.now() - 1000),
+      }),
+    ];
+
+    await startWorker();
+
+    expect(await ended(otherRun)).toMatchObject({ state: 'succeeded' });
+    await eventually(async () => {
+      expect((await world.db.eventRow(otherEvent))?.processed_at).not.toBeNull();
+    });
+    expect(await other.tenant.identifiers(REPOSITORY)).toEqual(['web']);
+    const waits = { attempts: 0, not_before: expect.any(Date) as unknown };
+    await eventually(async () => {
+      const run = await world.db.runRow(limitedRun);
+      const event = await world.db.eventRow(limitedEvent);
+      expect(run).toMatchObject({ ...waits, state: 'queued', lease_id: null });
+      expect(event).toMatchObject({ ...waits, processed_at: null });
+      for (const row of [run, event]) {
+        expect(row?.not_before.getTime()).toBeGreaterThan(Date.now() + LIMITED_MS - 2 * MINUTE);
+      }
+    });
+
+    remain(5000);
+    passed = LIMITED_MS + MINUTE;
+
+    expect(await ended(limitedRun)).toMatchObject({ state: 'succeeded', attempts: 1 });
+    await eventually(async () => {
+      expect((await world.db.eventRow(limitedEvent))?.processed_at).not.toBeNull();
+    });
+    expect(await limited.tenant.identifiers(REPOSITORY)).toEqual(['api']);
+    expect(await limited.github.runs()).toHaveLength(1);
+    expect(logged).toEqual([]);
+  });
+
+  it('a run that already waited, and meets the limit again, ends', async () => {
+    const { github } = await connected();
+    source.onPage = () => {
+      throw new SourceError('source_rate_limited', Date.now() + LIMITED_MS);
+    };
+    const runId = await world.db.run(github, {
+      createdAt: new Date(Date.now() - LIMITED_MS),
+      notBefore: new Date(Date.now() - 1000),
+    });
+
+    await startWorker();
+
+    expect(await ended(runId)).toMatchObject({ state: 'failed', reason: 'source_rate_limited' });
+    expect((await github.row()).state).toBe('active');
+  });
+
+  it('a run ends when its time is over', async () => {
+    const { github, addRepository } = await connected({ mapping: TWO_RESOURCES });
+    addRepository('api');
+    source.onPage = slowly;
+
+    await startWorker({ intervals: { runMs: 150 } });
+
+    expect(await ended(await github.queueRun())).toMatchObject({
+      state: 'failed',
+      reason: 'sync_too_long',
+    });
+    expect(source.pages).toHaveLength(1);
+  });
+
+  it('a batch goes back for a minute when its time is over', async () => {
+    const { addRepository } = await connected();
+    source.onRead = slowly;
+    await world.receive(world.stub.repositoryEvent('created', addRepository('api')), {
+      at: new Date(Date.now() - 1000),
+    });
+    const last = await world.receive(world.stub.repositoryEvent('created', addRepository('web')));
+
+    const { stop } = await startWorker({ intervals: { batchMs: 150 } });
+
+    await eventually(async () => {
+      const event = await world.db.eventRow(last);
+      expect(event).toMatchObject({ attempts: 0, processed_at: null });
+      expect(event?.not_before.getTime()).toBeGreaterThan(Date.now() + MINUTE / 2);
+    });
+    await stop();
+    expect(source.read).toHaveLength(1);
   });
 });
 

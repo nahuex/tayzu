@@ -187,6 +187,7 @@ describe('each limit (3.1)', () => {
       expressions: 300,
       expressionLength: 4096,
       objectOutputBytes: 1024 * 1024,
+      pageOutputBytes: 8 * 1024 * 1024,
       pageTimeoutMs: 5000,
       compileTimeoutMs: 2000,
       compileQueueMs: 5000,
