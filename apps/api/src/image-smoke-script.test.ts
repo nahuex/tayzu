@@ -60,7 +60,9 @@
  * - **Production configuration with the e2e values**: the API run passes `NODE_ENV=production`
  *   and every variable `scripts/ci/e2e.sh` exports before it starts `apps/api`, except the
  *   harness-only ones (`E2E_*`, `NODE_OPTIONS` with its test stub, `NODE_EXTRA_CA_CERTS`,
- *   `MIGRATION_DATABASE_URL`, and the listener's `PORT` and `HOST`, which are transport);
+ *   `MIGRATION_DATABASE_URL`, and the listener's `PORT` and `HOST`, which are transport) and
+ *   `GITHUB_APP_*`, which the API run must not pass: the smoke is an environment without the
+ *   GitHub App, as both environments are (`github_app_enabled` is off; `004` task 11.3);
  *   where the e2e value is a literal (no `$`), the smoke value is the same literal.
  *   Variables are read from `-e`/`--env` (`NAME=value`, or `NAME` with the script's
  *   assignment of it, or none when it comes from the job's environment) and, with
@@ -120,6 +122,17 @@
  *   contains its whole message and belongs to no other job's error. The fixed error is the
  *   one the job prints from source with an empty environment: the first output line that is
  *   `<name> failed: <message>`, `<name> refused: <message>` or Node's `Error: <message>`.
+ *
+ * ## `004` task 11.3: the integrations worker starts from the image
+ *
+ * The worker is an app of `infra/workloads.json` with a command of its own
+ * (`apps["tayzu-integrations-worker"].command`), so the job section checks it as it checks a
+ * job: the command is read from the manifest with `jq` and never written out, and it stops
+ * with the fixed line `src/integrations-worker.ts` prints from source in the same environment.
+ * That environment is `TAYZU_TELEMETRY_DISABLED=true` and nothing else: with none, the worker
+ * stops at its telemetry, before it imports its host, and `@tayzu/integrations` would not be
+ * proved to be in the image. The run takes it from an array of options (`"${options[@]}"`) that
+ * is emptied for each command and filled for the worker only, so a job still gets no variable.
  *
  * The self-tests at the end prove on an inline script that each check accepts a script
  * of the D7 shape and rejects its violation.
@@ -638,6 +651,9 @@ const E2E_HARNESS_ONLY = new Set([
   'WEB_DIST_DIR',
 ]);
 
+/** Left out too: the smoke runs as an environment without the App (`github_app_enabled` is off). */
+const GITHUB_APP_PREFIX = 'GITHUB_APP_';
+
 function e2eApiValues(e2e: string): Map<string, string | undefined> {
   const lines = codeLines(e2e);
   const start = lines.findIndex((line) => /--filter\s+@tayzu\/api\s+start\b/.test(line));
@@ -650,6 +666,7 @@ function e2eApiValues(e2e: string): Map<string, string | undefined> {
     const match = /^\s*export\s+([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$/.exec(line);
     const name = match?.[1];
     if (name === undefined || name.startsWith('E2E_') || E2E_HARNESS_ONLY.has(name)) continue;
+    if (name.startsWith(GITHUB_APP_PREFIX)) continue;
     if (result.has(name)) continue;
     const raw =
       match?.[2] === undefined ? values.get(name) : match[2].trim().replace(/^(["'])(.*)\1$/, '$2');
@@ -830,6 +847,14 @@ function checkProductionWithE2eValues(text: string, e2e: string): string[] {
   };
   const all = runs.map(problemsOf);
   return all.some((problems) => problems.length === 0) ? [] : (all[0] ?? []);
+}
+
+function checkNoGithubApp(text: string): string[] {
+  return apiServerRuns(text).flatMap((run) =>
+    [...apiRunEnv(text, run).keys()]
+      .filter((name) => name.startsWith(GITHUB_APP_PREFIX))
+      .map((name) => `the API run passes ${name}: the smoke is an environment without the App`),
+  );
 }
 
 function checksServeBakedWebBuild(text: string): string[] {
@@ -1283,9 +1308,13 @@ function quotedTexts(line: string): string[] {
   );
 }
 
-const FIXED_ERROR_LINE = /^(?:Error: |[\w-]+ (?:failed|refused): )(.+)$/;
+const FIXED_ERROR_LINE =
+  /^(?:Error: |[\w-]+ (?:failed|refused): |integrations worker: startup failed: )(.+)$/;
 
-/** The first output line that is `<name> failed: …`, `<name> refused: …` or Node's `Error: …`. */
+/**
+ * The first output line that is `<name> failed: …`, `<name> refused: …`, Node's `Error: …` or
+ * the integrations worker's `integrations worker: startup failed: …`.
+ */
 function fixedErrorLine(output: string): string | undefined {
   return output.split('\n').find((line) => FIXED_ERROR_LINE.test(line));
 }
@@ -1341,14 +1370,95 @@ function checkJobErrors(text: string, jobs: readonly JobFixedError[]): string[] 
   return problems;
 }
 
-/** Runs a job's package script from source, as `node --import tsx <file>`, with an empty environment. */
+const WORKER_NAME = 'tayzu-integrations-worker';
+const WORKER_FILE = 'src/integrations-worker.ts';
+
+/** The integrations worker of a `workloads.json` text: an app with `script` and `command`. */
+function parseManifestWorker(json: string): ManifestJob {
+  const parsed: unknown = JSON.parse(json);
+  const apps = isRecord(parsed) ? parsed['apps'] : undefined;
+  const worker = isRecord(apps) ? apps[WORKER_NAME] : undefined;
+  expect(isRecord(worker), `infra/workloads.json has the app ${WORKER_NAME}`).toBe(true);
+  const [job] = parseManifestJobs(JSON.stringify({ jobs: { [WORKER_NAME]: worker } }));
+  if (job === undefined) throw new Error(`infra/workloads.json has no app ${WORKER_NAME}`);
+  return job;
+}
+
+/** The worker's command is read with `jq` from the manifest's apps, and never written out. */
+function checkWorkerCommandRead(text: string): string[] {
+  const values = assignments(text);
+  const lines = codeLines(text).map((line) => expand(line, values));
+  const problems: string[] = [];
+  const reads = lines.some(
+    (line) =>
+      /\bjq\b/.test(line) &&
+      /\binfra\/workloads\.json\b/.test(line) &&
+      /\.apps\b/.test(line) &&
+      /\bcommand\b/.test(line) &&
+      (nameBounded(WORKER_NAME).test(line) || /\bto_entries\b/.test(line)),
+  );
+  if (!reads) {
+    problems.push(`no jq read of the command of the app ${WORKER_NAME} in infra/workloads.json`);
+  }
+  if (lines.some((line) => line.includes(WORKER_FILE))) {
+    problems.push(`the script writes out ${WORKER_FILE} instead of reading the command`);
+  }
+  return problems;
+}
+
+const WORKER_ENV = { TAYZU_TELEMETRY_DISABLED: 'true' } as const;
+const WORKER_OPTION = /^(?:--env|-e)[ =]TAYZU_TELEMETRY_DISABLED=true$/;
+
+/**
+ * The arrays of options the job runs expand: each is emptied (`NAME=()`), and is filled once,
+ * with exactly the worker's variable, on a line (or in an `if` right before it) that holds for
+ * the worker only.
+ */
+function checkOnlyWorkerGetsTelemetryOff(text: string): string[] {
+  const problems: string[] = [];
+  const lines = codeLines(text);
+  const arrays = new Set(
+    apiJobRuns(text).flatMap((run) =>
+      run.options.flatMap((word) => /\$\{(\w+)\[[@*]\]/.exec(word)?.[1] ?? []),
+    ),
+  );
+  const onlyWorker = new RegExp(
+    `\\[ "?\\$\\{?\\w+\\}?"? (?:!= "?${WORKER_NAME}"? \\]\\]? \\|\\||==? "?${WORKER_NAME}"? \\]\\]?(?: &&|; then))`,
+  );
+  let filled = 0;
+  for (const array of arrays) {
+    const emptied = new RegExp(`(?:^|[\\s;])${array}=\\(\\s*\\)`);
+    lines.forEach((line, i) => {
+      const match = new RegExp(`(?:^|[\\s;])${array}(\\+?=)\\(([^)]*)\\)`).exec(line);
+      if (match === null) return;
+      const value = (match[2] ?? '').replace(/["']/g, '').trim();
+      if (value === '') return;
+      filled += 1;
+      if (!WORKER_OPTION.test(value)) problems.push(`a run gets other options: ${line.trim()}`);
+      const before = /^\s*if\b/.test(lines[i - 1] ?? '') ? (lines[i - 1] ?? '') : '';
+      if (!onlyWorker.test(line) && !onlyWorker.test(before)) {
+        problems.push(`the options are not for ${WORKER_NAME} only: ${line.trim()}`);
+      }
+    });
+    if (!lines.some((line) => emptied.test(line))) {
+      problems.push(`${array} is not emptied for each command`);
+    }
+  }
+  if (filled !== 1) {
+    problems.push(`${WORKER_NAME} is not given TAYZU_TELEMETRY_DISABLED=true, exactly once`);
+  }
+  return problems;
+}
+
+/** Runs a job's package script from source, as `node --import tsx <file>`, with only `env`. */
 function runFromSource(
   invocation: JobInvocation,
+  env: Readonly<Record<string, string>> = {},
 ): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, ['--import', 'tsx', invocation.file], {
       cwd: join(repoRoot, invocation.packageDir),
-      env: {},
+      env,
       stdio: ['ignore', 'pipe', 'pipe'],
       timeout: 30_000,
     });
@@ -1433,6 +1543,11 @@ describe('image-smoke.sh: The image serves the API and the web app (046 task 2.4
     expect(checkProductionWithE2eValues(script(), e2e())).toEqual([]);
   });
 
+  it('runs as an environment without the GitHub App: the API is given no GITHUB_APP_* variable', () => {
+    expect(apiServerRuns(script()).length).toBeGreaterThan(0);
+    expect(checkNoGithubApp(script())).toEqual([]);
+  });
+
   it("the web app served is the image's own build: no volume and no WEB_DIST_DIR override", () => {
     expect(apiServerRuns(script()).length).toBeGreaterThan(0);
     expect(checksServeBakedWebBuild(script())).toEqual([]);
@@ -1515,6 +1630,41 @@ describe('image-smoke.sh: Every job command starts from the image (046 task 2.5,
       }),
     );
     expect(checkJobErrors(script(), fixed)).toEqual([]);
+  }, 60_000);
+});
+
+describe('image-smoke.sh: the integrations worker starts from the image (004 task 11.3)', () => {
+  const worker = (): ManifestJob => parseManifestWorker(readFileSync(WORKLOADS_PATH, 'utf8'));
+
+  it("the worker's command is the node argv its package script's tsx <file> becomes in the image", () => {
+    const invocation = jobInvocation(worker().script);
+    expect(typeof invocation === 'string' ? invocation : invocation.imageArgv).toEqual(
+      worker().command,
+    );
+    expect(typeof invocation === 'string' ? invocation : invocation.file).toBe(WORKER_FILE);
+  });
+
+  it('the worker gets TAYZU_TELEMETRY_DISABLED=true and no other variable, and the jobs still get none', () => {
+    expect(checkOnlyWorkerGetsTelemetryOff(script())).toEqual([]);
+    expect(checkJobRuns(script())).toEqual([]);
+  });
+
+  it("WHEN the worker's command is run in the image without its configuration: the script reads it with jq from infra/workloads.json, never written by hand", () => {
+    expect(checkWorkerCommandRead(script())).toEqual([]);
+  });
+
+  it('THEN the worker starts and stops with its own fixed configuration error, the one it prints from source with its telemetry off, once its packages are loaded', async () => {
+    const invocation = jobInvocation(worker().script);
+    if (typeof invocation === 'string') throw new Error(invocation);
+    const { code, output } = await runFromSource(invocation, WORKER_ENV);
+    expect(code, 'the worker stops (a non-zero exit) without configuration').not.toBe(0);
+    const fixedError = fixedErrorLine(output);
+    expect(fixedError).toMatch(/^integrations worker: startup failed: /);
+    // Not the telemetry's error, which comes before the import of the worker's packages.
+    expect(fixedError).not.toContain('OTEL_EXPORTER_OTLP_ENDPOINT');
+    expect(checkJobErrors(script(), [{ name: WORKER_NAME, fixedError: fixedError ?? '' }])).toEqual(
+      [],
+    );
   }, 60_000);
 });
 
@@ -1880,6 +2030,14 @@ describe('the task 2.4 checks accept D7 and reject each violation', () => {
         e2e(),
       ),
     ).not.toEqual([]);
+  });
+
+  it('GitHub App: none of its variables passed, by value or by name', () => {
+    expect(checkNoGithubApp(D7_API_SCRIPT)).toEqual([]);
+    for (const option of ['-e GITHUB_APP_ID=900100', '-e GITHUB_APP_PRIVATE_KEY']) {
+      const withApp = apiScriptWith('-e NODE_ENV=production', `-e NODE_ENV=production ${option}`);
+      expect(checkNoGithubApp(withApp), option).not.toEqual([]);
+    }
   });
 
   it('web build: a mounted dist, or WEB_DIST_DIR overridden', () => {
@@ -2309,5 +2467,57 @@ describe('the task 2.5 checks accept D7 and reject each violation', () => {
       '"Cannot find module"',
     );
     expect(checkJobErrors(notFound, FIXTURE_JOBS)).not.toEqual([]);
+  });
+});
+
+describe('the worker checks accept a manifest read and reject each violation (004 task 11.3)', () => {
+  const WORKER_ERROR = 'integrations worker: startup failed: X is required.';
+  const JOBS_READ = "jq -r '.jobs | to_entries[]";
+  const withWorker = jobScriptWith(JOBS_READ, "jq -r '(.jobs, .apps) | to_entries[]").replace(
+    '    *) fail',
+    `    ${WORKER_NAME}) echo "${WORKER_ERROR}" ;;\n    *) fail`,
+  );
+  const expected = [{ name: WORKER_NAME, fixedError: WORKER_ERROR }];
+
+  it('accepts the command read with the jobs, or by the name of the app', () => {
+    expect(checkWorkerCommandRead(withWorker)).toEqual([]);
+    expect(checkJobErrors(withWorker, expected)).toEqual([]);
+    const byName = `${D7_JOB_SCRIPT}worker="$(jq -c '.apps["${WORKER_NAME}"].command' "$WORKLOADS")"\n`;
+    expect(checkWorkerCommandRead(byName)).toEqual([]);
+  });
+
+  it('accepts the variable for the worker only, and rejects it for all, another one, or none', () => {
+    const run = '  if output="$(docker run --rm --network none "$API_IMAGE"';
+    const withOptions = (fill: string): string =>
+      jobScriptWith(
+        run,
+        `  options=()\n${fill}\n${run.replace('"$API_IMAGE"', '"${options[@]}" "$API_IMAGE"')}`,
+      );
+    const off = 'options=(--env TAYZU_TELEMETRY_DISABLED=true)';
+    for (const fill of [
+      `  [ "$name" != ${WORKER_NAME} ] || ${off}`,
+      `  if [ "$name" = ${WORKER_NAME} ]; then\n    ${off}\n  fi`,
+    ]) {
+      expect(checkOnlyWorkerGetsTelemetryOff(withOptions(fill)), fill).toEqual([]);
+      expect(checkJobRuns(withOptions(fill)), fill).toEqual([]);
+    }
+    for (const fill of [
+      `  ${off}`,
+      `  [ "$name" = ${WORKER_NAME} ] || ${off}`,
+      `  [ "$name" != ${WORKER_NAME} ] || options=(--env TAYZU_TELEMETRY_DISABLED=true --env PORT=1)`,
+      `  [ "$name" != ${WORKER_NAME} ] || options=(--env PORT=1)`,
+      '',
+    ]) {
+      expect(checkOnlyWorkerGetsTelemetryOff(withOptions(fill)), fill).not.toEqual([]);
+    }
+    expect(checkOnlyWorkerGetsTelemetryOff(D7_JOB_SCRIPT)).not.toEqual([]);
+  });
+
+  it('rejects the jobs alone, a command written by hand, and no expected error', () => {
+    expect(checkWorkerCommandRead(D7_JOB_SCRIPT)).not.toEqual([]);
+    expect(
+      checkWorkerCommandRead(`${withWorker}command=(--import tsx ${WORKER_FILE})\n`),
+    ).not.toEqual([]);
+    expect(checkJobErrors(D7_JOB_SCRIPT, expected)).not.toEqual([]);
   });
 });
