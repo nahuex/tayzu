@@ -1425,7 +1425,7 @@ function checkOnlyWorkerGetsTelemetryOff(text: string): string[] {
   const onlyWorker = new RegExp(
     `\\[ "?\\$\\{?\\w+\\}?"? (?:!= "?${WORKER_NAME}"? \\]\\]? \\|\\||==? "?${WORKER_NAME}"? \\]\\]?(?: &&|; then))`,
   );
-  let filled = 0;
+  const filled: string[] = [];
   for (const array of arrays) {
     const emptied = new RegExp(`(?:^|[\\s;])${array}=\\(\\s*\\)`);
     lines.forEach((line, i) => {
@@ -1433,7 +1433,7 @@ function checkOnlyWorkerGetsTelemetryOff(text: string): string[] {
       if (match === null) return;
       const value = (match[2] ?? '').replace(/["']/g, '').trim();
       if (value === '') return;
-      filled += 1;
+      filled.push(line);
       if (!WORKER_OPTION.test(value)) problems.push(`a run gets other options: ${line.trim()}`);
       const before = /^\s*if\b/.test(lines[i - 1] ?? '') ? (lines[i - 1] ?? '') : '';
       if (!onlyWorker.test(line) && !onlyWorker.test(before)) {
@@ -1444,7 +1444,7 @@ function checkOnlyWorkerGetsTelemetryOff(text: string): string[] {
       problems.push(`${array} is not emptied for each command`);
     }
   }
-  if (filled !== 1) {
+  if (filled.length !== 1) {
     problems.push(`${WORKER_NAME} is not given TAYZU_TELEMETRY_DISABLED=true, exactly once`);
   }
   return problems;

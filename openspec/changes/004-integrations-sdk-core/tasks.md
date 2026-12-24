@@ -114,7 +114,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 11. Finish
 
-- [ ] 11.1 End-to-end, with the stub of GitHub: connect, see the repositories, change the mapping, receive an event,
+- [x] 11.1 End-to-end, with the stub of GitHub: connect, see the repositories, change the mapping, receive an event,
       disconnect. Verify: `scripts/ci/e2e.sh`.
 - [x] 11.2 _(setup)_ Documentation: the ADRs of D2, D5 and D7, `docs/integrations/`, how to register the GitHub App, the
       system diagram, attack surfaces, secrets, crypto inventory, retention, and how to write an adapter.

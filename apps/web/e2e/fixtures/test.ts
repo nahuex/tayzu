@@ -10,7 +10,9 @@
  * - any console error, or any uncaught page error;
  * - any `4xx` or `5xx` answer from the app's origin that the test did not declare;
  * - any request to an origin other than the app's https origin (`seed.appOrigin`) and,
- *   only for a test that sets `allowOidcOrigin`, the OIDC stub's (`seed.oidcOrigin`).
+ *   only for a test that sets `allowOidcOrigin`, the OIDC stub's (`seed.oidcOrigin`), or
+ *   `https://github.com` for one that sets `allowGithubOrigin` and answers for it
+ *   (`answerAsGithub` of `./integrations.ts`; 004 task 11.1).
  *
  * Expected error answers (Resolved decision Q92). Chromium writes its own console error,
  * "Failed to load resource: the server responded with a status of N (...)", for every
@@ -91,6 +93,8 @@ export interface PageGuard {
 export interface E2eOptions {
   /** Lets requests reach the OIDC stub's origin, for the Visma Connect flows only. */
   readonly allowOidcOrigin: boolean;
+  /** Lets the browser leave for GitHub, for a test that answers for it with `answerAsGithub`. */
+  readonly allowGithubOrigin: boolean;
   /** The error answers the test's flow requires (Q92); none by default. */
   readonly expectedApiErrors: readonly ExpectedApiError[];
   /** The local sign-ins the test makes at most, for the pacing of `./sign-in-pace.ts`; one by default. */
@@ -254,6 +258,7 @@ export async function settle(page: Page): Promise<void> {
 
 export const test = base.extend<E2eFixtures & E2eOptions>({
   allowOidcOrigin: [false, { option: true }],
+  allowGithubOrigin: [false, { option: true }],
   expectedApiErrors: [[], { option: true }],
   signInBudget: [1, { option: true }],
 
@@ -287,8 +292,12 @@ export const test = base.extend<E2eFixtures & E2eOptions>({
     await provide(guard);
   },
 
-  context: async ({ context, seed, guard, allowOidcOrigin }, provide) => {
-    const allowed = new Set([seed.appOrigin, ...(allowOidcOrigin ? [seed.oidcOrigin] : [])]);
+  context: async ({ context, seed, guard, allowOidcOrigin, allowGithubOrigin }, provide) => {
+    const allowed = new Set([
+      seed.appOrigin,
+      ...(allowOidcOrigin ? [seed.oidcOrigin] : []),
+      ...(allowGithubOrigin ? ['https://github.com'] : []),
+    ]);
     const answers: ErrorAnswer[] = [];
     const lines: ResourceErrorLine[] = [];
 

@@ -47,7 +47,7 @@
  *   or a redirect into `$STATE_DIR`), no `set -x`, and `seed.json` is never read by
  *   the shell.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -104,7 +104,7 @@ function lineIndex(lines: readonly string[], pattern: RegExp): number {
   return lines.findIndex((line) => pattern.test(line));
 }
 
-const API_START = /--filter[= ]@tayzu\/api\s+start\b/;
+const API_START = /--filter[= ]@tayzu\/api\s+start(?=\s|$)/;
 const SEED_RUN = /apps\/web\/e2e\/fixtures\/seed\.ts/;
 const PROXY_RUN = /scripts\/ci\/e2e-tls-proxy\.ts/;
 const STUB_RUN = /scripts\/ci\/e2e-oidc-stub\.ts/;
@@ -514,6 +514,132 @@ describe('turbo.json: db:migrate hashes only the migration variable (048 task 2.
   });
 });
 
+/**
+ * `004` task 11.1 (design D2, D11): the stack has a stub of GitHub and the integrations worker. No
+ * setting of production changes the address of GitHub: the API and the worker, and nothing else,
+ * load `scripts/ci/e2e-github-fetch.ts`, which sends their requests for GitHub to the stub.
+ */
+describe('e2e.sh: the stub of GitHub and the integrations worker (004 task 11.1)', () => {
+  const GITHUB_STUB_PATH = join(repoRoot, 'scripts', 'ci', 'e2e-github-stub.ts');
+  const GITHUB_FETCH_PATH = join(repoRoot, 'scripts', 'ci', 'e2e-github-fetch.ts');
+  const GITHUB_STUB_RUN = /\bstart_background\b.*scripts\/ci\/e2e-github-stub\.ts/;
+  const WORKER_START = /--filter[= ]@tayzu\/api\s+start:integrations-worker(?=\s|$)/;
+  const GITHUB_FETCH = '--import=file://$REPO_ROOT/scripts/ci/e2e-github-fetch.ts';
+
+  const upLines = (): string[] => codeLines(shellFunction('up'));
+  /** The line of `up` that matches, with the value of each variable in it. */
+  function resolvedLine(pattern: RegExp): string {
+    const up = upLines();
+    const at = lineIndex(up, pattern);
+    expect(at, `a line of up() that matches ${String(pattern)}`).toBeGreaterThan(-1);
+    return resolveShellValue(up, at, up[at] ?? '');
+  }
+
+  it('starts the stub of @tayzu/integrations on 127.0.0.1, before the API and the worker', () => {
+    const up = upLines();
+    const stubAt = lineIndex(up, GITHUB_STUB_RUN);
+
+    expect(stubAt).toBeGreaterThan(-1);
+    expect(stubAt).toBeLessThan(lineIndex(up, API_START));
+    expect(stubAt).toBeLessThan(lineIndex(up, WORKER_START));
+    const runner = read(GITHUB_STUB_PATH);
+    expect(runner).toMatch(
+      /from '(\.\.\/)+packages\/integrations\/src\/__fixtures__\/github-stub\.js'/,
+    );
+    expect(runner).toContain('127.0.0.1');
+    expect(runner).not.toContain('0.0.0.0');
+  });
+
+  it('exports the six variables of the App before the API starts, with secrets of this run', () => {
+    const up = upLines();
+    const apiAt = lineIndex(up, API_START);
+    const valueOf = (name: string): string => {
+      const at = lineIndex(up, new RegExp(`^\\s*export GITHUB_APP_${name}=`));
+      expect(at, `export GITHUB_APP_${name}`).toBeGreaterThan(-1);
+      expect(at).toBeLessThan(apiAt);
+      return resolveShellValue(up, at, up[at] ?? '');
+    };
+
+    for (const name of ['ID', 'SLUG', 'CLIENT_ID']) valueOf(name);
+    for (const name of ['CLIENT_SECRET', 'WEBHOOK_SECRET']) {
+      const bytes = /="?\$\(openssl rand -hex (\d+)\)"?$/.exec(valueOf(name))?.[1];
+      expect(Number(bytes), name).toBeGreaterThanOrEqual(20);
+    }
+    valueOf('PRIVATE_KEY');
+    expect(up.join('\n')).toMatch(/openssl gen(rsa|pkey)\b/);
+    for (const path of [SCRIPT_PATH, GITHUB_STUB_PATH, GITHUB_FETCH_PATH]) {
+      expect(read(path), path).not.toMatch(/BEGIN [A-Z ]*PRIVATE KEY/);
+    }
+    // `::add-mask::` hides one line: with a PEM, it would print the others.
+    expect(up.join('\n')).not.toMatch(/\bmask "?\$\{?\w*(private_?key|pem)/i);
+  });
+
+  it('the API does not get the private key of the App, nor its id', () => {
+    const api = resolvedLine(API_START);
+    for (const name of ['ID', 'PRIVATE_KEY']) {
+      expect(api).toMatch(new RegExp(`(?:-u |--unset=)GITHUB_APP_${name}(?=\\s)`));
+    }
+  });
+
+  it('the worker runs as tayzu_integrations, on its own port, without the secrets of the API', () => {
+    const up = upLines();
+    const [integrations, ...others] = exportsOf(up, 'INTEGRATIONS_DATABASE_URL');
+    const worker = resolvedLine(WORKER_START);
+    const workerAt = lineIndex(up, WORKER_START);
+
+    expect(others).toEqual([]);
+    expect(integrations?.value).toMatch(/^postgres:\/\/tayzu_integrations:/);
+    expect(integrations?.value).toMatch(/sslmode=verify-full/);
+    expect(integrations?.at ?? Infinity).toBeLessThan(workerAt);
+    expect(script()).toMatch(/ALTER ROLE tayzu_integrations PASSWORD/);
+
+    expect(worker).toMatch(/\bstart_background\b/);
+    // It does not start when it receives them.
+    expect(worker).toMatch(/(-u |--unset=)GITHUB_APP_CLIENT_SECRET\b/);
+    expect(worker).toMatch(/(-u |--unset=)GITHUB_APP_WEBHOOK_SECRET\b/);
+    const port = /\sPORT="?\$\{?([A-Z_]+)\}?"?\s/.exec(up[workerAt] ?? '')?.[1];
+    expect(port).toBeDefined();
+    expect(port).not.toBe('API_PORT');
+    const waits = up.slice(workerAt).filter((line) => /\bwait_for\b.*\/healthz/.test(line));
+    expect(waits.join('\n')).toMatch(new RegExp(`127\\.0\\.0\\.1:\\$\\{?${String(port)}\\b`));
+  });
+
+  it('only the API and the worker send to the stub what they ask GitHub', () => {
+    const up = upLines();
+    for (const start of [API_START, WORKER_START]) {
+      expect(resolvedLine(start)).toContain(GITHUB_FETCH);
+    }
+    for (const [at, line] of up.entries()) {
+      if (API_START.test(line) || WORKER_START.test(line)) continue;
+      if (!/^\s*export\b|\bstart_background\b|\bpnpm\b/.test(line)) continue;
+      expect(resolveShellValue(up, at, line), line.trim()).not.toContain('e2e-github-fetch');
+    }
+    const preload = read(GITHUB_FETCH_PATH);
+    expect(preload).toContain('https://api.github.com');
+    expect(preload).toContain('https://github.com');
+  });
+
+  it('no source of production knows the stub', () => {
+    for (const root of ['apps/api/src', 'packages/integrations/src']) {
+      const sources = readdirSync(join(repoRoot, root), { recursive: true, encoding: 'utf8' });
+      for (const source of sources) {
+        if (!/\.ts$/.test(source) || /\.test\.ts$|__fixtures__/.test(source)) continue;
+        expect(read(join(repoRoot, root, source)), source).not.toMatch(/\bE2E_|e2e-github/);
+      }
+    }
+  });
+
+  it('down stops everything that up starts', () => {
+    const started = [...shellFunction('up').matchAll(/\bstart_background ([a-z-]+)/g)];
+    const stopped = [...shellFunction('down').matchAll(/\bstop_background ([a-z-]+)/g)];
+
+    expect(started.length).toBeGreaterThanOrEqual(5);
+    expect(stopped.map((match) => match[1]).sort()).toEqual(
+      started.map((match) => match[1]).sort(),
+    );
+  });
+});
+
 describe('e2e.sh never echoes a secret, a credential or a link (task 10.1, D16)', () => {
   /** Variables assigned from `$(openssl rand …)` anywhere in the script. */
   function generatedSecrets(): string[] {
@@ -529,6 +655,10 @@ describe('e2e.sh never echoes a secret, a credential or a link (task 10.1, D16)'
     'BETTER_AUTH_SECRETS',
     'IDENTITY_TOKEN_HMAC_SECRET',
     'VISMA_CONNECT_CLIENT_SECRET',
+    'INTEGRATIONS_DATABASE_URL',
+    'GITHUB_APP_CLIENT_SECRET',
+    'GITHUB_APP_PRIVATE_KEY',
+    'GITHUB_APP_WEBHOOK_SECRET',
     'database_url',
   ];
 
