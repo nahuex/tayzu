@@ -118,6 +118,6 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       disconnect. Verify: `scripts/ci/e2e.sh`.
 - [x] 11.2 _(setup)_ Documentation: the ADRs of D2, D5 and D7, `docs/integrations/`, how to register the GitHub App, the
       system diagram, attack surfaces, secrets, crypto inventory, retention, and how to write an adapter.
-- [ ] 11.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and a security review. Verify: zero blocking
+- [x] 11.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and a security review. Verify: zero blocking
       findings.
 - [ ] 11.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
