@@ -1,7 +1,7 @@
 /**
- * Task 7.7 of 004-integrations-sdk-core: how the API starts with all, none and a part of the
- * variables of the GitHub App (design D2, D6, D11; scenario "Without the App" of
- * `specs/integrations/spec.md`). It is the production start, `createAppFromEnv`, over the pools of the
+ * Task 7.7 of 004-integrations-sdk-core: how the API starts with all, none and a part of its
+ * four variables of the GitHub App, and that it does not start with the private key (design D2, D6,
+ * D11, Q13; scenario "Without the App" of `specs/integrations/spec.md`). It is the production start, `createAppFromEnv`, over the pools of the
  * harness. The rules of each variable are in `packages/integrations/src/adapters/github/config.test.ts`.
  */
 import {
@@ -11,6 +11,8 @@ import {
   requestsFor,
   WEBHOOK_PATH,
 } from './__fixtures__/integrations-app.js';
+import { format } from 'node:util';
+
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { TEST_SECRET } from '../../../packages/auth/src/__fixtures__/test-secret.js';
@@ -48,11 +50,9 @@ const ENV = {
   ALLOWED_ORIGINS: ORIGIN,
 };
 const NAMES = [
-  'GITHUB_APP_ID',
   'GITHUB_APP_SLUG',
   'GITHUB_APP_CLIENT_ID',
   'GITHUB_APP_CLIENT_SECRET',
-  'GITHUB_APP_PRIVATE_KEY',
   'GITHUB_APP_WEBHOOK_SECRET',
 ] as const;
 
@@ -65,11 +65,9 @@ beforeAll(async () => {
   state.pools.set('auth', pools.authPool);
   stub = await startGithubStub();
   variables = {
-    GITHUB_APP_ID: stub.appId,
     GITHUB_APP_SLUG: stub.appSlug,
     GITHUB_APP_CLIENT_ID: stub.clientId,
     GITHUB_APP_CLIENT_SECRET: stub.clientSecret,
-    GITHUB_APP_PRIVATE_KEY: stub.privateKeyPem,
     GITHUB_APP_WEBHOOK_SECRET: stub.webhookSecret,
   };
 }, 60_000);
@@ -158,8 +156,34 @@ describe('the start of the API and the GitHub App (task 7.7)', () => {
     await expectRefusal({ ...variables, [name]: '' }, name);
   });
 
-  it('A key that is not one stops the start', async () => {
-    const wrong = { ...variables, GITHUB_APP_PRIVATE_KEY: 'not-a-key-51c8' };
-    await expectRefusal(wrong, 'GITHUB_APP_PRIVATE_KEY');
+  it('The private key of the App stops the start, and nothing prints a value', async () => {
+    const printed: string[] = [];
+    const record = (...values: unknown[]): void => {
+      printed.push(format(...values));
+    };
+    const spies = [
+      ...(['log', 'info', 'warn', 'error', 'debug'] as const).map((method) =>
+        vi.spyOn(console, method).mockImplementation(record),
+      ),
+      ...[process.stdout, process.stderr].map((stream) =>
+        vi.spyOn(stream, 'write').mockImplementation((chunk) => {
+          record(String(chunk));
+          return true;
+        }),
+      ),
+    ];
+    const key = { GITHUB_APP_PRIVATE_KEY: stub.privateKeyPem };
+    try {
+      // With the App and without it: the API never uses the key.
+      await expectRefusal({ ...variables, ...key }, 'GITHUB_APP_PRIVATE_KEY');
+      await expectRefusal(key, 'GITHUB_APP_PRIVATE_KEY');
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    const keyLine = stub.privateKeyPem.split('\n')[2] ?? '';
+    expect(keyLine).not.toBe('');
+    for (const value of [...Object.values(variables), keyLine]) {
+      expect(printed.join('\n')).not.toContain(value);
+    }
   });
 });

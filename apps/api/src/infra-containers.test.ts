@@ -101,12 +101,12 @@ import {
 } from './__fixtures__/checkov-runner.js';
 import { attribute, childBlocks, evaluate } from './__fixtures__/hcl-eval.js';
 import {
+  API_GITHUB_PLAIN_VARIABLES,
   API_GITHUB_SECRETS,
   appBlock,
   containerOf,
   containersModule,
   containersOf,
-  GITHUB_PLAIN_VARIABLES,
   GITHUB_SWITCH,
   instanceCount,
   receivedBy,
@@ -2225,7 +2225,7 @@ describe('infra: the integrations worker (004 task 9.3, design D1, D7, D11)', ()
   it('without the App of GitHub the API is deployed and receives none of its variables, so GitHub is not available (D2)', () => {
     const module = containersModule();
     const api = appBlock(module, API_APP_NAME);
-    const names = [...Object.keys(GITHUB_PLAIN_VARIABLES), ...Object.keys(API_GITHUB_SECRETS)];
+    const names = [...Object.keys(API_GITHUB_PLAIN_VARIABLES), ...Object.keys(API_GITHUB_SECRETS)];
     const read = (github: boolean) => receivedBy(module, api, 'api', switches(true, github));
     const ofGithub = (values: readonly string[]): string[] =>
       values.filter((value) => /^github/i.test(value));

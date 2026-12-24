@@ -14,7 +14,7 @@ import {
 } from '../../../__fixtures__/github-stub.js';
 import type { Installation } from '../../types.js';
 import { createGithubClient, type GithubClient } from '../client.js';
-import type { GithubConfig } from '../config.js';
+import type { GithubAppCredentials, GithubConfig } from '../config.js';
 
 /** Text of the source that no error may repeat. */
 export const MARKER = 'source-marker-51c8';
@@ -34,15 +34,19 @@ export interface Harness {
   tokenRequests: () => number;
 }
 
+/** What the API has of the App. */
 export function configOf(stub: GithubStub): GithubConfig {
   return {
-    appId: stub.appId,
     appSlug: stub.appSlug,
     clientId: stub.clientId,
     clientSecret: stub.clientSecret,
-    privateKey: stub.privateKeyPem,
     webhookSecrets: [stub.webhookSecret],
   };
+}
+
+/** What the worker has of the App. */
+export function credentialsOf(stub: GithubStub): GithubAppCredentials {
+  return { appId: stub.appId, privateKey: stub.privateKeyPem };
 }
 
 export function installationOf(one: StubInstallation): Installation {
@@ -88,7 +92,7 @@ export function useGithub(): Harness {
     waits,
     client: (options = {}) =>
       createGithubClient({
-        config: configOf(stub),
+        config: credentialsOf(stub),
         baseUrls: { api: stub.url, web: stub.url },
         now: () => Date.now(),
         sleep: (ms) => {

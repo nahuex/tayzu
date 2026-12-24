@@ -957,6 +957,10 @@ describe("infra: a workload cannot read another workload's secret (046 D5, D8; s
       ].sort(),
     );
     expect(readsOf(false)).toEqual([]);
+    // Two of the API and the three of the worker: the private key is not of the API (Q13).
+    expect(readSecretReads(module, true).pairs).toHaveLength(
+      readSecretReads(module, false).pairs.length + 5,
+    );
     // The API keeps its own.
     expect(readSecretReads(module, false).pairs).toContain(pairKey('api', 'database-url'));
   });

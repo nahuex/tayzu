@@ -40,18 +40,22 @@ export const WORKER_SECRETS: Readonly<Record<string, string>> = {
   GITHUB_APP_PRIVATE_KEY: 'github-app-private-key',
 };
 
-/** The API's: `parseGithubConfig` asks for the six variables, three of them secret. */
+/** The API's: `parseGithubConfig` asks for four variables, two of them secret, and refuses the key. */
 export const API_GITHUB_SECRETS: Readonly<Record<string, string>> = {
   GITHUB_APP_CLIENT_SECRET: 'github-app-client-secret',
-  GITHUB_APP_PRIVATE_KEY: 'github-app-private-key',
   GITHUB_APP_WEBHOOK_SECRET: 'github-app-webhook-secret',
 };
 
-/** The plain variables of the App, each from the root variable of its placeholder. */
-export const GITHUB_PLAIN_VARIABLES: Readonly<Record<string, string>> = {
-  GITHUB_APP_ID: 'github_app_id',
+/** The plain variables of the API, each from the root variable of its placeholder. */
+export const API_GITHUB_PLAIN_VARIABLES: Readonly<Record<string, string>> = {
   GITHUB_APP_SLUG: 'github_app_slug',
   GITHUB_APP_CLIENT_ID: 'github_app_client_id',
+};
+
+/** Those of the App: the API's, and the id, which is of the worker only (Q13). */
+export const GITHUB_PLAIN_VARIABLES: Readonly<Record<string, string>> = {
+  GITHUB_APP_ID: 'github_app_id',
+  ...API_GITHUB_PLAIN_VARIABLES,
 };
 
 /** The Key Vault secrets that exist only in an environment with the App. */
@@ -59,6 +63,7 @@ export const GITHUB_VAULT_SECRETS: readonly string[] = [
   ...new Set([
     ...Object.values(API_GITHUB_SECRETS),
     WORKER_SECRETS['INTEGRATIONS_DATABASE_URL'] ?? '',
+    WORKER_SECRETS['GITHUB_APP_PRIVATE_KEY'] ?? '',
   ]),
 ].sort();
 

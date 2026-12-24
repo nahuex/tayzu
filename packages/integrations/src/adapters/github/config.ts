@@ -2,28 +2,39 @@
 import { createPrivateKey } from 'node:crypto';
 import { inspect } from 'node:util';
 
+/** What the API has: enough to connect an account and to receive its events, and not to read it. */
 export interface GithubConfig {
-  readonly appId: string;
   readonly appSlug: string;
   readonly clientId: string;
   readonly clientSecret: string;
-  /** PEM. */
-  readonly privateKey: string;
   /** One, or two while it rotates. */
   readonly webhookSecrets: readonly string[];
 }
 
 /** What the worker has: enough to read as the App, and nothing of a person or of the webhook. */
-export type GithubAppCredentials = Pick<GithubConfig, 'appId' | 'privateKey'>;
+export interface GithubAppCredentials {
+  readonly appId: string;
+  /** PEM. */
+  readonly privateKey: string;
+}
 
-export const GITHUB_VARIABLES = [
-  'GITHUB_APP_ID',
+type Env = Readonly<Record<string, string | undefined>>;
+
+const API_VARIABLES = [
   'GITHUB_APP_SLUG',
   'GITHUB_APP_CLIENT_ID',
   'GITHUB_APP_CLIENT_SECRET',
-  'GITHUB_APP_PRIVATE_KEY',
   'GITHUB_APP_WEBHOOK_SECRET',
 ] as const;
+const WORKER_VARIABLES = ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY'] as const;
+
+const isSet = (env: Env, name: string): boolean => (env[name] ?? '').trim() !== '';
+
+/** A process does not start with a secret of the other (design D11). */
+function refuse(env: Env, owner: string, names: readonly string[]): void {
+  const refused = names.filter((name) => isSet(env, name));
+  if (refused.length > 0) throw new Error(`The ${owner} must not receive ${refused.join(', ')}`);
+}
 
 function parsePrivateKey(value: string): string {
   // Many tools can keep a variable only in one line.
@@ -47,50 +58,33 @@ function parseWebhookSecrets(value: string): string[] {
 }
 
 /** Keeps the secrets out of a log that receives the whole configuration. */
-function hideSecrets<Config extends GithubAppCredentials>(config: Config, shown: object): Config {
+function hideSecrets<Config extends object>(config: Config, shown: object): Config {
   const value = () => shown;
   return Object.defineProperties(config, { toJSON: { value }, [inspect.custom]: { value } });
 }
 
-/** `null` when no variable is set: GitHub is not available, and the rest works. */
-export function parseGithubConfig(
-  env: Readonly<Record<string, string | undefined>>,
-): GithubConfig | null {
-  const read = (name: (typeof GITHUB_VARIABLES)[number]): string => env[name] ?? '';
-  const missing = GITHUB_VARIABLES.filter((name) => read(name).trim() === '');
-  if (missing.length === GITHUB_VARIABLES.length) return null;
+/** For the API. `null` when no variable is set: GitHub is not available, and the rest works. */
+export function parseGithubConfig(env: Env): GithubConfig | null {
+  refuse(env, 'API', ['GITHUB_APP_PRIVATE_KEY']);
+  const read = (name: (typeof API_VARIABLES)[number]): string => env[name] ?? '';
+  const missing = API_VARIABLES.filter((name) => !isSet(env, name));
+  if (missing.length === API_VARIABLES.length) return null;
   if (missing.length > 0) {
     throw new Error(`The GitHub App needs all of its variables. Missing: ${missing.join(', ')}`);
   }
-  const shown = {
-    appId: read('GITHUB_APP_ID'),
-    appSlug: read('GITHUB_APP_SLUG'),
-    clientId: read('GITHUB_APP_CLIENT_ID'),
-  };
+  const shown = { appSlug: read('GITHUB_APP_SLUG'), clientId: read('GITHUB_APP_CLIENT_ID') };
   const config = {
     ...shown,
     clientSecret: read('GITHUB_APP_CLIENT_SECRET'),
-    privateKey: parsePrivateKey(read('GITHUB_APP_PRIVATE_KEY')),
     webhookSecrets: parseWebhookSecrets(read('GITHUB_APP_WEBHOOK_SECRET')),
   };
   return hideSecrets(config, shown);
 }
 
-/** For the worker (design D11): it refuses the secrets that are only of the API. */
-export function parseGithubAppCredentials(
-  env: Readonly<Record<string, string | undefined>>,
-): GithubAppCredentials {
-  const isSet = (name: (typeof GITHUB_VARIABLES)[number]): boolean =>
-    (env[name] ?? '').trim() !== '';
-  const refused = (['GITHUB_APP_CLIENT_SECRET', 'GITHUB_APP_WEBHOOK_SECRET'] as const).filter(
-    isSet,
-  );
-  if (refused.length > 0) {
-    throw new Error(`The worker must not receive ${refused.join(', ')}`);
-  }
-  const missing = (['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY'] as const).filter(
-    (name) => !isSet(name),
-  );
+/** For the worker. */
+export function parseGithubAppCredentials(env: Env): GithubAppCredentials {
+  refuse(env, 'worker', ['GITHUB_APP_CLIENT_SECRET', 'GITHUB_APP_WEBHOOK_SECRET']);
+  const missing = WORKER_VARIABLES.filter((name) => !isSet(env, name));
   if (missing.length > 0) {
     throw new Error(`The worker needs the GitHub App. Missing: ${missing.join(', ')}`);
   }

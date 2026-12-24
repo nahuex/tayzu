@@ -18,7 +18,7 @@ import {
   type StubEvent,
   type StubInstallation,
 } from '../../__fixtures__/github-stub.js';
-import { configOf } from '../../adapters/github/__fixtures__/harness.js';
+import { credentialsOf } from '../../adapters/github/__fixtures__/harness.js';
 import { createGithubAdapter } from '../../adapters/github/adapter.js';
 import { createGithubClient } from '../../adapters/github/client.js';
 import { GITHUB_DEFAULTS } from '../../adapters/github/defaults.js';
@@ -165,7 +165,7 @@ export async function openLiveWorld() {
     watch(
       createGithubAdapter({
         client: createGithubClient({
-          config: configOf(stub),
+          config: credentialsOf(stub),
           baseUrls: { api: stub.url, web: stub.url },
           sleep: () => Promise.resolve(),
         }),

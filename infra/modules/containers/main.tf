@@ -497,7 +497,6 @@ locals {
     visma_connect_client_id        = var.visma_connect_client_id
     mount_identity_routes          = var.mount_identity_routes
     password_reset_min_response_ms = var.password_reset_min_response_ms
-    github_app_id                  = var.github_app_id
     github_app_slug                = var.github_app_slug
     github_app_client_id           = var.github_app_client_id
   })

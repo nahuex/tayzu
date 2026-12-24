@@ -1,13 +1,15 @@
 /**
- * Unit tests for task 5.6 of openspec/changes/004-integrations-sdk-core (design D2, D11): the
- * variables of the App. Every secret is generated for the run.
+ * Unit tests for task 5.6 of openspec/changes/004-integrations-sdk-core (design D2, D11, Q13): the
+ * variables of the App. The API has four of them and refuses the private key, which is of the worker.
+ * Every secret is generated for the run.
  *
- * Assumed API: `parseGithubConfig(env): GithubConfig | null` of `./config.js`.
+ * Assumed API of `./config.js`: `parseGithubConfig(env): GithubConfig | null` for the API and
+ * `parseGithubAppCredentials(env): GithubAppCredentials` for the worker.
  */
 import { generateKeyPairSync, randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 
-import { parseGithubConfig } from './config.js';
+import { parseGithubAppCredentials, parseGithubConfig } from './config.js';
 
 const { privateKey } = generateKeyPairSync('rsa', {
   modulusLength: 2048,
@@ -17,15 +19,14 @@ const { privateKey } = generateKeyPairSync('rsa', {
 const secret = (): string => randomBytes(20).toString('hex');
 
 const ENV = {
-  GITHUB_APP_ID: '900100',
   GITHUB_APP_SLUG: 'tayzu-invented',
   GITHUB_APP_CLIENT_ID: `invented-${secret()}`,
   GITHUB_APP_CLIENT_SECRET: secret(),
-  GITHUB_APP_PRIVATE_KEY: privateKey,
   GITHUB_APP_WEBHOOK_SECRET: secret(),
 };
 type Name = keyof typeof ENV;
 const NAMES = Object.keys(ENV) as Name[];
+const APP_ID = '900100';
 
 function refusal(env: Record<string, string | undefined>): string {
   try {
@@ -56,22 +57,53 @@ describe('the configuration of GitHub (5.6)', () => {
     expect(parseGithubConfig(Object.fromEntries(NAMES.map((name) => [name, ''])))).toBeNull();
   });
 
-  it('is whole with all of them', () => {
-    expect(parseGithubConfig(ENV)).toEqual({
-      appId: ENV.GITHUB_APP_ID,
+  it('is whole with the four of the API, and has no id and no private key', () => {
+    const config = parseGithubConfig(ENV);
+    expect(config).toEqual({
       appSlug: ENV.GITHUB_APP_SLUG,
       clientId: ENV.GITHUB_APP_CLIENT_ID,
       clientSecret: ENV.GITHUB_APP_CLIENT_SECRET,
-      privateKey: ENV.GITHUB_APP_PRIVATE_KEY,
       webhookSecrets: [ENV.GITHUB_APP_WEBHOOK_SECRET],
     });
+    expect(config).not.toHaveProperty('appId');
+    expect(config).not.toHaveProperty('privateKey');
   });
 
-  it('accepts a private key with its line breaks escaped', () => {
-    const escaped = privateKey.replaceAll('\n', '\\n');
-    expect(parseGithubConfig({ ...ENV, GITHUB_APP_PRIVATE_KEY: escaped })?.privateKey).toBe(
-      privateKey,
+  it('is the same with the id of the App, which alone is nothing', () => {
+    expect(parseGithubConfig({ GITHUB_APP_ID: APP_ID })).toBeNull();
+    const config = parseGithubConfig({ ...ENV, GITHUB_APP_ID: APP_ID });
+    expect(config).toEqual(parseGithubConfig(ENV));
+    expect(config).not.toHaveProperty('appId');
+  });
+
+  it.each([
+    ['the four', ENV],
+    ['the four and the id', { ...ENV, GITHUB_APP_ID: APP_ID }],
+    ['a part of the four', { ...ENV, GITHUB_APP_SLUG: undefined }],
+    ['the id only', { GITHUB_APP_ID: APP_ID }],
+    ['none of the four', {}],
+  ])('refuses the private key with %s, and shows no value', (_case, others) => {
+    for (const key of [privateKey, privateKey.replaceAll('\n', '\\n'), 'not-a-key-7d1e']) {
+      const env = { ...others, GITHUB_APP_PRIVATE_KEY: key };
+      const message = refusal(env);
+      expect(named(message)).toContain('GITHUB_APP_PRIVATE_KEY');
+      expectNoValue(message, env);
+      expect(message).not.toContain(privateKey.split('\n')[2]);
+    }
+  });
+
+  it('takes an empty private key as not set', () => {
+    expect(parseGithubConfig({ GITHUB_APP_PRIVATE_KEY: '' })).toBeNull();
+    expect(parseGithubConfig({ ...ENV, GITHUB_APP_PRIVATE_KEY: '' })).toEqual(
+      parseGithubConfig(ENV),
     );
+  });
+
+  it('the worker accepts a private key with its line breaks escaped', () => {
+    const escaped = privateKey.replaceAll('\n', '\\n');
+    expect(
+      parseGithubAppCredentials({ GITHUB_APP_ID: APP_ID, GITHUB_APP_PRIVATE_KEY: escaped }),
+    ).toEqual({ appId: APP_ID, privateKey });
   });
 
   it('accepts two secrets of the webhook, to rotate them', () => {
@@ -89,7 +121,7 @@ describe('the configuration of GitHub (5.6)', () => {
     }
   });
 
-  it.each(NAMES)('names the other five when only %s is set', (name) => {
+  it.each(NAMES)('names the other three when only %s is set', (name) => {
     const env = { [name]: ENV[name] };
     const message = refusal(env);
     expect(named(message)).toEqual(NAMES.filter((other) => other !== name).sort());
@@ -97,7 +129,6 @@ describe('the configuration of GitHub (5.6)', () => {
   });
 
   it.each([
-    ['GITHUB_APP_PRIVATE_KEY', 'not-a-key-7d1e'],
     ['GITHUB_APP_WEBHOOK_SECRET', 'one-7d1e,two-7d1e,three-7d1e'],
     ['GITHUB_APP_WEBHOOK_SECRET', 'one-7d1e,'],
   ])('refuses a malformed %s, and shows no value', (name, value) => {

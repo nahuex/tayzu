@@ -13,7 +13,7 @@ import { startGithubStub, type GithubStub } from '../../__fixtures__/github-stub
 import {
   MARKER,
   advance,
-  configOf,
+  credentialsOf,
   expectSourceError,
   rejection,
   shown,
@@ -176,7 +176,10 @@ describe('the hosts (5.2)', () => {
           : Response.json({ id: 1 }),
       );
     };
-    return { urls, client: createGithubClient({ config: configOf(github.stub), fetch: answer }) };
+    return {
+      urls,
+      client: createGithubClient({ config: credentialsOf(github.stub), fetch: answer }),
+    };
   }
 
   it('is https://api.github.com when nobody says another', async () => {

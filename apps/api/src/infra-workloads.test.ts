@@ -98,7 +98,6 @@
  * exist, so the cases of the check fail on "Cannot find module" for that module only; and
  * `infra/` has no `azurerm_container_app_job` resource.
  */
-import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -124,8 +123,8 @@ import {
 } from './__fixtures__/email-infra.js';
 import { attribute, childBlocks, evaluate, loadModule } from './__fixtures__/hcl-eval.js';
 import {
+  API_GITHUB_PLAIN_VARIABLES,
   API_GITHUB_SECRETS,
-  GITHUB_PLAIN_VARIABLES,
   WORKER_APP,
   WORKER_IDENTITY,
   WORKER_SECRETS,
@@ -4422,9 +4421,9 @@ describe("infra/workloads.json: the reset route's minimum response time (049 tas
  * infrastructure is planned THEN the worker has no ingress and no secret of sessions, email or
  * migrations". The ingress is in `infra-containers.test.ts`.
  *
- * D11: "The worker gets only the id of the App and its private key. The client secret and the secret
- * of the webhook are of the API, and the worker does not start if it receives them". The API gets the
- * six variables, because `parseGithubConfig` asks for all of them when one is set.
+ * D11: "Each process gets only what it uses, and does not start if it receives a secret of the
+ * other. The worker has the id of the App and its private key [...]. The API [...] has the slug, the
+ * client id, the client secret and the secret of the webhook, and never the private key" (Q13).
  */
 describe('infra/workloads.json: the integrations worker (004 task 9.3, design D1, D11)', () => {
   function workerApp(): Workload {
@@ -4480,7 +4479,7 @@ describe('infra/workloads.json: the integrations worker (004 task 9.3, design D1
     );
     expect(found).toEqual({
       [API_APP]: sorted([
-        ...Object.keys(GITHUB_PLAIN_VARIABLES),
+        ...Object.keys(API_GITHUB_PLAIN_VARIABLES),
         ...Object.keys(API_GITHUB_SECRETS),
       ]),
       [WORKER_APP]: ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'INTEGRATIONS_DATABASE_URL'],
@@ -4488,7 +4487,7 @@ describe('infra/workloads.json: the integrations worker (004 task 9.3, design D1
     expect(vaultSecretsOf(apiApp())).toMatchObject(API_GITHUB_SECRETS);
   });
 
-  it.each(Object.entries(GITHUB_PLAIN_VARIABLES))(
+  it.each(Object.entries(API_GITHUB_PLAIN_VARIABLES))(
     '%s is one placeholder, from the root variable %s',
     (variable, input) => {
       const name = solePlaceholder(envValue(apiApp(), variable));
@@ -4500,7 +4499,7 @@ describe('infra/workloads.json: the integrations worker (004 task 9.3, design D1
     },
   );
 
-  it("the worker's placeholders are resolved as the API's", () => {
+  it("the worker's placeholders are resolved, and the id of the App is the root variable github_app_id", () => {
     const containers = moduleBlocks(CONTAINERS_DIR);
     const resource = blockOf(
       containers,
@@ -4514,7 +4513,15 @@ describe('infra/workloads.json: the integrations worker (004 task 9.3, design D1
       moduleLocals(containers),
     );
     const worker = workerApp();
-    expect(envValue(worker, 'GITHUB_APP_ID')).toBe(envValue(apiApp(), 'GITHUB_APP_ID'));
+    const id = solePlaceholder(envValue(worker, 'GITHUB_APP_ID'));
+    const input = new RegExp(`^\\s*${id ?? '<none>'}\\s*=\\s*var\\.(\\w+)\\s*$`, 'm').exec(
+      reachable,
+    )?.[1];
+    const root = blockOf(moduleBlocks(''), 'module', 'containers');
+    expect(squash(assignments(root?.body ?? '').get(input ?? '<none>') ?? '')).toBe(
+      'var.github_app_id',
+    );
+    expect(blockOf(moduleBlocks(''), 'variable', 'github_app_id')).toBeDefined();
     const placeholders = worker.env.flatMap((entry) =>
       typeof entry['value'] === 'string' ? placeholdersOf(entry['value']) : [],
     );
@@ -4531,16 +4538,11 @@ describe('infra/workloads.json: the integrations worker (004 task 9.3, design D1
     const { loadConfig } = await import('./config.js');
     expect(loadConfig(resolvedApiEnvironment(SAMPLE_HOST)).github).toBeUndefined();
 
-    const privateKey = generateKeyPairSync('rsa', { modulusLength: 2048 })
-      .privateKey.export({ type: 'pkcs8', format: 'pem' })
-      .toString();
     const received = [...names(apiApp()?.env ?? []), ...names(apiApp()?.secrets ?? [])];
     const github = Object.fromEntries(
-      received
-        .filter((name) => name.startsWith('GITHUB_'))
-        .map((name) => [name, name === 'GITHUB_APP_PRIVATE_KEY' ? privateKey : GENERIC_SAMPLE]),
+      received.filter((name) => name.startsWith('GITHUB_')).map((name) => [name, GENERIC_SAMPLE]),
     );
     const config = loadConfig(resolvedApiEnvironment(SAMPLE_HOST, github)).github;
-    expect(config?.appId).toBe(GENERIC_SAMPLE);
+    expect(config?.appSlug).toBe(GENERIC_SAMPLE);
   });
 });

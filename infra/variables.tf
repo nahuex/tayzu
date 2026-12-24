@@ -327,7 +327,7 @@ variable "github_app_enabled" {
 }
 
 variable "github_app_id" {
-  description = "The GitHub App's id, GITHUB_APP_ID of the API and of the integrations worker (`004` D11). Never committed: supplied as TF_VAR_github_app_id; empty while github_app_enabled is off."
+  description = "The GitHub App's id, GITHUB_APP_ID of the integrations worker (`004` D11). Never committed: supplied as TF_VAR_github_app_id; empty while github_app_enabled is off."
   type        = string
   default     = ""
   nullable    = false

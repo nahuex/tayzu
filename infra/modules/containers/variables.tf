@@ -157,7 +157,7 @@ variable "github_app_enabled" {
 }
 
 variable "github_app_id" {
-  description = "The GitHub App's id, GITHUB_APP_ID of the API and of the integrations worker, from the root (`004` design D11)."
+  description = "The GitHub App's id, GITHUB_APP_ID of the integrations worker, from the root (`004` design D11)."
   type        = string
 }
 

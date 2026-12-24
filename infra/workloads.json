@@ -200,7 +200,6 @@
           "name": "PASSWORD_RESET_MIN_RESPONSE_MS",
           "value": "${password_reset_min_response_ms}"
         },
-        { "name": "GITHUB_APP_ID", "value": "${github_app_id}" },
         { "name": "GITHUB_APP_SLUG", "value": "${github_app_slug}" },
         { "name": "GITHUB_APP_CLIENT_ID", "value": "${github_app_client_id}" }
       ],
@@ -213,7 +212,6 @@
         { "name": "SMTP_USERNAME", "keyVaultSecret": "smtp-username" },
         { "name": "SMTP_PASSWORD", "keyVaultSecret": "smtp-password" },
         { "name": "GITHUB_APP_CLIENT_SECRET", "keyVaultSecret": "github-app-client-secret" },
-        { "name": "GITHUB_APP_PRIVATE_KEY", "keyVaultSecret": "github-app-private-key" },
         { "name": "GITHUB_APP_WEBHOOK_SECRET", "keyVaultSecret": "github-app-webhook-secret" }
       ]
     },
