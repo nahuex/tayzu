@@ -7,7 +7,8 @@
  * `sql.raw` is never used.
  */
 import { sql } from 'drizzle-orm';
-import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
+import type { PoolClient } from 'pg';
 
 import type { CompatibilityEntitySnapshot } from '../domain/compatibility.js';
 import type { Principal } from '../domain/context.js';
@@ -121,6 +122,19 @@ export async function findBlueprintIdByIdentifier(
     select id from catalog_blueprint where tenant_id = ${tenantId} and identifier = ${identifier}
   `);
   return result.rows[0]?.id;
+}
+
+/** Which of `identifiers` are blueprints of the tenant, for another package that names them. */
+export async function readBlueprintIdentifiers(
+  client: PoolClient,
+  tenantId: string,
+  identifiers: readonly string[],
+): Promise<ReadonlySet<string>> {
+  const { rows } = await drizzle(client).execute<{ identifier: string }>(sql`
+    select identifier from catalog_blueprint
+    where tenant_id = ${tenantId} and identifier = any(${sql.param([...identifiers])}::text[])
+  `);
+  return new Set(rows.map(({ identifier }) => identifier));
 }
 
 /** One relation of a blueprint, or a blueprint with none: then both are null. */

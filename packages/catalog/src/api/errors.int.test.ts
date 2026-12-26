@@ -140,6 +140,11 @@ const EXPECTED_STATUS_BY_CODE: Record<CatalogErrorCode, number> = {
   // 004 design D9. No operation of this package throws them.
   INTEGRATION_CONNECTION_REFUSED: 403,
   INTEGRATION_NOT_AVAILABLE: 409,
+  WORKFLOW_INPUT_INVALID: 400,
+  WORKFLOW_QUEUE_FULL: 409,
+  WORKFLOW_IN_USE: 409,
+  WORKFLOW_CALLBACK_REFUSED: 409,
+  WORKFLOW_NOT_AVAILABLE: 409,
 };
 
 describe('catalog API error mapping (design D3, D11; task 9.2)', () => {

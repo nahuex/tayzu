@@ -21,6 +21,7 @@ export type {
   CatalogOperationResult,
   DefineCatalogOperationOptions,
 } from './service/pipeline.js';
+export { callerMay, callerMayEach } from './service/caller-may.js';
 export { withApiErrors } from './api/errors.js';
 export type { CatalogContext } from './domain/context.js';
 export {
@@ -31,9 +32,21 @@ export {
   parseLabel,
   parseObject,
 } from './domain/customization-document.js';
-export { parseBlueprintIdentifier, parsePropertyIdentifier } from './domain/identifiers.js';
+export {
+  OWNER_TEAM_RELATION,
+  parseBlueprintIdentifier,
+  parsePropertyIdentifier,
+  TEAM_BLUEPRINT_IDENTIFIER,
+} from './domain/identifiers.js';
+export { compileEntityValidator } from './domain/entity-validator.js';
 export { parsePropertyDefinition, type PropertyDefinition } from './domain/property-schema.js';
-export { withIssuePaths } from './domain/errors.js';
+export {
+  type CatalogErrorIssue,
+  isAuthorizationError,
+  isCatalogError,
+  withIssuePaths,
+} from './domain/errors.js';
 export { decodeCursor, encodeCursor, invalidCursor, UUID_PATTERN } from './domain/pagination.js';
+export { readBlueprintIdentifiers } from './persistence/blueprints-repository.js';
 export { pgErrorInfo, UNIQUE_VIOLATION_SQLSTATE } from './persistence/db-errors.js';
 export { readEntityIds, type ReadEntityIdsParams } from './persistence/entities-repository.js';

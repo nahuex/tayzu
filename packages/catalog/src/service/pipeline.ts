@@ -291,6 +291,8 @@ type OperationBody<Input, Output> =
       readonly compose: (params: {
         readonly ctx: CatalogContext;
         readonly input: Input;
+        /** As a handler receives it. */
+        readonly authorizedAttributes: AuthorizationDeclaration['attributes'];
       }) => Promise<Output>;
     };
 
@@ -697,7 +699,7 @@ export function defineCatalogOperation<Input, Output>(
         }
         const result: CatalogOperationResult<Output> =
           options.compose !== undefined
-            ? { output: await options.compose({ ctx, input }) }
+            ? { output: await options.compose({ ctx, input, authorizedAttributes: authorized }) }
             : await withTenantTransaction(
                 pool,
                 ctx,
