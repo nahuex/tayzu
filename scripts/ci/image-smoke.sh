@@ -388,18 +388,21 @@ smoke_api() {
   generate_tls
 
   local password app_password auth_password secret hmac_secret oidc_client_secret pg_port tls
+  local workflow_callback_key
   password="$(openssl rand -hex 24)"
   app_password="$(openssl rand -hex 24)"
   auth_password="$(openssl rand -hex 24)"
   secret="$(openssl rand -hex 32)"
   hmac_secret="$(openssl rand -hex 32)"
   oidc_client_secret="$(openssl rand -hex 32)"
+  workflow_callback_key="$(openssl rand -base64 32)"
   mask "$password"
   mask "$app_password"
   mask "$auth_password"
   mask "$secret"
   mask "$hmac_secret"
   mask "$oidc_client_secret"
+  mask "$workflow_callback_key"
 
   log "api: starting PostgreSQL 18 behind verified TLS"
   start_postgres "$password"
@@ -427,6 +430,11 @@ smoke_api() {
   export BETTER_AUTH_SECRETS="1:$secret"
   export IDENTITY_TOKEN_HMAC_SECRET="$hmac_secret"
   export VISMA_CONNECT_CLIENT_SECRET="$oidc_client_secret"
+  export WORKFLOW_CALLBACK_KEY="$workflow_callback_key"
+  # The API only locks the secrets of the workflows, so nobody keeps the private key.
+  WORKFLOW_SECRETS_PUBLIC_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 2>/dev/null |
+    openssl pkey -pubout 2>/dev/null)"
+  export WORKFLOW_SECRETS_PUBLIC_KEY
 
   log "api: serving the Visma Connect discovery document in the sidecar's namespace"
   docker run -d --name "$DISCOVERY" --network "container:$SIDECAR" \
@@ -453,6 +461,7 @@ smoke_api() {
     -e MOUNT_IDENTITY_ROUTES=true -e EMAIL_PROVIDER=none \
     -e VISMA_CONNECT_DISCOVERY_URL="https://127.0.0.1:${OIDC_PORT}/.well-known/openid-configuration" \
     -e VISMA_CONNECT_CLIENT_ID=tayzu-e2e -e VISMA_CONNECT_CLIENT_SECRET \
+    -e WORKFLOW_SECRETS_PUBLIC_KEY -e WORKFLOW_CALLBACK_KEY \
     -e TAYZU_TELEMETRY_DISABLED=true \
     -e PORT="$API_PORT" -e HOST=127.0.0.1 \
     "$API_IMAGE" >/dev/null

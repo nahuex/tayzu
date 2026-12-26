@@ -1901,6 +1901,7 @@ docker run -d --name "$API" --network "container:$SIDECAR" \\
   -e MOUNT_IDENTITY_ROUTES=true -e EMAIL_PROVIDER=none \\
   -e VISMA_CONNECT_DISCOVERY_URL="https://127.0.0.1:8444/.well-known/openid-configuration" \\
   -e VISMA_CONNECT_CLIENT_ID=tayzu-e2e -e VISMA_CONNECT_CLIENT_SECRET \\
+  -e WORKFLOW_SECRETS_PUBLIC_KEY -e WORKFLOW_CALLBACK_KEY \\
   -e TAYZU_TELEMETRY_DISABLED=true -e PORT="$API_PORT" -e HOST=127.0.0.1 \\
   "$API_IMAGE" >/dev/null
 
