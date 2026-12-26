@@ -23,10 +23,10 @@ async function costOf(
   const onAcquire = (): void => {
     transactions += 1;
   };
-  const ask = authz.checkResources;
+  const ask = authz.checkResources.bind(authz);
   authz.checkResources = (...args) => {
     questions += 1;
-    return ask.apply(authz, args);
+    return ask(...args);
   };
   world.pool.on('acquire', onAcquire);
   const startedAt = performance.now();
