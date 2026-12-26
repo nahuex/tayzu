@@ -931,20 +931,20 @@ describe('dast.sh passes the identity example bodies to the converter (046 Q111)
   });
 });
 
-/** `004` task 7.7: the document of the integrations is scanned like the other two. */
-describe('dast.sh scans the integrations document (004 task 7.7)', () => {
+/** `004` task 7.7 and `006` task 4.7: their documents are scanned like the other two. */
+describe.each(['integrations', 'workflows'])('dast.sh scans the document of the %s', (name) => {
   it('converts it with the exclusions, scans it, and checks the coverage of its messages', () => {
     const conversions = shellCodeLines(prepareZapFunction()).filter(
       (line) =>
-        line.includes('scripts/ci/dast-openapi.ts') && line.includes('integrations.openapi.json'),
+        line.includes('scripts/ci/dast-openapi.ts') && line.includes(`${name}.openapi.json`),
     );
     expect(conversions).toHaveLength(1);
     expect(conversions[0]).toMatch(/\$\{?EXCLUSIONS_FILE\}?/);
-    expect(script).toContain('openapi/integrations.openapi.json');
+    expect(script).toContain(`openapi/${name}.openapi.json`);
 
     const lines = shellCodeLines(shellFunctionBody('api_scan'));
     const scanAt = lines.findIndex((line) =>
-      /zap-api-scan\.py\s+-t\s+integrations\.openapi\.json(\s|$)/.test(line),
+      new RegExp(`zap-api-scan\\.py\\s+-t\\s+${name}\\.openapi\\.json(\\s|$)`).test(line),
     );
     expect(scanAt).toBeGreaterThan(-1);
     for (const flag of [
@@ -956,6 +956,8 @@ describe('dast.sh scans the integrations document (004 task 7.7)', () => {
       expect(lines[scanAt], String(flag)).toMatch(flag);
     }
     const coverage = lines.slice(scanAt + 1).filter((line) => line.includes('dast-coverage.ts'));
-    expect(coverage.join('\n')).toMatch(/integrations[A-Za-z0-9_.-]*messages[A-Za-z0-9_.-]*\.json/);
+    expect(coverage.join('\n')).toMatch(
+      new RegExp(`${name}[A-Za-z0-9_.-]*messages[A-Za-z0-9_.-]*\\.json`),
+    );
   });
 });

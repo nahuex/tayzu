@@ -74,6 +74,7 @@ import {
   integrationRows,
   seedIntegration,
 } from './__fixtures__/integration-rows.js';
+import { seedWorkflow, WORKFLOW_TABLES } from './__fixtures__/workflow-rows.js';
 import { harnessPools } from './__fixtures__/pools.js';
 import { createAuthRepository } from './identity/auth-repository.js';
 import { createResetTokenStore } from './identity/reset-token-store.js';
@@ -156,6 +157,34 @@ const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
     reason:
       'the stored events of the installations of the tenant (004 D10): it has no tenant_id, so ' +
       'they go by installation, before the integration that names it',
+  },
+  'tenant table public.workflow': {
+    coverage: 'deleted by step 1',
+    reason: 'the workflows of the tenant (006 D13); after what references them',
+  },
+  'tenant table public.workflow_version': {
+    coverage: 'deleted by step 1',
+    reason: 'the definitions (006 D13); after the runs, which keep a version in use',
+  },
+  'tenant table public.workflow_trigger': {
+    coverage: 'deleted by step 1',
+    reason: 'the triggers of the current version (006 D13); named, never by the cascade',
+  },
+  'tenant table public.workflow_run': {
+    coverage: 'deleted by step 1',
+    reason: 'the runs and what started them (006 D13); named, before their versions',
+  },
+  'tenant table public.workflow_node_run': {
+    coverage: 'deleted by step 1',
+    reason: 'the outputs and the reports of a run (006 D13); named, never by the cascade',
+  },
+  'tenant table public.workflow_event_cursor': {
+    coverage: 'deleted by step 1',
+    reason: 'the last event seen (006 D13); no foreign key, so nothing cascades to it',
+  },
+  'tenant table public.workflow_secret': {
+    coverage: 'deleted by step 1',
+    reason: 'the encrypted secrets (006 D13); no foreign key, so nothing cascades to it',
   },
   'tenant table public.tenant_deletion_marker': {
     coverage: 'exempt',
@@ -797,6 +826,7 @@ const STEP_1_TABLES = [
   'catalog_saved_view',
   'catalog_organization_appearance',
   ...INTEGRATION_TENANT_TABLES,
+  ...WORKFLOW_TABLES,
 ] as const;
 
 /**
@@ -817,6 +847,7 @@ async function seedProofWorld() {
   const otherDue = await seedOrganization();
   await seedCatalogRows(due);
   await seedIntegration(due);
+  await seedWorkflow(due);
 
   const leaver = await seedUser();
   const leaverDueMember = await seedMember(due, leaver);
@@ -1014,9 +1045,9 @@ describe('purge completeness (task 6.7, spec "A new table or identifier family c
     expect(rateLimit?.reason).toMatch(/Q151/);
   });
 
-  it('fails when a table of the integrations is missing from the table, also the one with no tenant_id (004 task 2.3)', async () => {
+  it('fails when a table of the integrations or of the workflows is missing from the table, also the one with no tenant_id (004 and 006, task 2.3)', async () => {
     const owner = await getOwnerPool();
-    for (const name of INTEGRATION_TABLES) {
+    for (const name of [...INTEGRATION_TABLES, ...WORKFLOW_TABLES]) {
       const subject =
         name === 'integration_event'
           ? `table with no tenant public.${name}`

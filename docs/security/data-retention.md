@@ -234,7 +234,8 @@ Once `purge_after` has passed, the purge job
 (`pnpm --filter @tayzu/api identity:purge`, a Container Apps Job that runs as `tayzu_purge` and holds no
 other role) purges the tenant on its next scheduled run, in two idempotent steps
 that resume where a failed run stopped: the catalog data (the integrations with
-their events, runs and records, the append-only change events and the revocation
+their events, runs and records, the workflows with their versions, runs, outputs and
+secrets, the append-only change events and the revocation
 rows included), then the Better Auth data (invitation
 tokens and shed records, invitations, each user left with no other membership
 with that user's accounts, sessions, second-factor and `verification` rows, API
@@ -439,6 +440,25 @@ is disconnected. The default mapping copies the login of the author of a pull
 request, which is personal data. It leaves the entity when the pull request does,
 but the change history of the catalog keeps it until the purge of the
 organization. Tayzu stores no token of GitHub.
+
+## Workflows
+
+What `006` keeps, and for how long (design D2, D5, D11 and D13). The worker deletes the
+old rows once an hour.
+
+| Data                           | What it holds                                                                                      | Kept                                                               |
+| ------------------------------ | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `workflow`, `workflow_trigger` | The identifier, the title, the triggers and the last problem                                       | Until an administrator deletes it, or the purge                    |
+| `workflow_version`             | A definition: addresses, bodies and expressions                                                    | The current one, as the workflow. Another one, while a run uses it |
+| `workflow_run`                 | Who launched it, the inputs or the change that started it, and its state                           | 90 days after it ends. With the workflow when it is deleted        |
+| `workflow_node_run`            | The state, the times and the output of each node, the method, the host and the status of a request | As its run                                                         |
+| `workflow_event_cursor`        | The number of the last change that was read                                                        | Until the purge                                                    |
+| `workflow_secret`              | A name, an encrypted value, and who saved it and when                                              | Until an administrator deletes it, or the purge                    |
+
+The report of a receiver stays as it came only until the run reads it or ends. Then the
+secrets of the node are hidden in it, and it is part of the output. The inputs and the outputs can have personal data. Only administrators and who launched
+the run can read them. What a run wrote in the catalog is catalog data: it stays, with its
+history. What a webhook sent to another system is there, and Tayzu cannot delete it.
 
 ## Security log retention
 

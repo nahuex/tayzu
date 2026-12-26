@@ -13,7 +13,12 @@
  *   | 'CATALOG_RESERVED_IDENTIFIER'
  *   | 'CATALOG_LIMIT_EXCEEDED'
  *   | 'INTEGRATION_CONNECTION_REFUSED' // 004 design D9
- *   | 'INTEGRATION_NOT_AVAILABLE';
+ *   | 'INTEGRATION_NOT_AVAILABLE'
+ *   | 'WORKFLOW_INPUT_INVALID'
+ *   | 'WORKFLOW_QUEUE_FULL'
+ *   | 'WORKFLOW_IN_USE'
+ *   | 'WORKFLOW_CALLBACK_REFUSED'
+ *   | 'WORKFLOW_NOT_AVAILABLE';
  *
  * const CATALOG_ERROR_CODES: readonly CatalogErrorCode[]; // exact list above, in this order
  *
@@ -59,6 +64,11 @@ const EXPECTED_CODES: readonly CatalogErrorCode[] = [
   // 004 design D9: the operations of the integrations run in the same pipeline.
   'INTEGRATION_CONNECTION_REFUSED',
   'INTEGRATION_NOT_AVAILABLE',
+  'WORKFLOW_INPUT_INVALID',
+  'WORKFLOW_QUEUE_FULL',
+  'WORKFLOW_IN_USE',
+  'WORKFLOW_CALLBACK_REFUSED',
+  'WORKFLOW_NOT_AVAILABLE',
 ];
 
 describe('CATALOG_ERROR_CODES', () => {

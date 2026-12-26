@@ -22,8 +22,9 @@
 #         block (no start, no delete, no role-assignment action), no wildcard
 #         and no data action (not_actions only take away, so they are left
 #         open);
-#       - its assignable scopes are exactly ten references: the two apps
-#         `azurerm_container_app.api` and `azurerm_container_app.otel_collector`
+#       - its assignable scopes are exactly eleven references: the three apps
+#         `azurerm_container_app.api`, `azurerm_container_app.otel_collector`
+#         and `azurerm_container_app.workflows_worker` (006 task 10.4)
 #         (`azurerm_container_app.<label>[0].id` or `.<label>.id`) and the
 #         eight jobs of infra/workloads.json, `tayzu-migrate`,
 #         `tayzu-backfill-user-blueprint`, `tayzu-reconcile-users`,
@@ -36,9 +37,9 @@
 #         expression, or ids built from a resource group id passed in by the
 #         root, stay unrendered and fail here. Its `scope` (where the
 #         definition is created) is left open. An environment with
-#         `github_app_enabled` on (004 task 9.3) has an eleventh, the app
+#         `github_app_enabled` on (004 task 9.3) has a twelfth, the app
 #         `azurerm_container_app.integrations_worker`; the list is then
-#         `var.github_app_enabled ? [eleven] : [ten]`, which Checkov renders,
+#         `var.github_app_enabled ? [twelve] : [eleven]`, which Checkov renders,
 #         unlike a `concat`;
 #   - named "Tayzu Migration Starter" (Q91: the release identity starts the
 #     migration job and waits for its execution, D9):
@@ -201,20 +202,8 @@ definition:
                 - 'azurerm_role_definition'
               attribute: 'permissions[*].data_actions[*]'
               operator: 'jsonpath_not_exists'
-            # 004 task 9.3: ten without the integrations worker, eleven with it.
+            # 004 task 9.3: eleven without the integrations worker, twelve with it.
             - or:
-                - and:
-                    - cond_type: 'attribute'
-                      resource_types:
-                        - 'azurerm_role_definition'
-                      attribute: 'assignable_scopes'
-                      operator: 'length_equals'
-                      value: 10
-                    - cond_type: 'attribute'
-                      resource_types:
-                        - 'azurerm_role_definition'
-                      attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app[.]integrations_worker([^A-Za-z0-9_.-]+0[^A-Za-z0-9_.-]+)?[.]id$')]"
-                      operator: 'jsonpath_not_exists'
                 - and:
                     - cond_type: 'attribute'
                       resource_types:
@@ -226,11 +215,28 @@ definition:
                       resource_types:
                         - 'azurerm_role_definition'
                       attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app[.]integrations_worker([^A-Za-z0-9_.-]+0[^A-Za-z0-9_.-]+)?[.]id$')]"
+                      operator: 'jsonpath_not_exists'
+                - and:
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_role_definition'
+                      attribute: 'assignable_scopes'
+                      operator: 'length_equals'
+                      value: 12
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_role_definition'
+                      attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app[.]integrations_worker([^A-Za-z0-9_.-]+0[^A-Za-z0-9_.-]+)?[.]id$')]"
                       operator: 'jsonpath_exists'
             - cond_type: 'attribute'
               resource_types:
                 - 'azurerm_role_definition'
               attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app[.]api([^A-Za-z0-9_.-]+0[^A-Za-z0-9_.-]+)?[.]id$')]"
+              operator: 'jsonpath_exists'
+            - cond_type: 'attribute'
+              resource_types:
+                - 'azurerm_role_definition'
+              attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app[.]workflows_worker([^A-Za-z0-9_.-]+0[^A-Za-z0-9_.-]+)?[.]id$')]"
               operator: 'jsonpath_exists'
             - cond_type: 'attribute'
               resource_types:

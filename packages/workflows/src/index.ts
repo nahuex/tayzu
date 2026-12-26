@@ -1,0 +1,15 @@
+/** Workflows: their operations, and the worker that runs them (006). */
+export { createWorkflowRouter } from './api/router.js';
+export { readReport, storeReport, WORKFLOW_CALLBACK_PATH } from './callbacks/store-report.js';
+export { type CallbackKeys, readCallbackToken } from './callbacks/token.js';
+export {
+  parseWorkflowApiKeys,
+  parseWorkflowWorkerKeys,
+  type WorkflowApiKeys,
+  type WorkflowWorkerKeys,
+} from './config.js';
+export type { WorkflowServiceOptions } from './service/workflow-operation.js';
+export { createWorkflowSecretService } from './service/workflow-secrets.js';
+export { createWorkflowService } from './service/workflows.js';
+export { emitCallbackRejected } from './telemetry/instruments.js';
+export { createWorkflowProcess, type WorkflowProcessOptions } from './worker/create.js';

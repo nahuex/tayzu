@@ -125,3 +125,65 @@ tests:
       - principal: integration_service_t2
         resource: entity_service_other_team_t1
         actions: *integration_denied
+
+  # 006 task 2.4 (design D7). The role `workflow` gets nothing by itself: the
+  # Moderator grant over the blueprints its version names is all it has.
+  - name: A workflow writes entities of a blueprint its version names, with and without an owner team
+    input:
+      principals: [workflow_service_t1]
+      resources: [entity_service_unowned_t1, entity_service_other_team_t1]
+      actions: [view, create, update, delete]
+    expected:
+      - principal: workflow_service_t1
+        resource: entity_service_unowned_t1
+        actions: &workflow_writes
+          view: EFFECT_ALLOW
+          create: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_ALLOW
+      - principal: workflow_service_t1
+        resource: entity_service_other_team_t1
+        actions: *workflow_writes
+
+  # Scenario: A locked entity
+  - name: A workflow cannot update a locked entity of a blueprint its version names
+    input:
+      principals: [workflow_service_t1]
+      resources: [entity_locked_platform_service_t1]
+      actions: [update]
+    expected:
+      - principal: workflow_service_t1
+        resource: entity_locked_platform_service_t1
+        actions:
+          update: EFFECT_DENY
+
+  - name: A workflow is denied every action on an entity of any other blueprint, also without an owner team
+    input:
+      principals: [workflow_service_t1]
+      resources: [entity_deployment_unowned_t1, entity_deployment_other_team_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: workflow_service_t1
+        resource: entity_deployment_unowned_t1
+        actions: &workflow_denied
+          view: EFFECT_DENY
+          list: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: workflow_service_t1
+        resource: entity_deployment_other_team_t1
+        actions: *workflow_denied
+
+  - name: A workflow of another tenant is denied every action, with the same blueprint in its version
+    input:
+      principals: [workflow_service_t2]
+      resources: [entity_service_unowned_t1, entity_service_other_team_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: workflow_service_t2
+        resource: entity_service_unowned_t1
+        actions: *workflow_denied
+      - principal: workflow_service_t2
+        resource: entity_service_other_team_t1
+        actions: *workflow_denied

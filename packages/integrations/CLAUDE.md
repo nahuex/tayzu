@@ -2,13 +2,14 @@
 
 Integrations with external sources: the adapters, the jq mapping, the syncs and
 their queue. Global rules are in the root `CLAUDE.md`. The design is
-`openspec/changes/004-integrations-sdk-core/design.md` (D1 to D11) and the
+`openspec/changes/archive/2026-12-26-004-integrations-sdk-core/design.md` (D1 to D11) and the
 behavior is `specs/integrations/spec.md` in the same change. When code and
 design disagree, stop and ask.
 
 ## Layout
 
-- `src/mapping/`: parsing, limits, and jq in a worker thread.
+- `src/mapping/`: parsing, limits, and what the results of jq mean. The thread is
+  in `@tayzu/expressions`.
 - `src/sync/`: the full sync, its reconciliation, and the live events.
 - `src/queue/`: runs and events as rows of PostgreSQL. Only this folder knows how
   the queue works.

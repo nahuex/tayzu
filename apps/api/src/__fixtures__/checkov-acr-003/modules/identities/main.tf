@@ -21,6 +21,7 @@ locals {
     "rate-limit-prune",
     "orphan-marker-check",
     "integrations-worker",
+    "workflows-worker",
   ])
 }
 

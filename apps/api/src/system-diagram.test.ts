@@ -2102,6 +2102,7 @@ const ROLE_OF_SECRET: Readonly<Record<string, string>> = {
   'purge-warning-database-url': 'tayzu_purge_warning',
   'rate-limit-prune-database-url': 'tayzu_rate_limit_prune',
   'integrations-database-url': 'tayzu_integrations',
+  'workflows-database-url': 'tayzu_workflows',
 };
 const isDatabaseSecret = (secret: string): boolean => /(?:^|-)database-url$/.test(secret);
 const databaseSecrets = (w: Workload): string[] =>

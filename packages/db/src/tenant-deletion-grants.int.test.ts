@@ -12,7 +12,7 @@
  * privileges: it seeds markers that only the database could write (a due
  * marker needs a `requested_at` in the past) and reads back what really
  * happened. "The table owner" is `tayzu_migrator` (`SET LOCAL ROLE` on an
- * owner connection, a fixed literal), which owns the thirteen tables and is
+ * owner connection, a fixed literal), which owns the twenty tables and is
  * subject to `FORCE ROW LEVEL SECURITY`.
  *
  * `SET ROLE` is checked against the session user, and the four application
@@ -46,11 +46,12 @@ const APP_ROLE = 'tayzu_app';
 const MIGRATOR_ROLE = 'tayzu_migrator';
 
 /**
- * The seven roles that must never reach `tayzu_purge` (design D1), the
+ * The eight roles that must never reach `tayzu_purge` (design D1), the
  * pre-purge warning's `tayzu_purge_warning` included (048 design D14,
  * migration `0017`, task 12.1), the rate-limit prune job's
  * `tayzu_rate_limit_prune` (046 design D12, migration `0018`, task 10.2), and
- * the worker's `tayzu_integrations` (004 design D10, migration `0021`).
+ * the workers' `tayzu_integrations` (004 design D10, migration `0021`) and
+ * `tayzu_workflows` (006 design D13, migration `0022`).
  */
 const NON_PURGE_ROLES = [
   'tayzu_app',
@@ -60,11 +61,13 @@ const NON_PURGE_ROLES = [
   'tayzu_purge_warning',
   'tayzu_rate_limit_prune',
   'tayzu_integrations',
+  'tayzu_workflows',
 ];
 
 /**
  * The tenant's tables `tayzu_purge` deletes from, named one by one (task 2.2;
- * the last six are 047's, migration `0020`, and 004's, migration `0021`).
+ * the last thirteen are 047's, migration `0020`, 004's, migration `0021`, and
+ * 006's, migration `0022`).
  */
 const TENANT_TABLES = [
   'catalog_blueprint',
@@ -80,6 +83,13 @@ const TENANT_TABLES = [
   'integration',
   'integration_run',
   'integration_entity',
+  'workflow_node_run',
+  'workflow_run',
+  'workflow_trigger',
+  'workflow_version',
+  'workflow',
+  'workflow_event_cursor',
+  'workflow_secret',
 ] as const;
 
 type TenantTable = (typeof TENANT_TABLES)[number];
@@ -89,6 +99,13 @@ type TenantTable = (typeof TENANT_TABLES)[number];
  * that cascade from another one before it, so that each delete is counted.
  */
 const DELETE_ORDER: readonly TenantTable[] = [
+  'workflow_node_run',
+  'workflow_run',
+  'workflow_trigger',
+  'workflow_version',
+  'workflow',
+  'workflow_event_cursor',
+  'workflow_secret',
   'integration_run',
   'integration_entity',
   'integration',
@@ -119,6 +136,13 @@ const SEEDED: Record<TenantTable, number> = {
   integration: 1,
   integration_run: 2,
   integration_entity: 1,
+  workflow_node_run: 1,
+  workflow_run: 1,
+  workflow_trigger: 1,
+  workflow_version: 1,
+  workflow: 1,
+  workflow_event_cursor: 1,
+  workflow_secret: 1,
 };
 
 const ALL_TABLE_PRIVILEGES = [
@@ -259,7 +283,7 @@ async function expectSeededRowsIntact(tenantId: string, label: string): Promise<
   }
 }
 
-/** Writes rows in each of the thirteen tables for `tenantId`, as `tayzu_app` in its own tenant. */
+/** Writes rows in each of the twenty tables for `tenantId`, as `tayzu_app` in its own tenant. */
 async function seedTenantData(tenantId: string): Promise<void> {
   const blueprintId = randomUUID();
   const definitionId = randomUUID();
@@ -368,6 +392,54 @@ async function seedTenantData(tenantId: string): Promise<void> {
        values ($1, $2, $3, true, now())`,
       [tenantId, integrationId, sourceEntityId],
     );
+    const workflowId = randomUUID();
+    const runId = randomUUID();
+    const audit = "now(), 'user', 'user-1'";
+    for (const [statement, params] of [
+      [
+        `insert into workflow
+           (id, tenant_id, identifier, title, version, created_at, created_by_type, created_by_id,
+            updated_at, updated_by_type, updated_by_id)
+         values ($2, $1, 'deploy', 'Deploy', 1, ${audit}, ${audit})`,
+        [workflowId],
+      ],
+      [
+        `insert into workflow_version
+           (tenant_id, workflow_id, version, definition, created_at, created_by_type, created_by_id)
+         values ($1, $2, 1, '{}'::jsonb, ${audit})`,
+        [workflowId],
+      ],
+      [
+        `insert into workflow_trigger (tenant_id, workflow_id, identifier, type, published)
+         values ($1, $2, 'by-hand', 'manual', true)`,
+        [workflowId],
+      ],
+      [
+        `insert into workflow_run
+           (id, tenant_id, workflow_id, version, trigger, trigger_type, state, trigger_output,
+            created_at)
+         values ($3, $1, $2, 1, 'by-hand', 'manual', 'waiting', '{}'::jsonb, now())`,
+        [workflowId, runId],
+      ],
+      [
+        `insert into workflow_node_run (id, tenant_id, run_id, node, state, started_at)
+         values (gen_random_uuid(), $1, $2, 'call', 'waiting', now())`,
+        [runId],
+      ],
+      [
+        `insert into workflow_event_cursor (tenant_id, last_seq, updated_at) values ($1, 2, now())`,
+        [],
+      ],
+      [
+        `insert into workflow_secret
+           (tenant_id, kind, name, key_id, wrapped_key, nonce, ciphertext, created_at,
+            created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+         values ($1, 'secret', 'deployer', 'key-1', '\\x01', '\\x02', '\\x03', ${audit}, ${audit})`,
+        [],
+      ],
+    ] as const) {
+      await client.query(statement, [tenantId, ...params]);
+    }
   });
 }
 
@@ -690,7 +762,7 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     expect(rows).toEqual([{ usage: true }]);
   });
 
-  it('tayzu_purge holds exactly SELECT and DELETE on each of the thirteen tenant tables', async () => {
+  it('tayzu_purge holds exactly SELECT and DELETE on each of the twenty tenant tables', async () => {
     await expectRoleExists(PURGE_ROLE);
     for (const table of TENANT_TABLES) {
       expect(await tablePrivileges(PURGE_ROLE, table), table).toEqual(['DELETE', 'SELECT']);
@@ -812,7 +884,7 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     await expectSeededRowsIntact(notDue, 'tenant without a due marker');
   });
 
-  it("tayzu_purge reads and deletes a due tenant's rows on each of the thirteen tables", async () => {
+  it("tayzu_purge reads and deletes a due tenant's rows on each of the twenty tables", async () => {
     const due = newTenantId();
     await seedMarker(due, { state: 'pending', due: true });
     await seedTenantData(due);
@@ -837,7 +909,7 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     }
   });
 
-  it('a direct DELETE by tayzu_app, by the table owner and by tayzu_purge outside a due tenant is still refused by the trigger or the policy, on each of the thirteen tables', async () => {
+  it('a direct DELETE by tayzu_app, by the table owner and by tayzu_purge outside a due tenant is still refused by the trigger or the policy, on each of the twenty tables', async () => {
     const due = newTenantId();
     const notDue = newTenantId();
     await seedMarker(due, { state: 'pending', due: true });
@@ -852,7 +924,7 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
         order by c.relname`,
       [[...TENANT_TABLES]],
     );
-    expect(ownership.rows, 'tayzu_migrator owns the thirteen tables').toEqual(
+    expect(ownership.rows, 'tayzu_migrator owns the twenty tables').toEqual(
       [...TENANT_TABLES].sort().map((relname) => ({ relname, owner: MIGRATOR_ROLE })),
     );
 
@@ -895,12 +967,13 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     await expectSeededRowsIntact(notDue, 'tenant without a due marker');
   });
 
-  it('no role can SET ROLE tayzu_purge: tayzu_app, tayzu_auth, tayzu_migrator, tayzu_deletion_admin, tayzu_purge_warning, tayzu_rate_limit_prune and tayzu_integrations hold neither SET nor INHERIT on it', async () => {
+  it('no role can SET ROLE tayzu_purge: tayzu_app, tayzu_auth, tayzu_migrator, tayzu_deletion_admin, tayzu_purge_warning, tayzu_rate_limit_prune, tayzu_integrations and tayzu_workflows hold neither SET nor INHERIT on it', async () => {
     await expectRoleExists(PURGE_ROLE);
     await expectRoleExists(DELETION_ADMIN_ROLE);
     await expectRoleExists('tayzu_purge_warning');
     await expectRoleExists('tayzu_rate_limit_prune');
     await expectRoleExists('tayzu_integrations');
+    await expectRoleExists('tayzu_workflows');
     const owner = await getOwnerPool();
     for (const role of NON_PURGE_ROLES) {
       const { rows } = await owner.query<{ can_set: boolean; can_inherit: boolean }>(
@@ -913,7 +986,7 @@ describe('tayzu_purge, the purge role (migration 0013, task 2.2)', () => {
     }
   });
 
-  it('every pg_auth_members row granting tayzu_purge to one of those seven roles has set_option and inherit_option false', async () => {
+  it('every pg_auth_members row granting tayzu_purge to one of those eight roles has set_option and inherit_option false', async () => {
     await expectRoleExists(PURGE_ROLE);
     const owner = await getOwnerPool();
     const { rows } = await owner.query<{

@@ -1,0 +1,32 @@
+{
+  "name": "@tayzu/workflows",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Workflows: their definition, the engine that runs them, its triggers, nodes and secrets.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contract": "./src/api/contract-definition.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run --project \"*unit*\"",
+    "contract:generate": "tsx src/api/generate-contract.ts",
+    "contract:check": "tsx src/api/check-contract.ts",
+    "otel-smoke-check": "vitest run src/telemetry/otel-smoke-check.int.test.ts"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.9.1",
+    "@opentelemetry/api-logs": "^0.222.0",
+    "@orpc/contract": "^1.15.4",
+    "@orpc/server": "^1.15.4",
+    "@tayzu/catalog": "workspace:*",
+    "@tayzu/db": "workspace:*",
+    "@tayzu/expressions": "workspace:*",
+    "@tayzu/observability": "workspace:*",
+    "drizzle-orm": "^0.45.3",
+    "zod": "^4.6.6"
+  }
+}

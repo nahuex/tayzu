@@ -1,9 +1,7 @@
 /** The rows of `integration_entity`: what an integration wrote, and when it was last seen. */
 import { ENTITY_IDENTIFIER_PATTERN } from '@tayzu/catalog';
-import { readEntityIds, type CatalogContext } from '@tayzu/catalog/pipeline';
+import { readEntityIds, type CatalogContext, type EntityRef } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
-
-import type { EntityRef } from './write-entity.js';
 
 export type Pool = Parameters<typeof withTenantTransaction>[0];
 

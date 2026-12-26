@@ -32,6 +32,10 @@ topology or trust configuration, so it is still never logged or echoed.
 | `GITHUB_APP_PRIVATE_KEY`                                                                         | Secret    | Private key of the environment's GitHub App, RSA in PEM (`004` design D2, D11). It signs what Tayzu sends to GitHub as the App. In Azure, a Key Vault reference to `github-app-private-key`, read by the integrations worker only: the API does not start with it.                                                                                                                                                                              | Optional: the six `GITHUB_APP_*` variables together, or none. An RSA key in PEM; line breaks may be written as `\n`. Never printed.                                                                                                                                                                 |
 | `GITHUB_APP_CLIENT_SECRET`                                                                       | Secret    | OAuth client secret of the GitHub App, for the `code` of the person who connects an organization (`004` design D2). In Azure, a Key Vault reference to `github-app-client-secret`, read by the API only.                                                                                                                                                                                                                                        | Optional: the six `GITHUB_APP_*` variables together, or none. Never printed.                                                                                                                                                                                                                        |
 | `GITHUB_APP_WEBHOOK_SECRET`                                                                      | Secret    | Secret that verifies the signature of GitHub's webhooks: one value, or two with a comma while it rotates (`004` design D11). In Azure, a Key Vault reference to `github-app-webhook-secret`, read by the API only.                                                                                                                                                                                                                              | Optional: the six `GITHUB_APP_*` variables together, or none. At most two values. Never printed.                                                                                                                                                                                                    |
+| `WORKFLOW_SECRETS_PRIVATE_KEY`                                                                   | Secret    | Opens the secrets that organizations keep for their workflows, RSA of 3072 bits or more in PEM (`006` design D11). In Azure, a Key Vault reference to `workflow-secrets-private-key`, read by the workflows worker only: the API does not start with it.                                                                                                                                                                                        | Required by the worker. An error names the variable and never has its value.                                                                                                                                                                                                                        |
+| `WORKFLOW_SECRETS_PRIVATE_KEY_PREVIOUS`                                                          | Secret    | The private key before a rotation (`006` design D11). The worker opens a secret with it and locks it again with the current one.                                                                                                                                                                                                                                                                                                                | Optional, only while the key rotates.                                                                                                                                                                                                                                                               |
+| `WORKFLOW_CALLBACK_KEY`                                                                          | Secret    | Key of the HMAC-SHA256 of the token with which a webhook reports (`006` design D10), and of nothing else. In Azure, a Key Vault reference to `workflow-callback-key`, read by the API and the workflows worker.                                                                                                                                                                                                                                 | Base64 of 32 bytes or more. In the API, together with `WORKFLOW_SECRETS_PUBLIC_KEY` or not at all.                                                                                                                                                                                                  |
+| `WORKFLOW_CALLBACK_KEY_PREVIOUS`                                                                 | Secret    | The key of the reports before a rotation: a run can wait 30 days for its report.                                                                                                                                                                                                                                                                                                                                                                | Optional, only while the key rotates.                                                                                                                                                                                                                                                               |
 | `OTEL_EXPORTER_OTLP_HEADERS` and per-signal `OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_HEADERS`   | Secret    | Collector authentication headers, read by the OpenTelemetry exporters from the process environment, not by Tayzu code.                                                                                                                                                                                                                                                                                                                          | Not validated by Tayzu.                                                                                                                                                                                                                                                                             |
 | `EMAIL_PROVIDER`                                                                                 | Sensitive | Email provider: `smtp` (submission to the email relay, `050` design D3) or `none` (the non-sending sender; DAST exports it). `acs` is retired and refused.                                                                                                                                                                                                                                                                                      | Required outside `NODE_ENV=test`; unset fails closed.                                                                                                                                                                                                                                               |
 | `EMAIL_SENDER_ADDRESS`                                                                           | Sensitive | Sender address of the `smtp` provider (`no-reply` at the sending domain, `050` design D7).                                                                                                                                                                                                                                                                                                                                                      | Required when `EMAIL_PROVIDER` is `smtp`.                                                                                                                                                                                                                                                           |
@@ -51,6 +55,8 @@ topology or trust configuration, so it is still never logged or echoed.
 | `VISMA_CONNECT_DISCOVERY_URL`                                                                    | Sensitive | OIDC discovery document of Visma Connect.                                                                                                                                                                                                                                                                                                                                                                                                       | `https` outside test. Startup fails when it cannot be discovered. Never echoed.                                                                                                                                                                                                                     |
 | `VISMA_CONNECT_CLIENT_ID`                                                                        | Sensitive | OAuth client id for Visma Connect.                                                                                                                                                                                                                                                                                                                                                                                                              | See `VISMA_CONNECT_CLIENT_SECRET`.                                                                                                                                                                                                                                                                  |
 | `GITHUB_APP_ID`, `GITHUB_APP_SLUG`, `GITHUB_APP_CLIENT_ID`                                       | Sensitive | Id, slug and OAuth client id of the GitHub App (`004` design D2). The id is of the worker only. Without the slug, the client id, the client secret and the secret of the webhook, GitHub is not available and the rest works; with a part of them the API does not start. In Azure, the root variables `github_app_id`, `github_app_slug` and `github_app_client_id`.                                                                           | Optional: the six `GITHUB_APP_*` variables together, or none.                                                                                                                                                                                                                                       |
+| `WORKFLOW_SECRETS_PUBLIC_KEY`                                                                    | Sensitive | Locks the secrets of the workflows (`006` design D11). It is not a secret: it opens nothing. In Azure it is still a Key Vault reference, to `workflow-secrets-public-key`, so that both halves are together.                                                                                                                                                                                                                                    | Optional: without it and `WORKFLOW_CALLBACK_KEY`, no secret can be saved and no report is accepted; with only one of them the API does not start.                                                                                                                                                   |
+| `WORKFLOW_CALLBACK_BASE_URL`                                                                     | Sensitive | Public origin of the API, where the receiver of a webhook reports (`006` design D10). Of the workflows worker only.                                                                                                                                                                                                                                                                                                                             | Required by the worker: `https`, with no path.                                                                                                                                                                                                                                                      |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` and per-signal `OTEL_EXPORTER_OTLP_{TRACES,METRICS,LOGS}_ENDPOINT` | Sensitive | OTLP collector URLs.                                                                                                                                                                                                                                                                                                                                                                                                                            | One must be set outside test, unless `TAYZU_TELEMETRY_DISABLED=true`.                                                                                                                                                                                                                               |
 | `TAYZU_TELEMETRY_DISABLED`                                                                       | Setting   | Explicit opt-out of telemetry export (Q41). Security logging must not be silently absent.                                                                                                                                                                                                                                                                                                                                                       | Unset or `false` is off, `true` is on, anything else fails startup.                                                                                                                                                                                                                                 |
 | `HOST`, `PORT`                                                                                   | Setting   | Listener address of `main.ts` (`HOST` defaults to `0.0.0.0`).                                                                                                                                                                                                                                                                                                                                                                                   | `PORT` is required, an integer from 0 to 65535.                                                                                                                                                                                                                                                     |
@@ -123,7 +129,7 @@ prepare them through the operator path, before any workload is applied:
   role `CREATE` on the database, and `CREATE` and `USAGE` (with the grant
   option) on the schema `public`, and nothing else.
 - `scripts/rehearsal/database-roles.sql`, run by `tayzu_migrator`, creates the
-  seven runtime roles with the verifiers of their passwords. The API checks its
+  eight runtime roles with the verifiers of their passwords. The API checks its
   database roles
   when it starts, so they exist before it does.
 
@@ -140,7 +146,7 @@ Before applying anything, the command checks `current_user` and refuses, with
 a fixed message that names no role, user or host, to run as any runtime role
 (`RUNTIME_DATABASE_ROLES` of `@tayzu/db`: `tayzu_app`, `tayzu_auth`,
 `tayzu_purge`, `tayzu_deletion_admin`, `tayzu_purge_warning`,
-`tayzu_rate_limit_prune` and `tayzu_integrations`), so pasting a runtime URL into the
+`tayzu_rate_limit_prune`, `tayzu_integrations` and `tayzu_workflows`), so pasting a runtime URL into the
 pipeline cannot run DDL as that role.
 
 The startup assertion that the runtime roles are not privileged is wired
@@ -161,19 +167,22 @@ The owner is the team that holds the Key Vault secret and runs its rotation.
 Each procedure below follows the [Change procedure](#change-procedure): a new
 Key Vault version, a new app revision, then revocation of the old version.
 
-| Secret                                                                                     | Owner    | Rotation                                                    |
-| ------------------------------------------------------------------------------------------ | -------- | ----------------------------------------------------------- |
-| `IDENTITY_TOKEN_HMAC_SECRET`                                                               | Platform | [Recipient cap key secret](#recipient-cap-key-secret)       |
-| `AUTH_DATABASE_URL` of the jobs and the CLIs (the `tayzu_auth` password)                   | Platform | [Maintenance jobs](#maintenance-jobs-and-the-bootstrap-cli) |
-| `PURGE_DATABASE_URL` of the purge job (the `tayzu_purge` password)                         | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
-| `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password)          | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
-| `PURGE_WARNING_DATABASE_URL` of the warning job (the `tayzu_purge_warning` password)       | Platform | [Pre-purge warning job](#pre-purge-warning-job)             |
-| `RATE_LIMIT_PRUNE_DATABASE_URL` of the prune job (the `tayzu_rate_limit_prune` password)   | Platform | [Rate-limit prune job](#rate-limit-prune-job)               |
-| `SMTP_USERNAME` and `SMTP_PASSWORD` (the email relay credential)                           | Platform | [Email relay credential](#email-relay-credential)           |
-| `INTEGRATIONS_DATABASE_URL` of the integrations worker (the `tayzu_integrations` password) | Platform | [Integrations worker](#integrations-worker)                 |
-| `GITHUB_APP_PRIVATE_KEY` of the integrations worker                                        | Platform | [GitHub App credentials](#github-app-credentials)           |
-| `GITHUB_APP_CLIENT_SECRET` of the API                                                      | Platform | [GitHub App credentials](#github-app-credentials)           |
-| `GITHUB_APP_WEBHOOK_SECRET` of the API                                                     | Platform | [GitHub App credentials](#github-app-credentials)           |
+| Secret                                                                                             | Owner    | Rotation                                                    |
+| -------------------------------------------------------------------------------------------------- | -------- | ----------------------------------------------------------- |
+| `IDENTITY_TOKEN_HMAC_SECRET`                                                                       | Platform | [Recipient cap key secret](#recipient-cap-key-secret)       |
+| `AUTH_DATABASE_URL` of the jobs and the CLIs (the `tayzu_auth` password)                           | Platform | [Maintenance jobs](#maintenance-jobs-and-the-bootstrap-cli) |
+| `PURGE_DATABASE_URL` of the purge job (the `tayzu_purge` password)                                 | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
+| `REVERSAL_DATABASE_URL` of the reversal job (the `tayzu_deletion_admin` password)                  | Platform | [Org-deletion jobs](#org-deletion-jobs-purge-and-reversal)  |
+| `PURGE_WARNING_DATABASE_URL` of the warning job (the `tayzu_purge_warning` password)               | Platform | [Pre-purge warning job](#pre-purge-warning-job)             |
+| `RATE_LIMIT_PRUNE_DATABASE_URL` of the prune job (the `tayzu_rate_limit_prune` password)           | Platform | [Rate-limit prune job](#rate-limit-prune-job)               |
+| `SMTP_USERNAME` and `SMTP_PASSWORD` (the email relay credential)                                   | Platform | [Email relay credential](#email-relay-credential)           |
+| `INTEGRATIONS_DATABASE_URL` of the integrations worker (the `tayzu_integrations` password)         | Platform | [Integrations worker](#integrations-worker)                 |
+| `GITHUB_APP_PRIVATE_KEY` of the integrations worker                                                | Platform | [GitHub App credentials](#github-app-credentials)           |
+| `GITHUB_APP_CLIENT_SECRET` of the API                                                              | Platform | [GitHub App credentials](#github-app-credentials)           |
+| `GITHUB_APP_WEBHOOK_SECRET` of the API                                                             | Platform | [GitHub App credentials](#github-app-credentials)           |
+| `WORKFLOWS_DATABASE_URL` of the workflows worker (the `tayzu_workflows` password)                  | Platform | [Workflows worker](#workflows-worker)                       |
+| `WORKFLOW_SECRETS_PRIVATE_KEY` and `WORKFLOW_SECRETS_PRIVATE_KEY_PREVIOUS` of the workflows worker | Platform | [Keys of the workflows](#keys-of-the-workflows)             |
+| `WORKFLOW_CALLBACK_KEY` and `WORKFLOW_CALLBACK_KEY_PREVIOUS`                                       | Platform | [Keys of the workflows](#keys-of-the-workflows)             |
 
 The credential lifecycle of machine credentials (the 90-day cadence and the
 immediate cutover of a rotation) is a policy, not a Key Vault secret: it is in
@@ -275,6 +284,80 @@ restart of the worker. Work waits in the queue while it restarts.
 Rotating `DATABASE_URL` or `GITHUB_APP_PRIVATE_KEY` restarts the worker too. It
 never receives the client secret or the secret of
 the webhook, and does not start with them (`004` design D11).
+
+### Workflows worker
+
+`tayzu-workflows-worker` reads four secrets (`006` design D11):
+
+| Variable                       | Required | Class  | Owner    |
+| ------------------------------ | -------- | ------ | -------- |
+| `WORKFLOWS_DATABASE_URL`       | Yes      | Secret | Platform |
+| `DATABASE_URL`                 | Yes      | Secret | Platform |
+| `WORKFLOW_SECRETS_PRIVATE_KEY` | Yes      | Secret | Platform |
+| `WORKFLOW_CALLBACK_KEY`        | Yes      | Secret | Platform |
+
+`WORKFLOWS_DATABASE_URL` is the connection string of `tayzu_workflows`, and no
+other workload reads it. The role takes work across all organizations, and reads
+no definition, output or secret (`006` design D13). It rotates as every
+[database role password](#rotating-a-database-role-password), with
+`role=tayzu_workflows` and `secret=workflows-database-url`, and then a restart of
+the worker. The runs wait in the queue while it restarts.
+
+The worker sends requests to addresses that organizations write, so it does not
+start with any `GITHUB_APP_*` variable.
+
+### Keys of the workflows
+
+Each environment has a pair of keys and one key for the reports. The operator
+makes them in Cloud Shell, never on a laptop, and saves them in Key Vault before
+`workload_secrets_ready` is turned on. They only touch a folder in memory, which
+is deleted also when a step fails:
+
+```sh
+(
+  set -eu
+  umask 077
+  keys="$(mktemp -d -p /dev/shm)"
+  trap 'rm -rf "$keys"' EXIT
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$keys/private.pem"
+  openssl pkey -in "$keys/private.pem" -pubout -out "$keys/public.pem"
+  openssl rand -base64 48 | tr -d '\n' > "$keys/callback-key"
+  save() { az keyvault secret set --vault-name "$VAULT" --name "$1" --file "$2" --output none; }
+  save workflow-secrets-private-key "$keys/private.pem"
+  save workflow-secrets-public-key "$keys/public.pem"
+  save workflow-callback-key "$keys/callback-key"
+)
+```
+
+**The pair** (`WORKFLOW_SECRETS_PUBLIC_KEY` and `WORKFLOW_SECRETS_PRIVATE_KEY`),
+every 12 months or on suspicion:
+
+1. Save the old private key as `workflow-secrets-private-key-previous`, and add
+   `WORKFLOW_SECRETS_PRIVATE_KEY_PREVIOUS` to the worker in
+   `infra/workloads.json`, in a pull request.
+2. Save the new private key and restart the worker. Then save the new public key
+   and restart the API. In the other order, the worker could not open what the
+   API locks.
+3. The worker locks each secret again when a workflow uses it. Keep the old key
+   until `select key_id, count(*) from workflow_secret group by key_id` gives one
+   row, as `tayzu_workflows`: another role sees no row without an organization. A secret that no workflow uses stays with the old key until an
+   administrator replaces or deletes it.
+4. Remove the variable and the old key.
+
+Without the private key, no secret can be opened again: organizations would have
+to write them again. After a leak, rotate it, and ask every organization to
+replace its secrets where they were issued: whoever has the key and a copy of the
+database has read them.
+
+**The key of the reports** (`WORKFLOW_CALLBACK_KEY`), every 12 months or on
+suspicion:
+
+1. Save the old one as `workflow-callback-key-previous`, and add
+   `WORKFLOW_CALLBACK_KEY_PREVIOUS` to the API in `infra/workloads.json`.
+2. Save the new one, and restart first the API and then the worker.
+3. After 30 days, the longest wait of a webhook, remove the variable and the old
+   key. After a leak, do not add the old one: the runs that wait end at their
+   time without a report.
 
 ### Recipient cap key secret
 
@@ -679,9 +762,15 @@ values are set out of band in `049`.
 |                                 |      |                       | `SMTP_PASSWORD`                         | `smtp-password`                         |
 |                                 |      |                       | `GITHUB_APP_CLIENT_SECRET`              | `github-app-client-secret`              |
 |                                 |      |                       | `GITHUB_APP_WEBHOOK_SECRET`             | `github-app-webhook-secret`             |
+|                                 |      |                       | `WORKFLOW_SECRETS_PUBLIC_KEY`           | `workflow-secrets-public-key`           |
+|                                 |      |                       | `WORKFLOW_CALLBACK_KEY`                 | `workflow-callback-key`                 |
 | `tayzu-integrations-worker`     | App  | `integrations-worker` | `DATABASE_URL`                          | `database-url`                          |
 |                                 |      |                       | `INTEGRATIONS_DATABASE_URL`             | `integrations-database-url`             |
 |                                 |      |                       | `GITHUB_APP_PRIVATE_KEY`                | `github-app-private-key`                |
+| `tayzu-workflows-worker`        | App  | `workflows-worker`    | `DATABASE_URL`                          | `database-url`                          |
+|                                 |      |                       | `WORKFLOWS_DATABASE_URL`                | `workflows-database-url`                |
+|                                 |      |                       | `WORKFLOW_SECRETS_PRIVATE_KEY`          | `workflow-secrets-private-key`          |
+|                                 |      |                       | `WORKFLOW_CALLBACK_KEY`                 | `workflow-callback-key`                 |
 | `tayzu-otel-collector`          | App  | `otel-collector`      | `APPLICATIONINSIGHTS_CONNECTION_STRING` | `applicationinsights-connection-string` |
 | `tayzu-migrate`                 | Job  | `migrate`             | `MIGRATION_DATABASE_URL`                | `migration-database-url`                |
 | `tayzu-backfill-user-blueprint` | Job  | `backfill`            | `DATABASE_URL`                          | `database-url`                          |
@@ -698,14 +787,14 @@ values are set out of band in `049`.
 | `tayzu-rate-limit-prune`        | Job  | `rate-limit-prune`    | `RATE_LIMIT_PRUNE_DATABASE_URL`         | `rate-limit-prune-database-url`         |
 | `tayzu-orphan-marker-check`     | Job  | `orphan-marker-check` | None                                    | None                                    |
 
-The worker and the two `GITHUB_APP_*` secrets of the API exist only where
+The integrations worker and the two `GITHUB_APP_*` secrets of the API exist only where
 `github_app_enabled` is on (`004` design D11).
 
 The orphan-marker check reads no secret: its identity queries the Log
 Analytics workspace through the `Tayzu Orphan Marker Reader` role (`046`
 design D19; see [Azure role assignments](#azure-role-assignments)).
 
-Three of these secrets are not in the [Inventory](#inventory), because
+Four of these secrets are not in the [Inventory](#inventory), because
 `apps/api` does not read them:
 
 - **`MIGRATION_DATABASE_URL`**, class Secret, owner Platform: the migration
@@ -713,6 +802,8 @@ Three of these secrets are not in the [Inventory](#inventory), because
   [Migrations](#migrations)).
 - **`INTEGRATIONS_DATABASE_URL`**, class Secret, owner Platform: see
   [Integrations worker](#integrations-worker).
+- **`WORKFLOWS_DATABASE_URL`**, class Secret, owner Platform: see
+  [Workflows worker](#workflows-worker).
 - **`APPLICATIONINSIGHTS_CONNECTION_STRING`**, class Secret, owner Platform:
   the collector's ingestion connection string for the environment's
   Application Insights resource (ADR-0030). Only the collector's identity
@@ -1107,13 +1198,13 @@ Rotation procedure, the same for every secret:
    update the Key Vault secret and the URL that embeds it
    (`DATABASE_URL`, `AUTH_DATABASE_URL`, `PURGE_DATABASE_URL`,
    `REVERSAL_DATABASE_URL`, `PURGE_WARNING_DATABASE_URL`,
-   `RATE_LIMIT_PRUNE_DATABASE_URL`, `INTEGRATIONS_DATABASE_URL` or
-   `MIGRATION_DATABASE_URL`). The commands
+   `RATE_LIMIT_PRUNE_DATABASE_URL`, `INTEGRATIONS_DATABASE_URL`,
+   `WORKFLOWS_DATABASE_URL` or `MIGRATION_DATABASE_URL`). The commands
    are in [Rotating a database role password](#rotating-a-database-role-password).
    Which role runs the `ALTER ROLE` (`046` design D4 and Risks, N22):
    - A runtime role (`RUNTIME_DATABASE_ROLES`: `tayzu_app`, `tayzu_auth`,
      `tayzu_purge`, `tayzu_deletion_admin`, `tayzu_purge_warning`,
-     `tayzu_rate_limit_prune`, `tayzu_integrations`) is altered **as `tayzu_migrator`**. On
+     `tayzu_rate_limit_prune`, `tayzu_integrations`, `tayzu_workflows`) is altered **as `tayzu_migrator`**. On
      PostgreSQL 16 and later a `CREATEROLE` role administers only the roles it
      created, and the server administrator is not a superuser, so
      `tayzu_migrator`, which created the runtime roles

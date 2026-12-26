@@ -1,0 +1,154 @@
+---
+name: WorkflowTest
+description: >-
+  006 task 2.4 (design D6, D12, Q3). Only an admin sees the definition of a
+  workflow and writes it. A member lists, and launches what names their role,
+  one of their teams or themselves. Everybody else, and every other action, is
+  denied.
+tests:
+  - name: Admin can do every action on the workflows of its tenant, whoever may launch them
+    input:
+      principals: [admin_t1]
+      resources: [workflow_t1, workflow_nobody_t1, workflow_role_member_t1, workflow_malformed_t1]
+      actions: [list, view, create, update, delete, execute]
+    expected:
+      - principals: [admin_t1]
+        resources: [workflow_t1, workflow_nobody_t1, workflow_role_member_t1, workflow_malformed_t1]
+        actions:
+          list: EFFECT_ALLOW
+          view: EFFECT_ALLOW
+          create: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_ALLOW
+          execute: EFFECT_ALLOW
+
+  # Scenarios: A member. What a member sees of a workflow. A moderator is a
+  # plain member here, and being able to launch opens nothing else.
+  - name: Members, moderators, agents and machines only list, also when they may launch the workflow
+    input:
+      principals: &all_members
+        - member_t1
+        - member_platform_t1
+        - member_moderator_service_t1
+        - agent_platform_t1
+        - machine_member_t1
+      resources: [workflow_t1, workflow_open_t1]
+      actions: [list, view, create, update, delete]
+    expected:
+      - principals: *all_members
+        resources: [workflow_t1, workflow_open_t1]
+        actions:
+          list: EFFECT_ALLOW
+          view: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+
+  - name: The role member in the permissions lets every member launch, person, agent or machine
+    input:
+      principals: &members_by_role
+        - member_t1
+        - member_moderator_service_t1
+        - agent_platform_t1
+        - machine_member_t1
+        - member_no_teams_attr_t1
+      resources: [workflow_role_member_t1]
+      actions: [execute]
+    expected:
+      - principals: *members_by_role
+        resources: [workflow_role_member_t1]
+        actions:
+          execute: EFFECT_ALLOW
+
+  - name: A team in the permissions lets only its members launch, person or agent
+    input:
+      principals:
+        - member_platform_t1
+        - agent_platform_t1
+        - member_t1
+        - member_moderator_service_t1
+        - machine_member_t1
+        - member_no_teams_attr_t1
+      resources: [workflow_team_platform_t1]
+      actions: [execute]
+    expected:
+      - principals: [member_platform_t1, agent_platform_t1]
+        resources: [workflow_team_platform_t1]
+        actions:
+          execute: EFFECT_ALLOW
+      - principals:
+          [member_t1, member_moderator_service_t1, machine_member_t1, member_no_teams_attr_t1]
+        resources: [workflow_team_platform_t1]
+        actions:
+          execute: EFFECT_DENY
+
+  - name: A member that the permissions name can launch
+    input:
+      principals: [member_t1, member_no_teams_attr_t1]
+      resources: [workflow_named_t1]
+      actions: [execute]
+    expected:
+      - principals: [member_t1, member_no_teams_attr_t1]
+        resources: [workflow_named_t1]
+        actions:
+          execute: EFFECT_ALLOW
+
+  # `workflow_t1` has none of the three attributes.
+  - name: Without a permission that matches, or with missing or malformed attributes, only the admin launches
+    input:
+      principals: *all_members
+      resources: [workflow_t1, workflow_nobody_t1, workflow_role_admin_t1, workflow_malformed_t1]
+      actions: [execute]
+    expected:
+      - principals: *all_members
+        resources: [workflow_t1, workflow_nobody_t1, workflow_role_admin_t1, workflow_malformed_t1]
+        actions:
+          execute: EFFECT_DENY
+
+  - name: An unknown role, and the roles of a workflow and of an integration, are denied every action
+    input:
+      principals: [unknown_role_t1, workflow_service_t1, integration_service_t1]
+      resources: [workflow_t1, workflow_open_t1]
+      actions: [list, view, create, update, delete, execute]
+    expected:
+      - principals: [unknown_role_t1, workflow_service_t1, integration_service_t1]
+        resources: [workflow_t1, workflow_open_t1]
+        actions: &all_denied
+          list: EFFECT_DENY
+          view: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+          execute: EFFECT_DENY
+
+  # Scenario: Another organization
+  - name: Callers of another tenant, or with no tenant, are denied every action
+    input:
+      principals: [admin_t2, member_platform_t2, workflow_service_t2, admin_no_tenant]
+      resources: [workflow_t1, workflow_open_t1]
+      actions: [list, view, create, update, delete, execute]
+    expected:
+      - principals: [admin_t2, member_platform_t2, workflow_service_t2, admin_no_tenant]
+        resources: [workflow_t1, workflow_open_t1]
+        actions: *all_denied
+
+  - name: A workflow with no tenant is denied to everybody
+    input:
+      principals: [admin_t1, member_platform_t1, admin_no_tenant]
+      resources: [workflow_no_tenant]
+      actions: [list, view, create, update, delete, execute]
+    expected:
+      - principals: [admin_t1, member_platform_t1, admin_no_tenant]
+        resources: [workflow_no_tenant]
+        actions: *all_denied
+
+  - name: An action that does not exist is denied, even for the admin
+    input:
+      principals: [admin_t1, member_platform_t1]
+      resources: [workflow_open_t1]
+      actions: [export]
+    expected:
+      - principals: [admin_t1, member_platform_t1]
+        resources: [workflow_open_t1]
+        actions:
+          export: EFFECT_DENY

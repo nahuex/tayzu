@@ -375,6 +375,12 @@ describe('infra-secrets-check: the Secret-class names come from docs/security/se
       'GITHUB_APP_CLIENT_SECRET',
       'GITHUB_APP_PRIVATE_KEY',
       'GITHUB_APP_WEBHOOK_SECRET',
+      // `006` task 10.4.
+      'WORKFLOWS_DATABASE_URL',
+      'WORKFLOW_SECRETS_PRIVATE_KEY',
+      'WORKFLOW_SECRETS_PRIVATE_KEY_PREVIOUS',
+      'WORKFLOW_CALLBACK_KEY',
+      'WORKFLOW_CALLBACK_KEY_PREVIOUS',
     ]) {
       expect(names.has(name), `${name} is Secret in secrets.md`).toBe(true);
     }
@@ -389,6 +395,8 @@ describe('infra-secrets-check: the Secret-class names come from docs/security/se
       'GITHUB_APP_ID',
       'GITHUB_APP_SLUG',
       'GITHUB_APP_CLIENT_ID',
+      'WORKFLOW_SECRETS_PUBLIC_KEY',
+      'WORKFLOW_CALLBACK_BASE_URL',
     ]) {
       expect(names.has(name), `${name} is not Secret in secrets.md`).toBe(false);
     }
@@ -400,23 +408,29 @@ describe('infra-secrets-check: the Secret-class names come from docs/security/se
     'GITHUB_APP_CLIENT_SECRET',
     'GITHUB_APP_PRIVATE_KEY',
     'GITHUB_APP_WEBHOOK_SECRET',
-  ])('%s has an owner and a rotation that the document describes (004 task 9.3)', (name) => {
-    const text = read(SECRETS_DOC_PATH);
-    const [, rest = ''] = text.split('\n## Owner and rotation of the identity secrets\n');
-    const row = (rest.split('\n## ')[0] ?? '')
-      .split('\n')
-      .find((line) => line.startsWith('|') && (line.split('|')[1] ?? '').includes(`\`${name}\``));
-    const [, , owner = '', rotation = ''] = (row ?? '').split('|').map((cell) => cell.trim());
-    expect(owner, `the owner of ${name}`).not.toBe('');
-    const anchor = /\]\(#([a-z0-9-]+)\)/.exec(rotation)?.[1];
-    const anchors = [...text.matchAll(/^#{2,4} (.+)$/gm)].map(([, heading = '']) =>
-      heading
-        .toLowerCase()
-        .replace(/[^a-z0-9 -]/g, '')
-        .replaceAll(' ', '-'),
-    );
-    expect(anchors, `the section of the rotation of ${name}`).toContain(anchor);
-  });
+    'WORKFLOWS_DATABASE_URL',
+    'WORKFLOW_SECRETS_PRIVATE_KEY',
+    'WORKFLOW_CALLBACK_KEY',
+  ])(
+    '%s has an owner and a rotation that the document describes (004 task 9.3, 006 task 10.4)',
+    (name) => {
+      const text = read(SECRETS_DOC_PATH);
+      const [, rest = ''] = text.split('\n## Owner and rotation of the identity secrets\n');
+      const row = (rest.split('\n## ')[0] ?? '')
+        .split('\n')
+        .find((line) => line.startsWith('|') && (line.split('|')[1] ?? '').includes(`\`${name}\``));
+      const [, , owner = '', rotation = ''] = (row ?? '').split('|').map((cell) => cell.trim());
+      expect(owner, `the owner of ${name}`).not.toBe('');
+      const anchor = /\]\(#([a-z0-9-]+)\)/.exec(rotation)?.[1];
+      const anchors = [...text.matchAll(/^#{2,4} (.+)$/gm)].map(([, heading = '']) =>
+        heading
+          .toLowerCase()
+          .replace(/[^a-z0-9 -]/g, '')
+          .replaceAll(' ', '-'),
+      );
+      expect(anchors, `the section of the rotation of ${name}`).toContain(anchor);
+    },
+  );
 });
 
 // ---------------------------------------------------------------------------

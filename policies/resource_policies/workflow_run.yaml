@@ -1,0 +1,46 @@
+# Resource kind `workflow_run` (006 design D12, task 2.4): one execution of a
+# workflow, with its inputs and outputs. Attributes: `tenantId` and, for `view`,
+# `launchedByCaller`, a boolean of the service. It is false for a run that an
+# event or a schedule started.
+#
+# The first rule is the explicit cross-tenant deny of 002 D8. A member lists (the
+# service returns only their own runs) and sees a run they launched. An absent
+# `launchedByCaller` matches nothing. Any other action stays denied by default.
+---
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  resource: workflow_run
+  version: default
+  importDerivedRoles:
+    - same_tenant
+  rules:
+    - actions: ['*']
+      effect: EFFECT_DENY
+      roles: ['*']
+      condition:
+        match:
+          expr: R.attr.tenantId != P.attr.tenantId
+
+    - actions: [list, view]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"admin" in P.roles'
+
+    - actions: [list]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"member" in P.roles'
+
+    - actions: [view]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"member" in P.roles'
+              - expr: has(R.attr.launchedByCaller) && R.attr.launchedByCaller == true

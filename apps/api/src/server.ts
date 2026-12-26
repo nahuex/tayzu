@@ -45,6 +45,7 @@ import {
 } from '@tayzu/auth';
 import { createCerbosClient } from '@tayzu/authz';
 import type { createPool } from '@tayzu/db';
+import type { WorkflowApiKeys } from '@tayzu/workflows';
 import {
   createAppearanceService,
   createBlueprintService,
@@ -97,6 +98,11 @@ import { DEFAULT_SPA_FALLBACK_RATE_LIMIT, registerSpaFallback } from './spa-fall
 import { assignStyleNonce, styleNonceOf } from './style-nonce.js';
 import { TEST_TRUST_PROXY, type TrustProxy } from './trust-proxy.js';
 import { registerWebStatic } from './web-static.js';
+import {
+  type CallbackRateLimit,
+  registerWorkflowCallbackRoute,
+} from './workflow-callback-route.js';
+import { createWorkflowsHost } from './workflows-host.js';
 
 type Pool = ReturnType<typeof createPool>;
 
@@ -262,6 +268,14 @@ export interface CreateAppOptions {
    * Only a test gives other hosts or limits.
    */
   readonly github?: GithubOptions;
+  /**
+   * 006 D10, D11: the keys of the workflows. Omitted: no secret can be saved, and the route of the
+   * reports answers `404`. Only a test gives another limit.
+   */
+  readonly workflows?: {
+    readonly keys: WorkflowApiKeys;
+    readonly callbackRateLimit?: CallbackRateLimit;
+  };
 }
 
 export interface App {
@@ -653,6 +667,12 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     github: options.github,
   });
 
+  const workflows = createWorkflowsHost({
+    pool: appPool,
+    authz,
+    keys: options.workflows?.keys,
+  });
+
   // D10: one router, one handler, one interceptor chain for every operation.
   const router = {
     ...createCatalogRouter({
@@ -664,6 +684,7 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
       teams: createTeamService({ pool: appPool, authz }),
     }),
     ...integrations.router,
+    ...workflows.router,
     ...(identityEmail === undefined
       ? {}
       : createIdentityRouter({
@@ -1138,7 +1159,14 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     secrets: options.github?.config.webhookSecrets ?? null,
     rateLimits: options.github?.webhookRateLimits,
   });
+  // 006 D10: the reports of the webhooks; public, authenticated by their token.
+  await registerWorkflowCallbackRoute(app, {
+    pool: appPool,
+    keys: options.workflows?.keys.callbacks ?? null,
+    rateLimit: options.workflows?.callbackRateLimit,
+  });
   app.addHook('onClose', () => integrations.close());
+  app.addHook('onClose', () => workflows.close());
 
   // Q36: the re-authorization callback, a `GET` query redirect only (048 D6: a `POST`
   // reaches the `/v1/*` catch-all). The single-use `state`, the nonce and the session

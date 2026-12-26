@@ -85,7 +85,7 @@ const LOCALE_FILES: Record<string, unknown> = import.meta.glob('./locales/*/*.js
 });
 
 const EXPECTED_LOCALES = ['en', 'es'] as const;
-const EXPECTED_NAMESPACES = ['common', 'auth', 'catalog', 'search'] as const;
+const EXPECTED_NAMESPACES = ['common', 'auth', 'catalog', 'search', 'workflows'] as const;
 
 /** The CLDR plural suffixes i18next appends to a key (`items_one`, `items_many`, ...). */
 const PLURAL_SUFFIX = /_(zero|one|two|few|many|other)$/;
@@ -177,7 +177,7 @@ afterEach(() => {
 });
 
 describe('the supported locales, namespaces and storage key', () => {
-  it('offers en and es, the four namespaces of D12, and the tayzu.locale key', () => {
+  it('offers en and es, the namespaces of D12 and of 006 D14, and the tayzu.locale key', () => {
     expect([...LOCALES]).toEqual([...EXPECTED_LOCALES]);
     expect([...NAMESPACES]).toEqual([...EXPECTED_NAMESPACES]);
     expect(LOCALE_STORAGE_KEY).toBe('tayzu.locale');

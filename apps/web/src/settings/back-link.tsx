@@ -1,9 +1,9 @@
-/** The way back from the page of one item of the settings to their list. */
+/** The way back from the page of one item to their list. */
 import { Link } from '@tanstack/react-router';
 import { ChevronLeftIcon } from 'lucide-react';
 
 export function BackLink(props: {
-  readonly to: '/settings/teams' | '/settings/integrations';
+  readonly to: '/settings/teams' | '/settings/integrations' | '/workflows';
   readonly children: string;
 }): React.JSX.Element {
   return (

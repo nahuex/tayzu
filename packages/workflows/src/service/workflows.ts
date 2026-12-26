@@ -1,0 +1,189 @@
+/**
+ * The operations of the workflows (006 design D12), in the pipeline of `@tayzu/catalog`. The ones
+ * that write, launch and read runs have their own files.
+ */
+import {
+  type CatalogContext,
+  callerMayEach,
+  decodeCursor,
+  defineCatalogOperation,
+  encodeCursor,
+  invalidCursor,
+  parseObject,
+} from '@tayzu/catalog/pipeline';
+import { withTenantTransaction } from '@tayzu/db';
+
+import { IDENTIFIER_PATTERN } from '../definition/nodes.js';
+import { summaryOf } from '../definition/parse.js';
+import {
+  selectWorkflow,
+  selectWorkflows,
+  type WorkflowRow,
+} from '../persistence/workflows-repository.js';
+import { triggerTypesOf } from './workflow-entity.js';
+import { defineLaunchOperation, type RunWorkflowInput } from './workflow-launch.js';
+import {
+  launchAttributes,
+  type Operation,
+  readName,
+  workflowCheck,
+  type WorkflowInput,
+  workflowNotFound,
+  type WorkflowServiceOptions,
+} from './workflow-operation.js';
+import {
+  type RunDetail,
+  type RunSummary,
+  toLaunchTrigger,
+  toManagement,
+  toWorkflowDetail,
+  type WorkflowDetail,
+  type WorkflowSummary,
+} from './workflow-output.js';
+import {
+  defineRunOperations,
+  type GetRunInput,
+  type ListRunsInput,
+  type ListRunsOutput,
+} from './workflow-runs.js';
+import {
+  type CreateWorkflowInput,
+  defineWriteOperations,
+  type UpdateWorkflowInput,
+} from './workflow-write.js';
+
+const PAGE_SIZE = 25;
+/** Of a cursor of `encodeCursor` with an identifier, and some room. */
+const MAX_CURSOR_LENGTH = 128;
+
+export interface ListWorkflowsInput {
+  /** Only this one. */
+  readonly workflow?: string;
+  readonly cursor?: string;
+}
+
+export interface ListWorkflowsOutput {
+  /** By identifier. */
+  readonly items: WorkflowSummary[];
+  readonly cursor?: string;
+}
+
+export interface WorkflowService {
+  /** What the caller may launch, and every one for who may see a definition. */
+  readonly list: Operation<ListWorkflowsInput, ListWorkflowsOutput>;
+  readonly get: Operation<WorkflowInput, WorkflowDetail>;
+  readonly create: Operation<CreateWorkflowInput, WorkflowDetail>;
+  readonly update: Operation<UpdateWorkflowInput, WorkflowDetail>;
+  readonly delete: Operation<WorkflowInput, undefined>;
+  readonly run: Operation<RunWorkflowInput, RunSummary>;
+  readonly listRuns: Operation<ListRunsInput, ListRunsOutput>;
+  readonly getRun: Operation<GetRunInput, RunDetail>;
+}
+
+function parseWorkflowCursor(cursor: unknown): string {
+  // Before every identifier.
+  if (cursor === undefined) return '';
+  if (typeof cursor !== 'string' || cursor.length > MAX_CURSOR_LENGTH) invalidCursor();
+  const identifier = decodeCursor(cursor);
+  return IDENTIFIER_PATTERN.test(identifier) ? identifier : invalidCursor();
+}
+
+function parseListInput(input: unknown): { identifier?: string; after: string } {
+  const { workflow, cursor } = parseObject(input, '', ['workflow', 'cursor']);
+  return {
+    ...(workflow !== undefined && { identifier: readName(workflow, '/workflow') }),
+    after: parseWorkflowCursor(cursor),
+  };
+}
+
+export function createWorkflowService(options: WorkflowServiceOptions): WorkflowService {
+  const { pool, authz } = options;
+  const common = { spanPrefix: 'workflows', pool, authz } as const;
+
+  /** Those of `rows` that the caller may see, with what they may see of each. */
+  async function toVisible(
+    ctx: CatalogContext,
+    rows: readonly WorkflowRow[],
+  ): Promise<WorkflowSummary[]> {
+    const workflows = rows.map((row) => {
+      const definition = summaryOf(row.definition);
+      const triggers = definition.manualTriggers.filter(({ config }) => config.published);
+      return { row, definition, triggers };
+    });
+    const checks = workflows.flatMap(({ row, triggers }) => [
+      workflowCheck('view', row.identifier),
+      ...triggers.map(({ config }) =>
+        workflowCheck('execute', row.identifier, launchAttributes(ctx, config.permissions)),
+      ),
+    ]);
+    // In the order of `checks`.
+    const answers = (await callerMayEach(authz, ctx, checks)).values();
+    const nextAnswer = () => answers.next().value === true;
+
+    return workflows.flatMap(({ row, definition, triggers }) => {
+      const seesDefinition = nextAnswer();
+      const launchable = triggers.filter(nextAnswer);
+      if (!seesDefinition && launchable.length === 0) return [];
+      return {
+        identifier: row.identifier,
+        title: row.title,
+        description: definition.description ?? null,
+        icon: definition.icon ?? null,
+        triggers: launchable.map(toLaunchTrigger),
+        management: seesDefinition
+          ? { ...toManagement(row), triggerTypes: triggerTypesOf(definition.triggerTypes) }
+          : null,
+      };
+    });
+  }
+
+  const list = defineCatalogOperation<ListWorkflowsInput, ListWorkflowsOutput>({
+    ...common,
+    name: 'list',
+    authorization: () => workflowCheck('list'),
+    validateInput: parseListInput,
+    // Cerbos answers between two reads, with no connection held.
+    compose: async ({ ctx, input }) => {
+      // Pure and already checked by `validateInput`; parsed again for its values.
+      const { identifier, after: first } = parseListInput(input);
+      const items: WorkflowSummary[] = [];
+      let after: string | undefined = first;
+      // One more tells whether there is another page.
+      while (after !== undefined && items.length <= PAGE_SIZE) {
+        const page = { identifier, after, limit: PAGE_SIZE };
+        const rows: readonly WorkflowRow[] = await withTenantTransaction(pool, ctx, (client) =>
+          selectWorkflows(client, ctx.tenantId, page),
+        );
+        items.push(...(await toVisible(ctx, rows)));
+        after = rows.length === PAGE_SIZE ? rows.at(-1)?.identifier : undefined;
+      }
+      const last = items.length > PAGE_SIZE ? items[PAGE_SIZE - 1] : undefined;
+      return {
+        items: items.slice(0, PAGE_SIZE),
+        ...(last && { cursor: encodeCursor(last.identifier) }),
+      };
+    },
+  });
+
+  const get = defineCatalogOperation<WorkflowInput, WorkflowDetail>({
+    ...common,
+    name: 'get',
+    authorization: ({ input }) => workflowCheck('view', input.workflow),
+    validateInput: (input) => {
+      readName(parseObject(input, '', ['workflow']).workflow, '/workflow');
+    },
+    handler: async ({ ctx, client, input }) => {
+      const row = await selectWorkflow(client, ctx.tenantId, input.workflow);
+      if (row === undefined) throw workflowNotFound();
+      return { output: toWorkflowDetail(row) };
+    },
+  });
+
+  return {
+    list,
+    get,
+    ...defineWriteOperations(options),
+    run: defineLaunchOperation(options),
+    ...defineRunOperations(options),
+  };
+}

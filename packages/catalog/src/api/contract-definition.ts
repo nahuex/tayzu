@@ -164,7 +164,7 @@ const relationDefinitionOutputSchema = z.object({
   required: z.boolean(),
 });
 
-const actorTypeOutputSchema = z.enum(['user', 'agent', 'integration', 'system']);
+const actorTypeOutputSchema = z.enum(['user', 'agent', 'integration', 'system', 'workflow']);
 
 /** `domain/context.ts`'s `Principal`, used bare for `onBehalfOf`. */
 const principalOutputSchema = z.object({ type: actorTypeOutputSchema, id: z.string() });

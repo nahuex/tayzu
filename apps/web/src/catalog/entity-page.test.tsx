@@ -127,6 +127,7 @@ const PINNED = {
   'entity.actorType.agent': 'Agent',
   'entity.actorType.integration': 'Integration',
   'entity.actorType.system': 'System',
+  'entity.actorType.workflow': 'Workflow',
   'entity.tabs.label': 'Entity sections',
   'entity.tabs.details': 'Details',
   'entity.tabs.related': 'Related',
@@ -148,7 +149,7 @@ function text(key: PinnedKey): string {
 // ---------------------------------------------------------------------------
 // Fixtures
 
-type ActorType = 'user' | 'agent' | 'integration' | 'system';
+type ActorType = 'user' | 'agent' | 'integration' | 'system' | 'workflow';
 
 interface Actor {
   readonly type: ActorType;
@@ -699,6 +700,25 @@ describe('the entity page header', () => {
     await findEntityHeading(main, 'Ledger sync');
     expectActor(headerField(main, 'createdBy'), LEDGER_SYNC.createdBy, LEDGER_SYNC.updatedBy);
     expectActor(headerField(main, 'updatedBy'), LEDGER_SYNC.updatedBy, LEDGER_SYNC.createdBy);
+  });
+
+  /** 006 task 2.5: the actor `workflow`, with the workflow and its run in the id. */
+  it.each([
+    { language: 'en-US', locale: 'en' },
+    { language: 'es-AR', locale: 'es' },
+  ] as const)('shows a workflow by its type and id, in $locale', async ({ language, locale }) => {
+    vi.spyOn(navigator, 'language', 'get').mockReturnValue(language);
+    const id = 'deploy-service:3f2b8c1e-5d47-4a9b-8e60-1c2d3e4f5a6b';
+    const written = { ...PAYMENTS, createdBy: { type: 'workflow', id } };
+    const server = createFakeServer({
+      override: (call) => (call === 'entity' ? jsonResponse(200, written) : undefined),
+    });
+    await renderApp('/catalog/service/svc-payments', server);
+    const main = await findMain();
+
+    await findEntityHeading(main, 'Payments API');
+    const label = localeText(locale, 'catalog', 'entity.fields.createdBy');
+    expect(shownText(headerField(main, 'createdBy', label))).toBe(`Workflow ${id}`);
   });
 
   it('goes back to the table through the blueprint link', async () => {

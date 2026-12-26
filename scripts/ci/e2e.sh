@@ -6,10 +6,11 @@
 #                 of @tayzu/auth as Visma Connect, the stub of GitHub of
 #                 @tayzu/integrations, the built apps/web served by apps/api
 #                 (main.ts, production configuration), the integrations worker,
-#                 the test-only TLS reverse proxy in front of the API and the
-#                 OIDC stub, then the seed (apps/web/e2e/fixtures/seed.ts)
+#                 the workflows worker with a receiver of its webhooks, the
+#                 test-only TLS reverse proxy in front of the API and the OIDC
+#                 stub, then the seed (apps/web/e2e/fixtures/seed.ts)
 #   e2e.sh test   the Playwright suite of @tayzu/web against that stack
-#   e2e.sh down   stops the proxy, the stubs, the API, the worker and the database
+#   e2e.sh down   stops the proxy, the stubs, the API, the workers and the database
 #   e2e.sh all    up, test and down (what `pnpm e2e` runs)
 #
 # Outside the test harness every origin must be https (Better Auth's trusted
@@ -21,8 +22,11 @@
 # Chromium trusts it by its SPKI hash (apps/web/playwright.config.ts).
 #
 # No setting of production changes the address of GitHub (004 design D2). The
-# API and the worker, and nothing else, load scripts/ci/e2e-github-fetch.ts,
-# which sends their requests for GitHub to the stub.
+# API and the integrations worker, and nothing else, load
+# scripts/ci/e2e-github-fetch.ts, which sends their requests for GitHub to the
+# stub. In the same way only the workflows worker loads
+# scripts/ci/e2e-receiver-connection.ts, because no setting lets a webhook go to
+# an address that is not public (006 design D9).
 #
 # Every password and secret is random per run and never printed. The seed
 # writes the run's credentials and links to $STATE_DIR/seed.json (mode 0600),
@@ -50,6 +54,8 @@ API_PORT="${E2E_API_PORT:-3001}"
 OIDC_STUB_PORT="${E2E_OIDC_STUB_PORT:-3002}"
 # Only the health of the integrations worker.
 WORKER_PORT="${E2E_WORKER_PORT:-3003}"
+# Only the health of the workflows worker.
+WORKFLOWS_WORKER_PORT="${E2E_WORKFLOWS_WORKER_PORT:-3004}"
 APP_PORT="${E2E_APP_PORT:-8443}"
 OIDC_PORT="${E2E_OIDC_PORT:-8444}"
 CERBOS_ADDRESS="${CERBOS_ADDRESS:-localhost:3593}"
@@ -210,6 +216,7 @@ up() {
 
   local password app_password auth_password secret hmac_secret oidc_client_secret run_tag
   local integrations_password github_client_secret github_webhook_secret github_private_key
+  local workflows_password workflow_callback_key workflow_private_key workflow_public_key
   local database_url tls
   password="$(openssl rand -hex 24)"
   app_password="$(openssl rand -hex 24)"
@@ -218,6 +225,8 @@ up() {
   hmac_secret="$(openssl rand -hex 32)"
   oidc_client_secret="$(openssl rand -hex 32)"
   integrations_password="$(openssl rand -hex 24)"
+  workflows_password="$(openssl rand -hex 24)"
+  workflow_callback_key="$(openssl rand -base64 32)"
   github_client_secret="$(openssl rand -hex 20)"
   github_webhook_secret="$(openssl rand -hex 32)"
   run_tag="$(openssl rand -hex 4)"
@@ -228,6 +237,8 @@ up() {
   mask "$hmac_secret"
   mask "$oidc_client_secret"
   mask "$integrations_password"
+  mask "$workflows_password"
+  mask "$workflow_callback_key"
   mask "$github_client_secret"
   mask "$github_webhook_secret"
   mask "$run_tag"
@@ -247,11 +258,10 @@ up() {
   log "applying migrations"
   (cd "$REPO_ROOT" && pnpm db:migrate)
 
-  # The migrations create tayzu_app, tayzu_auth and tayzu_integrations without a
-  # password (design D15 of 001); this throwaway database gives them random
+  # The migrations create these roles without a password (design D15 of 001); this throwaway database gives them random
   # ones, over the container's local socket, never on a command line.
-  printf "ALTER ROLE tayzu_app PASSWORD '%s';\nALTER ROLE tayzu_auth PASSWORD '%s';\nALTER ROLE tayzu_integrations PASSWORD '%s';\n" \
-    "$app_password" "$auth_password" "$integrations_password" |
+  printf "ALTER ROLE tayzu_app PASSWORD '%s';\nALTER ROLE tayzu_auth PASSWORD '%s';\nALTER ROLE tayzu_integrations PASSWORD '%s';\nALTER ROLE tayzu_workflows PASSWORD '%s';\n" \
+    "$app_password" "$auth_password" "$integrations_password" "$workflows_password" |
     docker exec -i "$PG_CONTAINER" psql -q -v ON_ERROR_STOP=1 -U tayzu -d tayzu_e2e >/dev/null
   export DATABASE_URL="postgres://tayzu_app:${app_password}@localhost:${PG_PORT}/tayzu_e2e?${tls}"
   export AUTH_DATABASE_URL="postgres://tayzu_auth:${auth_password}@localhost:${PG_PORT}/tayzu_e2e?${tls}"
@@ -301,6 +311,10 @@ up() {
   export GITHUB_APP_WEBHOOK_SECRET="$github_webhook_secret"
   github_private_key="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)"
   export GITHUB_APP_PRIVATE_KEY="$github_private_key"
+  # The keys of the workflows (006 design D10, D11): the API locks a secret, and
+  # only the workflows worker, which starts below, opens it.
+  workflow_private_key="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 2>/dev/null)"
+  workflow_public_key="$(openssl pkey -pubout <<<"$workflow_private_key" 2>/dev/null)"
   export CERBOS_ADDRESS
   export PORT="$API_PORT"
   export HOST="127.0.0.1"
@@ -332,6 +346,8 @@ up() {
 
   log "starting apps/api"
   # 004 design D11: only the worker has the private key, and the API refuses it.
+  export WORKFLOW_SECRETS_PUBLIC_KEY="$workflow_public_key"
+  export WORKFLOW_CALLBACK_KEY="$workflow_callback_key"
   start_background api env -u GITHUB_APP_ID -u GITHUB_APP_PRIVATE_KEY \
     NODE_OPTIONS="$NODE_OPTIONS --import=file://$REPO_ROOT/scripts/ci/e2e-github-fetch.ts" \
     pnpm --dir "$REPO_ROOT" --filter @tayzu/api start
@@ -353,6 +369,33 @@ up() {
   if ! wait_for 60 curl -sf "http://127.0.0.1:${WORKER_PORT}/healthz"; then
     tail -n 50 "$STATE_DIR/integrations-worker.out" >&2 || true
     fail "the integrations worker did not become healthy in time"
+  fi
+
+  log "starting the receiver of the webhooks"
+  start_background receiver pnpm --dir "$REPO_ROOT" exec tsx scripts/ci/e2e-receiver.ts
+  if ! wait_for 60 test -s "$STATE_DIR/receiver.json"; then
+    tail -n 50 "$STATE_DIR/receiver.out" >&2 || true
+    fail "the receiver of the webhooks did not start in time"
+  fi
+
+  # 006 design D1: it takes work as tayzu_workflows, and it does not start when
+  # it receives anything of the GitHub App. The key goes through the environment
+  # and never on a command line.
+  log "starting the workflows worker"
+  export WORKFLOWS_DATABASE_URL="postgres://tayzu_workflows:${workflows_password}@localhost:${PG_PORT}/tayzu_e2e?${tls}"
+  (
+    export WORKFLOW_SECRETS_PRIVATE_KEY="$workflow_private_key"
+    export WORKFLOW_CALLBACK_BASE_URL="https://localhost:${APP_PORT}"
+    start_background workflows-worker env \
+      -u GITHUB_APP_ID -u GITHUB_APP_SLUG -u GITHUB_APP_CLIENT_ID -u GITHUB_APP_CLIENT_SECRET \
+      -u GITHUB_APP_WEBHOOK_SECRET -u GITHUB_APP_PRIVATE_KEY \
+      -u WORKFLOW_SECRETS_PUBLIC_KEY PORT="$WORKFLOWS_WORKER_PORT" \
+      NODE_OPTIONS="$NODE_OPTIONS --import=file://$REPO_ROOT/scripts/ci/e2e-receiver-connection.ts" \
+      pnpm --dir "$REPO_ROOT" --filter @tayzu/api start:workflows-worker
+  )
+  if ! wait_for 60 curl -sf "http://127.0.0.1:${WORKFLOWS_WORKER_PORT}/healthz"; then
+    tail -n 50 "$STATE_DIR/workflows-worker.out" >&2 || true
+    fail "the workflows worker did not become healthy in time"
   fi
 
   log "seeding the e2e tenants"
@@ -383,6 +426,8 @@ stop_background() {
 down() {
   stop_background proxy
   stop_background integrations-worker
+  stop_background workflows-worker
+  stop_background receiver
   stop_background api
   stop_background github-stub
   stop_background oidc-stub

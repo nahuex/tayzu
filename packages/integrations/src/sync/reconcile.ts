@@ -1,9 +1,11 @@
 /** Deletes what the integration created and the source no longer has (004 design D5). */
+import type { EntityRef, EntityWriter } from '@tayzu/catalog/pipeline';
+
 import type { MappingResource } from '../mapping/parse.js';
+import { deleteOwnEntity } from './delete-entity.js';
 import type { EntityRecord } from './entity-record.js';
 import { repeatWhileItHelps } from './passes.js';
 import type { ReportBuilder } from './report.js';
-import { deleteOwnEntity, type EntityRef, type EntityWriter } from './write-entity.js';
 
 /** Or a small organization could delete nothing. */
 const ALWAYS_ALLOWED = 5;

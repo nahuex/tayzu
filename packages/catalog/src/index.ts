@@ -4,7 +4,11 @@
  * contract and telemetry contract.
  */
 export { createCatalogRouter, type CatalogRouterServices } from './api/router.js';
-export { createBlueprintService, type BlueprintService } from './service/blueprints.js';
+export {
+  createBlueprintService,
+  type BlueprintService,
+  type CreateBlueprintInput,
+} from './service/blueprints.js';
 export { createEntityService, type EntityService } from './service/entities.js';
 export { createLayoutService, type LayoutService } from './service/layouts.js';
 export { createSavedViewService, type SavedViewService } from './service/saved-views.js';

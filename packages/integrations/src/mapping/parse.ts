@@ -3,8 +3,8 @@
  * its keys, its limits, and what an expression may not use. It runs no jq.
  */
 import { CatalogError, parseSafeInput } from '@tayzu/catalog';
+import { readJqSource } from '@tayzu/expressions';
 
-import { readJqSource } from './jq-source.js';
 import { MAPPING_LIMITS } from './limits.js';
 
 /** The name of an element of `itemsToParse` when the mapping has none, as in Port. */

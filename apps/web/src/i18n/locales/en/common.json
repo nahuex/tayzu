@@ -3,14 +3,17 @@
   "skipToContent": "Skip to main content",
   "signOut": "Sign out",
   "nav": {
-    "catalog": "Catalog"
+    "catalog": "Catalog",
+    "automation": "Automation",
+    "workflows": "Workflows"
   },
   "search": {
     "open": "Search"
   },
   "userMenu": {
     "label": "User menu",
-    "setUpMfa": "Set up two-factor authentication"
+    "setUpMfa": "Set up two-factor authentication",
+    "workflowSecrets": "Workflow secrets"
   },
   "role": {
     "owner": "Owner",

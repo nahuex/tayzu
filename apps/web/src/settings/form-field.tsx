@@ -10,6 +10,9 @@ export interface ControlProps {
   readonly 'aria-describedby': string | undefined;
 }
 
+/** The id of the label of a control, for one whose name has more than its label. */
+export const labelIdOf = (controlId: string): string => `${controlId}-label`;
+
 export function FormField(props: {
   readonly label: string;
   readonly hint?: string;
@@ -24,7 +27,9 @@ export function FormField(props: {
   const describedBy = [errorId, hintId].filter((part) => part !== undefined).join(' ');
   return (
     <div className="flex flex-col gap-2">
-      <Label htmlFor={id}>{props.label}</Label>
+      <Label id={labelIdOf(id)} htmlFor={id}>
+        {props.label}
+      </Label>
       {props.children({
         id,
         'aria-invalid': errorId === undefined ? undefined : true,

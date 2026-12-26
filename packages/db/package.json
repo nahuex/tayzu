@@ -5,7 +5,8 @@
   "description": "PostgreSQL pool, tenant transaction seam, migration runner and migrations for Tayzu.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./worker": "./src/worker/index.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",

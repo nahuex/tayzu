@@ -1,5 +1,5 @@
 /**
- * Unit tests for tasks 3.2, 3.3 and 3.4 of openspec/changes/004-integrations-sdk-core (design D3,
+ * Unit tests for tasks 3.2, 3.3 and 3.4 of openspec/changes/archive/2026-12-26-004-integrations-sdk-core (design D3,
  * D4): jq in a thread, with its limits.
  *
  * Assumed API of `./evaluator.js`: `createEvaluator({ limits?: Partial<MappingLimits> })`, with
@@ -31,7 +31,7 @@ const LONG_MS = 60_000;
 /** It never ends and uses no memory. */
 const ENDLESS = 'last(repeat(1))';
 
-/** It needs far more than the 256 MiB of the module. */
+/** It needs far more than the 128 MiB of the module. */
 const ALL_THE_MEMORY = '[range(1e9)]';
 
 const open: Evaluator[] = [];

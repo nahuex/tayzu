@@ -1,0 +1,126 @@
+/**
+ * Every span, metric and log event of this package (006 design, "Observability contract").
+ * `otel-smoke-check` compares it with what the worker emits. It is data only: the instruments are in
+ * `./instruments.ts`.
+ */
+import { sharedAttributeKeys } from '@tayzu/observability/semconv';
+
+/** The tracer, the meter and the logger. */
+export const INSTRUMENTATION_SCOPE_NAME = '@tayzu/workflows';
+
+/** The attributes that this package adds. */
+export const attributeKeys = {
+  runId: 'tayzu.workflow.run.id',
+  triggerType: 'tayzu.workflow.trigger_type',
+  nodeType: 'tayzu.workflow.node_type',
+  outcome: 'tayzu.workflow.outcome',
+  reason: 'tayzu.workflow.reason',
+  queue: 'tayzu.workflow.queue',
+  count: 'tayzu.workflow.count',
+} as const;
+
+const { tenantId, actorType, actorId } = sharedAttributeKeys;
+const { runId, triggerType, nodeType, outcome, reason, queue, count } = attributeKeys;
+
+export interface SpanContract {
+  readonly name: string;
+  /** Who emits it: the shared pipeline of the API, the worker, or the route of the reports. */
+  readonly kind: 'operation' | 'worker' | 'callback';
+  readonly requiredAttributes: readonly string[];
+}
+
+const operation = (name: string): SpanContract => ({
+  name,
+  kind: 'operation',
+  requiredAttributes: [tenantId, actorType, actorId, 'tayzu.catalog.operation'],
+});
+
+export const SPANS: readonly SpanContract[] = [
+  ...['list', 'get', 'create', 'update', 'delete', 'run', 'listRuns', 'getRun'].map((name) =>
+    operation(`workflows.${name}`),
+  ),
+  ...['list', 'set', 'delete', 'rotateSigningKey'].map((name) =>
+    operation(`workflowSecrets.${name}`),
+  ),
+  {
+    name: 'workflows.run.execute',
+    kind: 'worker',
+    requiredAttributes: [tenantId, runId, triggerType, outcome],
+  },
+  { name: 'workflows.node', kind: 'worker', requiredAttributes: [nodeType, outcome] },
+  { name: 'workflows.events', kind: 'worker', requiredAttributes: [tenantId, outcome] },
+  { name: 'workflows.callback', kind: 'callback', requiredAttributes: [outcome] },
+];
+
+export interface MetricContract {
+  readonly name: string;
+  readonly instrumentType: 'counter' | 'histogram' | 'gauge';
+  readonly unit: string;
+  /** The complete set: no other attribute may appear. */
+  readonly attributes: readonly string[];
+}
+
+export const METRICS: readonly MetricContract[] = [
+  {
+    name: 'tayzu.workflows.runs',
+    instrumentType: 'counter',
+    unit: '{run}',
+    attributes: [triggerType, outcome],
+  },
+  {
+    name: 'tayzu.workflows.run.duration',
+    instrumentType: 'histogram',
+    unit: 's',
+    attributes: [triggerType, outcome],
+  },
+  {
+    name: 'tayzu.workflows.nodes',
+    instrumentType: 'counter',
+    unit: '{node}',
+    attributes: [nodeType, outcome],
+  },
+  {
+    name: 'tayzu.workflows.queue.age',
+    instrumentType: 'gauge',
+    unit: 's',
+    attributes: [queue],
+  },
+  {
+    name: 'tayzu.workflows.webhook.requests',
+    instrumentType: 'counter',
+    unit: '{request}',
+    attributes: [outcome],
+  },
+];
+
+export interface LogEventContract {
+  readonly name: string;
+  readonly severity: 'INFO' | 'WARN' | 'ERROR';
+  readonly attributes: readonly string[];
+}
+
+const securityEvent = (name: string): LogEventContract => ({
+  name: `catalog.security.workflow_${name}`,
+  severity: 'INFO',
+  attributes: [tenantId, actorType, actorId],
+});
+
+export const LOG_EVENTS: readonly LogEventContract[] = [
+  ...['changed', 'deleted', 'launched', 'secret_set', 'secret_deleted', 'signing_key_rotated'].map(
+    securityEvent,
+  ),
+  {
+    name: 'catalog.security.workflow_address_refused',
+    severity: 'WARN',
+    attributes: [tenantId, runId],
+  },
+  { name: 'workflows.callback_rejected', severity: 'WARN', attributes: [] },
+  {
+    name: 'workflows.run_failed',
+    severity: 'WARN',
+    attributes: [tenantId, runId, triggerType, reason],
+  },
+  { name: 'workflows.events_skipped', severity: 'WARN', attributes: [tenantId, count] },
+  { name: 'workflows.chain_too_long', severity: 'WARN', attributes: [tenantId, count] },
+  { name: 'workflows.internal_error', severity: 'ERROR', attributes: ['exception.type'] },
+];

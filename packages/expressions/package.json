@@ -1,0 +1,19 @@
+{
+  "name": "@tayzu/expressions",
+  "version": "0.0.0",
+  "private": true,
+  "description": "jq expressions of tenants, in a thread with limits of time and output.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run --project \"*unit*\""
+  },
+  "dependencies": {
+    "jq-wasm": "3.0.0-jq-1.8.2"
+  }
+}

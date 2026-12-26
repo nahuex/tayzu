@@ -89,6 +89,8 @@ const PURGE_WARNING_ROLE = 'tayzu_purge_warning';
 const RATE_LIMIT_PRUNE_ROLE = 'tayzu_rate_limit_prune';
 /** `004` design D10 (migration `0021`, task 2.1): the integrations worker's role. */
 const INTEGRATIONS_ROLE = 'tayzu_integrations';
+/** `006` design D13 (migration `0022`, task 2.2): the workflows worker's role. */
+const WORKFLOWS_ROLE = 'tayzu_workflows';
 
 /**
  * Fixed literal (task 6.3): never interpolated, never built from input, so it
@@ -109,6 +111,8 @@ const PURGE_WARNING_ROLE_SET_STATEMENT = 'SET ROLE tayzu_purge_warning';
 const RATE_LIMIT_PRUNE_ROLE_SET_STATEMENT = 'SET ROLE tayzu_rate_limit_prune';
 /** Same rule, for the `tayzu_integrations` pool (`004` task 2.1). */
 const INTEGRATIONS_ROLE_SET_STATEMENT = 'SET ROLE tayzu_integrations';
+/** Same rule, for the `tayzu_workflows` pool (`006` task 2.2). */
+const WORKFLOWS_ROLE_SET_STATEMENT = 'SET ROLE tayzu_workflows';
 
 /**
  * Advisory-lock key serializing this harness's own bootstrap (role creation,
@@ -391,10 +395,11 @@ async function grantAuthRoleMembership(bootstrap: Client): Promise<void> {
  * and `getDeletionAdminTestDatabase()` can `SET ROLE` to them, (`048` task
  * 12.1) in `tayzu_purge_warning` for `getPurgeWarningTestDatabase()`,
  * (`046` task 10.4) in `tayzu_rate_limit_prune` for
- * `getRateLimitPruneTestDatabase()`, and (`004` task 2.1) in
- * `tayzu_integrations` for `getIntegrationsTestDatabase()`. Same bare `GRANT`
+ * `getRateLimitPruneTestDatabase()`, (`004` task 2.1) in
+ * `tayzu_integrations` for `getIntegrationsTestDatabase()`, and (`006` task 2.2)
+ * in `tayzu_workflows` for `getWorkflowsTestDatabase()`. Same bare `GRANT`
  * as `grantAuthRoleMembership` (`set_option` and `inherit_option`). Migrations
- * `0013` (`045` task 2.2), `0017`, `0018` and `0021` create the roles; until
+ * `0013` (`045` task 2.2), `0017`, `0018`, `0021` and `0022` create the roles; until
  * they exist, each grant is a no-op for a role that is absent (fixed literals
  * only). Test-harness-only.
  */
@@ -416,6 +421,9 @@ async function grantJobRoleMemberships(bootstrap: Client): Promise<void> {
       END IF;
       IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${INTEGRATIONS_ROLE}') THEN
         EXECUTE format('GRANT ${INTEGRATIONS_ROLE} TO %I', current_user);
+      END IF;
+      IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '${WORKFLOWS_ROLE}') THEN
+        EXECUTE format('GRANT ${WORKFLOWS_ROLE} TO %I', current_user);
       END IF;
     END
     $$;
@@ -610,7 +618,7 @@ export function getAuthTestDatabase(): Promise<TestDatabase> {
  * Builds a pool whose every connection runs as `role` (`045` task 1.3), after
  * checking that the role exists: a migration creates it (`0013` for the purge
  * and reversal roles, `0017` for the warning role, `0018` for the prune
- * role, `0021` for the worker's), and before that a `SET ROLE` would fail on the first query with a
+ * role, `0021` and `0022` for the workers'), and before that a `SET ROLE` would fail on the first query with a
  * less clear error.
  */
 async function initializeRoleTestDatabase(
@@ -754,6 +762,29 @@ export function getIntegrationsTestDatabase(): Promise<TestDatabase> {
   void current.catch(() => {
     if (integrationsTestDatabase === current) {
       integrationsTestDatabase = undefined;
+    }
+  });
+  return current;
+}
+
+/** Memoized across concurrent callers within the same process (module instance). */
+let workflowsTestDatabase: Promise<TestDatabase> | undefined;
+
+/**
+ * `006` task 2.2 (design D13): a pool whose every connection runs *as*
+ * `tayzu_workflows`, the workflows worker's role. A distinct, separately
+ * memoized pool. Rejects with a message naming the role while the role does
+ * not exist yet.
+ */
+export function getWorkflowsTestDatabase(): Promise<TestDatabase> {
+  workflowsTestDatabase ??= initializeRoleTestDatabase(
+    WORKFLOWS_ROLE,
+    WORKFLOWS_ROLE_SET_STATEMENT,
+  );
+  const current = workflowsTestDatabase;
+  void current.catch(() => {
+    if (workflowsTestDatabase === current) {
+      workflowsTestDatabase = undefined;
     }
   });
   return current;

@@ -25,6 +25,13 @@ export type CatalogPurgeTable =
   | 'integration_entity'
   | 'integration_run'
   | 'integration'
+  | 'workflow_node_run'
+  | 'workflow_run'
+  | 'workflow_trigger'
+  | 'workflow_version'
+  | 'workflow'
+  | 'workflow_event_cursor'
+  | 'workflow_secret'
   | 'catalog_entity_relation'
   | 'catalog_entity'
   | 'catalog_relation_definition'
@@ -51,13 +58,14 @@ export interface CatalogPurgeResult {
 
 /**
  * The deletes of step 1. The integrations go first, and their events before them: an event has
- * no tenant, so `0021` finds it only through its integration (004 design D10). The rest is in
+ * no tenant, so `0021` finds it only through its integration (004 design D10). The workflows follow, a run
+ * before the version that it uses (006 design D13). The rest is in
  * an order that respects the `RESTRICT` foreign keys: entity
  * relations reference entities and relation definitions, and entities and relation
  * definitions reference blueprints. Layouts and views would cascade from the blueprint;
  * they are named so that no row depends on a cascade, as are the runs and the entity records
  * of an integration. The other tables reference nothing.
- * Every statement is a fixed literal; the policies of `0013`, `0020` and `0021` limit it to a
+ * Every statement is a fixed literal; the policies of `0013`, `0020`, `0021` and `0022` limit it to a
  * tenant with a due marker.
  */
 const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sql: string }[] = [
@@ -69,6 +77,13 @@ const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sq
   { table: 'integration_entity', sql: 'delete from integration_entity where tenant_id = $1' },
   { table: 'integration_run', sql: 'delete from integration_run where tenant_id = $1' },
   { table: 'integration', sql: 'delete from integration where tenant_id = $1' },
+  { table: 'workflow_node_run', sql: 'delete from workflow_node_run where tenant_id = $1' },
+  { table: 'workflow_run', sql: 'delete from workflow_run where tenant_id = $1' },
+  { table: 'workflow_trigger', sql: 'delete from workflow_trigger where tenant_id = $1' },
+  { table: 'workflow_version', sql: 'delete from workflow_version where tenant_id = $1' },
+  { table: 'workflow', sql: 'delete from workflow where tenant_id = $1' },
+  { table: 'workflow_event_cursor', sql: 'delete from workflow_event_cursor where tenant_id = $1' },
+  { table: 'workflow_secret', sql: 'delete from workflow_secret where tenant_id = $1' },
   {
     table: 'catalog_entity_relation',
     sql: 'delete from catalog_entity_relation where tenant_id = $1',
@@ -101,7 +116,7 @@ const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sq
 
 /**
  * Purge step 1 (design D2, Resolved decisions Q158 and Q161): deletes the due tenant's
- * catalog and integration rows, then records `catalog_purged_at = now()` on its pending marker, and nothing
+ * catalog, integration and workflow rows, then records `catalog_purged_at = now()` on its pending marker, and nothing
  * else (`auth_purged_at` and `state = 'purged'` are step 2's).
  *
  * Each delete commits on its own, so an interrupted run keeps what it removed and leaves

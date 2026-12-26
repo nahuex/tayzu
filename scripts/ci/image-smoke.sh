@@ -20,8 +20,8 @@
 #            with no variable, volume, entry point or working directory, and
 #            must stop with the fixed configuration error its script prints
 #            from source with an empty environment, which proves its entry
-#            point resolves in the deployed tree. So does the integrations
-#            worker (004), with its telemetry off.
+#            point resolves in the deployed tree. So do the workers of the
+#            integrations (004) and the workflows (006), with their telemetry off.
 #
 # The sidecar runs in a network namespace of its own on the smoke's own bridge
 # network, with no published port. The API joins that namespace
@@ -388,18 +388,21 @@ smoke_api() {
   generate_tls
 
   local password app_password auth_password secret hmac_secret oidc_client_secret pg_port tls
+  local workflow_callback_key
   password="$(openssl rand -hex 24)"
   app_password="$(openssl rand -hex 24)"
   auth_password="$(openssl rand -hex 24)"
   secret="$(openssl rand -hex 32)"
   hmac_secret="$(openssl rand -hex 32)"
   oidc_client_secret="$(openssl rand -hex 32)"
+  workflow_callback_key="$(openssl rand -base64 32)"
   mask "$password"
   mask "$app_password"
   mask "$auth_password"
   mask "$secret"
   mask "$hmac_secret"
   mask "$oidc_client_secret"
+  mask "$workflow_callback_key"
 
   log "api: starting PostgreSQL 18 behind verified TLS"
   start_postgres "$password"
@@ -427,6 +430,11 @@ smoke_api() {
   export BETTER_AUTH_SECRETS="1:$secret"
   export IDENTITY_TOKEN_HMAC_SECRET="$hmac_secret"
   export VISMA_CONNECT_CLIENT_SECRET="$oidc_client_secret"
+  export WORKFLOW_CALLBACK_KEY="$workflow_callback_key"
+  # The API only locks the secrets of the workflows, so nobody keeps the private key.
+  WORKFLOW_SECRETS_PUBLIC_KEY="$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 2>/dev/null |
+    openssl pkey -pubout 2>/dev/null)"
+  export WORKFLOW_SECRETS_PUBLIC_KEY
 
   log "api: serving the Visma Connect discovery document in the sidecar's namespace"
   docker run -d --name "$DISCOVERY" --network "container:$SIDECAR" \
@@ -453,6 +461,7 @@ smoke_api() {
     -e MOUNT_IDENTITY_ROUTES=true -e EMAIL_PROVIDER=none \
     -e VISMA_CONNECT_DISCOVERY_URL="https://127.0.0.1:${OIDC_PORT}/.well-known/openid-configuration" \
     -e VISMA_CONNECT_CLIENT_ID=tayzu-e2e -e VISMA_CONNECT_CLIENT_SECRET \
+    -e WORKFLOW_SECRETS_PUBLIC_KEY -e WORKFLOW_CALLBACK_KEY \
     -e TAYZU_TELEMETRY_DISABLED=true \
     -e PORT="$API_PORT" -e HOST=127.0.0.1 \
     "$API_IMAGE" >/dev/null
@@ -501,8 +510,8 @@ smoke_api() {
 # source when it runs with an empty environment: the migration runner's
 # uncaught Error message, and each job script's `<name> failed: ` line, whose
 # prefix tells apart the two jobs that both need DATABASE_URL first. A job the
-# manifest gains must add its own line here. The integrations worker (004 design
-# D1) is an app with another command, so it has a line too.
+# manifest gains must add its own line here. The workers (004 and 006
+# design D1) are apps with another command, so they have a line too.
 expected_job_error() {
   case "$1" in
     tayzu-migrate) echo "MIGRATION_DATABASE_URL is not set: db:migrate needs the migration role's connection string." ;;
@@ -514,14 +523,15 @@ expected_job_error() {
     tayzu-rate-limit-prune) echo "prune-rate-limit-job failed: prune-rate-limit-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
     tayzu-orphan-marker-check) echo "orphan-marker-check-job failed: orphan-marker-check-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
     tayzu-integrations-worker) echo "integrations worker: startup failed: PORT must be an integer between 0 and 65535" ;;
+    tayzu-workflows-worker) echo "workflows worker: startup failed: PORT must be an integer between 0 and 65535" ;;
     *) fail "infra/workloads.json has the job $1, which has no expected configuration error here" ;;
   esac
 }
 
 # Runs every job command of infra/workloads.json in the image smoke_api built,
 # with no configuration and no network: each must exit non-zero with its own
-# fixed configuration error. The integrations worker runs in the same way, with
-# its telemetry off: it loads its packages only after its telemetry starts, and
+# fixed configuration error. The workers run in the same way, with their
+# telemetry off: they load their packages only after their telemetry starts, and
 # the point is that they are in the image.
 smoke_jobs() {
   command -v jq >/dev/null || fail "jq is required to read infra/workloads.json"
@@ -531,14 +541,16 @@ smoke_jobs() {
   # One `<job name>\t<command as a JSON array>` line per job.
   job_list="$(jq -r '.jobs | to_entries[] | [.key, (.value.command | tojson)] | @tsv' "$WORKLOADS")"
   [ -n "$job_list" ] || fail "infra/workloads.json has no job"
-  job_list+=$'\n'"$(jq -r '["tayzu-integrations-worker", (.apps["tayzu-integrations-worker"].command | tojson)] | @tsv' "$WORKLOADS")"
+  job_list+=$'\n'"$(jq -r '.apps | to_entries[] | select(.key | endswith("-worker")) | [.key, (.value.command | tojson)] | @tsv' "$WORKLOADS")"
 
   while IFS=$'\t' read -r name command_json; do
     mapfile -t command < <(jq -r '.[]' <<<"$command_json")
     [ "${#command[@]}" -gt 0 ] || fail "the job $name has no command in infra/workloads.json"
     expected="$(expected_job_error "$name")"
     options=()
-    [ "$name" != tayzu-integrations-worker ] || options=(--env TAYZU_TELEMETRY_DISABLED=true)
+    case "$name" in
+      tayzu-integrations-worker | tayzu-workflows-worker) options=(--env TAYZU_TELEMETRY_DISABLED=true) ;;
+    esac
     log "jobs: $name, with no configuration"
     if output="$(docker run --rm --network none "${options[@]}" "$API_IMAGE" "${command[@]}" 2>&1)"; then
       fail "the job $name started without its configuration"

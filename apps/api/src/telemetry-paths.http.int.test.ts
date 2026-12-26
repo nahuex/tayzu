@@ -835,6 +835,17 @@ describe('the route template matcher (task 15.5)', () => {
     expect(routeTemplate('/v1/blueprints/_user/entities/a%40b')).toBe(CATALOG_USER);
   });
 
+  it('covers the workflow routes: a span never has the name of a secret (006 design D14)', () => {
+    for (const [path, template] of [
+      ['/v1/workflow-secrets/CI_TOKEN', '/v1/workflow-secrets/{name}'],
+      ['/v1/workflow-secrets/a%40b', '/v1/workflow-secrets/{name}'],
+      ['/v1/workflows/new_service', '/v1/workflows/{workflow}'],
+      ['/v1/workflows/new_service/runs', '/v1/workflows/{workflow}/runs'],
+    ] as const) {
+      expect(routeTemplate(path), path).toBe(template);
+    }
+  });
+
   it('leaves the routes of other blueprints and other paths unmatched', () => {
     expect(routeTemplate('/v1/blueprints/component/entities/x')).toBeUndefined();
     expect(routeTemplate('/v1/blueprints/component/entities/x/status')).toBeUndefined();

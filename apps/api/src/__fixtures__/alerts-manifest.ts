@@ -70,6 +70,7 @@ import * as identityContract from '../../../../packages/auth/src/telemetry/ident
 import * as authzContract from '../../../../packages/authz/src/telemetry/contract.js';
 import * as catalogContract from '../../../../packages/catalog/src/telemetry/contract.js';
 import * as integrationsContract from '../../../../packages/integrations/src/telemetry/contract.js';
+import * as workflowsContract from '../../../../packages/workflows/src/telemetry/contract.js';
 
 export const MANIFEST_FILE = 'alerts.json';
 
@@ -222,8 +223,8 @@ function authOrAuthzNames(contract: typeof authContract | typeof authzContract):
   ];
 }
 
-function integrationsNames(): string[] {
-  const { SPANS, METRICS, LOG_EVENTS } = integrationsContract;
+function workerNames(contract: typeof integrationsContract | typeof workflowsContract): string[] {
+  const { SPANS, METRICS, LOG_EVENTS } = contract;
   return [
     ...namesOf(SPANS, METRICS, LOG_EVENTS),
     ...SPANS.flatMap((span) => span.requiredAttributes),
@@ -252,7 +253,7 @@ function identityNames(): string[] {
   ];
 }
 
-/** The four contract modules D11 names and the one of `004`, each with the names it declares. */
+/** The four contract modules D11 names and those of `004` and `006`, each with the names it declares. */
 export const CONTRACT_MODULES: readonly ContractModule[] = [
   { path: 'packages/catalog/src/telemetry/contract.ts', names: new Set(catalogNames()) },
   {
@@ -269,7 +270,11 @@ export const CONTRACT_MODULES: readonly ContractModule[] = [
   },
   {
     path: 'packages/integrations/src/telemetry/contract.ts',
-    names: new Set(integrationsNames()),
+    names: new Set(workerNames(integrationsContract)),
+  },
+  {
+    path: 'packages/workflows/src/telemetry/contract.ts',
+    names: new Set(workerNames(workflowsContract)),
   },
 ];
 

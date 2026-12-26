@@ -1,0 +1,61 @@
+# Workflows
+
+A workflow is an action that an administrator describes once and that others launch:
+it writes in the catalog, sends requests to other systems, waits for their answer, and
+leaves a record. A person launches it from a form. A change in the catalog or a
+schedule can start it too.
+
+| Page                                | What it is for                                       |
+| ----------------------------------- | ---------------------------------------------------- |
+| [Definition](definition.md)         | To write a workflow: its triggers, nodes and limits  |
+| [Webhooks](webhooks.md)             | To receive a request, check its signature and report |
+| [Operations](operations.md)         | To know why a run did not do what was expected       |
+| [Writing a node](writing-a-node.md) | To add another type of node                          |
+
+The code is in `packages/workflows`. The routes are in
+[Attack surfaces](../security/attack-surfaces.md#catalog-routes-v1), and their document
+is `openapi/workflows.openapi.json`. The decisions are in
+[ADR-0039](../adr/0039-workflow-engine-in-postgresql.md),
+[ADR-0040](../adr/0040-secrets-that-only-the-worker-opens.md) and
+[ADR-0041](../adr/0041-requests-to-addresses-of-a-tenant.md).
+
+## Who can do what
+
+| Who           | What                                                                                                                                           |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Administrator | Writes and deletes workflows, manages the secrets, launches everything, and sees every run. Writing and deleting ask for a fresh second factor |
+| Member        | Launches what the `permissions` of a trigger allow, and sees the runs that they launched                                                       |
+| Everybody     | Sees in the catalog that a workflow exists: its title, description, owner team and kinds of trigger. Never its definition                      |
+| An agent      | The same as a person with its role, except that `users` never matches a machine                                                                |
+
+## As whom it writes
+
+A workflow writes with an identity of its own, and not with the one of who launched it.
+The history of an entity says which workflow and which run changed it, and on behalf of
+whom. It can write only in the blueprints that its nodes name, and never in a system
+blueprint.
+
+**So a member can create through a workflow what they could not create by hand.** That
+is what self-service is for. Whoever writes the workflow decides it, with its nodes and
+with who can launch it. Read both before you publish it.
+
+## What happens to the data
+
+- The inputs, the output of each node and the state of a run are kept for 90 days after
+  it ends. Administrators and who launched it can read them. What the run wrote in the
+  catalog stays there.
+- A request shows only its method, its host and the status of its answer. Never its
+  path, its headers or its body.
+- A secret never comes out of Tayzu again, see [Secrets](webhooks.md#secrets). **Who can
+  write a workflow can send a secret to another address**, so only administrators can.
+
+## Known limits
+
+- The nodes of one run take turns. Two webhooks that wait for a report wait at the same
+  time.
+- A webhook is sent at most once. If the worker stops while one is going out, nobody
+  knows if it arrived, and its node ends with `interrupted`.
+- A run that failed cannot be started again from where it failed. Launch it again.
+- Times are in UTC.
+- An input that changes what the form shows (`visible`, `dependsOn` and the like of Port)
+  is refused.

@@ -198,6 +198,11 @@ function cloneAsNullPrototype(value: unknown): Record<string, unknown> {
   return result;
 }
 
+/** Ajv escapes the names of `instancePath`, and not those of `params`. */
+function pointerPart(name: unknown): string {
+  return typeof name === 'string' ? name.replaceAll('~', '~0').replaceAll('/', '~1') : '';
+}
+
 /**
  * Maps one Ajv error to a JSON-Pointer issue rooted at `basePath`. `required`
  * and `additionalProperties` errors carry the offending property name in
@@ -208,11 +213,11 @@ function issuePath(error: ErrorObject, basePath: string): string {
 
   if (error.keyword === 'required') {
     const missing = params['missingProperty'];
-    return `${basePath}/${typeof missing === 'string' ? missing : ''}`;
+    return `${basePath}/${pointerPart(missing)}`;
   }
   if (error.keyword === 'additionalProperties') {
     const extra = params['additionalProperty'];
-    return `${basePath}/${typeof extra === 'string' ? extra : ''}`;
+    return `${basePath}/${pointerPart(extra)}`;
   }
   return `${basePath}${error.instancePath}`;
 }

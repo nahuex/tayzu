@@ -3,7 +3,7 @@ import { ENTITY_IDENTIFIER_PATTERN } from '@tayzu/catalog';
 
 import type { SourceErrorCode } from '../adapters/types.js';
 import type { MappingProblem } from '../mapping/jq-program.js';
-import type { MappingErrorCode } from '../mapping/jq-thread.js';
+import type { MappingErrorCode } from '../mapping/mapping-error.js';
 import type { MappingResource } from '../mapping/parse.js';
 import type { FinalState, RunReport as StoredReport } from '../queue/runs.js';
 

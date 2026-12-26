@@ -71,8 +71,8 @@ export function sessionQueryOptions(authClient: Pick<AuthClient, 'me'>) {
 }
 
 /**
- * Who is offered the pages that manage teams and integrations. It only decides what is shown
- * (053 D7, 004 D12).
+ * Who is offered the pages that manage teams, integrations and workflows. It only decides what is shown
+ * (053 D7, 004 D12, 006 D14).
  */
 export function isAdministrator({ role }: Pick<Me, 'role'>): boolean {
   return role === 'owner' || role === 'admin';

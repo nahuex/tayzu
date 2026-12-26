@@ -1,9 +1,10 @@
 /** One batch of live events, from the queue (004 design D6, D7). */
+import type { TurnResult } from '@tayzu/db/worker';
+
 import type { EventBatch } from '../queue/queue.js';
 import { processEvents } from '../sync/process-events.js';
 import { entityCounter, eventObserver } from '../telemetry/instruments.js';
 import { loadIntegration } from './load-integration.js';
-import type { TurnResult } from './loop.js';
 import type { TurnOptions } from './process-run.js';
 
 export async function processBatch(batch: EventBatch, options: TurnOptions): Promise<TurnResult> {

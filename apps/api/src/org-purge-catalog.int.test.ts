@@ -23,7 +23,9 @@
  *   | 'catalog_blueprint' | 'catalog_change_event' | 'catalog_tenant_sequence'
  *   | 'machine_credential_revocation'
  *   | 'catalog_blueprint_layout' | 'catalog_saved_view' | 'catalog_organization_appearance'
- *   | 'integration_event' | 'integration_entity' | 'integration_run' | 'integration';
+ *   | 'integration_event' | 'integration_entity' | 'integration_run' | 'integration'
+ *   | 'workflow_node_run' | 'workflow_run' | 'workflow_trigger' | 'workflow_version' | 'workflow'
+ *   | 'workflow_event_cursor' | 'workflow_secret';
  * export interface PurgeCatalogOptions {
  *   // Failure seam (design "Failure seams ... after step 1"): awaited after the
  *   // tenant's rows of `table` are deleted; a throw interrupts the step.
@@ -40,8 +42,8 @@
  * ): Promise<CatalogPurgeResult>;
  * ```
  *
- * Step 1 deletes the tenant's rows of the ten catalog tables and of the four of
- * the integrations (004 task 2.3, design D10) in an order that respects the
+ * Step 1 deletes the tenant's rows of the ten catalog tables, of the four of
+ * the integrations (004 task 2.3, design D10) and of the seven of the workflows (006 task 2.3) in an order that respects the
  * `RESTRICT` foreign keys and `0021`'s policies, records `catalog_purged_at` on the
  * pending marker (and nothing else: `auth_purged_at` and `state = 'purged'` are
  * step 2's, Q161), is a no-op once recorded, and resumes after an interruption.
@@ -70,10 +72,15 @@ import {
   seedIntegration,
   type IntegrationTable,
 } from './__fixtures__/integration-rows.js';
+import {
+  SEEDED_WORKFLOW_ROWS,
+  seedWorkflow,
+  WORKFLOW_TABLES,
+} from './__fixtures__/workflow-rows.js';
 
 /**
- * The seven tenant tables of `0013`, the three of `0020` (047) and the four of `0021` (004),
- * whose events belong to a tenant through its installation.
+ * The seven tenant tables of `0013`, the three of `0020` (047), the four of `0021` (004), whose
+ * events belong to a tenant through its installation, and the seven of `0022` (006).
  */
 const TENANT_TABLES = [
   'catalog_blueprint',
@@ -87,6 +94,7 @@ const TENANT_TABLES = [
   'catalog_saved_view',
   'catalog_organization_appearance',
   ...INTEGRATION_TABLES,
+  ...WORKFLOW_TABLES,
 ] as const;
 
 type TenantTable = (typeof TENANT_TABLES)[number];
@@ -105,17 +113,23 @@ const SEEDED: Record<TenantTable, number> = {
   catalog_organization_appearance: 1,
   ...SEEDED_INTEGRATION_ROWS,
   integration_entity: 3,
+  ...SEEDED_WORKFLOW_ROWS,
 };
 
 /**
  * The `RESTRICT` foreign keys of the schema, as `[referencing, referenced]`:
- * the referencing table's rows must be deleted before the referenced table's.
+ * the referencing table's rows must be deleted before the referenced table's. The workflows
+ * would go by a cascade, except a version in use, and no row may depend on one.
  */
 const RESTRICT_EDGES: readonly (readonly [TenantTable, TenantTable])[] = [
   ['catalog_entity_relation', 'catalog_entity'],
   ['catalog_entity_relation', 'catalog_relation_definition'],
   ['catalog_entity', 'catalog_blueprint'],
   ['catalog_relation_definition', 'catalog_blueprint'],
+  ['workflow_node_run', 'workflow_run'],
+  ['workflow_run', 'workflow_version'],
+  ['workflow_trigger', 'workflow'],
+  ['workflow_version', 'workflow'],
 ];
 
 /**
@@ -139,7 +153,7 @@ async function purgePool(): Promise<Pool> {
 }
 
 /**
- * Seeds every catalog table through `tayzu_app`, and then the integration. Two blueprints, with a
+ * Seeds every catalog table through `tayzu_app`, and then the integration and the workflow. Two blueprints, with a
  * relation definition from the first to the second, so that both the
  * definition's and the entity relations' `RESTRICT` targets are exercised.
  */
@@ -247,6 +261,7 @@ async function seedTenantData(tenantId: string): Promise<void> {
     client.release();
   }
   await seedIntegration(tenantId);
+  await seedWorkflow(tenantId);
 }
 
 /**

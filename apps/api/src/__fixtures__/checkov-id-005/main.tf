@@ -56,6 +56,15 @@ resource "azurerm_container_app" "otel_collector" {
   revision_mode                = "Single"
 }
 
+resource "azurerm_container_app" "workflows_worker" {
+  count = 1
+
+  name                         = "tayzu-workflows-worker"
+  container_app_environment_id = "environment"
+  resource_group_name          = "rg"
+  revision_mode                = "Single"
+}
+
 resource "azurerm_container_app" "other" {
   count = 1
 
@@ -85,6 +94,7 @@ resource "azurerm_role_definition" "release" {
   scope = azurerm_container_app.api[0].id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -122,6 +132,7 @@ resource "azurerm_role_definition" "release_reordered" {
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
   ]
 
   permissions {
@@ -187,6 +198,7 @@ resource "azurerm_role_definition" "job_start" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -214,6 +226,7 @@ resource "azurerm_role_definition" "app_delete" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -241,6 +254,7 @@ resource "azurerm_role_definition" "role_assignment_write" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -271,6 +285,7 @@ resource "azurerm_role_definition" "apps_wildcard" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -292,6 +307,7 @@ resource "azurerm_role_definition" "star" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -319,6 +335,7 @@ resource "azurerm_role_definition" "data_action" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -346,6 +363,7 @@ resource "azurerm_role_definition" "read_only" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -367,6 +385,7 @@ resource "azurerm_role_definition" "no_job_write" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -392,6 +411,7 @@ resource "azurerm_role_definition" "lowercase_actions" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -422,6 +442,7 @@ resource "azurerm_role_definition" "no_collector" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
     azurerm_container_app_job.this["tayzu-reconcile-users"].id,
@@ -447,6 +468,7 @@ resource "azurerm_role_definition" "other_app_for_collector" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.other[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -473,6 +495,7 @@ resource "azurerm_role_definition" "no_migrate" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
     azurerm_container_app_job.this["tayzu-reconcile-users"].id,
@@ -493,13 +516,14 @@ resource "azurerm_role_definition" "no_migrate" {
   }
 }
 
-# The nine scopes of task 7.5, without the orphan-marker check's job, which
+# The scopes without the orphan-marker check's job, which
 # the release updates too (design D9, D19; Q101).
 resource "azurerm_role_definition" "no_orphan_marker_check" {
   name  = "Tayzu Release"
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -525,6 +549,7 @@ resource "azurerm_role_definition" "purge_twice" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -551,6 +576,7 @@ resource "azurerm_role_definition" "resource_group_too" {
   scope = local.resource_group_id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -594,6 +620,7 @@ resource "azurerm_role_definition" "built_ids" {
   assignable_scopes = [
     "${local.resource_group_id}/providers/Microsoft.App/containerApps/tayzu-api",
     "${local.resource_group_id}/providers/Microsoft.App/containerApps/tayzu-otel-collector",
+    "${local.resource_group_id}/providers/Microsoft.App/containerApps/tayzu-workflows-worker",
     "${local.resource_group_id}/providers/Microsoft.App/jobs/tayzu-migrate",
     "${local.resource_group_id}/providers/Microsoft.App/jobs/tayzu-backfill-user-blueprint",
     "${local.resource_group_id}/providers/Microsoft.App/jobs/tayzu-reconcile-users",
@@ -618,7 +645,7 @@ resource "azurerm_role_definition" "for_expression_scopes" {
   name  = "Tayzu Release"
   scope = local.resource_group_id
   assignable_scopes = concat(
-    [azurerm_container_app.api[0].id, azurerm_container_app.otel_collector[0].id],
+    [azurerm_container_app.api[0].id, azurerm_container_app.otel_collector[0].id, azurerm_container_app.workflows_worker[0].id],
     [for job in local.jobs : azurerm_container_app_job.this[job].id],
   )
 
@@ -878,12 +905,13 @@ resource "azurerm_container_app" "integrations_worker" {
   revision_mode                = "Single"
 }
 
-# Passes: the ten scopes and the worker, the switch on.
+# Passes: the eleven scopes and the integrations worker, the switch on.
 resource "azurerm_role_definition" "release_with_worker" {
   name              = "Tayzu Release"
   scope             = azurerm_container_app.api[0].id
   assignable_scopes = var.github_app_on ? [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -896,6 +924,7 @@ resource "azurerm_role_definition" "release_with_worker" {
     azurerm_container_app.integrations_worker[0].id,
   ] : [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -917,12 +946,13 @@ resource "azurerm_role_definition" "release_with_worker" {
   }
 }
 
-# Passes: the same list with the switch off, without the worker.
+# Passes: the same list with the switch off, without the integrations worker.
 resource "azurerm_role_definition" "release_without_worker" {
   name              = "Tayzu Release"
   scope             = azurerm_container_app.api[0].id
   assignable_scopes = var.github_app_off ? [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -935,6 +965,7 @@ resource "azurerm_role_definition" "release_without_worker" {
     azurerm_container_app.integrations_worker[0].id,
   ] : [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -956,12 +987,13 @@ resource "azurerm_role_definition" "release_without_worker" {
   }
 }
 
-# Fails: an eleventh app that is not the worker.
-resource "azurerm_role_definition" "release_other_eleventh" {
+# Fails: a twelfth app that is not the integrations worker.
+resource "azurerm_role_definition" "release_other_twelfth" {
   name              = "Tayzu Release"
   scope             = azurerm_container_app.api[0].id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -990,6 +1022,64 @@ resource "azurerm_role_definition" "release_worker_for_collector" {
   scope             = azurerm_container_app.api[0].id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
+    azurerm_container_app.integrations_worker[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+    azurerm_container_app_job.this["tayzu-purge-warning"].id,
+    azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
+  ]
+
+  permissions {
+    actions = [
+      "Microsoft.App/containerApps/read",
+      "Microsoft.App/containerApps/write",
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/write",
+    ]
+  }
+}
+
+# ---- The workflows worker (006 task 10.4), in every release role above ----
+
+# Fails: the scopes without the workflows worker.
+resource "azurerm_role_definition" "no_workflows_worker" {
+  name  = "Tayzu Release"
+  scope = azurerm_container_app.api[0].id
+  assignable_scopes = [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.otel_collector[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+    azurerm_container_app_job.this["tayzu-purge-warning"].id,
+    azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
+  ]
+
+  permissions {
+    actions = [
+      "Microsoft.App/containerApps/read",
+      "Microsoft.App/containerApps/write",
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/write",
+    ]
+  }
+}
+
+# Fails: the integrations worker instead of the workflows worker.
+resource "azurerm_role_definition" "release_worker_for_workflows_worker" {
+  name  = "Tayzu Release"
+  scope = azurerm_container_app.api[0].id
+  assignable_scopes = [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.otel_collector[0].id,
     azurerm_container_app.integrations_worker[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,

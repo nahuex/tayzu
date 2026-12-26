@@ -1,0 +1,479 @@
+/**
+ * Tasks 4.7 and 7.2 of 006-workflow-engine-core: the operations of the workflows and of their
+ * secrets over HTTP (design D12), with real sessions, the real Cerbos and the real database. They
+ * cover "Without a recent verification" and "Another organization" of `specs/auth-and-
+ * rbac/spec.md`, and the errors that only these operations have. The rest of each operation is
+ * tested in `packages/workflows/src/service`.
+ */
+// Import order is load-bearing: it registers the telemetry before the instruments are created.
+import {
+  openIntegrationsApp,
+  ORIGIN,
+  randomIp,
+  type Admin,
+  type Answer,
+  type IntegrationsApp,
+  type Person,
+  type Request,
+} from './__fixtures__/integrations-app.js';
+import { randomUUID } from 'node:crypto';
+
+import { createMachineCredential } from '@tayzu/auth/machine-credentials';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import { simple } from '../../../packages/workflows/src/service/__fixtures__/workflow-world.js';
+import { csrfHeaders } from './__fixtures__/csrf.js';
+import { testEmailOptions } from './__fixtures__/email-options.js';
+import { harnessPools } from './__fixtures__/pools.js';
+import { workflowKeys } from './__fixtures__/workflow-keys.js';
+
+/** Every member may launch it. */
+const FORM = {
+  permissions: { roles: ['member'] },
+  userInputs: { properties: { count: { type: 'integer', default: 2 } } },
+};
+const FORBIDDEN = { status: 403, code: 'AUTH_FORBIDDEN' };
+
+let api: IntegrationsApp;
+
+beforeAll(async () => {
+  api = await openIntegrationsApp({
+    withGithub: false,
+    mountIdentityRoutes: true,
+    identityTokenHmacSecret: 'mount-wiring-test-only-secret-0123456789-abcdef',
+    email: testEmailOptions(),
+    workflows: { keys: workflowKeys() },
+  });
+}, 120_000);
+afterAll(async () => {
+  await api.close();
+}, 60_000);
+
+/** One valid request for each operation. */
+function requestsFor(workflow: string, run: string = randomUUID()) {
+  const url = `/v1/workflows/${workflow}`;
+  return {
+    list: { method: 'GET', url: '/v1/workflows' },
+    get: { method: 'GET', url },
+    create: { method: 'POST', url: '/v1/workflows', body: { definition: simple(workflow, FORM) } },
+    update: {
+      method: 'PUT',
+      url,
+      body: {
+        definition: { ...simple(workflow, FORM), title: 'Another title' },
+        expectedVersion: 1,
+      },
+    },
+    delete: { method: 'DELETE', url },
+    run: { method: 'POST', url: `${url}/runs`, body: { trigger: 'form', inputs: { count: 3 } } },
+    listRuns: { method: 'GET', url: '/v1/workflow-runs' },
+    getRun: { method: 'GET', url: `/v1/workflow-runs/${run}` },
+  } satisfies Record<string, Request>;
+}
+
+const VALUE = 'a value only for this test';
+
+/** One valid request for each operation of the secrets. */
+function secretRequestsFor(name: string) {
+  const url = `/v1/workflow-secrets/${name}`;
+  return {
+    list: { method: 'GET', url: '/v1/workflow-secrets' },
+    set: { method: 'PUT', url, body: { value: VALUE } },
+    delete: { method: 'DELETE', url },
+    rotateSigningKey: { method: 'POST', url: '/v1/workflow-signing-key', body: {} },
+  } satisfies Record<string, Request>;
+}
+
+const newName = () => `w-${randomUUID()}`;
+const outcome = ({ status, json }: Answer) => ({ status, code: json['code'] });
+
+function expectOk(answer: Answer): Answer {
+  expect(answer.status, answer.body).toBeGreaterThanOrEqual(200);
+  expect(answer.status, answer.body).toBeLessThan(300);
+  return answer;
+}
+
+/** The administrator saves a workflow. Returns its identifier. */
+async function saved(admin: Admin, form: object = FORM): Promise<string> {
+  const name = newName();
+  const definition = simple(name, { ...form });
+  expectOk(await api.send(admin, { ...requestsFor(name).create, body: { definition } }));
+  return name;
+}
+
+async function rowsOf(table: 'workflow' | 'workflow_run', { tenantId }: Person) {
+  const { authPool: owner } = await harnessPools();
+  const { rows } = await owner.query<Record<string, unknown>>(
+    `select * from ${table} where tenant_id = $1 order by id`,
+    [tenantId],
+  );
+  return rows;
+}
+
+/** The secrets and the signing key, as they are stored. */
+async function secretRowsOf({ tenantId }: Person) {
+  const { authPool: owner } = await harnessPools();
+  const { rows } = await owner.query<Record<string, unknown>>(
+    'select * from workflow_secret where tenant_id = $1 order by kind, name',
+    [tenantId],
+  );
+  return rows;
+}
+
+/** Runs of an event from an hour ago, that wait in the queue. */
+async function seedQueuedRuns({ tenantId }: Person, workflow: string, count: number) {
+  const { authPool: owner } = await harnessPools();
+  const { rowCount } = await owner.query(
+    `insert into workflow_run (id, tenant_id, workflow_id, version, trigger, trigger_type, state,
+       trigger_output, created_at)
+     select gen_random_uuid(), $1, w.id, 1, 'form', 'event', 'queued', '{}',
+            now() - interval '1 hour'
+       from workflow w, generate_series(1, $3::integer)
+      where w.tenant_id = $1 and w.identifier = $2`,
+    [tenantId, workflow, count],
+  );
+  expect(rowCount).toBe(count);
+}
+
+describe('the workflows over HTTP (task 4.7)', () => {
+  it('an administrator creates one, and a member launches it and reads their run', async () => {
+    const admin = await api.newAdmin();
+    const member = await api.newMember(admin);
+    const name = newName();
+    const requests = requestsFor(name);
+
+    const created = expectOk(await api.send(admin, requests.create));
+    const definition = simple(name, FORM);
+    expect(created.json).toMatchObject({ identifier: name, version: 1, definition });
+    expect(expectOk(await api.send(admin, requests.get)).json).toEqual(created.json);
+
+    const listed = expectOk(await api.send(member, requests.list));
+    expect(listed.json).toMatchObject({
+      items: [{ identifier: name, triggers: [{ identifier: 'form' }], management: null }],
+    });
+    expect(listed.body).not.toContain('hook');
+
+    const launched = expectOk(await api.send(member, requests.run));
+    const launchedBy = { type: 'user', id: member.userId };
+    expect(launched.json).toMatchObject({ workflow: name, state: 'queued', launchedBy });
+    const { getRun, listRuns } = requestsFor(name, String(launched.json['id']));
+    for (const reader of [member, admin]) {
+      const run = expectOk(await api.send(reader, getRun));
+      expect(run.json).toEqual({ ...launched.json, triggerOutput: { count: 3 }, nodes: [] });
+      const runs = expectOk(await api.send(reader, listRuns));
+      expect(runs.json).toEqual({ items: [launched.json] });
+    }
+  }, 60_000);
+
+  it('an administrator updates and deletes one', async () => {
+    const admin = await api.newAdmin();
+    const requests = requestsFor(await saved(admin));
+
+    const updated = expectOk(await api.send(admin, requests.update));
+    expect(updated.json).toMatchObject({ title: 'Another title', version: 2 });
+    expect(outcome(await api.send(admin, requests.update))).toEqual({
+      status: 409,
+      code: 'CATALOG_VERSION_CONFLICT',
+    });
+    expectOk(await api.send(admin, requests.delete));
+    expect(await rowsOf('workflow', admin)).toEqual([]);
+  }, 60_000);
+
+  it('the query of a list has its filter, its size and its cursor', async () => {
+    const admin = await api.newAdmin();
+    const [name, other] = [await saved(admin), await saved(admin)];
+    await seedQueuedRuns(admin, name, 2);
+    await seedQueuedRuns(admin, other, 1);
+    const read = async (url: string) => {
+      const { json } = expectOk(await api.send(admin, { method: 'GET', url }));
+      return json as { items: { id: string }[]; cursor?: string };
+    };
+
+    expect(await read(`/v1/workflows?workflow=${name}`)).toMatchObject({
+      items: [{ identifier: name }],
+    });
+    const url = `/v1/workflow-runs?workflow=${name}&pageSize=1`;
+    const first = await read(url);
+    const second = await read(`${url}&cursor=${encodeURIComponent(String(first.cursor))}`);
+    expect(first).toMatchObject({ items: [{ workflow: name }] });
+    expect(second).toMatchObject({ items: [{ workflow: name }] });
+    expect(second.items[0]?.id).not.toBe(first.items[0]?.id);
+    expect(second.cursor).toBeUndefined();
+  }, 60_000);
+
+  it('A member: each operation that writes fails with AUTH_FORBIDDEN', async () => {
+    const admin = await api.newAdmin();
+    const member = await api.newMember(admin);
+    const requests = requestsFor(await saved(admin));
+    const { create } = requestsFor(newName());
+    for (const request of [create, requests.update, requests.delete, requests.get]) {
+      expect(outcome(await api.send(member, request)), request.method).toEqual(FORBIDDEN);
+    }
+    expect(await rowsOf('workflow', admin)).toMatchObject([{ version: 1 }]);
+  }, 60_000);
+
+  it('nobody without a credential reaches them', async () => {
+    const requests = [
+      ...Object.entries(requestsFor(newName())),
+      ...Object.entries(secretRequestsFor('DEPLOY')),
+    ];
+    for (const [name, request] of requests) {
+      const answer = await api.send({ cookie: '' }, request);
+      expect(outcome(answer), name).toEqual({ status: 401, code: 'CATALOG_CONTEXT_REQUIRED' });
+    }
+  });
+});
+
+describe('the secrets over HTTP (task 7.2)', () => {
+  it('an administrator sets, lists and deletes one, and no answer has its value', async () => {
+    const admin = await api.newAdmin();
+    const requests = secretRequestsFor('DEPLOY');
+
+    const set = expectOk(await api.send(admin, requests.set));
+    expect(set.json).toMatchObject({
+      name: 'DEPLOY',
+      createdBy: { type: 'user', id: admin.userId },
+    });
+    const listed = expectOk(await api.send(admin, requests.list));
+    expect(listed.json).toEqual({ items: [set.json], signingKey: null, available: true });
+    const stored = await secretRowsOf(admin);
+    expect(stored).toMatchObject([{ kind: 'secret', name: 'DEPLOY' }]);
+    expect((stored[0]?.['ciphertext'] as Buffer).includes(VALUE)).toBe(false);
+
+    const removed = expectOk(await api.send(admin, requests.delete));
+    for (const { body } of [set, listed, removed]) expect(body).not.toContain(VALUE);
+    expect(await secretRowsOf(admin)).toEqual([]);
+  }, 60_000);
+
+  it('an administrator asks for a signing key, that is shown once', async () => {
+    const admin = await api.newAdmin();
+    const { rotateSigningKey, list } = secretRequestsFor('DEPLOY');
+    const { json } = expectOk(await api.send(admin, rotateSigningKey));
+    expect(json).toEqual({ key: expect.stringMatching(/^whsec_/) as string });
+    const listed = expectOk(await api.send(admin, list));
+    expect(listed.json).toMatchObject({ signingKey: { createdBy: { id: admin.userId } } });
+    expect(listed.body).not.toContain(json['key']);
+  }, 60_000);
+
+  it('a value that is refused is not in the answer', async () => {
+    const admin = await api.newAdmin();
+    const { set } = secretRequestsFor('DEPLOY');
+    const answer = await api.send(admin, { ...set, body: { value: 'short-7' } });
+    expect(outcome(answer)).toEqual({ status: 400, code: 'CATALOG_VALIDATION_FAILED' });
+    expect(answer.json).toMatchObject({ data: { issues: [{ path: '/value' }] } });
+    expect(answer.body).not.toContain('short-7');
+  }, 60_000);
+
+  it('WORKFLOW_IN_USE is a 409 that says which workflow', async () => {
+    const admin = await api.newAdmin();
+    const requests = secretRequestsFor('DEPLOY');
+    expectOk(await api.send(admin, requests.set));
+    const name = newName();
+    const definition = simple(name);
+    const nodes = (definition['nodes'] as { identifier: string; config: object }[]).map((node) =>
+      node.identifier === 'hook'
+        ? { ...node, config: { ...node.config, body: '{{ .secrets.DEPLOY }}' } }
+        : node,
+    );
+    const body = { definition: { ...definition, nodes } };
+    expectOk(await api.send(admin, { ...requestsFor(name).create, body }));
+
+    const answer = await api.send(admin, requests.delete);
+    expect(outcome(answer)).toEqual({ status: 409, code: 'WORKFLOW_IN_USE' });
+    expect(answer.json).toMatchObject({
+      data: { details: { reason: 'secret_in_use', workflow: name } },
+    });
+    expect(await secretRowsOf(admin)).toHaveLength(1);
+  }, 60_000);
+
+  it('A member: each operation fails with AUTH_FORBIDDEN', async () => {
+    const admin = await api.newAdmin();
+    const member = await api.newMember(admin);
+    for (const [name, request] of Object.entries(secretRequestsFor('DEPLOY'))) {
+      expect(outcome(await api.send(member, request)), name).toEqual(FORBIDDEN);
+    }
+    expect(await secretRowsOf(admin)).toEqual([]);
+  }, 60_000);
+
+  it('Without a recent verification: writing asks for it again, and reading does not', async () => {
+    const admin = await api.newAdmin();
+    const requests = secretRequestsFor('DEPLOY');
+    expectOk(await api.send(admin, requests.set));
+    const before = await secretRowsOf(admin);
+    await api.ageVerification(admin, 10);
+
+    for (const name of ['set', 'delete', 'rotateSigningKey'] as const) {
+      expect(outcome(await api.send(admin, requests[name])), name).toEqual({
+        status: 403,
+        code: 'AUTH_STEP_UP_REQUIRED',
+      });
+    }
+    expect(await secretRowsOf(admin)).toEqual(before);
+    expectOk(await api.send(admin, requests.list));
+  }, 60_000);
+
+  it('Another organization: its secret is exactly as one that does not exist', async () => {
+    const [admin, other] = [await api.newAdmin(), await api.newAdmin()];
+    const theirs = secretRequestsFor('THEIRS');
+    expectOk(await api.send(other, theirs.set));
+    const before = await secretRowsOf(other);
+
+    const answer = await api.send(admin, theirs.delete);
+    const missing = await api.send(admin, secretRequestsFor('MISSING').delete);
+    expect(outcome(answer)).toEqual({ status: 404, code: 'CATALOG_NOT_FOUND' });
+    expect({ status: answer.status, body: answer.body }).toEqual({
+      status: missing.status,
+      body: missing.body,
+    });
+    expect(expectOk(await api.send(admin, theirs.list)).json).toMatchObject({ items: [] });
+    expect(await secretRowsOf(other)).toEqual(before);
+  }, 60_000);
+});
+
+describe('Without a recent verification (spec, task 4.7)', () => {
+  it('an administrator who verified 10 minutes ago is asked again to create, update and delete', async () => {
+    const admin = await api.newAdmin();
+    const name = await saved(admin);
+    await api.ageVerification(admin, 10);
+
+    const { update, delete: remove } = requestsFor(name);
+    for (const request of [requestsFor(newName()).create, update, remove]) {
+      const answer = await api.send(admin, request);
+      expect(outcome(answer), request.method).toEqual({
+        status: 403,
+        code: 'AUTH_STEP_UP_REQUIRED',
+      });
+    }
+    expect(await rowsOf('workflow', admin)).toMatchObject([{ identifier: name, version: 1 }]);
+  }, 60_000);
+
+  it('reading and launching need no new verification', async () => {
+    const admin = await api.newAdmin();
+    const name = await saved(admin);
+    await api.ageVerification(admin, 10);
+
+    const { list, get, run, listRuns } = requestsFor(name);
+    for (const request of [list, get, listRuns]) expectOk(await api.send(admin, request));
+    const launched = expectOk(await api.send(admin, run));
+    expectOk(await api.send(admin, requestsFor(name, String(launched.json['id'])).getRun));
+  }, 60_000);
+});
+
+describe('Another organization (spec, task 4.7)', () => {
+  it('its workflow and its run are exactly as ones that do not exist', async () => {
+    const [admin, other] = [await api.newAdmin(), await api.newAdmin()];
+    const foreign = await saved(other);
+    const launched = expectOk(await api.send(other, requestsFor(foreign).run));
+    const theirs = requestsFor(foreign, String(launched.json['id']));
+    const nobodys = requestsFor(newName());
+    const visible = ({ status, body, headers }: Answer) => ({
+      status,
+      body,
+      headers: Object.keys(headers).sort(),
+      type: headers['content-type'],
+    });
+
+    for (const name of ['get', 'update', 'delete', 'run', 'getRun'] as const) {
+      const answer = await api.send(admin, theirs[name]);
+      expect(outcome(answer), name).toEqual({ status: 404, code: 'CATALOG_NOT_FOUND' });
+      expect(visible(answer), name).toEqual(visible(await api.send(admin, nobodys[name])));
+    }
+    for (const request of [theirs.list, theirs.listRuns]) {
+      expect(expectOk(await api.send(admin, request)).json).toEqual({ items: [] });
+    }
+    expect(await rowsOf('workflow', other)).toMatchObject([{ identifier: foreign, version: 1 }]);
+    expect(await rowsOf('workflow_run', other)).toHaveLength(1);
+    expect(await rowsOf('workflow_run', admin)).toEqual([]);
+  }, 60_000);
+});
+
+describe('the errors of the workflows (task 4.7)', () => {
+  it('WORKFLOW_INPUT_INVALID is a 400 with the place of its issue', async () => {
+    const admin = await api.newAdmin();
+    const { run } = requestsFor(await saved(admin));
+    const body = { trigger: 'form', inputs: { count: 'tenant-text' } };
+    const answer = await api.send(admin, { ...run, body });
+
+    expect(outcome(answer)).toEqual({ status: 400, code: 'WORKFLOW_INPUT_INVALID' });
+    expect(answer.json).toMatchObject({ data: { issues: [{ path: '/inputs/count' }] } });
+    expect(answer.body).not.toContain('tenant-text');
+    expect(await rowsOf('workflow_run', admin)).toEqual([]);
+  }, 60_000);
+
+  it('WORKFLOW_NOT_AVAILABLE is a 409: the trigger is not published', async () => {
+    const admin = await api.newAdmin();
+    const { run } = requestsFor(await saved(admin, { ...FORM, published: false }));
+    const answer = await api.send(admin, run);
+
+    expect(outcome(answer)).toEqual({ status: 409, code: 'WORKFLOW_NOT_AVAILABLE' });
+    expect(answer.json).toMatchObject({ data: { details: { reason: 'not_published' } } });
+    expect(await rowsOf('workflow_run', admin)).toEqual([]);
+  }, 60_000);
+
+  it('WORKFLOW_IN_USE is a 409: a run has not ended', async () => {
+    const admin = await api.newAdmin();
+    const name = await saved(admin);
+    await seedQueuedRuns(admin, name, 1);
+    const answer = await api.send(admin, requestsFor(name).delete);
+
+    expect(outcome(answer)).toEqual({ status: 409, code: 'WORKFLOW_IN_USE' });
+    expect(await rowsOf('workflow', admin)).toHaveLength(1);
+  }, 60_000);
+
+  it('WORKFLOW_QUEUE_FULL is a 409: 1,000 runs wait', async () => {
+    const admin = await api.newAdmin();
+    const name = await saved(admin);
+    await seedQueuedRuns(admin, name, 1000);
+    const answer = await api.send(admin, requestsFor(name).run);
+
+    expect(outcome(answer)).toEqual({ status: 409, code: 'WORKFLOW_QUEUE_FULL' });
+    expect(await rowsOf('workflow_run', admin)).toHaveLength(1000);
+  }, 60_000);
+});
+
+describe('the token of a machine (task 4.7)', () => {
+  async function tokenOf(clientId: unknown, clientSecret: unknown): Promise<string> {
+    const response = await api.app.app.inject({
+      method: 'POST',
+      url: '/v1/auth/token',
+      headers: {
+        'content-type': 'application/json',
+        origin: ORIGIN,
+        'x-forwarded-for': randomIp(),
+        ...csrfHeaders('POST'),
+      },
+      payload: JSON.stringify({ clientId, clientSecret }),
+    });
+    expect(response.statusCode).toBe(200);
+    return response.json<{ accessToken: string }>().accessToken;
+  }
+
+  it('launches and reads its run as a member does, and writes nothing', async () => {
+    const admin = await api.newAdmin();
+    const name = await saved(admin);
+    const { id, secret } = await createMachineCredential(api.app.auth, {
+      userId: admin.userId,
+      organizationId: admin.tenantId,
+      name: 'Workflows',
+      actorKind: 'agent',
+    });
+    const machine = { token: await tokenOf(id, secret) };
+    const requests = requestsFor(name);
+
+    const launched = expectOk(await api.send(machine, requests.run));
+    expect(launched.json).toMatchObject({ state: 'queued', launchedBy: { type: 'agent' } });
+    const { getRun } = requestsFor(name, String(launched.json['id']));
+    expect(expectOk(await api.send(machine, getRun)).json).toMatchObject(launched.json);
+
+    // Never a step-up: that is only for people.
+    for (const request of [
+      requestsFor(newName()).create,
+      requests.update,
+      requests.delete,
+      ...Object.values(secretRequestsFor('DEPLOY')),
+    ]) {
+      expect(outcome(await api.send(machine, request)), request.url).toEqual(FORBIDDEN);
+    }
+    expect(await rowsOf('workflow', admin)).toMatchObject([{ identifier: name, version: 1 }]);
+  }, 60_000);
+});

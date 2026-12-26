@@ -182,13 +182,16 @@ export type CatalogOperationHandler<Input, Output> = (
   params: CatalogOperationHandlerParams<Input>,
 ) => Promise<CatalogOperationResult<Output>>;
 
+/** The value of an attribute that Cerbos receives. A list is of identifiers (006 design D6). */
+export type AuthorizationAttribute = string | number | boolean | readonly string[];
+
 /** What an operation asks Cerbos: one action on one resource (design Q27). */
 export interface AuthorizationDeclaration {
   readonly kind: ResourceKind;
   readonly action: string;
   readonly resourceId: string;
   /** Extra resource attributes; `tenantId` is always added from the context. */
-  readonly attributes?: Readonly<Record<string, string | number | boolean>>;
+  readonly attributes?: Readonly<Record<string, AuthorizationAttribute>>;
 }
 
 /**
@@ -202,7 +205,7 @@ interface CommonOperationOptions<Input> {
   /** For example `'entity.upsert'`: span `catalog.entity.upsert`, attribute value `'entity.upsert'`. */
   readonly name: string;
   /** The first part of the name of the span (004 design D9). `'catalog'` by default. */
-  readonly spanPrefix?: 'catalog' | 'integrations';
+  readonly spanPrefix?: 'catalog' | 'integrations' | 'workflows' | 'workflowSecrets';
   /** The production connection pool this operation runs against. */
   readonly pool: Pool;
   /** The Cerbos client the authorization stage calls (design Q27). */
@@ -288,6 +291,8 @@ type OperationBody<Input, Output> =
       readonly compose: (params: {
         readonly ctx: CatalogContext;
         readonly input: Input;
+        /** As a handler receives it. */
+        readonly authorizedAttributes: AuthorizationDeclaration['attributes'];
       }) => Promise<Output>;
     };
 
@@ -373,7 +378,7 @@ export function maskUserIdentifier(blueprint: string, identifier: string): strin
  * The blueprint, the change-event sequence and the visibility are absent when the resource has
  * none (047 D9).
  */
-function emitAuditMutationLog(ctx: CatalogContext, audit: CatalogMutationAudit): void {
+export function emitAuditMutationLog(ctx: CatalogContext, audit: CatalogMutationAudit): void {
   const attributes: Record<string, string | number> = {
     [TENANT_ATTRIBUTE]: ctx.tenantId,
     [ACTOR_TYPE_ATTRIBUTE]: ctx.actor.type,
@@ -451,6 +456,11 @@ const GUARDED_RESOURCE_ID_PATTERNS: Readonly<Partial<Record<ResourceKind, RegExp
   [RESOURCE_KINDS.savedView]: UUID_PATTERN,
   [RESOURCE_KINDS.organizationAppearance]: /^appearance$/,
   [RESOURCE_KINDS.integration]: UUID_PATTERN,
+  // The one of a workflow has no `_` before it, as a blueprint can.
+  [RESOURCE_KINDS.workflow]: /^[A-Za-z][A-Za-z0-9_-]{0,63}$/,
+  [RESOURCE_KINDS.workflowRun]: UUID_PATTERN,
+  // The name of a secret stays here (006 design D11).
+  [RESOURCE_KINDS.workflowSecret]: /^secrets$/,
 };
 const GUARDED_ATTRIBUTE_PATTERNS: Readonly<Record<string, RegExp>> = {
   blueprintId: BLUEPRINT_IDENTIFIER_PATTERN,
@@ -471,15 +481,16 @@ const GUARDED_ATTRIBUTE_PATTERNS: Readonly<Record<string, RegExp>> = {
 export function guardCheckResource(
   kind: ResourceKind,
   id: string,
-  attributes: Readonly<Record<string, string | number | boolean>> | undefined,
-): { id: string; attributes: Record<string, string | number | boolean> } {
+  attributes: Readonly<Record<string, AuthorizationAttribute>> | undefined,
+): { id: string; attributes: Record<string, string | number | boolean | string[]> } {
   const idPattern = GUARDED_RESOURCE_ID_PATTERNS[kind];
-  const guarded = Object.create(null) as Record<string, string | number | boolean>;
+  const guarded = Object.create(null) as Record<string, string | number | boolean | string[]>;
   for (const [key, value] of Object.entries(attributes ?? {})) {
     const pattern = Object.hasOwn(GUARDED_ATTRIBUTE_PATTERNS, key)
       ? GUARDED_ATTRIBUTE_PATTERNS[key]
       : undefined;
-    guarded[key] = pattern === undefined ? value : guardIdentifier(value, pattern);
+    if (pattern !== undefined) guarded[key] = guardIdentifier(value, pattern);
+    else guarded[key] = typeof value === 'object' ? [...value] : value;
   }
   return {
     id: idPattern === undefined ? id : guardIdentifier(id, idPattern),
@@ -688,7 +699,7 @@ export function defineCatalogOperation<Input, Output>(
         }
         const result: CatalogOperationResult<Output> =
           options.compose !== undefined
-            ? { output: await options.compose({ ctx, input }) }
+            ? { output: await options.compose({ ctx, input, authorizedAttributes: authorized }) }
             : await withTenantTransaction(
                 pool,
                 ctx,

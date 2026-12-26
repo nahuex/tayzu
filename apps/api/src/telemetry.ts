@@ -62,10 +62,11 @@ const URL_ATTRIBUTES = ['url.full', 'http.url', 'http.target', 'url.path', 'http
 const SPA_TEMPLATE = '/{spa}';
 
 /**
- * The twenty route templates whose path carries an identifier (email, invitation id,
- * credential id, team): the fourteen path templates of the identity routes (design D10, and
+ * The twenty-three route templates whose path carries an identifier (email, invitation id,
+ * credential id, team, name of a secret): the fourteen path templates of the identity routes (design D10, and
  * `DELETE /v1/organization` of change 045 D9), the three catalog `_user` routes (D12,
- * Resolved decision Q119) and the three team routes (053 D2). `{x}` matches any non-empty segment, percent-encoded or not.
+ * Resolved decision Q119), the three team routes (053 D2) and three of the workflows (006).
+ * `{x}` matches any non-empty segment, percent-encoded or not.
  */
 const ROUTE_TEMPLATES: readonly (readonly string[])[] = [
   '/v1/users/invitations',
@@ -88,11 +89,14 @@ const ROUTE_TEMPLATES: readonly (readonly string[])[] = [
   '/v1/teams/{team}',
   '/v1/teams/{team}/members',
   '/v1/teams/{team}/members/remove',
+  '/v1/workflows/{workflow}',
+  '/v1/workflows/{workflow}/runs',
+  '/v1/workflow-secrets/{name}',
 ].map((template) => template.split('/'));
 
 /**
  * Returns the route template of a parsed pathname, or `undefined` when the path is none of
- * the twenty templates (the catalog routes of other blueprints keep their paths).
+ * these templates (the catalog routes of other blueprints keep their paths).
  */
 export function routeTemplate(pathname: string): string | undefined {
   const segments = pathname.split('/');
@@ -172,7 +176,15 @@ function queryFreeExporter(inner: tracing.SpanExporter): tracing.SpanExporter {
   } as tracing.SpanExporter;
 }
 
-export function startTelemetry(env: Env): Telemetry | undefined {
+export interface TelemetryOptions {
+  /** False for a process that sends requests to an address that can have a secret in its path. */
+  readonly outgoingRequests?: boolean;
+}
+
+export function startTelemetry(
+  env: Env,
+  { outgoingRequests = true }: TelemetryOptions = {},
+): Telemetry | undefined {
   if (!hasOtlpEndpoint(env)) {
     if ((env['NODE_ENV'] ?? process.env['NODE_ENV']) === 'test') {
       return undefined;
@@ -203,6 +215,7 @@ export function startTelemetry(env: Env): Telemetry | undefined {
     instrumentations: [
       new HttpInstrumentation({
         headersToSpanAttributes: {},
+        disableOutgoingRequestInstrumentation: !outgoingRequests,
         // Also emit the legacy method attribute (the request method is not
         // tenant data), so dashboards keyed on `http.method` keep working.
         startIncomingSpanHook: (request) => ({ 'http.method': request.method ?? '' }),

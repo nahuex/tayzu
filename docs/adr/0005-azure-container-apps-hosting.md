@@ -71,6 +71,11 @@ Tayzu runs on **Azure Container Apps**, one environment per Azure environment
    the others. It is an app and not a job because it waits for events all the
    time ([ADR-0038](0038-integration-queue-in-postgresql.md)).
 
+   _Amended 2026-12-26 by `006` (D1):_ a fourth app, `tayzu-workflows-worker`, is in
+   every environment. It is as the integrations worker, with its own identity,
+   `workflows-worker`. It sends requests to addresses that customers write, so it is
+   not the same process ([ADR-0039](0039-workflow-engine-in-postgresql.md)).
+
 3. **Eight jobs** (D6, Q87, Q96), from `infra/workloads.json`, each with its own
    identity and only the variables its script declares:
 

@@ -18,6 +18,12 @@ export const CATALOG_ERROR_CODES = [
   // 004 design D9: the operations of the integrations run in the same pipeline.
   'INTEGRATION_CONNECTION_REFUSED',
   'INTEGRATION_NOT_AVAILABLE',
+  // 006 design D12: those of the workflows too.
+  'WORKFLOW_INPUT_INVALID',
+  'WORKFLOW_QUEUE_FULL',
+  'WORKFLOW_IN_USE',
+  'WORKFLOW_CALLBACK_REFUSED',
+  'WORKFLOW_NOT_AVAILABLE',
 ] as const;
 
 export type CatalogErrorCode = (typeof CATALOG_ERROR_CODES)[number];

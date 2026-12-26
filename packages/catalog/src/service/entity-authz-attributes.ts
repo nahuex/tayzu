@@ -21,7 +21,7 @@ import {
   TEAM_BLUEPRINT_IDENTIFIER,
   guardIdentifier,
 } from '../domain/identifiers.js';
-import { inputString } from './pipeline.js';
+import { type AuthorizationDeclaration, inputString } from './pipeline.js';
 
 /**
  * Whether the relation definition `d` can name an owner: single, and of `_team` (053
@@ -171,7 +171,7 @@ export async function assertAuthorizedStateUnchanged(params: {
   readonly ctx: CatalogContext;
   readonly client: PoolClient;
   readonly input: unknown;
-  readonly authorized: EntityAuthzAttributes | undefined;
+  readonly authorized: AuthorizationDeclaration['attributes'];
   readonly ownership?: EntityOwnershipOptions;
 }): Promise<void> {
   const current = await loadEntityAuthzAttributes(params);

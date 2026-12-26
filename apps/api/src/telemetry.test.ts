@@ -23,8 +23,11 @@
  * - In test (`NODE_ENV=test`) the existing behavior is unchanged: no endpoint
  *   returns `undefined` without throwing (otel-export.int.test.ts).
  */
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 
 import { api } from '@opentelemetry/sdk-node';
@@ -288,4 +291,69 @@ describe('The OTLP metric exporter prefers delta temporality (046 task 3.5c, des
       );
     }
   }, 20_000);
+});
+
+/**
+ * Task 10.3 of 006-workflow-engine-core (design, "Observability contract"): the address of a webhook
+ * can have a secret in its path, so the worker of the workflows makes no span of an outgoing request:
+ * `startTelemetry(env, { outgoingRequests: false })`. Every other process keeps them.
+ */
+describe('the spans of the outgoing requests (006 task 10.3)', () => {
+  const SECRET_PATH = 'secret-in-the-path-51c8';
+  const SPAN_KIND_CLIENT = 3;
+
+  interface ExportedSpans {
+    readonly resourceSpans?: readonly {
+      readonly scopeSpans?: readonly {
+        readonly spans?: readonly { readonly name: string; readonly kind: number }[];
+      }[];
+    }[];
+  }
+
+  /** What a process with these options exports of a request by http and another one by https. */
+  async function exportedWith(...options: readonly string[]) {
+    const bodies: string[] = [];
+    const collector = createServer((request, response) => {
+      const chunks: Buffer[] = [];
+      request.on('data', (chunk: Buffer) => chunks.push(chunk));
+      request.on('end', () => {
+        if (request.url === '/v1/traces') bodies.push(Buffer.concat(chunks).toString('utf8'));
+        response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+      });
+    }).listen(0, '127.0.0.1');
+    await once(collector, 'listening');
+    const { port } = collector.address() as AddressInfo;
+    const script = fileURLToPath(new URL('./__fixtures__/outgoing-requests.ts', import.meta.url));
+    const child = spawn(process.execPath, ['--import', 'tsx', script, ...options], {
+      env: {
+        PATH: process.env['PATH'],
+        NODE_ENV: 'production',
+        OTEL_EXPORTER_OTLP_ENDPOINT: `http://127.0.0.1:${String(port)}`,
+        TEST_PATH: `/${SECRET_PATH}`,
+      },
+      stdio: 'ignore',
+    });
+    const [code] = (await once(child, 'exit')) as [number | null];
+    collector.closeAllConnections();
+    collector.close();
+    expect(code).toBe(0);
+    const spans = bodies
+      .flatMap((body) => (JSON.parse(body) as ExportedSpans).resourceSpans ?? [])
+      .flatMap(({ scopeSpans }) => scopeSpans ?? [])
+      .flatMap((scope) => scope.spans ?? []);
+    // The export works, whatever the requests did.
+    expect(spans.map(({ name }) => name)).toContain('of-the-test');
+    return { text: bodies.join(), clients: spans.filter(({ kind }) => kind === SPAN_KIND_CLIENT) };
+  }
+
+  it('there are none when they are off, so no address is exported', async () => {
+    const { text, clients } = await exportedWith(JSON.stringify({ outgoingRequests: false }));
+
+    expect(clients).toEqual([]);
+    expect(text).not.toContain(SECRET_PATH);
+  }, 30_000);
+
+  it('they stay for every other process', async () => {
+    expect((await exportedWith()).clients.length).toBeGreaterThan(0);
+  }, 30_000);
 });

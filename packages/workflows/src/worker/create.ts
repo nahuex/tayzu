@@ -1,0 +1,88 @@
+/** Everything that a process needs to run the workflows (006 design D1). */
+import type { EntityWriter } from '@tayzu/catalog/pipeline';
+import { withTenantTransaction } from '@tayzu/db';
+import { listen } from '@tayzu/db/worker';
+import { createJqRunner } from '@tayzu/expressions';
+
+import type { WorkflowWorkerKeys } from '../config.js';
+import { createRunStore } from '../engine/run-store.js';
+import { conditionExecutor } from '../nodes/condition.js';
+import { createSendRequest, type SendRequest } from '../nodes/send-request.js';
+import { createUpsertEntityExecutor } from '../nodes/upsert-entity.js';
+import { createWebhookExecutor } from '../nodes/webhook.js';
+import { lockTenantWorkflows, type Pool } from '../persistence/database.js';
+import { deleteUnusedVersions } from '../persistence/workflows-repository.js';
+import { createQueueAge } from '../queue/age.js';
+import { WAKE_CHANNEL } from '../queue/channel.js';
+import { type CleanedRun, createRunQueue } from '../queue/run-queue.js';
+import { createSecretReader } from '../secrets/reader.js';
+import { countRequest, emitAddressRefused } from '../telemetry/instruments.js';
+import { createTriggers } from '../triggers/triggers.js';
+import { createWorkflowWorker, type WorkerIntervals, type WorkflowWorker } from './worker.js';
+
+export interface WorkflowProcessOptions {
+  /** As `tayzu_app`, in one tenant at a time. */
+  readonly appPool: Pool;
+  /** As `tayzu_workflows`: which work there is, across all tenants. */
+  readonly workflowsPool: Pool;
+  readonly entities: EntityWriter['entities'];
+  readonly keys: WorkflowWorkerKeys;
+  /** Where a receiver sends its report. */
+  readonly callbackUrl: string;
+  readonly now?: () => Date;
+  readonly send?: SendRequest;
+  readonly intervals?: Partial<WorkerIntervals>;
+}
+
+export function createWorkflowProcess({
+  appPool,
+  workflowsPool,
+  entities,
+  keys,
+  callbackUrl,
+  now,
+  send = createSendRequest(),
+  intervals = {},
+}: WorkflowProcessOptions): WorkflowWorker {
+  const clock = now && { now };
+  return createWorkflowWorker({
+    queue: createRunQueue({ pool: workflowsPool, ...clock }),
+    store: createRunStore({ pool: appPool, ...clock }),
+    triggers: createTriggers({
+      pool: appPool,
+      workerPool: workflowsPool,
+      jqFactory: createJqRunner,
+      ...clock,
+    }),
+    executors: {
+      CONDITION: conditionExecutor,
+      UPSERT_ENTITY: createUpsertEntityExecutor({ entities }),
+      WEBHOOK: createWebhookExecutor({
+        send,
+        secrets: createSecretReader({ pool: appPool, keys: keys.secrets }),
+        callbacks: { url: callbackUrl, keys: keys.callbacks },
+        onAnswer: countRequest,
+        onAddressRefused: ({ run }) => {
+          emitAddressRefused(run.tenantId, run.id);
+        },
+        ...clock,
+      }),
+    },
+    jqFactory: createJqRunner,
+    listen: (onWake) => listen({ pool: workflowsPool, channel: WAKE_CHANNEL, onWake }),
+    cleanVersions: (runs) => cleanVersions(appPool, runs),
+    readAges: createQueueAge({ pool: workflowsPool, ...clock }),
+    intervals,
+  });
+}
+
+/** Each workflow once. */
+async function cleanVersions(pool: Pool, runs: readonly CleanedRun[]): Promise<void> {
+  const tenantOf = new Map(runs.map(({ tenantId, workflowId }) => [workflowId, tenantId]));
+  for (const [workflowId, tenantId] of tenantOf) {
+    await withTenantTransaction(pool, { tenantId }, async (client) => {
+      await lockTenantWorkflows(client, tenantId);
+      await deleteUnusedVersions(client, tenantId, workflowId);
+    });
+  }
+}

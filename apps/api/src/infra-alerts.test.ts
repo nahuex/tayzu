@@ -159,6 +159,8 @@ import {
   GATE_ROWS,
   INTEGRATIONS_ALERTS,
   INTEGRATIONS_QUEUE_AGE,
+  WORKFLOWS_ALERTS,
+  WORKFLOWS_QUEUE_AGE,
   ORPHAN_CHECK_JOB,
   ORPHAN_MARKER_EVENT,
   actorGroupingProblems,
@@ -209,7 +211,11 @@ import {
   scenarios,
   type Scenario,
 } from './__fixtures__/email-infra.js';
-import { GITHUB_SWITCH, WORKER_APP } from './__fixtures__/integrations-worker-infra.js';
+import {
+  GITHUB_SWITCH,
+  INTEGRATIONS_WORKER,
+  WORKFLOWS_WORKER,
+} from './__fixtures__/workers-infra.js';
 import {
   JOB_RULES,
   JOB_SCRIPTS,
@@ -763,6 +769,7 @@ const TASK_GATES = [
   'Platform',
   '050-EMAIL',
   '004-INTEGRATIONS',
+  '006-WORKFLOWS',
 ] as const;
 
 function alertsOfGate(gate: string): AlertDefinition[] {
@@ -934,8 +941,8 @@ describe('infra: the gate coverage check is not vacuous (self-test, 046 task 8.5
     expect(GATE_ROWS.map(({ id }) => id)).toContain('G10 purge failures');
     expect(
       GATE_ROWS,
-      'the 27 rows of "Alert rules (D11)", the two of 050\'s "Alert rules" and the two of 004',
-    ).toHaveLength(31);
+      'the 27 rows of "Alert rules (D11)", the two of 050\'s "Alert rules", the two of 004 and the two of 006',
+    ).toHaveLength(33);
   });
 
   it('every name a row requires is declared by a contract module, and every metric a row requires is allowlisted', () => {
@@ -2501,59 +2508,82 @@ describe('infra: the email provider alerts (050 Observability contract, task 4.8
  * alert"): two alerts of the gate `004-INTEGRATIONS`, Sev 2 because nothing is lost while the queue
  * waits: "A stopped worker [...] the sync waits, and starts when the worker is back". The checks of
  * every alert (names, settings, retention, tables, lookback) are above and reach them too.
+ *
+ * `006` task 10.4, scenario "It does not advance" (`specs/platform-deployment/spec.md`): "WHEN the
+ * oldest work that is due waits for more than 15 minutes THEN an alert fires". Two alerts of the gate
+ * `006-WORKFLOWS`, in every environment.
  */
-describe('infra: the alerts of the integrations worker (004 task 9.3)', () => {
-  /** The alert and its query without comments, its strings kept. */
-  function alertNamed(name: string): { alert: AlertDefinition; query: string } {
-    const directory = realAlerts();
-    const alert = directory.alerts.find((found) => found.name === name);
-    if (alert === undefined) throw new Error(`infra/alerts/alerts.json has no alert "${name}"`);
-    return { alert, query: stripKql(queryOf(alert, directory), true) };
-  }
+/** The alert and its query without comments, its strings kept. */
+function alertNamed(name: string): { alert: AlertDefinition; query: string } {
+  const directory = realAlerts();
+  const alert = directory.alerts.find((found) => found.name === name);
+  if (alert === undefined) throw new Error(`infra/alerts/alerts.json has no alert "${name}"`);
+  return { alert, query: stripKql(queryOf(alert, directory), true) };
+}
 
-  const settingsOf = (alert: AlertDefinition): unknown[] =>
-    ['severity', 'kind', 'window', 'operator', 'threshold'].map((field) =>
-      alertField(alert, field),
+const settingsOf = (alert: AlertDefinition): unknown[] =>
+  ['severity', 'kind', 'window', 'operator', 'threshold'].map((field) => alertField(alert, field));
+
+const WORKER_ALERTS = [
+  {
+    ...INTEGRATIONS_WORKER,
+    alerts: INTEGRATIONS_ALERTS,
+    metric: INTEGRATIONS_QUEUE_AGE,
+    queues: ['runs', 'events'],
+  },
+  {
+    ...WORKFLOWS_WORKER,
+    alerts: WORKFLOWS_ALERTS,
+    metric: WORKFLOWS_QUEUE_AGE,
+    queues: ['runs', 'events', 'schedules'],
+  },
+] as const;
+
+describe.each(WORKER_ALERTS)(
+  'infra: the alerts of $app (004 task 9.3, 006 task 10.4)',
+  ({ app, alerts, metric, queues, needsGithub }) => {
+    it('It does not advance: the oldest work that is due waits for more than 15 minutes', () => {
+      const { alert, query } = alertNamed(alerts.queueAge);
+      // The gauge is in seconds.
+      expect(settingsOf(alert)).toEqual([2, 'scheduled_query', 'PT15M', 'GreaterThan', 900]);
+      expect(alertField(alert, 'frequency')).toBe('PT5M');
+      expect(alert.signals).toContain(metric);
+      expect(kqlTables(query)).toEqual(['AppMetrics']);
+      // An age is never added up: the rule reads the oldest of the window.
+      expect(query).toMatch(/\bmax(?:if)?\s*\(/);
+      expect(query).not.toMatch(/\bsum(?:if)?\s*\(/);
+      // Every queue: a query that names one names the others.
+      const named = queues.filter((queue) => new RegExp(`["']${queue}["']`).test(query));
+      expect(named.length === 0 ? queues : named).toEqual(queues);
+    });
+
+    it('the worker sends no telemetry for 15 minutes', () => {
+      const { alert, query } = alertNamed(alerts.telemetryAbsent);
+      expect(settingsOf(alert)).toEqual([2, 'scheduled_query', 'PT15M', 'LessThan', 1]);
+      // The tables of the alert of the API, and never the telemetry of the collector.
+      expect(kqlTables(query)).toEqual(expect.arrayContaining(['AppMetrics', 'AppTraces']));
+      expect(query).toMatch(new RegExp(`\\bAppRoleName\\s*==\\s*"${app}"`));
+      expect(readWorkloadApps().get(app), 'its service.name').toBe(app);
+      expect(query).not.toMatch(/otelcol_/);
+    });
+
+    it.each(environmentNames)(
+      '%s: its silence is an alert only where the worker is (004 D2)',
+      (environment) => {
+        const rulesWith = (gate: boolean, github: boolean): string[] => {
+          const scenario = scenariosOf(environment).find((found) => found.gate === gate);
+          if (scenario === undefined) throw new Error(`no scenario of ${environment}`);
+          const variables = { ...scenario.variables, [GITHUB_SWITCH]: github };
+          const { rules, findings } = readAlerts(TREE, { ...scenario, variables });
+          expect(findings).toEqual([]);
+          return rules.map(({ key }) => key);
+        };
+        expect(rulesWith(true, true)).toEqual(expect.arrayContaining(Object.values(alerts)));
+        const without = rulesWith(true, false);
+        expect(without.includes(alerts.telemetryAbsent)).toBe(!needsGithub);
+        expect(without, 'the other rules stay').toContain('q44-api-telemetry-absent');
+        expect(rulesWith(false, false)).not.toContain(alerts.telemetryAbsent);
+      },
     );
-
-  it('the oldest run or event of the queue waits for more than 15 minutes', () => {
-    const { alert, query } = alertNamed(INTEGRATIONS_ALERTS.queueAge);
-    // The gauge is in seconds.
-    expect(settingsOf(alert)).toEqual([2, 'scheduled_query', 'PT15M', 'GreaterThan', 900]);
-    expect(alert.signals).toContain(INTEGRATIONS_QUEUE_AGE);
-    expect(kqlTables(query)).toEqual(['AppMetrics']);
-    // An age is never added up: the rule reads the oldest of the window.
-    expect(query).toMatch(/\bmax(?:if)?\s*\(/);
-    expect(query).not.toMatch(/\bsum(?:if)?\s*\(/);
-    // Both queues: a query that names one names the other.
-    expect(/["']runs["']/.test(query)).toBe(/["']events["']/.test(query));
-  });
-
-  it('the worker sends no telemetry for 15 minutes', () => {
-    const { alert, query } = alertNamed(INTEGRATIONS_ALERTS.telemetryAbsent);
-    expect(settingsOf(alert)).toEqual([2, 'scheduled_query', 'PT15M', 'LessThan', 1]);
-    // The tables of the alert of the API, and never the telemetry of the collector.
-    expect(kqlTables(query)).toEqual(expect.arrayContaining(['AppMetrics', 'AppTraces']));
-    expect(query).toMatch(new RegExp(`\\bAppRoleName\\s*==\\s*"${WORKER_APP}"`));
-    expect(readWorkloadApps().get(WORKER_APP), 'its service.name').toBe(WORKER_APP);
-    expect(query).not.toMatch(/otelcol_/);
-  });
-
-  it.each(environmentNames)(
-    '%s: without the App of GitHub there is no worker, so its silence is no alert (D2)',
-    (environment) => {
-      const deployed = scenariosOf(environment).find((scenario) => scenario.gate);
-      if (deployed === undefined) throw new Error(`no scenario of ${environment} with its secrets`);
-      const rulesWith = (github: boolean): string[] => {
-        const variables = { ...deployed.variables, [GITHUB_SWITCH]: github };
-        const { rules, findings } = readAlerts(TREE, { ...deployed, variables });
-        expect(findings).toEqual([]);
-        return rules.map(({ key }) => key);
-      };
-      expect(rulesWith(true)).toEqual(expect.arrayContaining(Object.values(INTEGRATIONS_ALERTS)));
-      const without = rulesWith(false);
-      expect(without).not.toContain(INTEGRATIONS_ALERTS.telemetryAbsent);
-      expect(without, 'the other rules stay').toContain('q44-api-telemetry-absent');
-    },
-  );
-});
+  },
+);

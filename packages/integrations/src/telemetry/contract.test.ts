@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 9.2 of openspec/changes/004-integrations-sdk-core: `./contract.ts` says exactly
+ * Unit tests for task 9.2 of openspec/changes/archive/2026-12-26-004-integrations-sdk-core: `./contract.ts` says exactly
  * what "Observability contract" of `design.md` declares. `otel-smoke-check` compares it with what the
  * worker emits.
  *

@@ -1,4 +1,4 @@
-/** A dialog that asks before something that cannot be undone. */
+/** A dialog that asks before something that cannot be undone, or that matters. */
 import type { ReactNode, RefObject } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -12,6 +12,8 @@ export function ConfirmDialog(props: {
   readonly confirm: string;
   readonly cancel: string;
   readonly pending?: boolean;
+  /** It destroys nothing. */
+  readonly isHarmless?: boolean;
   readonly onConfirm: () => void;
   readonly onClose: () => void;
   readonly fallbackFocus: RefObject<HTMLElement | null>;
@@ -32,7 +34,12 @@ export function ConfirmDialog(props: {
         <Button type="button" variant="outline" disabled={pending} onClick={props.onClose}>
           {props.cancel}
         </Button>
-        <Button type="button" variant="destructive" disabled={pending} onClick={props.onConfirm}>
+        <Button
+          type="button"
+          variant={props.isHarmless === true ? 'default' : 'destructive'}
+          disabled={pending}
+          onClick={props.onConfirm}
+        >
           {props.confirm}
         </Button>
       </DialogFooter>

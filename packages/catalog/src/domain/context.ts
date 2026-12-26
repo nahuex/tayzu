@@ -7,7 +7,7 @@
 import { CatalogError } from './errors.js';
 import { ENTITY_IDENTIFIER_PATTERN } from './identifiers.js';
 
-export type ActorType = 'user' | 'agent' | 'integration' | 'system';
+export type ActorType = 'user' | 'agent' | 'integration' | 'system' | 'workflow';
 
 export interface Principal {
   type: ActorType;
@@ -58,7 +58,16 @@ const SESSION_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
  * actor type stays a validated piece of data rather than a code-path switch
  * (design D3).
  */
-const ACTOR_TYPES: ReadonlySet<string> = new Set(['user', 'agent', 'integration', 'system']);
+const ACTOR_TYPES: ReadonlySet<string> = new Set([
+  'user',
+  'agent',
+  'integration',
+  'system',
+  'workflow',
+]);
+
+/** A workflow acts for somebody, and nobody acts for a workflow (006 design D7). */
+const ON_BEHALF_OF_TYPES: ReadonlySet<string> = new Set(['user', 'agent', 'integration', 'system']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -74,13 +83,13 @@ function rejectContext(reason: 'missing_tenant' | 'invalid_actor'): never {
  * Validates the shape shared by `actor` and `actor.onBehalfOf`. Returns a
  * fresh `Principal`, or `undefined` when the value is not well-formed.
  */
-function parsePrincipal(value: unknown): Principal | undefined {
+function parsePrincipal(value: unknown, types: ReadonlySet<string>): Principal | undefined {
   if (!isRecord(value)) return undefined;
 
   const type = value['type'];
   const id = value['id'];
 
-  if (typeof type !== 'string' || !ACTOR_TYPES.has(type)) return undefined;
+  if (typeof type !== 'string' || !types.has(type)) return undefined;
   if (typeof id !== 'string' || !ACTOR_ID_PATTERN.test(id)) return undefined;
 
   return { type: type as ActorType, id };
@@ -130,13 +139,13 @@ export function parseCatalogContext(input: unknown): CatalogContext {
   }
 
   const rawActor = input['actor'];
-  const actor = parsePrincipal(rawActor);
+  const actor = parsePrincipal(rawActor, ACTOR_TYPES);
   if (!actor) rejectContext('invalid_actor');
 
   const context: CatalogContext = { tenantId, actor };
 
   if (isRecord(rawActor) && 'onBehalfOf' in rawActor) {
-    const onBehalfOf = parsePrincipal(rawActor['onBehalfOf']);
+    const onBehalfOf = parsePrincipal(rawActor['onBehalfOf'], ON_BEHALF_OF_TYPES);
     if (!onBehalfOf) rejectContext('invalid_actor');
     context.actor = { ...actor, onBehalfOf };
   }

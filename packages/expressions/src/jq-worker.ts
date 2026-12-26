@@ -1,0 +1,131 @@
+/**
+ * The thread that runs jq (004 design D4). It imports no other file of the repository: Node runs
+ * it as it is in the tests, and through tsx in production, and only tsx resolves `./x.js` to a
+ * TypeScript file. What jq says about an error has values of the tenant, so it never leaves.
+ */
+import { parentPort } from 'node:worker_threads';
+
+import { loadJq } from 'jq-wasm';
+
+export type JqRequest =
+  | { readonly type: 'compile'; readonly programs: readonly string[] }
+  | {
+      readonly type: 'evaluate';
+      readonly program: string;
+      readonly objects: readonly unknown[];
+      readonly maxObjectBytes: number;
+      /** Of all the objects that are answered. */
+      readonly maxPageBytes: number;
+    };
+
+/** What the program gave for one object, as JSON. */
+export type JqObjectOutput =
+  | { readonly type: 'output'; readonly text: string }
+  | { readonly type: 'failed' }
+  | { readonly type: 'too_large' };
+
+export type JqReply =
+  | { readonly type: 'ready' }
+  /** `broken` is the first program that does not compile. */
+  | { readonly type: 'compiled'; readonly broken?: number; readonly crashed: boolean }
+  /** `isHeavy`: the thread keeps much memory of modules that ended, until it ends. */
+  | {
+      readonly type: 'evaluated';
+      readonly outputs: readonly JqObjectOutput[];
+      readonly isHeavy: boolean;
+    }
+  /** The module ended. This thread is not used again. */
+  | { readonly type: 'crashed'; readonly outOfMemory: boolean };
+
+const PAGE_BYTES = 64 * 1024;
+/** Of the module. It would take up to 256 MiB. */
+const MAX_BYTES = 128 * 1024 * 1024;
+/** Of what all the modules of this thread asked for. Nobody knows when their memory is collected. */
+const HEAVY_BYTES = 32 * 1024 * 1024;
+let grownBytes = 0;
+
+interface Memory {
+  readonly buffer: ArrayBuffer;
+  grow: (this: Memory, pages: number) => number;
+}
+
+/** The module asks for more memory with `grow`, and ends when it gets none. */
+function limitMemory(memory: Memory): void {
+  const { grow } = memory;
+  memory.grow = function growUpToLimit(pages) {
+    if (this.buffer.byteLength + pages * PAGE_BYTES > MAX_BYTES) throw new RangeError('Too large');
+    grownBytes += pages * PAGE_BYTES;
+    return grow.call(this, pages);
+  };
+}
+
+// The types of Node do not have the global.
+const { WebAssembly } = globalThis as unknown as {
+  readonly WebAssembly: { readonly Memory: { readonly prototype: Memory } };
+};
+limitMemory(WebAssembly.Memory.prototype);
+
+type Jq = Awaited<ReturnType<typeof loadJq>>;
+
+function compile(jq: Jq, programs: readonly string[]): JqReply {
+  for (const [index, program] of programs.entries()) {
+    try {
+      if (jq.raw(null, program).exitCode !== 0) {
+        return { type: 'compiled', broken: index, crashed: false };
+      }
+    } catch {
+      return { type: 'compiled', broken: index, crashed: true };
+    }
+  }
+  return { type: 'compiled', crashed: false };
+}
+
+/** What a program prints in place of a result that is too large. No JSON is like it. */
+const TOO_LARGE = '!';
+
+/** `program`, which gives one result, but jq itself measures it, so what is too large never leaves. */
+function measured(program: string, maxBytes: number): string {
+  return `(${program}\n) | tojson | if utf8bytelength > ${String(maxBytes)} then "${TOO_LARGE}" else . end`;
+}
+
+function evaluate(
+  jq: Jq,
+  { program, objects, maxObjectBytes, maxPageBytes }: Extract<JqRequest, { type: 'evaluate' }>,
+): JqReply {
+  let left = maxPageBytes;
+  const code = measured(program, maxObjectBytes);
+  const outputs = objects.map((object): JqObjectOutput => {
+    const { stdout, exitCode } = jq.raw(JSON.stringify(object), code, ['-r']);
+    if (exitCode !== 0 || stdout === '') return { type: 'failed' };
+    const bytes = Buffer.byteLength(stdout);
+    if (stdout === TOO_LARGE || bytes > left) return { type: 'too_large' };
+    left -= bytes;
+    return { type: 'output', text: stdout };
+  });
+  return { type: 'evaluated', outputs, isHeavy: grownBytes > HEAVY_BYTES };
+}
+
+/** The module calls `abort()` when it has no memory left. Its other errors are of WebAssembly. */
+function isOutOfMemory(error: unknown): boolean {
+  return error instanceof Error && error.message.startsWith('Aborted()');
+}
+
+async function answer(request: JqRequest): Promise<JqReply> {
+  try {
+    // A new instance each time: nothing passes from one request to another.
+    const jq = await loadJq();
+    if (request.type === 'compile') return compile(jq, request.programs);
+    return evaluate(jq, request);
+  } catch (error: unknown) {
+    return { type: 'crashed', outOfMemory: isOutOfMemory(error) };
+  }
+}
+
+function reply(message: JqReply): void {
+  parentPort?.postMessage(message);
+}
+
+parentPort?.on('message', (request: JqRequest) => {
+  void answer(request).then(reply);
+});
+reply({ type: 'ready' });

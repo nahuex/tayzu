@@ -57,6 +57,8 @@ const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const SCRIPT_PATH = join(repoRoot, 'scripts', 'ci', 'e2e.sh');
 const PROXY_PATH = join(repoRoot, 'scripts', 'ci', 'e2e-tls-proxy.ts');
 const STUB_RUNNER_PATH = join(repoRoot, 'scripts', 'ci', 'e2e-oidc-stub.ts');
+const RECEIVER_PATH = join(repoRoot, 'scripts', 'ci', 'e2e-receiver.ts');
+const RECEIVER_CONNECTION_PATH = join(repoRoot, 'scripts', 'ci', 'e2e-receiver-connection.ts');
 const IMAGES_PATH = join(repoRoot, 'scripts', 'ci', 'Dockerfile.images');
 
 /** Reads a file of the stack, so a missing one fails each case with its own path. */
@@ -209,7 +211,13 @@ describe('e2e.sh: the database and the proxy use verified TLS (task 10.1, Q38)',
   });
 
   it('nothing relaxes TLS anywhere in the stack', () => {
-    for (const path of [SCRIPT_PATH, PROXY_PATH, STUB_RUNNER_PATH]) {
+    for (const path of [
+      SCRIPT_PATH,
+      PROXY_PATH,
+      STUB_RUNNER_PATH,
+      RECEIVER_PATH,
+      RECEIVER_CONNECTION_PATH,
+    ]) {
       const text = read(path);
       expect(text, path).not.toMatch(/NODE_TLS_REJECT_UNAUTHORIZED/);
       expect(text, path).not.toMatch(/rejectUnauthorized\s*:\s*false/);
@@ -514,6 +522,15 @@ describe('turbo.json: db:migrate hashes only the migration variable (048 task 2.
   });
 });
 
+const upLines = (): string[] => codeLines(shellFunction('up'));
+/** The line of `up` that matches, with the value of each variable in it. */
+function resolvedLine(pattern: RegExp): string {
+  const up = upLines();
+  const at = lineIndex(up, pattern);
+  expect(at, `a line of up() that matches ${String(pattern)}`).toBeGreaterThan(-1);
+  return resolveShellValue(up, at, up[at] ?? '');
+}
+
 /**
  * `004` task 11.1 (design D2, D11): the stack has a stub of GitHub and the integrations worker. No
  * setting of production changes the address of GitHub: the API and the worker, and nothing else,
@@ -525,15 +542,6 @@ describe('e2e.sh: the stub of GitHub and the integrations worker (004 task 11.1)
   const GITHUB_STUB_RUN = /\bstart_background\b.*scripts\/ci\/e2e-github-stub\.ts/;
   const WORKER_START = /--filter[= ]@tayzu\/api\s+start:integrations-worker(?=\s|$)/;
   const GITHUB_FETCH = '--import=file://$REPO_ROOT/scripts/ci/e2e-github-fetch.ts';
-
-  const upLines = (): string[] => codeLines(shellFunction('up'));
-  /** The line of `up` that matches, with the value of each variable in it. */
-  function resolvedLine(pattern: RegExp): string {
-    const up = upLines();
-    const at = lineIndex(up, pattern);
-    expect(at, `a line of up() that matches ${String(pattern)}`).toBeGreaterThan(-1);
-    return resolveShellValue(up, at, up[at] ?? '');
-  }
 
   it('starts the stub of @tayzu/integrations on 127.0.0.1, before the API and the worker', () => {
     const up = upLines();
@@ -640,6 +648,114 @@ describe('e2e.sh: the stub of GitHub and the integrations worker (004 task 11.1)
   });
 });
 
+/**
+ * `006` task 12.1 (design D1, D9, D11): the stack has a receiver of webhooks and the workflows
+ * worker. No setting of production changes where a request goes: only that worker loads
+ * `scripts/ci/e2e-receiver-connection.ts`, which connects the host of the receiver to 127.0.0.1.
+ */
+describe('e2e.sh: the receiver and the workflows worker (006 task 12.1)', () => {
+  const RECEIVER_RUN = /\bstart_background\b.*scripts\/ci\/e2e-receiver\.ts(?=\s|$)/;
+  const WORKER_START = /--filter[= ]@tayzu\/api\s+start:workflows-worker(?=\s|$)/;
+  const CONNECTION = '--import=file://$REPO_ROOT/scripts/ci/e2e-receiver-connection.ts';
+
+  /** The variables that a process of `up` gets: what is exported before it, and its own line. */
+  function receivedBy(start: RegExp): string[] {
+    const up = upLines();
+    const line = resolvedLine(start);
+    const exported = up
+      .slice(0, lineIndex(up, start))
+      .flatMap((candidate) => /^\s*export (.*)$/.exec(candidate)?.[1] ?? [])
+      .flatMap((names) => [...names.matchAll(/(?:^|\s)([A-Z][A-Z0-9_]*)(?==|\s|$)/g)]);
+    const own = [...line.matchAll(/\s([A-Z][A-Z0-9_]*)=/g)];
+    const unset = new Set(
+      [...line.matchAll(/(?:-u |--unset=)([A-Z][A-Z0-9_]*)/g)].map((match) => match[1]),
+    );
+    return [
+      ...exported.map((match) => match[1] ?? '').filter((name) => !unset.has(name)),
+      ...own.map((match) => match[1] ?? ''),
+    ];
+  }
+
+  it('starts the receiver on 127.0.0.1, before the workflows worker', () => {
+    const up = upLines();
+    const receiverAt = lineIndex(up, RECEIVER_RUN);
+
+    expect(receiverAt).toBeGreaterThan(-1);
+    expect(receiverAt).toBeLessThan(lineIndex(up, WORKER_START));
+    const receiver = read(RECEIVER_PATH);
+    expect(receiver).toMatch(/from 'node:https'/);
+    expect(receiver).toContain('127.0.0.1');
+    expect(receiver).not.toContain('0.0.0.0');
+  });
+
+  it('the worker runs as tayzu_workflows, on its own port, and is waited for', () => {
+    const up = upLines();
+    const [workflows, ...others] = exportsOf(up, 'WORKFLOWS_DATABASE_URL');
+    const workerAt = lineIndex(up, WORKER_START);
+
+    expect(resolvedLine(WORKER_START)).toMatch(/\bstart_background\b/);
+    expect(others).toEqual([]);
+    expect(workflows?.value).toMatch(/^postgres:\/\/tayzu_workflows:/);
+    expect(workflows?.value).toMatch(/sslmode=verify-full/);
+    expect(workflows?.at ?? Infinity).toBeLessThan(workerAt);
+    expect(receivedBy(WORKER_START)).toContain('WORKFLOWS_DATABASE_URL');
+    expect(script()).toMatch(/ALTER ROLE tayzu_workflows PASSWORD/);
+
+    const port = /\sPORT="?\$\{?([A-Z_]+)\}?"?\s/.exec(up[workerAt] ?? '')?.[1];
+    expect(port).toBeDefined();
+    expect(['API_PORT', 'WORKER_PORT']).not.toContain(port);
+    expect(script()).toMatch(
+      new RegExp(`^${String(port)}="\\$\\{E2E_WORKFLOWS_WORKER_PORT:-3004\\}"$`, 'm'),
+    );
+    const waits = up.slice(workerAt).filter((line) => /\bwait_for\b.*\/healthz/.test(line));
+    expect(waits.join('\n')).toMatch(new RegExp(`127\\.0\\.0\\.1:\\$\\{?${String(port)}\\b`));
+  });
+
+  it('the worker gets its keys, and nothing of GitHub nor the public key', () => {
+    const received = receivedBy(WORKER_START);
+
+    expect(received).toEqual(
+      expect.arrayContaining(['WORKFLOW_SECRETS_PRIVATE_KEY', 'WORKFLOW_CALLBACK_KEY']),
+    );
+    expect(received).not.toContain('WORKFLOW_SECRETS_PUBLIC_KEY');
+    expect(received.filter((name) => name.startsWith('GITHUB_APP_'))).toEqual([]);
+  });
+
+  it('the API gets the public key and the key of the reports, and never the private key', () => {
+    const received = receivedBy(API_START);
+
+    expect(received).toEqual(
+      expect.arrayContaining(['WORKFLOW_SECRETS_PUBLIC_KEY', 'WORKFLOW_CALLBACK_KEY']),
+    );
+    expect(received).not.toContain('WORKFLOW_SECRETS_PRIVATE_KEY');
+    for (const path of [SCRIPT_PATH, RECEIVER_PATH, RECEIVER_CONNECTION_PATH]) {
+      expect(read(path), path).not.toMatch(/BEGIN [A-Z ]*PRIVATE KEY/);
+    }
+  });
+
+  it('only the workflows worker connects the host of the receiver to 127.0.0.1', () => {
+    const up = upLines();
+
+    expect(resolvedLine(WORKER_START)).toContain(CONNECTION);
+    for (const [at, line] of up.entries()) {
+      if (WORKER_START.test(line)) continue;
+      expect(resolveShellValue(up, at, line), line.trim()).not.toContain('e2e-receiver-connection');
+    }
+  });
+
+  it('no source of production names the receiver', () => {
+    for (const root of ['apps/api/src', 'packages/workflows/src']) {
+      const sources = readdirSync(join(repoRoot, root), { recursive: true, encoding: 'utf8' });
+      for (const source of sources) {
+        if (!/\.ts$/.test(source) || /\.test\.ts$|__fixtures__/.test(source)) continue;
+        expect(read(join(repoRoot, root, source)), source).not.toMatch(
+          /\bE2E_|e2e-receiver|receiver\.example\.com/,
+        );
+      }
+    }
+  });
+});
+
 describe('e2e.sh never echoes a secret, a credential or a link (task 10.1, D16)', () => {
   /** Variables assigned from `$(openssl rand …)` anywhere in the script. */
   function generatedSecrets(): string[] {
@@ -656,6 +772,9 @@ describe('e2e.sh never echoes a secret, a credential or a link (task 10.1, D16)'
     'IDENTITY_TOKEN_HMAC_SECRET',
     'VISMA_CONNECT_CLIENT_SECRET',
     'INTEGRATIONS_DATABASE_URL',
+    'WORKFLOWS_DATABASE_URL',
+    'WORKFLOW_SECRETS_PRIVATE_KEY',
+    'WORKFLOW_CALLBACK_KEY',
     'GITHUB_APP_CLIENT_SECRET',
     'GITHUB_APP_PRIVATE_KEY',
     'GITHUB_APP_WEBHOOK_SECRET',

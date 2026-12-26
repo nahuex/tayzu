@@ -123,16 +123,16 @@
  *   one the job prints from source with an empty environment: the first output line that is
  *   `<name> failed: <message>`, `<name> refused: <message>` or Node's `Error: <message>`.
  *
- * ## `004` task 11.3: the integrations worker starts from the image
+ * ## `004` task 11.3 and `006` task 10.4: each worker starts from the image
  *
- * The worker is an app of `infra/workloads.json` with a command of its own
- * (`apps["tayzu-integrations-worker"].command`), so the job section checks it as it checks a
+ * A worker is an app of `infra/workloads.json` with a command of its own
+ * (`apps["tayzu-integrations-worker"].command`, `apps["tayzu-workflows-worker"].command`), so the job section checks it as it checks a
  * job: the command is read from the manifest with `jq` and never written out, and it stops
- * with the fixed line `src/integrations-worker.ts` prints from source in the same environment.
+ * with the fixed line its entry point prints from source in the same environment.
  * That environment is `TAYZU_TELEMETRY_DISABLED=true` and nothing else: with none, the worker
- * stops at its telemetry, before it imports its host, and `@tayzu/integrations` would not be
+ * stops at its telemetry, before it imports its host, and `@tayzu/integrations` or `@tayzu/workflows` would not be
  * proved to be in the image. The run takes it from an array of options (`"${options[@]}"`) that
- * is emptied for each command and filled for the worker only, so a job still gets no variable.
+ * is emptied for each command and filled for the workers only, so a job still gets no variable.
  *
  * The self-tests at the end prove on an inline script that each check accepts a script
  * of the D7 shape and rejects its violation.
@@ -143,6 +143,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
+
+import {
+  INTEGRATIONS_WORKER,
+  type WorkerInfra,
+  WORKERS,
+  WORKFLOWS_WORKER,
+} from './__fixtures__/workers-infra.js';
 
 import { isSpaPath } from './spa-paths.js';
 
@@ -1309,11 +1316,11 @@ function quotedTexts(line: string): string[] {
 }
 
 const FIXED_ERROR_LINE =
-  /^(?:Error: |[\w-]+ (?:failed|refused): |integrations worker: startup failed: )(.+)$/;
+  /^(?:Error: |[\w-]+ (?:failed|refused): |(?:integrations|workflows) worker: startup failed: )(.+)$/;
 
 /**
  * The first output line that is `<name> failed: …`, `<name> refused: …`, Node's `Error: …` or
- * the integrations worker's `integrations worker: startup failed: …`.
+ * a worker's `<name> worker: startup failed: …`.
  */
 function fixedErrorLine(output: string): string | undefined {
   return output.split('\n').find((line) => FIXED_ERROR_LINE.test(line));
@@ -1370,22 +1377,19 @@ function checkJobErrors(text: string, jobs: readonly JobFixedError[]): string[] 
   return problems;
 }
 
-const WORKER_NAME = 'tayzu-integrations-worker';
-const WORKER_FILE = 'src/integrations-worker.ts';
-
-/** The integrations worker of a `workloads.json` text: an app with `script` and `command`. */
-function parseManifestWorker(json: string): ManifestJob {
+/** A worker of a `workloads.json` text: an app with `script` and `command`. */
+function parseManifestWorker(json: string, name: string): ManifestJob {
   const parsed: unknown = JSON.parse(json);
   const apps = isRecord(parsed) ? parsed['apps'] : undefined;
-  const worker = isRecord(apps) ? apps[WORKER_NAME] : undefined;
-  expect(isRecord(worker), `infra/workloads.json has the app ${WORKER_NAME}`).toBe(true);
-  const [job] = parseManifestJobs(JSON.stringify({ jobs: { [WORKER_NAME]: worker } }));
-  if (job === undefined) throw new Error(`infra/workloads.json has no app ${WORKER_NAME}`);
+  const worker = isRecord(apps) ? apps[name] : undefined;
+  expect(isRecord(worker), `infra/workloads.json has the app ${name}`).toBe(true);
+  const [job] = parseManifestJobs(JSON.stringify({ jobs: { [name]: worker } }));
+  if (job === undefined) throw new Error(`infra/workloads.json has no app ${name}`);
   return job;
 }
 
 /** The worker's command is read with `jq` from the manifest's apps, and never written out. */
-function checkWorkerCommandRead(text: string): string[] {
+function checkWorkerCommandRead(text: string, { app, file }: WorkerInfra): string[] {
   const values = assignments(text);
   const lines = codeLines(text).map((line) => expand(line, values));
   const problems: string[] = [];
@@ -1395,13 +1399,13 @@ function checkWorkerCommandRead(text: string): string[] {
       /\binfra\/workloads\.json\b/.test(line) &&
       /\.apps\b/.test(line) &&
       /\bcommand\b/.test(line) &&
-      (nameBounded(WORKER_NAME).test(line) || /\bto_entries\b/.test(line)),
+      (nameBounded(app).test(line) || /\bto_entries\b/.test(line)),
   );
   if (!reads) {
-    problems.push(`no jq read of the command of the app ${WORKER_NAME} in infra/workloads.json`);
+    problems.push(`no jq read of the command of the app ${app} in infra/workloads.json`);
   }
-  if (lines.some((line) => line.includes(WORKER_FILE))) {
-    problems.push(`the script writes out ${WORKER_FILE} instead of reading the command`);
+  if (lines.some((line) => line.includes(file))) {
+    problems.push(`the script writes out ${file} instead of reading the command`);
   }
   return problems;
 }
@@ -1410,20 +1414,36 @@ const WORKER_ENV = { TAYZU_TELEMETRY_DISABLED: 'true' } as const;
 const WORKER_OPTION = /^(?:--env|-e)[ =]TAYZU_TELEMETRY_DISABLED=true$/;
 
 /**
- * The arrays of options the job runs expand: each is emptied (`NAME=()`), and is filled once,
- * with exactly the worker's variable, on a line (or in an `if` right before it) that holds for
- * the worker only.
+ * The workers for which a line of the script holds, when it holds for nothing else:
+ * `[ "$name" = W ] &&`, `[ "$name" != W ] ||`, `if [ "$name" = W ]; then` and `W)` of a `case`,
+ * for one worker or for several.
  */
-function checkOnlyWorkerGetsTelemetryOff(text: string): string[] {
+function workersGuardedBy(line: string): string[] {
+  const name = `"?(?:${WORKERS.map(({ app }) => app).join('|')})"?`;
+  const several = (one: string, separator: string): string => `${one}(?: ${separator} ${one})*`;
+  const compared = (operator: string): string =>
+    `\\[\\[? "?\\$\\{?\\w+\\}?"? ${operator} ${name} \\]\\]?`;
+  const guard = [
+    `(?:if )?${several(compared('==?'), '\\|\\|')}(?: &&|; then)`,
+    `${several(compared('!='), '&&')} \\|\\|`,
+    `${several(name, '\\|')}\\)`,
+  ];
+  const found = new RegExp(`^\\s*(?:${guard.join('|')})(?=\\s|$)`).exec(line)?.[0] ?? '';
+  return WORKERS.map(({ app }) => app).filter((app) => found.includes(app));
+}
+
+/**
+ * The arrays of options the job runs expand: each is emptied (`NAME=()`), and is filled once for
+ * each worker, with exactly its variable, on a line (or right after one) that holds for the
+ * workers only.
+ */
+function checkOnlyWorkersGetTelemetryOff(text: string): string[] {
   const problems: string[] = [];
   const lines = codeLines(text);
   const arrays = new Set(
     apiJobRuns(text).flatMap((run) =>
       run.options.flatMap((word) => /\$\{(\w+)\[[@*]\]/.exec(word)?.[1] ?? []),
     ),
-  );
-  const onlyWorker = new RegExp(
-    `\\[ "?\\$\\{?\\w+\\}?"? (?:!= "?${WORKER_NAME}"? \\]\\]? \\|\\||==? "?${WORKER_NAME}"? \\]\\]?(?: &&|; then))`,
   );
   const filled: string[] = [];
   for (const array of arrays) {
@@ -1433,19 +1453,24 @@ function checkOnlyWorkerGetsTelemetryOff(text: string): string[] {
       if (match === null) return;
       const value = (match[2] ?? '').replace(/["']/g, '').trim();
       if (value === '') return;
-      filled.push(line);
       if (!WORKER_OPTION.test(value)) problems.push(`a run gets other options: ${line.trim()}`);
-      const before = /^\s*if\b/.test(lines[i - 1] ?? '') ? (lines[i - 1] ?? '') : '';
-      if (!onlyWorker.test(line) && !onlyWorker.test(before)) {
-        problems.push(`the options are not for ${WORKER_NAME} only: ${line.trim()}`);
+      const own = workersGuardedBy(line);
+      const before = lines[i - 1] ?? '';
+      const opens = /(?:; then|\))\s*$/.test(before);
+      const workers = own.length > 0 || !opens ? own : workersGuardedBy(before);
+      if (workers.length === 0) {
+        problems.push(`the options are not for the workers only: ${line.trim()}`);
       }
+      filled.push(...workers);
     });
     if (!lines.some((line) => emptied.test(line))) {
       problems.push(`${array} is not emptied for each command`);
     }
   }
-  if (filled.length !== 1) {
-    problems.push(`${WORKER_NAME} is not given TAYZU_TELEMETRY_DISABLED=true, exactly once`);
+  for (const { app } of WORKERS) {
+    if (filled.filter((name) => name === app).length !== 1) {
+      problems.push(`${app} is not given TAYZU_TELEMETRY_DISABLED=true, exactly once`);
+    }
   }
   return problems;
 }
@@ -1633,38 +1658,48 @@ describe('image-smoke.sh: Every job command starts from the image (046 task 2.5,
   }, 60_000);
 });
 
-describe('image-smoke.sh: the integrations worker starts from the image (004 task 11.3)', () => {
-  const worker = (): ManifestJob => parseManifestWorker(readFileSync(WORKLOADS_PATH, 'utf8'));
+describe('image-smoke.sh: each worker starts from the image (004 task 11.3, 006 task 10.4)', () => {
+  const manifestWorker = ({ app }: WorkerInfra): ManifestJob =>
+    parseManifestWorker(readFileSync(WORKLOADS_PATH, 'utf8'), app);
 
-  it("the worker's command is the node argv its package script's tsx <file> becomes in the image", () => {
-    const invocation = jobInvocation(worker().script);
-    expect(typeof invocation === 'string' ? invocation : invocation.imageArgv).toEqual(
-      worker().command,
-    );
-    expect(typeof invocation === 'string' ? invocation : invocation.file).toBe(WORKER_FILE);
-  });
+  it.each(WORKERS)(
+    "the command of $app is the node argv its package script's tsx <file> becomes in the image",
+    (worker) => {
+      const { script: name, command } = manifestWorker(worker);
+      const invocation = jobInvocation(name);
+      expect(typeof invocation === 'string' ? invocation : invocation.imageArgv).toEqual(command);
+      expect(typeof invocation === 'string' ? invocation : invocation.file).toBe(worker.file);
+    },
+  );
 
-  it('the worker gets TAYZU_TELEMETRY_DISABLED=true and no other variable, and the jobs still get none', () => {
-    expect(checkOnlyWorkerGetsTelemetryOff(script())).toEqual([]);
+  it('each worker gets TAYZU_TELEMETRY_DISABLED=true and no other variable, and the jobs still get none', () => {
+    expect(checkOnlyWorkersGetTelemetryOff(script())).toEqual([]);
     expect(checkJobRuns(script())).toEqual([]);
   });
 
-  it("WHEN the worker's command is run in the image without its configuration: the script reads it with jq from infra/workloads.json, never written by hand", () => {
-    expect(checkWorkerCommandRead(script())).toEqual([]);
-  });
+  it.each(WORKERS)(
+    'WHEN the command of $app is run in the image without its configuration: the script reads it with jq from infra/workloads.json, never written by hand',
+    (worker) => {
+      expect(checkWorkerCommandRead(script(), worker)).toEqual([]);
+    },
+  );
 
-  it('THEN the worker starts and stops with its own fixed configuration error, the one it prints from source with its telemetry off, once its packages are loaded', async () => {
-    const invocation = jobInvocation(worker().script);
-    if (typeof invocation === 'string') throw new Error(invocation);
-    const { code, output } = await runFromSource(invocation, WORKER_ENV);
-    expect(code, 'the worker stops (a non-zero exit) without configuration').not.toBe(0);
-    const fixedError = fixedErrorLine(output);
-    expect(fixedError).toMatch(/^integrations worker: startup failed: /);
-    // Not the telemetry's error, which comes before the import of the worker's packages.
-    expect(fixedError).not.toContain('OTEL_EXPORTER_OTLP_ENDPOINT');
-    expect(checkJobErrors(script(), [{ name: WORKER_NAME, fixedError: fixedError ?? '' }])).toEqual(
-      [],
+  it('THEN each worker starts and stops with its own fixed configuration error, the one it prints from source with its telemetry off, once its packages are loaded', async () => {
+    const fixed = await Promise.all(
+      WORKERS.map(async (worker): Promise<JobFixedError> => {
+        const invocation = jobInvocation(manifestWorker(worker).script);
+        if (typeof invocation === 'string') throw new Error(invocation);
+        const { code, output } = await runFromSource(invocation, WORKER_ENV);
+        expect(code, `${worker.app} stops (a non-zero exit) without configuration`).not.toBe(0);
+        const fixedError = fixedErrorLine(output) ?? '';
+        const prefix = `${worker.identity.replace('-', ' ')}: startup failed: `;
+        expect(fixedError.slice(0, prefix.length), output.slice(0, 500)).toBe(prefix);
+        // Not the telemetry's error, which comes before the import of the worker's packages.
+        expect(fixedError).not.toContain('OTEL_EXPORTER_OTLP_ENDPOINT');
+        return { name: worker.app, fixedError };
+      }),
     );
+    expect(checkJobErrors(script(), fixed)).toEqual([]);
   }, 60_000);
 });
 
@@ -1866,6 +1901,7 @@ docker run -d --name "$API" --network "container:$SIDECAR" \\
   -e MOUNT_IDENTITY_ROUTES=true -e EMAIL_PROVIDER=none \\
   -e VISMA_CONNECT_DISCOVERY_URL="https://127.0.0.1:8444/.well-known/openid-configuration" \\
   -e VISMA_CONNECT_CLIENT_ID=tayzu-e2e -e VISMA_CONNECT_CLIENT_SECRET \\
+  -e WORKFLOW_SECRETS_PUBLIC_KEY -e WORKFLOW_CALLBACK_KEY \\
   -e TAYZU_TELEMETRY_DISABLED=true -e PORT="$API_PORT" -e HOST=127.0.0.1 \\
   "$API_IMAGE" >/dev/null
 
@@ -2470,23 +2506,29 @@ describe('the task 2.5 checks accept D7 and reject each violation', () => {
   });
 });
 
-describe('the worker checks accept a manifest read and reject each violation (004 task 11.3)', () => {
-  const WORKER_ERROR = 'integrations worker: startup failed: X is required.';
+describe('the worker checks accept a manifest read and reject each violation (004 task 11.3, 006 task 10.4)', () => {
+  const errorOf = ({ identity }: WorkerInfra): string =>
+    `${identity.replace('-', ' ')}: startup failed: X is required.`;
   const JOBS_READ = "jq -r '.jobs | to_entries[]";
-  const withWorker = jobScriptWith(JOBS_READ, "jq -r '(.jobs, .apps) | to_entries[]").replace(
+  const withWorkers = jobScriptWith(JOBS_READ, "jq -r '(.jobs, .apps) | to_entries[]").replace(
     '    *) fail',
-    `    ${WORKER_NAME}) echo "${WORKER_ERROR}" ;;\n    *) fail`,
+    `${WORKERS.map((worker) => `    ${worker.app}) echo "${errorOf(worker)}" ;;\n`).join('')}    *) fail`,
   );
-  const expected = [{ name: WORKER_NAME, fixedError: WORKER_ERROR }];
+  const expected = WORKERS.map((worker) => ({ name: worker.app, fixedError: errorOf(worker) }));
 
-  it('accepts the command read with the jobs, or by the name of the app', () => {
-    expect(checkWorkerCommandRead(withWorker)).toEqual([]);
-    expect(checkJobErrors(withWorker, expected)).toEqual([]);
-    const byName = `${D7_JOB_SCRIPT}worker="$(jq -c '.apps["${WORKER_NAME}"].command' "$WORKLOADS")"\n`;
-    expect(checkWorkerCommandRead(byName)).toEqual([]);
-  });
+  it.each(WORKERS)(
+    'accepts the command of $app read with the jobs, or by the name of the app',
+    (worker) => {
+      expect(checkWorkerCommandRead(withWorkers, worker)).toEqual([]);
+      const byName = `${D7_JOB_SCRIPT}worker="$(jq -c '.apps["${worker.app}"].command' "$WORKLOADS")"\n`;
+      expect(checkWorkerCommandRead(byName, worker)).toEqual([]);
+      for (const other of WORKERS.filter(({ app }) => app !== worker.app)) {
+        expect(checkWorkerCommandRead(byName, other), other.app).not.toEqual([]);
+      }
+    },
+  );
 
-  it('accepts the variable for the worker only, and rejects it for all, another one, or none', () => {
+  it('accepts the variable for the workers only, and rejects it for all, another one, or not for each', () => {
     const run = '  if output="$(docker run --rm --network none "$API_IMAGE"';
     const withOptions = (fill: string): string =>
       jobScriptWith(
@@ -2494,30 +2536,41 @@ describe('the worker checks accept a manifest read and reject each violation (00
         `  options=()\n${fill}\n${run.replace('"$API_IMAGE"', '"${options[@]}" "$API_IMAGE"')}`,
       );
     const off = 'options=(--env TAYZU_TELEMETRY_DISABLED=true)';
+    const [a, b] = [INTEGRATIONS_WORKER.app, WORKFLOWS_WORKER.app];
     for (const fill of [
-      `  [ "$name" != ${WORKER_NAME} ] || ${off}`,
-      `  if [ "$name" = ${WORKER_NAME} ]; then\n    ${off}\n  fi`,
+      `  [ "$name" != ${a} ] || ${off}\n  [ "$name" != ${b} ] || ${off}`,
+      `  [ "$name" != ${a} ] && [ "$name" != ${b} ] || ${off}`,
+      `  if [ "$name" = ${a} ] || [ "$name" = ${b} ]; then\n    ${off}\n  fi`,
+      `  case "$name" in\n    ${a} | ${b}) ${off} ;;\n  esac`,
+      `  case "$name" in\n    ${a} | ${b})\n      ${off}\n      ;;\n  esac`,
     ]) {
-      expect(checkOnlyWorkerGetsTelemetryOff(withOptions(fill)), fill).toEqual([]);
+      expect(checkOnlyWorkersGetTelemetryOff(withOptions(fill)), fill).toEqual([]);
       expect(checkJobRuns(withOptions(fill)), fill).toEqual([]);
     }
     for (const fill of [
       `  ${off}`,
-      `  [ "$name" = ${WORKER_NAME} ] || ${off}`,
-      `  [ "$name" != ${WORKER_NAME} ] || options=(--env TAYZU_TELEMETRY_DISABLED=true --env PORT=1)`,
-      `  [ "$name" != ${WORKER_NAME} ] || options=(--env PORT=1)`,
+      `  [ "$name" != ${a} ] || ${off}`,
+      `  [ "$name" != ${b} ] || ${off}`,
+      `  [ "$name" = ${a} ] || ${off}\n  [ "$name" = ${b} ] || ${off}`,
+      `  [ "$name" != ${a} ] || [ "$name" != ${b} ] || ${off}`,
+      `  if [ "$name" = ${a} ] || [ "$name" = tayzu-purge ]; then\n    ${off}\n  fi`,
+      `  case "$name" in\n    ${a} | ${b} | tayzu-purge) ${off} ;;\n  esac`,
+      `  case "$name" in\n    ${a} | ${b}) ${off.replace('true', 'true --env PORT=1')} ;;\n  esac`,
+      `  case "$name" in\n    ${a} | ${b}) options=(--env PORT=1) ;;\n  esac`,
       '',
     ]) {
-      expect(checkOnlyWorkerGetsTelemetryOff(withOptions(fill)), fill).not.toEqual([]);
+      expect(checkOnlyWorkersGetTelemetryOff(withOptions(fill)), fill).not.toEqual([]);
     }
-    expect(checkOnlyWorkerGetsTelemetryOff(D7_JOB_SCRIPT)).not.toEqual([]);
+    expect(checkOnlyWorkersGetTelemetryOff(D7_JOB_SCRIPT)).not.toEqual([]);
   });
 
   it('rejects the jobs alone, a command written by hand, and no expected error', () => {
-    expect(checkWorkerCommandRead(D7_JOB_SCRIPT)).not.toEqual([]);
-    expect(
-      checkWorkerCommandRead(`${withWorker}command=(--import tsx ${WORKER_FILE})\n`),
-    ).not.toEqual([]);
-    expect(checkJobErrors(D7_JOB_SCRIPT, expected)).not.toEqual([]);
+    for (const worker of WORKERS) {
+      expect(checkWorkerCommandRead(D7_JOB_SCRIPT, worker)).not.toEqual([]);
+      const byHand = `${withWorkers}command=(--import tsx ${worker.file})\n`;
+      expect(checkWorkerCommandRead(byHand, worker)).not.toEqual([]);
+    }
+    expect(checkJobErrors(withWorkers, expected)).toEqual([]);
+    expect(checkJobErrors(D7_JOB_SCRIPT, expected)).toHaveLength(WORKERS.length);
   });
 });

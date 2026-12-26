@@ -30,6 +30,7 @@
     "@tanstack/react-router": "1.170.46",
     "@tayzu/catalog": "workspace:*",
     "@tayzu/integrations": "workspace:*",
+    "@tayzu/workflows": "workspace:*",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "cmdk": "1.1.1",

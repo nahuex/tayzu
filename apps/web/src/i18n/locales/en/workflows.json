@@ -1,0 +1,228 @@
+{
+  "title": "Workflows",
+  "description": "Tasks that your organization automated.",
+  "loading": "Loading...",
+  "cancel": "Cancel",
+  "someoneElse": "someone else",
+  "list": {
+    "more": "Show more",
+    "new": "New workflow",
+    "empty": {
+      "member": "There are no workflows that you can run.",
+      "administrator": "There are no workflows yet."
+    },
+    "startsBy": {
+      "manual": "Starts by hand",
+      "event": "Starts when an entity changes",
+      "schedule": "Starts on a schedule"
+    },
+    "notPublished": "Not published",
+    "lastProblem": "Last problem"
+  },
+  "runs": {
+    "recent": "Recent runs",
+    "title": "Runs",
+    "empty": "Nothing has run yet.",
+    "more": "Show older runs"
+  },
+  "launch": {
+    "title": "Run",
+    "submit": "Run",
+    "byItself": "It starts by itself.",
+    "confirm": {
+      "title": "Run {{title}}?",
+      "description": "It starts now, with your name."
+    },
+    "error": {
+      "server": "It could not be started. Try again later.",
+      "invalid": "Some values are not valid.",
+      "tooLarge": "The values are too large.",
+      "queueFull": "Too many runs are waiting. Try again in some minutes.",
+      "tooMany": "Too many workflows were started. Wait a minute.",
+      "notAvailable": "This workflow is not available any more."
+    }
+  },
+  "input": {
+    "required": "{{title}} (required)",
+    "choose": "Choose…",
+    "clear": "Clear",
+    "clearNamed": "Clear {{title}}",
+    "remove": "Remove {{title}}",
+    "hint": {
+      "list": "One in each line.",
+      "object": "In JSON."
+    },
+    "error": {
+      "required": "This is required.",
+      "invalid": "This value is not valid."
+    }
+  },
+  "search": {
+    "label": "Search by name or identifier",
+    "results": "Results",
+    "loading": "Searching...",
+    "empty": "Nothing matches.",
+    "more": "There are more that match. Keep typing to find them.",
+    "error": "The search failed. Try again later."
+  },
+  "definition": {
+    "title": "Definition",
+    "label": "Definition (JSON)",
+    "version": "Version {{version}}",
+    "lastProblem": "Last problem, in {{trigger}}, {{date}}: {{reason}}",
+    "skipped_one": "{{count}} change was skipped because it was too old.",
+    "skipped_other": "{{count}} changes were skipped because they were too old.",
+    "save": "Save",
+    "create": "Create",
+    "saved": "Saved.",
+    "leave": "The changes in the definition are lost.",
+    "loadSaved": "Load the saved version",
+    "fault": {
+      "syntax": "Line {{line}}: this is not valid JSON.",
+      "refused": "Line {{line}}: this is not accepted.",
+      "whole": "The definition is not accepted."
+    },
+    "error": {
+      "save": "The definition could not be saved. Try again later.",
+      "conflict": "Someone else changed this workflow while you were editing. Your changes were not saved. Loading the saved version replaces what you wrote.",
+      "limit": "The definition is too large, or your organization has too many workflows.",
+      "taken": "There is already a workflow with this identifier."
+    }
+  },
+  "delete": {
+    "open": "Delete",
+    "title": "Delete {{title}}?",
+    "description": "Its runs are deleted too. What they wrote stays in the catalog.",
+    "error": {
+      "server": "It could not be deleted. Try again later.",
+      "inUse": "It has runs that have not ended. Unpublish its triggers and wait for them."
+    }
+  },
+  "run": {
+    "state": {
+      "queued": "In the queue",
+      "running": "Running",
+      "waiting": "Waiting for a report",
+      "succeeded": "Succeeded",
+      "failed": "Failed"
+    },
+    "startedBy": {
+      "person": "Started by {{name}}",
+      "event": "Started by a change in the catalog",
+      "schedule": "Started by a schedule"
+    },
+    "created": "Created",
+    "started": "Started",
+    "ended": "Ended",
+    "failed": "It failed: {{reason}}",
+    "failedAt": "It failed at {{node}}: {{reason}}",
+    "steps": "Steps",
+    "noSteps": "No step has started yet.",
+    "inputs": "Inputs",
+    "values": "Values",
+    "output": "Output"
+  },
+  "step": {
+    "state": {
+      "started": "Running",
+      "waiting": "Waiting for a report",
+      "succeeded": "Succeeded",
+      "failed": "Failed"
+    },
+    "type": {
+      "CONDITION": "Condition",
+      "UPSERT_ENTITY": "Write an entity",
+      "WEBHOOK": "Send a request"
+    },
+    "request": "{{method}} {{host}}",
+    "answered": "{{method}} {{host}}, status {{status}}",
+    "outlet": "It went on by: {{outlet}}"
+  },
+  "secrets": {
+    "title": "Workflow secrets",
+    "description": "Values that a workflow sends in a request. Nobody can read them again.",
+    "notAvailable": "This environment cannot keep secrets.",
+    "empty": "There are no secrets yet.",
+    "updatedBy": "Updated by {{name}}, {{date}}",
+    "add": "Add a secret",
+    "name": "Name",
+    "value": "Value",
+    "save": "Save",
+    "saved": "{{name}} was saved.",
+    "deleted": "{{name}} was deleted.",
+    "replace": "Replace",
+    "replaceNamed": "Replace {{name}}",
+    "delete": "Delete",
+    "deleteNamed": "Delete {{name}}",
+    "deleteTitle": "Delete {{name}}?",
+    "deleteDescription": "Workflows cannot use it any more.",
+    "error": {
+      "name": "Start with a letter, and use letters, numbers, _ and - only.",
+      "value": "Use at least 8 characters.",
+      "limit": "The value is too large, or your organization has 100 secrets.",
+      "save": "The secret could not be saved. Try again later.",
+      "delete": "The secret could not be deleted. Try again later.",
+      "inUse": "A workflow uses it.",
+      "inUseBy": "The workflow {{workflow}} uses it."
+    }
+  },
+  "signature": {
+    "title": "Signature",
+    "description": "Each request is signed, so that its receiver knows that it comes from Tayzu.",
+    "none": "Requests go without a signature.",
+    "date": "The key is from {{date}}.",
+    "create": "Create the key",
+    "replace": "Replace the key",
+    "replaceTitle": "Replace the key?",
+    "replaceDescription": "Receivers that have the old key will refuse the requests until they have the new one.",
+    "once": "Copy this key now. It is not shown again.",
+    "copy": "Copy",
+    "copied": "Copied.",
+    "copyFailed": "It could not be copied. Select it and copy it.",
+    "done": "Done",
+    "error": "The key could not be created. Try again later."
+  },
+  "error": {
+    "load": "The workflows could not be loaded. Try again later.",
+    "loadOne": "The workflow could not be loaded. Try again later.",
+    "loadDefinition": "The definition could not be loaded. Try again later.",
+    "loadRuns": "The runs could not be loaded. Try again later.",
+    "loadRun": "The run could not be loaded. Try again later.",
+    "loadSecrets": "The secrets could not be loaded. Try again later.",
+    "forbidden": "You do not have permission to do this.",
+    "notFound": "This no longer exists.",
+    "busy": "Someone else changed this at the same time. Try again.",
+    "rateLimited": "Too many requests. Wait a moment and try again."
+  },
+  "unknownReason": "Something went wrong.",
+  "reason": {
+    "address_refused": "The address of the request is not allowed.",
+    "blueprint_not_found": "The blueprint does not exist.",
+    "chain_too_long": "Too many workflows started one another.",
+    "condition_failed": "The condition could not be evaluated.",
+    "condition_timeout": "The condition took too long.",
+    "definition_invalid": "The definition of the workflow is not valid.",
+    "entity_conflict": "The entity kept changing at the same time.",
+    "entity_forbidden": "The workflow may not write this entity.",
+    "entity_invalid": "The entity does not fit its blueprint.",
+    "entity_locked": "The entity is locked.",
+    "expression_failed": "An expression failed.",
+    "expression_timeout": "An expression took too long.",
+    "http_status": "The receiver answered with an error.",
+    "internal_error": "Something failed in Tayzu. Try again later.",
+    "interrupted": "It was interrupted, and it is not known whether it finished.",
+    "output_invalid": "The output is not valid.",
+    "output_too_large": "The output is too large.",
+    "reported_failure": "The receiver reported that it failed.",
+    "request_failed": "The request could not be sent.",
+    "request_invalid": "The request is not valid.",
+    "request_timeout": "The receiver took too long to answer.",
+    "request_too_large": "The request is too large.",
+    "response_too_large": "The answer of the receiver is too large.",
+    "secret_not_found": "A secret that it uses does not exist.",
+    "secret_not_opened": "A secret that it uses could not be opened. Replace it.",
+    "target_not_found": "A related entity does not exist.",
+    "timeout": "No report arrived in time.",
+    "worker_died": "The run was interrupted twice."
+  }
+}

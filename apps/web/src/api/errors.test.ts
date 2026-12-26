@@ -279,6 +279,10 @@ describe('the error model (design D4)', () => {
     it.each([
       ['INTEGRATION_CONNECTION_REFUSED', 403, 'forbidden'],
       ['INTEGRATION_NOT_AVAILABLE', 409, 'conflict'],
+      // 006 design D12.
+      ['WORKFLOW_QUEUE_FULL', 409, 'conflict'],
+      ['WORKFLOW_IN_USE', 409, 'conflict'],
+      ['WORKFLOW_NOT_AVAILABLE', 409, 'conflict'],
     ] as const)('maps %s (%i) to %s, with a code of its own', async (code, status, kind) => {
       const failure = await catalogRejection(() =>
         Promise.resolve(jsonResponse(status, errorBody(code, status, {}))),

@@ -4,17 +4,61 @@
  * the entities it wrote.
  * The other exports of `service/pipeline.ts` stay inside this package.
  */
-export { defineCatalogOperation, PLAN_AUTHORIZED } from './service/pipeline.js';
+export {
+  defineCatalogOperation,
+  emitAuditMutationLog,
+  PLAN_AUTHORIZED,
+} from './service/pipeline.js';
+export {
+  deleteReservedEntity,
+  type ReservedEntity,
+  type ReservedEntityResult,
+  upsertReservedEntity,
+} from './service/reserved-entities.js';
 export type {
   AuthorizationDeclaration,
   CatalogOperationHandlerParams,
   CatalogOperationResult,
   DefineCatalogOperationOptions,
 } from './service/pipeline.js';
+export { callerMay, callerMayEach } from './service/caller-may.js';
+export {
+  BlueprintNotFoundError,
+  type EntityRef,
+  type EntityToWrite,
+  type EntityWriter,
+  findEntity,
+  isOwn,
+  type MissingTargets,
+  writeEntity,
+  type WriteProblem,
+  type WriteResult,
+} from './service/write-entity.js';
 export { withApiErrors } from './api/errors.js';
 export type { CatalogContext } from './domain/context.js';
-export { invalidField, limitExceeded, parseObject } from './domain/customization-document.js';
-export { withIssuePaths } from './domain/errors.js';
+export {
+  invalidField,
+  isIconName,
+  isReadableText,
+  limitExceeded,
+  parseLabel,
+  parseObject,
+} from './domain/customization-document.js';
+export {
+  OWNER_TEAM_RELATION,
+  parseBlueprintIdentifier,
+  parsePropertyIdentifier,
+  TEAM_BLUEPRINT_IDENTIFIER,
+} from './domain/identifiers.js';
+export { compileEntityValidator } from './domain/entity-validator.js';
+export { parsePropertyDefinition, type PropertyDefinition } from './domain/property-schema.js';
+export {
+  type CatalogErrorIssue,
+  isAuthorizationError,
+  isCatalogError,
+  withIssuePaths,
+} from './domain/errors.js';
 export { decodeCursor, encodeCursor, invalidCursor, UUID_PATTERN } from './domain/pagination.js';
+export { readBlueprintIdentifiers } from './persistence/blueprints-repository.js';
 export { pgErrorInfo, UNIQUE_VIOLATION_SQLSTATE } from './persistence/db-errors.js';
 export { readEntityIds, type ReadEntityIdsParams } from './persistence/entities-repository.js';

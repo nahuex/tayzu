@@ -37,8 +37,14 @@ import type { ActorType } from './context.js';
 const RESERVED_IDENTIFIER = '_workflow';
 const NON_RESERVED_IDENTIFIER = 'service';
 
-const NON_SYSTEM_ACTOR_TYPES: readonly ActorType[] = ['user', 'agent', 'integration'];
-const ALL_ACTOR_TYPES: readonly ActorType[] = ['user', 'agent', 'integration', 'system'];
+const NON_SYSTEM_ACTOR_TYPES: readonly ActorType[] = ['user', 'agent', 'integration', 'workflow'];
+const ALL_ACTOR_TYPES: readonly ActorType[] = [
+  'user',
+  'agent',
+  'integration',
+  'system',
+  'workflow',
+];
 const WRITE_OPERATIONS: readonly ReservedOperationKind[] = ['blueprint_write', 'entity_write'];
 
 function actor(type: ActorType): { type: ActorType; id: string } {

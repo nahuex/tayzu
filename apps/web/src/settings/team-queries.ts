@@ -23,6 +23,18 @@ type Rule = Readonly<Record<string, unknown>>;
 
 const all = (rules: readonly Rule[]) => ({ combinator: 'and', rules });
 
+/** The entities whose title or identifier has `text`. `undefined` without a text. */
+export function namedFilter(text: string): Rule | undefined {
+  const value = text.trim();
+  if (value === '') return undefined;
+  const rules = ['$title', '$identifier'].map((property) => ({
+    property,
+    operator: 'contains',
+    value,
+  }));
+  return { combinator: 'or', rules };
+}
+
 export function teamQuery(apiClient: Pick<ApiClient, 'entities'>, team: string) {
   return queryOptions({
     queryKey: ['entities', 'get', { blueprint: TEAM_BLUEPRINT, entity: team }],
@@ -93,13 +105,9 @@ export function useMembers(team: string): PagedEntities {
  * out the others, so that nobody is lost between pages.
  */
 export function usePeopleToAdd(team: string, text: string, enabled: boolean) {
-  const value = text.trim();
-  const isNamed = {
-    combinator: 'or',
-    rules: ['$title', '$identifier'].map((property) => ({ property, operator: 'contains', value })),
-  };
+  const named = namedFilter(text);
   const filter = all([
-    ...(value === '' ? [] : [isNamed]),
+    ...(named === undefined ? [] : [named]),
     { relation: 'teams', operator: '!=', value: team },
     { property: 'status', operator: '!=', value: 'Disabled' },
     { property: 'accountKind', operator: '!=', value: 'service' },

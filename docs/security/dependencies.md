@@ -112,7 +112,8 @@ digest in `scripts/ci/Dockerfile.images`:
 - **Baseline scan** of the running API, through the pinned
   `zaproxy/action-baseline`.
 - **API scan** of `openapi/catalog.openapi.json`, then of
-  `openapi/integrations.openapi.json` (`004` design D9), then a
+  `openapi/integrations.openapi.json` (`004` design D9) and
+  `openapi/workflows.openapi.json` (`006` design D12), then a
   last pass over `openapi/identity.openapi.json` (`046` design D13, I2).
   All are passive (`-S`); active DAST belongs to `022`. Each document goes
   through `scripts/ci/dast-openapi.ts`, which drops the excluded operations
@@ -533,9 +534,9 @@ plugin makes, instead of a hand-written RFC 6238 implementation.
 
 ## jq (`jq-wasm`)
 
-`@tayzu/integrations` evaluates the jq expressions of a mapping with `jq-wasm` 3.0.0-jq-1.8.2
-([ADR-0012](../adr/0012-jq-instead-of-jsonata.md), `004` design D3 and D4). Pinned, because its version names
-the jq that it holds.
+`@tayzu/expressions` evaluates the jq of mappings and workflows with `jq-wasm` 3.0.0-jq-1.8.2
+([ADR-0012](../adr/0012-jq-instead-of-jsonata.md), `004` design D3 and D4, `006` design D8). Pinned, because its
+version names the jq that it holds.
 
 - **License**: MIT, and jq itself is MIT. No dependencies, no install script, no native binary: jq 1.8.2 compiled
   to WebAssembly.
@@ -544,7 +545,7 @@ the jq that it holds.
 - **Advisories of jq do not reach `pnpm audit`**, which only knows the package. Each quarterly review also reads
   <https://github.com/jqlang/jq/security/advisories>.
 - **Containment is ours**, not the package's: a worker thread with a limit of time and of output, and a list of
-  functions that a mapping cannot use.
+  functions that an expression cannot use.
 
 ## Web app dependencies (`003-catalog-ui-core`)
 

@@ -10,6 +10,8 @@ import { ConfirmDialog } from './confirm-dialog.js';
 
 export function LeaveGuard(props: {
   readonly hasChanges: boolean;
+  /** What is lost. */
+  readonly description: string;
   readonly fallbackFocus: RefObject<HTMLElement | null>;
 }): React.JSX.Element | null {
   const { t } = useTranslation('common');
@@ -22,7 +24,7 @@ export function LeaveGuard(props: {
   return (
     <ConfirmDialog
       title={t('integrations.leave.title')}
-      description={t('integrations.leave.description')}
+      description={props.description}
       confirm={t('integrations.leave.confirm')}
       cancel={t('integrations.leave.stay')}
       onConfirm={blocker.proceed}

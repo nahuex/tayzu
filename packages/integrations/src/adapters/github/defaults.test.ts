@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 5.5 of openspec/changes/004-integrations-sdk-core (design D1, D3): the
+ * Unit tests for task 5.5 of openspec/changes/archive/2026-12-26-004-integrations-sdk-core (design D1, D3): the
  * default blueprints and mapping, over the objects that the adapter reads from the stub.
  *
  * Blueprints and entities are checked with the catalog's own validation. The spec names what a

@@ -1,5 +1,5 @@
 /**
- * Unit tests for tasks 3.1 and 3.2 of openspec/changes/004-integrations-sdk-core (design D3, D4):
+ * Unit tests for tasks 3.1 and 3.2 of openspec/changes/archive/2026-12-26-004-integrations-sdk-core (design D3, D4):
  * what a mapping may have, its limits, and the functions of jq that are not allowed.
  *
  * Assumed API: `parseMapping(input: unknown, { kinds }): Mapping` of `./parse.js`, which throws a

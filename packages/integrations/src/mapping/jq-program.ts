@@ -2,16 +2,11 @@
  * The jq program of a resource, and the entities that its results are (004 design D3). The names
  * of properties and relations never enter the program: a result is found by its position.
  */
+import type { EntityToWrite } from '@tayzu/catalog/pipeline';
+
 import { type Expression, type MappingResource, type NamedExpression } from './parse.js';
 
-export interface MappedEntity {
-  readonly identifier: string;
-  readonly title?: string;
-  readonly blueprint: string;
-  /** `null` removes the property from the entity. */
-  readonly properties: Readonly<Record<string, unknown>>;
-  readonly relations: Readonly<Record<string, string | readonly string[] | null>>;
-}
+export type MappedEntity = EntityToWrite;
 
 export interface MappingProblem {
   /** The part of the mapping, or `object` for the whole object. It never has a value. */
@@ -36,11 +31,6 @@ type Results = readonly unknown[] | null;
 
 /** What the program gives for an object: its selector, its items, and a row for each entity. */
 type ProgramOutput = readonly [selector: Results, items: Results, rows: readonly Results[][]];
-
-/** Compiles `code` and runs nothing. Without `empty |`, jq drops an unused `def` unchecked. */
-export function compileOnly(code: string): string {
-  return `empty | (${code}\n)`;
-}
 
 function resultsOf({ code }: Expression): string {
   return `(try [limit(2; (${code}\n))] catch null)`;

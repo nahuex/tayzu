@@ -30,6 +30,7 @@
  *
  * `./config.js` and `docs/security/secrets.md` do not exist.
  */
+import { generateKeyPairSync } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { isIPv6 } from 'node:net';
@@ -2719,4 +2720,21 @@ describe('no window outlives the prune age (046 task 10.8, design D12, b4)', () 
       expect(vi.mocked(createPool)).not.toHaveBeenCalled();
     });
   });
+});
+
+describe('What each process receives (006 task 10.1)', () => {
+  it.each(['WORKFLOW_SECRETS_PRIVATE_KEY', 'WORKFLOW_SECRETS_PRIVATE_KEY_PREVIOUS'])(
+    'the API does not start with %s, which is only of the worker of workflows',
+    (name) => {
+      const { privateKey } = generateKeyPairSync('rsa', {
+        modulusLength: 3072,
+        publicKeyEncoding: { type: 'spki', format: 'pem' },
+        privateKeyEncoding: { type: 'pkcs8', format: 'pem' },
+      });
+      const { message } = thrown(() => loadConfig(env({ [name]: privateKey })));
+
+      expect(message.match(/WORKFLOW_\w+/g)).toEqual([name]);
+      expect(message).not.toContain('PRIVATE KEY-----');
+    },
+  );
 });

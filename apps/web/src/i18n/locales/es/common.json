@@ -3,14 +3,17 @@
   "skipToContent": "Saltar al contenido principal",
   "signOut": "Cerrar sesión",
   "nav": {
-    "catalog": "Catálogo"
+    "catalog": "Catálogo",
+    "automation": "Automatización",
+    "workflows": "Workflows"
   },
   "search": {
     "open": "Buscar"
   },
   "userMenu": {
     "label": "Menú de usuario",
-    "setUpMfa": "Configurar la autenticación de dos factores"
+    "setUpMfa": "Configurar la autenticación de dos factores",
+    "workflowSecrets": "Secretos de workflows"
   },
   "role": {
     "owner": "Propietario",

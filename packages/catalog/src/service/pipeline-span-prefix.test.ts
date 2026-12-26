@@ -104,6 +104,22 @@ describe('the name of the span of an operation (004 task 2.6)', () => {
     });
   });
 
+  /** 006 task 2.6: the operations of the workflows and of their secrets. */
+  it.each(['workflows', 'workflowSecrets'] as const)('is %s.<name> too', async (spanPrefix) => {
+    const operation = defineCatalogOperation<undefined, string | undefined>({
+      ...unused,
+      name: NAME,
+      spanPrefix,
+      authorization: PLAN_AUTHORIZED,
+      compose: activeSpanId,
+    });
+
+    await operation(context, undefined);
+    await harness.forceFlush();
+
+    expect(spanNames()).toEqual([`${spanPrefix}.${NAME}`]);
+  });
+
   it('is catalog.<name> with no prefix', async () => {
     const operation = defineCatalogOperation<undefined, string | undefined>({
       ...unused,

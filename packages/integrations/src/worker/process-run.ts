@@ -1,5 +1,7 @@
 /** One full sync, from the queue to its report (004 design D5, D7, D9). */
+import type { EntityWriter } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
+import { type Lease, type TurnResult, withLease } from '@tayzu/db/worker';
 
 import { type SourceAdapter, SourceError } from '../adapters/types.js';
 import type { Evaluator } from '../mapping/evaluator.js';
@@ -8,14 +10,11 @@ import {
   selectMappingState,
 } from '../persistence/integrations-repository.js';
 import type { Pool } from '../queue/database.js';
-import { type Lease, withLease } from '../queue/lease.js';
 import { type FinalState, type Queue, type RunToDo, saveReport } from '../queue/queue.js';
 import { runFullSync, type RunReport } from '../sync/full-sync.js';
 import { toStoredReport } from '../sync/report.js';
-import type { EntityWriter } from '../sync/write-entity.js';
 import { entityCounter, observeRun } from '../telemetry/instruments.js';
 import { loadIntegration } from './load-integration.js';
-import type { TurnResult } from './loop.js';
 
 /** What a turn needs, for a run and for a batch of events. */
 export interface TurnOptions {
