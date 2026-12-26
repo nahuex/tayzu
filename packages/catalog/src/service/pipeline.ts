@@ -201,6 +201,20 @@ export interface AuthorizationDeclaration {
  */
 export const PLAN_AUTHORIZED = { mode: 'plan' } as const;
 
+/**
+ * Declares an operation over a list, that asks Cerbos for each item inside and says nothing of
+ * those that the caller may not use (056 design D1). As explicit and mandatory as the others.
+ */
+export const CHECKED_INSIDE = { mode: 'inside' } as const;
+
+/**
+ * Mandatory (design Q27): what the pipeline checks before the transaction. Receives the
+ * still-untrusted input, so it must read it defensively.
+ */
+type OperationAuthorization<Input> =
+  | ((params: { readonly ctx: CatalogContext; readonly input: Input }) => AuthorizationDeclaration)
+  | typeof PLAN_AUTHORIZED;
+
 interface CommonOperationOptions<Input> {
   /** For example `'entity.upsert'`: span `catalog.entity.upsert`, attribute value `'entity.upsert'`. */
   readonly name: string;
@@ -210,16 +224,6 @@ interface CommonOperationOptions<Input> {
   readonly pool: Pool;
   /** The Cerbos client the authorization stage calls (design Q27). */
   readonly authz: CerbosClient;
-  /**
-   * Mandatory (design Q27): what the pipeline checks before the transaction.
-   * Receives the still-untrusted input, so it must read it defensively.
-   */
-  readonly authorization:
-    | ((params: {
-        readonly ctx: CatalogContext;
-        readonly input: Input;
-      }) => AuthorizationDeclaration)
-    | typeof PLAN_AUTHORIZED;
   /**
    * Optional (003 design D5): checks the still-untrusted input before
    * authorization and the tenant transaction, so a rejected input makes no
@@ -280,8 +284,13 @@ interface CommonOperationOptions<Input> {
 
 /** What the operation does once it is authorized: exactly one of the two. */
 type OperationBody<Input, Output> =
-  | { readonly handler: CatalogOperationHandler<Input, Output>; readonly compose?: undefined }
   | {
+      readonly authorization: OperationAuthorization<Input>;
+      readonly handler: CatalogOperationHandler<Input, Output>;
+      readonly compose?: undefined;
+    }
+  | {
+      readonly authorization: OperationAuthorization<Input> | typeof CHECKED_INSIDE;
       readonly handler?: undefined;
       /**
        * For an operation made of other operations, each with its own transaction (053

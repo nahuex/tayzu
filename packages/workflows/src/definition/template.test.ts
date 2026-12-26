@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 3.3 of openspec/changes/006-workflow-engine-core (design D8, D11 and the
+ * Unit tests for task 3.3 of openspec/changes/archive/2026-12-26-006-workflow-engine-core (design D8, D11 and the
  * requirement "Expressions of a workflow are contained"), with the real jq of `@tayzu/expressions`.
  */
 import { ExpressionError, createJqRunner, type JqRunner } from '@tayzu/expressions';

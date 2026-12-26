@@ -185,6 +185,7 @@ catalog error code, or to `internal` for unexpected errors.
 | `catalog.entity.get`                    | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`                                                                                                                           | —                                             |
 | `catalog.entity.list`                   | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.page.size`, `tayzu.catalog.sort.field`, `tayzu.catalog.sort.order`                                                                           | `tayzu.catalog.result.count`                  |
 | `catalog.entity.search`                 | operation | `tayzu.catalog.search.query_length`, `tayzu.catalog.page.size`                                                                                                                                    | `tayzu.catalog.result.count`                  |
+| `catalog.entity.compare`                | operation | `tayzu.catalog.compare.count`                                                                                                                                                                     | `tayzu.catalog.compare.unchanged`             |
 | `catalog.entity.query`                  | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.page.size`, `tayzu.catalog.sort.field`, `tayzu.catalog.sort.order`, `tayzu.catalog.filter.rule.count`, `tayzu.catalog.filter.relation.count` | `tayzu.catalog.result.count`                  |
 | `catalog.entity.delete`                 | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.detach_references`                                                                                        | `tayzu.catalog.detached.count`                |
 | `catalog.entity.status.write`           | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.status.source`                                                                                            | `tayzu.catalog.relation.target.count`         |
@@ -218,6 +219,10 @@ as `tayzu.catalog.page.size`, and the number of results as
 `tayzu.catalog.result.count`, which is 0 when the authorization plan denies
 everything. A rejected search records the first two too. The query text and the
 titles of the results never reach any signal.
+
+`catalog.entity.compare` is of the syncs, and no route has it. It says how many entities
+it compared and how many a write would leave as they are, never which ones. An entity
+that it calls unchanged has no span of its own.
 
 `catalog.entity.query` records its sort as the list does, and the size of its
 filter: the number of rules, groups included, as

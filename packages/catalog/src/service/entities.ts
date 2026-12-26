@@ -87,6 +87,11 @@ import {
   loadEntityAuthzAttributesByIds,
   newEntityAuthzAttributes,
 } from './entity-authz-attributes.js';
+import {
+  type CompareEntitiesInput,
+  type CompareEntitiesOutput,
+  defineEntityCompare,
+} from './entity-compare.js';
 import { planEntityList } from './entity-list-plan.js';
 import {
   buildEntityOutput,
@@ -244,6 +249,11 @@ export interface CreateEntityServiceOptions {
   readonly ownership?: EntityOwnershipOptions;
   /** The share of the database that `entities.query` gets (005 design D5). */
   readonly query?: EntityQueryOptions;
+  /**
+   * A deadlock that ends `create`, `upsert` or `delete` is `CATALOG_VERSION_CONFLICT`, for a caller
+   * that tries again (053 design D4; 056 D2). Otherwise it is an internal error.
+   */
+  readonly deadlockIsConflict?: boolean;
 }
 
 /** For the services of this package only: not exported from it, and never read from an input. */
@@ -257,11 +267,6 @@ interface InternalEntityServiceOptions {
     /** Who a refusal is for: it names only what they may see. */
     readonly refusalReader: CatalogContext;
   };
-  /**
-   * A deadlock that ends `upsert` or `delete` is `CATALOG_VERSION_CONFLICT`, for a caller
-   * that tries again (053 design D4). Otherwise it is an internal error.
-   */
-  readonly deadlockIsConflict?: boolean;
 }
 
 interface InternalUpsertOutput {
@@ -290,6 +295,11 @@ export interface EntityService {
     input: WriteEntityStatusInput,
   ) => Promise<EntityOutput>;
   readonly get: (rawContext: unknown, input: GetEntityInput) => Promise<EntityOutput>;
+  /** Which of these a write would leave as they are (056 design D1). No route of the API has it. */
+  readonly compare: (
+    rawContext: unknown,
+    input: CompareEntitiesInput,
+  ) => Promise<CompareEntitiesOutput>;
   readonly list: (rawContext: unknown, input: ListEntitiesInput) => Promise<ListEntitiesOutput>;
   readonly query: (rawContext: unknown, input: QueryEntitiesInput) => Promise<ListEntitiesOutput>;
   readonly search: (
@@ -1306,11 +1316,10 @@ export function createEntityService(options: CreateEntityServiceOptions): Entity
 
 export function createInternalEntityService(
   options: CreateEntityServiceOptions,
-  { upsertMustExist = false, deletion, deadlockIsConflict = false }: InternalEntityServiceOptions,
+  { upsertMustExist = false, deletion }: InternalEntityServiceOptions,
 ): InternalEntityService {
-  const { pool, authz } = options;
+  const { pool, authz, ownership, deadlockIsConflict = false } = options;
   const limits = options.limits ?? defaultCatalogLimits;
-  const { ownership } = options;
   const loadEntityAttributes = (params: {
     readonly ctx: CatalogContext;
     readonly client: PoolClient;
@@ -1329,6 +1338,7 @@ export function createInternalEntityService(
     name: 'entity.create',
     pool,
     authz,
+    ...(deadlockIsConflict && { mapError: deadlockAsConflict }),
     loadAttributes: ({ ctx, client, input }) =>
       newEntityAuthzAttributes({ ctx, input, ownership, withClient: (read) => read(client) }),
     authorization: ({ input }) => ({
@@ -1901,5 +1911,18 @@ export function createInternalEntityService(
     },
   });
 
-  return { create, upsert, writeStatus, get, list, query, search, delete: doDelete, listRelated };
+  const compare = defineEntityCompare({ pool, authz, limits, ownership });
+
+  return {
+    create,
+    upsert,
+    writeStatus,
+    get,
+    compare,
+    list,
+    query,
+    search,
+    delete: doDelete,
+    listRelated,
+  };
 }

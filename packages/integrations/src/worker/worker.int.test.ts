@@ -842,10 +842,10 @@ describe('stopping', () => {
     expect(await ended(runId)).toMatchObject({ state: 'succeeded' });
   });
 
-  it('waits for the write that is under way, and starts no other', async () => {
+  it('waits for the writes that are under way, and starts no other', async () => {
     const { tenant, github, addRepository } = await connected();
-    addRepository('api');
-    addRepository('web');
+    // More than the four that are written at once (056 design D2).
+    for (const name of ['api', 'web', 'docs', 'jobs', 'site', 'data']) addRepository(name);
     const write = gate();
     openAtTheEnd(write);
     let writes = 0;
@@ -868,8 +868,8 @@ describe('stopping', () => {
     write.open();
     await stopping;
 
-    expect(writes).toBe(1);
-    expect(await tenant.events()).toHaveLength(1);
+    expect(writes).toBe(4);
+    expect(await tenant.events()).toHaveLength(4);
     expect(await world.db.runRow(runId)).toMatchObject({ state: 'queued' });
   });
 

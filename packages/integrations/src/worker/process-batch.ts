@@ -17,7 +17,7 @@ export async function processBatch(batch: EventBatch, options: TurnOptions): Pro
   const { kind } = integration.adapter;
   const observe = eventObserver({ tenantId: batch.tenantId, kind });
   let result: TurnResult = 'worked';
-  const evaluator = evaluatorFactory();
+  const evaluator = evaluatorFactory(batch.tenantId);
   try {
     await processEvents(batch, {
       queue: {

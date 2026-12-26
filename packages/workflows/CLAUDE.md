@@ -2,7 +2,7 @@
 
 Workflows: the definition, the engine that runs it, the triggers, the nodes and
 the secrets. Global rules are in the root `CLAUDE.md`. The design is
-`openspec/changes/006-workflow-engine-core/design.md` (D1 to D14) and the
+`openspec/changes/archive/2026-12-26-006-workflow-engine-core/design.md` (D1 to D14) and the
 behavior is `specs/workflows/spec.md` in the same change. When code and design
 disagree, stop and ask.
 

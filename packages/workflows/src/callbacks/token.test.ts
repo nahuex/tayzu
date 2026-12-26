@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 8.1 of openspec/changes/006-workflow-engine-core (design D10): "A token that is
+ * Unit tests for task 8.1 of openspec/changes/archive/2026-12-26-006-workflow-engine-core (design D10): "A token that is
  * not good", for each field of it. The format is not fixed here, only that its parts have a `.` between.
  */
 import { randomBytes } from 'node:crypto';

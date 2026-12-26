@@ -101,6 +101,13 @@ export const SPANS: readonly SpanContract[] = [
     conditionalAttributes: [],
   },
   {
+    // 056 design, Observability contract: how many, never which ones. A refused list has no answer.
+    name: 'catalog.entity.compare',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.compare.count'],
+    conditionalAttributes: ['tayzu.catalog.compare.unchanged'],
+  },
+  {
     name: 'catalog.entity.list',
     kind: 'operation',
     requiredAttributes: [

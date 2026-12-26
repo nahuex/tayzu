@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 5.1 of openspec/changes/006-workflow-engine-core (design D3): the scenarios of
+ * Unit tests for task 5.1 of openspec/changes/archive/2026-12-26-006-workflow-engine-core (design D3): the scenarios of
  * "The graph decides what runs" that need no database. A node that ends the run never gets here.
  */
 import { describe, expect, it } from 'vitest';

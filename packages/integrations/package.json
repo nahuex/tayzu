@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:unit": "vitest run --project \"*unit*\"",
+    "bench": "tsx src/sync/__fixtures__/bench.ts",
     "contract:generate": "tsx src/api/generate-contract.ts",
     "contract:check": "tsx src/api/check-contract.ts",
     "otel-smoke-check": "vitest run src/telemetry/otel-smoke-check.int.test.ts"

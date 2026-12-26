@@ -21,6 +21,9 @@ export interface EvaluateInput {
   readonly onStart?: (() => void) | undefined;
 }
 
+/** The objects of one call to jq. Most of a call is to start it (056 design D3). */
+const GROUP_SIZE = 50;
+
 /**
  * Of every runner of the process together. An expression of a tenant can take the 128 MiB of its
  * module, so a few at once would end the process, with the work of every other tenant.
@@ -66,6 +69,12 @@ export interface JqRunner {
 /** Compiles `code` and runs nothing. Without `empty |`, jq drops an unused `def` unchecked. */
 export function compileOnly(code: string): string {
   return `empty | (${code}\n)`;
+}
+
+function isCrash(error: unknown): boolean {
+  return (
+    error instanceof ExpressionError && (error.code === 'out_of_memory' || error.code === 'failed')
+  );
 }
 
 /** Two runners of one `owner`, a tenant, never evaluate at the same time. */
@@ -136,10 +145,25 @@ export function createJqRunner(owner: string | symbol = Symbol('runner')): JqRun
         () =>
           inPlace(owner, () => {
             onStart?.();
-            return request(
-              { type: 'evaluate', program, objects, maxObjectBytes, maxPageBytes: maxTotalBytes },
-              timeoutMs,
-            );
+            const until = performance.now() + timeoutMs;
+            const run = (groupSize: number, ms: number) =>
+              request(
+                {
+                  type: 'evaluate',
+                  program,
+                  objects,
+                  groupSize,
+                  maxObjectBytes,
+                  maxPageBytes: maxTotalBytes,
+                },
+                ms,
+              );
+            return run(GROUP_SIZE, timeoutMs).catch((error: unknown) => {
+              // The objects of a group share the memory of one call. The thread ended with it, so
+              // this is another one, and it has only the time that is left.
+              if (closed || objects.length < 2 || !isCrash(error)) throw error;
+              return run(1, Math.max(0, until - performance.now()));
+            });
           }),
       );
       if (reply.type !== 'evaluated') throw new ExpressionError('failed');

@@ -144,7 +144,8 @@ const BLUEPRINTS: readonly Omit<BlueprintInput, 'title'>[] = [
 export function openSyncWorld() {
   const pool = connect(databaseUrl()).$client;
   const owner = connectAsOwner(databaseUrl()).$client;
-  const entities = createEntityService({ pool, authz });
+  // As the worker has it (056 design D2).
+  const entities = createEntityService({ pool, authz, deadlockIsConflict: true });
   const blueprints = createBlueprintService({ pool, authz });
   const evaluator = createEvaluator();
 
@@ -282,6 +283,7 @@ export function openSyncWorld() {
   }
 
   return {
+    pool,
     entities,
     evaluator,
     newTenant,

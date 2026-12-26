@@ -23,7 +23,7 @@ export interface TurnOptions {
   readonly appPool: Pool;
   readonly sources: readonly SourceAdapter[];
   readonly entities: EntityWriter['entities'];
-  readonly evaluatorFactory: () => Pick<Evaluator, 'evaluate' | 'close'>;
+  readonly evaluatorFactory: (tenantId: string) => Pick<Evaluator, 'evaluate' | 'close'>;
   readonly leaseMs: number;
   readonly signal: AbortSignal;
   readonly beat: () => void;
@@ -80,7 +80,7 @@ async function syncAndFinish(
     const acceptDeletions = await asTenant((client) =>
       selectAcceptDeletions(client, tenantId, run.id),
     );
-    const evaluator = evaluatorFactory();
+    const evaluator = evaluatorFactory(tenantId);
     let report: RunReport;
     try {
       report = await runFullSync({

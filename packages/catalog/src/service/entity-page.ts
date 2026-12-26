@@ -25,6 +25,8 @@ import {
   selectEntitiesPage,
   selectEntityPageBound,
   selectRelationDefinitionsForSource,
+  type EntityEdgeRow,
+  selectRelationEdgesForEntities,
   selectRelationEdgesForEntity,
   type EntityRelationDefinitionById,
   type EntityRepositoryTx,
@@ -176,6 +178,24 @@ export async function loadEntityRelationBags(
     spec: assembleEntityRelationBag(edges, 'spec', relationDefs.byId),
     status: assembleEntityRelationBag(edges, 'status', relationDefs.byId),
   };
+}
+
+/** The relations of the spec of many entities, by internal id. One with no relation is not there. */
+export async function loadSpecRelationsByIds(
+  tx: EntityRepositoryTx,
+  tenantId: string,
+  entityIds: readonly string[],
+  relationDefs: LoadedRelationDefinitions,
+): Promise<ReadonlyMap<string, Record<string, string | string[]>>> {
+  const edges = new Map<string, EntityEdgeRow[]>();
+  for (const edge of await selectRelationEdgesForEntities(tx, tenantId, entityIds)) {
+    const own = edges.get(edge.source_entity_id);
+    if (own) own.push(edge);
+    else edges.set(edge.source_entity_id, [edge]);
+  }
+  return new Map(
+    [...edges].map(([id, own]) => [id, assembleEntityRelationBag(own, 'spec', relationDefs.byId)]),
+  );
 }
 
 export function buildStatusOutput(

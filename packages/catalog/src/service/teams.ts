@@ -175,8 +175,8 @@ export function createTeamService({
   const entities = createInternalEntityService({ pool, authz, limits }, { upsertMustExist: true });
   /** For the writes that are tried again. */
   const retriedEntities = createInternalEntityService(
-    { pool, authz, limits },
-    { upsertMustExist: true, deadlockIsConflict: true },
+    { pool, authz, limits, deadlockIsConflict: true },
+    { upsertMustExist: true },
   );
 
   /** One operation on the team that the field `teamField` of the input names. */
@@ -318,8 +318,8 @@ export function createTeamService({
     run: async (ctx, { team }) => {
       // One for each call, because a refusal depends on who asks.
       const deleting = createInternalEntityService(
-        { pool, authz, limits },
-        { deletion: { detaches: MEMBERSHIP, refusalReader: ctx }, deadlockIsConflict: true },
+        { pool, authz, limits, deadlockIsConflict: true },
+        { deletion: { detaches: MEMBERSHIP, refusalReader: ctx } },
       );
       // Not a reference violation: here it is the refusal of D5.
       const { detached } = await withRetries(isVersionConflict, () =>

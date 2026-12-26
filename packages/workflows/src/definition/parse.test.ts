@@ -1,5 +1,5 @@
 /**
- * Unit tests for tasks 3.1 and 3.4 of openspec/changes/006-workflow-engine-core (design D2, D5, D8, D9):
+ * Unit tests for tasks 3.1 and 3.4 of openspec/changes/archive/2026-12-26-006-workflow-engine-core (design D2, D5, D8, D9):
  * what a definition may have, its limits, and the names in it. The graph is in `graph.test.ts`.
  *
  * Assumed API: `parseDefinition(input: unknown): WorkflowDefinition`, `namesOf` and `expressionsOf` of

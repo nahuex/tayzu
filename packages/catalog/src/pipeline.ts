@@ -27,6 +27,7 @@ export {
   type EntityRef,
   type EntityToWrite,
   type EntityWriter,
+  compareEntities,
   findEntity,
   isOwn,
   type MissingTargets,

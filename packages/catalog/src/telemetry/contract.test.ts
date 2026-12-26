@@ -91,7 +91,7 @@ import {
   type SpanContract,
 } from './contract.js';
 
-/** Design.md, "Observability contract" -> the 33 spans table (16 from 001, 003's catalog.entity.search, the 10 of 047, 005's catalog.entity.query and the 5 of 053), transcribed verbatim. */
+/** Design.md, "Observability contract" -> the 34 spans table (16 from 001, 003's catalog.entity.search, the 10 of 047, 005's catalog.entity.query, the 5 of 053 and 056's catalog.entity.compare), transcribed verbatim. */
 const DESIGN_SPANS: readonly SpanContract[] = [
   {
     name: 'catalog.blueprint.create',
@@ -181,6 +181,13 @@ const DESIGN_SPANS: readonly SpanContract[] = [
       'tayzu.catalog.filter.relation.count',
       'tayzu.catalog.result.count',
     ],
+  },
+  {
+    // 056 design, Observability contract: how many, never which ones. A refused list has no answer.
+    name: 'catalog.entity.compare',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.compare.count'],
+    conditionalAttributes: ['tayzu.catalog.compare.unchanged'],
   },
   {
     name: 'catalog.entity.delete',
@@ -521,7 +528,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Spans', () => {
-    it('declares exactly the 33 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams), no more and no fewer', () => {
+    it('declares exactly the 34 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare), no more and no fewer', () => {
       expect(SPANS.map((span) => span.name).sort()).toEqual(
         DESIGN_SPANS.map((span) => span.name).sort(),
       );

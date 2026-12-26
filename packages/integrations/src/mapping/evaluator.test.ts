@@ -258,6 +258,40 @@ describe('an expression that fails for one object of a page (3.4)', () => {
   });
 });
 
+describe('a page in groups (056, 2.1)', () => {
+  it('A bad object in a group: a page gives the same as its objects one by one', async () => {
+    const jq = evaluator({ objectOutputBytes: 2000 });
+    const resource = resourceOf({
+      query: '.skip != true',
+      itemsToParse: '.items',
+      identifier: '"\\(.name)-\\(.item)"',
+      title: '.title',
+      properties: { text: '"x" * (.size // 1)', number: '.bad // "1" | tonumber' },
+    });
+    const kinds = [
+      { name: 'good', title: 'One', items: [1, 2] },
+      { name: 'bad', bad: MARKER, items: [1] },
+      { name: 'skipped', skip: true, items: [1] },
+      { name: 'large', size: 5000, items: [1] },
+      { name: 'no items', items: [] },
+      { name: 'not a list', items: 'one' },
+      { name: 'no title', items: [null] },
+    ];
+    const alone: Awaited<ReturnType<Evaluator['evaluate']>> = [];
+    for (const kind of kinds) alone.push(...(await jq.evaluate(resource, [kind])));
+    expect(alone.map(({ entities }) => entities.length)).toEqual([2, 0, 0, 0, 0, 0, 1]);
+    expect(alone.map(({ problems }) => problems.length)).toEqual([0, 1, 0, 1, 0, 1, 0]);
+
+    const times = Array.from({ length: 17 });
+    const page = await jq.evaluate(
+      resource,
+      times.flatMap(() => kinds),
+    );
+
+    expect(page).toEqual(times.flatMap(() => alone));
+  });
+});
+
 describe('Expressions of a tenant are contained (3.2)', () => {
   it('An expression that does not end: the page fails and the next one works', async () => {
     const jq = evaluator({ pageTimeoutMs: 1000 });

@@ -26,6 +26,8 @@ export interface Evaluator {
 
 export interface EvaluatorOptions {
   readonly limits?: Partial<MappingLimits>;
+  /** The tenant: two evaluators of one owner never evaluate at the same time (006 Q13). */
+  readonly owner?: string;
 }
 
 /** Every program to compile, with the path that is wrong when it does not. */
@@ -48,7 +50,7 @@ function readOutput(resource: MappingResource, output: JqObjectOutput): ObjectRe
 
 export function createEvaluator(options: EvaluatorOptions = {}): Evaluator {
   const limits: MappingLimits = { ...MAPPING_LIMITS, ...options.limits };
-  const jq = createJqRunner();
+  const jq = createJqRunner(options.owner);
 
   return {
     async check(mapping, signal) {

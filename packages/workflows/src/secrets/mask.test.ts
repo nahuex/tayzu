@@ -1,5 +1,5 @@
 /**
- * Unit tests for the masking of task 7.3 of openspec/changes/006-workflow-engine-core (design D11):
+ * Unit tests for the masking of task 7.3 of openspec/changes/archive/2026-12-26-006-workflow-engine-core (design D11):
  * "The receiver sends it back" and the forms of "A report sends it back".
  */
 import { describe, expect, it } from 'vitest';

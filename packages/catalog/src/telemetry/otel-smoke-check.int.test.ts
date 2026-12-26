@@ -1320,6 +1320,42 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       expectOnlyDeclaredAttributes(span);
     }
 
+    // entity.compare (056 task 3.3), which no route has: refused with more than 100, and then right.
+    const comparing = createEntityService({ pool, authz });
+    const comparedEntity = (identifier: string) => ({
+      blueprint: 'widget',
+      identifier,
+      properties: {},
+      relations: {},
+    });
+    const captureRefusedCompare = spanTracker(harness.spanExporter, 'catalog.entity.compare');
+    await expectCatalogErrorCode(
+      comparing.compare(hostContext, {
+        entities: Array.from({ length: 101 }, (_, index) => comparedEntity(`w-${String(index)}`)),
+      }),
+      'CATALOG_LIMIT_EXCEEDED',
+    );
+    const refusedCompareSpan = captureRefusedCompare();
+    expect(refusedCompareSpan.status.code).toBe(2 /* SpanStatusCode.ERROR */);
+    expect(refusedCompareSpan.attributes['error.type']).toBe('CATALOG_LIMIT_EXCEEDED');
+    expect(refusedCompareSpan.attributes['tayzu.catalog.compare.unchanged']).toBeUndefined();
+    expectOnlyDeclaredAttributes(refusedCompareSpan);
+
+    const [existing] = queried.items;
+    if (existing === undefined) throw new Error('unreachable: the search above found entities');
+    const captureCompare = spanTracker(harness.spanExporter, 'catalog.entity.compare');
+    const { results: compared } = await comparing.compare(hostContext, {
+      entities: [comparedEntity(existing.identifier), comparedEntity('nobody')],
+    });
+    expect(compared.map(({ outcome }) => outcome)).toEqual(['unchanged', 'unknown']);
+    const compareSpan = captureCompare();
+    expect(compareSpan.attributes).toMatchObject({
+      'tayzu.catalog.operation': 'entity.compare',
+      'tayzu.catalog.compare.count': 2,
+      'tayzu.catalog.compare.unchanged': 1,
+    });
+    expectOnlyDeclaredAttributes(compareSpan);
+
     // validation failed (entity-level: an entity property fails the
     // compiled Ajv schema), which also exercises catalog.entity.validate's
     // conditional tayzu.catalog.validation.issue.count.
@@ -1585,6 +1621,22 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
             attributes['error.type'] === errorType,
         ),
         `a duration of entity.query, ${outcome} ${String(errorType)}`,
+      ).toBe(true);
+    }
+
+    // 056 design, Observability contract: comparing is one operation of the duration.
+    for (const outcome of ['success', 'client_error']) {
+      expect(
+        allMetricDataPointAttributes(
+          harness.metricExporter,
+          'tayzu.catalog.operation.duration',
+        ).some(
+          (attributes) =>
+            attributes['tayzu.catalog.operation'] === 'entity.compare' &&
+            attributes['tayzu.tenant.id'] === tenantId &&
+            attributes['tayzu.catalog.outcome'] === outcome,
+        ),
+        `a duration of entity.compare, ${outcome}`,
       ).toBe(true);
     }
 
@@ -1947,6 +1999,46 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     ]) {
       expect(attributes, `required attribute ${key}`).toHaveProperty([key]);
     }
+  }, 60_000);
+
+  it('Comparing records no name, no value and no denial (056 task 3.3)', async () => {
+    const MARKER = 'compare-marker-5b1e';
+    const tenantId = randomTenantId();
+    const admin = ctx(tenantId);
+    await client.blueprints.create(teamDefinition(), { context: admin });
+    await client.blueprints.create(widgetDefinition(), { context: admin });
+    const spec = { properties: { name: MARKER }, relations: {} };
+    await client.entities.create(
+      { blueprint: 'widget', identifier: 'plain', title: MARKER, spec },
+      { context: admin },
+    );
+    const comparing = createEntityService({ pool, authz });
+    const entity = { blueprint: 'widget', title: MARKER, ...spec };
+    const denials = () =>
+      finishedLogRecords(harness.logExporter, 'catalog.security.authz_denied').filter(
+        ({ attributes }) => attributes['tayzu.tenant.id'] === tenantId,
+      );
+    const capture = spanTracker(harness.spanExporter, 'catalog.entity.compare');
+
+    const { results } = await comparing.compare(
+      { ...admin, principal: { roles: ['integration'] } },
+      {
+        entities: [
+          { ...entity, identifier: 'plain' },
+          { ...entity, identifier: `${MARKER}-gone` },
+        ],
+      },
+    );
+
+    expect(results).toEqual([{ outcome: 'unknown' }, { outcome: 'unknown' }]);
+    const { attributes } = capture();
+    expect(attributes).toMatchObject({
+      'tayzu.catalog.compare.count': 2,
+      'tayzu.catalog.compare.unchanged': 0,
+    });
+    // Whoever writes it next is refused, and that is what is recorded.
+    expect(denials()).toEqual([]);
+    expect(JSON.stringify([attributes, capture().events])).not.toContain(MARKER);
   }, 60_000);
 
   it('Free text never reaches telemetry (047 task 9.3)', async () => {

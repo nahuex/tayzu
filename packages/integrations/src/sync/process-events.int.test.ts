@@ -716,7 +716,8 @@ describe('a batch that goes back (design D7, Q15)', () => {
   describe('its time is over during an event', () => {
     const SEVERAL = {
       ...REPOSITORY_BY_NAME,
-      itemsToParse: '[range(3)]',
+      // More than the four that are written at once (056 design D2).
+      itemsToParse: '[range(6)]',
       identifier: '"\\(.name)-\\(.item)"',
     };
 
@@ -761,14 +762,14 @@ describe('a batch that goes back (design D7, Q15)', () => {
         },
       });
 
-      expect(await tenant.identifiers(REPOSITORY)).toEqual(['api-0']);
+      expect(await tenant.identifiers(REPOSITORY)).toEqual(['api-0', 'api-1', 'api-2', 'api-3']);
       await expectToGoBack(ids, startedAt);
       expect(onUnexpected).not.toHaveBeenCalled();
 
       clock.at = after(clock.at, LONG_WAIT_MS);
       await processNext(github);
       expect(await progressOf(ids)).toEqual(['done', 'done', 'done']);
-      expect(await tenant.identifiers(REPOSITORY)).toHaveLength(9);
+      expect(await tenant.identifiers(REPOSITORY)).toHaveLength(18);
     });
 
     it('stops before the next resource, also after one that failed', async () => {

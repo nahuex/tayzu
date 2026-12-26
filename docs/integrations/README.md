@@ -4,12 +4,13 @@ An integration connects the organization with an external service, and brings wh
 is there into the catalog. The only service today is GitHub: its repositories, its
 pull requests and its teams.
 
-| Page                                                  | What it is for                                  |
-| ----------------------------------------------------- | ----------------------------------------------- |
-| [Mapping](mapping.md)                                 | To change what a sync writes                    |
-| [Register the GitHub App](register-the-github-app.md) | To make GitHub available in an environment      |
-| [Operations](operations.md)                           | To know why a sync did not do what was expected |
-| [Writing an adapter](writing-an-adapter.md)           | To add another service                          |
+| Page                                                  | What it is for                                   |
+| ----------------------------------------------------- | ------------------------------------------------ |
+| [Mapping](mapping.md)                                 | To change what a sync writes                     |
+| [Register the GitHub App](register-the-github-app.md) | To make GitHub available in an environment       |
+| [Operations](operations.md)                           | To know why a sync did not do what was expected  |
+| [Writing an adapter](writing-an-adapter.md)           | To add another service                           |
+| [Performance](performance.md)                         | To know how long a sync takes, and to measure it |
 
 The code is in `packages/integrations`. The routes are in
 [Attack surfaces](../security/attack-surfaces.md#catalog-routes-v1), and their
