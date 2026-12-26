@@ -238,7 +238,8 @@
       "user": "User",
       "agent": "Agent",
       "integration": "Integration",
-      "system": "System"
+      "system": "System",
+      "workflow": "Workflow"
     },
     "tabs": {
       "label": "Entity sections",

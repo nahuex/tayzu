@@ -1565,6 +1565,25 @@ describe('resolveContext: machine-token principal (task 9.5, Q28)', () => {
     expect(withForgedHeaders.principal).toEqual(MEMBER_PRINCIPAL);
   });
 
+  /** 006 task 2.5 (spec catalog-core): "used with the type `workflow`". */
+  it('A credential that asks for it: a signed token of the type `workflow` is refused', async () => {
+    const admin = await newAdmin();
+    const id = `deploy-service:${randomUUID()}`;
+    const resolveAs = async (type: string): Promise<unknown> => {
+      const token = await signWithInstanceKey({
+        sub: id,
+        tenantId: admin.organizationId,
+        actor: { type, id },
+        role: 'member',
+      });
+      return resolveContext(new Headers({ authorization: `Bearer ${token}` }));
+    };
+
+    // Control: only the type makes the difference.
+    expect(await resolveAs('agent')).toMatchObject({ actor: { type: 'agent', id } });
+    await expectContextRequiredRejection(resolveAs('workflow'));
+  });
+
   it('A credential cannot be created with an admin role', async () => {
     const admin = await newAdmin();
     type CreateWithRole = (

@@ -28,10 +28,10 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       policies, `namedUser` and the lists of roles and teams, and the role `workflow` in the suites of the entities.
       Verify: `pnpm policy:compile`, with an administrator, a member with each kind of permission and without, a machine,
       an agent and another tenant.
-- [ ] 2.5 The actor `workflow` in the catalog (its context, contract, OpenAPI document, table definitions and the web's labels)
+- [x] 2.5 The actor `workflow` in the catalog (its context, contract, OpenAPI document, table definitions and the web's labels)
       and its principal. Verify: "A credential that asks for it", "A locked entity", and a blueprint that the version
       does not name, against real Cerbos.
-- [ ] 2.6 The pipeline: attributes with lists, and the write of a reserved entity inside an open transaction. Verify: its
+- [x] 2.6 The pipeline: attributes with lists, and the write of a reserved entity inside an open transaction. Verify: its
       tests and those of the entities pass unchanged, and a rollback leaves neither.
 
 ### 3. The definition (D2, D8)

@@ -104,6 +104,7 @@ import {
   type QueryEntitiesInput,
 } from './entity-query.js';
 import {
+  type CatalogOperationHandler,
   PLAN_AUTHORIZED,
   buildCheckRequest,
   defineCatalogOperation,
@@ -863,6 +864,435 @@ function deadlockAsConflict(error: unknown): unknown {
     : error;
 }
 
+interface EntityWriteDependencies {
+  readonly limits: CatalogLimits;
+  readonly ownership: CreateEntityServiceOptions['ownership'];
+  /** False where the operation around was authorized for something else (`reserved-entities.ts`). */
+  readonly recheck?: boolean;
+}
+
+/** The body of `entity.upsert`, in the transaction that it receives. */
+export function upsertEntityHandler({
+  limits,
+  ownership,
+  mustExist = false,
+  recheck = true,
+}: EntityWriteDependencies & { readonly mustExist?: boolean }): CatalogOperationHandler<
+  UpsertEntityInput,
+  InternalUpsertOutput
+> {
+  return async ({ ctx, client, input: rawInput, authorizedAttributes }) => {
+    const input = parseSafeEntityInput(rawInput, limits) as UpsertEntityInput;
+    const tx = drizzle(client);
+    trace.getActiveSpan()?.setAttribute(BLUEPRINT_IDENTIFIER_ATTRIBUTE, input.blueprint);
+    const identifier = parseEntityIdentifier(input.identifier, '/identifier');
+    trace
+      .getActiveSpan()
+      ?.setAttribute(ENTITY_IDENTIFIER_ATTRIBUTE, maskUserIdentifier(input.blueprint, identifier));
+    trace.getActiveSpan()?.setAttribute('tayzu.catalog.upsert.mode', input.mode);
+    denyIfReserved(ctx, input.blueprint, 'entity_write');
+
+    const blueprintRow = await selectBlueprintRow(tx, ctx.tenantId, input.blueprint, {
+      forShare: true,
+    });
+    if (!blueprintRow) throw new CatalogError('CATALOG_NOT_FOUND', 'Blueprint not found');
+
+    const relationDefs = await loadEntityRelationDefinitions(tx, ctx.tenantId, blueprintRow.id);
+    const currentRow = await selectEntityRow(tx, ctx.tenantId, blueprintRow.id, identifier, {
+      forUpdate: true,
+    });
+    // Missing now, or when the write was authorized: before the re-check, which would refuse it.
+    if (mustExist && (!currentRow || authorizedAttributes === undefined)) {
+      throw new CatalogError('CATALOG_NOT_FOUND', 'Entity not found');
+    }
+    if (recheck) {
+      await assertAuthorizedStateUnchanged({
+        ctx,
+        client,
+        input: rawInput,
+        authorized: authorizedAttributes,
+        ownership,
+      });
+    }
+
+    if (
+      currentRow &&
+      input.expectedVersion !== undefined &&
+      input.expectedVersion !== currentRow.version
+    ) {
+      throw new CatalogError('CATALOG_VERSION_CONFLICT', 'Entity was updated by someone else');
+    }
+
+    const title = parseEntityTitle(input.title, '/title');
+    const icon = parseEntityIcon(input.icon, limits);
+
+    let currentSpecRelations: Record<string, string | string[]> = {};
+    let currentStatusRelations: Record<string, string | string[]> = {};
+    if (currentRow) {
+      const bags = await loadEntityRelationBags(tx, ctx.tenantId, currentRow.id, relationDefs);
+      currentSpecRelations = bags.spec;
+      currentStatusRelations = bags.status;
+    }
+
+    const currentSpec = currentRow
+      ? {
+          properties: currentRow.spec_properties as Record<string, unknown>,
+          relations: currentSpecRelations,
+        }
+      : undefined;
+    const nextSpec = applyWrite(
+      currentSpec,
+      { properties: input.spec?.properties, relations: input.spec?.relations },
+      input.mode,
+    );
+    assertEntitySpecSize(nextSpec, limits);
+
+    const schema = blueprintRow.schema as ParsedPropertySchema;
+    const validatedProperties = runEntityValidation(
+      schema,
+      nextSpec.properties,
+      '/spec/properties',
+      limits,
+      {
+        tenantId: ctx.tenantId,
+        blueprintIdentifier: input.blueprint,
+        blueprintVersion: blueprintRow.version,
+        scope: 'spec',
+      },
+    );
+    const relationValues = validateRelationValues(
+      relationDefs.definitions,
+      nextSpec.relations,
+      'spec',
+      { limits },
+    );
+    const { resolved, totalTargets } = await resolveRelationsIfDeclared(
+      tx,
+      ctx.tenantId,
+      relationDefs,
+      relationValues,
+      'spec',
+    );
+    if (totalTargets > 0) {
+      trace.getActiveSpan()?.setAttribute('tayzu.catalog.relation.target.count', totalTargets);
+    }
+
+    const now = new Date();
+
+    if (currentRow) {
+      const propertiesUnchanged = areCanonicallyEqual(
+        validatedProperties,
+        currentRow.spec_properties,
+      );
+      const relationsUnchanged = areCanonicallyEqual(relationValues, currentSpecRelations);
+      const titleIconUnchanged =
+        title === currentRow.title && (icon ?? null) === (currentRow.icon ?? null);
+
+      if (propertiesUnchanged && relationsUnchanged && titleIconUnchanged) {
+        const output: UpsertEntityOutput = {
+          ...buildEntityOutput(input.blueprint, currentRow, {
+            spec: currentSpecRelations,
+            status: currentStatusRelations,
+          }),
+          outcome: 'unchanged',
+        };
+        // design.md, Spans table: tayzu.catalog.mutation's conditional
+        // attribute records 'unchanged' too, exactly like 'created' and
+        // 'updated' below -- an idempotent upsert is not a mutation (no
+        // counter increment, no change event), but it is still one of the
+        // attribute's three enumerated values.
+        trace.getActiveSpan()?.setAttribute('tayzu.catalog.mutation', 'unchanged');
+        return { output: { entity: output, entityId: currentRow.id } };
+      }
+
+      const specUnchanged = propertiesUnchanged && relationsUnchanged;
+      const generation = specUnchanged ? currentRow.generation : currentRow.generation + 1;
+      const version = currentRow.version + 1;
+
+      await updateEntitySpecRow(tx, {
+        tenantId: ctx.tenantId,
+        id: currentRow.id,
+        title,
+        icon,
+        specProperties: validatedProperties,
+        generation,
+        version,
+        now,
+        actor: ctx.actor,
+      });
+
+      if (!relationsUnchanged) {
+        await deleteEntityRelationEdgesForSource(tx, ctx.tenantId, currentRow.id, 'spec');
+        await writeRelationEdges(tx, ctx.tenantId, currentRow.id, 'spec', relationDefs, resolved);
+      }
+
+      const output: UpsertEntityOutput = {
+        blueprint: input.blueprint,
+        identifier,
+        title,
+        icon,
+        spec: { properties: validatedProperties, relations: relationValues },
+        status: buildStatusOutput(currentRow, currentStatusRelations),
+        generation,
+        version,
+        createdAt: new Date(currentRow.created_at).toISOString(),
+        createdBy: {
+          type: currentRow.created_by_type as ActorType,
+          id: currentRow.created_by_id,
+        },
+        updatedAt: now.toISOString(),
+        updatedBy: ctx.actor,
+        outcome: 'updated',
+      };
+
+      const traceId = trace.getActiveSpan()?.spanContext().traceId;
+      const changeEventSeq = await appendChangeEvent(tx, {
+        tenantId: ctx.tenantId,
+        actor: ctx.actor,
+        action: 'updated',
+        resourceKind: 'entity',
+        blueprintIdentifier: input.blueprint,
+        resourceIdentifier: identifier,
+        version,
+        changedFields: ['title', 'icon', 'spec'],
+        snapshot: buildEntitySnapshot(output),
+        traceId,
+      });
+
+      emitEntityMutation(ctx.tenantId, input.blueprint, 'updated', ctx.actor.type);
+      trace.getActiveSpan()?.setAttribute('tayzu.catalog.mutation', 'updated');
+
+      return {
+        output: { entity: output, entityId: currentRow.id },
+        audit: {
+          mutation: 'updated',
+          resourceKind: 'entity',
+          blueprintIdentifier: input.blueprint,
+          resourceIdentifier: identifier,
+          version,
+          changeEventSeq,
+        },
+      };
+    }
+
+    // No current row: behaves like `create`.
+    const id = uuidv7();
+    try {
+      await insertEntityRow(tx, {
+        id,
+        tenantId: ctx.tenantId,
+        blueprintId: blueprintRow.id,
+        identifier,
+        title,
+        icon,
+        specProperties: validatedProperties,
+        generation: 1,
+        version: 1,
+        now,
+        actor: ctx.actor,
+      });
+    } catch (error) {
+      throwMappedEntityWriteError(error);
+    }
+
+    await writeRelationEdges(tx, ctx.tenantId, id, 'spec', relationDefs, resolved);
+
+    const output: UpsertEntityOutput = {
+      ...buildFreshEntityOutput({
+        blueprintIdentifier: input.blueprint,
+        identifier,
+        title,
+        icon,
+        specProperties: validatedProperties,
+        specRelations: relationValues,
+        generation: 1,
+        version: 1,
+        now,
+        actor: ctx.actor,
+      }),
+      outcome: 'created',
+    };
+
+    const traceId = trace.getActiveSpan()?.spanContext().traceId;
+    const changeEventSeq = await appendChangeEvent(tx, {
+      tenantId: ctx.tenantId,
+      actor: ctx.actor,
+      action: 'created',
+      resourceKind: 'entity',
+      blueprintIdentifier: input.blueprint,
+      resourceIdentifier: identifier,
+      version: 1,
+      changedFields: ['title', 'icon', 'spec'],
+      snapshot: buildEntitySnapshot(output),
+      traceId,
+    });
+
+    emitEntityMutation(ctx.tenantId, input.blueprint, 'created', ctx.actor.type);
+    trace.getActiveSpan()?.setAttribute('tayzu.catalog.mutation', 'created');
+
+    return {
+      output: { entity: output, entityId: id },
+      audit: {
+        mutation: 'created',
+        resourceKind: 'entity',
+        blueprintIdentifier: input.blueprint,
+        resourceIdentifier: identifier,
+        version: 1,
+        changeEventSeq,
+      },
+    };
+  };
+}
+
+/** The body of `entity.delete`, in the transaction that it receives. */
+export function deleteEntityHandler({
+  authz,
+  limits,
+  ownership,
+  deletion,
+  recheck = true,
+}: EntityWriteDependencies &
+  Pick<InternalEntityServiceOptions, 'deletion'> & {
+    readonly authz: CerbosClient;
+  }): CatalogOperationHandler<DeleteEntityInput, { readonly detached: number }> {
+  return async ({ ctx, client, input, authorizedAttributes }) => {
+    const tx = drizzle(client);
+    trace.getActiveSpan()?.setAttribute(BLUEPRINT_IDENTIFIER_ATTRIBUTE, input.blueprint);
+    trace
+      .getActiveSpan()
+      ?.setAttribute(
+        ENTITY_IDENTIFIER_ATTRIBUTE,
+        maskUserIdentifier(input.blueprint, input.identifier),
+      );
+    const detachReferences = deletion !== undefined || (input.detachReferences ?? false);
+    trace.getActiveSpan()?.setAttribute('tayzu.catalog.detach_references', detachReferences);
+    denyIfReserved(ctx, input.blueprint, 'entity_write');
+
+    const blueprintRow = await selectBlueprintRow(tx, ctx.tenantId, input.blueprint, {
+      forShare: true,
+    });
+    if (!blueprintRow) throw new CatalogError('CATALOG_NOT_FOUND', 'Blueprint not found');
+
+    const row = await selectEntityRow(tx, ctx.tenantId, blueprintRow.id, input.identifier, {
+      forUpdate: true,
+    });
+    if (recheck) {
+      await assertAuthorizedStateUnchanged({
+        ctx,
+        client,
+        input,
+        authorized: authorizedAttributes,
+        ownership,
+      });
+    }
+    if (!row) throw new CatalogError('CATALOG_NOT_FOUND', 'Entity not found');
+    if (input.expectedVersion !== undefined && input.expectedVersion !== row.version) {
+      throw new CatalogError('CATALOG_VERSION_CONFLICT', 'Entity was updated by someone else');
+    }
+
+    const relationDefs = await loadEntityRelationDefinitions(tx, ctx.tenantId, blueprintRow.id);
+    const ownBags = await loadEntityRelationBags(tx, ctx.tenantId, row.id, relationDefs);
+    const snapshot = buildEntitySnapshot(buildEntityOutput(input.blueprint, row, ownBags));
+
+    const cache: ReferrerCache = {
+      relationDefsByBlueprintId: new Map([[blueprintRow.id, relationDefs]]),
+      identifierByBlueprintId: new Map([[blueprintRow.id, input.blueprint]]),
+    };
+
+    const specReferrers = await selectSpecReferrers(tx, ctx.tenantId, row.id);
+
+    const holders = specReferrers.filter((referrer) =>
+      deletion === undefined
+        ? !detachReferences
+        : referrer.source_blueprint_identifier !== deletion.detaches.blueprint ||
+          referrer.relation_identifier !== deletion.detaches.relation,
+    );
+    const refuse = (message: string) =>
+      throwReferenceViolation(
+        authz,
+        deletion?.refusalReader ?? ctx,
+        message,
+        // A person's identifier is an email: a deletion that detaches people never names them.
+        (deletion === undefined ? specReferrers : holders).map((r) => r.source_identifier),
+      );
+
+    if (holders.length > 0) return refuse('Entity is still referenced');
+    if (specReferrers.some((referrer) => referrer.required)) {
+      return refuse('A required relation blocks detach');
+    }
+
+    const referrersById = new Map(specReferrers.map((r) => [r.source_entity_id, r]));
+    if (referrersById.size > limits.detach.maxReferrers) {
+      throw new CatalogError('CATALOG_LIMIT_EXCEEDED', 'Too many referrers to detach', {
+        details: { limit: 'detach.maxReferrers' },
+      });
+    }
+
+    // Q65: every referrer must be updatable by the caller before any edge is detached.
+    if (!(await mayUpdateReferrers(authz, ctx, client, [...referrersById.values()], ownership))) {
+      return refuse('Entity is still referenced');
+    }
+
+    if (referrersById.size > 0) {
+      await deleteEntityRelationEdgesForTarget(tx, ctx.tenantId, row.id, 'spec');
+      for (const referrerId of referrersById.keys()) {
+        await bumpReferrerAndAppendEvent(tx, ctx, referrerId, cache, {
+          bumpGeneration: true,
+          action: 'updated',
+        });
+      }
+      trace.getActiveSpan()?.setAttribute('tayzu.catalog.detached.count', referrersById.size);
+    }
+
+    // Observed (status) references never block a delete: always removed (spec "Entity read, list and delete").
+    // Q81: status edges are system-written and point at the deleted entity, so detaching them needs no `update` on each observer (unlike spec edges, Q65).
+    const statusReferrerIds = await selectDistinctStatusReferrerIds(tx, ctx.tenantId, row.id);
+    if (statusReferrerIds.length > 0) {
+      await deleteEntityRelationEdgesForTarget(tx, ctx.tenantId, row.id, 'status');
+      for (const referrerId of statusReferrerIds) {
+        await bumpReferrerAndAppendEvent(tx, ctx, referrerId, cache, {
+          bumpGeneration: false,
+          action: 'status_updated',
+        });
+      }
+    }
+
+    try {
+      await deleteEntityRow(tx, ctx.tenantId, row.id);
+    } catch (error) {
+      throwMappedEntityWriteError(error);
+    }
+
+    const traceId = trace.getActiveSpan()?.spanContext().traceId;
+    const changeEventSeq = await appendChangeEvent(tx, {
+      tenantId: ctx.tenantId,
+      actor: ctx.actor,
+      action: 'deleted',
+      resourceKind: 'entity',
+      blueprintIdentifier: input.blueprint,
+      resourceIdentifier: input.identifier,
+      version: row.version,
+      changedFields: [],
+      snapshot,
+      traceId,
+    });
+
+    emitEntityMutation(ctx.tenantId, input.blueprint, 'deleted', ctx.actor.type);
+
+    return {
+      output: { detached: referrersById.size },
+      audit: {
+        mutation: 'deleted',
+        resourceKind: 'entity',
+        blueprintIdentifier: input.blueprint,
+        resourceIdentifier: input.identifier,
+        version: row.version,
+        changeEventSeq,
+      },
+    };
+  };
+}
+
 export function createEntityService(options: CreateEntityServiceOptions): EntityService {
   const service = createInternalEntityService(options, {});
   return {
@@ -1086,268 +1516,7 @@ export function createInternalEntityService(
       ),
       attributes: { blueprintId: inputString(input, 'blueprint') },
     }),
-    handler: async ({ ctx, client, input: rawInput, authorizedAttributes }) => {
-      const input = parseSafeEntityInput(rawInput, limits) as UpsertEntityInput;
-      const tx = drizzle(client);
-      trace.getActiveSpan()?.setAttribute(BLUEPRINT_IDENTIFIER_ATTRIBUTE, input.blueprint);
-      const identifier = parseEntityIdentifier(input.identifier, '/identifier');
-      trace
-        .getActiveSpan()
-        ?.setAttribute(
-          ENTITY_IDENTIFIER_ATTRIBUTE,
-          maskUserIdentifier(input.blueprint, identifier),
-        );
-      trace.getActiveSpan()?.setAttribute('tayzu.catalog.upsert.mode', input.mode);
-      denyIfReserved(ctx, input.blueprint, 'entity_write');
-
-      const blueprintRow = await selectBlueprintRow(tx, ctx.tenantId, input.blueprint, {
-        forShare: true,
-      });
-      if (!blueprintRow) throw new CatalogError('CATALOG_NOT_FOUND', 'Blueprint not found');
-
-      const relationDefs = await loadEntityRelationDefinitions(tx, ctx.tenantId, blueprintRow.id);
-      const currentRow = await selectEntityRow(tx, ctx.tenantId, blueprintRow.id, identifier, {
-        forUpdate: true,
-      });
-      // Missing now, or when the write was authorized: before the re-check, which would refuse it.
-      if (upsertMustExist && (!currentRow || authorizedAttributes === undefined)) {
-        throw new CatalogError('CATALOG_NOT_FOUND', 'Entity not found');
-      }
-      await assertAuthorizedStateUnchanged({
-        ctx,
-        client,
-        input: rawInput,
-        authorized: authorizedAttributes,
-        ownership,
-      });
-
-      if (
-        currentRow &&
-        input.expectedVersion !== undefined &&
-        input.expectedVersion !== currentRow.version
-      ) {
-        throw new CatalogError('CATALOG_VERSION_CONFLICT', 'Entity was updated by someone else');
-      }
-
-      const title = parseEntityTitle(input.title, '/title');
-      const icon = parseEntityIcon(input.icon, limits);
-
-      let currentSpecRelations: Record<string, string | string[]> = {};
-      let currentStatusRelations: Record<string, string | string[]> = {};
-      if (currentRow) {
-        const bags = await loadEntityRelationBags(tx, ctx.tenantId, currentRow.id, relationDefs);
-        currentSpecRelations = bags.spec;
-        currentStatusRelations = bags.status;
-      }
-
-      const currentSpec = currentRow
-        ? {
-            properties: currentRow.spec_properties as Record<string, unknown>,
-            relations: currentSpecRelations,
-          }
-        : undefined;
-      const nextSpec = applyWrite(
-        currentSpec,
-        { properties: input.spec?.properties, relations: input.spec?.relations },
-        input.mode,
-      );
-      assertEntitySpecSize(nextSpec, limits);
-
-      const schema = blueprintRow.schema as ParsedPropertySchema;
-      const validatedProperties = runEntityValidation(
-        schema,
-        nextSpec.properties,
-        '/spec/properties',
-        limits,
-        {
-          tenantId: ctx.tenantId,
-          blueprintIdentifier: input.blueprint,
-          blueprintVersion: blueprintRow.version,
-          scope: 'spec',
-        },
-      );
-      const relationValues = validateRelationValues(
-        relationDefs.definitions,
-        nextSpec.relations,
-        'spec',
-        { limits },
-      );
-      const { resolved, totalTargets } = await resolveRelationsIfDeclared(
-        tx,
-        ctx.tenantId,
-        relationDefs,
-        relationValues,
-        'spec',
-      );
-      if (totalTargets > 0) {
-        trace.getActiveSpan()?.setAttribute('tayzu.catalog.relation.target.count', totalTargets);
-      }
-
-      const now = new Date();
-
-      if (currentRow) {
-        const propertiesUnchanged = areCanonicallyEqual(
-          validatedProperties,
-          currentRow.spec_properties,
-        );
-        const relationsUnchanged = areCanonicallyEqual(relationValues, currentSpecRelations);
-        const titleIconUnchanged =
-          title === currentRow.title && (icon ?? null) === (currentRow.icon ?? null);
-
-        if (propertiesUnchanged && relationsUnchanged && titleIconUnchanged) {
-          const output: UpsertEntityOutput = {
-            ...buildEntityOutput(input.blueprint, currentRow, {
-              spec: currentSpecRelations,
-              status: currentStatusRelations,
-            }),
-            outcome: 'unchanged',
-          };
-          // design.md, Spans table: tayzu.catalog.mutation's conditional
-          // attribute records 'unchanged' too, exactly like 'created' and
-          // 'updated' below -- an idempotent upsert is not a mutation (no
-          // counter increment, no change event), but it is still one of the
-          // attribute's three enumerated values.
-          trace.getActiveSpan()?.setAttribute('tayzu.catalog.mutation', 'unchanged');
-          return { output: { entity: output, entityId: currentRow.id } };
-        }
-
-        const specUnchanged = propertiesUnchanged && relationsUnchanged;
-        const generation = specUnchanged ? currentRow.generation : currentRow.generation + 1;
-        const version = currentRow.version + 1;
-
-        await updateEntitySpecRow(tx, {
-          tenantId: ctx.tenantId,
-          id: currentRow.id,
-          title,
-          icon,
-          specProperties: validatedProperties,
-          generation,
-          version,
-          now,
-          actor: ctx.actor,
-        });
-
-        if (!relationsUnchanged) {
-          await deleteEntityRelationEdgesForSource(tx, ctx.tenantId, currentRow.id, 'spec');
-          await writeRelationEdges(tx, ctx.tenantId, currentRow.id, 'spec', relationDefs, resolved);
-        }
-
-        const output: UpsertEntityOutput = {
-          blueprint: input.blueprint,
-          identifier,
-          title,
-          icon,
-          spec: { properties: validatedProperties, relations: relationValues },
-          status: buildStatusOutput(currentRow, currentStatusRelations),
-          generation,
-          version,
-          createdAt: new Date(currentRow.created_at).toISOString(),
-          createdBy: {
-            type: currentRow.created_by_type as ActorType,
-            id: currentRow.created_by_id,
-          },
-          updatedAt: now.toISOString(),
-          updatedBy: ctx.actor,
-          outcome: 'updated',
-        };
-
-        const traceId = trace.getActiveSpan()?.spanContext().traceId;
-        const changeEventSeq = await appendChangeEvent(tx, {
-          tenantId: ctx.tenantId,
-          actor: ctx.actor,
-          action: 'updated',
-          resourceKind: 'entity',
-          blueprintIdentifier: input.blueprint,
-          resourceIdentifier: identifier,
-          version,
-          changedFields: ['title', 'icon', 'spec'],
-          snapshot: buildEntitySnapshot(output),
-          traceId,
-        });
-
-        emitEntityMutation(ctx.tenantId, input.blueprint, 'updated', ctx.actor.type);
-        trace.getActiveSpan()?.setAttribute('tayzu.catalog.mutation', 'updated');
-
-        return {
-          output: { entity: output, entityId: currentRow.id },
-          audit: {
-            mutation: 'updated',
-            resourceKind: 'entity',
-            blueprintIdentifier: input.blueprint,
-            resourceIdentifier: identifier,
-            version,
-            changeEventSeq,
-          },
-        };
-      }
-
-      // No current row: behaves like `create`.
-      const id = uuidv7();
-      try {
-        await insertEntityRow(tx, {
-          id,
-          tenantId: ctx.tenantId,
-          blueprintId: blueprintRow.id,
-          identifier,
-          title,
-          icon,
-          specProperties: validatedProperties,
-          generation: 1,
-          version: 1,
-          now,
-          actor: ctx.actor,
-        });
-      } catch (error) {
-        throwMappedEntityWriteError(error);
-      }
-
-      await writeRelationEdges(tx, ctx.tenantId, id, 'spec', relationDefs, resolved);
-
-      const output: UpsertEntityOutput = {
-        ...buildFreshEntityOutput({
-          blueprintIdentifier: input.blueprint,
-          identifier,
-          title,
-          icon,
-          specProperties: validatedProperties,
-          specRelations: relationValues,
-          generation: 1,
-          version: 1,
-          now,
-          actor: ctx.actor,
-        }),
-        outcome: 'created',
-      };
-
-      const traceId = trace.getActiveSpan()?.spanContext().traceId;
-      const changeEventSeq = await appendChangeEvent(tx, {
-        tenantId: ctx.tenantId,
-        actor: ctx.actor,
-        action: 'created',
-        resourceKind: 'entity',
-        blueprintIdentifier: input.blueprint,
-        resourceIdentifier: identifier,
-        version: 1,
-        changedFields: ['title', 'icon', 'spec'],
-        snapshot: buildEntitySnapshot(output),
-        traceId,
-      });
-
-      emitEntityMutation(ctx.tenantId, input.blueprint, 'created', ctx.actor.type);
-      trace.getActiveSpan()?.setAttribute('tayzu.catalog.mutation', 'created');
-
-      return {
-        output: { entity: output, entityId: id },
-        audit: {
-          mutation: 'created',
-          resourceKind: 'entity',
-          blueprintIdentifier: input.blueprint,
-          resourceIdentifier: identifier,
-          version: 1,
-          changeEventSeq,
-        },
-      };
-    },
+    handler: upsertEntityHandler({ limits, ownership, mustExist: upsertMustExist }),
   });
 
   const writeStatus = defineCatalogOperation<WriteEntityStatusInput, EntityOutput>({
@@ -1586,140 +1755,7 @@ export function createInternalEntityService(
       ),
       attributes: { blueprintId: inputString(input, 'blueprint') },
     }),
-    handler: async ({ ctx, client, input, authorizedAttributes }) => {
-      const tx = drizzle(client);
-      trace.getActiveSpan()?.setAttribute(BLUEPRINT_IDENTIFIER_ATTRIBUTE, input.blueprint);
-      trace
-        .getActiveSpan()
-        ?.setAttribute(
-          ENTITY_IDENTIFIER_ATTRIBUTE,
-          maskUserIdentifier(input.blueprint, input.identifier),
-        );
-      const detachReferences = deletion !== undefined || (input.detachReferences ?? false);
-      trace.getActiveSpan()?.setAttribute('tayzu.catalog.detach_references', detachReferences);
-      denyIfReserved(ctx, input.blueprint, 'entity_write');
-
-      const blueprintRow = await selectBlueprintRow(tx, ctx.tenantId, input.blueprint, {
-        forShare: true,
-      });
-      if (!blueprintRow) throw new CatalogError('CATALOG_NOT_FOUND', 'Blueprint not found');
-
-      const row = await selectEntityRow(tx, ctx.tenantId, blueprintRow.id, input.identifier, {
-        forUpdate: true,
-      });
-      await assertAuthorizedStateUnchanged({
-        ctx,
-        client,
-        input,
-        authorized: authorizedAttributes,
-        ownership,
-      });
-      if (!row) throw new CatalogError('CATALOG_NOT_FOUND', 'Entity not found');
-      if (input.expectedVersion !== undefined && input.expectedVersion !== row.version) {
-        throw new CatalogError('CATALOG_VERSION_CONFLICT', 'Entity was updated by someone else');
-      }
-
-      const relationDefs = await loadEntityRelationDefinitions(tx, ctx.tenantId, blueprintRow.id);
-      const ownBags = await loadEntityRelationBags(tx, ctx.tenantId, row.id, relationDefs);
-      const snapshot = buildEntitySnapshot(buildEntityOutput(input.blueprint, row, ownBags));
-
-      const cache: ReferrerCache = {
-        relationDefsByBlueprintId: new Map([[blueprintRow.id, relationDefs]]),
-        identifierByBlueprintId: new Map([[blueprintRow.id, input.blueprint]]),
-      };
-
-      const specReferrers = await selectSpecReferrers(tx, ctx.tenantId, row.id);
-
-      const holders = specReferrers.filter((referrer) =>
-        deletion === undefined
-          ? !detachReferences
-          : referrer.source_blueprint_identifier !== deletion.detaches.blueprint ||
-            referrer.relation_identifier !== deletion.detaches.relation,
-      );
-      const refuse = (message: string) =>
-        throwReferenceViolation(
-          authz,
-          deletion?.refusalReader ?? ctx,
-          message,
-          // A person's identifier is an email: a deletion that detaches people never names them.
-          (deletion === undefined ? specReferrers : holders).map((r) => r.source_identifier),
-        );
-
-      if (holders.length > 0) return refuse('Entity is still referenced');
-      if (specReferrers.some((referrer) => referrer.required)) {
-        return refuse('A required relation blocks detach');
-      }
-
-      const referrersById = new Map(specReferrers.map((r) => [r.source_entity_id, r]));
-      if (referrersById.size > limits.detach.maxReferrers) {
-        throw new CatalogError('CATALOG_LIMIT_EXCEEDED', 'Too many referrers to detach', {
-          details: { limit: 'detach.maxReferrers' },
-        });
-      }
-
-      // Q65: every referrer must be updatable by the caller before any edge is detached.
-      if (!(await mayUpdateReferrers(authz, ctx, client, [...referrersById.values()], ownership))) {
-        return refuse('Entity is still referenced');
-      }
-
-      if (referrersById.size > 0) {
-        await deleteEntityRelationEdgesForTarget(tx, ctx.tenantId, row.id, 'spec');
-        for (const referrerId of referrersById.keys()) {
-          await bumpReferrerAndAppendEvent(tx, ctx, referrerId, cache, {
-            bumpGeneration: true,
-            action: 'updated',
-          });
-        }
-        trace.getActiveSpan()?.setAttribute('tayzu.catalog.detached.count', referrersById.size);
-      }
-
-      // Observed (status) references never block a delete: always removed (spec "Entity read, list and delete").
-      // Q81: status edges are system-written and point at the deleted entity, so detaching them needs no `update` on each observer (unlike spec edges, Q65).
-      const statusReferrerIds = await selectDistinctStatusReferrerIds(tx, ctx.tenantId, row.id);
-      if (statusReferrerIds.length > 0) {
-        await deleteEntityRelationEdgesForTarget(tx, ctx.tenantId, row.id, 'status');
-        for (const referrerId of statusReferrerIds) {
-          await bumpReferrerAndAppendEvent(tx, ctx, referrerId, cache, {
-            bumpGeneration: false,
-            action: 'status_updated',
-          });
-        }
-      }
-
-      try {
-        await deleteEntityRow(tx, ctx.tenantId, row.id);
-      } catch (error) {
-        throwMappedEntityWriteError(error);
-      }
-
-      const traceId = trace.getActiveSpan()?.spanContext().traceId;
-      const changeEventSeq = await appendChangeEvent(tx, {
-        tenantId: ctx.tenantId,
-        actor: ctx.actor,
-        action: 'deleted',
-        resourceKind: 'entity',
-        blueprintIdentifier: input.blueprint,
-        resourceIdentifier: input.identifier,
-        version: row.version,
-        changedFields: [],
-        snapshot,
-        traceId,
-      });
-
-      emitEntityMutation(ctx.tenantId, input.blueprint, 'deleted', ctx.actor.type);
-
-      return {
-        output: { detached: referrersById.size },
-        audit: {
-          mutation: 'deleted',
-          resourceKind: 'entity',
-          blueprintIdentifier: input.blueprint,
-          resourceIdentifier: input.identifier,
-          version: row.version,
-          changeEventSeq,
-        },
-      };
-    },
+    handler: deleteEntityHandler({ authz, limits, ownership, deletion }),
   });
 
   const listRelated = defineCatalogOperation<ListRelatedInput, ListRelatedOutput>({

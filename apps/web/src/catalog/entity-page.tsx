@@ -70,6 +70,7 @@ const ACTOR_TYPE_KEYS = {
   agent: 'entity.actorType.agent',
   integration: 'entity.actorType.integration',
   system: 'entity.actorType.system',
+  workflow: 'entity.actorType.workflow',
 } as const satisfies Record<Actor['type'], string>;
 
 const TAB_KEYS = {

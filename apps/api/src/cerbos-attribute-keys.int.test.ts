@@ -115,6 +115,7 @@ const CERBOS_ADDRESS = 'localhost:3593';
 /**
  * Design D10, the "Cerbos attribute key inventory": the exact declared sets.
  * `047-catalog-ui-customization` design D7 adds `visibility` and `viewOwnerId`.
+ * `006-workflow-engine-core` design D6 adds the last four.
  */
 const DESIGN_PRINCIPAL_KEYS = ['tenantId', 'teams', 'moderatedBlueprints'];
 const DESIGN_RESOURCE_KEYS = [
@@ -129,6 +130,10 @@ const DESIGN_RESOURCE_KEYS = [
   'moderatedBlueprints',
   'visibility',
   'viewOwnerId',
+  'executeRoles',
+  'executeTeams',
+  'namedUser',
+  'launchedByCaller',
 ];
 
 /**

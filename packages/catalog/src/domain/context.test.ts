@@ -205,3 +205,35 @@ describe('parseCatalogContext: principal.userIdentifier (005 task 5.1)', () => {
     ).toEqual({ ...GRANTS, userIdentifier: 'alice@example.com' });
   });
 });
+
+/** 006 task 2.5 (design D7; spec catalog-core, "A workflow is a type of actor"). */
+describe('parseCatalogContext: the actor `workflow` (006 task 2.5)', () => {
+  const RUN_ID = '3f2b8c1e-5d47-4a9b-8e60-1c2d3e4f5a6b';
+  const WORKFLOW = { type: 'workflow', id: `deploy-service:${RUN_ID}` };
+
+  it.each([
+    { name: 'launched by nobody', actor: WORKFLOW },
+    {
+      name: 'with the longest identifier',
+      actor: { ...WORKFLOW, id: `${'a'.repeat(64)}:${RUN_ID}` },
+    },
+    ...['user', 'agent', 'integration', 'system'].map((type) => ({
+      name: `on behalf of the type ${type}`,
+      actor: { ...WORKFLOW, onBehalfOf: { type, id: 'launcher-1' } },
+    })),
+  ])('accepts it, $name', ({ actor }) => {
+    const input = { tenantId: VALID_TENANT_ID, actor };
+
+    expect(parseCatalogContext(input)).toEqual(input);
+  });
+
+  it.each(['user', 'agent', 'integration', 'system', 'workflow'])(
+    'is never who is behind a %s',
+    (type) => {
+      expectContextRejected(
+        { tenantId: VALID_TENANT_ID, actor: { type, id: 'actor-1', onBehalfOf: WORKFLOW } },
+        'invalid_actor',
+      );
+    },
+  );
+});

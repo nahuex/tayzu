@@ -41,7 +41,11 @@ import { blueprintInput, entityInput } from './__fixtures__/entity-a-test-helper
 import { USER_ENTITY_IDENTIFIER_PLACEHOLDER } from '../telemetry/contract.js';
 import { createBlueprintService } from './blueprints.js';
 import { createEntityService } from './entities.js';
-import { guardCheckResource } from './pipeline.js';
+import {
+  defineCatalogOperation,
+  guardCheckResource,
+  type AuthorizationDeclaration,
+} from './pipeline.js';
 import { bootstrapSystemBlueprints } from './system-blueprints.js';
 
 const CERBOS_ADDRESS = 'localhost:3593';
@@ -882,5 +886,103 @@ describe('the guard covers the layout, the saved view and the appearance (047 ta
         viewOwnerId: 'user-1',
       });
     }
+  });
+});
+
+/** 006 task 2.6 (design D6, D11): the kinds of the workflows, and attributes that are lists. */
+describe('the guard covers the workflows, their runs and their secrets (006 task 2.6)', () => {
+  const RUN_ID = '3f2b8c1e-5d47-4a9b-8e60-1c2d3e4f5a6b';
+
+  it.each([
+    {
+      kind: 'workflow',
+      valid: ['deploy-service', 'Deploy_1', 'a', 'a'.repeat(64), PLACEHOLDER],
+      invalid: ['_deploy', '1deploy', 'a'.repeat(65), 'deploy\n', 'a b', 'ana@example.com', ''],
+    },
+    {
+      kind: 'workflow_run',
+      valid: [RUN_ID, PLACEHOLDER],
+      invalid: ['deploy-service', `${RUN_ID}\n`, `deploy:${RUN_ID}`, RUN_ID.slice(0, -1), ''],
+    },
+    {
+      kind: 'workflow_secret',
+      valid: ['secrets', PLACEHOLDER],
+      invalid: ['deploy-token', 'URL_KEY', 'Secrets', 'secrets2', 'secrets\n', ''],
+    },
+  ] as const)('$kind: any other id becomes `_`', ({ kind, valid, invalid }) => {
+    const guardedId = (id: string): string => guardCheckResource(kind, id, undefined).id;
+
+    for (const id of valid) expect(guardedId(id)).toBe(id);
+    for (const id of invalid) expect(guardedId(id), JSON.stringify(id)).toBe(PLACEHOLDER);
+  });
+
+  it('a list is copied as it is', () => {
+    const executeRoles = ['admin', 'member'];
+    const executeTeams: string[] = [];
+
+    const { attributes } = guardCheckResource('workflow', 'deploy', {
+      executeRoles,
+      executeTeams,
+      namedUser: false,
+    });
+
+    expect({ ...attributes }).toEqual({ executeRoles, executeTeams, namedUser: false });
+    expect(attributes['executeRoles']).not.toBe(executeRoles);
+    expect(attributes['executeTeams']).not.toBe(executeTeams);
+  });
+
+  describe('Cerbos receives the lists and decides with them', () => {
+    const NOBODY = { executeRoles: [], executeTeams: [], namedUser: false };
+    const recorded: RecordedRequest[] = [];
+    const real = createCerbosClient({ address: CERBOS_ADDRESS, tls: false });
+    const pool = connect(databaseUrl()).$client;
+
+    afterAll(async () => {
+      real.close();
+      await endQuietly(pool);
+    });
+
+    it.each([
+      { name: 'its role', attributes: { ...NOBODY, executeRoles: ['member'] }, answer: 'ok' },
+      {
+        name: 'one of its teams',
+        attributes: { ...NOBODY, executeTeams: ['payments', 'platform'] },
+        answer: 'ok',
+      },
+      {
+        name: 'other roles and teams',
+        attributes: { ...NOBODY, executeRoles: ['admin'], executeTeams: ['payments'] },
+        answer: 'AUTH_FORBIDDEN',
+      },
+      { name: 'nobody', attributes: NOBODY, answer: 'AUTH_FORBIDDEN' },
+    ])('a member launches a workflow that names $name: $answer', async (each) => {
+      recorded.splice(0);
+      const declaration: AuthorizationDeclaration = {
+        kind: 'workflow',
+        action: 'execute',
+        resourceId: 'deploy-service',
+        attributes: each.attributes,
+      };
+      const launch = defineCatalogOperation<undefined, string>({
+        name: 'list_attributes_test',
+        pool,
+        authz: recordingAuthz(real, recorded),
+        authorization: () => declaration,
+        compose: () => Promise.resolve('ran'),
+      });
+      const tenantId = randomTenantId();
+      const member = ctx(tenantId, 'user-1', { roles: ['member'], teams: ['platform'] });
+
+      expect(await outcome(launch(member, undefined))).toBe(each.answer);
+
+      expect(recorded.flatMap(({ resources }) => resources)).toEqual([
+        {
+          kind: 'workflow',
+          id: 'deploy-service',
+          actions: ['execute'],
+          attr: { tenantId, ...each.attributes },
+        },
+      ]);
+    });
   });
 });

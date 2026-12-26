@@ -762,6 +762,20 @@ describe('identity.credentials.create (task 9.5)', () => {
     expect(row?.rate_limit_max).toBe(60);
   }, 120_000);
 
+  /** 006 task 2.5 (spec catalog-core): "created with the type `workflow`". */
+  it('A credential that asks for it: the kind `workflow` is refused and nothing is created', async () => {
+    const org = await freshOrg(defaultAuth);
+
+    await expect(
+      creator(defaultAuth).identity.credentials.create(
+        { body: { name: 'Workflow credential', kind: 'workflow' } },
+        { context: contextOf(org, org.adminId) },
+      ),
+    ).rejects.toMatchObject({ code: 'CATALOG_VALIDATION_FAILED' });
+
+    expect(await keyRows(org)).toEqual([]);
+  }, 120_000);
+
   it('A configured limit is honored by the created key', async () => {
     const tuned = authWith({ max: 7, timeWindowMs: 120_000 });
     const org = await freshOrg(tuned);

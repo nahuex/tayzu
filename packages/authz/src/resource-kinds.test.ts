@@ -31,6 +31,15 @@ describe('RESOURCE_KINDS', () => {
     expect(RESOURCE_KINDS).toHaveProperty('integration', 'integration');
   });
 
+  /** `006-workflow-engine-core` task 2.6 (design D6, D11): the operations of the workflows. */
+  it.each([
+    ['workflow', 'workflow'],
+    ['workflowRun', 'workflow_run'],
+    ['workflowSecret', 'workflow_secret'],
+  ])('has the %s kind, %s', (key, kind) => {
+    expect(RESOURCE_KINDS).toHaveProperty(key, kind);
+  });
+
   it('keeps the four existing kinds', () => {
     expect(RESOURCE_KINDS.catalogBlueprint).toBe('catalog_blueprint');
     expect(RESOURCE_KINDS.catalogEntity).toBe('catalog_entity');

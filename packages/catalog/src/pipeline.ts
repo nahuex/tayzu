@@ -4,7 +4,17 @@
  * the entities it wrote.
  * The other exports of `service/pipeline.ts` stay inside this package.
  */
-export { defineCatalogOperation, PLAN_AUTHORIZED } from './service/pipeline.js';
+export {
+  defineCatalogOperation,
+  emitAuditMutationLog,
+  PLAN_AUTHORIZED,
+} from './service/pipeline.js';
+export {
+  deleteReservedEntity,
+  type ReservedEntity,
+  type ReservedEntityResult,
+  upsertReservedEntity,
+} from './service/reserved-entities.js';
 export type {
   AuthorizationDeclaration,
   CatalogOperationHandlerParams,

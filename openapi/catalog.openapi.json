@@ -275,7 +275,8 @@
                                       "user",
                                       "agent",
                                       "integration",
-                                      "system"
+                                      "system",
+                                      "workflow"
                                     ],
                                     "type": "string"
                                   }
@@ -291,7 +292,8 @@
                                   "user",
                                   "agent",
                                   "integration",
-                                  "system"
+                                  "system",
+                                  "workflow"
                                 ],
                                 "type": "string"
                               }
@@ -1196,7 +1198,8 @@
                                       "user",
                                       "agent",
                                       "integration",
-                                      "system"
+                                      "system",
+                                      "workflow"
                                     ],
                                     "type": "string"
                                   }
@@ -1212,7 +1215,8 @@
                                   "user",
                                   "agent",
                                   "integration",
-                                  "system"
+                                  "system",
+                                  "workflow"
                                 ],
                                 "type": "string"
                               }
@@ -1393,7 +1397,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -1409,7 +1414,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -2314,7 +2320,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -2330,7 +2337,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -2437,7 +2445,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -2453,7 +2462,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -3358,7 +3368,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -3374,7 +3385,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -3557,7 +3569,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -3573,7 +3586,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -4478,7 +4492,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -4494,7 +4509,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -4625,7 +4641,8 @@
                                       "user",
                                       "agent",
                                       "integration",
-                                      "system"
+                                      "system",
+                                      "workflow"
                                     ],
                                     "type": "string"
                                   }
@@ -4641,7 +4658,8 @@
                                   "user",
                                   "agent",
                                   "integration",
-                                  "system"
+                                  "system",
+                                  "workflow"
                                 ],
                                 "type": "string"
                               }
@@ -4775,7 +4793,8 @@
                                       "user",
                                       "agent",
                                       "integration",
-                                      "system"
+                                      "system",
+                                      "workflow"
                                     ],
                                     "type": "string"
                                   }
@@ -4791,7 +4810,8 @@
                                   "user",
                                   "agent",
                                   "integration",
-                                  "system"
+                                  "system",
+                                  "workflow"
                                 ],
                                 "type": "string"
                               }
@@ -4921,7 +4941,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -4937,7 +4958,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -5071,7 +5093,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -5087,7 +5110,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -5235,7 +5259,8 @@
                                       "user",
                                       "agent",
                                       "integration",
-                                      "system"
+                                      "system",
+                                      "workflow"
                                     ],
                                     "type": "string"
                                   }
@@ -5251,7 +5276,8 @@
                                   "user",
                                   "agent",
                                   "integration",
-                                  "system"
+                                  "system",
+                                  "workflow"
                                 ],
                                 "type": "string"
                               }
@@ -5385,7 +5411,8 @@
                                       "user",
                                       "agent",
                                       "integration",
-                                      "system"
+                                      "system",
+                                      "workflow"
                                     ],
                                     "type": "string"
                                   }
@@ -5401,7 +5428,8 @@
                                   "user",
                                   "agent",
                                   "integration",
-                                  "system"
+                                  "system",
+                                  "workflow"
                                 ],
                                 "type": "string"
                               }
@@ -5547,7 +5575,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -5563,7 +5592,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -5697,7 +5727,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -5713,7 +5744,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -5851,7 +5883,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -5867,7 +5900,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -6009,7 +6043,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -6025,7 +6060,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -6292,7 +6328,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -6308,7 +6345,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -6442,7 +6480,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -6458,7 +6497,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -7383,7 +7423,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -7399,7 +7440,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -7533,7 +7575,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -7549,7 +7592,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -7689,7 +7733,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -7705,7 +7750,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }
@@ -7839,7 +7885,8 @@
                                 "user",
                                 "agent",
                                 "integration",
-                                "system"
+                                "system",
+                                "workflow"
                               ],
                               "type": "string"
                             }
@@ -7855,7 +7902,8 @@
                             "user",
                             "agent",
                             "integration",
-                            "system"
+                            "system",
+                            "workflow"
                           ],
                           "type": "string"
                         }

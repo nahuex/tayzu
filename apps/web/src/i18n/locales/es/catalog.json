@@ -238,7 +238,8 @@
       "user": "Usuario",
       "agent": "Agente",
       "integration": "Integración",
-      "system": "Sistema"
+      "system": "Sistema",
+      "workflow": "Workflow"
     },
     "tabs": {
       "label": "Secciones de la entidad",
