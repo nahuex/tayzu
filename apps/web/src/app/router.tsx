@@ -6,7 +6,7 @@
  * defaults (the real sign-in, forgot-password, reset-password, accept-invitation,
  * change-password, expired-password, MFA enrolment and step-up completion pages, the home
  * page, the catalog table page, the entity page, the search page, the appearance page, and
- * the teams and the integrations pages, which are two chunks of their own). Path params may hold `@`, `:` and `=` unencoded, like the API calls of D4, so an entity such as
+ * the teams, the integrations and the workflows pages, which are three chunks of their own). Path params may hold `@`, `:` and `=` unencoded, like the API calls of D4, so an entity such as
  * `team@example.com:prod=1` opens. Search params go through `./search-params.js`, and the
  * filter of the table, after the `#`, through `./filter-hash.js` (005 D7).
  *
@@ -16,7 +16,7 @@
  * route reads a session.
  *
  * Given `shell` sources as well (task 5.9, Q69), the signed-in routes (`/`, the table,
- * the entity page, `/search`, and those under `/settings`) render their page inside the `AppShell` of a pathless
+ * the entity page, `/search`, the workflows, and those under `/settings`) render their page inside the `AppShell` of a pathless
  * layout route; the public and gate pages never do. Without them, the layout renders
  * the page alone.
  *
@@ -56,6 +56,13 @@ import {
   IntegrationsPage,
 } from '../settings/lazy-integrations-pages.js';
 import { TeamPage, TeamsPage } from '../settings/lazy-teams-pages.js';
+import {
+  NewWorkflowPage,
+  WorkflowPage,
+  WorkflowRunPage,
+  WorkflowSecretsPage,
+  WorkflowsPage,
+} from '../workflows/lazy-workflows-pages.js';
 
 import { AppShell, type ShellSources } from './app-shell.js';
 import { AppErrorBoundary, ErrorPage } from './error-boundary.js';
@@ -97,6 +104,11 @@ export const PAGE_NAMES = [
   'settingsIntegrations',
   'settingsIntegration',
   'settingsIntegrationConnected',
+  'workflows',
+  'workflow',
+  'workflowRun',
+  'newWorkflow',
+  'settingsWorkflowSecrets',
 ] as const;
 
 export type PageName = (typeof PAGE_NAMES)[number];
@@ -129,6 +141,11 @@ const DEFAULT_PAGES: AppPageOptions = {
   settingsIntegrations: IntegrationsPage,
   settingsIntegration: IntegrationPage,
   settingsIntegrationConnected: IntegrationConnectedPage,
+  workflows: WorkflowsPage,
+  workflow: WorkflowPage,
+  workflowRun: WorkflowRunPage,
+  newWorkflow: NewWorkflowPage,
+  settingsWorkflowSecrets: WorkflowSecretsPage,
   passwordExpired: PasswordExpiredPage,
 };
 
@@ -307,6 +324,36 @@ function buildRouteTree(
         validateSearch: connectionReturnSearchSchema,
         beforeLoad: guard('/settings/integrations/github/connected'),
         component: routeComponent(pages.settingsIntegrationConnected),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'workflows',
+        beforeLoad: guard('/workflows'),
+        component: routeComponent(pages.workflows),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'workflows/$workflow',
+        beforeLoad: guard('/workflows/$workflow'),
+        component: routeComponent(pages.workflow),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'workflow-runs/$run',
+        beforeLoad: guard('/workflow-runs/$run'),
+        component: routeComponent(pages.workflowRun),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'new-workflow',
+        beforeLoad: guard('/new-workflow'),
+        component: routeComponent(pages.newWorkflow),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'settings/workflow-secrets',
+        beforeLoad: guard('/settings/workflow-secrets'),
+        component: routeComponent(pages.settingsWorkflowSecrets),
       }),
     ]),
   ]);

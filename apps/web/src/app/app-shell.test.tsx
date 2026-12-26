@@ -401,6 +401,23 @@ describe('the sidebar from blueprints.list', () => {
   });
 });
 
+// 006 design D14.
+it('has the workflows before the catalog, in a navigation of their own, for everybody', async () => {
+  const user = userEvent.setup();
+  const server = createFakeServer({ me: meWith({ role: 'member' }) });
+  const { history } = await renderApp('/', server);
+  const catalog = await sidebar();
+
+  const automation = await sidebar('Automation');
+  expect(linkNames(automation)).toEqual(['Workflows']);
+  expect(automation.compareDocumentPosition(catalog)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  await user.click(within(automation).getByRole('link', { name: 'Workflows' }));
+
+  await waitFor(() => {
+    expect(history.location.pathname).toBe('/workflows');
+  });
+});
+
 describe('the header', () => {
   it('holds the product name, the search trigger with its shortcut hint, the locale selector, the theme toggle and the user menu', async () => {
     const server = createFakeServer({ me: meWith() });

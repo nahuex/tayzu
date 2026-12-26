@@ -12,6 +12,9 @@ import type { ApiClient } from '../api/client.js';
 import { currentLocale, localizedText } from '../i18n/i18n.js';
 import { IconText } from '../lib/icons/icon-text.js';
 
+const LINK_CLASS =
+  'block rounded-md px-2 py-1 text-sm hover:bg-muted data-[status=active]:bg-muted data-[status=active]:font-medium';
+
 /** The page size of the single sidebar call: the catalog's maximum. */
 const SIDEBAR_PAGE_SIZE = 500;
 
@@ -44,6 +47,22 @@ export function systemLast<T extends { identifier: string }>(blueprints: readonl
   ];
 }
 
+/** What is automated, before the catalog (006 design D14). */
+export function AutomationNav(): React.JSX.Element {
+  const { t } = useTranslation('common');
+  return (
+    <nav aria-label={t('nav.automation')} className="px-3 pt-3">
+      <ul>
+        <li>
+          <Link to="/workflows" className={LINK_CLASS}>
+            {t('nav.workflows')}
+          </Link>
+        </li>
+      </ul>
+    </nav>
+  );
+}
+
 export function BlueprintSidebar({
   apiClient,
   queryClient,
@@ -63,7 +82,7 @@ export function BlueprintSidebar({
             <Link
               to="/catalog/$blueprint"
               params={{ blueprint: blueprint.identifier }}
-              className="block rounded-md px-2 py-1 text-sm hover:bg-muted data-[status=active]:bg-muted data-[status=active]:font-medium"
+              className={LINK_CLASS}
             >
               <IconText icon={blueprint.icon}>{localizedText(blueprint.title, locale)}</IconText>
             </Link>

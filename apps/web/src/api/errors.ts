@@ -155,6 +155,7 @@ function fromCode(code: unknown, data: unknown, body?: unknown): ApiError {
     }
     case 'CATALOG_VALIDATION_FAILED':
     case 'CATALOG_LIMIT_EXCEEDED':
+    case 'WORKFLOW_INPUT_INVALID':
       return { kind: 'validation', issues: issuesOf(data) };
     case 'CATALOG_REFERENCE_VIOLATION':
       return referenceViolationOf(data);
@@ -170,6 +171,9 @@ function fromCode(code: unknown, data: unknown, body?: unknown): ApiError {
     case 'CATALOG_VERSION_CONFLICT':
     case 'CATALOG_SCHEMA_INCOMPATIBLE':
     case 'INTEGRATION_NOT_AVAILABLE':
+    case 'WORKFLOW_QUEUE_FULL':
+    case 'WORKFLOW_IN_USE':
+    case 'WORKFLOW_NOT_AVAILABLE':
       return { kind: 'conflict' };
     default:
       return SERVER;
@@ -197,7 +201,8 @@ export function toApiError(error: unknown): ApiError {
 /**
  * The error codes that a kind merges with others and a page must tell apart: a taken name
  * from a version conflict, and a limit from an invalid value (047 design D8); a refused
- * connection from a missing role, and a source that is not available (004 design D9).
+ * connection from a missing role, and a source that is not available (004 design D9); and why a
+ * workflow does not start or is not deleted (006 design D12).
  */
 const DISTINCT_CODES = [
   'CATALOG_ALREADY_EXISTS',
@@ -205,6 +210,9 @@ const DISTINCT_CODES = [
   'CATALOG_LIMIT_EXCEEDED',
   'INTEGRATION_CONNECTION_REFUSED',
   'INTEGRATION_NOT_AVAILABLE',
+  'WORKFLOW_QUEUE_FULL',
+  'WORKFLOW_IN_USE',
+  'WORKFLOW_NOT_AVAILABLE',
 ] as const;
 
 export type DistinctErrorCode = (typeof DISTINCT_CODES)[number];
@@ -216,11 +224,21 @@ export function distinctErrorCode(error: unknown): DistinctErrorCode | undefined
   return DISTINCT_CODES.find((known) => known === code);
 }
 
+/** A text of the details of a failure with `code`. */
+function detailOf(error: unknown, code: DistinctErrorCode, name: string): string | undefined {
+  if (distinctErrorCode(error) !== code) return undefined;
+  const detail = own(own((error as ORPCError<string, unknown>).data, 'details'), name);
+  return typeof detail === 'string' ? detail : undefined;
+}
+
 /** The name of the limit that a call exceeded, such as `filter.duration` (005 design D5). */
 export function exceededLimit(error: unknown): string | undefined {
-  if (distinctErrorCode(error) !== 'CATALOG_LIMIT_EXCEEDED') return undefined;
-  const limit = own(own((error as ORPCError<string, unknown>).data, 'details'), 'limit');
-  return typeof limit === 'string' ? limit : undefined;
+  return detailOf(error, 'CATALOG_LIMIT_EXCEEDED', 'limit');
+}
+
+/** The identifier of the workflow that uses what a call would delete (006 design D11). */
+export function workflowInUse(error: unknown): string | undefined {
+  return detailOf(error, 'WORKFLOW_IN_USE', 'workflow');
 }
 
 /** `Retry-After` as delta-seconds; an HTTP date or anything else is dropped. */

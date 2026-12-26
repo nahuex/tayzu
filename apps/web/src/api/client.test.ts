@@ -172,6 +172,20 @@ describe('createApiClient', () => {
     });
   });
 
+  it('calls the workflows and their secrets (006 D12)', async () => {
+    const { fetch, calls } = createFakeFetch(noContent);
+    const client = createApiClient({ fetch });
+
+    await client.workflows.delete({ workflow: 'deploy' });
+    await client.workflowSecrets.delete({ name: 'DEPLOY' });
+
+    expect(calls.map(({ request, url }) => `${request.method} ${url.pathname}`)).toEqual([
+      'DELETE /v1/workflows/deploy',
+      'DELETE /v1/workflow-secrets/DEPLOY',
+    ]);
+    calls.forEach(expectNoTenant);
+  });
+
   describe('path parameters (Q36)', () => {
     it('requests the entity team@example.com:prod=1 with no % in its path', async () => {
       const { fetch, calls } = createFakeFetch(anEntity);

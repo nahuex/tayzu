@@ -3,7 +3,8 @@ import { queryOptions, useInfiniteQuery, useQueryClient } from '@tanstack/react-
 import { useCallback } from 'react';
 
 import type { ApiClient } from '../api/client.js';
-import { toApiError } from '../api/errors.js';
+
+import { pollInterval } from './poll-interval.js';
 
 type Integrations = Pick<ApiClient, 'integrations'>;
 
@@ -15,15 +16,8 @@ export type Run = Awaited<ReturnType<ApiClient['integrations']['sync']>>;
 
 const ALL = ['integrations'] as const;
 
-const POLL_MS = 5000;
-
-/** While its newest sync waits or runs, a page asks again, unless the integration is gone. */
-function pollInterval(newest: Run | null | undefined, error: unknown): number | false {
-  const isActive = newest?.state === 'queued' || newest?.state === 'running';
-  if (!isActive) return false;
-  const isRefused = error !== null && ['not_found', 'forbidden'].includes(toApiError(error).kind);
-  return isRefused ? false : POLL_MS;
-}
+const isActive = (newest: Run | null | undefined): boolean =>
+  newest?.state === 'queued' || newest?.state === 'running';
 
 export function integrationsQuery(apiClient: Integrations) {
   return queryOptions({
@@ -36,7 +30,7 @@ export function integrationQuery(apiClient: Integrations, integration: string) {
   return queryOptions({
     queryKey: [...ALL, 'get', { integration }],
     queryFn: () => apiClient.integrations.get({ integration }),
-    refetchInterval: ({ state }) => pollInterval(state.data?.lastRun, state.error),
+    refetchInterval: ({ state }) => pollInterval(isActive(state.data?.lastRun), state.error),
   });
 }
 
@@ -51,7 +45,8 @@ export function useRuns(apiClient: Integrations, integration: string) {
       }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: ({ cursor }) => cursor,
-    refetchInterval: ({ state }) => pollInterval(state.data?.pages[0]?.items[0], state.error),
+    refetchInterval: ({ state }) =>
+      pollInterval(isActive(state.data?.pages[0]?.items[0]), state.error),
   });
 }
 

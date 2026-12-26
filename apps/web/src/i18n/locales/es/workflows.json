@@ -1,0 +1,229 @@
+{
+  "title": "Workflows",
+  "description": "Tareas que tu organización automatizó.",
+  "loading": "Cargando...",
+  "cancel": "Cancelar",
+  "someoneElse": "otra persona",
+  "list": {
+    "more": "Mostrar más",
+    "new": "Nuevo workflow",
+    "empty": {
+      "member": "No hay workflows que puedas ejecutar.",
+      "administrator": "Todavía no hay workflows."
+    },
+    "startsBy": {
+      "manual": "Empieza a mano",
+      "event": "Empieza cuando cambia una entidad",
+      "schedule": "Empieza con un horario"
+    },
+    "notPublished": "Sin publicar",
+    "lastProblem": "Último problema"
+  },
+  "runs": {
+    "recent": "Ejecuciones recientes",
+    "title": "Ejecuciones",
+    "empty": "Todavía no se ejecutó nada.",
+    "more": "Mostrar ejecuciones anteriores"
+  },
+  "launch": {
+    "title": "Ejecutar",
+    "submit": "Ejecutar",
+    "byItself": "Empieza por sí solo.",
+    "confirm": {
+      "title": "¿Ejecutar {{title}}?",
+      "description": "Empieza ahora, con tu nombre."
+    },
+    "error": {
+      "server": "No se pudo iniciar. Inténtalo de nuevo más tarde.",
+      "invalid": "Algunos valores no son válidos.",
+      "tooLarge": "Los valores son demasiado grandes.",
+      "queueFull": "Hay demasiadas ejecuciones en espera. Vuelve a intentarlo en unos minutos.",
+      "tooMany": "Se iniciaron demasiados workflows. Espera un minuto.",
+      "notAvailable": "Este workflow ya no está disponible."
+    }
+  },
+  "input": {
+    "required": "{{title}} (obligatorio)",
+    "choose": "Elegir…",
+    "clear": "Borrar",
+    "clearNamed": "Borrar {{title}}",
+    "remove": "Quitar {{title}}",
+    "hint": {
+      "list": "Uno en cada línea.",
+      "object": "En JSON."
+    },
+    "error": {
+      "required": "Esto es obligatorio.",
+      "invalid": "Este valor no es válido."
+    }
+  },
+  "search": {
+    "label": "Buscar por nombre o identificador",
+    "results": "Resultados",
+    "loading": "Buscando...",
+    "empty": "No hay coincidencias.",
+    "more": "Hay más que coinciden. Sigue escribiendo para encontrarlos.",
+    "error": "La búsqueda falló. Inténtalo de nuevo más tarde."
+  },
+  "definition": {
+    "title": "Definición",
+    "label": "Definición (JSON)",
+    "version": "Versión {{version}}",
+    "lastProblem": "Último problema, en {{trigger}}, {{date}}: {{reason}}",
+    "skipped_one": "Se omitió {{count}} cambio porque era demasiado antiguo.",
+    "skipped_many": "Se omitieron {{count}} cambios porque eran demasiado antiguos.",
+    "skipped_other": "Se omitieron {{count}} cambios porque eran demasiado antiguos.",
+    "save": "Guardar",
+    "create": "Crear",
+    "saved": "Guardado.",
+    "leave": "Los cambios de la definición se pierden.",
+    "loadSaved": "Cargar la versión guardada",
+    "fault": {
+      "syntax": "Línea {{line}}: esto no es JSON válido.",
+      "refused": "Línea {{line}}: esto no se acepta.",
+      "whole": "La definición no se acepta."
+    },
+    "error": {
+      "save": "No se pudo guardar la definición. Inténtalo de nuevo más tarde.",
+      "conflict": "Otra persona cambió este workflow mientras lo editabas. Tus cambios no se guardaron. Al cargar la versión guardada se reemplaza lo que escribiste.",
+      "limit": "La definición es demasiado grande, o tu organización tiene demasiados workflows.",
+      "taken": "Ya hay un workflow con este identificador."
+    }
+  },
+  "delete": {
+    "open": "Eliminar",
+    "title": "¿Eliminar {{title}}?",
+    "description": "También se eliminan sus ejecuciones. Lo que escribieron se queda en el catálogo.",
+    "error": {
+      "server": "No se pudo eliminar. Inténtalo de nuevo más tarde.",
+      "inUse": "Tiene ejecuciones que no terminaron. Deja de publicar sus disparadores y espera a que terminen."
+    }
+  },
+  "run": {
+    "state": {
+      "queued": "En la cola",
+      "running": "En ejecución",
+      "waiting": "Esperando un informe",
+      "succeeded": "Completada",
+      "failed": "Fallida"
+    },
+    "startedBy": {
+      "person": "La inició {{name}}",
+      "event": "La inició un cambio en el catálogo",
+      "schedule": "La inició un horario"
+    },
+    "created": "Creada",
+    "started": "Inicio",
+    "ended": "Fin",
+    "failed": "Falló: {{reason}}",
+    "failedAt": "Falló en {{node}}: {{reason}}",
+    "steps": "Pasos",
+    "noSteps": "Todavía no empezó ningún paso.",
+    "inputs": "Entradas",
+    "values": "Valores",
+    "output": "Salida"
+  },
+  "step": {
+    "state": {
+      "started": "En ejecución",
+      "waiting": "Esperando un informe",
+      "succeeded": "Completado",
+      "failed": "Fallido"
+    },
+    "type": {
+      "CONDITION": "Condición",
+      "UPSERT_ENTITY": "Escribir una entidad",
+      "WEBHOOK": "Enviar una solicitud"
+    },
+    "request": "{{method}} {{host}}",
+    "answered": "{{method}} {{host}}, estado {{status}}",
+    "outlet": "Siguió por: {{outlet}}"
+  },
+  "secrets": {
+    "title": "Secretos de workflows",
+    "description": "Valores que un workflow envía en una solicitud. Nadie puede volver a leerlos.",
+    "notAvailable": "Este entorno no puede guardar secretos.",
+    "empty": "Todavía no hay secretos.",
+    "updatedBy": "Actualizado por {{name}}, {{date}}",
+    "add": "Agregar un secreto",
+    "name": "Nombre",
+    "value": "Valor",
+    "save": "Guardar",
+    "saved": "{{name}} se guardó.",
+    "deleted": "{{name}} se eliminó.",
+    "replace": "Reemplazar",
+    "replaceNamed": "Reemplazar {{name}}",
+    "delete": "Eliminar",
+    "deleteNamed": "Eliminar {{name}}",
+    "deleteTitle": "¿Eliminar {{name}}?",
+    "deleteDescription": "Los workflows ya no podrán usarlo.",
+    "error": {
+      "name": "Empieza con una letra y usa solo letras, números, _ y -.",
+      "value": "Usa al menos 8 caracteres.",
+      "limit": "El valor es demasiado grande, o tu organización tiene 100 secretos.",
+      "save": "No se pudo guardar el secreto. Inténtalo de nuevo más tarde.",
+      "delete": "No se pudo eliminar el secreto. Inténtalo de nuevo más tarde.",
+      "inUse": "Un workflow lo usa.",
+      "inUseBy": "El workflow {{workflow}} lo usa."
+    }
+  },
+  "signature": {
+    "title": "Firma",
+    "description": "Cada solicitud se firma, para que quien la recibe sepa que viene de Tayzu.",
+    "none": "Las solicitudes van sin firma.",
+    "date": "La clave es del {{date}}.",
+    "create": "Crear la clave",
+    "replace": "Reemplazar la clave",
+    "replaceTitle": "¿Reemplazar la clave?",
+    "replaceDescription": "Quienes tengan la clave anterior rechazarán las solicitudes hasta que tengan la nueva.",
+    "once": "Copia esta clave ahora. No se vuelve a mostrar.",
+    "copy": "Copiar",
+    "copied": "Copiada.",
+    "copyFailed": "No se pudo copiar. Selecciónala y cópiala.",
+    "done": "Listo",
+    "error": "No se pudo crear la clave. Inténtalo de nuevo más tarde."
+  },
+  "error": {
+    "load": "No se pudieron cargar los workflows. Inténtalo de nuevo más tarde.",
+    "loadOne": "No se pudo cargar el workflow. Inténtalo de nuevo más tarde.",
+    "loadDefinition": "No se pudo cargar la definición. Inténtalo de nuevo más tarde.",
+    "loadRuns": "No se pudieron cargar las ejecuciones. Inténtalo de nuevo más tarde.",
+    "loadRun": "No se pudo cargar la ejecución. Inténtalo de nuevo más tarde.",
+    "loadSecrets": "No se pudieron cargar los secretos. Inténtalo de nuevo más tarde.",
+    "forbidden": "No tienes permiso para hacer esto.",
+    "notFound": "Esto ya no existe.",
+    "busy": "Otra persona cambió esto al mismo tiempo. Vuelve a intentarlo.",
+    "rateLimited": "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo."
+  },
+  "unknownReason": "Algo salió mal.",
+  "reason": {
+    "address_refused": "La dirección de la solicitud no está permitida.",
+    "blueprint_not_found": "El blueprint no existe.",
+    "chain_too_long": "Demasiados workflows se iniciaron unos a otros.",
+    "condition_failed": "No se pudo evaluar la condición.",
+    "condition_timeout": "La condición tardó demasiado.",
+    "definition_invalid": "La definición del workflow no es válida.",
+    "entity_conflict": "La entidad cambiaba todo el tiempo.",
+    "entity_forbidden": "El workflow no puede escribir esta entidad.",
+    "entity_invalid": "La entidad no cumple su blueprint.",
+    "entity_locked": "La entidad está bloqueada.",
+    "expression_failed": "Una expresión falló.",
+    "expression_timeout": "Una expresión tardó demasiado.",
+    "http_status": "El receptor respondió con un error.",
+    "internal_error": "Algo falló en Tayzu. Inténtalo de nuevo más tarde.",
+    "interrupted": "Se interrumpió, y no se sabe si llegó a terminar.",
+    "output_invalid": "La salida no es válida.",
+    "output_too_large": "La salida es demasiado grande.",
+    "reported_failure": "El receptor informó que falló.",
+    "request_failed": "No se pudo enviar la solicitud.",
+    "request_invalid": "La solicitud no es válida.",
+    "request_timeout": "El receptor tardó demasiado en responder.",
+    "request_too_large": "La solicitud es demasiado grande.",
+    "response_too_large": "La respuesta del receptor es demasiado grande.",
+    "secret_not_found": "Un secreto que usa no existe.",
+    "secret_not_opened": "No se pudo abrir un secreto que usa. Reemplázalo.",
+    "target_not_found": "Una entidad relacionada no existe.",
+    "timeout": "Ningún informe llegó a tiempo.",
+    "worker_died": "La ejecución se interrumpió dos veces."
+  }
+}

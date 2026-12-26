@@ -1,7 +1,8 @@
 /**
- * The oRPC client of the API: the catalog (design D4, Q36, Q62) and the integrations (004 D12).
+ * The oRPC client of the API: the catalog (design D4, Q36, Q62), the integrations (004 D12) and
+ * the workflows (006 D12).
  *
- * `OpenAPILink` reads the REST routes of both contracts at runtime and
+ * `OpenAPILink` reads the REST routes of the contracts at runtime and
  * calls the page's own origin. `SimpleCsrfProtectionLinkPlugin` adds
  * `x-csrf-token: orpc` to every call (the server checks it on every mutating one with its
  * `SimpleCsrfProtectionHandlerPlugin`). Requests keep the browser's
@@ -16,10 +17,13 @@ import {
   integrationsContract,
   type IntegrationsContractClient,
 } from '@tayzu/integrations/contract';
+import { workflowsContract, type WorkflowsContractClient } from '@tayzu/workflows/contract';
 
-export type ApiClient = CatalogContractClient & IntegrationsContractClient;
+export type ApiClient = CatalogContractClient &
+  IntegrationsContractClient &
+  WorkflowsContractClient;
 
-const apiContract = { ...catalogContract, ...integrationsContract };
+const apiContract = { ...catalogContract, ...integrationsContract, ...workflowsContract };
 
 export interface ApiClientOptions {
   /** Defaults to the global `fetch`. Called with the final `Request`. */

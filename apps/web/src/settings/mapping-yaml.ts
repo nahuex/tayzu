@@ -17,20 +17,7 @@ import {
 
 import { UNSAFE_KEYS, toNullPrototype } from '../lib/untrusted.js';
 
-/** What is wrong with a text, and on which line. `whole`: no line in particular. */
-export type MappingFault =
-  { readonly kind: 'yaml' | 'refused'; readonly line: number } | { readonly kind: 'whole' };
-
-/** A text that is not sent, because it is not a mapping. */
-export class MappingTextError extends Error {
-  override name = 'MappingTextError';
-  readonly fault: MappingFault;
-
-  constructor(fault: MappingFault) {
-    super('The text is not a mapping');
-    this.fault = fault;
-  }
-}
+import { TextFaultError } from './text-fault.js';
 
 export function mappingToText(mapping: unknown): string {
   // Expressions stay on their line, however long they are.
@@ -56,23 +43,30 @@ function unsafeKeyOffset(document: Document): number | undefined {
   return offset;
 }
 
+/** The line of a key that no object may have, or `undefined`. JSON is YAML too. */
+export function unsafeKeyLine(text: string): number | undefined {
+  const { document, lineAt } = parse(text);
+  const offset = unsafeKeyOffset(document);
+  return offset === undefined ? undefined : lineAt(offset);
+}
+
 function readDocument(text: string): unknown {
   const { document, lineAt } = parse(text);
   const [error] = document.errors;
-  if (error !== undefined) throw new MappingTextError({ kind: 'yaml', line: lineAt(error.pos[0]) });
+  if (error !== undefined) throw new TextFaultError({ kind: 'syntax', line: lineAt(error.pos[0]) });
   const unsafe = unsafeKeyOffset(document);
-  if (unsafe !== undefined) throw new MappingTextError({ kind: 'refused', line: lineAt(unsafe) });
+  if (unsafe !== undefined) throw new TextFaultError({ kind: 'refused', line: lineAt(unsafe) });
   // It throws when its aliases grow too much.
   return toNullPrototype(document.toJS() as unknown);
 }
 
-/** The value of `text`, or a `MappingTextError`. */
+/** The value of `text`, or a `TextFaultError`. */
 export function readMapping(text: string): unknown {
   try {
     return readDocument(text);
   } catch (error: unknown) {
     // Too many aliases, or too deep to read.
-    throw error instanceof MappingTextError ? error : new MappingTextError({ kind: 'whole' });
+    throw error instanceof TextFaultError ? error : new TextFaultError({ kind: 'whole' });
   }
 }
 

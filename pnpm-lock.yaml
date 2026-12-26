@@ -190,6 +190,9 @@ importers:
       '@tayzu/integrations':
         specifier: workspace:*
         version: link:../../packages/integrations
+      '@tayzu/workflows':
+        specifier: workspace:*
+        version: link:../../packages/workflows
       class-variance-authority:
         specifier: 0.7.1
         version: 0.7.1

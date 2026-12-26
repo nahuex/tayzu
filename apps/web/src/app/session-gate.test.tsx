@@ -257,6 +257,11 @@ async function renderApp(
     settingsIntegrations: () => <Probe name="settingsIntegrations" />,
     settingsIntegration: () => <Probe name="settingsIntegration" />,
     settingsIntegrationConnected: () => <Probe name="settingsIntegrationConnected" />,
+    workflows: () => <Probe name="workflows" />,
+    newWorkflow: () => <Probe name="newWorkflow" />,
+    workflow: () => <Probe name="workflow" />,
+    workflowRun: () => <Probe name="workflowRun" />,
+    settingsWorkflowSecrets: () => <Probe name="settingsWorkflowSecrets" />,
     passwordExpired: () => <Probe name="passwordExpired" withSignOut />,
     ...extraPages,
   };
@@ -301,6 +306,11 @@ const SIGNED_IN_ROUTES: readonly (readonly [PageName, string])[] = [
   ['settingsTeam', '/settings/teams/payments'],
   ['settingsIntegrations', '/settings/integrations'],
   ['settingsIntegration', '/settings/integrations/7b1f0a52-3c55-4f0e-9d0a-5a1f6f2f9c11'],
+  ['workflows', '/workflows'],
+  ['newWorkflow', '/new-workflow'],
+  ['workflow', '/workflows/restart-service'],
+  ['workflowRun', '/workflow-runs/7b1f0a52-3c55-4f0e-9d0a-5a1f6f2f9c11'],
+  ['settingsWorkflowSecrets', '/settings/workflow-secrets'],
 ];
 
 /** The public pages of D12, which render without a session. */

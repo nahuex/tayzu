@@ -3,24 +3,19 @@
  * the not-found page, and never loads the chunk of the page. The role only decides what is
  * shown; the server decides what is allowed.
  */
-import { useQuery } from '@tanstack/react-query';
-import { Suspense, lazy, type ComponentType } from 'react';
+import type { ComponentType } from 'react';
 
-import { useAuthClient } from '../api/auth-client-context.js';
 import { NotFoundPage } from '../app/not-found-page.js';
-import { isAdministrator, sessionQueryOptions } from '../app/session-gate.js';
+import { isAdministrator } from '../app/session-gate.js';
+import { useMe } from '../app/use-me.js';
+
+import { lazyPage } from './lazy-page.js';
 
 export function administratorPage(load: () => Promise<ComponentType>): ComponentType {
-  const Page = lazy(async () => ({ default: await load() }));
+  const Page = lazyPage(load);
   return function AdministratorPage(): React.JSX.Element | null {
-    // The gate has read the session and the shell keeps it fresh: this only observes it.
-    const me = useQuery({ ...sessionQueryOptions(useAuthClient()), enabled: false }).data;
+    const me = useMe();
     if (me === undefined) return null;
-    if (!isAdministrator(me)) return <NotFoundPage />;
-    return (
-      <Suspense fallback={null}>
-        <Page />
-      </Suspense>
-    );
+    return isAdministrator(me) ? <Page /> : <NotFoundPage />;
   };
 }

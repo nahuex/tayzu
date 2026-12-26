@@ -1,0 +1,470 @@
+/**
+ * The fake API of `catalog-app.tsx` with workflows, their runs and their secrets, for the tests of
+ * 006 tasks 11.1 to 11.5 (design D12 and D14).
+ *
+ * Every answer goes through the contract, so it cannot drift. It answers as the API does: to write a
+ * workflow or a secret needs a verification, and a member gets no `management` and no definition. No
+ * worker runs: a test moves a run with `setRun`.
+ */
+import { workflowsContract, type WorkflowsContractClient } from '@tayzu/workflows/contract';
+
+import { blueprintFixture, createCatalogServer, entityFixture } from './catalog-app.js';
+import { SERVER_TEXT } from './customization-server.js';
+import { MIA, VALID_CODE } from './teams-server.js';
+
+type Json = Readonly<Record<string, unknown>>;
+type Workflows = WorkflowsContractClient['workflows'];
+type Secrets = Awaited<ReturnType<WorkflowsContractClient['workflowSecrets']['list']>>;
+
+type Summary = Awaited<ReturnType<Workflows['list']>>['items'][number];
+export type TriggerFixture = Summary['triggers'][number];
+export type InputFixture = TriggerFixture['inputs'][number];
+export type RunFixture = Awaited<ReturnType<Workflows['getRun']>>;
+export type NodeFixture = RunFixture['nodes'][number];
+
+export interface WorkflowFixture extends Omit<Summary, 'management'> {
+  readonly triggerTypes: NonNullable<Summary['management']>['triggerTypes'];
+  readonly version: number;
+  readonly lastProblem: unknown;
+  readonly skippedEvents: number;
+  readonly definition: Record<string, unknown>;
+}
+
+interface Failure {
+  readonly status: number;
+  readonly code: string;
+  readonly data?: unknown;
+}
+
+export interface WorkflowCall {
+  /** `METHOD /path`. */
+  readonly call: string;
+  readonly search: URLSearchParams;
+  readonly body: Json | undefined;
+  /** When it was sent, in milliseconds. */
+  readonly at: number;
+}
+
+export const TIME = '2026-11-01T10:00:00.000Z';
+
+export const LIST_PATH = '/workflows';
+export const WORKFLOW_PATH = '/workflows/deploy';
+export const NEW_PATH = '/new-workflow';
+export const RUN_PATH = '/workflow-runs/run-1';
+/** Where a launch goes. */
+export const NEW_RUN_PATH = '/workflow-runs/run-new-1';
+export const SECRETS_PATH = '/settings/workflow-secrets';
+
+export const ROUTES = {
+  list: 'GET /v1/workflows',
+  create: 'POST /v1/workflows',
+  get: 'GET /v1/workflows/deploy',
+  update: 'PUT /v1/workflows/deploy',
+  delete: 'DELETE /v1/workflows/deploy',
+  run: 'POST /v1/workflows/deploy/runs',
+  listRuns: 'GET /v1/workflow-runs',
+  getRun: 'GET /v1/workflow-runs/run-1',
+  listSecrets: 'GET /v1/workflow-secrets',
+  rotateKey: 'POST /v1/workflow-signing-key',
+} as const;
+
+export const secretRoute = (method: 'PUT' | 'DELETE', name: string): string =>
+  `${method} /v1/workflow-secrets/${name}`;
+
+/** What the fake API answers for a new signing key. */
+export const NEW_KEY = 'the-new-key-of-the-tests';
+
+export const DEFINITION = {
+  identifier: 'deploy',
+  title: 'Deploy a service',
+  nodes: [
+    { identifier: 'form', config: { type: 'SELF_SERVE_TRIGGER', published: true } },
+    { identifier: 'notify', config: { type: 'WEBHOOK', url: 'https://hooks.example.com/' } },
+  ],
+  connections: [{ sourceIdentifier: 'form', targetIdentifier: 'notify' }],
+};
+
+/** An input that is a text, unless `change` says something else. */
+export function inputFixture(
+  identifier: string,
+  title: string,
+  change: Partial<InputFixture> = {},
+): InputFixture {
+  return {
+    identifier,
+    description: null,
+    required: false,
+    reference: null,
+    ...change,
+    definition: { type: 'string', title: { en: title }, ...change.definition },
+  };
+}
+
+export function triggerFixture(change: Partial<TriggerFixture> = {}): TriggerFixture {
+  return { identifier: 'form', title: null, inputs: [], ...change };
+}
+
+export function workflowFixture(change: Partial<WorkflowFixture> = {}): WorkflowFixture {
+  return {
+    identifier: 'deploy',
+    title: 'Deploy a service',
+    description: 'Deploys and records it.',
+    icon: null,
+    triggers: [triggerFixture()],
+    triggerTypes: ['manual'],
+    version: 3,
+    lastProblem: null,
+    skippedEvents: 0,
+    definition: DEFINITION,
+    ...change,
+  };
+}
+
+export function nodeFixture(change: Partial<NodeFixture> = {}): NodeFixture {
+  return {
+    node: 'notify',
+    title: 'Notify',
+    type: 'WEBHOOK',
+    attempt: 1,
+    state: 'succeeded',
+    output: {},
+    outlet: null,
+    request: null,
+    reason: null,
+    deadline: null,
+    startedAt: TIME,
+    finishedAt: TIME,
+    ...change,
+  };
+}
+
+/** One that the caller launched. */
+export function runFixture(change: Partial<RunFixture> = {}): RunFixture {
+  return {
+    id: 'run-1',
+    workflow: 'deploy',
+    workflowTitle: 'Deploy a service',
+    version: 3,
+    trigger: 'form',
+    triggerType: 'manual',
+    state: 'succeeded',
+    reason: null,
+    failedNode: null,
+    launchedBy: { type: 'user', id: 'u_1' },
+    createdAt: TIME,
+    startedAt: TIME,
+    finishedAt: TIME,
+    triggerOutput: {},
+    nodes: [],
+    ...change,
+  };
+}
+
+const dates = () => {
+  const by = { type: 'user', id: 'u_1' };
+  return { createdAt: TIME, createdBy: by, updatedAt: TIME, updatedBy: by };
+};
+
+export const secretFixture = (name: string): Secrets['items'][number] => ({ name, ...dates() });
+export const signingKeyFixture = (): Secrets['signingKey'] => dates();
+
+/** What the API answers for a part of what was sent. */
+export const refusedAt = (code: string, ...paths: readonly string[]): Failure => ({
+  status: 400,
+  code,
+  data: { issues: paths.map((path) => ({ path, message: SERVER_TEXT })) },
+});
+
+export const limited = (limit: string): Failure => ({
+  status: 422,
+  code: 'CATALOG_LIMIT_EXCEEDED',
+  data: { details: { limit } },
+});
+
+export const NOT_FOUND: Failure = { status: 404, code: 'CATALOG_NOT_FOUND' };
+export const BROKEN: Failure = { status: 500, code: 'INTERNAL_SERVER_ERROR' };
+
+const STEP_UP: Failure = { status: 403, code: 'AUTH_STEP_UP_REQUIRED' };
+
+function answer(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  });
+}
+
+const failed = ({ status, code, data }: Failure): Response =>
+  answer(status, { defined: false, code, status, message: SERVER_TEXT, data });
+
+const done = (): Response => new Response(null, { status: 204 });
+
+const outputs = {
+  list: workflowsContract.workflows.list['~orpc'].outputSchema,
+  detail: workflowsContract.workflows.get['~orpc'].outputSchema,
+  run: workflowsContract.workflows.run['~orpc'].outputSchema,
+  runs: workflowsContract.workflows.listRuns['~orpc'].outputSchema,
+  runDetail: workflowsContract.workflows.getRun['~orpc'].outputSchema,
+  secrets: workflowsContract.workflowSecrets.list['~orpc'].outputSchema,
+  secret: workflowsContract.workflowSecrets.set['~orpc'].outputSchema,
+  key: workflowsContract.workflowSecrets.rotateSigningKey['~orpc'].outputSchema,
+} as const;
+
+/** An answer that the contract has. */
+function answerAs(output: keyof typeof outputs, body: unknown): Response {
+  const schema = outputs[output];
+  if (schema === undefined) throw new Error(`The contract has no output for ${output}`);
+  return answer(200, schema.parse(body));
+}
+
+/** The texts that a filter looks for with `contains`. */
+function wantedTexts(rule: unknown): readonly string[] {
+  if (typeof rule !== 'object' || rule === null) return [];
+  const { rules, operator, value } = rule as Json;
+  if (Array.isArray(rules)) return rules.flatMap(wantedTexts);
+  return operator === 'contains' && typeof value === 'string' ? [value.toLowerCase()] : [];
+}
+
+function page<Item>(items: readonly Item[], search: URLSearchParams, size: number) {
+  const from = Number(search.get('cursor') ?? 0);
+  const to = from + size;
+  return { items: items.slice(from, to), ...(to < items.length && { cursor: String(to) }) };
+}
+
+export function createWorkflowsServer(
+  options: {
+    readonly role?: 'owner' | 'admin' | 'member';
+    readonly workflows?: readonly WorkflowFixture[];
+    /** The newest first. */
+    readonly runs?: readonly RunFixture[];
+    readonly secrets?: readonly string[];
+    readonly signingKey?: Secrets['signingKey'];
+    /** This environment can keep secrets. */
+    readonly available?: boolean;
+    /** The caller verified their identity a moment ago. */
+    readonly verified?: boolean;
+    /** The most items of a page. */
+    readonly pageCap?: number;
+    readonly entities?: readonly ReturnType<typeof entityFixture>[];
+  } = {},
+) {
+  const isAdministrator = options.role !== 'member';
+  const pageCap = options.pageCap ?? 25;
+  let workflows = [...(options.workflows ?? [workflowFixture()])];
+  let runs = [...(options.runs ?? [])];
+  let secrets = (options.secrets ?? []).map(secretFixture);
+  let signingKey = options.signingKey ?? null;
+  let verified = options.verified ?? true;
+  const calls: WorkflowCall[] = [];
+  const failures = new Map<string, Failure>();
+  const entities = options.entities ?? [];
+  const base = createCatalogServer({
+    blueprints: [
+      blueprintFixture('service', 'Service'),
+      blueprintFixture('_user', 'User'),
+      blueprintFixture('_team', 'Team'),
+    ],
+    entities,
+  });
+
+  const me = {
+    user: { id: 'u_1', name: MIA.name, email: MIA.email },
+    organization: { id: 'org_1', name: 'Acme' },
+    role: options.role ?? 'admin',
+    signInMethod: 'password',
+    mfa: { enrolled: true },
+    gate: 'none',
+  };
+
+  const management = ({ version, lastProblem, skippedEvents }: WorkflowFixture) => ({
+    version,
+    createdAt: TIME,
+    updatedAt: TIME,
+    lastProblem,
+    skippedEvents,
+  });
+  const summary = (workflow: WorkflowFixture) => {
+    const { identifier, title, description, icon, triggers, triggerTypes } = workflow;
+    return {
+      ...{ identifier, title, description, icon, triggers },
+      management: isAdministrator ? { ...management(workflow), triggerTypes } : null,
+    };
+  };
+  const detail = (workflow: WorkflowFixture) => {
+    const { identifier, title, definition } = workflow;
+    return { identifier, title, definition, ...management(workflow) };
+  };
+  const runSummary = (run: RunFixture): Json =>
+    Object.fromEntries(
+      Object.entries(run).filter(([key]) => key !== 'triggerOutput' && key !== 'nodes'),
+    );
+
+  function list(search: URLSearchParams): Response {
+    const only = search.get('workflow');
+    const visible = workflows
+      .filter(({ triggers }) => isAdministrator || triggers.length > 0)
+      .filter(({ identifier }) => only === null || identifier === only);
+    return answerAs('list', page(visible.map(summary), search, pageCap));
+  }
+
+  function listRuns(search: URLSearchParams): Response {
+    const only = search.get('workflow');
+    const found = runs.filter(({ workflow }) => only === null || workflow === only);
+    return answerAs('runs', page(found.map(runSummary), search, pageCap));
+  }
+
+  function launch(workflow: WorkflowFixture, { trigger, inputs }: Json): Response {
+    if (!workflow.triggers.some(({ identifier }) => identifier === trigger)) {
+      return failed(NOT_FOUND);
+    }
+    const run = runFixture({
+      id: 'run-new-1',
+      workflow: workflow.identifier,
+      workflowTitle: workflow.title,
+      trigger: String(trigger),
+      state: 'queued',
+      startedAt: null,
+      finishedAt: null,
+      triggerOutput: inputs ?? {},
+    });
+    runs = [run, ...runs];
+    return answerAs('run', runSummary(run));
+  }
+
+  function create({ definition }: Json): Response {
+    const sent = definition as Record<string, unknown>;
+    const identifier = String(sent['identifier']);
+    if (workflows.some((workflow) => workflow.identifier === identifier)) {
+      return failed({ status: 409, code: 'CATALOG_ALREADY_EXISTS' });
+    }
+    const title = String(sent['title']);
+    const created = workflowFixture({ identifier, title, definition: sent, version: 1 });
+    workflows = [...workflows, created];
+    return answerAs('detail', detail(created));
+  }
+
+  function update(stored: WorkflowFixture, { definition, expectedVersion }: Json): Response {
+    if (expectedVersion !== stored.version) {
+      return failed({ status: 409, code: 'CATALOG_VERSION_CONFLICT' });
+    }
+    const sent = definition as Record<string, unknown>;
+    const title = String(sent['title']);
+    const next = { ...stored, title, definition: sent, version: stored.version + 1 };
+    workflows = workflows.map((item) => (item === stored ? next : item));
+    return answerAs('detail', detail(next));
+  }
+
+  function workflowRoute(method: string, pathname: string, body: Json): Response | undefined {
+    const match = /^\/v1\/workflows\/([^/]+)(\/runs)?$/.exec(pathname);
+    if (match === null) return undefined;
+    const stored = workflows.find(({ identifier }) => identifier === match[1]);
+    if (stored === undefined) return failed(NOT_FOUND);
+    if (match[2] !== undefined) return launch(stored, body);
+    if (!isAdministrator) return failed(NOT_FOUND);
+    if (method === 'GET') return answerAs('detail', detail(stored));
+    if (!verified) return failed(STEP_UP);
+    if (method === 'PUT') return update(stored, body);
+    workflows = workflows.filter((item) => item !== stored);
+    return done();
+  }
+
+  function secretRouteAnswer(method: string, name: string): Response {
+    if (!verified) return failed(STEP_UP);
+    const others = secrets.filter((secret) => secret.name !== name);
+    if (method === 'DELETE') {
+      secrets = others;
+      return done();
+    }
+    const saved = secretFixture(name);
+    secrets = [...others, saved];
+    return answerAs('secret', saved);
+  }
+
+  function searchEntities(blueprint: string, body: Json): Response {
+    const wanted = wantedTexts(body['query']);
+    const items = entities.filter((entity) => {
+      const texts = [entity.title, entity.identifier].map((text) => text.toLowerCase());
+      const isFound = wanted.length === 0 || wanted.some((text) => texts.join(' ').includes(text));
+      return entity.blueprint === blueprint && isFound;
+    });
+    return answer(200, { items });
+  }
+
+  function respond(request: Request, body: Json): Response | undefined {
+    const { pathname, searchParams } = new URL(request.url);
+    switch (`${request.method} ${pathname}`) {
+      case 'GET /v1/me':
+        return answer(200, me);
+      case 'POST /api/auth/sign-out':
+        return answer(200, { success: true });
+      case 'POST /api/auth/two-factor/verify-totp':
+        verified = body['code'] === VALID_CODE;
+        return verified
+          ? answer(200, { token: 'session-token', user: me.user })
+          : answer(401, { code: 'INVALID_CODE', message: SERVER_TEXT });
+      case ROUTES.list:
+        return list(searchParams);
+      case ROUTES.create:
+        return verified ? create(body) : failed(STEP_UP);
+      case ROUTES.listRuns:
+        return listRuns(searchParams);
+      case ROUTES.listSecrets:
+        return answerAs('secrets', {
+          items: secrets,
+          signingKey,
+          available: options.available ?? true,
+        });
+      case ROUTES.rotateKey:
+        if (!verified) return failed(STEP_UP);
+        signingKey = signingKeyFixture();
+        return answerAs('key', { key: NEW_KEY });
+      default:
+        break;
+    }
+    const run = /^\/v1\/workflow-runs\/([^/]+)$/.exec(pathname)?.[1];
+    if (run !== undefined) {
+      const found = runs.find(({ id }) => id === run);
+      return found === undefined ? failed(NOT_FOUND) : answerAs('runDetail', found);
+    }
+    const secret = /^\/v1\/workflow-secrets\/([^/]+)$/.exec(pathname)?.[1];
+    if (secret !== undefined) return secretRouteAnswer(request.method, secret);
+    const searched = /^\/v1\/blueprints\/([^/]+)\/entities\/search$/.exec(pathname)?.[1];
+    if (searched !== undefined) return searchEntities(searched, body);
+    return workflowRoute(request.method, pathname, body);
+  }
+
+  const fetch = async (input: Request, init?: RequestInit): Promise<Response> => {
+    const request = new Request(input, init);
+    const { pathname, searchParams } = new URL(request.url);
+    const call = `${request.method} ${pathname}`;
+    const text = request.method === 'GET' ? '' : await request.clone().text();
+    const body = text === '' ? undefined : (JSON.parse(text) as Json);
+    calls.push({ call, search: searchParams, body, at: Date.now() });
+    const failure = failures.get(call);
+    if (failure !== undefined) return failed(failure);
+    return respond(request, body ?? {}) ?? base.fetch(request);
+  };
+
+  return {
+    fetch,
+    /** Every request to `call` (`METHOD /path`), refused ones included. */
+    callsTo: (call: string): readonly WorkflowCall[] => calls.filter((item) => item.call === call),
+    /** What was sent to `call`. */
+    sentTo: (call: string): readonly (Json | undefined)[] =>
+      calls.filter((item) => item.call === call).map(({ body }) => body),
+    /** From now on `call` fails, or answers again. */
+    fail(call: string, failure: Failure | undefined): void {
+      if (failure === undefined) failures.delete(call);
+      else failures.set(call, failure);
+    },
+    /** What the worker did with a run. */
+    setRun(id: string, next: Partial<RunFixture>): void {
+      runs = runs.map((run) => (run.id === id ? { ...run, ...next } : run));
+    },
+    /** Someone else's change of the definition of `deploy`. */
+    changeDefinition(definition: Record<string, unknown>): void {
+      workflows = workflows.map((item) =>
+        item.identifier === 'deploy' ? { ...item, definition, version: item.version + 1 } : item,
+      );
+    },
+  };
+}

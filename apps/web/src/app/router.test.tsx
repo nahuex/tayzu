@@ -99,6 +99,11 @@ const ROUTES: readonly (readonly [PageName, string])[] = [
   ['settingsIntegrations', '/settings/integrations'],
   ['settingsIntegration', '/settings/integrations/7b1f0a52-3c55-4f0e-9d0a-5a1f6f2f9c11'],
   ['settingsIntegrationConnected', '/settings/integrations/github/connected'],
+  ['workflows', '/workflows'],
+  ['workflow', '/workflows/deploy'],
+  ['workflowRun', '/workflow-runs/run-1'],
+  ['newWorkflow', '/new-workflow'],
+  ['settingsWorkflowSecrets', '/settings/workflow-secrets'],
 ];
 
 /**
@@ -135,6 +140,11 @@ const PROBES: AppPages = {
   settingsIntegrations: () => <Probe name="settingsIntegrations" />,
   settingsIntegration: () => <Probe name="settingsIntegration" />,
   settingsIntegrationConnected: () => <Probe name="settingsIntegrationConnected" />,
+  workflows: () => <Probe name="workflows" />,
+  workflow: () => <Probe name="workflow" />,
+  workflowRun: () => <Probe name="workflowRun" />,
+  newWorkflow: () => <Probe name="newWorkflow" />,
+  settingsWorkflowSecrets: () => <Probe name="settingsWorkflowSecrets" />,
 };
 
 /** Renders the app router at `path` (memory history) inside the i18n provider. */
