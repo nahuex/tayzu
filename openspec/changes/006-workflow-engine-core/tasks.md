@@ -66,11 +66,11 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 6. The nodes (D7, D8, D9)
 
-- [ ] 6.1 The condition. Verify: "No outlet matches", the first of two that are true, and one that fails.
-- [ ] 6.2 Writing an entity. Verify: "Who changed it", "What the member could not do", "A worker that dies while it writes
+- [x] 6.1 The condition. Verify: "No outlet matches", the first of two that are true, and one that fails.
+- [x] 6.2 Writing an entity. Verify: "Who changed it", "What the member could not do", "A worker that dies while it writes
       an entity".
-- [ ] 6.3 The addresses. Verify: "A private address" for each range, "A name that changes its address", "A redirect".
-- [ ] 6.4 The synchronous webhook. Verify: "Too slow or too large", each class of status, `onFailure`, and "A worker that
+- [x] 6.3 The addresses. Verify: "A private address" for each range, "A name that changes its address", "A redirect".
+- [x] 6.4 The synchronous webhook. Verify: "Too slow or too large", each class of status, `onFailure`, and "A worker that
       dies during a webhook".
 - [x] 6.5 The signature. Verify: "The signature", with the example of the specification.
 
@@ -79,7 +79,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [x] 7.1 Locking and opening. Verify: "A row that was moved", the signing key in the place of a secret, "Another key of the environment", and that the public key does
       not open.
 - [ ] 7.2 The operations. Verify: "Delete one that is in use", the limits, and that no answer has a value.
-- [ ] 7.3 In a webhook. Verify: "Use a secret", "The receiver sends it back".
+- [x] 7.3 In a webhook. Verify: "Use a secret", "The receiver sends it back".
 
 ### 8. Reports (D10)
 
