@@ -1,5 +1,5 @@
 /**
- * Unit tests for tasks 5.2 and 5.3 of openspec/changes/004-integrations-sdk-core (design D2, D11):
+ * Unit tests for tasks 5.2 and 5.3 of openspec/changes/archive/2026-12-26-004-integrations-sdk-core (design D2, D11):
  * the signature of the App, the token of an installation, the hosts, the limits of time and size, and
  * the retries. The rate limit is in `rate-limit.test.ts`.
  *

@@ -1,5 +1,5 @@
 /**
- * Unit tests for tasks 3.2, 3.3 and 3.4 of openspec/changes/004-integrations-sdk-core (design D3,
+ * Unit tests for tasks 3.2, 3.3 and 3.4 of openspec/changes/archive/2026-12-26-004-integrations-sdk-core (design D3,
  * D4): jq in a thread, with its limits.
  *
  * Assumed API of `./evaluator.js`: `createEvaluator({ limits?: Partial<MappingLimits> })`, with

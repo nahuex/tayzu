@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 5.3 of openspec/changes/004-integrations-sdk-core (design D11), scenario
+ * Unit tests for task 5.3 of openspec/changes/archive/2026-12-26-004-integrations-sdk-core (design D11), scenario
  * "The limits of GitHub". `sleep(ms, signal)` is injected: it moves the clock and never waits.
  *
  * A request waits in place up to 65 seconds in all. Past that it rejects with a `SourceError` whose

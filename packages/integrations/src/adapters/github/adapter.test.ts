@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 5.4 of openspec/changes/004-integrations-sdk-core (design D1, D5, D6): the
+ * Unit tests for task 5.4 of openspec/changes/archive/2026-12-26-004-integrations-sdk-core (design D1, D5, D6): the
  * objects of GitHub, a page at a time.
  *
  * Assumed API: `createGithubAdapter({ client, now? }): SourceAdapter` of `./adapter.js`. An

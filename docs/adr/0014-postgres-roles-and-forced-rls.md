@@ -178,7 +178,7 @@ on nine Better Auth tables. Everything else above still holds: no role has
 
 ## Addendum, 2026-12-23: the role of the integrations worker
 
-- **Change**: [`004-integrations-sdk-core`](../../openspec/changes/004-integrations-sdk-core/design.md) (design D10; migration `0021_integrations`)
+- **Change**: [`004-integrations-sdk-core`](../../openspec/changes/archive/2026-12-26-004-integrations-sdk-core/design.md) (design D10; migration `0021_integrations`)
 
 The integrations worker ([ADR-0038](0038-integration-queue-in-postgresql.md))
 has to find work before it knows the tenant, which `tayzu_app` cannot do. `0021`

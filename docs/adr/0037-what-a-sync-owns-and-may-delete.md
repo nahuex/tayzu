@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-23
-- **Change**: [`004-integrations-sdk-core`](../../openspec/changes/004-integrations-sdk-core/design.md) (design D5 and D8; Resolved decisions Q3 and Q7)
+- **Change**: [`004-integrations-sdk-core`](../../openspec/changes/archive/2026-12-26-004-integrations-sdk-core/design.md) (design D5 and D8; Resolved decisions Q3 and Q7)
 
 ## Context
 

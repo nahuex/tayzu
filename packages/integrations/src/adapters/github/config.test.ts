@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 5.6 of openspec/changes/004-integrations-sdk-core (design D2, D11, Q13): the
+ * Unit tests for task 5.6 of openspec/changes/archive/2026-12-26-004-integrations-sdk-core (design D2, D11, Q13): the
  * variables of the App. The API has four of them and refuses the private key, which is of the worker.
  * Every secret is generated for the run.
  *
