@@ -10,6 +10,7 @@
   "scripts": {
     "build": "tsc --noEmit",
     "start": "tsx src/main.ts",
+    "start:integrations-worker": "tsx src/integrations-worker.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "otel-smoke-check": "vitest run src/otel-smoke-check.int.test.ts",
@@ -44,6 +45,7 @@
     "@tayzu/authz": "workspace:*",
     "@tayzu/catalog": "workspace:*",
     "@tayzu/db": "workspace:*",
+    "@tayzu/integrations": "workspace:*",
     "drizzle-orm": "^0.45.3",
     "fastify": "^5.12.6",
     "pg": "^8.23.0",

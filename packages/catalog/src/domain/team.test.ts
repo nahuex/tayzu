@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 4.1 of openspec/changes/053-teams-and-membership (design D2, D3, D6).
+ * Unit tests for task 4.1 of openspec/changes/archive/2026-12-23-053-teams-and-membership (design D2, D3, D6).
  *
  * Assumed API of `./team.js`, each `(input: unknown, limits: CatalogLimits)`:
  * - `parseCreateTeamInput`: `{ identifier, title, description? }`

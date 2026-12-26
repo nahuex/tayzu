@@ -88,6 +88,12 @@ import {
 } from '../../../packages/db/src/harness.js';
 import { main, runPurge } from '../scripts/purge-job.js';
 import { FixedMessageError } from '../scripts/script-config.js';
+import {
+  INTEGRATION_TABLES,
+  integrationRows,
+  SEEDED_INTEGRATION_ROWS,
+  seedIntegration,
+} from './__fixtures__/integration-rows.js';
 import type { Telemetry } from './telemetry.js';
 
 const createPoolMock = vi.hoisted(() => vi.fn<(url: string) => Pool>());
@@ -816,5 +822,59 @@ describe('Q178: the purge job refuses to run without telemetry', () => {
     expect(createPoolMock, 'the given pool is used, none is built').not.toHaveBeenCalled();
     expect({ ...identitySignals }, 'no purge pass ran').toEqual(signalsBefore);
     expect(shutdowns(), 'the final flush ran once').toBe(1);
+  });
+});
+
+/**
+ * 004 task 2.3, spec `org-deletion-and-data-retention`, "The data of integrations expires and is
+ * purged": the purge deletes the integrations of the organization, their runs, their records of
+ * entities and the stored events of their installations.
+ */
+describe('The purge covers the integrations (004 task 2.3)', () => {
+  async function allIntegrationRows(tenantId: string): Promise<Record<string, unknown[]>> {
+    const found: Record<string, unknown[]> = {};
+    for (const table of INTEGRATION_TABLES) found[table] = await integrationRows(table, tenantId);
+    return found;
+  }
+
+  it('The purge of an organization', async () => {
+    const due = await seedTenant('due');
+    const future = await seedTenant('future');
+    const unmarked = await seedTenant('future');
+    await ownerQuery('delete from tenant_deletion_marker where tenant_id = $1', [
+      unmarked.tenantId,
+    ]);
+    for (const { tenantId } of [due, future, unmarked]) {
+      await seedIntegration(tenantId);
+      const seeded = await allIntegrationRows(tenantId);
+      expect(
+        Object.fromEntries(Object.entries(seeded).map(([table, rows]) => [table, rows.length])),
+      ).toEqual({ ...SEEDED_INTEGRATION_ROWS, integration_entity: 1 });
+    }
+    const before = {
+      future: await allIntegrationRows(future.tenantId),
+      unmarked: await allIntegrationRows(unmarked.tenantId),
+    };
+
+    await runPurge({
+      pool: guardedPool((await getPurgeTestDatabase()).pool),
+      tenantIds: [due.tenantId, future.tenantId, unmarked.tenantId],
+      env: ENV,
+      telemetry: NO_TELEMETRY,
+    });
+
+    expect(await readMarker(due.tenantId)).toMatchObject({ state: 'purged' });
+    expect(await allIntegrationRows(due.tenantId), 'no row of its integrations is left').toEqual({
+      integration: [],
+      integration_run: [],
+      integration_entity: [],
+      integration_event: [],
+    });
+    expect(await allIntegrationRows(future.tenantId), 'a tenant that is not due').toEqual(
+      before.future,
+    );
+    expect(await allIntegrationRows(unmarked.tenantId), 'a tenant with no marker').toEqual(
+      before.unmarked,
+    );
   });
 });

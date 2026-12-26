@@ -238,10 +238,10 @@ function rehearsalFile(name: string): string {
 }
 
 describe('The role file matches the migrations (049 D11)', () => {
-  it('reads the six runtime roles, all with login only, from the migrations', () => {
+  it('reads the seven runtime roles, all with login only, from the migrations', () => {
     const roles = migrationRoles();
     expect([...roles.keys()].sort()).toEqual([...RUNTIME_DATABASE_ROLES].sort());
-    expect(roles.size).toBe(6);
+    expect(roles.size).toBe(7);
     expect([...new Set(roles.values())]).toEqual(['LOGIN INHERIT']);
   });
 

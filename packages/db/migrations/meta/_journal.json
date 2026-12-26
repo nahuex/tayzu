@@ -148,6 +148,13 @@
       "when": 1797977478943,
       "tag": "0020_catalog_customization",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798061618357,
+      "tag": "0021_integrations",
+      "breakpoints": true
     }
   ]
 }

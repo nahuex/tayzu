@@ -54,3 +54,8 @@ variable "alert_thresholds" {
   description = "The per-environment thresholds of the manifest entries that name one in `threshold_variable`, keyed by the root variable's name (`050` Q30)."
   type        = map(number)
 }
+
+variable "github_app_enabled" {
+  description = "The root's var.github_app_enabled: a rule that reads the integrations worker exists only when it is true (`004` design D2, D11)."
+  type        = bool
+}

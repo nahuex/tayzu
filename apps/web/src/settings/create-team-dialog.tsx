@@ -14,7 +14,7 @@ import { isAddressableIdentifier } from '../catalog/columns.js';
 import { WriteDialog } from '../catalog/write-dialog.js';
 
 import { FailureAlert } from './failure-alert.js';
-import { failureKey } from './team-errors.js';
+import { failureKey } from './failure-key.js';
 import { TeamTextField, refusedFields, useFieldErrors } from './team-fields.js';
 import { textsToSend } from './team-form.js';
 import { useDropEntityReads } from './team-queries.js';

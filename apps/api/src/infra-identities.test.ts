@@ -49,7 +49,7 @@
  * - One identity per workload: the identities module's `azurerm_user_assigned_identity`
  *   instances are D5's nine and, since task 10a.5 (design D19, Q101), the orphan-marker
  *   check's `orphan-marker-check`, each named `tayzu-<workload>-id`; the manifest's apps and
- *   jobs name exactly those ten, one each; each app and job of the containers module runs under the
+ *   jobs name exactly those ten and `integrations-worker` (`004` task 9.3), one each; each app and job of the containers module runs under the
  *   identity its manifest entry names, pulls with it, and reads through it exactly the Key
  *   Vault secrets that entry declares.
  * - Self-tests over `__fixtures__/checkov-id-00{1,2}/` and `__fixtures__/identities-pairs/`
@@ -151,6 +151,15 @@ import {
   type InfraTree as EmailInfraTree,
 } from './__fixtures__/email-infra.js';
 import {
+  API_GITHUB_SECRETS,
+  GITHUB_SWITCH,
+  GITHUB_VAULT_SECRETS,
+  switches,
+  WORKER_APP,
+  WORKER_IDENTITY,
+  WORKER_SECRETS,
+} from './__fixtures__/integrations-worker-infra.js';
+import {
   ORPHAN_CHECK_WORKLOAD,
   ORPHAN_ROLE_ACTIONS,
   ORPHAN_ROLE_KEY,
@@ -201,6 +210,8 @@ const WORKLOADS: readonly string[] = [
   'purge-warning',
   'rate-limit-prune',
   'orphan-marker-check',
+  // `004` task 9.3.
+  WORKER_IDENTITY,
 ];
 
 /** D5, N10: the per-environment gate of the apps, the jobs and the secret-scoped reads. */
@@ -236,13 +247,22 @@ function readJsonObject(path: string): Record<string, unknown> {
   return copy;
 }
 
+/**
+ * The variables with the gate set. GitHub's switch goes with it where the file has one, so that
+ * the gate-on runs see the integrations worker too (`004` task 9.3).
+ */
+function withGate(values: Record<string, unknown>, on: boolean): Record<string, unknown> {
+  return {
+    ...values,
+    [GATE_VARIABLE]: on,
+    ...(Object.hasOwn(values, GITHUB_SWITCH) ? { [GITHUB_SWITCH]: on } : {}),
+  };
+}
+
 /** A copy of a variables file with the gate set, written under `dir`. */
 function writeGateVarFile(source: string, dir: string, tag: string, gate: Gate): string {
   const target = join(dir, `${tag}.gate-${gate}.tfvars.json`);
-  writeFileSync(
-    target,
-    JSON.stringify({ ...readJsonObject(source), [GATE_VARIABLE]: gate === 'on' }),
-  );
+  writeFileSync(target, JSON.stringify(withGate(readJsonObject(source), gate === 'on')));
   return target;
 }
 
@@ -379,8 +399,9 @@ function instancesOf(
   block: HclBlock,
   module: HclModule,
   gate: boolean,
+  github = gate,
 ): ReadonlyMap<string, HclValue>[] {
-  const variables = { [GATE_VARIABLE]: gate };
+  const variables = switches(gate, github);
   const forEach = attribute(block.body, 'for_each');
   const count = attribute(block.body, 'count');
   if (forEach !== undefined) {
@@ -415,7 +436,7 @@ interface SecretReadReading {
 }
 
 /** The Key Vault Secrets User assignments of `module` and the pairs they make. */
-function readSecretReads(module: HclModule): SecretReadReading {
+function readSecretReads(module: HclModule, github = true): SecretReadReading {
   const blocks = resourcesOf(module, ROLE_ASSIGNMENT).filter(isSecretsUserAssignment);
   const findings: string[] = [];
   const pairs: string[] = [];
@@ -446,7 +467,7 @@ function readSecretReads(module: HclModule): SecretReadReading {
       [false, pairsWithGateOff],
     ] as const) {
       try {
-        for (const bindings of instancesOf(block, module, gate)) {
+        for (const bindings of instancesOf(block, module, gate, gate && github)) {
           const workload = evaluate(key, { module, bindings });
           const secretName = evaluate(secret, { module, bindings });
           if (typeof workload !== 'string' || typeof secretName !== 'string') {
@@ -499,7 +520,7 @@ function evaluateKey(
   module: HclModule,
   bindings: ReadonlyMap<string, HclValue>,
 ): string {
-  const value = evaluate(key, { module, bindings });
+  const value = evaluate(key, { module, variables: switches(true, true), bindings });
   if (typeof value !== 'string') throw new Error('an identity key is not a string');
   return value;
 }
@@ -569,7 +590,11 @@ function readWorkloads(module: HclModule): { readings: WorkloadReading[]; findin
           const content = childBlocks(dynamic.body, 'content')[0]?.body ?? EMPTY;
           const id = attribute(content, 'key_vault_secret_id');
           if (forEach === undefined || id === undefined) continue;
-          const items = evaluate(forEach.expression, { module, bindings });
+          const items = evaluate(forEach.expression, {
+            module,
+            variables: switches(true, true),
+            bindings,
+          });
           for (const [key, value] of Array.isArray(items)
             ? items.map((item, i): [HclValue, HclValue] => [i, item])
             : forEachInstances(items)) {
@@ -892,7 +917,7 @@ describe("infra: a workload cannot read another workload's secret (046 D5, D8; s
     expect(
       shared.map((entry) => entry.identity).sort(),
       'the workloads declaring database-url',
-    ).toEqual(['api', 'backfill', 'reconcile']);
+    ).toEqual(['api', 'backfill', WORKER_IDENTITY, 'reconcile']);
     for (const entry of shared) {
       expect(reading.pairs).toContain(pairKey(entry.identity, 'database-url'));
     }
@@ -903,6 +928,41 @@ describe("infra: a workload cannot read another workload's secret (046 D5, D8; s
     expect(reading.assignments, 'no Key Vault Secrets User assignment').not.toEqual([]);
     expect(reading.findings).toEqual([]);
     expect(reading.pairsWithGateOff).toEqual([]);
+  });
+
+  it('What the worker can reach: its identity reads the two database addresses and the private key of the App, and nothing else (004 D11)', () => {
+    const { pairs, findings } = readSecretReads(loadModule(IDENTITIES_DIR));
+    expect(findings).toEqual([]);
+    expect(pairs.filter((pair) => pair.startsWith(`${WORKER_IDENTITY} reads `))).toEqual(
+      Object.values(WORKER_SECRETS)
+        .map((secret) => pairKey(WORKER_IDENTITY, secret))
+        .sort(),
+    );
+  });
+
+  it('without the App of GitHub, no identity reads a secret that only an environment with the App has (004 D2)', () => {
+    const module = loadModule(IDENTITIES_DIR);
+    const readsOf = (github: boolean): string[] => {
+      const { pairs, findings } = readSecretReads(module, github);
+      expect(findings).toEqual([]);
+      return pairs.filter((pair) =>
+        GITHUB_VAULT_SECRETS.some((secret) => pair.endsWith(` reads ${secret}`)),
+      );
+    };
+    expect(readsOf(true)).toEqual(
+      [
+        ...Object.values(API_GITHUB_SECRETS).map((secret) => pairKey('api', secret)),
+        pairKey(WORKER_IDENTITY, 'github-app-private-key'),
+        pairKey(WORKER_IDENTITY, 'integrations-database-url'),
+      ].sort(),
+    );
+    expect(readsOf(false)).toEqual([]);
+    // Two of the API and the three of the worker: the private key is not of the API (Q13).
+    expect(readSecretReads(module, true).pairs).toHaveLength(
+      readSecretReads(module, false).pairs.length + 5,
+    );
+    // The API keeps its own.
+    expect(readSecretReads(module, false).pairs).toContain(pairKey('api', 'database-url'));
   });
 
   it("the identities module receives the environment's vault from the root", () => {
@@ -3106,7 +3166,7 @@ resource "azurerm_role_definition" "migration_starter" {
  *   named `Tayzu Release` holds exactly `Microsoft.App/containerApps/read`,
  *   `Microsoft.App/containerApps/write`, `Microsoft.App/jobs/read` and
  *   `Microsoft.App/jobs/write`, no wildcard, no data action, and its `assignable_scopes` are
- *   exactly ten references: `azurerm_container_app.api[0].id`,
+ *   exactly eleven references (ten while `github_app_enabled` is off, `004` task 9.3): `azurerm_container_app.api[0].id`,
  *   `azurerm_container_app.otel_collector[0].id` and
  *   `azurerm_container_app_job.<name>["<job>"].id` for the eight jobs of
  *   `infra/workloads.json` (task 10a.5 adds `tayzu-orphan-marker-check`, design D9, D19;
@@ -3124,9 +3184,9 @@ resource "azurerm_role_definition" "migration_starter" {
  *     `infra/modules/containers`, the module that declares the apps and the jobs;
  *   - it is created only with `workload_secrets_ready` on (one instance on, none off), as the
  *     apps and jobs are;
- *   - its scopes are exactly the two apps and the eight jobs, every app and job of the
+ *   - its scopes are exactly the three apps and the eight jobs, every app and job of the
  *     manifest, each one the containers module creates;
- *   - its assignments make exactly ten instances with the gate on, one per app and job, none
+ *   - its assignments make exactly eleven instances with the gate on, one per app and job, none
  *     with the gate off; each is `principal_type = "ServicePrincipal"` with the principal the
  *     root variable `release_identity_principal_id`;
  *   - the migration starter role (Q91) likewise: exactly one definition, in the containers
@@ -3134,7 +3194,7 @@ resource "azurerm_role_definition" "migration_starter" {
  *     and exactly one assignment, at that job, gated, `ServicePrincipal`, to the root variable
  *     `release_identity_principal_id`;
  *   - that principal holds no other role assignment anywhere under `infra/` but its one
- *     `AcrPush` on the registry (task 5.5), the release role's ten and the migration starter
+ *     `AcrPush` on the registry (task 5.5), the release role's eleven and the migration starter
  *     role's one, and no other role definition writes an app or a job;
  *   - the root's pipeline principal variables are only `maintenance_identity_principal_id`
  *     (Q76: the plan and apply identities have none), no role assignment declared in the root
@@ -3197,6 +3257,7 @@ const RELEASE_TARGETS: readonly string[] = [
   'tayzu-api',
   'tayzu-backfill-user-blueprint',
   'tayzu-cancel-org-deletion',
+  WORKER_APP,
   'tayzu-migrate',
   'tayzu-orphan-marker-check',
   'tayzu-otel-collector',
@@ -3246,6 +3307,14 @@ const ID_005_PASSES: readonly SelfTestCase[] = [
     why: 'the same in another order, defined at the resource group, with a not_action',
   },
   {
+    resource: `${ROLE_DEFINITION}.release_with_worker`,
+    why: 'the integrations worker too, with its switch on (004 task 9.3)',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.release_without_worker`,
+    why: 'the same definition with the switch off',
+  },
+  {
     resource: `${ROLE_DEFINITION}.maintenance_like`,
     why: 'another role that reads and starts jobs but never writes one',
   },
@@ -3284,6 +3353,14 @@ const ID_005_FAILS: readonly SelfTestCase[] = [
   {
     resource: `${ROLE_DEFINITION}.other_app_for_collector`,
     why: 'assignable at another app instead of the collector',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.release_other_eleventh`,
+    why: 'an eleventh app that is not the integrations worker',
+  },
+  {
+    resource: `${ROLE_DEFINITION}.release_worker_for_collector`,
+    why: 'the integrations worker instead of the collector',
   },
   { resource: `${ROLE_DEFINITION}.no_migrate`, why: 'not assignable at the migration job' },
   {
@@ -3466,7 +3543,7 @@ describe('infra: the release identity only pushes images and updates the apps an
     ).toEqual([]);
   });
 
-  it("the role is assignable only at the container apps and jobs: exactly the manifest's two apps and eight jobs, each one the containers module creates", () => {
+  it("the role is assignable only at the container apps and jobs: exactly the manifest's three apps and eight jobs, each one the containers module creates", () => {
     expect(manifestTargets(), 'the apps and jobs of infra/workloads.json').toEqual(RELEASE_TARGETS);
     const reading = readReleaseRole(loadInfraTree());
     expect(reading.scopeTargets, 'the apps and jobs of its assignable scopes').toEqual(
@@ -3487,7 +3564,13 @@ describe('infra: the release identity only pushes images and updates the apps an
     expect(reading.assignedTargetsWithGateOff, 'assignments created with the gate off').toEqual([]);
   });
 
-  it('it is assigned once per app and job, exactly ten, to the release principal as a ServicePrincipal', () => {
+  it('without the App of GitHub, the role and its assignments leave out the worker, which does not exist (004 D2)', () => {
+    const { withoutGithub } = readReleaseRole(loadInfraTree());
+    const targets = RELEASE_TARGETS.filter((target) => target !== WORKER_APP);
+    expect(withoutGithub).toEqual({ scopeTargets: targets, assignedTargets: targets });
+  });
+
+  it('it is assigned once per app and job, exactly eleven, to the release principal as a ServicePrincipal', () => {
     const reading = readReleaseRole(loadInfraTree());
     expect(reading.assignments.length, 'the release role assignments').toBeGreaterThan(0);
     expect(reading.assignedTargets, 'the app or job of each assignment instance, gate on').toEqual(

@@ -14,7 +14,7 @@
  * the functions `jsondecode`, `file`, `merge`, `flatten`, `concat`, `toset`, `tolist`,
  * `tomap`, `keys`, `values`, `distinct`, `length`, `contains`, `lookup` and `uuidv5` (046
  * Q93), and, for the variables' validations (`049` task 2.3), `floor`, `regex` (its whole match, not its groups) and
- * `can`, which turns only a failed match into `false`. Anything else throws with its name, never guesses: a rule built on it then fails
+ * `can`, which turns only a failed match into `false`, and `startswith` (`004` task 9.3). Anything else throws with its name, never guesses: a rule built on it then fails
  * with that message.
  *
  * Objects are `Map`s (iterated in lexical key order, as Terraform does), so a manifest key
@@ -969,6 +969,10 @@ function callFunction(name: string, args: HclValue[]): HclValue {
       return regexMatch(
         asString(args[0] ?? null, 'a regex pattern'),
         asString(args[1] ?? null, 'a regex text'),
+      );
+    case 'startswith':
+      return asString(args[0] ?? null, 'startswith text').startsWith(
+        asString(args[1] ?? null, 'startswith prefix'),
       );
     case 'trimspace':
       return asString(args[0] ?? null, 'trimspace argument').trim();

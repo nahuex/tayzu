@@ -26,6 +26,11 @@ describe('RESOURCE_KINDS', () => {
     expect(RESOURCE_KINDS).toHaveProperty(key, kind);
   });
 
+  /** `004-integrations-sdk-core` task 2.5 (design D9): the operations of the integrations. */
+  it('has the integration kind', () => {
+    expect(RESOURCE_KINDS).toHaveProperty('integration', 'integration');
+  });
+
   it('keeps the four existing kinds', () => {
     expect(RESOURCE_KINDS.catalogBlueprint).toBe('catalog_blueprint');
     expect(RESOURCE_KINDS.catalogEntity).toBe('catalog_entity');

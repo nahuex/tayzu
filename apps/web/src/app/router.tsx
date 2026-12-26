@@ -5,8 +5,8 @@
  * Each route renders one page slot. `createAppRouter` lays the given pages over the
  * defaults (the real sign-in, forgot-password, reset-password, accept-invitation,
  * change-password, expired-password, MFA enrolment and step-up completion pages, the home
- * page, the catalog table page, the entity page, the search page, the appearance page and
- * the teams pages, which are chunks of their own). Path params may hold `@`, `:` and `=` unencoded, like the API calls of D4, so an entity such as
+ * page, the catalog table page, the entity page, the search page, the appearance page, and
+ * the teams and the integrations pages, which are two chunks of their own). Path params may hold `@`, `:` and `=` unencoded, like the API calls of D4, so an entity such as
  * `team@example.com:prod=1` opens. Search params go through `./search-params.js`, and the
  * filter of the table, after the `#`, through `./filter-hash.js` (005 D7).
  *
@@ -50,6 +50,11 @@ import { EntityPage } from '../catalog/entity-page.js';
 import { HomePage } from '../catalog/home-page.js';
 import { SearchPage } from '../search/search-page.js';
 import { AppearancePage } from '../settings/appearance-page.js';
+import {
+  IntegrationConnectedPage,
+  IntegrationPage,
+  IntegrationsPage,
+} from '../settings/lazy-integrations-pages.js';
 import { TeamPage, TeamsPage } from '../settings/lazy-teams-pages.js';
 
 import { AppShell, type ShellSources } from './app-shell.js';
@@ -57,6 +62,7 @@ import { AppErrorBoundary, ErrorPage } from './error-boundary.js';
 import { NotFoundPage } from './not-found-page.js';
 import {
   ENTITY_SEARCH_DEFAULTS,
+  connectionReturnSearchSchema,
   entitySearchSchema,
   gatePageSearchSchema,
   omitDefaultReturnTo,
@@ -88,6 +94,9 @@ export const PAGE_NAMES = [
   'settingsAppearance',
   'settingsTeams',
   'settingsTeam',
+  'settingsIntegrations',
+  'settingsIntegration',
+  'settingsIntegrationConnected',
 ] as const;
 
 export type PageName = (typeof PAGE_NAMES)[number];
@@ -117,6 +126,9 @@ const DEFAULT_PAGES: AppPageOptions = {
   settingsAppearance: AppearancePage,
   settingsTeams: TeamsPage,
   settingsTeam: TeamPage,
+  settingsIntegrations: IntegrationsPage,
+  settingsIntegration: IntegrationPage,
+  settingsIntegrationConnected: IntegrationConnectedPage,
   passwordExpired: PasswordExpiredPage,
 };
 
@@ -276,6 +288,25 @@ function buildRouteTree(
         path: 'settings/teams/$team',
         beforeLoad: guard('/settings/teams/$team'),
         component: routeComponent(pages.settingsTeam),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'settings/integrations',
+        beforeLoad: guard('/settings/integrations'),
+        component: routeComponent(pages.settingsIntegrations),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'settings/integrations/$integration',
+        beforeLoad: guard('/settings/integrations/$integration'),
+        component: routeComponent(pages.settingsIntegration),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'settings/integrations/github/connected',
+        validateSearch: connectionReturnSearchSchema,
+        beforeLoad: guard('/settings/integrations/github/connected'),
+        component: routeComponent(pages.settingsIntegrationConnected),
       }),
     ]),
   ]);

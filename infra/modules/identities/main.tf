@@ -8,7 +8,7 @@
 # literal or a plain variable, so that the static checks see it (design D2).
 
 # D5: "One user-assigned managed identity per workload"; D19 adds the
-# orphan-marker check's (Q101).
+# orphan-marker check's (Q101) and `004` design D11 the integrations worker's.
 locals {
   workloads = toset([
     "api",
@@ -21,20 +21,22 @@ locals {
     "purge-warning",
     "rate-limit-prune",
     "orphan-marker-check",
+    "integrations-worker",
   ])
 
   # D5: "Key Vault Secrets User scoped to each secret it declares". One read
   # per (workload identity, Key Vault secret) pair of infra/workloads.json,
   # its apps and its jobs, each pair once; a secret several workloads declare
-  # is one pair, and one read, for each of them.
+  # is one pair, and one read, for each of them. Without the GitHub App there
+  # is no worker and the API reads none of the App's secrets (`004` design D2).
   manifest = jsondecode(file("${path.module}/../../workloads.json"))
   secret_reads = merge([
     for name, workload in merge(local.manifest.jobs, local.manifest.apps) : {
       for secret in workload.secrets : "${workload.identity}/${secret.keyVaultSecret}" => {
         workload = workload.identity
         secret   = secret.keyVaultSecret
-      }
-    }
+      } if var.github_app_enabled || !startswith(secret.name, "GITHUB_")
+    } if var.github_app_enabled || name != "tayzu-integrations-worker"
   ]...)
 }
 

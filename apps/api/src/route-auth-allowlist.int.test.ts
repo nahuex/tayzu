@@ -335,6 +335,27 @@ describe('every Fastify route is public-allowlisted or behind resolveContext (ta
     ]);
   }, 120_000);
 
+  /*
+   * 004 task 8.1 (design D6): the webhook of GitHub is public, and its signature is its credential.
+   * This server has no GitHub App, so the route is only its `404`, and still a reviewed entry.
+   */
+  it('the webhook of GitHub is allowlisted for POST only, and its reason is the signature (004 task 8.1)', async () => {
+    const WEBHOOK_PATH = '/v1/integrations/github/webhook';
+    const entries = allowlist.filter((entry) => entry.path.startsWith('/v1/integrations'));
+
+    expect(entries.map(({ method, path, prefix }) => ({ method, path, prefix }))).toEqual([
+      { method: 'POST', path: WEBHOOK_PATH, prefix: undefined },
+    ]);
+    expect(entries[0]?.reason).toMatch(/signature|signed/i);
+    expect(
+      real.pairs.filter((pair) => pair.path.startsWith('/v1/integrations')),
+      'every operation is behind the catch-all',
+    ).toEqual([{ method: 'POST', path: WEBHOOK_PATH }]);
+
+    const withoutEntry = allowlist.filter((entry) => entry.path !== WEBHOOK_PATH);
+    expect(await unguardedRoutes(app, real.pairs, withoutEntry)).toEqual([`POST ${WEBHOOK_PATH}`]);
+  }, 120_000);
+
   it('a scratch route added to the server outside both fails the check', async () => {
     expect(scratch.pairs).toContainEqual({ method: 'GET', path: scratchPublic });
     expect(scratch.pairs).toContainEqual({ method: 'GET', path: scratchUnderV1 });

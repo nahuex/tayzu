@@ -56,6 +56,8 @@ HOOK_FILE="scripts/ci/zap-api-hook.py"
 OPENAPI_FILE="openapi/catalog.openapi.json"
 # The identity contract (046 design D13), scanned against the seeded target user.
 IDENTITY_OPENAPI_FILE="openapi/identity.openapi.json"
+# The integrations contract (004 design D9). The scanned organization has none.
+INTEGRATIONS_OPENAPI_FILE="openapi/integrations.openapi.json"
 # The operations the API scan never requests (destructive routes, 045 task 8.2).
 EXCLUSIONS_FILE="scripts/ci/dast-exclusions.json"
 # One example request body per identity operation that takes one (046 Q111).
@@ -297,6 +299,7 @@ prepare_zap() {
   # operations that take a body get their example from IDENTITY_BODIES_FILE.
   (cd "$REPO_ROOT" && ZAP_TARGET_VIEW_ID="$ZAP_TARGET_VIEW_ID" pnpm exec tsx scripts/ci/dast-openapi.ts "$EXCLUSIONS_FILE" "$OPENAPI_FILE" "$ZAP_WORK/catalog.openapi.json")
   (cd "$REPO_ROOT" && ZAP_TARGET_USER_ID="$ZAP_TARGET_USER_ID" pnpm exec tsx scripts/ci/dast-openapi.ts "$EXCLUSIONS_FILE" "$IDENTITY_OPENAPI_FILE" "$ZAP_WORK/identity.openapi.json" "$IDENTITY_BODIES_FILE")
+  (cd "$REPO_ROOT" && pnpm exec tsx scripts/ci/dast-openapi.ts "$EXCLUSIONS_FILE" "$INTEGRATIONS_OPENAPI_FILE" "$ZAP_WORK/integrations.openapi.json")
   cp "$REPO_ROOT/$HOOK_FILE" "$ZAP_WORK/zap-api-hook.py"
   finish_zap_work
 }
@@ -330,7 +333,8 @@ scan() {
 }
 
 # Task 24.9: every operation of the catalog OpenAPI document, requested with
-# the seeded MFA session and passively scanned; then, in a second pass, every
+# the seeded MFA session and passively scanned; then the same for the
+# integrations document (004 task 7.7); then, in a last pass, every
 # identity operation that is not excluded (046 design D13), against the stack
 # of `up` (non-sending sender, identity routes mounted). `-S` (safe mode) skips the
 # active scan: D16 is a passive scan, and active DAST belongs to `022`.
@@ -364,7 +368,14 @@ api_scan() {
   mv "$ZAP_WORK/api_messages.json" "$ZAP_WORK/catalog_api_messages.json"
   (cd "$REPO_ROOT" && pnpm exec tsx scripts/ci/dast-coverage.ts "$ZAP_WORK/catalog_api_messages.json")
 
-  # The identity operations are high risk: a renewed step-up for the second pass.
+  run_zap "integrations API scan" zap-api-scan.py -t integrations.openapi.json -f openapi -S \
+    -O "http://localhost:${API_PORT}" -z "$csrf" \
+    -J integrations_api_report_json.json -w integrations_api_report_md.md -r integrations_api_report_html.html \
+    --hook /zap/wrk/zap-api-hook.py
+  mv "$ZAP_WORK/api_messages.json" "$ZAP_WORK/integrations_api_messages.json"
+  (cd "$REPO_ROOT" && pnpm exec tsx scripts/ci/dast-coverage.ts "$ZAP_WORK/integrations_api_messages.json")
+
+  # The identity operations are high risk: a renewed step-up for the last pass.
   (cd "$REPO_ROOT" && ZAP_TOTP_SECRET_FILE="$STATE_DIR/totp.secret" \
     DATABASE_URL=unused BETTER_AUTH_SECRETS=1:unusedunusedunusedunusedunusedunused \
     pnpm exec tsx scripts/ci/zap-seed.ts --refresh)

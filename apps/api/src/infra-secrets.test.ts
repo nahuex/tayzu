@@ -370,6 +370,11 @@ describe('infra-secrets-check: the Secret-class names come from docs/security/se
       'PURGE_DATABASE_URL',
       'REVERSAL_DATABASE_URL',
       'PURGE_WARNING_DATABASE_URL',
+      // `004` task 9.3.
+      'INTEGRATIONS_DATABASE_URL',
+      'GITHUB_APP_CLIENT_SECRET',
+      'GITHUB_APP_PRIVATE_KEY',
+      'GITHUB_APP_WEBHOOK_SECRET',
     ]) {
       expect(names.has(name), `${name} is Secret in secrets.md`).toBe(true);
     }
@@ -381,10 +386,36 @@ describe('infra-secrets-check: the Secret-class names come from docs/security/se
       'BETTER_AUTH_URL',
       'TAYZU_OPERATOR_ID',
       'NODE_ENV',
+      'GITHUB_APP_ID',
+      'GITHUB_APP_SLUG',
+      'GITHUB_APP_CLIENT_ID',
     ]) {
       expect(names.has(name), `${name} is not Secret in secrets.md`).toBe(false);
     }
     expect([...names].sort()).toEqual([...parseSecretNames(read(SECRETS_DOC_PATH))].sort());
+  });
+
+  it.each([
+    'INTEGRATIONS_DATABASE_URL',
+    'GITHUB_APP_CLIENT_SECRET',
+    'GITHUB_APP_PRIVATE_KEY',
+    'GITHUB_APP_WEBHOOK_SECRET',
+  ])('%s has an owner and a rotation that the document describes (004 task 9.3)', (name) => {
+    const text = read(SECRETS_DOC_PATH);
+    const [, rest = ''] = text.split('\n## Owner and rotation of the identity secrets\n');
+    const row = (rest.split('\n## ')[0] ?? '')
+      .split('\n')
+      .find((line) => line.startsWith('|') && (line.split('|')[1] ?? '').includes(`\`${name}\``));
+    const [, , owner = '', rotation = ''] = (row ?? '').split('|').map((cell) => cell.trim());
+    expect(owner, `the owner of ${name}`).not.toBe('');
+    const anchor = /\]\(#([a-z0-9-]+)\)/.exec(rotation)?.[1];
+    const anchors = [...text.matchAll(/^#{2,4} (.+)$/gm)].map(([, heading = '']) =>
+      heading
+        .toLowerCase()
+        .replace(/[^a-z0-9 -]/g, '')
+        .replaceAll(' ', '-'),
+    );
+    expect(anchors, `the section of the rotation of ${name}`).toContain(anchor);
   });
 });
 

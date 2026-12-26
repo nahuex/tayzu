@@ -23,5 +23,7 @@ export {
   buildTeamBlueprintInput,
   buildUserBlueprintInput,
 } from './service/system-blueprints.js';
+export { CatalogError } from './domain/errors.js';
 export { ENTITY_IDENTIFIER_PATTERN } from './domain/identifiers.js';
+export { parseSafeInput } from './domain/safe-parse.js';
 export { recordAuthzDecision, recordAuthzError } from './service/pipeline.js';

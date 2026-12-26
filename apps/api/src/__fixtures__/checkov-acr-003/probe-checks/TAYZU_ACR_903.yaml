@@ -3,8 +3,9 @@
 # tayzu-<workload>-id. D5: "One user-assigned managed identity per workload:
 # `api`, `otel-collector`, `migrate`, `backfill`, `reconcile`, `reversal`,
 # `purge`, `purge-warning`, `rate-limit-prune`", and D19 (task 10a.5, Q101)
-# adds the orphan-marker check's own, `orphan-marker-check`. The test also
-# reads the identities' for_each keys, which must be exactly the ten names.
+# adds the orphan-marker check's own, `orphan-marker-check`; 004 task 9.3 adds
+# `integrations-worker`. The test also reads the identities' for_each keys,
+# which must be exactly the eleven names.
 # Never part of infra/__fixtures__/checkov, so CI's infra-check.sh does not
 # run it.
 metadata:
@@ -17,4 +18,4 @@ definition:
     - 'azurerm_user_assigned_identity'
   attribute: 'name'
   operator: 'regex_match'
-  value: '^tayzu-(api|otel-collector|migrate|backfill|reconcile|reversal|purge|purge-warning|rate-limit-prune|orphan-marker-check)-id$'
+  value: '^tayzu-(api|otel-collector|migrate|backfill|reconcile|reversal|purge|purge-warning|rate-limit-prune|orphan-marker-check|integrations-worker)-id$'

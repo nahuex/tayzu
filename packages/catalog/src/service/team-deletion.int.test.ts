@@ -1,5 +1,5 @@
 /**
- * Integration tests for tasks 6.1 and 6.2 of openspec/changes/053-teams-and-membership (design D2,
+ * Integration tests for tasks 6.1 and 6.2 of openspec/changes/archive/2026-12-23-053-teams-and-membership (design D2,
  * D5; spec teams-and-membership, "Deleting a team never opens what it owns"), against a real
  * PostgreSQL and the real Cerbos with the repo's `policies/`.
  *
@@ -693,10 +693,11 @@ describe('deletion of a team (6.1, 6.2; design D5)', () => {
       const person = await seeds.seedPerson(tenantId, { teams: ['payments'] });
       const before = await stored(tenantId, [person], []);
       const known: DeleteEntityInput = { blueprint: '_team', identifier: 'payments' };
+      const optional: readonly (string | symbol)[] = ['detachReferences', 'expectedVersion'];
       // Any other name that is read answers with the blueprint of people.
       const input = new Proxy(known, {
         get: (target, prop, receiver): unknown =>
-          prop in target || typeof prop === 'symbol' || prop === 'detachReferences'
+          prop in target || typeof prop === 'symbol' || optional.includes(prop)
             ? Reflect.get(target, prop, receiver)
             : ['_user'],
       });

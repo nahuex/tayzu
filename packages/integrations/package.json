@@ -1,0 +1,32 @@
+{
+  "name": "@tayzu/integrations",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Integrations with external sources: adapters, the jq mapping, the syncs and their queue.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contract": "./src/api/contract-definition.ts"
+  },
+  "scripts": {
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run --project \"*unit*\"",
+    "contract:generate": "tsx src/api/generate-contract.ts",
+    "contract:check": "tsx src/api/check-contract.ts",
+    "otel-smoke-check": "vitest run src/telemetry/otel-smoke-check.int.test.ts"
+  },
+  "dependencies": {
+    "@opentelemetry/api": "^1.9.1",
+    "@opentelemetry/api-logs": "^0.222.0",
+    "@orpc/contract": "^1.15.4",
+    "@orpc/server": "^1.15.4",
+    "@tayzu/catalog": "workspace:*",
+    "@tayzu/db": "workspace:*",
+    "@tayzu/observability": "workspace:*",
+    "drizzle-orm": "^0.45.3",
+    "jq-wasm": "3.0.0-jq-1.8.2",
+    "zod": "^4.6.6"
+  }
+}

@@ -137,7 +137,7 @@ variable "maintenance_identity_principal_id" {
 }
 
 variable "release_identity_principal_id" {
-  description = "Principal id of the pipeline's federated release identity, created in the bootstrap: the one principal of the release role, assigned at the two apps and the eight jobs, and of the migration starter role, assigned at tayzu-migrate; its AcrPush is the identities module's (design D5, D9; Q46, Q76, Q91)."
+  description = "Principal id of the pipeline's federated release identity, created in the bootstrap: the one principal of the release role, assigned at the two apps, the eight jobs and, with the GitHub App, the integrations worker, and of the migration starter role, assigned at tayzu-migrate; its AcrPush is the identities module's (design D5, D9; Q46, Q76, Q91)."
   type        = string
 }
 
@@ -148,5 +148,25 @@ variable "log_analytics_workspace_id" {
 
 variable "orphan_check_workspace_id" {
   description = "The environment's Log Analytics workspace customer id (its workspace_id, not its resource id), the orphan-marker check's ORPHAN_CHECK_WORKSPACE_ID; the root passes the monitoring module's workspace_customer_id output (design D19; Q96, Q101)."
+  type        = string
+}
+
+variable "github_app_enabled" {
+  description = "The environment has the GitHub App: creates the integrations worker and its release assignment, and gives the API the App's variables (`004` design D2, D11)."
+  type        = bool
+}
+
+variable "github_app_id" {
+  description = "The GitHub App's id, GITHUB_APP_ID of the integrations worker, from the root (`004` design D11)."
+  type        = string
+}
+
+variable "github_app_slug" {
+  description = "The GitHub App's slug, the API's GITHUB_APP_SLUG, from the root (`004` design D2)."
+  type        = string
+}
+
+variable "github_app_client_id" {
+  description = "The GitHub App's OAuth client id, the API's GITHUB_APP_CLIENT_ID, from the root (`004` design D2)."
   type        = string
 }

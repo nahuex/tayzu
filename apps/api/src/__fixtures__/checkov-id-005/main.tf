@@ -856,3 +856,157 @@ resource "azurerm_role_definition" "migration_built_id" {
     ]
   }
 }
+
+# ---- The integrations worker (004 task 9.3) ----
+
+variable "github_app_on" {
+  type    = bool
+  default = true
+}
+
+variable "github_app_off" {
+  type    = bool
+  default = false
+}
+
+resource "azurerm_container_app" "integrations_worker" {
+  count = 1
+
+  name                         = "tayzu-integrations-worker"
+  container_app_environment_id = "environment"
+  resource_group_name          = "rg"
+  revision_mode                = "Single"
+}
+
+# Passes: the ten scopes and the worker, the switch on.
+resource "azurerm_role_definition" "release_with_worker" {
+  name              = "Tayzu Release"
+  scope             = azurerm_container_app.api[0].id
+  assignable_scopes = var.github_app_on ? [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.otel_collector[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+    azurerm_container_app_job.this["tayzu-purge-warning"].id,
+    azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
+    azurerm_container_app.integrations_worker[0].id,
+  ] : [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.otel_collector[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+    azurerm_container_app_job.this["tayzu-purge-warning"].id,
+    azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
+  ]
+
+  permissions {
+    actions = [
+      "Microsoft.App/containerApps/read",
+      "Microsoft.App/containerApps/write",
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/write",
+    ]
+  }
+}
+
+# Passes: the same list with the switch off, without the worker.
+resource "azurerm_role_definition" "release_without_worker" {
+  name              = "Tayzu Release"
+  scope             = azurerm_container_app.api[0].id
+  assignable_scopes = var.github_app_off ? [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.otel_collector[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+    azurerm_container_app_job.this["tayzu-purge-warning"].id,
+    azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
+    azurerm_container_app.integrations_worker[0].id,
+  ] : [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.otel_collector[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+    azurerm_container_app_job.this["tayzu-purge-warning"].id,
+    azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
+  ]
+
+  permissions {
+    actions = [
+      "Microsoft.App/containerApps/read",
+      "Microsoft.App/containerApps/write",
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/write",
+    ]
+  }
+}
+
+# Fails: an eleventh app that is not the worker.
+resource "azurerm_role_definition" "release_other_eleventh" {
+  name              = "Tayzu Release"
+  scope             = azurerm_container_app.api[0].id
+  assignable_scopes = [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.otel_collector[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+    azurerm_container_app_job.this["tayzu-purge-warning"].id,
+    azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
+    azurerm_container_app.other[0].id,
+  ]
+
+  permissions {
+    actions = [
+      "Microsoft.App/containerApps/read",
+      "Microsoft.App/containerApps/write",
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/write",
+    ]
+  }
+}
+
+# Fails: the worker instead of the collector.
+resource "azurerm_role_definition" "release_worker_for_collector" {
+  name              = "Tayzu Release"
+  scope             = azurerm_container_app.api[0].id
+  assignable_scopes = [
+    azurerm_container_app.api[0].id,
+    azurerm_container_app.integrations_worker[0].id,
+    azurerm_container_app_job.this["tayzu-migrate"].id,
+    azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
+    azurerm_container_app_job.this["tayzu-reconcile-users"].id,
+    azurerm_container_app_job.this["tayzu-cancel-org-deletion"].id,
+    azurerm_container_app_job.this["tayzu-purge"].id,
+    azurerm_container_app_job.this["tayzu-purge-warning"].id,
+    azurerm_container_app_job.this["tayzu-rate-limit-prune"].id,
+    azurerm_container_app_job.this["tayzu-orphan-marker-check"].id,
+  ]
+
+  permissions {
+    actions = [
+      "Microsoft.App/containerApps/read",
+      "Microsoft.App/containerApps/write",
+      "Microsoft.App/jobs/read",
+      "Microsoft.App/jobs/write",
+    ]
+  }
+}

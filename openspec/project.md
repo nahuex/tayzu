@@ -47,7 +47,7 @@ Adoptar también los **cuatro modos de control** de ese mismo framework para des
 | ORM / migraciones | Drizzle ORM | — |
 | Base de datos | PostgreSQL (Azure Database for PostgreSQL Flexible Server) | — |
 | Multi-tenancy | Schema único + columna `tenant_id` + Row-Level Security de Postgres | ADR-0006 |
-| Cola de jobs / scheduler | BullMQ + Redis (Azure Cache for Redis) | — |
+| Cola de jobs / scheduler | **PostgreSQL** (filas con `for update skip locked`; BullMQ + Redis descartado por ahora, `004` Q4) | — |
 | Auth | Better Auth (plugins: `organization`, `admin`, `api-key`, `two-factor`) | — |
 | Observabilidad | OpenTelemetry SDK → Azure Monitor / Application Insights | — |
 | Testing | Vitest + Testing Library + Playwright | — |
@@ -111,9 +111,9 @@ Shared schema + `tenant_id` + Row-Level Security de Postgres (ver ADR-0006). `or
 
 - Un único ACA Environment con VNET integration.
 - App web+API (Fastify): el ingress externo es Azure Front Door Premium con WAF; la app es interna detrás de él, alcanzada por Private Link (ver ADR-0029), `minReplicas: 1`.
-- Workers de BullMQ: ingress interno únicamente, autoscaling KEDA sobre longitud de cola, `minReplicas: 0`.
-- Resyncs periódicos de integraciones: **ACA Jobs** (trigger `Schedule`/`Event`), no workers siempre vivos.
-- Azure Database for PostgreSQL Flexible Server, Azure Cache for Redis, Azure Container Registry, Azure Key Vault (secretos vía referencia nativa de ACA).
+- Workers: una Container App sin ingress, de la misma imagen, que toma su trabajo de una cola en PostgreSQL (`004` D7), `minReplicas: 1`.
+- Resyncs periódicos de integraciones: los crea y los corre ese mismo worker (`004` D7), no ACA Jobs.
+- Azure Database for PostgreSQL Flexible Server, Azure Container Registry, Azure Key Vault (secretos vía referencia nativa de ACA).
 - Observabilidad: OpenTelemetry → Azure Monitor / Application Insights.
 - CI/CD: GitHub Actions → build → push a ACR → deploy a ACA. Todo en Bicep o Terraform, versionado (Pipeline-as-Code).
 
@@ -369,7 +369,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `001-catalog-core` | Catalog core (Blueprint/Entity/Relation/Property) | none |
 | `002-auth-and-rbac` | Authentication, RBAC and multi-tenant isolation | 001 |
 | `003-catalog-ui-core` | Catalog UI core: the web app shell (navigation, blueprint sidebar, light and dark theme), every authentication page, i18n (en, es), the per-blueprint catalog table (schema columns, keyset pagination, meta-field sort), the entity page (Details and Related tabs) and a minimal server-side search; page layouts, saved views, branding, banner, icons and enum colors moved to `047` (decision D13) | 001, 002 |
-| `004-integrations-sdk-core` | Integrations SDK ("Ocean" in TypeScript) + GitHub adapter | 001, 002 |
+| `004-integrations-sdk-core` | Integrations SDK ("Ocean" in TypeScript): the adapter framework, the jq mapping, full sync and live events, the Integrations page, and the basic GitHub adapter (repositories, pull requests, teams); the rest of GitHub moved to `054` (decision D20) | 001, 002 |
 | `005-search-and-query` | Unified search & query engine | 001, 002, 003 |
 | `006-workflow-engine-core` | Workflow graph engine (unified triggers/actions/conditions/input) | 001, 002, 005 |
 | `007-workflow-runs-and-execution` | Workflow run management & execution observability | 006 |
@@ -419,6 +419,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `051-custom-images` | Custom images: an uploaded organization logo and custom icons, with their storage, content checks and the SEC08 review (decision D17); runs on demand after `047` | 047 |
 | `052-full-text-search` | Full-text search: search inside the properties of every blueprint, with its indexes, the choice of indexed blueprints, and the replacement of the minimal search of `003` (decision D18); runs on demand after `005` | 005 |
 | `053-teams-and-membership` | Teams and membership: create, rename and delete teams, and put people in them, in the organization settings and the API, so that "My teams" and team ownership work (decision D19) | 043, 005 |
+| `054-integrations-github-depth` | GitHub in depth: files, README and CODEOWNERS, monorepos, issues and workflows, several accounts, incremental sync, relations by search and the flags for related entities, reusable custom authentication, and the lock of a service by a status check (decision D20) | 004 |
 
 **Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27, 2026-11-30 and 2026-12-21):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
@@ -566,3 +567,7 @@ dependency chain, not its position in the table.
   actor may write `_team`, `_user` has no `teams` relation outside the tests, and no row of the table
   owned it. A new change, `053-teams-and-membership`, does, right after `005`. Teams that come from an
   identity provider stay out of it.
+- **D20. `004` is split in two: approved (2026-12-23, `004` Q2).** The scope of `004` is over the size of
+  a change. `004-integrations-sdk-core` keeps the framework, the mapping, the sync, the live events and
+  basic GitHub, so that real data arrives first. A new change, `054-integrations-github-depth` (a new id,
+  not a renumbering), has the rest and runs when it is prioritized; `021`, `022` and `023` need only `004`.

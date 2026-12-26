@@ -3,8 +3,8 @@
  *
  * Signing out clears the query cache, because the next one to sign in in the same tab may be
  * someone else, of another organization. A write that is still on its way must not put its
- * answer back: no entry of `views`, `layouts`, `appearance`, `teams` or `entities` has data
- * afterwards.
+ * answer back: no entry of `views`, `layouts`, `appearance`, `teams`, `integrations` or
+ * `entities` has data afterwards.
  */
 import type { QueryClient } from '@tanstack/react-query';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -17,7 +17,12 @@ import {
   renderCatalogApp,
   stubBrowser,
 } from '../__fixtures__/catalog-app.js';
-import { createCustomizationServer } from '../__fixtures__/customization-server.js';
+import { createCustomizationServer, localeText } from '../__fixtures__/customization-server.js';
+import {
+  DETAIL_PATH,
+  ROUTES,
+  createIntegrationsServer,
+} from '../__fixtures__/integrations-server.js';
 import {
   LAYOUT,
   MINE_ID,
@@ -84,7 +89,9 @@ function cachedCustomization(queryClient: QueryClient): readonly unknown[] {
     .filter(({ state }) => state.data !== undefined)
     .map(({ queryKey }) => queryKey)
     .filter(([resource]) =>
-      ['views', 'layouts', 'appearance', 'teams', 'entities'].includes(String(resource)),
+      ['views', 'layouts', 'appearance', 'teams', 'integrations', 'entities'].includes(
+        String(resource),
+      ),
     );
 }
 
@@ -113,6 +120,17 @@ async function saveTeam(user: User): Promise<void> {
   const main = await screen.findByRole('main');
   await user.type(await within(main).findByLabelText('Title', {}, WAIT), ' 2');
   await user.click(within(main).getByRole('button', { name: 'Save' }));
+}
+
+/** Its text is not saved yet when the person signs out, which is never asked about (004 D12). */
+async function saveMapping(user: User): Promise<void> {
+  const main = await screen.findByRole('main');
+  await user.type(await within(main).findByRole('textbox', {}, WAIT), '{Enter}# mine');
+  await user.click(
+    within(main).getByRole('button', {
+      name: localeText('en', 'common', 'integrations.mapping.save'),
+    }),
+  );
 }
 
 describe('a save that is answered after signing out', () => {
@@ -144,6 +162,13 @@ describe('a save that is answered after signing out', () => {
       server: createTeamsServer,
       call: 'PUT /v1/teams/payments',
       save: saveTeam,
+    },
+    {
+      what: 'a mapping',
+      path: DETAIL_PATH,
+      server: () => createIntegrationsServer({ verified: true }),
+      call: ROUTES.updateMapping,
+      save: saveMapping,
     },
   ])('puts nothing of $what back in the cache', async ({ path, server, call, save }) => {
     const user = userEvent.setup();

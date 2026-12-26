@@ -2,15 +2,15 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { ESLint } from 'eslint';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
 /**
  * `003` task 2.3 (design D2, Resolved decision Q40): the `apps/web/**` ESLint block
  * adds `eslint-plugin-react-hooks` and `eslint-plugin-jsx-a11y` (whose rules must fire
  * on ESLint 10), `no-console`, the web `no-restricted-syntax` selectors (re-spreading
  * the `sql.raw` and actor-type ones) and the `no-restricted-imports` entry that allows
- * only `@tayzu/catalog/contract` and `@tayzu/catalog/filter` (`005` design D6) from the
- * workspace. The test-file override covers `*.test.tsx`.
+ * only `@tayzu/catalog/contract`, `@tayzu/catalog/filter` (`005` design D6) and
+ * `@tayzu/integrations/contract` (`004` design D12) from the workspace. The test-file override covers `*.test.tsx`.
  *
  * Fixture sources are linted with `ESLint#lintText` over the repository's real flat
  * config, with type information on: the test-file override turns off typed rules
@@ -61,7 +61,7 @@ const WEB_COOKIE_MESSAGE =
 const WEB_EVAL_MESSAGE =
   'Dynamic code evaluation is banned in the web app (003 D15): the CSP forbids it.';
 const WEB_IMPORT_MESSAGE =
-  'The web app may import only @tayzu/catalog/contract and @tayzu/catalog/filter from the workspace (003 D2, 005 D6): never @tayzu/api, @tayzu/auth, @tayzu/db, @tayzu/authz or any other @tayzu/catalog path.';
+  'The web app may import only @tayzu/catalog/contract, @tayzu/catalog/filter and @tayzu/integrations/contract from the workspace (003 D2, 005 D6, 004 D12): never @tayzu/api, @tayzu/auth, @tayzu/db, @tayzu/authz or any other path of @tayzu/catalog or @tayzu/integrations.';
 
 const SQL_DECL = `declare const sql: { raw(s: string): unknown };
 declare const db: { sql: { raw(s: string): unknown } };
@@ -205,6 +205,10 @@ const RESTRICTED_IMPORTS = [
   '@tayzu/catalog',
   '@tayzu/catalog/contract/internal',
   '@tayzu/catalog/filter/internal',
+  '@tayzu/integrations',
+  '@tayzu/integrations/contract/internal',
+  '@tayzu/integrations/filter',
+  '@tayzu/catalog/pipeline',
 ];
 
 const importOf = (specifier: string): string =>
@@ -213,6 +217,11 @@ const importOf = (specifier: string): string =>
 const ASYNC_WITHOUT_AWAIT = `export async function load(): Promise<number> {\n  return 1;\n}\n`;
 
 describe('web lint rules (003 task 2.3)', () => {
+  // The first lint pays the cold start of ESLint with the TypeScript program, which can exceed the default timeout under load.
+  beforeAll(async () => {
+    await lint(WEB_SOURCE, 'export const warm = 1;\n');
+  }, 60_000);
+
   it('borrows fixture paths that exist and that tsconfig.app.json includes', () => {
     expect(existsSync(resolve(ROOT, WEB_SOURCE))).toBe(true);
     expect(existsSync(resolve(ROOT, WEB_TEST))).toBe(true);
@@ -275,7 +284,7 @@ export function useCount(enabled: boolean): number {
     expect(ruleIds(reports)).toContain('no-restricted-imports');
   });
 
-  it.each(['@tayzu/catalog/contract', '@tayzu/catalog/filter'])(
+  it.each(['@tayzu/catalog/contract', '@tayzu/catalog/filter', '@tayzu/integrations/contract'])(
     'an import of %s does not report',
     async (specifier) => {
       const reports = await lint(WEB_SOURCE, importOf(specifier));

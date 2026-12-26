@@ -20,6 +20,7 @@ locals {
     "purge-warning",
     "rate-limit-prune",
     "orphan-marker-check",
+    "integrations-worker",
   ])
 }
 

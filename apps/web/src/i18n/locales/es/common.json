@@ -180,5 +180,156 @@
         "server": "No se pudo eliminar el equipo. Inténtalo de nuevo más tarde."
       }
     }
+  },
+  "integrations": {
+    "title": "Integraciones",
+    "description": "Trae al catálogo lo que hay en otras herramientas.",
+    "loading": "Cargando integraciones...",
+    "loadingOne": "Cargando integración...",
+    "notAvailable": "GitHub no está disponible en este entorno.",
+    "neverSynced": "No tiene sincronizaciones recientes.",
+    "lastSync": "Última sincronización:",
+    "state": {
+      "active": "Activa",
+      "suspended": "Suspendida en GitHub",
+      "needs_attention": "Requiere atención"
+    },
+    "stateHelp": {
+      "suspended": "La App está suspendida en GitHub, así que nada se sincroniza. Actívala allí y sincroniza ahora.",
+      "needs_attention": "GitHub rechaza el acceso de la App, así que nada se sincroniza. Comprueba en GitHub que está instalada y sincroniza ahora."
+    },
+    "kind": {
+      "repository": "Repositorios",
+      "pull-request": "Pull requests",
+      "team": "Equipos"
+    },
+    "result": {
+      "created": "Creadas",
+      "updated": "Actualizadas",
+      "unchanged": "Sin cambios",
+      "deleted": "Eliminadas",
+      "failed": "Fallidas",
+      "held": "Sin eliminar"
+    },
+    "run": {
+      "state": {
+        "queued": "En espera",
+        "running": "Sincronizando",
+        "succeeded": "Completada",
+        "with_problems": "Completada con problemas",
+        "failed": "No completada",
+        "aborted": "Detenida"
+      }
+    },
+    "runs": {
+      "title": "Sincronizaciones",
+      "kind": "Tipo",
+      "counts": "Qué hizo la sincronización",
+      "problems": "Problemas",
+      "more": "Mostrar sincronizaciones anteriores",
+      "empty": "No hay sincronizaciones en los últimos 30 días."
+    },
+    "waiting": "Esta sincronización espera hace más de 5 minutos. Puede que GitHub haya pedido esperar, o que las sincronizaciones estén detenidas.",
+    "unknownReason": "Otro problema ({{code}}).",
+    "connect": {
+      "open": "Conectar GitHub",
+      "error": {
+        "server": "No se pudo iniciar la conexión. Inténtalo de nuevo más tarde."
+      }
+    },
+    "connected": {
+      "title": "Conectar GitHub",
+      "working": "Conectando GitHub...",
+      "requested": "Un propietario de la organización en GitHub debe aprobar la App. Cuando esté aprobada, vuelve a conectar GitHub aquí.",
+      "failed": "No se pudo conectar GitHub.",
+      "limit": "Tu organización llegó al límite de cuentas conectadas. Desconecta una y vuelve a empezar.",
+      "startAgain": "Empezar de nuevo"
+    },
+    "sync": {
+      "open": "Sincronizar ahora",
+      "error": {
+        "limit": "Se pidió una sincronización hace menos de un minuto. Espera un momento y vuelve a intentarlo.",
+        "server": "No se pudo iniciar la sincronización. Inténtalo de nuevo más tarde."
+      }
+    },
+    "tooManyDeletions": {
+      "text": "Esta sincronización no eliminó nada, porque eliminaría demasiadas entidades: {{count}}.",
+      "open": "Sincronizar y eliminarlas",
+      "title": "¿Eliminar estas entidades?",
+      "description": "La próxima sincronización elimina del catálogo lo que ya no está en GitHub.",
+      "confirm": "Sincronizar y eliminar",
+      "cancel": "Cancelar"
+    },
+    "mapping": {
+      "label": "Mapeo (YAML)",
+      "hint": "Los comentarios no se conservan al volver a cargar la página.",
+      "save": "Guardar mapeo",
+      "saved": "El mapeo se guardó. Empieza una sincronización con él.",
+      "conflict": "Otra persona cambió este mapeo mientras lo editabas. Tus cambios no se guardaron. Al cargar el mapeo guardado se reemplaza lo que escribiste.",
+      "loadSaved": "Cargar el mapeo guardado",
+      "error": {
+        "yaml": "Línea {{line}}: esto no es YAML válido.",
+        "refused": "Línea {{line}}: esta parte del mapeo no es válida.",
+        "whole": "El mapeo no es válido. Está vacío, o es demasiado grande o complejo.",
+        "save": "No se pudo guardar el mapeo. Inténtalo de nuevo más tarde."
+      }
+    },
+    "leave": {
+      "title": "¿Salir sin guardar?",
+      "description": "Los cambios del mapeo se pierden.",
+      "stay": "Seguir editando",
+      "confirm": "Salir"
+    },
+    "disconnect": {
+      "open": "Desconectar",
+      "title": "¿Desconectar GitHub?",
+      "description": "Las sincronizaciones se detienen y se elimina su historial. Las entidades se quedan en el catálogo. La App sigue en GitHub hasta que la quites allí.",
+      "github": "Quitar la App en GitHub",
+      "personal": "Si GitHub está conectado con una cuenta personal, quita la App en la configuración de esa cuenta en GitHub, en Applications.",
+      "confirm": "Desconectar GitHub",
+      "cancel": "Cancelar",
+      "error": {
+        "server": "No se pudo desconectar GitHub. Inténtalo de nuevo más tarde."
+      }
+    },
+    "error": {
+      "load": "No se pudieron cargar las integraciones. Inténtalo de nuevo más tarde.",
+      "loadOne": "No se pudo cargar la integración. Inténtalo de nuevo más tarde.",
+      "loadRuns": "No se pudieron cargar las sincronizaciones. Inténtalo de nuevo más tarde.",
+      "forbidden": "No tienes permiso para administrar integraciones.",
+      "notFound": "Esta integración ya no existe.",
+      "rateLimited": "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo."
+    },
+    "reason": {
+      "source_unauthorized": "GitHub rechazó el acceso.",
+      "source_gone": "Ya no está en GitHub.",
+      "source_rate_limited": "GitHub sigue rechazando por su límite de solicitudes.",
+      "source_unavailable": "GitHub no respondió.",
+      "source_response_invalid": "No se pudo leer la respuesta de GitHub.",
+      "mapping_timeout": "El mapeo tardó demasiado.",
+      "mapping_out_of_memory": "El mapeo usó demasiada memoria.",
+      "mapping_failed": "No se pudo evaluar el mapeo.",
+      "mapping_busy": "Había demasiados mapeos en espera. Inténtalo de nuevo más tarde.",
+      "mapping_aborted": "Se detuvo la evaluación del mapeo.",
+      "mapping_invalid": "El mapeo guardado no es válido. Corrígelo y guárdalo.",
+      "blueprint_not_found": "El blueprint del mapeo no existe.",
+      "target_not_found": "Una entidad relacionada no existe.",
+      "entity_invalid": "La entidad no cumple su blueprint.",
+      "entity_locked": "La entidad está bloqueada.",
+      "entity_in_use": "Otras entidades todavía la nombran.",
+      "entity_conflict": "La entidad cambiaba todo el tiempo.",
+      "entity_forbidden": "La integración no puede escribir esta entidad.",
+      "expression_failed": "La expresión falló.",
+      "many_results": "La expresión da más de un resultado.",
+      "not_a_list": "El resultado no es una lista.",
+      "not_a_text": "El resultado no es un texto.",
+      "not_a_relation": "El resultado no es una relación válida.",
+      "output_too_large": "El resultado es demasiado grande.",
+      "object_not_identified": "No se pudo identificar un objeto, así que no se eliminó nada.",
+      "too_many_deletions": "Había demasiadas eliminaciones, así que no se eliminó nada.",
+      "internal_error": "Algo falló en Tayzu. Inténtalo de nuevo más tarde.",
+      "sync_too_long": "La sincronización tardó más de 30 minutos y se detuvo antes de terminar.",
+      "worker_died": "La sincronización se interrumpió dos veces."
+    }
   }
 }

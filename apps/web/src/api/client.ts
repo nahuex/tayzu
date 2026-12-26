@@ -1,7 +1,7 @@
 /**
- * The oRPC client of the catalog API (design D4, Q36, Q62).
+ * The oRPC client of the API: the catalog (design D4, Q36, Q62) and the integrations (004 D12).
  *
- * `OpenAPILink` reads the REST routes of `catalogContract` at runtime and
+ * `OpenAPILink` reads the REST routes of both contracts at runtime and
  * calls the page's own origin. `SimpleCsrfProtectionLinkPlugin` adds
  * `x-csrf-token: orpc` to every call (the server checks it on every mutating one with its
  * `SimpleCsrfProtectionHandlerPlugin`). Requests keep the browser's
@@ -12,8 +12,14 @@ import { createORPCClient } from '@orpc/client';
 import { SimpleCsrfProtectionLinkPlugin } from '@orpc/client/plugins';
 import { OpenAPILink } from '@orpc/openapi-client/fetch';
 import { catalogContract, type CatalogContractClient } from '@tayzu/catalog/contract';
+import {
+  integrationsContract,
+  type IntegrationsContractClient,
+} from '@tayzu/integrations/contract';
 
-export type ApiClient = CatalogContractClient;
+export type ApiClient = CatalogContractClient & IntegrationsContractClient;
+
+const apiContract = { ...catalogContract, ...integrationsContract };
 
 export interface ApiClientOptions {
   /** Defaults to the global `fetch`. Called with the final `Request`. */
@@ -42,7 +48,7 @@ function withPathSafeEscapesDecoded(request: Request): Request {
 export function createApiClient(options: ApiClientOptions = {}): ApiClient {
   const send =
     options.fetch ?? ((request: Request, init?: RequestInit) => globalThis.fetch(request, init));
-  const link = new OpenAPILink(catalogContract, {
+  const link = new OpenAPILink(apiContract, {
     url: window.location.origin,
     plugins: [new SimpleCsrfProtectionLinkPlugin()],
     fetch: (request, init) => send(withPathSafeEscapesDecoded(request), init),

@@ -20,7 +20,8 @@
 #            with no variable, volume, entry point or working directory, and
 #            must stop with the fixed configuration error its script prints
 #            from source with an empty environment, which proves its entry
-#            point resolves in the deployed tree.
+#            point resolves in the deployed tree. So does the integrations
+#            worker (004), with its telemetry off.
 #
 # The sidecar runs in a network namespace of its own on the smoke's own bridge
 # network, with no published port. The API joins that namespace
@@ -500,7 +501,8 @@ smoke_api() {
 # source when it runs with an empty environment: the migration runner's
 # uncaught Error message, and each job script's `<name> failed: ` line, whose
 # prefix tells apart the two jobs that both need DATABASE_URL first. A job the
-# manifest gains must add its own line here.
+# manifest gains must add its own line here. The integrations worker (004 design
+# D1) is an app with another command, so it has a line too.
 expected_job_error() {
   case "$1" in
     tayzu-migrate) echo "MIGRATION_DATABASE_URL is not set: db:migrate needs the migration role's connection string." ;;
@@ -511,28 +513,34 @@ expected_job_error() {
     tayzu-purge-warning) echo "purge-warning-job failed: purge-warning-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
     tayzu-rate-limit-prune) echo "prune-rate-limit-job failed: prune-rate-limit-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
     tayzu-orphan-marker-check) echo "orphan-marker-check-job failed: orphan-marker-check-job requires an OTLP endpoint (OTEL_EXPORTER_OTLP_ENDPOINT)." ;;
+    tayzu-integrations-worker) echo "integrations worker: startup failed: PORT must be an integer between 0 and 65535" ;;
     *) fail "infra/workloads.json has the job $1, which has no expected configuration error here" ;;
   esac
 }
 
 # Runs every job command of infra/workloads.json in the image smoke_api built,
 # with no configuration and no network: each must exit non-zero with its own
-# fixed configuration error.
+# fixed configuration error. The integrations worker runs in the same way, with
+# its telemetry off: it loads its packages only after its telemetry starts, and
+# the point is that they are in the image.
 smoke_jobs() {
   command -v jq >/dev/null || fail "jq is required to read infra/workloads.json"
 
   local job_list name command_json expected output count=0
-  local -a command
+  local -a command options
   # One `<job name>\t<command as a JSON array>` line per job.
   job_list="$(jq -r '.jobs | to_entries[] | [.key, (.value.command | tojson)] | @tsv' "$WORKLOADS")"
   [ -n "$job_list" ] || fail "infra/workloads.json has no job"
+  job_list+=$'\n'"$(jq -r '["tayzu-integrations-worker", (.apps["tayzu-integrations-worker"].command | tojson)] | @tsv' "$WORKLOADS")"
 
   while IFS=$'\t' read -r name command_json; do
     mapfile -t command < <(jq -r '.[]' <<<"$command_json")
     [ "${#command[@]}" -gt 0 ] || fail "the job $name has no command in infra/workloads.json"
     expected="$(expected_job_error "$name")"
+    options=()
+    [ "$name" != tayzu-integrations-worker ] || options=(--env TAYZU_TELEMETRY_DISABLED=true)
     log "jobs: $name, with no configuration"
-    if output="$(docker run --rm --network none "$API_IMAGE" "${command[@]}" 2>&1)"; then
+    if output="$(docker run --rm --network none "${options[@]}" "$API_IMAGE" "${command[@]}" 2>&1)"; then
       fail "the job $name started without its configuration"
     fi
     if ! grep -qF -- "$expected" <<<"$output"; then

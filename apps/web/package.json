@@ -29,6 +29,7 @@
     "@tanstack/react-query": "5.106.0",
     "@tanstack/react-router": "1.170.46",
     "@tayzu/catalog": "workspace:*",
+    "@tayzu/integrations": "workspace:*",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "cmdk": "1.1.1",
@@ -42,6 +43,7 @@
     "react-i18next": "17.1.12",
     "react-markdown": "10.1.0",
     "tailwind-merge": "3.7.0",
+    "yaml": "2.9.1",
     "zod": "4.6.7",
     "zustand": "5.0.16"
   },

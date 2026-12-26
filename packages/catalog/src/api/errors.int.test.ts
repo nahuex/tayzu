@@ -137,6 +137,9 @@ const EXPECTED_STATUS_BY_CODE: Record<CatalogErrorCode, number> = {
   CATALOG_VALIDATION_FAILED: 400,
   CATALOG_REFERENCE_VIOLATION: 422,
   CATALOG_LIMIT_EXCEEDED: 422,
+  // 004 design D9. No operation of this package throws them.
+  INTEGRATION_CONNECTION_REFUSED: 403,
+  INTEGRATION_NOT_AVAILABLE: 409,
 };
 
 describe('catalog API error mapping (design D3, D11; task 9.2)', () => {

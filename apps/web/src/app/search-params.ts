@@ -179,6 +179,27 @@ export const stepUpCompleteSearchSchema = z
   .object({ result: z.enum(STEP_UP_RESULTS).optional().catch(undefined) })
   .transform(({ result }) => ({ result }));
 
+/** Far more than GitHub or the API send: a longer value is as good as none. */
+const MAX_CONNECTION_VALUE_LENGTH = 2048;
+
+/**
+ * `/settings/integrations/github/connected`: what GitHub adds to the address (004 D2, D12). The
+ * page takes it out of the address before anything else.
+ */
+export const connectionReturnSearchSchema = z
+  .object({
+    state: boundedText(MAX_CONNECTION_VALUE_LENGTH),
+    code: boundedText(MAX_CONNECTION_VALUE_LENGTH),
+    installation_id: boundedText(MAX_CONNECTION_VALUE_LENGTH),
+    setup_action: boundedText(MAX_CONNECTION_VALUE_LENGTH),
+  })
+  .transform(({ state, code, installation_id, setup_action }) => ({
+    state,
+    code,
+    installation_id,
+    setup_action,
+  }));
+
 /** The search middleware `next` with its metadata, as the router's own middlewares call it. */
 type NextWithMeta = (
   search: SignInSearch,
@@ -207,4 +228,5 @@ export type EntitySearch = z.output<typeof entitySearchSchema>;
 export type SearchPageSearch = z.output<typeof searchPageSearchSchema>;
 export type SignInSearch = z.output<typeof signInSearchSchema>;
 export type GatePageSearch = z.output<typeof gatePageSearchSchema>;
+export type ConnectionReturnSearch = z.output<typeof connectionReturnSearchSchema>;
 export type StepUpCompleteSearch = z.output<typeof stepUpCompleteSearchSchema>;

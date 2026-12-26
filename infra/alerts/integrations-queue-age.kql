@@ -1,0 +1,8 @@
+// 004 (Observability contract, Sev 2): the oldest run or event of the queue of integrations has
+// waited for more than 15 minutes since it was due (window PT15M, evaluated every PT5M).
+// tayzu.integrations.queue.age is a gauge in seconds, one series for the runs and one for the
+// events, so the query keeps the largest and never adds them up. Only that age leaves the query.
+// Without the worker there is no age, and an empty age never fires.
+AppMetrics
+| where Name == "tayzu.integrations.queue.age"
+| summarize OldestSeconds = max(Sum)

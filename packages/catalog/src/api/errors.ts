@@ -53,6 +53,8 @@ export const CATALOG_ERROR_HTTP_STATUS: Readonly<Record<CatalogErrorCode, number
   CATALOG_VALIDATION_FAILED: 400,
   CATALOG_REFERENCE_VIOLATION: 422,
   CATALOG_LIMIT_EXCEEDED: 422,
+  INTEGRATION_CONNECTION_REFUSED: 403,
+  INTEGRATION_NOT_AVAILABLE: 409,
 };
 
 export const INTERNAL_ERROR_CODE = 'INTERNAL';
@@ -92,4 +94,13 @@ export function toApiError(
     status: INTERNAL_ERROR_STATUS,
     message: INTERNAL_ERROR_MESSAGE,
   });
+}
+
+/** Runs one service call, converting any thrown error through `toApiError` before it leaves the router (task 9.2). */
+export async function withApiErrors<Output>(operation: () => Promise<Output>): Promise<Output> {
+  try {
+    return await operation();
+  } catch (error) {
+    throw toApiError(error);
+  }
 }

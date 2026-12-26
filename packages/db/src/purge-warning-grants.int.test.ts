@@ -81,6 +81,8 @@ const PURGE_ROLE = 'tayzu_purge';
 const DELETION_ADMIN_ROLE = 'tayzu_deletion_admin';
 /** The rate-limit prune job's role (046 design D12, migration `0018`, task 10.2). */
 const RATE_LIMIT_PRUNE_ROLE = 'tayzu_rate_limit_prune';
+/** The worker's role (004 design D10, migration `0021`, task 2.1). */
+const INTEGRATIONS_ROLE = 'tayzu_integrations';
 
 /** Every other role of the platform: none may reach `tayzu_purge_warning` (D14). */
 const OTHER_PLATFORM_ROLES = [
@@ -90,6 +92,7 @@ const OTHER_PLATFORM_ROLES = [
   PURGE_ROLE,
   DELETION_ADMIN_ROLE,
   RATE_LIMIT_PRUNE_ROLE,
+  INTEGRATIONS_ROLE,
 ] as const;
 
 /** Every platform role, the warning role included. */
@@ -108,10 +111,11 @@ const UNREADABLE_COLUMNS = [
   'cancelled_by',
 ] as const;
 
-/** The policies of the marker: 0013's five, then 0017's two. */
+/** The policies of the marker: 0013's five, 0017's two and 0021's one (004 design D10). */
 const MARKER_POLICIES = [
   { name: 'deletion_admin_select', command: 'r', roles: [DELETION_ADMIN_ROLE] },
   { name: 'deletion_admin_tombstone', command: 'w', roles: [DELETION_ADMIN_ROLE] },
+  { name: 'integrations_select', command: 'r', roles: [INTEGRATIONS_ROLE] },
   { name: 'purge_due_select', command: 'r', roles: [PURGE_ROLE] },
   { name: 'purge_due_update', command: 'w', roles: [PURGE_ROLE] },
   { name: 'purge_warning_select', command: 'r', roles: [WARNING_ROLE] },
@@ -526,7 +530,7 @@ describe('The warning role is narrow: the role itself (migration 0017, task 12.1
     expect(rows).toEqual([]);
   });
 
-  it('the marker carries exactly the purge_warning_select and purge_warning_update policies for the warning role, permissive, besides 0013 five', async () => {
+  it('the marker carries exactly the purge_warning_select and purge_warning_update policies for the warning role, permissive, besides those of 0013 and 0021', async () => {
     const owner = await getOwnerPool();
     const policies = await markerPolicies(owner);
     expect(
@@ -977,7 +981,7 @@ describe('The warning role is narrow: the other roles (migration 0017, task 12.1
 });
 
 describe('The warning role is narrow: no role can SET ROLE tayzu_purge_warning (migration 0017, task 12.1)', () => {
-  it('tayzu_app, tayzu_auth, tayzu_migrator, tayzu_purge, tayzu_deletion_admin and tayzu_rate_limit_prune hold neither SET nor INHERIT on it', async () => {
+  it('tayzu_app, tayzu_auth, tayzu_migrator, tayzu_purge, tayzu_deletion_admin, tayzu_rate_limit_prune and tayzu_integrations hold neither SET nor INHERIT on it', async () => {
     const owner = await getOwnerPool();
     await expectRoleExists(owner, WARNING_ROLE);
     for (const role of OTHER_PLATFORM_ROLES) {
@@ -1157,7 +1161,7 @@ describe(`the down script of ${MIGRATION_TAG} (task 12.1, design D14)`, () => {
     expect(await warningColumnExists(pool()), 'warned_at is gone').toBe(false);
     expect(
       (await markerPolicies(pool())).map(({ name, command, roles }) => ({ name, command, roles })),
-      'only the policies of 0013 remain',
+      'only the policies of 0013 and 0021 remain',
     ).toEqual(
       PRE_0017_MARKER_POLICIES.map(({ name, command, roles }) => ({
         name,

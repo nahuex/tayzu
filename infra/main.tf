@@ -103,6 +103,13 @@ module "containers" {
   mount_identity_routes          = var.mount_identity_routes
   password_reset_min_response_ms = var.password_reset_min_response_ms
 
+  # The GitHub App of the environment and the worker that needs it (`004`
+  # design D2, D11).
+  github_app_enabled   = var.github_app_enabled
+  github_app_id        = var.github_app_id
+  github_app_slug      = var.github_app_slug
+  github_app_client_id = var.github_app_client_id
+
   # The purge job's switch, per environment (design D6, H2; Q87).
   purge_job_enabled = var.purge_job_enabled
 
@@ -121,7 +128,8 @@ module "containers" {
   api_max_replicas = var.api_max_replicas
 
   # The workloads' first images, by digest, from the deployment workflow; the
-  # application image serves the API and every job (design D9; Q116).
+  # application image serves the API, the integrations worker and every job
+  # (design D9; Q116).
   api_image            = var.application_image
   job_image            = var.application_image
   cerbos_image         = var.cerbos_image
@@ -273,6 +281,7 @@ module "identities" {
   release_identity_principal_id     = var.release_identity_principal_id
   maintenance_identity_principal_id = var.maintenance_identity_principal_id
   workload_secrets_ready            = var.workload_secrets_ready
+  github_app_enabled                = var.github_app_enabled
   key_vault_id                      = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.KeyVault/vaults/${local.vault_name}"
   application_insights_id           = "${data.azurerm_resource_group.environment.id}/providers/Microsoft.Insights/components/${local.application_insights_name}"
 }
@@ -326,7 +335,8 @@ locals {
 # channel, and every alert rule of infra/alerts/alerts.json, each notifying
 # that group (design D11; Q13, Q32, Q44, Q98; policies TAYZU_MON_004 and
 # TAYZU_MON_005). A rule that reads an app or a job exists only with
-# workload_secrets_ready on (Q104, N10).
+# workload_secrets_ready on (Q104, N10), and one that reads the integrations
+# worker only with github_app_enabled on too (`004` design D2).
 module "alerts" {
   source = "./modules/alerts"
 
@@ -336,6 +346,7 @@ module "alerts" {
   resource_group_id      = data.azurerm_resource_group.environment.id
   action_group_name      = local.action_group_name
   workload_secrets_ready = var.workload_secrets_ready
+  github_app_enabled     = var.github_app_enabled
 
   # The two receivers' addresses, never committed (design D1, N5).
   owner_email = var.alert_owner_email

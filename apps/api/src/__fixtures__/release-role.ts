@@ -83,6 +83,8 @@ export const PUSH_ROLE = 'AcrPush';
 
 /** D5, N10: the per-environment gate of the apps, the jobs and what needs them. */
 export const GATE_VARIABLE = 'workload_secrets_ready';
+/** `004` task 9.3: the integrations worker, one more app, exists only with this one on too. */
+export const GITHUB_VARIABLE = 'github_app_enabled';
 
 export const ROLE_DEFINITION = 'azurerm_role_definition';
 export const ROLE_ASSIGNMENT = 'azurerm_role_assignment';
@@ -122,6 +124,11 @@ export interface CustomRoleReading {
   readonly assignedTargets: readonly string[];
   /** The app or job of each assignment instance with the gate off, sorted. */
   readonly assignedTargetsWithGateOff: readonly string[];
+  /** `scopeTargets` and `assignedTargets` with the gate on and GitHub off (`004` task 9.3). */
+  readonly withoutGithub: {
+    readonly scopeTargets: readonly string[];
+    readonly assignedTargets: readonly string[];
+  };
   /** The apps and jobs the definition's module creates with the gate on, sorted. */
   readonly createdTargets: readonly string[];
   readonly findings: readonly string[];
@@ -337,8 +344,24 @@ function targetReference(expr: Expr | undefined): TargetReference | undefined {
   return undefined;
 }
 
-function gateVariables(gate: boolean): Record<string, HclValue> {
-  return { [GATE_VARIABLE]: gate };
+function gateVariables(gate: boolean, github = gate): Record<string, HclValue> {
+  return { [GATE_VARIABLE]: gate, [GITHUB_VARIABLE]: github };
+}
+
+/**
+ * The scopes of a role with GitHub on or off: a list, or `var.github_app_enabled ? [...] : [...]`,
+ * the one conditional form the pinned Checkov renders (it does not render a `concat`).
+ */
+function scopesWith(
+  expr: Expr | undefined,
+  module: HclModule,
+  github: boolean,
+): readonly Expr[] | undefined {
+  if (expr?.kind === 'tuple') return expr.items;
+  if (expr?.kind !== 'conditional') return undefined;
+  const on = evaluate(expr.condition, { module, variables: gateVariables(true, github) });
+  const branch = on === true ? expr.whenTrue : expr.whenFalse;
+  return branch.kind === 'tuple' ? branch.items : undefined;
 }
 
 /** The app or job name a target reference names in `module`; throws when it cannot. */
@@ -399,6 +422,7 @@ function readCustomRole(tree: InfraTree, spec: RoleSpec): CustomRoleReading {
   }
   const definitions = found.map(({ source, block }) => located(source, block));
   const scopeTargets: string[] = [];
+  const scopeTargetsWithoutGithub: string[] = [];
   const definitionInstances = { on: 0, off: 0 };
   let createdTargets: string[] = [];
   let actions: string[] | undefined;
@@ -439,13 +463,22 @@ function readCustomRole(tree: InfraTree, spec: RoleSpec): CustomRoleReading {
       findings.push(`${definitionName}: it holds data actions`);
     }
     const scopes = attribute(block.body, 'assignable_scopes');
-    if (scopes?.expression.kind !== 'tuple') {
-      findings.push(
-        `${definitionName}: assignable_scopes = ${scopes?.source ?? '(none)'} is not a list ` +
-          `of ${APP_TYPE}.<label>[0].id and ${JOB_TYPE}.<name>[<job>].id`,
-      );
-    } else {
-      for (const item of scopes.expression.items) {
+    for (const [github, targets] of [
+      [true, scopeTargets],
+      [false, scopeTargetsWithoutGithub],
+    ] as const) {
+      const items = scopesWith(scopes?.expression, module, github);
+      if (items === undefined) {
+        // Reported once: a list that cannot be read cannot be read with either value.
+        if (github) {
+          findings.push(
+            `${definitionName}: assignable_scopes = ${scopes?.source ?? '(none)'} is not a list ` +
+              `of ${APP_TYPE}.<label>[0].id and ${JOB_TYPE}.<name>[<job>].id`,
+          );
+        }
+        continue;
+      }
+      for (const item of items) {
         const reference = targetReference(item);
         if (reference === undefined) {
           findings.push(
@@ -455,7 +488,7 @@ function readCustomRole(tree: InfraTree, spec: RoleSpec): CustomRoleReading {
           continue;
         }
         try {
-          scopeTargets.push(targetName(reference, module, new Map()));
+          targets.push(targetName(reference, module, new Map()));
         } catch (error) {
           findings.push(`${definitionName}: cannot read an assignable scope: ${messageOf(error)}`);
         }
@@ -479,6 +512,7 @@ function readCustomRole(tree: InfraTree, spec: RoleSpec): CustomRoleReading {
   const assignments: string[] = [];
   const assignedTargets: string[] = [];
   const assignedTargetsWithGateOff: string[] = [];
+  const assignedTargetsWithoutGithub: string[] = [];
   for (const [source, module] of modulesOf(tree)) {
     for (const block of resourcesOf(module, ROLE_ASSIGNMENT)) {
       const name = located(source, block);
@@ -521,12 +555,13 @@ function readCustomRole(tree: InfraTree, spec: RoleSpec): CustomRoleReading {
         );
         continue;
       }
-      for (const [gate, target] of [
-        [true, assignedTargets],
-        [false, assignedTargetsWithGateOff],
+      for (const [variables, target] of [
+        [gateVariables(true), assignedTargets],
+        [gateVariables(false), assignedTargetsWithGateOff],
+        [gateVariables(true, false), assignedTargetsWithoutGithub],
       ] as const) {
         try {
-          for (const bindings of instancesOf(block, module, gateVariables(gate))) {
+          for (const bindings of instancesOf(block, module, variables)) {
             target.push(targetName(reference, module, bindings));
           }
         } catch (error) {
@@ -553,6 +588,10 @@ function readCustomRole(tree: InfraTree, spec: RoleSpec): CustomRoleReading {
     assignments,
     assignedTargets: assignedTargets.sort(),
     assignedTargetsWithGateOff: assignedTargetsWithGateOff.sort(),
+    withoutGithub: {
+      scopeTargets: scopeTargetsWithoutGithub.sort(),
+      assignedTargets: assignedTargetsWithoutGithub.sort(),
+    },
     createdTargets,
     findings,
   };

@@ -96,6 +96,9 @@ const ROUTES: readonly (readonly [PageName, string])[] = [
   ['settingsAppearance', '/settings/appearance'],
   ['settingsTeams', '/settings/teams'],
   ['settingsTeam', '/settings/teams/payments'],
+  ['settingsIntegrations', '/settings/integrations'],
+  ['settingsIntegration', '/settings/integrations/7b1f0a52-3c55-4f0e-9d0a-5a1f6f2f9c11'],
+  ['settingsIntegrationConnected', '/settings/integrations/github/connected'],
 ];
 
 /**
@@ -129,6 +132,9 @@ const PROBES: AppPages = {
   settingsAppearance: () => <Probe name="settingsAppearance" />,
   settingsTeams: () => <Probe name="settingsTeams" />,
   settingsTeam: () => <Probe name="settingsTeam" />,
+  settingsIntegrations: () => <Probe name="settingsIntegrations" />,
+  settingsIntegration: () => <Probe name="settingsIntegration" />,
+  settingsIntegrationConnected: () => <Probe name="settingsIntegrationConnected" />,
 };
 
 /** Renders the app router at `path` (memory history) inside the i18n provider. */

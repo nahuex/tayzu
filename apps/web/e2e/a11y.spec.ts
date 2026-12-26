@@ -23,6 +23,9 @@
  * 053 task 8.7 adds the teams pages and their dialogs, in both languages and also at the width
  * of a phone (`fixtures/teams.ts`).
  *
+ * 004 task 11.1 adds the integrations pages (`fixtures/integrations.ts`), in one test that looks at
+ * each stop in both themes, because each connection costs a new sign-in with a code.
+ *
  * Operable by keyboard alone (the requirement's first clause): one test walks the main
  * flows with the keyboard only (no click, no `fill`): sign-in, the skip link, opening a
  * blueprint from the sidebar, sorting by title and paging forward, opening an entity,
@@ -47,6 +50,7 @@ import {
 } from './fixtures/app-tour.js';
 import { tourCustomization } from './fixtures/customization.js';
 import { tourFilter } from './fixtures/filter.js';
+import { tourIntegrations } from './fixtures/integrations.js';
 import { tabTo } from './fixtures/keyboard.js';
 import { tourTeams } from './fixtures/teams.js';
 import { expect, test, type SeedUser } from './fixtures/test.js';
@@ -316,6 +320,31 @@ for (const theme of THEMES) {
     });
   });
 }
+
+test.describe('integrations', () => {
+  test.use({ locale: 'en-US', signInBudget: 1, allowGithubOrigin: true });
+
+  test('No accessibility violation on any page: integrations, both themes', async ({
+    page,
+    seed,
+    guard,
+  }, testInfo) => {
+    test.setTimeout(180_000);
+    const watches = THEMES.map((theme) => ({ theme, axe: axeChecks(page, theme) }));
+    try {
+      await tourIntegrations(page, seed, guard, async (stop) => {
+        for (const { theme, axe } of watches) {
+          await page.emulateMedia({ colorScheme: theme });
+          await expectTheme(page, theme);
+          await axe.checkpoint(stop);
+        }
+      });
+    } finally {
+      for (const { axe } of watches) await publishViolations(axe, testInfo);
+    }
+    expect(watches.flatMap(({ axe }) => axe.violations)).toEqual([]);
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Keyboard only

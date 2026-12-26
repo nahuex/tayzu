@@ -128,6 +128,8 @@ const DECLARED_DIFFERENCES: ReadonlySet<string> = new Set([
   'mount_identity_routes',
   'purge_job_enabled',
   'password_reset_min_response_ms',
+  // `004` task 9.3: the App of GitHub is registered for one environment at a time.
+  'github_app_enabled',
 ]);
 
 /**
@@ -1127,12 +1129,17 @@ describe('infra/environments: the staged switches (049 D3, D4)', () => {
       expect(switchOrderViolations(environment, record)).toEqual([]);
       expect(switchOrderViolations(environment, stageOf(environment))).toEqual([]);
       // Copies: each dependent switch on, with the workloads off and then on.
-      for (const name of ['mount_identity_routes', 'purge_job_enabled'] as const) {
+      for (const name of [
+        'mount_identity_routes',
+        'purge_job_enabled',
+        'github_app_enabled',
+      ] as const) {
         const off = {
           ...record,
           workload_secrets_ready: false,
           mount_identity_routes: false,
           purge_job_enabled: false,
+          github_app_enabled: false,
         };
         const refusal = [`${environment}: ${name} is on while workload_secrets_ready is off`];
         expect(switchOrderViolations(environment, off)).toEqual([]);
@@ -1149,6 +1156,25 @@ describe('infra/environments: the staged switches (049 D3, D4)', () => {
       }
     }
   });
+
+  it.each(ENVIRONMENTS)(
+    '%s: has no App of GitHub yet, one switch turns it on, and its variables are optional (004 D2)',
+    (environment) => {
+      expect(readEnvironment(environment)['github_app_enabled']).toBe(false);
+      const root = loadModule(INFRA_DIR);
+      const variable = (name: string) => {
+        const block = variableBlock(root, name);
+        if (block === undefined) throw new Error(`the root has no variable "${name}"`);
+        return block.body;
+      };
+      expect(attribute(variable('github_app_enabled'), 'type')?.source).toBe('bool');
+      expect(attribute(variable('github_app_enabled'), 'default')?.source).toBe('false');
+      for (const name of ['github_app_id', 'github_app_slug', 'github_app_client_id']) {
+        // A default, so that an environment without the App plans without them.
+        expect(attribute(variable(name), 'default'), `${name} has a default`).toBeDefined();
+      }
+    },
+  );
 
   it.each(ENVIRONMENTS)(
     '%s: commits the minimum response time of the reset route',

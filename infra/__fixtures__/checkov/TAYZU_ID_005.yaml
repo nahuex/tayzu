@@ -35,7 +35,11 @@
 #         declared in the role's module and listed one by one: a `for`
 #         expression, or ids built from a resource group id passed in by the
 #         root, stay unrendered and fail here. Its `scope` (where the
-#         definition is created) is left open;
+#         definition is created) is left open. An environment with
+#         `github_app_enabled` on (004 task 9.3) has an eleventh, the app
+#         `azurerm_container_app.integrations_worker`; the list is then
+#         `var.github_app_enabled ? [eleven] : [ten]`, which Checkov renders,
+#         unlike a `concat`;
 #   - named "Tayzu Migration Starter" (Q91: the release identity starts the
 #     migration job and waits for its execution, D9):
 #       - its permissions hold exactly `Microsoft.App/jobs/read`,
@@ -197,12 +201,32 @@ definition:
                 - 'azurerm_role_definition'
               attribute: 'permissions[*].data_actions[*]'
               operator: 'jsonpath_not_exists'
-            - cond_type: 'attribute'
-              resource_types:
-                - 'azurerm_role_definition'
-              attribute: 'assignable_scopes'
-              operator: 'length_equals'
-              value: 10
+            # 004 task 9.3: ten without the integrations worker, eleven with it.
+            - or:
+                - and:
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_role_definition'
+                      attribute: 'assignable_scopes'
+                      operator: 'length_equals'
+                      value: 10
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_role_definition'
+                      attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app[.]integrations_worker([^A-Za-z0-9_.-]+0[^A-Za-z0-9_.-]+)?[.]id$')]"
+                      operator: 'jsonpath_not_exists'
+                - and:
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_role_definition'
+                      attribute: 'assignable_scopes'
+                      operator: 'length_equals'
+                      value: 11
+                    - cond_type: 'attribute'
+                      resource_types:
+                        - 'azurerm_role_definition'
+                      attribute: "assignable_scopes[?(@ =~ '^azurerm_container_app[.]integrations_worker([^A-Za-z0-9_.-]+0[^A-Za-z0-9_.-]+)?[.]id$')]"
+                      operator: 'jsonpath_exists'
             - cond_type: 'attribute'
               resource_types:
                 - 'azurerm_role_definition'

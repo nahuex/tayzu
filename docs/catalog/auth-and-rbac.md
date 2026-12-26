@@ -348,26 +348,27 @@ and in the browser by `apps/web/e2e/links.spec.ts`, `sign-in.spec.ts`,
 
 ## Resource kinds
 
-Cerbos knows ten fixed resource kinds (constants in
+Cerbos knows eleven fixed resource kinds (constants in
 `packages/authz/src/resource-kinds.ts`). Blueprints do not get a kind each:
 the blueprint is an attribute of the entity resource. Change
 [`043-identity-lifecycle-and-org-admin`](../../openspec/changes/archive/2026-10-14-043-identity-lifecycle-and-org-admin/design.md)
 (D3) added `service_account` and `credential`, change `045` (D6) added
 `organization`, and change `047` (D7) added `blueprint_layout`, `saved_view` and
-`organization_appearance`.
+`organization_appearance`. Change `004` (D9) added `integration`.
 
-| Kind                      | What it stands for                                       | Attributes sent to Cerbos                                                                                                                    |
-| ------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `catalog_blueprint`       | A blueprint (a tenant-defined type)                      | `tenantId`                                                                                                                                   |
-| `catalog_entity`          | An entity of any blueprint                               | `tenantId`, `blueprintId`, `ownerTeam` (absent when the entity has no owner, never null), `createdBy`, `locked`                              |
-| `team`                    | A team (the `_team` system blueprint)                    | `tenantId`                                                                                                                                   |
-| `user`                    | A user (the `_user` system blueprint)                    | `tenantId`. The identity operations also send `accountKind`, and `portRole` and `moderatedBlueprints` when they are known                    |
-| `service_account`         | A service account (a `_user` of `accountKind` `service`) | `tenantId`, `accountKind` (always `service` for a valid target)                                                                              |
-| `credential`              | An organization API credential (a Better Auth `apikey`)  | `tenantId`                                                                                                                                   |
-| `organization`            | The organization (the tenant) itself                     | `tenantId` (always the host tenant)                                                                                                          |
-| `blueprint_layout`        | The page layout of one blueprint                         | `tenantId`, `blueprintId`                                                                                                                    |
-| `saved_view`              | A saved view of one blueprint                            | `tenantId`, `blueprintId`, `visibility` (`personal` or `shared`), `viewOwnerId` (personal views only). `views.list` sends no view attribute. |
-| `organization_appearance` | The name, icon and announcement of the organization      | `tenantId`                                                                                                                                   |
+| Kind                      | What it stands for                                          | Attributes sent to Cerbos                                                                                                                    |
+| ------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog_blueprint`       | A blueprint (a tenant-defined type)                         | `tenantId`                                                                                                                                   |
+| `catalog_entity`          | An entity of any blueprint                                  | `tenantId`, `blueprintId`, `ownerTeam` (absent when the entity has no owner, never null), `createdBy`, `locked`                              |
+| `team`                    | A team (the `_team` system blueprint)                       | `tenantId`                                                                                                                                   |
+| `user`                    | A user (the `_user` system blueprint)                       | `tenantId`. The identity operations also send `accountKind`, and `portRole` and `moderatedBlueprints` when they are known                    |
+| `service_account`         | A service account (a `_user` of `accountKind` `service`)    | `tenantId`, `accountKind` (always `service` for a valid target)                                                                              |
+| `credential`              | An organization API credential (a Better Auth `apikey`)     | `tenantId`                                                                                                                                   |
+| `organization`            | The organization (the tenant) itself                        | `tenantId` (always the host tenant)                                                                                                          |
+| `blueprint_layout`        | The page layout of one blueprint                            | `tenantId`, `blueprintId`                                                                                                                    |
+| `saved_view`              | A saved view of one blueprint                               | `tenantId`, `blueprintId`, `visibility` (`personal` or `shared`), `viewOwnerId` (personal views only). `views.list` sends no view attribute. |
+| `organization_appearance` | The name, icon and announcement of the organization         | `tenantId`                                                                                                                                   |
+| `integration`             | The connection of the organization with an external service | `tenantId`                                                                                                                                   |
 
 For the identity kinds the attributes describe the target, resolved on the
 server (D14): `tenantId` is the target's real tenant, never the caller's
@@ -385,7 +386,8 @@ the appearance is a literal. For a view, the blueprint, the visibility and the
 owner come from the stored row, never from the request.
 
 The principal carries `tenantId`, `roles`, `teams` and `moderatedBlueprints`.
-It is filled only by `resolveContext`. A missing or empty principal is a
+`resolveContext` fills it, and nothing else does for a request. The integrations
+worker builds the one of an [integration](../integrations/README.md#who-writes) from its stored row. A missing or empty principal is a
 deny, never a default role.
 
 For a session, the context also has `principal.userIdentifier`, the identifier
@@ -436,6 +438,7 @@ scope ([ADR-0015](../adr/0015-cerbos-dynamic-context-not-scoped-policies.md)).
 | `blueprint_layout`        | All                                                         | `view`. `update` and `delete` on a blueprint they moderate.                                                                                                                                      |
 | `saved_view`              | `list`. All on shared views and on their own personal ones. | `list`. `view` on shared views, and all on their own personal ones. All on the shared views of a blueprint they moderate.                                                                        |
 | `organization_appearance` | `view`, `update`                                            | `view`                                                                                                                                                                                           |
+| `integration`             | `list`, `view`, `create`, `update`, `sync`, `delete`        | None                                                                                                                                                                                             |
 
 The new content of change 043 on `user` is two explicit `EFFECT_DENY` rules
 (an allow cannot narrow the admin's `*`): `updateStatus` is denied when the
@@ -509,6 +512,12 @@ with `pnpm policy:compile`, and every policy change is a Checkpoint 3 review.
 | `teams.update`                                                       | `team`                    | `update`                                                  |
 | `teams.delete`                                                       | `team`                    | `delete`                                                  |
 | `teams.addMember`, `teams.removeMember`                              | `team`                    | `updateMembers`                                           |
+| `integrations.list`                                                  | `integration`             | `list`                                                    |
+| `integrations.get`, `integrations.listRuns`                          | `integration`             | `view`                                                    |
+| `integrations.startConnection`, `integrations.finishConnection`      | `integration`             | `create`                                                  |
+| `integrations.updateMapping`                                         | `integration`             | `update`                                                  |
+| `integrations.sync`, `integrations.acceptDeletions`                  | `integration`             | `sync`                                                    |
+| `integrations.disconnect`                                            | `integration`             | `delete`                                                  |
 | `identity.users.create`                                              | `user`                    | `create`                                                  |
 | `identity.users.invite`                                              | `user`                    | `invite`                                                  |
 | `identity.users.cancelInvitation`, `identity.users.resendInvitation` | `user`                    | `invite`                                                  |

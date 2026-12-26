@@ -122,6 +122,13 @@ import {
   scenarios,
 } from './__fixtures__/email-infra.js';
 import { attribute, childBlocks, evaluate, loadModule } from './__fixtures__/hcl-eval.js';
+import {
+  API_GITHUB_PLAIN_VARIABLES,
+  API_GITHUB_SECRETS,
+  WORKER_APP,
+  WORKER_IDENTITY,
+  WORKER_SECRETS,
+} from './__fixtures__/integrations-worker-infra.js';
 import { stageOf } from './__fixtures__/rollout-stages.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
@@ -867,10 +874,11 @@ describe("infra/workloads.json: A job's variables match its script's declaration
 
 const COLLECTOR_CONFIG_PATH = join(repoRoot, 'config', 'otel-collector', 'config.yaml');
 
-/** The apps of D6, with their D5 identities. */
+/** The apps of D6, with their D5 identities, and the integrations worker (`004` task 9.3). */
 const D6_APP_IDENTITIES: Readonly<Record<string, string>> = {
   'tayzu-api': 'api',
   'tayzu-otel-collector': 'otel-collector',
+  [WORKER_APP]: WORKER_IDENTITY,
 };
 
 /** The Secret-class variables the API's `loadConfig` requires outside test. */
@@ -1035,7 +1043,7 @@ function scratchWorkloads(
 }
 
 describe('infra/workloads.json: Secret-class variables reach workloads only as references (046 task 6.2, design D4, D6)', () => {
-  it('the manifest describes the API and the collector apps beside the jobs, each with its own identity', () => {
+  it('the manifest describes the API, the collector and the worker apps beside the jobs, each with its own identity', () => {
     const apps = manifestWorkloads().filter((workload) => workload.kind === 'app');
     expect(sorted(apps.map((app) => app.name))).toEqual(sorted(Object.keys(D6_APP_IDENTITIES)));
     for (const app of apps) {
@@ -1510,6 +1518,7 @@ function hostPlaceholder(api: Workload | undefined): string | undefined {
  * resolved (the host name to `host`, the subnet range to the sample range, the mount switch to
  * `false`, any other to the generic sample) and each Key Vault reference given a probe value.
  * `WEB_DIST_DIR` is left out: the image sets it and `loadConfig` checks it on the image's disk.
+ * The variables of GitHub are too, unless given: the IaC leaves them out while its switch is off.
  */
 /** The email variables whose placeholder resolves to their probe value (050 D3). */
 const RELAY_SAMPLE_VARIABLES: readonly string[] = [
@@ -1519,7 +1528,10 @@ const RELAY_SAMPLE_VARIABLES: readonly string[] = [
   'EMAIL_RECIPIENT_DOMAIN_ALLOWLIST',
 ];
 
-function resolvedApiEnvironment(host: string): Record<string, string> {
+function resolvedApiEnvironment(
+  host: string,
+  github: Readonly<Record<string, string>> = {},
+): Record<string, string> {
   const api = apiApp();
   const hostName = hostPlaceholder(api);
   const cidrName = solePlaceholder(envValue(api, 'TRUST_PROXY_CIDRS'));
@@ -1546,7 +1558,10 @@ function resolvedApiEnvironment(host: string): Record<string, string> {
     resolved[name] = value.replace(PLACEHOLDER, (_match, inner: string) => sample(inner));
   }
   for (const name of names(api?.secrets ?? [])) resolved[name] = probeValue(name);
-  return resolved;
+  return {
+    ...Object.fromEntries(Object.entries(resolved).filter(([name]) => !name.startsWith('GITHUB_'))),
+    ...github,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -4394,5 +4409,140 @@ describe("infra/workloads.json: the reset route's minimum response time (049 tas
       if (accepted) expect(load, String(value)).not.toThrow();
       else expect(load, String(value)).toThrow(RESET_RESPONSE);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The integrations worker (004 task 9.3; design D1, D2, D11).
+// ---------------------------------------------------------------------------
+
+/*
+ * Scenario "What the worker can reach" (004 `specs/platform-deployment/spec.md`): "WHEN the
+ * infrastructure is planned THEN the worker has no ingress and no secret of sessions, email or
+ * migrations". The ingress is in `infra-containers.test.ts`.
+ *
+ * D11: "Each process gets only what it uses, and does not start if it receives a secret of the
+ * other. The worker has the id of the App and its private key [...]. The API [...] has the slug, the
+ * client id, the client secret and the secret of the webhook, and never the private key" (Q13).
+ */
+describe('infra/workloads.json: the integrations worker (004 task 9.3, design D1, D11)', () => {
+  function workerApp(): Workload {
+    const worker = appOf(WORKER_APP);
+    if (worker === undefined) throw new Error(`infra/workloads.json has no app ${WORKER_APP}`);
+    return worker;
+  }
+
+  function vaultSecretsOf(workload: Workload | undefined): Record<string, unknown> {
+    return Object.fromEntries(
+      (workload?.secrets ?? []).map((entry) => [String(entry['name']), entry['keyVaultSecret']]),
+    );
+  }
+
+  it('What the worker can reach: its secrets are its two database addresses and the private key of the App', () => {
+    expect(vaultSecretsOf(workerApp())).toEqual(WORKER_SECRETS);
+  });
+
+  it('What the worker can reach: it receives no other variable of sessions, email, migrations, the purge or GitHub', () => {
+    const worker = workerApp();
+    // NODE_ENV is free here: another test of this file refuses any value but production.
+    expect(sorted(names(worker.env).filter((name) => name !== 'NODE_ENV'))).toEqual(
+      sorted([...PLATFORM_VARIABLES, 'CERBOS_ADDRESS', 'GITHUB_APP_ID', 'PORT']),
+    );
+    expect(worker.startEnv).toEqual([]);
+    expect(envValue(worker, 'OTEL_SERVICE_NAME')).toBe(WORKER_APP);
+  });
+
+  it('its command is the one of the package script start:integrations-worker', () => {
+    const script = readPackage('apps/api').scripts['start:integrations-worker'];
+    const file = /^tsx (\S+\.ts)$/.exec(script ?? '')?.[1];
+    expect(file, 'start:integrations-worker runs one file').toBeDefined();
+    const manifest = readManifest();
+    const apps = isRecord(manifest) ? manifest['apps'] : undefined;
+    const entry = isRecord(apps) ? apps[WORKER_APP] : undefined;
+    expect(isRecord(entry) ? [entry['script'], entry['command']] : undefined).toEqual([
+      'start:integrations-worker',
+      ['--import', 'tsx', file],
+    ]);
+  });
+
+  it('only the API and the worker receive a variable of GitHub, and only the worker the address of its role', () => {
+    const received = (workload: Workload): string[] =>
+      sorted(
+        [...names(workload.env), ...names(workload.secrets), ...workload.startEnv].filter(
+          (name) => name.startsWith('GITHUB_') || name === 'INTEGRATIONS_DATABASE_URL',
+        ),
+      );
+    const found = Object.fromEntries(
+      manifestWorkloads()
+        .map((workload) => [workload.name, received(workload)] as const)
+        .filter(([, variables]) => variables.length > 0),
+    );
+    expect(found).toEqual({
+      [API_APP]: sorted([
+        ...Object.keys(API_GITHUB_PLAIN_VARIABLES),
+        ...Object.keys(API_GITHUB_SECRETS),
+      ]),
+      [WORKER_APP]: ['GITHUB_APP_ID', 'GITHUB_APP_PRIVATE_KEY', 'INTEGRATIONS_DATABASE_URL'],
+    });
+    expect(vaultSecretsOf(apiApp())).toMatchObject(API_GITHUB_SECRETS);
+  });
+
+  it.each(Object.entries(API_GITHUB_PLAIN_VARIABLES))(
+    '%s is one placeholder, from the root variable %s',
+    (variable, input) => {
+      const name = solePlaceholder(envValue(apiApp(), variable));
+      expect(name, `${API_APP}: ${variable} is one placeholder`).toBeDefined();
+      expect(squash(apiPlaceholderSource(name ?? '<none>')?.rootExpression ?? '')).toBe(
+        `var.${input}`,
+      );
+      expect(blockOf(moduleBlocks(''), 'variable', input), `variable "${input}"`).toBeDefined();
+    },
+  );
+
+  it("the worker's placeholders are resolved, and the id of the App is the root variable github_app_id", () => {
+    const containers = moduleBlocks(CONTAINERS_DIR);
+    const resource = blockOf(
+      containers,
+      'resource',
+      'azurerm_container_app',
+      'integrations_worker',
+    );
+    if (resource === undefined) throw new Error('no azurerm_container_app.integrations_worker');
+    const reachable = expandLocals(
+      `local.${valuesMapOf(resource) ?? '<none>'}`,
+      moduleLocals(containers),
+    );
+    const worker = workerApp();
+    const id = solePlaceholder(envValue(worker, 'GITHUB_APP_ID'));
+    const input = new RegExp(`^\\s*${id ?? '<none>'}\\s*=\\s*var\\.(\\w+)\\s*$`, 'm').exec(
+      reachable,
+    )?.[1];
+    const root = blockOf(moduleBlocks(''), 'module', 'containers');
+    expect(squash(assignments(root?.body ?? '').get(input ?? '<none>') ?? '')).toBe(
+      'var.github_app_id',
+    );
+    expect(blockOf(moduleBlocks(''), 'variable', 'github_app_id')).toBeDefined();
+    const placeholders = worker.env.flatMap((entry) =>
+      typeof entry['value'] === 'string' ? placeholdersOf(entry['value']) : [],
+    );
+    expect(placeholders).not.toEqual([]);
+    for (const name of new Set(placeholders)) {
+      // `environment` and the like are keys of a `for` over `{ name = value }`.
+      expect(reachable, `the worker's values map has ${name}`).toMatch(
+        new RegExp(`^\\s*${name}\\s*=(?![=>])`, 'm'),
+      );
+    }
+  });
+
+  it('the API starts with the App of GitHub and without it, and then GitHub is not available (D2)', async () => {
+    const { loadConfig } = await import('./config.js');
+    expect(loadConfig(resolvedApiEnvironment(SAMPLE_HOST)).github).toBeUndefined();
+
+    const received = [...names(apiApp()?.env ?? []), ...names(apiApp()?.secrets ?? [])];
+    const github = Object.fromEntries(
+      received.filter((name) => name.startsWith('GITHUB_')).map((name) => [name, GENERIC_SAMPLE]),
+    );
+    const config = loadConfig(resolvedApiEnvironment(SAMPLE_HOST, github)).github;
+    expect(config?.appSlug).toBe(GENERIC_SAMPLE);
   });
 });

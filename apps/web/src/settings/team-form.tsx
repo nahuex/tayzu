@@ -15,7 +15,7 @@ import type { Entity } from '../catalog/table-entities.js';
 import { useSessionCacheWrite } from '../state/session-cache.js';
 
 import { FailureAlert } from './failure-alert.js';
-import { failureKey } from './team-errors.js';
+import { failureKey } from './failure-key.js';
 import { TeamTextField, refusedFields, useFieldErrors } from './team-fields.js';
 import { teamQuery } from './team-queries.js';
 

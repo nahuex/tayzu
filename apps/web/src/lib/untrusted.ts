@@ -23,7 +23,8 @@ export interface ParseUntrustedOptions<T> {
   readonly schema?: z.ZodType<T>;
 }
 
-const UNSAFE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
+/** The keys that could reach an object prototype. */
+export const UNSAFE_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
 type Container = unknown[] | Record<string, unknown>;
 

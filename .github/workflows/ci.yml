@@ -326,7 +326,8 @@ jobs:
           fail_action: true
           allow_issue_writing: false
       - name: ZAP API scan
-        # Task 24.9: every operation of openapi/catalog.openapi.json, sent with
+        # Task 24.9: every operation of the documents in openapi/ (catalog,
+        # integrations and identity) that is not excluded, sent with
         # the seeded MFA session and passively scanned (safe mode, D16), with
         # the same pinned image and rules file.
         run: bash scripts/ci/dast.sh api-scan

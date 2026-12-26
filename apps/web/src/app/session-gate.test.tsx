@@ -254,6 +254,9 @@ async function renderApp(
     settingsAppearance: () => <Probe name="settingsAppearance" />,
     settingsTeams: () => <Probe name="settingsTeams" />,
     settingsTeam: () => <Probe name="settingsTeam" />,
+    settingsIntegrations: () => <Probe name="settingsIntegrations" />,
+    settingsIntegration: () => <Probe name="settingsIntegration" />,
+    settingsIntegrationConnected: () => <Probe name="settingsIntegrationConnected" />,
     passwordExpired: () => <Probe name="passwordExpired" withSignOut />,
     ...extraPages,
   };
@@ -296,6 +299,8 @@ const SIGNED_IN_ROUTES: readonly (readonly [PageName, string])[] = [
   ['settingsAppearance', '/settings/appearance'],
   ['settingsTeams', '/settings/teams'],
   ['settingsTeam', '/settings/teams/payments'],
+  ['settingsIntegrations', '/settings/integrations'],
+  ['settingsIntegration', '/settings/integrations/7b1f0a52-3c55-4f0e-9d0a-5a1f6f2f9c11'],
 ];
 
 /** The public pages of D12, which render without a session. */

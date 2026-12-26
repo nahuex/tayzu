@@ -64,6 +64,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { codeLines, selectedIds, SWITCH_POLICY } from './__fixtures__/infra-check-selection.js';
+import { GITHUB_SWITCH } from './__fixtures__/integrations-worker-infra.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const SCRIPT_PATH = join(repoRoot, 'scripts', 'ci', 'infra-check.sh');
@@ -700,6 +701,26 @@ describe('The static checks pass with the workloads enabled (049 task 2.8, D4, Q
       expect(failures(output)).toEqual([]);
       expect(code, output.slice(-2000)).toBe(0);
       expect(total(output, 'Failed')).toBe(0);
+      expect(total(output, 'Skipped')).toBe(SKIPPED_CHECKS);
+    },
+    REAL_CHECKOV_TIMEOUT_MS,
+  );
+
+  it.concurrent(
+    'passes the pinned Checkov with the integrations worker too, with no new skipped check (004 task 9.3)',
+    async () => {
+      const repo = rehearsal();
+      rmSync(join(repo.environments, 'production.tfvars.json'));
+      enableWorkloads(repo);
+      editVariables(join(repo.environments, 'sandbox.tfvars.json'), (vars) => {
+        expect(vars, 'the switch of GitHub').toHaveProperty(GITHUB_SWITCH);
+        vars[GITHUB_SWITCH] = true;
+      });
+
+      const { code, output } = await repo.run({ realDocker: true });
+
+      expect(failures(output)).toEqual([]);
+      expect(code, output.slice(-2000)).toBe(0);
       expect(total(output, 'Skipped')).toBe(SKIPPED_CHECKS);
     },
     REAL_CHECKOV_TIMEOUT_MS,

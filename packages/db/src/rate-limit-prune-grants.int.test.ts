@@ -66,6 +66,7 @@ const OTHER_PLATFORM_ROLES = [
   'tayzu_purge',
   'tayzu_deletion_admin',
   'tayzu_purge_warning',
+  'tayzu_integrations',
 ] as const;
 
 /** The columns of `auth.rate_limit` (0004), unchanged by 0018. */
@@ -794,7 +795,7 @@ describe('The prune role can do nothing else: no other role can assume it (migra
     owner = await getOwnerPool();
   });
 
-  it('tayzu_app, tayzu_auth, tayzu_migrator, tayzu_purge, tayzu_deletion_admin and tayzu_purge_warning hold neither SET nor INHERIT on it', async () => {
+  it('tayzu_app, tayzu_auth, tayzu_migrator, tayzu_purge, tayzu_deletion_admin, tayzu_purge_warning and tayzu_integrations hold neither SET nor INHERIT on it', async () => {
     await expectRoleExists(owner);
     for (const role of OTHER_PLATFORM_ROLES) {
       const { rows } = await owner.query<{ can_set: boolean; can_inherit: boolean }>(

@@ -2,7 +2,8 @@
  * The header's user menu (design D12, Shell, and D11): the user's name, the
  * organization's name and the localized role, from the session (`GET /v1/me`), the MFA
  * enrolment page when the user is not enrolled (Q74), the appearance settings for who may
- * change them (047 D8), the teams for administrators (053 D7), and sign-out. Server strings are rendered as text only.
+ * change them (047 D8), the teams (053 D7) and the integrations (004 D12)
+ * for administrators, and sign-out. Server strings are rendered as text only.
  * The menu is not modal: a modal Radix menu hides the rest of the page with `aria-hidden`
  * while its controls stay focusable (axe `aria-hidden-focus`, design D16). Focus still
  * moves into the menu, and Escape returns it to the trigger.
@@ -66,9 +67,14 @@ export function UserMenu({
           </DropdownMenuItem>
         )}
         {me !== undefined && isAdministrator(me) && (
-          <DropdownMenuItem asChild>
-            <Link to="/settings/teams">{t('teams.title')}</Link>
-          </DropdownMenuItem>
+          <>
+            <DropdownMenuItem asChild>
+              <Link to="/settings/teams">{t('teams.title')}</Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link to="/settings/integrations">{t('integrations.title')}</Link>
+            </DropdownMenuItem>
+          </>
         )}
         <DropdownMenuItem onSelect={onSignOut}>{t('signOut')}</DropdownMenuItem>
       </DropdownMenuContent>

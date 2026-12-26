@@ -17,7 +17,7 @@ import { useDebouncedValue } from '../lib/use-debounced-value.js';
 import { withStepUp } from '../state/step-up.js';
 
 import { FailureAlert } from './failure-alert.js';
-import { failureKey } from './team-errors.js';
+import { failureKey } from './failure-key.js';
 import { useDropEntityReads, usePeopleToAdd } from './team-queries.js';
 
 const DEBOUNCE_MS = 250;

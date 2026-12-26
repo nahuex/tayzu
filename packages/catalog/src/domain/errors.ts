@@ -15,6 +15,9 @@ export const CATALOG_ERROR_CODES = [
   'CATALOG_SCHEMA_INCOMPATIBLE',
   'CATALOG_RESERVED_IDENTIFIER',
   'CATALOG_LIMIT_EXCEEDED',
+  // 004 design D9: the operations of the integrations run in the same pipeline.
+  'INTEGRATION_CONNECTION_REFUSED',
+  'INTEGRATION_NOT_AVAILABLE',
 ] as const;
 
 export type CatalogErrorCode = (typeof CATALOG_ERROR_CODES)[number];

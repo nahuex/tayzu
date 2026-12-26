@@ -39,10 +39,12 @@ When code and design disagree, stop and ask.
   `document.write`, `document.cookie`, `eval` or `new Function`.
 - Every server string is rendered as React text, unless it goes through a
   renderer in `lib/` (safe links, markdown without raw HTML).
-- Imports from the workspace: `@tayzu/catalog/contract`, and
-  `@tayzu/catalog/filter` for the filter language (`005` D6), only. Never
-  `@tayzu/api`, `@tayzu/auth`, `@tayzu/db`, `@tayzu/authz` or any other
-  `@tayzu/catalog` path, so no Node-only module reaches the bundle.
+- Imports from the workspace: `@tayzu/catalog/contract`,
+  `@tayzu/catalog/filter` for the filter language (`005` D6), and
+  `@tayzu/integrations/contract` (`004` D12), only. Never `@tayzu/api`,
+  `@tayzu/auth`, `@tayzu/db`, `@tayzu/authz` or any other path of
+  `@tayzu/catalog` or `@tayzu/integrations`, so no Node-only module reaches
+  the bundle.
 - No `import.meta.env.VITE_*`, and no server secret name in any source.
 - Same origin only: no CDN, no web font, no third-party script, no `http:` or
   `https:` origin in `index.html`. Icons come from `lucide-react`, bundled.

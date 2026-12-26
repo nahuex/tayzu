@@ -69,3 +69,27 @@ principals:
       tenantId: t2
       teams: []
       moderatedBlueprints: [service]
+  # 004 task 2.4. An agent or integration credential: a machine with `member`.
+  machine_member_t1:
+    id: machine_member_t1
+    roles: [member]
+    attr:
+      tenantId: t1
+      teams: []
+      moderatedBlueprints: []
+  # 004 design D8. The principal the worker builds for an integration: the role
+  # `integration`, no teams, and the blueprints of its mapping as moderated.
+  integration_service_t1:
+    id: integration_service_t1
+    roles: [integration]
+    attr:
+      tenantId: t1
+      teams: []
+      moderatedBlueprints: [service]
+  integration_service_t2:
+    id: integration_service_t2
+    roles: [integration]
+    attr:
+      tenantId: t2
+      teams: []
+      moderatedBlueprints: [service]

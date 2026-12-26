@@ -394,7 +394,7 @@ const createBlueprintInputSchema = z.object({
  * else is left for `z.number().int()` to reject. The preprocess keeps the
  * JSON Schema type `integer` in the generated document.
  */
-const queryIntegerSchema = z.preprocess(
+export const queryIntegerSchema = z.preprocess(
   (raw) => (typeof raw === 'string' && /^-?\d{1,15}$/.test(raw) ? Number(raw) : raw),
   z.number().int(),
 );
@@ -634,7 +634,7 @@ const teamMemberInputSchema = teamInputSchema.extend({ user: z.string() });
 // ---------------------------------------------------------------------------
 
 /** design D11: "High-risk procedures ... carry `x-tayzu-risk: high` in the OpenAPI document." */
-function markHighRisk(current: OpenAPI.OperationObject): OpenAPI.OperationObject {
+export function markHighRisk(current: OpenAPI.OperationObject): OpenAPI.OperationObject {
   const marked = { ...current, 'x-tayzu-risk': 'high' };
   return marked;
 }

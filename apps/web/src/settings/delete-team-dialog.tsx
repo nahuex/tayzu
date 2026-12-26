@@ -7,17 +7,14 @@ import { useMutation } from '@tanstack/react-query';
 import type { RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { Button } from '@/components/ui/button';
-import { DialogFooter } from '@/components/ui/dialog';
-
 import { useApiClient } from '../api/api-client-context.js';
 import { toApiError } from '../api/errors.js';
 import { ReferenceViolation } from '../catalog/reference-violation.js';
-import { WriteDialog } from '../catalog/write-dialog.js';
 import { withStepUp } from '../state/step-up.js';
 
+import { ConfirmDialog } from './confirm-dialog.js';
 import { FailureAlert } from './failure-alert.js';
-import { failureKey } from './team-errors.js';
+import { failureKey } from './failure-key.js';
 import { useDropEntityReads } from './team-queries.js';
 
 function DeleteFailure({ error }: { readonly error: unknown }): React.JSX.Element {
@@ -61,34 +58,19 @@ export function DeleteTeamDialog(props: {
   });
 
   return (
-    <WriteDialog
+    <ConfirmDialog
       title={t('teams.delete.title')}
       description={t('teams.delete.description')}
+      confirm={t('teams.delete.confirm')}
+      cancel={t('teams.delete.cancel')}
       pending={mutation.isPending}
+      onConfirm={() => {
+        mutation.mutate(undefined, { onSuccess: props.onDeleted });
+      }}
       onClose={props.onClose}
       fallbackFocus={props.fallbackFocus}
     >
       {mutation.isError && <DeleteFailure error={mutation.error} />}
-      <DialogFooter>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={mutation.isPending}
-          onClick={props.onClose}
-        >
-          {t('teams.delete.cancel')}
-        </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          disabled={mutation.isPending}
-          onClick={() => {
-            mutation.mutate(undefined, { onSuccess: props.onDeleted });
-          }}
-        >
-          {t('teams.delete.confirm')}
-        </Button>
-      </DialogFooter>
-    </WriteDialog>
+    </ConfirmDialog>
   );
 }

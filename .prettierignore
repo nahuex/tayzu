@@ -10,4 +10,5 @@ docs/references/**/*.md
 # Generated artifacts: their generators own the formatting
 # (contract:check compares openapi/ byte for byte; drizzle-kit rewrites meta/)
 openapi/catalog.openapi.json
+openapi/integrations.openapi.json
 packages/db/migrations/meta/

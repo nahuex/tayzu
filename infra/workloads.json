@@ -199,7 +199,9 @@
         {
           "name": "PASSWORD_RESET_MIN_RESPONSE_MS",
           "value": "${password_reset_min_response_ms}"
-        }
+        },
+        { "name": "GITHUB_APP_SLUG", "value": "${github_app_slug}" },
+        { "name": "GITHUB_APP_CLIENT_ID", "value": "${github_app_client_id}" }
       ],
       "secrets": [
         { "name": "DATABASE_URL", "keyVaultSecret": "database-url" },
@@ -208,7 +210,32 @@
         { "name": "VISMA_CONNECT_CLIENT_SECRET", "keyVaultSecret": "visma-connect-client-secret" },
         { "name": "IDENTITY_TOKEN_HMAC_SECRET", "keyVaultSecret": "identity-token-hmac-secret" },
         { "name": "SMTP_USERNAME", "keyVaultSecret": "smtp-username" },
-        { "name": "SMTP_PASSWORD", "keyVaultSecret": "smtp-password" }
+        { "name": "SMTP_PASSWORD", "keyVaultSecret": "smtp-password" },
+        { "name": "GITHUB_APP_CLIENT_SECRET", "keyVaultSecret": "github-app-client-secret" },
+        { "name": "GITHUB_APP_WEBHOOK_SECRET", "keyVaultSecret": "github-app-webhook-secret" }
+      ]
+    },
+    "tayzu-integrations-worker": {
+      "script": "start:integrations-worker",
+      "command": ["--import", "tsx", "src/integrations-worker.ts"],
+      "identity": "integrations-worker",
+      "env": [
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-integrations-worker" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" },
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "PORT", "value": "3000" },
+        { "name": "CERBOS_ADDRESS", "value": "127.0.0.1:3593" },
+        { "name": "GITHUB_APP_ID", "value": "${github_app_id}" }
+      ],
+      "secrets": [
+        { "name": "DATABASE_URL", "keyVaultSecret": "database-url" },
+        { "name": "INTEGRATIONS_DATABASE_URL", "keyVaultSecret": "integrations-database-url" },
+        { "name": "GITHUB_APP_PRIVATE_KEY", "keyVaultSecret": "github-app-private-key" }
       ]
     },
     "tayzu-otel-collector": {

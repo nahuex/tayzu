@@ -22,7 +22,7 @@ export interface RunningServer {
 
 const DEFAULT_HOST = '0.0.0.0';
 
-function parsePort(raw: string | undefined): number {
+export function parsePort(raw: string | undefined): number {
   if (raw === undefined || !/^\d{1,5}$/.test(raw)) {
     throw new Error('PORT must be an integer between 0 and 65535');
   }

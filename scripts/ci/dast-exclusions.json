@@ -41,6 +41,20 @@
       "path": "/v1/users/invitations/{invitation}/resend",
       "reason": "Untargetable: the seed creates no invitation, so the scan has no invitation id to send (046 Q110).",
       "coveredBy": "apps/api/src/invitations.int.test.ts"
+    },
+    {
+      "document": "integrations",
+      "method": "POST",
+      "path": "/v1/integrations/github/connection",
+      "reason": "Untargetable: the scanned stack has no GitHub App, so GitHub is not available (004 design D2).",
+      "coveredBy": "apps/api/src/integrations.http.int.test.ts"
+    },
+    {
+      "document": "integrations",
+      "method": "POST",
+      "path": "/v1/integrations/github/connection/finish",
+      "reason": "Untargetable: it needs a code of GitHub, and the scan never calls GitHub (004 design D2).",
+      "coveredBy": "apps/api/src/integrations.http.int.test.ts"
     }
   ]
 }

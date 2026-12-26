@@ -1,6 +1,6 @@
 /**
- * The text of a failure on the teams pages, by its kind and code only, never the server's
- * message: a key of `common` below `teams`.
+ * The text of a failure on the teams and the integrations pages, by its kind and code only,
+ * never the server's message: a key of `common` below the texts of the page.
  */
 import { distinctErrorCode, toApiError } from '../api/errors.js';
 
@@ -20,6 +20,8 @@ export function failureKey(error: unknown, keys: FailureKeys): string | undefine
       return keys.limit ?? keys.server;
     case 'CATALOG_VERSION_CONFLICT':
       return keys.conflict ?? 'error.busy';
+    case 'INTEGRATION_NOT_AVAILABLE':
+      return 'notAvailable';
     default:
       break;
   }

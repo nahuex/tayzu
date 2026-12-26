@@ -3,12 +3,15 @@
  * reads. A switch of `infra/environments/<env>.tfvars.json` changes only in a reviewed pull request
  * that also changes that environment's row here.
  *
- * The order is an invariant: the identity routes and the purge schedule wait for the workloads.
+ * The order is an invariant: the identity routes, the purge schedule and GitHub wait for the
+ * workloads.
  */
 export const STAGE_SWITCHES = [
   'workload_secrets_ready',
   'mount_identity_routes',
   'purge_job_enabled',
+  // `004` task 9.3: the integrations with GitHub, which need the App's variables and secrets.
+  'github_app_enabled',
 ] as const;
 export type StageSwitch = (typeof STAGE_SWITCHES)[number];
 export type RolloutStage = Readonly<Record<StageSwitch, boolean>>;
@@ -18,11 +21,13 @@ export const ROLLOUT_STAGES: Readonly<Record<string, RolloutStage>> = {
     workload_secrets_ready: false,
     mount_identity_routes: false,
     purge_job_enabled: false,
+    github_app_enabled: false,
   },
   production: {
     workload_secrets_ready: false,
     mount_identity_routes: false,
     purge_job_enabled: false,
+    github_app_enabled: false,
   },
 };
 
