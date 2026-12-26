@@ -3,7 +3,7 @@
  * that reach outside the input and the expressions that would change what is around them.
  */
 
-/** Functions and directives that are refused when a mapping is saved (D4). */
+/** Functions and directives that are refused when an expression is saved (004 D4). */
 const FORBIDDEN_NAMES: ReadonlySet<string> = new Set([
   'env',
   'ENV',

@@ -5,7 +5,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { SourceError, type SourceErrorCode } from '../adapters/types.js';
-import { MappingError } from '../mapping/jq-thread.js';
+import { MappingError } from '../mapping/mapping-error.js';
 import {
   counts,
   countsOf,

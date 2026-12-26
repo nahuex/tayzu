@@ -70,7 +70,7 @@ function isOutOfMemory(error: unknown): boolean {
 
 async function answer(request: JqRequest): Promise<JqReply> {
   try {
-    // A new instance each time: nothing passes from one mapping, or one page, to another.
+    // A new instance each time: nothing passes from one request to another.
     const jq = await loadJq();
     if (request.type === 'compile') return compile(jq, request.programs);
     return evaluate(jq, request);

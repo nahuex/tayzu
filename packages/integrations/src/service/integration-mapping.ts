@@ -10,7 +10,7 @@ import {
 } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 
-import { MappingError } from '../mapping/jq-thread.js';
+import { MappingError } from '../mapping/mapping-error.js';
 import { type Mapping, mappingRefusal, parseMapping } from '../mapping/parse.js';
 import { selectIntegration, updateMappingRow } from '../persistence/integrations-repository.js';
 import type { PoolClient } from '../queue/database.js';

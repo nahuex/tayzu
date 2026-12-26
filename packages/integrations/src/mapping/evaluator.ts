@@ -2,15 +2,10 @@
  * Checks and evaluates mappings with jq, in a thread with limits of time and output (004 design
  * D3, D4).
  */
-import {
-  buildProgram,
-  compileOnly,
-  failedObject,
-  toObjectResult,
-  type ObjectResult,
-} from './jq-program.js';
-import { MappingError, startJqThread, waitFor, type JqThread } from './jq-thread.js';
-import type { JqObjectOutput, JqReply, JqRequest } from './jq-worker.js';
+import { compileOnly, createJqRunner, type JqObjectOutput } from '@tayzu/expressions';
+
+import { buildProgram, failedObject, toObjectResult, type ObjectResult } from './jq-program.js';
+import { asMappingError, MappingError } from './mapping-error.js';
 import { MAPPING_LIMITS, type MappingLimits } from './limits.js';
 import { expressionsOf, mappingRefusal, type Mapping, type MappingResource } from './parse.js';
 
@@ -53,53 +48,7 @@ function readOutput(resource: MappingResource, output: JqObjectOutput): ObjectRe
 
 export function createEvaluator(options: EvaluatorOptions = {}): Evaluator {
   const limits: MappingLimits = { ...MAPPING_LIMITS, ...options.limits };
-  let thread: JqThread | undefined;
-  let closed = false;
-  /** It resolves when every request before the next one has finished. */
-  let lastTurn = Promise.resolve();
-
-  async function endThread(): Promise<void> {
-    const ending = thread;
-    thread = undefined;
-    await ending?.end();
-  }
-
-  /** Sends a request to the thread, and discards the thread if anything goes wrong. */
-  async function request(message: JqRequest, ms: number, signal?: AbortSignal): Promise<JqReply> {
-    if (closed) throw new MappingError('mapping_failed');
-    thread ??= startJqThread();
-    try {
-      const reply = await thread.request(message, ms, signal);
-      if (reply.type === 'crashed') {
-        throw new MappingError(reply.outOfMemory ? 'mapping_out_of_memory' : 'mapping_failed');
-      }
-      // The module of a crash gives wrong answers afterwards.
-      if (reply.type === 'compiled' && reply.crashed) await endThread();
-      return reply;
-    } catch (error: unknown) {
-      await endThread();
-      throw error;
-    }
-  }
-
-  /** Runs `work` after everything that came before it. `wait` gives up without losing the order. */
-  async function inTurn<Value>(
-    wait: (turn: Promise<void>) => Promise<void>,
-    work: () => Promise<Value>,
-  ): Promise<Value> {
-    const turn = lastTurn;
-    let finish: (() => void) | undefined;
-    const finished = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    lastTurn = turn.then(() => finished);
-    try {
-      await wait(turn);
-      return await work();
-    } finally {
-      finish?.();
-    }
-  }
+  const jq = createJqRunner();
 
   return {
     async check(mapping, signal) {
@@ -109,17 +58,13 @@ export function createEvaluator(options: EvaluatorOptions = {}): Evaluator {
       if (uncontained) throw doesNotCompile(uncontained.path);
 
       const programs = programsOf(mapping);
-      const reply = await inTurn(
-        (turn) => waitFor(turn, { ms: limits.compileQueueMs, code: 'mapping_busy', signal }),
-        () =>
-          request(
-            { type: 'compile', programs: programs.map(({ program }) => program) },
-            limits.compileTimeoutMs,
-            signal,
-          ),
+      const position = await asMappingError(() =>
+        jq.compile(
+          programs.map(({ program }) => program),
+          { timeoutMs: limits.compileTimeoutMs, queueMs: limits.compileQueueMs, signal },
+        ),
       );
-      if (reply.type !== 'compiled') throw new MappingError('mapping_failed');
-      const broken = reply.broken === undefined ? undefined : programs[reply.broken];
+      const broken = position === undefined ? undefined : programs[position];
       if (broken) throw doesNotCompile(broken.path);
     },
 
@@ -127,27 +72,18 @@ export function createEvaluator(options: EvaluatorOptions = {}): Evaluator {
       if (!expressionsOf(resource).every((expression) => expression.contained)) {
         throw new MappingError('mapping_failed');
       }
-      const reply = await inTurn(
-        (turn) => turn,
-        () =>
-          request(
-            {
-              type: 'evaluate',
-              program: buildProgram(resource),
-              objects,
-              maxObjectBytes: limits.objectOutputBytes,
-              maxPageBytes: limits.pageOutputBytes,
-            },
-            limits.pageTimeoutMs,
-          ),
+      const outputs = await asMappingError(() =>
+        jq.evaluate({
+          program: buildProgram(resource),
+          objects,
+          timeoutMs: limits.pageTimeoutMs,
+          maxObjectBytes: limits.objectOutputBytes,
+          maxTotalBytes: limits.pageOutputBytes,
+        }),
       );
-      if (reply.type !== 'evaluated') throw new MappingError('mapping_failed');
-      return reply.outputs.map((output) => readOutput(resource, output));
+      return outputs.map((output) => readOutput(resource, output));
     },
 
-    async close() {
-      closed = true;
-      await endThread();
-    },
+    close: () => jq.close(),
   };
 }

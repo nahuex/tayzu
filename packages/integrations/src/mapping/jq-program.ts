@@ -37,11 +37,6 @@ type Results = readonly unknown[] | null;
 /** What the program gives for an object: its selector, its items, and a row for each entity. */
 type ProgramOutput = readonly [selector: Results, items: Results, rows: readonly Results[][]];
 
-/** Compiles `code` and runs nothing. Without `empty |`, jq drops an unused `def` unchecked. */
-export function compileOnly(code: string): string {
-  return `empty | (${code}\n)`;
-}
-
 function resultsOf({ code }: Expression): string {
   return `(try [limit(2; (${code}\n))] catch null)`;
 }

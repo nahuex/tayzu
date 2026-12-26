@@ -23,7 +23,7 @@ import {
 import { authz } from '../../../catalog/src/service/__fixtures__/authz-test-helpers.js';
 import { getIntegrationsTestDatabase } from '../../../db/src/harness.js';
 import { mappingInput, RESOURCE } from '../mapping/__fixtures__/mapping.js';
-import { MappingError } from '../mapping/jq-thread.js';
+import { MappingError } from '../mapping/mapping-error.js';
 import { createQueue } from '../queue/queue.js';
 
 let world: IntegrationWorld;

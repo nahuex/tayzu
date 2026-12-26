@@ -11,7 +11,7 @@ import {
   SourceError,
 } from '../adapters/types.js';
 import type { Evaluator } from '../mapping/evaluator.js';
-import { MappingError } from '../mapping/jq-thread.js';
+import { MappingError } from '../mapping/mapping-error.js';
 import { withLease } from '../queue/lease.js';
 import type { EventBatch, Queue, TakenEvent } from '../queue/queue.js';
 import { integrationPrincipal, type IntegrationPrincipalInput } from '../service/principal.js';

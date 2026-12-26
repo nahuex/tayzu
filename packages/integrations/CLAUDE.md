@@ -8,7 +8,8 @@ design disagree, stop and ask.
 
 ## Layout
 
-- `src/mapping/`: parsing, limits, and jq in a worker thread.
+- `src/mapping/`: parsing, limits, and what the results of jq mean. The thread is
+  in `@tayzu/expressions`.
 - `src/sync/`: the full sync, its reconciliation, and the live events.
 - `src/queue/`: runs and events as rows of PostgreSQL. Only this folder knows how
   the queue works.

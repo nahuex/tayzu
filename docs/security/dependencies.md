@@ -533,9 +533,9 @@ plugin makes, instead of a hand-written RFC 6238 implementation.
 
 ## jq (`jq-wasm`)
 
-`@tayzu/integrations` evaluates the jq expressions of a mapping with `jq-wasm` 3.0.0-jq-1.8.2
-([ADR-0012](../adr/0012-jq-instead-of-jsonata.md), `004` design D3 and D4). Pinned, because its version names
-the jq that it holds.
+`@tayzu/expressions` evaluates the jq of mappings and workflows with `jq-wasm` 3.0.0-jq-1.8.2
+([ADR-0012](../adr/0012-jq-instead-of-jsonata.md), `004` design D3 and D4, `006` design D8). Pinned, because its
+version names the jq that it holds.
 
 - **License**: MIT, and jq itself is MIT. No dependencies, no install script, no native binary: jq 1.8.2 compiled
   to WebAssembly.
@@ -544,7 +544,7 @@ the jq that it holds.
 - **Advisories of jq do not reach `pnpm audit`**, which only knows the package. Each quarterly review also reads
   <https://github.com/jqlang/jq/security/advisories>.
 - **Containment is ours**, not the package's: a worker thread with a limit of time and of output, and a list of
-  functions that a mapping cannot use.
+  functions that an expression cannot use.
 
 ## Web app dependencies (`003-catalog-ui-core`)
 

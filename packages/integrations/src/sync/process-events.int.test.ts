@@ -9,7 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { SourceError } from '../adapters/types.js';
 import { mappingInput, type ResourceParts } from '../mapping/__fixtures__/mapping.js';
 import type { Evaluator } from '../mapping/evaluator.js';
-import { MappingError } from '../mapping/jq-thread.js';
+import { MappingError } from '../mapping/mapping-error.js';
 import {
   after,
   before,

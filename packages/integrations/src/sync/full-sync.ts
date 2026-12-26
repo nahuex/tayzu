@@ -1,7 +1,7 @@
 /** Makes the catalog match the whole source (004 design D5). */
 import { SourceError, type Installation, type SourceAdapter } from '../adapters/types.js';
 import type { Evaluator } from '../mapping/evaluator.js';
-import { MappingError } from '../mapping/jq-thread.js';
+import { MappingError } from '../mapping/mapping-error.js';
 import type { MappingResource } from '../mapping/parse.js';
 import { integrationPrincipal, type IntegrationPrincipalInput } from '../service/principal.js';
 import { observeResource } from '../telemetry/instruments.js';
