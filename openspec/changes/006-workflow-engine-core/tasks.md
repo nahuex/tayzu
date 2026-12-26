@@ -57,7 +57,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 5. The engine (D3, D4)
 
-- [ ] 5.1 The next nodes of a graph. Verify: the scenarios of "The graph decides what runs", without a database.
+- [x] 5.1 The next nodes of a graph. Verify: the scenarios of "The graph decides what runs", without a database.
 - [ ] 5.2 Taking, renewing and finishing a run. Verify: two workers never take the same one, and a lost lease continues.
 - [ ] 5.3 Executing a run, node by node. Verify: "A worker that dies between two nodes", "A change during a run".
 - [ ] 5.4 Turns and places. Verify: "One organization with many runs", and 2 at once for a tenant.
@@ -72,18 +72,18 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 6.3 The addresses. Verify: "A private address" for each range, "A name that changes its address", "A redirect".
 - [ ] 6.4 The synchronous webhook. Verify: "Too slow or too large", each class of status, `onFailure`, and "A worker that
       dies during a webhook".
-- [ ] 6.5 The signature. Verify: "The signature", with the example of the specification.
+- [x] 6.5 The signature. Verify: "The signature", with the example of the specification.
 
 ### 7. Secrets (D11)
 
-- [ ] 7.1 Locking and opening. Verify: "A row that was moved", the signing key in the place of a secret, "Another key of the environment", and that the public key does
+- [x] 7.1 Locking and opening. Verify: "A row that was moved", the signing key in the place of a secret, "Another key of the environment", and that the public key does
       not open.
 - [ ] 7.2 The operations. Verify: "Delete one that is in use", the limits, and that no answer has a value.
 - [ ] 7.3 In a webhook. Verify: "Use a secret", "The receiver sends it back".
 
 ### 8. Reports (D10)
 
-- [ ] 8.1 The token. Verify: "A token that is not good", for each field of it.
+- [x] 8.1 The token. Verify: "A token that is not good", for each field of it.
 - [ ] 8.2 The route and its context. Verify: an organization that is being deleted, "Without a token", "Too many requests", and the list of public routes.
 - [ ] 8.3 The asynchronous webhook. Verify: "It reports a success", "It never reports", "It reports twice", "A report sends it
       back", and one that arrives before the node waits.
