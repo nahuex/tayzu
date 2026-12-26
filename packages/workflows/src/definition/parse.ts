@@ -8,6 +8,7 @@ import { readAncestors, readConnections, type Connection } from './graph.js';
 import { WORKFLOW_LIMITS } from './limits.js';
 import {
   expressionsOfNode,
+  finalExpressionsOf,
   IDENTIFIER_PATTERN,
   isTrigger,
   type NodeType,
@@ -56,7 +57,13 @@ export interface NameAt {
   readonly path: string;
 }
 
+/** Another workflow, and the trigger that is called. */
+export interface WorkflowAt extends NameAt {
+  readonly trigger?: string;
+}
+
 export interface DefinitionNames {
+  readonly workflows: readonly WorkflowAt[];
   readonly blueprints: readonly NameAt[];
   readonly secrets: readonly NameAt[];
   readonly teams: readonly NameAt[];
@@ -154,15 +161,17 @@ function readIcon(value: unknown): string {
   return value;
 }
 
-/** A node names only the trigger, or nodes that come before it. */
-function assertOutputs(node: WorkflowNode, ancestors: ReadonlySet<string>): void {
-  for (const { path, code } of expressionsOfNode(node)) {
+/** The names of `names`, or the trigger that fired. */
+function assertOutputs(
+  expressions: readonly ExpressionAt[],
+  names: ReadonlySet<string>,
+  { isTriggerNode, message }: { readonly isTriggerNode: boolean; readonly message: string },
+): void {
+  for (const { path, code } of expressions) {
     for (const [, field, quoted] of code.matchAll(OUTPUTS)) {
-      if (isTrigger(node.config)) refuse(path, 'A trigger has no output before it');
+      if (isTriggerNode) refuse(path, 'A trigger has no output before it');
       const name = field ?? quoted;
-      if (name !== undefined && name !== 'trigger' && !ancestors.has(name)) {
-        refuse(path, 'Uses the output of a node that does not come before');
-      }
+      if (name !== undefined && name !== 'trigger' && !names.has(name)) refuse(path, message);
     }
   }
 }
@@ -214,14 +223,24 @@ export function parseDefinition(input: unknown): WorkflowDefinition {
     limitExceeded('workflow.maxExpressions', 'The workflow has too many expressions');
   }
   for (const node of definition.nodes) {
-    assertOutputs(node, ancestors.get(node.identifier) ?? new Set());
+    assertOutputs(expressionsOfNode(node), ancestors.get(node.identifier) ?? new Set(), {
+      isTriggerNode: isTrigger(node.config),
+      message: 'Uses the output of a node that does not come before',
+    });
+    // At the end of the run, every node of it ended.
+    assertOutputs(finalExpressionsOf(node), new Set(nodes.keys()), {
+      isTriggerNode: false,
+      message: 'Uses the output of a node that does not exist',
+    });
   }
+  const own = workflowsOf(definition.nodes).find(({ name }) => name === identifier);
+  if (own !== undefined) refuse(own.path, 'Is this workflow');
   return definition;
 }
 
 /** Every jq of the workflow, in the order of its nodes. */
 export function expressionsOf({ nodes }: WorkflowDefinition): readonly ExpressionAt[] {
-  return nodes.flatMap(expressionsOfNode);
+  return nodes.flatMap((node) => [...expressionsOfNode(node), ...finalExpressionsOf(node)]);
 }
 
 function blueprintsOf({ config }: WorkflowNode, path: string): readonly NameAt[] {
@@ -232,7 +251,7 @@ function blueprintsOf({ config }: WorkflowNode, path: string): readonly NameAt[]
   if (config.type === 'UPSERT_ENTITY') {
     return [{ name: config.blueprintIdentifier, path: `${path}/blueprintIdentifier` }];
   }
-  if (config.type !== 'SELF_SERVE_TRIGGER') return [];
+  if (!('userInputs' in config)) return [];
   const inputs = Object.entries(config.userInputs?.properties ?? {});
   return inputs.flatMap(([input, { definition, reference }]) => {
     if (reference?.type !== 'entity') return [];
@@ -242,10 +261,24 @@ function blueprintsOf({ config }: WorkflowNode, path: string): readonly NameAt[]
   });
 }
 
+function workflowsOf(nodes: readonly WorkflowNode[]): readonly WorkflowAt[] {
+  return nodes.flatMap(({ config }, index) => {
+    const path = `/nodes/${String(index)}/config/workflowIdentifier`;
+    if (config.type === 'EXECUTE_WORKFLOW') {
+      return [{ name: config.workflowIdentifier, trigger: config.triggerIdentifier, path }];
+    }
+    if (config.type === 'WORKFLOW_RUN_CONCLUDED_TRIGGER') {
+      return [{ name: config.workflowIdentifier, path }];
+    }
+    return [];
+  });
+}
+
 /** What the definition names, for the service to check that it exists. */
 export function namesOf({ nodes, ownerTeam }: WorkflowDefinition): DefinitionNames {
   const at = (index: number) => `/nodes/${String(index)}/config`;
   return {
+    workflows: workflowsOf(nodes),
     blueprints: nodes.flatMap((node, index) => blueprintsOf(node, at(index))),
     secrets: nodes
       .flatMap(templatesOf)
@@ -254,14 +287,16 @@ export function namesOf({ nodes, ownerTeam }: WorkflowDefinition): DefinitionNam
       ),
     teams: [
       ...(ownerTeam === undefined ? [] : [{ name: ownerTeam, path: '/ownerTeam' }]),
-      ...nodes.flatMap(({ config }, index) =>
-        config.type === 'SELF_SERVE_TRIGGER'
-          ? config.permissions.teams.map((name, position) => ({
-              name,
-              path: `${at(index)}/permissions/teams/${String(position)}`,
-            }))
-          : [],
-      ),
+      ...nodes.flatMap(({ config }, index) => {
+        if (config.type === 'SELF_SERVE_TRIGGER') {
+          return teamsAt(config.permissions, `${at(index)}/permissions`);
+        }
+        return config.type === 'INPUT' ? teamsAt(config.responders, `${at(index)}/responders`) : [];
+      }),
     ],
   };
+}
+
+function teamsAt({ teams }: { readonly teams: readonly string[] }, path: string) {
+  return teams.map((name, position) => ({ name, path: `${path}/teams/${String(position)}` }));
 }

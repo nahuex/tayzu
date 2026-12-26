@@ -5,7 +5,10 @@ import { childPath, readBoolean, readMatch, readStructure, refuse } from './read
 export interface Connection {
   readonly source: string;
   readonly target: string;
-  /** Of a condition: the outlet that it follows, or `fallback` when it matched none. */
+  /**
+   * Of a condition or an input: the outlet that it follows, or `fallback` when it matched none, or
+   * nobody answered.
+   */
   readonly outlet?: string;
   readonly fallback: boolean;
 }
@@ -36,15 +39,20 @@ function readConnection(value: unknown, path: string, nodes: NodesByIdentifier):
     connection.sourceOutletIdentifier === undefined
       ? undefined
       : readMatch(connection.sourceOutletIdentifier, outletPath, IDENTIFIER_PATTERN);
-  if (source.config.type === 'CONDITION') {
+  const { config } = source;
+  if (config.type === 'CONDITION' || config.type === 'INPUT') {
     if ((outlet !== undefined) === fallback) {
-      refuse(path, 'Must have an outlet of the condition or be its fallback, and not both');
+      refuse(path, 'Must have an outlet of its node or be its fallback, and not both');
     }
-    if (outlet !== undefined && !source.config.outlets.some((one) => one.identifier === outlet)) {
-      refuse(outletPath, 'Is not an outlet of the condition');
+    const outlets: readonly { readonly identifier: string }[] = config.outlets;
+    if (outlet !== undefined && !outlets.some((one) => one.identifier === outlet)) {
+      refuse(outletPath, 'Is not an outlet of its node');
+    }
+    if (fallback && config.type === 'INPUT' && config.onTimeout !== 'continue') {
+      refuse(`${path}/fallback`, 'Needs a node that continues when its time ends');
     }
   } else if (outlet !== undefined || fallback) {
-    refuse(path, 'Only a condition has outlets and a fallback');
+    refuse(path, 'Only a condition and an input have outlets and a fallback');
   }
   return {
     source: source.identifier,
@@ -69,7 +77,7 @@ export function readConnections(
     const at = childPath(path, index);
     const connection = readConnection(value, at, nodes);
     const { source, target, outlet = null, fallback } = connection;
-    if (fallback) add([source], at, 'The condition already has a fallback');
+    if (fallback) add([source], at, 'The node already has a fallback');
     add([source, target, outlet, fallback], at, 'Is already there');
     return connection;
   });
