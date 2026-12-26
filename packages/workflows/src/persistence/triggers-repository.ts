@@ -1,0 +1,251 @@
+/**
+ * What starts a run without a person: the changes of the catalog and the schedules (006 design D5).
+ * The two first questions are across tenants, as `tayzu_workflows`; the rest, as `tayzu_app`.
+ */
+import { NOW, notBeingDeleted } from '@tayzu/db/worker';
+
+import type { Pool, PoolClient } from './database.js';
+
+/** A bigint, as text. */
+export type Seq = string;
+
+const MAX_TENANTS = 100;
+
+/** Those with changes that nobody read, first the ones of `past` that had their turn longest ago. */
+export async function selectTenantsWithEvents(
+  pool: Pool,
+  past: readonly string[],
+): Promise<readonly string[]> {
+  const { rows } = await pool.query<{ tenant_id: string }>(
+    `select s.tenant_id
+     from catalog_tenant_sequence s
+     left join workflow_event_cursor c on c.tenant_id = s.tenant_id
+     where s.last_seq > coalesce(c.last_seq, -1)
+       and exists (select 1 from workflow_trigger t
+         where t.tenant_id = s.tenant_id and t.type = 'event' and t.published)
+       and ${notBeingDeleted('s.tenant_id')}
+     order by array_position($1::text[], s.tenant_id) nulls first, s.tenant_id
+     limit ${String(MAX_TENANTS)}`,
+    [past],
+  );
+  return rows.map(({ tenant_id }) => tenant_id);
+}
+
+export async function selectTenantsWithSchedules(
+  pool: Pool,
+  now: Date | undefined,
+): Promise<readonly string[]> {
+  const { rows } = await pool.query<{ tenant_id: string }>(
+    `select t.tenant_id from workflow_trigger t
+     where t.type = 'schedule' and t.published and t.next_at <= ${NOW}
+       and ${notBeingDeleted('t.tenant_id')}
+     group by t.tenant_id order by min(t.next_at) limit ${String(MAX_TENANTS)}`,
+    [now],
+  );
+  return rows.map(({ tenant_id }) => tenant_id);
+}
+
+/** A published trigger, with the current version of its workflow. */
+export interface PublishedTrigger {
+  readonly workflowId: string;
+  readonly version: number;
+  readonly identifier: string;
+}
+
+export interface EventTriggerRow extends PublishedTrigger {
+  readonly blueprint: string;
+  /** It sees the changes after this one. */
+  readonly afterSeq: Seq;
+}
+
+export async function selectEventTriggers(
+  client: PoolClient,
+  tenantId: string,
+): Promise<readonly EventTriggerRow[]> {
+  const { rows } = await client.query<EventTriggerRow>(
+    `select t.workflow_id as "workflowId", w.version, t.identifier,
+       t.blueprint_identifier as blueprint, t.after_seq as "afterSeq"
+     from workflow_trigger t
+     join workflow w on w.tenant_id = t.tenant_id and w.id = t.workflow_id
+     where t.tenant_id = $1 and t.type = 'event' and t.published
+     order by t.workflow_id, t.identifier`,
+    [tenantId],
+  );
+  return rows;
+}
+
+export async function selectDefinitions(
+  client: PoolClient,
+  tenantId: string,
+  workflowIds: readonly string[],
+): Promise<ReadonlyMap<string, unknown>> {
+  const { rows } = await client.query<{ id: string; definition: unknown }>(
+    `select w.id, v.definition from workflow w
+     join workflow_version v on v.tenant_id = w.tenant_id and v.workflow_id = w.id
+       and v.version = w.version
+     where w.tenant_id = $1 and w.id = any($2::uuid[])`,
+    [tenantId, workflowIds],
+  );
+  return new Map(rows.map(({ id, definition }) => [id, definition]));
+}
+
+export interface EventProgress {
+  /** Null when nobody read an event of this tenant. */
+  readonly cursor: Seq | null;
+  /** Of the last change in the catalog. */
+  readonly last: Seq;
+}
+
+export async function selectEventProgress(
+  client: PoolClient,
+  tenantId: string,
+): Promise<EventProgress> {
+  const { rows } = await client.query<EventProgress>(
+    `select s.last_seq as last, c.last_seq as cursor
+     from catalog_tenant_sequence s
+     left join workflow_event_cursor c on c.tenant_id = s.tenant_id
+     where s.tenant_id = $1`,
+    [tenantId],
+  );
+  return rows[0] ?? { cursor: null, last: '0' };
+}
+
+export interface CatalogEventRow {
+  readonly seq: Seq;
+  readonly occurredAt: Date;
+  readonly action: 'created' | 'updated' | 'status_updated' | 'deleted';
+  readonly blueprint: string;
+  readonly identifier: string;
+  readonly snapshot: EntitySnapshot;
+  /** Of the change before of the same name. */
+  readonly previous: EntitySnapshot | null;
+  /** How many runs came before one that this change starts. */
+  readonly chain: number;
+}
+
+/** As the catalog writes it. */
+export interface EntitySnapshot {
+  readonly title: string;
+  readonly icon?: string;
+  readonly spec: { readonly properties: unknown; readonly relations: unknown };
+  readonly status?: unknown;
+}
+
+export interface EventsPage {
+  readonly blueprints: readonly string[];
+  readonly after: Seq;
+  readonly until: Seq;
+  readonly limit: number;
+}
+
+/** The changes of the entities of `blueprints`, the oldest first. */
+export async function selectEvents(
+  client: PoolClient,
+  tenantId: string,
+  { blueprints, after, until, limit }: EventsPage,
+): Promise<readonly CatalogEventRow[]> {
+  const { rows } = await client.query<CatalogEventRow>(
+    `select e.seq, e.occurred_at as "occurredAt", e.action, e.blueprint_identifier as blueprint,
+       e.resource_identifier as identifier, e.snapshot, p.snapshot as previous,
+       coalesce(r.chain + 1, 0) as chain
+     from catalog_change_event e
+     left join lateral (
+       select b.snapshot from catalog_change_event b
+       where b.tenant_id = e.tenant_id and b.blueprint_identifier = e.blueprint_identifier
+         and b.resource_identifier = e.resource_identifier and b.resource_kind = 'entity'
+         and b.seq < e.seq
+       order by b.seq desc limit 1
+     ) p on e.action in ('updated', 'status_updated')
+     -- The id of a workflow's actor is '<workflow>:<run>'.
+     left join workflow_run r on r.tenant_id = e.tenant_id
+       and r.id = case when e.actor_type = 'workflow'
+         then split_part(e.actor_id, ':', 2)::uuid end
+     where e.tenant_id = $1 and e.seq > $2 and e.seq <= $3 and e.resource_kind = 'entity'
+       and e.blueprint_identifier = any($4::text[])
+     order by e.seq limit $5`,
+    [tenantId, after, until, blueprints, limit],
+  );
+  return rows;
+}
+
+/** False when another worker moved it from `from`. */
+export async function moveCursor(
+  client: PoolClient,
+  tenantId: string,
+  { from, to }: { readonly from: Seq | null; readonly to: Seq },
+): Promise<boolean> {
+  const { rowCount } =
+    from === null
+      ? await client.query(
+          `insert into workflow_event_cursor (tenant_id, last_seq, updated_at)
+           values ($1, $2, now()) on conflict do nothing`,
+          [tenantId, to],
+        )
+      : await client.query(
+          `update workflow_event_cursor set last_seq = $3, updated_at = now()
+           where tenant_id = $1 and last_seq = $2`,
+          [tenantId, from, to],
+        );
+  return rowCount === 1;
+}
+
+export interface TriggerProblem {
+  readonly trigger: string;
+  readonly reason: 'condition_failed' | 'condition_timeout';
+  /** When the change was made. */
+  readonly at: string;
+}
+
+export interface WorkflowNotes {
+  readonly problem?: TriggerProblem;
+  /** The changes that were too old. */
+  readonly skipped: number;
+}
+
+export async function saveNotes(
+  client: PoolClient,
+  tenantId: string,
+  workflowId: string,
+  { problem, skipped }: WorkflowNotes,
+): Promise<void> {
+  await client.query(
+    `update workflow set last_problem = coalesce($3::jsonb, last_problem),
+       skipped_events = skipped_events + $4
+     where tenant_id = $1 and id = $2`,
+    [tenantId, workflowId, problem && JSON.stringify(problem), skipped],
+  );
+}
+
+export interface DueSchedule extends PublishedTrigger {
+  readonly nextAt: Date;
+}
+
+export async function selectDueSchedules(
+  client: PoolClient,
+  tenantId: string,
+  { now, limit }: { readonly now: Date | undefined; readonly limit: number },
+): Promise<{ readonly now: Date; readonly due: readonly DueSchedule[] }> {
+  const { rows } = await client.query<DueSchedule & { readonly now: Date }>(
+    `select t.workflow_id as "workflowId", w.version, t.identifier, t.next_at as "nextAt",
+       ${NOW} as now
+     from workflow_trigger t
+     join workflow w on w.tenant_id = t.tenant_id and w.id = t.workflow_id
+     where t.tenant_id = $2 and t.type = 'schedule' and t.published and t.next_at <= ${NOW}
+     order by t.next_at, t.workflow_id, t.identifier limit $3`,
+    [now, tenantId, limit],
+  );
+  return { now: rows[0]?.now ?? new Date(), due: rows };
+}
+
+export async function setNextTime(
+  client: PoolClient,
+  tenantId: string,
+  { workflowId, identifier }: PublishedTrigger,
+  nextAt: Date,
+): Promise<void> {
+  await client.query(
+    `update workflow_trigger set next_at = $4
+     where tenant_id = $1 and workflow_id = $2 and identifier = $3`,
+    [tenantId, workflowId, identifier, nextAt],
+  );
+}

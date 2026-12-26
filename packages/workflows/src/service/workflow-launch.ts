@@ -17,7 +17,12 @@ import { withTenantTransaction } from '@tayzu/db';
 
 import type { InputReference } from '../definition/inputs.js';
 import { lockTenantWorkflows, type PoolClient } from '../persistence/database.js';
-import { insertRun, selectRun, selectRunLoad } from '../persistence/runs-repository.js';
+import {
+  insertRun,
+  MAX_QUEUED_RUNS,
+  selectRun,
+  selectRunLoad,
+} from '../persistence/runs-repository.js';
 import { selectWorkflow, type WorkflowRow } from '../persistence/workflows-repository.js';
 import { inputInvalid, readLaunchInputs, type ReferenceAt } from './launch-inputs.js';
 import { emitSecurityEvent } from './security-events.js';
@@ -34,7 +39,7 @@ import {
 } from './workflow-operation.js';
 import { type RunSummary, toRunSummary } from './workflow-output.js';
 
-const LIMITS = { launched: 60, queued: 1000 };
+const LIMITS = { launched: 60, queued: MAX_QUEUED_RUNS };
 const USER_BLUEPRINT_IDENTIFIER = '_user';
 
 export interface RunWorkflowInput extends WorkflowInput {

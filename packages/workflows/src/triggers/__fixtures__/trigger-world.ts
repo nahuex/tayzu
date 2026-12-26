@@ -1,0 +1,457 @@
+/**
+ * What the tests of the triggers share (006 tasks 9.1 to 9.4): the private database of the engine,
+ * a catalog that changes through the real services, workflows with published triggers, and pools and
+ * jq that the test can stop or break at one point.
+ */
+import { randomUUID } from 'node:crypto';
+
+import { createBlueprintService, createEntityService } from '@tayzu/catalog';
+import { createJqRunner, type JqRunner } from '@tayzu/expressions';
+
+import {
+  ADMIN_PRINCIPAL,
+  authz,
+} from '../../../../catalog/src/service/__fixtures__/authz-test-helpers.js';
+import { bootstrapSystemBlueprints } from '../../../../catalog/src/service/system-blueprints.js';
+import { graph, link, type Json } from '../../definition/__fixtures__/definition.js';
+import {
+  type EngineDatabase,
+  entity,
+  gate,
+  openEngineDatabase,
+  type Pool,
+  type RunRow,
+  type SeededWorkflow,
+} from '../../engine/__fixtures__/engine-world.js';
+
+export const HOUR = 3_600_000;
+export const MAX_QUEUED = 1000;
+export const ENDLESS = 'last(repeat(1))';
+
+export type EntityEvent =
+  'ENTITY_CREATED' | 'ENTITY_UPDATED' | 'ENTITY_DELETED' | 'ANY_ENTITY_CHANGE';
+
+/** A run with what its trigger gave to it. */
+export interface TriggeredRun extends RunRow {
+  readonly workflow_id: string;
+  readonly version: number;
+  readonly trigger: string;
+  readonly trigger_type: string;
+  readonly trigger_output: Json;
+  readonly launched_by_type: string | null;
+  readonly launched_by_id: string | null;
+  readonly chain: number;
+  /** A `bigint`, as text. */
+  readonly event_seq: string | null;
+  readonly scheduled_for: Date | null;
+}
+
+export interface StoredWorkflow {
+  readonly last_problem: Json | null;
+  readonly skipped_events: number;
+}
+
+/** A row of `catalog_change_event`, for volume or age. It follows the last one of the tenant. */
+export interface ChangeSeed {
+  readonly count?: number;
+  readonly occurredAt?: Date;
+  readonly action?: 'created' | 'updated' | 'status_updated' | 'deleted';
+  readonly kind?: 'entity' | 'blueprint';
+  readonly blueprint?: string;
+  readonly identifier?: string;
+}
+
+interface ChangeOptions {
+  readonly blueprint?: string;
+  readonly identifier?: string;
+  /** The context of who makes the change. */
+  readonly by?: unknown;
+}
+
+export function onEvent(
+  identifier: string,
+  {
+    type = 'ENTITY_UPDATED',
+    blueprint = 'service',
+    condition,
+    published,
+  }: {
+    readonly type?: EntityEvent;
+    readonly blueprint?: string;
+    /** The expressions, or all of it. */
+    readonly condition?: readonly string[] | Json;
+    readonly published?: boolean;
+  } = {},
+): Json {
+  const isList = (value: typeof condition): value is readonly string[] => Array.isArray(value);
+  return {
+    identifier,
+    config: {
+      type: 'EVENT_TRIGGER',
+      event: { type, blueprintIdentifier: blueprint },
+      ...(condition !== undefined && {
+        condition: isList(condition) ? { type: 'JQ', expressions: condition } : condition,
+      }),
+      ...(published !== undefined && { published }),
+    },
+  };
+}
+
+export function onSchedule(identifier: string, cron: string, published?: boolean): Json {
+  const config = { type: 'SCHEDULE_TRIGGER', cron };
+  return { identifier, config: published === undefined ? config : { ...config, published } };
+}
+
+/** Each trigger leads to `write`, which writes the service `api`. */
+export function startedBy(...triggers: readonly Json[]): Json {
+  return graph(
+    [...triggers, entity('write')],
+    triggers.map(({ identifier }) => link(identifier as string, 'write')),
+  );
+}
+
+interface Statement {
+  readonly text: string;
+  readonly values: readonly unknown[];
+  /** Its transaction already created a run. */
+  readonly hasStarted: boolean;
+}
+
+const STARTS = /\binsert\s+into\s+"?workflow_run\b/i;
+const isCommit = ({ text, hasStarted }: Statement): boolean =>
+  hasStarted && /^\s*commit/i.test(text);
+
+/** `pool`, whose connections pass each statement through `around`. */
+function watchedPool(
+  pool: Pool,
+  around: (statement: Statement, run: () => Promise<unknown>) => Promise<unknown>,
+): Pool {
+  const bound = (target: object, property: string | symbol): unknown => {
+    const value: unknown = Reflect.get(target, property, target);
+    return typeof value === 'function' ? (value.bind(target) as unknown) : value;
+  };
+  return new Proxy(pool, {
+    get(target, property) {
+      if (property !== 'connect') return bound(target, property);
+      return async () => {
+        const client = await target.connect();
+        const send = client.query.bind(client) as (...args: unknown[]) => Promise<unknown>;
+        let hasStarted = false;
+        const query = async (...args: unknown[]): Promise<unknown> => {
+          const [first, second] = args;
+          const config = first as string | { readonly text: string; readonly values?: unknown[] };
+          const text = typeof config === 'string' ? config : config.text;
+          const values = typeof config === 'string' ? second : (config.values ?? second);
+          if (/^\s*begin/i.test(text)) hasStarted = false;
+          const statement = { text, values: (values ?? []) as unknown[], hasStarted };
+          const result = await around(statement, () => send(...args));
+          hasStarted ||= STARTS.test(text);
+          return result;
+        };
+        return new Proxy(client, {
+          get: (one, name) => (name === 'query' ? query : bound(one, name)),
+        });
+      };
+    },
+  });
+}
+
+/** Where a worker dies: its connection ends there, and the database undoes what is not saved. */
+export type Death = 'after a run' | 'at the commit' | 'after the commit';
+export const DEATHS: readonly Death[] = ['after a run', 'at the commit', 'after the commit'];
+export const DIED = 'the worker died';
+
+/** A pool that dies once. */
+export function dyingPool(pool: Pool, at: Death): Pool {
+  let isDead = false;
+  const die = (): never => {
+    isDead = true;
+    throw new Error(DIED);
+  };
+  return watchedPool(pool, async (statement, run) => {
+    if (isDead) return run();
+    if (at === 'after a run' && statement.hasStarted) die();
+    if (at === 'at the commit' && isCommit(statement)) die();
+    const result = await run();
+    if (at === 'after the commit' && isCommit(statement)) die();
+    return result;
+  });
+}
+
+/** A pool that waits before it saves, until the test opens it. */
+export function heldPool(pool: Pool) {
+  const held = gate();
+  return {
+    reached: held.reached,
+    open: held.open,
+    pool: watchedPool(pool, async (statement, run) => {
+      if (isCommit(statement)) await held.pass();
+      return run();
+    }),
+  };
+}
+
+/** A pool that fails for one tenant. */
+export function failingPool(pool: Pool, tenantId: string, error: Error): Pool {
+  return watchedPool(pool, (statement, run) =>
+    statement.values.includes(tenantId) ? Promise.reject(error) : run(),
+  );
+}
+
+/** The real jq, that waits before its first evaluation until the test opens it. */
+export function heldJq() {
+  const held = gate();
+  const jqFactory = (): JqRunner => {
+    const jq = createJqRunner();
+    return {
+      compile: (programs, options) => jq.compile(programs, options),
+      evaluate: async (input) => {
+        await held.pass();
+        return jq.evaluate(input);
+      },
+      close: () => jq.close(),
+    };
+  };
+  return { reached: held.reached, open: held.open, jqFactory };
+}
+
+/** The real jq, that keeps the programs it evaluates. */
+export function recordingJq() {
+  const programs: string[] = [];
+  const jqFactory = (): JqRunner => {
+    const jq = createJqRunner();
+    return {
+      compile: (all, options) => jq.compile(all, options),
+      evaluate: (input) => {
+        programs.push(input.program);
+        return jq.evaluate(input);
+      },
+      close: () => jq.close(),
+    };
+  };
+  return { programs, jqFactory };
+}
+
+export async function openTriggerWorld() {
+  const db: EngineDatabase = await openEngineDatabase();
+  const { app, owner } = db;
+  const blueprints = createBlueprintService({ pool: app, authz });
+  const entities = createEntityService({ pool: app, authz });
+
+  const admin = (tenantId: string, id = 'admin-1') => ({
+    tenantId,
+    actor: { type: 'user', id } as const,
+    principal: ADMIN_PRINCIPAL,
+  });
+
+  async function lastSeq(tenantId: string): Promise<string> {
+    const { rows } = await owner.query<{ last_seq: string }>(
+      'select last_seq from catalog_tenant_sequence where tenant_id = $1',
+      [tenantId],
+    );
+    return rows[0]?.last_seq ?? '0';
+  }
+
+  /** The service `api`, or another, with this `tier`. */
+  async function change(
+    tenantId: string,
+    properties: Json = {},
+    { blueprint = 'service', identifier = 'api', by = admin(tenantId) }: ChangeOptions = {},
+  ): Promise<void> {
+    const spec = { properties };
+    await entities.upsert(by, { blueprint, identifier, title: 'Api', spec, mode: 'merge' });
+  }
+
+  return {
+    db,
+    authz,
+    blueprints,
+    entities,
+    admin,
+    lastSeq,
+    change,
+
+    /** With the blueprints `service` and `release`, and the service `api` of the tier `gold`. */
+    async tenant(): Promise<string> {
+      const tenantId = `t-${randomUUID()}`;
+      await bootstrapSystemBlueprints({ pool: app, authz }, tenantId);
+      const text = (title: string) => ({ type: 'string', title: { en: title } }) as const;
+      for (const identifier of ['service', 'release']) {
+        await blueprints.create(admin(tenantId), {
+          identifier,
+          title: { en: identifier },
+          schema: { properties: { tier: text('Tier'), language: text('Language') }, required: [] },
+          statusSchema: { properties: { health: text('Health') }, required: [] },
+          relations: { dependsOn: { title: { en: 'Depends on' }, target: 'service', many: true } },
+        });
+      }
+      await change(tenantId, { tier: 'gold', language: 'go' });
+      return tenantId;
+    },
+
+    /**
+     * A workflow with these triggers, that see what comes after now, or after `afterSeq`. A schedule
+     * is due at `nextAt`.
+     */
+    async publish(
+      tenantId: string,
+      triggers: readonly Json[],
+      {
+        identifier = 'graph',
+        afterSeq,
+        nextAt,
+      }: {
+        readonly identifier?: string;
+        readonly afterSeq?: string;
+        readonly nextAt?: Date;
+      } = {},
+    ): Promise<SeededWorkflow> {
+      const definition = { ...startedBy(...triggers), identifier };
+      const target = await db.workflow({ tenantId, identifier, definition });
+      await owner.query(
+        `insert into workflow_trigger (tenant_id, workflow_id, identifier, type, published,
+           blueprint_identifier, after_seq, next_at)
+         select $1, $2, node->>'identifier',
+                case config->>'type' when 'EVENT_TRIGGER' then 'event' else 'schedule' end,
+                coalesce((config->>'published')::boolean, true),
+                config->'event'->>'blueprintIdentifier',
+                case config->>'type' when 'EVENT_TRIGGER' then $4::bigint end,
+                case config->>'type' when 'SCHEDULE_TRIGGER' then $5::timestamptz end
+           from jsonb_array_elements($3::jsonb) as node, lateral (select node->'config' as config) c`,
+        [
+          tenantId,
+          target.workflowId,
+          JSON.stringify(triggers),
+          afterSeq ?? (await lastSeq(tenantId)),
+          nextAt ?? null,
+        ],
+      );
+      return target;
+    },
+
+    async seedChanges(
+      tenantId: string,
+      {
+        count = 1,
+        occurredAt = new Date(),
+        action = 'updated',
+        kind = 'entity',
+        blueprint = 'service',
+        identifier = 'api',
+      }: ChangeSeed = {},
+    ): Promise<void> {
+      const snapshot = {
+        title: 'Api',
+        spec: { properties: { tier: 'seeded' }, relations: {} },
+        status: null,
+      };
+      await owner.query(
+        `with last as (
+           insert into catalog_tenant_sequence (tenant_id, last_seq) values ($1, $2::integer)
+           on conflict (tenant_id)
+             do update set last_seq = catalog_tenant_sequence.last_seq + $2::integer
+           returning last_seq
+         )
+         insert into catalog_change_event (tenant_id, seq, occurred_at, actor_type, actor_id,
+           action, resource_kind, blueprint_identifier, resource_identifier, version,
+           changed_fields, snapshot)
+         select $1, last_seq - $2::integer + place, $3, 'user', 'u-seed', $4, $5, $6, $7, 1, '{}',
+                $8::jsonb
+           from last, generate_series(1, $2::integer) as place`,
+        [
+          tenantId,
+          count,
+          occurredAt,
+          action,
+          kind,
+          blueprint,
+          identifier,
+          JSON.stringify(snapshot),
+        ],
+      );
+    },
+
+    /** When each change of the catalog happened, by its number. */
+    async timesOfChanges(tenantId: string): Promise<ReadonlyMap<string, string>> {
+      const { rows } = await owner.query<{ seq: string; occurred_at: Date }>(
+        'select seq, occurred_at from catalog_change_event where tenant_id = $1',
+        [tenantId],
+      );
+      return new Map(rows.map(({ seq, occurred_at }) => [seq, occurred_at.toISOString()]));
+    },
+
+    /** The runs that a trigger started, in the order of what started them. */
+    async runsOf(tenantId: string): Promise<readonly TriggeredRun[]> {
+      const { rows } = await owner.query<TriggeredRun>(
+        `select * from workflow_run where tenant_id = $1 and trigger_type <> 'manual'
+          order by event_seq, scheduled_for, trigger, id`,
+        [tenantId],
+      );
+      return rows;
+    },
+
+    /** Undefined before the first turn. */
+    async cursorOf(tenantId: string): Promise<string | undefined> {
+      const { rows } = await owner.query<{ last_seq: string }>(
+        'select last_seq from workflow_event_cursor where tenant_id = $1',
+        [tenantId],
+      );
+      return rows[0]?.last_seq;
+    },
+
+    async nextAtOf({ workflowId }: SeededWorkflow): Promise<readonly (Date | null)[]> {
+      const { rows } = await owner.query<{ next_at: Date | null }>(
+        'select next_at from workflow_trigger where workflow_id = $1 order by identifier',
+        [workflowId],
+      );
+      return rows.map(({ next_at }) => next_at);
+    },
+
+    async workflowRow({ workflowId }: SeededWorkflow): Promise<StoredWorkflow> {
+      const { rows } = await owner.query<StoredWorkflow>(
+        'select last_problem, skipped_events from workflow where id = $1',
+        [workflowId],
+      );
+      const [row] = rows;
+      if (row === undefined) throw new Error('the workflow does not exist');
+      return row;
+    },
+
+    /** Runs by hand that wait, of another workflow of the tenant. */
+    async fillQueue(tenantId: string, count = MAX_QUEUED): Promise<void> {
+      const target = await db.workflow({ tenantId, identifier: 'filler' });
+      await db.runs(target, count, { createdAt: new Date() });
+    },
+
+    async emptyQueue(tenantId: string): Promise<void> {
+      await owner.query(
+        `delete from workflow_run
+          where tenant_id = $1 and state = 'queued' and trigger_type = 'manual'`,
+        [tenantId],
+      );
+    },
+
+    /** How many wait, by hand or not. */
+    async queued(tenantId: string): Promise<number> {
+      const { rows } = await owner.query<{ count: number }>(
+        `select count(*)::int as count from workflow_run
+          where tenant_id = $1 and state = 'queued'`,
+        [tenantId],
+      );
+      return rows[0]?.count ?? 0;
+    },
+
+    /** A connection of this database waits for another one. */
+    async isBlocked(): Promise<boolean> {
+      const { rows } = await owner.query(
+        `select 1 from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`,
+      );
+      return rows.length > 0;
+    },
+
+    close: () => db.close(),
+  };
+}
+
+export type TriggerWorld = Awaited<ReturnType<typeof openTriggerWorld>>;

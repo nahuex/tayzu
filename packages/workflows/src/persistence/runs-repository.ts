@@ -56,7 +56,18 @@ export interface NewRun {
   /** Nobody, for an event or a schedule. */
   readonly launchedBy?: Pick<Actor, 'type' | 'id'>;
   readonly traceParent?: string;
+  /** Of the change that started it. */
+  readonly eventSeq?: string;
+  /** The time of the schedule that started it. */
+  readonly scheduledFor?: Date;
+  /** How many runs came before it. */
+  readonly chain?: number;
+  /** Why it does not start: it is only stored, so that somebody sees it. */
+  readonly failure?: string;
 }
+
+/** With this many, a tenant starts no other. */
+export const MAX_QUEUED_RUNS = 1_000;
 
 const RUN_COLUMNS = `r.id, w.identifier as workflow, w.title as workflow_title, r.version, r.trigger,
   r.trigger_type, r.state, r.reason, r.failed_node, r.launched_by_type, r.launched_by_id,
@@ -88,12 +99,24 @@ export async function selectRunLoad(
   return rows[0] ?? limits;
 }
 
+/** It stops at the limit. */
+export async function selectQueuedCount(client: PoolClient, tenantId: string): Promise<number> {
+  const { rows } = await client.query<{ count: number }>(
+    `select count(*)::int as count from (select 1 from workflow_run
+       where tenant_id = $1 and state = 'queued' limit $2) as queued`,
+    [tenantId, MAX_QUEUED_RUNS],
+  );
+  return rows[0]?.count ?? MAX_QUEUED_RUNS;
+}
+
 /** Call `lockTenantWorkflows` first. */
 export async function insertRun(client: PoolClient, tenantId: string, run: NewRun): Promise<void> {
   await client.query(
     `insert into workflow_run (id, tenant_id, workflow_id, version, trigger, trigger_type, state,
-       trigger_output, launched_by_type, launched_by_id, trace_parent, created_at)
-     values ($1, $2, $3, $4, $5, $6, 'queued', $7, $8, $9, $10, now())`,
+       trigger_output, launched_by_type, launched_by_id, trace_parent, event_seq, scheduled_for,
+       chain, reason, created_at, finished_at)
+     values ($1, $2, $3, $4, $5, $6, case when $14::text is null then 'queued' else 'failed' end,
+       $7, $8, $9, $10, $11, $12, $13, $14, now(), case when $14::text is not null then now() end)`,
     [
       run.id,
       tenantId,
@@ -105,6 +128,10 @@ export async function insertRun(client: PoolClient, tenantId: string, run: NewRu
       run.launchedBy?.type,
       run.launchedBy?.id,
       run.traceParent,
+      run.eventSeq,
+      run.scheduledFor,
+      run.chain ?? 0,
+      run.failure,
     ],
   );
   // At the commit, once for all the runs of the transaction.

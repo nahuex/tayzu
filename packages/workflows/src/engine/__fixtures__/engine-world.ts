@@ -145,6 +145,8 @@ export interface EngineDatabase {
     readonly tenantId?: string;
     readonly definition?: Json;
     readonly version?: number;
+    /** Of the workflow: `graph` unless one is given, and only one of each in a tenant. */
+    readonly identifier?: string;
   }): Promise<SeededWorkflow>;
   /** Another version, that is the current one from now on. */
   addVersion(target: SeededWorkflow, version: number, definition: Json): Promise<void>;
@@ -279,13 +281,14 @@ export async function openEngineDatabase(): Promise<EngineDatabase> {
       tenantId = `t-${randomUUID()}`,
       definition = chain(entity('a')),
       version = 1,
+      identifier = 'graph',
     } = {}) {
       const target = { tenantId, workflowId: randomUUID() };
       await owner.query(
         `insert into workflow (id, tenant_id, identifier, title, version, created_at,
            created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
-         values ($1, $2, 'graph', 'Graph', $3, now(), 'user', 'u-seed', now(), 'user', 'u-seed')`,
-        [target.workflowId, tenantId, version],
+         values ($1, $2, $4, 'Graph', $3, now(), 'user', 'u-seed', now(), 'user', 'u-seed')`,
+        [target.workflowId, tenantId, version, identifier],
       );
       await insertVersion(target, version, definition);
       return target;

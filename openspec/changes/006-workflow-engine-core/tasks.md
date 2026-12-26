@@ -90,10 +90,10 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 9. The other triggers (D5)
 
-- [ ] 9.1 Reading the events once. Verify: "A worker that dies while it reads events", and a trigger that sees nothing from before.
-- [ ] 9.2 Matching. Verify: "An entity changes", "The condition is not met", "A condition that fails", each kind of change.
-- [ ] 9.3 Chains and a full queue. Verify: "A workflow that starts itself", "A full queue".
-- [ ] 9.4 The schedule. Verify: "The time comes", "After a stop".
+- [x] 9.1 Reading the events once. Verify: "A worker that dies while it reads events", and a trigger that sees nothing from before.
+- [x] 9.2 Matching. Verify: "An entity changes", "The condition is not met", "A condition that fails", each kind of change.
+- [x] 9.3 Chains and a full queue. Verify: "A workflow that starts itself", "A full queue".
+- [x] 9.4 The schedule. Verify: "The time comes", "After a stop".
 
 ### 10. The worker
 
