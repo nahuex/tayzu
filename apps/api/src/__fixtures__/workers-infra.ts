@@ -1,12 +1,13 @@
 /**
- * The static reading of the integrations worker's infrastructure (004 task 9.3; design D1, D2, D7,
- * D11), for the `infra-*.test.ts` files.
+ * The static reading of the infrastructure of the two workers (004 task 9.3, design D1, D2, D7, D11;
+ * 006 task 10.4, design D1, D4), for the `infra-*.test.ts` files.
  *
- * - The worker is the app `tayzu-integrations-worker` of `infra/workloads.json` and of the
- *   `containers` module, with the identity `integrations-worker`.
+ * - A worker is an app of `infra/workloads.json` and of the `containers` module, of the image of the
+ *   API, with an identity of its own, whose name is also the one of its container.
  * - `github_app_enabled` is the one switch of an environment, in its variables file. While it is
- *   off there is no worker, and neither the API nor the IaC names the secrets of GitHub, which may
- *   not exist in Key Vault yet: a reference to a missing one would stop a revision.
+ *   off there is no integrations worker, and neither the API nor the IaC names the secrets of
+ *   GitHub, which may not exist in Key Vault yet: a reference to a missing one would stop a revision.
+ *   The workflows worker does not depend on it: it is in every environment.
  * - The manifest lists what a workload receives with the switch on, so its shape and its checks
  *   (`scripts/ci/workloads-check.ts`) do not change; the modules leave out the `GITHUB_*` entries
  *   while it is off.
@@ -27,17 +28,67 @@ import {
   type HclValue,
 } from './hcl-eval.js';
 
-export const WORKER_APP = 'tayzu-integrations-worker';
-export const WORKER_IDENTITY = 'integrations-worker';
 export const API_APP = 'tayzu-api';
 export const SECRETS_SWITCH = 'workload_secrets_ready';
 export const GITHUB_SWITCH = 'github_app_enabled';
 
-/** Exactly these, by variable: D11 gives the worker the id of the App and its private key only. */
-export const WORKER_SECRETS: Readonly<Record<string, string>> = {
-  DATABASE_URL: 'database-url',
-  INTEGRATIONS_DATABASE_URL: 'integrations-database-url',
-  GITHUB_APP_PRIVATE_KEY: 'github-app-private-key',
+export interface WorkerInfra {
+  /** The app, and its `service.name`. */
+  readonly app: string;
+  /** The workload identity, and the container. */
+  readonly identity: string;
+  /** The label of its `azurerm_container_app`. */
+  readonly label: string;
+  /** Its script of `apps/api/package.json`, and the one file that it runs. */
+  readonly script: string;
+  readonly file: string;
+  /** Exactly its secrets: each variable, and its secret in Key Vault. */
+  readonly secrets: Readonly<Record<string, string>>;
+  /** Exactly its plain variables, besides `NODE_ENV` and those of every workload. */
+  readonly plainVariables: readonly string[];
+  /** Whether it exists only in an environment with the App of GitHub. */
+  readonly needsGithub: boolean;
+}
+
+/** 004 D11: the worker has the id of the App and its private key only. */
+export const INTEGRATIONS_WORKER = {
+  app: 'tayzu-integrations-worker',
+  identity: 'integrations-worker',
+  label: 'integrations_worker',
+  script: 'start:integrations-worker',
+  file: 'src/integrations-worker.ts',
+  secrets: {
+    DATABASE_URL: 'database-url',
+    INTEGRATIONS_DATABASE_URL: 'integrations-database-url',
+    GITHUB_APP_PRIVATE_KEY: 'github-app-private-key',
+  },
+  plainVariables: ['CERBOS_ADDRESS', 'GITHUB_APP_ID', 'PORT'],
+  needsGithub: true,
+} as const satisfies WorkerInfra;
+
+/** 006 D1, D10, D11: only it has the private key of the secrets, and it has nothing of GitHub. */
+export const WORKFLOWS_WORKER = {
+  app: 'tayzu-workflows-worker',
+  identity: 'workflows-worker',
+  label: 'workflows_worker',
+  script: 'start:workflows-worker',
+  file: 'src/workflows-worker.ts',
+  secrets: {
+    DATABASE_URL: 'database-url',
+    WORKFLOWS_DATABASE_URL: 'workflows-database-url',
+    WORKFLOW_SECRETS_PRIVATE_KEY: 'workflow-secrets-private-key',
+    WORKFLOW_CALLBACK_KEY: 'workflow-callback-key',
+  },
+  plainVariables: ['CERBOS_ADDRESS', 'PORT', 'WORKFLOW_CALLBACK_BASE_URL'],
+  needsGithub: false,
+} as const satisfies WorkerInfra;
+
+export const WORKERS: readonly WorkerInfra[] = [INTEGRATIONS_WORKER, WORKFLOWS_WORKER];
+
+/** The API's of the workflows: it locks a secret and cannot open it, and it checks a token. */
+export const API_WORKFLOW_SECRETS: Readonly<Record<string, string>> = {
+  WORKFLOW_SECRETS_PUBLIC_KEY: 'workflow-secrets-public-key',
+  WORKFLOW_CALLBACK_KEY: 'workflow-callback-key',
 };
 
 /** The API's: `parseGithubConfig` asks for four variables, two of them secret, and refuses the key. */
@@ -52,7 +103,7 @@ export const API_GITHUB_PLAIN_VARIABLES: Readonly<Record<string, string>> = {
   GITHUB_APP_CLIENT_ID: 'github_app_client_id',
 };
 
-/** Those of the App: the API's, and the id, which is of the worker only (Q13). */
+/** Those of the App: the API's, and the id, which is of the integrations worker only (Q13). */
 export const GITHUB_PLAIN_VARIABLES: Readonly<Record<string, string>> = {
   GITHUB_APP_ID: 'github_app_id',
   ...API_GITHUB_PLAIN_VARIABLES,
@@ -62,8 +113,8 @@ export const GITHUB_PLAIN_VARIABLES: Readonly<Record<string, string>> = {
 export const GITHUB_VAULT_SECRETS: readonly string[] = [
   ...new Set([
     ...Object.values(API_GITHUB_SECRETS),
-    WORKER_SECRETS['INTEGRATIONS_DATABASE_URL'] ?? '',
-    WORKER_SECRETS['GITHUB_APP_PRIVATE_KEY'] ?? '',
+    INTEGRATIONS_WORKER.secrets.INTEGRATIONS_DATABASE_URL,
+    INTEGRATIONS_WORKER.secrets.GITHUB_APP_PRIVATE_KEY,
   ]),
 ].sort();
 

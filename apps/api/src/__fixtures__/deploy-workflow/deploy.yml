@@ -429,6 +429,12 @@ jobs:
             --output yaml > "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
           yq -i '(.properties.template.containers[] | select(.name == "otel-collector")).image = strenv(COLLECTOR_IMAGE)' \
             "$RUNNER_TEMP/revisions/tayzu-otel-collector.yaml"
+          az containerapp show --name tayzu-workflows-worker --resource-group "$RESOURCE_GROUP" \
+            --output yaml > "$RUNNER_TEMP/revisions/tayzu-workflows-worker.yaml"
+          yq -i '(.properties.template.containers[] | select(.name == "workflows-worker")).image = strenv(APP_IMAGE)' \
+            "$RUNNER_TEMP/revisions/tayzu-workflows-worker.yaml"
+          yq -i '(.properties.template.containers[] | select(.name == "cerbos")).image = strenv(SIDECAR_IMAGE)' \
+            "$RUNNER_TEMP/revisions/tayzu-workflows-worker.yaml"
           if [ "$WORKER_ENABLED" = 'true' ]; then
             az containerapp show --name tayzu-integrations-worker --resource-group "$RESOURCE_GROUP" \
               --output yaml > "$RUNNER_TEMP/revisions/tayzu-integrations-worker.yaml"
@@ -496,6 +502,14 @@ jobs:
           set -euo pipefail
           az containerapp update --name tayzu-integrations-worker --resource-group "$RESOURCE_GROUP" --output none \
             --yaml "$RUNNER_TEMP/revisions/tayzu-integrations-worker.yaml"
+
+      # 006 D1: in every environment, with the API.
+      - name: Update the worker of workflows
+        shell: bash
+        run: |
+          set -euo pipefail
+          az containerapp update --name tayzu-workflows-worker --resource-group "$RESOURCE_GROUP" --output none \
+            --yaml "$RUNNER_TEMP/revisions/tayzu-workflows-worker.yaml"
 
       - name: Update the API revision
         shell: bash

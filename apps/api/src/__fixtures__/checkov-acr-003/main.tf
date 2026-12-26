@@ -10,7 +10,7 @@ variable "release_identity_principal_id" {
 }
 
 # The layout of the real root, with the ten workloads of D5 and D19 and
-# the integrations worker (004 task 9.3).
+# the two workers (004 task 9.3, 006 task 10.4).
 module "identities" {
   source                        = "./modules/identities"
   release_identity_principal_id = var.release_identity_principal_id

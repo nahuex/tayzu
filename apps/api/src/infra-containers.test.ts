@@ -103,18 +103,19 @@ import { attribute, childBlocks, evaluate } from './__fixtures__/hcl-eval.js';
 import {
   API_GITHUB_PLAIN_VARIABLES,
   API_GITHUB_SECRETS,
+  API_WORKFLOW_SECRETS,
   appBlock,
   containerOf,
   containersModule,
   containersOf,
   GITHUB_SWITCH,
   instanceCount,
+  INTEGRATIONS_WORKER,
   receivedBy,
   switches,
-  WORKER_APP,
-  WORKER_IDENTITY,
-  WORKER_SECRETS,
-} from './__fixtures__/integrations-worker-infra.js';
+  type WorkerInfra,
+  WORKERS,
+} from './__fixtures__/workers-infra.js';
 
 const APP_POLICIES = [
   { id: 'TAYZU_APP_001', about: 'minReplicas 1 and a declared ceiling' },
@@ -2099,7 +2100,7 @@ describe('infra: every container app and job pulls its images from the registry 
 });
 
 // ---------------------------------------------------------------------------------------
-// The integrations worker (004 task 9.3; design D1, D7, D11).
+// The two workers (004 task 9.3, design D1, D7, D11; 006 task 10.4, design D1, D4).
 // ---------------------------------------------------------------------------------------
 
 /*
@@ -2109,19 +2110,23 @@ describe('infra: every container app and job pulls its images from the registry 
  * worker can reach": "WHEN the infrastructure is planned THEN the worker has no ingress and no secret
  * of sessions, email or migrations".
  *
+ * Requirement "The worker of workflows" (006 `specs/platform-deployment/spec.md`): "The workflows MUST
+ * run in a workload of their own, from the image of the API, without ingress, with its own identity
+ * and database role. Only it MUST have the private key of the secrets of the organizations."
+ *
  * The rules over every app of this file and its siblings (its image in `ignore_changes`, its registry
  * with its own identity, the gate of TAYZU_APP_006, versionless references) reach the worker too.
- * The count depends on `var.workload_secrets_ready` alone, and the switch of GitHub is in a local:
- * the pinned Checkov does not render a conditional inside another, and renders two variables in one
+ * The count depends on `var.workload_secrets_ready` alone, and for the integrations worker the switch
+ * of GitHub is in a local: the pinned Checkov does not render a conditional inside another, and renders two variables in one
  * condition differently from one run to the next.
  */
-describe('infra: the integrations worker (004 task 9.3, design D1, D7, D11)', () => {
+describe.each(WORKERS)('infra: the worker $app (004 task 9.3, 006 task 10.4)', (spec) => {
   const both = switches(true, true);
 
   function workerEntry(): Record<string, unknown> {
     const { apps } = readJsonObject(WORKLOADS_PATH);
-    const entry = isRecord(apps) ? apps[WORKER_APP] : undefined;
-    if (!isRecord(entry)) throw new Error(`infra/workloads.json has no apps.${WORKER_APP}`);
+    const entry = isRecord(apps) ? apps[spec.app] : undefined;
+    if (!isRecord(entry)) throw new Error(`infra/workloads.json has no apps.${spec.app}`);
     return entry;
   }
 
@@ -2132,17 +2137,17 @@ describe('infra: the integrations worker (004 task 9.3, design D1, D7, D11)', ()
   }
 
   it('What the worker can reach: it has no ingress, so nothing reaches it', () => {
-    const { body } = appBlock(containersModule(), WORKER_APP);
+    const { body } = appBlock(containersModule(), spec.app);
     expect(childBlocks(body, 'ingress')).toEqual([]);
     expect(childBlocks(body, 'dynamic', 'ingress')).toEqual([]);
   });
 
-  it('What the worker can reach: its container receives only its three secrets, and none of sessions, email or migrations', () => {
+  it('What the worker can reach: its container receives only its own secrets, and none of sessions, email or migrations', () => {
     const module = containersModule();
-    const worker = appBlock(module, WORKER_APP);
-    const { vaultSecrets, variables } = receivedBy(module, worker, WORKER_IDENTITY, both);
-    expect(vaultSecrets).toEqual(Object.values(WORKER_SECRETS).sort());
-    expect(variables).toEqual(expect.arrayContaining(Object.keys(WORKER_SECRETS)));
+    const worker = appBlock(module, spec.app);
+    const { vaultSecrets, variables } = receivedBy(module, worker, spec.identity, both);
+    expect(vaultSecrets).toEqual(Object.values(spec.secrets).sort());
+    expect(variables).toEqual(expect.arrayContaining(Object.keys(spec.secrets)));
     // The sidecar gets nothing.
     expect(childBlocks(containerOf(worker, 'cerbos').body, 'env')).toEqual([]);
     expect(childBlocks(containerOf(worker, 'cerbos').body, 'dynamic', 'env')).toEqual([]);
@@ -2150,17 +2155,17 @@ describe('infra: the integrations worker (004 task 9.3, design D1, D7, D11)', ()
 
   it('it runs the image of the API, by the digest of the release, with its own Cerbos beside it', () => {
     const module = containersModule();
-    const worker = appBlock(module, WORKER_APP);
+    const worker = appBlock(module, spec.app);
     const imagesOf = (name: string, container: string): string | undefined =>
       attribute(containerOf(appBlock(module, name), container).body, 'image')?.source;
     expect(containersOf(worker).map(({ body }) => attribute(body, 'name')?.source)).toEqual([
-      `"${WORKER_IDENTITY}"`,
+      `"${spec.identity}"`,
       '"cerbos"',
     ]);
     expect(childBlocks(worker.body, 'template')).toHaveLength(1);
-    expect(imagesOf(WORKER_APP, WORKER_IDENTITY)).toBe('var.api_image');
+    expect(imagesOf(spec.app, spec.identity)).toBe('var.api_image');
     expect(imagesOf(API_APP_NAME, 'api')).toBe('var.api_image');
-    expect(imagesOf(WORKER_APP, 'cerbos')).toBe(imagesOf(API_APP_NAME, 'cerbos'));
+    expect(imagesOf(spec.app, 'cerbos')).toBe(imagesOf(API_APP_NAME, 'cerbos'));
     // The configuration of the image listens on the loopback only.
     const cerbos = containerOf(worker, 'cerbos').body;
     expect(attribute(cerbos, 'command')).toBeUndefined();
@@ -2170,7 +2175,7 @@ describe('infra: the integrations worker (004 task 9.3, design D1, D7, D11)', ()
 
   it("it runs the command of its manifest entry, as the arguments of the image's node", () => {
     const module = containersModule();
-    const { body } = containerOf(appBlock(module, WORKER_APP), WORKER_IDENTITY);
+    const { body } = containerOf(appBlock(module, spec.app), spec.identity);
     const args = attribute(body, 'args');
     if (args === undefined) throw new Error('the worker has no args: it would start the API');
     expect(evaluate(args.expression, { module, variables: both })).toEqual(workerEntry().command);
@@ -2179,23 +2184,23 @@ describe('infra: the integrations worker (004 task 9.3, design D1, D7, D11)', ()
 
   it('exactly one replica: one run at a time is enough for now', () => {
     // At least one, because nothing from outside would start it: it has no ingress and no scale
-    // rule. At most one is a choice of capacity and not of correctness: the lease of D7 already
-    // lets several workers share the queue, so a later change can raise it.
-    const [template] = childBlocks(appBlock(containersModule(), WORKER_APP).body, 'template');
+    // rule. At most one is a choice of capacity and not of correctness: the lease of the queue
+    // already lets several workers share the queue, so a later change can raise it.
+    const [template] = childBlocks(appBlock(containersModule(), spec.app).body, 'template');
     if (template === undefined) throw new Error('the worker has no template');
     expect(attribute(template.body, 'min_replicas')?.source).toBe('1');
     expect(attribute(template.body, 'max_replicas')?.source).toBe('1');
   });
 
   it('it has 30 seconds to give its work back', () => {
-    // `integrations-worker.ts` stops by itself after 25.
-    const [template] = childBlocks(appBlock(containersModule(), WORKER_APP).body, 'template');
+    // Its process stops by itself after 25.
+    const [template] = childBlocks(appBlock(containersModule(), spec.app).body, 'template');
     if (template === undefined) throw new Error('the worker has no template');
     expect(attribute(template.body, 'termination_grace_period_seconds')?.source).toBe('30');
   });
 
   it.each(['startup_probe', 'liveness_probe'])('its %s asks /healthz of its port', (probe) => {
-    const { body } = containerOf(appBlock(containersModule(), WORKER_APP), WORKER_IDENTITY);
+    const { body } = containerOf(appBlock(containersModule(), spec.app), spec.identity);
     const probes = childBlocks(body, probe);
     expect(probes).toHaveLength(1);
     const port = plainValue(PORT_VARIABLE);
@@ -2209,18 +2214,43 @@ describe('infra: the integrations worker (004 task 9.3, design D1, D7, D11)', ()
     ]);
   });
 
-  it('it is in the environment of the API, and exists only with the secrets and the App of GitHub', () => {
+  it('it is in the environment of the API, and exists only with the secrets, and with the App of GitHub if it uses it', () => {
     const module = containersModule();
-    const worker = appBlock(module, WORKER_APP);
+    const worker = appBlock(module, spec.app);
     const environmentOf = (name: string): string | undefined =>
       attribute(appBlock(module, name).body, 'container_app_environment_id')?.source;
-    expect(environmentOf(WORKER_APP)).toBe(environmentOf(API_APP_NAME));
+    expect(environmentOf(spec.app)).toBe(environmentOf(API_APP_NAME));
     const count = (secrets: boolean, github: boolean): number =>
       instanceCount(module, worker, switches(secrets, github));
     expect(count(true, true)).toBe(1);
-    expect(count(true, false)).toBe(0);
+    expect(count(true, false)).toBe(spec.needsGithub ? 0 : 1);
     expect(count(false, true)).toBe(0);
     expect(count(false, false)).toBe(0);
+  });
+
+  it('it has the resources of the other worker', () => {
+    const module = containersModule();
+    const resourcesOf = ({ app }: WorkerInfra): (string | undefined)[] =>
+      containersOf(appBlock(module, app)).flatMap(({ body }) => [
+        attribute(body, 'cpu')?.source,
+        attribute(body, 'memory')?.source,
+      ]);
+    expect(resourcesOf(spec)).not.toContain(undefined);
+    expect(resourcesOf(spec)).toEqual(resourcesOf(INTEGRATIONS_WORKER));
+  });
+});
+
+describe('infra: what the API receives of GitHub and of the workflows (004 D2, D11; 006 D10, D11)', () => {
+  it('What each process receives: the API has the public key of the secrets and the key of the reports in every environment, and never the private key', () => {
+    const module = containersModule();
+    const api = appBlock(module, API_APP_NAME);
+    for (const github of [true, false]) {
+      const { vaultSecrets, variables } = receivedBy(module, api, 'api', switches(true, github));
+      const ofWorkflows = (values: readonly string[]): string[] =>
+        values.filter((value) => /^workflow/i.test(value));
+      expect(ofWorkflows(variables)).toEqual(Object.keys(API_WORKFLOW_SECRETS).sort());
+      expect(ofWorkflows(vaultSecrets)).toEqual(Object.values(API_WORKFLOW_SECRETS).sort());
+    }
   });
 
   it('without the App of GitHub the API is deployed and receives none of its variables, so GitHub is not available (D2)', () => {

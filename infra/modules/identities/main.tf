@@ -8,7 +8,8 @@
 # literal or a plain variable, so that the static checks see it (design D2).
 
 # D5: "One user-assigned managed identity per workload"; D19 adds the
-# orphan-marker check's (Q101) and `004` design D11 the integrations worker's.
+# orphan-marker check's (Q101), `004` design D11 the integrations worker's and
+# `006` design D1 the workflows worker's.
 locals {
   workloads = toset([
     "api",
@@ -22,6 +23,7 @@ locals {
     "rate-limit-prune",
     "orphan-marker-check",
     "integrations-worker",
+    "workflows-worker",
   ])
 
   # D5: "Key Vault Secrets User scoped to each secret it declares". One read

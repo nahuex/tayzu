@@ -212,7 +212,9 @@
         { "name": "SMTP_USERNAME", "keyVaultSecret": "smtp-username" },
         { "name": "SMTP_PASSWORD", "keyVaultSecret": "smtp-password" },
         { "name": "GITHUB_APP_CLIENT_SECRET", "keyVaultSecret": "github-app-client-secret" },
-        { "name": "GITHUB_APP_WEBHOOK_SECRET", "keyVaultSecret": "github-app-webhook-secret" }
+        { "name": "GITHUB_APP_WEBHOOK_SECRET", "keyVaultSecret": "github-app-webhook-secret" },
+        { "name": "WORKFLOW_SECRETS_PUBLIC_KEY", "keyVaultSecret": "workflow-secrets-public-key" },
+        { "name": "WORKFLOW_CALLBACK_KEY", "keyVaultSecret": "workflow-callback-key" }
       ]
     },
     "tayzu-integrations-worker": {
@@ -236,6 +238,33 @@
         { "name": "DATABASE_URL", "keyVaultSecret": "database-url" },
         { "name": "INTEGRATIONS_DATABASE_URL", "keyVaultSecret": "integrations-database-url" },
         { "name": "GITHUB_APP_PRIVATE_KEY", "keyVaultSecret": "github-app-private-key" }
+      ]
+    },
+    "tayzu-workflows-worker": {
+      "script": "start:workflows-worker",
+      "command": ["--import", "tsx", "src/workflows-worker.ts"],
+      "identity": "workflows-worker",
+      "env": [
+        { "name": "OTEL_EXPORTER_OTLP_ENDPOINT", "value": "${otlp_endpoint}" },
+        { "name": "OTEL_SERVICE_NAME", "value": "tayzu-workflows-worker" },
+        {
+          "name": "OTEL_RESOURCE_ATTRIBUTES",
+          "value": "deployment.environment.name=${environment}"
+        },
+        { "name": "AZURE_CLIENT_ID", "value": "${client_id}" },
+        { "name": "NODE_ENV", "value": "production" },
+        { "name": "PORT", "value": "3000" },
+        { "name": "CERBOS_ADDRESS", "value": "127.0.0.1:3593" },
+        { "name": "WORKFLOW_CALLBACK_BASE_URL", "value": "https://${public_host_name}" }
+      ],
+      "secrets": [
+        { "name": "DATABASE_URL", "keyVaultSecret": "database-url" },
+        { "name": "WORKFLOWS_DATABASE_URL", "keyVaultSecret": "workflows-database-url" },
+        {
+          "name": "WORKFLOW_SECRETS_PRIVATE_KEY",
+          "keyVaultSecret": "workflow-secrets-private-key"
+        },
+        { "name": "WORKFLOW_CALLBACK_KEY", "keyVaultSecret": "workflow-callback-key" }
       ]
     },
     "tayzu-otel-collector": {

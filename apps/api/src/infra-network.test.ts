@@ -77,11 +77,7 @@ import {
 } from './__fixtures__/checkov-runner.js';
 import { loadInfraTree, treeFromText, type InfraTree } from './__fixtures__/email-infra.js';
 import { attribute, childBlocks, type Expr, type HclBody } from './__fixtures__/hcl-eval.js';
-import {
-  appBlock,
-  containersModule,
-  WORKER_APP,
-} from './__fixtures__/integrations-worker-infra.js';
+import { appBlock, containersModule, WORKERS } from './__fixtures__/workers-infra.js';
 
 const POLICY = 'TAYZU_NET_006';
 
@@ -1823,12 +1819,13 @@ describe('infra: the egress reading is not vacuous (self-test over inline HCL, 0
  * `004` task 9.3 (design D1, D11): the worker calls `api.github.com` and nothing calls the worker.
  * The network does not limit the egress of the Container Apps subnet by name (`046`), so the list of
  * hosts is of the code; the database, the vault and the collector already admit that whole subnet
- * (TAYZU_NET_002, TAYZU_NET_004 and TAYZU_NET_007 above).
+ * (TAYZU_NET_002, TAYZU_NET_004 and TAYZU_NET_007 above). The workflows worker (`006` D9) calls the
+ * addresses that a tenant writes, and checks in its code that each one is public.
  */
-describe('infra: the network of the integrations worker (004 task 9.3)', () => {
+describe.each(WORKERS)('infra: the network of $app (004 task 9.3, 006 task 10.4)', ({ app }) => {
   it('What the worker can reach: the subnet of the apps, with 443, 5432 and no route that takes it away', () => {
     // The worker takes the network of its environment, the one of the API.
-    const worker = appBlock(containersModule(), WORKER_APP);
+    const worker = appBlock(containersModule(), app);
     expect(attribute(worker.body, 'container_app_environment_id')?.source).toBe(
       'azurerm_container_app_environment.this.id',
     );

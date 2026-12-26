@@ -97,12 +97,12 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 10. The worker
 
-- [ ] 10.1 The entry point: start, stop without losing work, health, and what each process receives. Verify: a stop in the
+- [x] 10.1 The entry point: start, stop without losing work, health, and what each process receives. Verify: a stop in the
       middle of a run, and "What each process receives".
-- [ ] 10.2 Cleaning. Verify: "An old run", with a fixed clock.
-- [ ] 10.3 The telemetry contract. Verify: `otel-smoke-check`, one trace for a run, and that no value of a tenant reaches it,
+- [x] 10.2 Cleaning. Verify: "An old run", with a fixed clock.
+- [x] 10.3 The telemetry contract. Verify: `otel-smoke-check`, one trace for a run, and that no value of a tenant reaches it,
       with a secret in the path of a webhook.
-- [ ] 10.4 Container App, identity, role, secrets and alert, in OpenTofu. Verify: "It does not advance", the `infra` tests
+- [x] 10.4 Container App, identity, role, secrets and alert, in OpenTofu. Verify: "It does not advance", the `infra` tests
       and Checkov with no new exception.
 
 ### 11. The pages (D14)

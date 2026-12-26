@@ -64,7 +64,7 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, describe, expect, it } from 'vitest';
 
 import { codeLines, selectedIds, SWITCH_POLICY } from './__fixtures__/infra-check-selection.js';
-import { GITHUB_SWITCH } from './__fixtures__/integrations-worker-infra.js';
+import { GITHUB_SWITCH } from './__fixtures__/workers-infra.js';
 
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
 const SCRIPT_PATH = join(repoRoot, 'scripts', 'ci', 'infra-check.sh');

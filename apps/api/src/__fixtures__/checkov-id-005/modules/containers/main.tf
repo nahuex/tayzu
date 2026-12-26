@@ -42,6 +42,15 @@ resource "azurerm_container_app" "otel_collector" {
   revision_mode                = "Single"
 }
 
+resource "azurerm_container_app" "workflows_worker" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  name                         = "tayzu-workflows-worker"
+  container_app_environment_id = "environment"
+  resource_group_name          = "rg"
+  revision_mode                = "Single"
+}
+
 resource "azurerm_container_app_job" "this" {
   for_each = var.workload_secrets_ready ? local.job_names : {}
 
@@ -60,6 +69,7 @@ resource "azurerm_role_definition" "release" {
   scope = azurerm_container_app.api[0].id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
@@ -94,6 +104,15 @@ resource "azurerm_role_assignment" "release_otel_collector" {
   count = var.workload_secrets_ready ? 1 : 0
 
   scope              = azurerm_container_app.otel_collector[0].id
+  role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id
+  principal_id       = var.release_identity_principal_id
+  principal_type     = "ServicePrincipal"
+}
+
+resource "azurerm_role_assignment" "release_workflows_worker" {
+  count = var.workload_secrets_ready ? 1 : 0
+
+  scope              = azurerm_container_app.workflows_worker[0].id
   role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id
   principal_id       = var.release_identity_principal_id
   principal_type     = "ServicePrincipal"
@@ -143,6 +162,7 @@ resource "azurerm_role_definition" "gated_job_start" {
   scope = azurerm_container_app.api[0].id
   assignable_scopes = [
     azurerm_container_app.api[0].id,
+    azurerm_container_app.workflows_worker[0].id,
     azurerm_container_app.otel_collector[0].id,
     azurerm_container_app_job.this["tayzu-migrate"].id,
     azurerm_container_app_job.this["tayzu-backfill-user-blueprint"].id,
