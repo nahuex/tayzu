@@ -1,6 +1,14 @@
 /** Reads parts of a definition. An error has the place of a problem, and never what is there. */
 import { CatalogError } from '@tayzu/catalog';
 
+/** In JSON, a null character or half of a pair: PostgreSQL stores neither. An escaped `\` is not one. */
+const NOT_STORED = /(?:^|[^\\])(?:\\\\)*\\u(?:0000|d[89a-f])/;
+
+/** Whether PostgreSQL can store `text`, which is JSON. */
+export function isStorable(text: string): boolean {
+  return !NOT_STORED.test(text);
+}
+
 export function refuse(path: string, message: string): never {
   throw new CatalogError('CATALOG_VALIDATION_FAILED', message, { issues: [{ path, message }] });
 }

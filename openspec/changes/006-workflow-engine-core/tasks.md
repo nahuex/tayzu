@@ -45,13 +45,13 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 4. The operations (D6, D12)
 
-- [ ] 4.1 Create and read, with the entity of `_workflow`. Verify: "A first workflow", and both or none when one fails.
-- [ ] 4.2 Update and versions. Verify: "Two administrators at once", and the versions that are deleted.
-- [ ] 4.3 Delete. Verify: with a run that has not ended, and without.
-- [ ] 4.4 The inputs of a trigger. Verify: "An input that is wrong", each type, and the defaults.
-- [ ] 4.5 Launch. Verify: "A member launches it", "Somebody else", "Without permissions", "Not published", "An agent
+- [x] 4.1 Create and read, with the entity of `_workflow`. Verify: "A first workflow", and both or none when one fails.
+- [x] 4.2 Update and versions. Verify: "Two administrators at once", and the versions that are deleted.
+- [x] 4.3 Delete. Verify: with a run that has not ended, and without.
+- [x] 4.4 The inputs of a trigger. Verify: "An input that is wrong", each type, and the defaults.
+- [x] 4.5 Launch. Verify: "A member launches it", "Somebody else", "Without permissions", "Not published", "An agent
       launches it", "Too many runs waiting".
-- [ ] 4.6 The lists and a run. Verify: "What a member sees of a workflow", "Another member", "A run that nobody launched".
+- [x] 4.6 The lists and a run. Verify: "What a member sees of a workflow", "Another member", "A run that nobody launched".
 - [ ] 4.7 The contract, the routes, the verification and the errors. Verify: "Without a recent verification", "Another
       organization", and the document of the contract.
 

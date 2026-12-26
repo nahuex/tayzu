@@ -14,7 +14,15 @@ import {
   TRIGGER_TYPES,
   type WorkflowNode,
 } from './nodes.js';
-import { childPath, readList, readMatch, readStructure, readText, refuse } from './read.js';
+import {
+  childPath,
+  isStorable,
+  readList,
+  readMatch,
+  readStructure,
+  readText,
+  refuse,
+} from './read.js';
 import type { ExpressionAt } from './template.js';
 
 export type { Connection } from './graph.js';
@@ -26,8 +34,6 @@ const MAX_DEPTH = 32;
 const DESCRIPTION_LENGTH = 2_000;
 const ICON_LENGTH = 64;
 
-/** In JSON, a null character or half of a pair: PostgreSQL stores neither. An escaped `\` is not one. */
-const NOT_STORED = /(?:^|[^\\])(?:\\\\)*\\u(?:0000|d[89a-f])/;
 /** `.outputs` as the first field, and the name after it when it is written. */
 const OUTPUTS = /(?<![\w\])}"?])\.outputs\b(?:\.([A-Za-z_]\w*)|\.?\["([^"\\]*)"\])?/g;
 
@@ -64,7 +70,7 @@ function readSafely(input: unknown): unknown {
   if (Buffer.byteLength(text) > WORKFLOW_LIMITS.bytes) {
     limitExceeded('workflow.maxBytes', 'The definition is too large');
   }
-  if (NOT_STORED.test(text)) refuse('', 'Has a character that cannot be stored');
+  if (!isStorable(text)) refuse('', 'Has a character that cannot be stored');
   return parseSafeInput(JSON.parse(text), { maxDepth: MAX_DEPTH });
 }
 

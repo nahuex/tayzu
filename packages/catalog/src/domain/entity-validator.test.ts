@@ -98,6 +98,15 @@ describe('"Undeclared property is rejected"', () => {
     );
   });
 
+  it('escapes its name in the JSON Pointer of the issue', () => {
+    const schema = schemaFor({ language: { type: 'string', title: { en: 'Language' } } });
+
+    expectValidationRejected(
+      () => compileEntityValidator(schema).validate({ 'a/b~c': 'red' }),
+      '/spec/properties/a~1b~0c',
+    );
+  });
+
   it('rejects it even when it is the only property given (additionalProperties: false)', () => {
     const schema = schemaFor({ language: { type: 'string', title: { en: 'Language' } } });
     const validator = compileEntityValidator(schema);

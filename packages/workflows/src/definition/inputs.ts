@@ -35,7 +35,7 @@ export interface UserInput {
 export interface UserInputs {
   readonly properties: Readonly<Record<string, UserInput>>;
   readonly required: readonly string[];
-  /** Every input, first those that the definition put in order. */
+  /** Every input, first those that the definition put in order, and then by identifier. */
   readonly order: readonly string[];
 }
 
@@ -111,6 +111,6 @@ export function readUserInputs(value: unknown, path: string): UserInputs {
   return {
     properties,
     required: readNames(structure.required, childPath(path, 'required'), properties),
-    order: [...new Set([...first, ...Object.keys(properties)])],
+    order: [...new Set([...first, ...Object.keys(properties).sort()])],
   };
 }

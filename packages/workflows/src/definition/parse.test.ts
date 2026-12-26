@@ -49,6 +49,14 @@ function expectRefused(pointer: string, value: unknown, path: string | RegExp = 
   expectInvalid(() => parseDefinition(having(pointer, value)), path);
 }
 
+it('puts in order the inputs that `order` does not name', () => {
+  // PostgreSQL does not keep the order in which they were written.
+  const text = { type: 'string' };
+  const userInputs = { properties: { zone: text, app: text, name: text }, order: ['name'] };
+  const [form] = parseDefinition(having(INPUTS, userInputs)).nodes;
+  expect(form?.config).toMatchObject({ userInputs: { order: ['name', 'app', 'zone'] } });
+});
+
 function range<T>(count: number, make: (index: number) => T): T[] {
   return Array.from({ length: count }, (_, index) => make(index));
 }
