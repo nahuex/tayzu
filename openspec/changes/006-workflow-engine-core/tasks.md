@@ -119,6 +119,6 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       and one that an event starts. Verify: `scripts/ci/e2e.sh`.
 - [x] 12.2 _(setup)_ Documentation: the ADRs of the engine, the secrets and the outbound requests, `docs/workflows/`, how to
       check a signature, the system diagram, attack surfaces, secrets, crypto inventory, retention, how to write a node.
-- [ ] 12.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and a security review. Verify: zero blocking
+- [x] 12.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and a security review. Verify: zero blocking
       findings.
 - [ ] 12.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
