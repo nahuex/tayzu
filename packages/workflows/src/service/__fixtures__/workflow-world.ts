@@ -88,6 +88,44 @@ export interface Workflows {
   getRun(context: unknown, input: unknown): Promise<Run & { readonly nodes: readonly Json[] }>;
 }
 
+interface Changed {
+  readonly createdAt: string;
+  readonly createdBy: unknown;
+  readonly updatedAt: string;
+  readonly updatedBy: unknown;
+}
+
+export interface SecretItem extends Changed {
+  readonly name: string;
+}
+
+export interface SecretList {
+  readonly items: readonly SecretItem[];
+  readonly signingKey: Changed | null;
+  readonly available: boolean;
+}
+
+/** The operations of the secrets, also with `unknown` inputs. */
+export interface WorkflowSecrets {
+  list(context: unknown, input: unknown): Promise<SecretList>;
+  set(context: unknown, input: unknown): Promise<SecretItem>;
+  delete(context: unknown, input: unknown): Promise<unknown>;
+  rotateSigningKey(context: unknown, input: unknown): Promise<{ readonly key: string }>;
+}
+
+/** A row of `workflow_secret`. */
+export interface SecretRow {
+  readonly tenant_id: string;
+  readonly kind: 'secret' | 'signing_key';
+  readonly name: string;
+  readonly key_id: string;
+  readonly wrapped_key: Buffer;
+  readonly nonce: Buffer;
+  readonly ciphertext: Buffer;
+  readonly created_by_id: string;
+  readonly updated_by_id: string;
+}
+
 export interface RunSeed {
   readonly count?: number;
   readonly state?: string;
@@ -422,6 +460,24 @@ export function openWorkflowWorld() {
       );
     },
 
+    /** `count` secrets that nobody can open: `seeded-1` and so on. */
+    async seedSecrets(tenantId: string, count: number): Promise<void> {
+      await rows(
+        `insert into workflow_secret (tenant_id, kind, name, key_id, wrapped_key, nonce, ciphertext,
+           created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+         select $1, 'secret', 'seeded-' || place, 'k', '', '', '', now(), 'user', 'u-seed', now(),
+                'user', 'u-seed' from generate_series(1, $2::integer) as place`,
+        [tenantId, count],
+      );
+    },
+
+    /** What is stored of the secrets and the signing key of a tenant. */
+    secretRows: async (tenantId: string) =>
+      (await rows(
+        `select * from workflow_secret where tenant_id = $1 order by kind, name collate "C"`,
+        [tenantId],
+      )) as unknown as readonly SecretRow[],
+
     /** Returns their ids. */
     async seedRuns(
       tenantId: string,
@@ -606,7 +662,8 @@ export type WorkflowWorld = ReturnType<typeof openWorkflowWorld>;
 
 /** One security event of the contract, by `caller`, with nothing else in it. */
 export function securityEvent(
-  name: 'changed' | 'deleted' | 'launched',
+  name:
+    'changed' | 'deleted' | 'launched' | 'secret_set' | 'secret_deleted' | 'signing_key_rotated',
   { tenantId, actor }: Caller,
 ): unknown {
   return {

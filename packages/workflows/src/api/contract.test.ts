@@ -1,7 +1,7 @@
 /**
- * Task 4.7 of 006-workflow-engine-core: the contract of the workflows and their runs (design D12). It
- * has the same parts as the contract of the integrations, and its document is
- * `openapi/workflows.openapi.json`. The operations of `workflowSecrets` come with task 7.2.
+ * Tasks 4.7 and 7.2 of 006-workflow-engine-core: the contract of the workflows, their runs and their
+ * secrets (design D12). It has the same parts as the contract of the integrations, and its document
+ * is `openapi/workflows.openapi.json`.
  */
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import { checkContract, generateOpenApiDocument, OPENAPI_DOCUMENT_PATH } from './contract.js';
 
-/** The first rows of the table of design D12: operation, method, path and high risk. */
+/** The table of design D12: operation, method, path and high risk. */
 const OPERATIONS = [
   ['workflows.list', 'get', '/v1/workflows', false],
   ['workflows.get', 'get', '/v1/workflows/{workflow}', false],
@@ -22,6 +22,10 @@ const OPERATIONS = [
   ['workflows.run', 'post', '/v1/workflows/{workflow}/runs', false],
   ['workflows.listRuns', 'get', '/v1/workflow-runs', false],
   ['workflows.getRun', 'get', '/v1/workflow-runs/{run}', false],
+  ['workflowSecrets.list', 'get', '/v1/workflow-secrets', false],
+  ['workflowSecrets.set', 'put', '/v1/workflow-secrets/{name}', true],
+  ['workflowSecrets.delete', 'delete', '/v1/workflow-secrets/{name}', true],
+  ['workflowSecrets.rotateSigningKey', 'post', '/v1/workflow-signing-key', true],
 ] as const;
 
 interface Parameter {
@@ -34,6 +38,7 @@ interface Operation {
   readonly requestBody?: {
     readonly content: Record<string, { readonly schema: { readonly properties?: object } }>;
   };
+  readonly responses?: Record<string, unknown>;
   readonly 'x-tayzu-risk'?: string;
 }
 interface Document {
@@ -60,8 +65,8 @@ function writeDocument(document: unknown): string {
   return path;
 }
 
-describe('the contract of the workflows (task 4.7, design D12)', () => {
-  it('has exactly the eight operations, with their routes, methods and risk', async () => {
+describe('the contract of the workflows (tasks 4.7 and 7.2, design D12)', () => {
+  it('has exactly the twelve operations, with their routes, methods and risk', async () => {
     const found = operationsOf(await generate()).map(({ path, method, operation }) => [
       operation.operationId,
       method,
@@ -89,7 +94,23 @@ describe('the contract of the workflows (task 4.7, design D12)', () => {
       'workflows.run': ['inputs', 'trigger', 'workflow'],
       'workflows.listRuns': ['cursor', 'pageSize', 'workflow'],
       'workflows.getRun': ['run'],
+      'workflowSecrets.list': [],
+      'workflowSecrets.set': ['name', 'value'],
+      'workflowSecrets.delete': ['name'],
+      'workflowSecrets.rotateSigningKey': [],
     });
+  });
+
+  it('no answer about a secret has a value', async () => {
+    const secrets = operationsOf(await generate()).filter(({ operation }) =>
+      operation.operationId?.startsWith('workflowSecrets.'),
+    );
+    expect(secrets).toHaveLength(4);
+    for (const { operation } of secrets) {
+      const answer = operation.responses?.['200'];
+      expect(answer, operation.operationId).toBeDefined();
+      expect(JSON.stringify(answer), operation.operationId).not.toContain('"value"');
+    }
   });
 
   it('has no body in a read or a deletion', async () => {

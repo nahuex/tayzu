@@ -78,14 +78,14 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 - [x] 7.1 Locking and opening. Verify: "A row that was moved", the signing key in the place of a secret, "Another key of the environment", and that the public key does
       not open.
-- [ ] 7.2 The operations. Verify: "Delete one that is in use", the limits, and that no answer has a value.
+- [x] 7.2 The operations. Verify: "Delete one that is in use", the limits, and that no answer has a value.
 - [x] 7.3 In a webhook. Verify: "Use a secret", "The receiver sends it back".
 
 ### 8. Reports (D10)
 
 - [x] 8.1 The token. Verify: "A token that is not good", for each field of it.
-- [ ] 8.2 The route and its context. Verify: an organization that is being deleted, "Without a token", "Too many requests", and the list of public routes.
-- [ ] 8.3 The asynchronous webhook. Verify: "It reports a success", "It never reports", "It reports twice", "A report sends it
+- [x] 8.2 The route and its context. Verify: an organization that is being deleted, "Without a token", "Too many requests", and the list of public routes.
+- [x] 8.3 The asynchronous webhook. Verify: "It reports a success", "It never reports", "It reports twice", "A report sends it
       back", and one that arrives before the node waits.
 
 ### 9. The other triggers (D5)

@@ -83,6 +83,7 @@ export async function createAppFromEnv(env: Env): Promise<App> {
         'hops' in config.trustProxy ? createTrustProxy(config.trustProxy) : config.trustProxy,
       ...(config.sso === undefined ? {} : { sso: config.sso }),
       ...(config.github === undefined ? {} : { github: { config: config.github } }),
+      ...(config.workflowKeys === undefined ? {} : { workflows: { keys: config.workflowKeys } }),
       // One configured pre-auth budget covers sign-in and two-factor verification (D20);
       // password checks have their own budget (Q52).
       preAuthRateLimit: {

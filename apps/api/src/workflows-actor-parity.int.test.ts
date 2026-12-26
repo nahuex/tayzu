@@ -1,6 +1,7 @@
 /**
- * Task 4.7 of 006-workflow-engine-core: the parity of actors for the workflows (design D12, root
- * `CLAUDE.md` "Same path for humans and agents"), as `integrations-actor-parity.int.test.ts`.
+ * Tasks 4.7 and 7.2 of 006-workflow-engine-core: the parity of actors for the workflows and their
+ * secrets (design D12, root `CLAUDE.md` "Same path for humans and agents"), as `integrations-actor-
+ * parity.int.test.ts`.
  *
  * The matrix calls the router in process, because every machine credential is a `member` today (002
  * Q28). `workflows.http.int.test.ts` has the real tokens.
@@ -10,6 +11,7 @@ import {
   openWorkflowWorld,
   simple,
   type Workflows,
+  type WorkflowSecrets,
   type WorkflowWorld,
 } from '../../../packages/workflows/src/service/__fixtures__/workflow-world.js';
 import { randomUUID } from 'node:crypto';
@@ -18,12 +20,20 @@ import { isDeepStrictEqual } from 'node:util';
 import { createRouterClient } from '@orpc/server';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { authz } from '../../../packages/catalog/src/service/__fixtures__/authz-test-helpers.js';
 import { createWorkflowRouter } from '../../../packages/workflows/src/api/router.js';
+import { createWorkflowSecretService } from '../../../packages/workflows/src/service/workflow-secrets.js';
 import type { WorkflowService } from '../../../packages/workflows/src/service/workflows.js';
+import { workflowKeys } from './__fixtures__/workflow-keys.js';
 
-type Operations = {
-  readonly [Name in keyof Workflows]: (input: unknown) => ReturnType<Workflows[Name]>;
-};
+type Called<Service extends Record<keyof Service, (context: unknown, input: unknown) => unknown>> =
+  {
+    readonly [Name in keyof Service]: (input: unknown) => ReturnType<Service[Name]>;
+  };
+interface Operations {
+  readonly workflows: Called<Workflows>;
+  readonly workflowSecrets: Called<WorkflowSecrets>;
+}
 type Kind = 'user' | 'agent' | 'integration';
 type Role = 'admin' | 'member';
 
@@ -33,6 +43,9 @@ const OPEN_FORM = {
   permissions: { roles: ['member'] },
   userInputs: { properties: { count: { type: 'integer', default: 2 } } },
 };
+
+const { secrets: secretsKey } = workflowKeys();
+const VALUE = 'a value only for this test';
 
 let world: WorkflowWorld;
 
@@ -47,16 +60,21 @@ afterAll(async () => {
 function operationsAs(caller: object): Operations {
   const router = createWorkflowRouter({
     workflows: world.service() as unknown as WorkflowService,
+    secrets: createWorkflowSecretService({ pool: world.pool, authz, secretsKey }),
   });
   const client = createRouterClient(router, { context: { ...caller } });
-  return client.workflows as unknown as Operations;
+  return client as unknown as Operations;
 }
 
 /** The same calls, in the same state, for an actor in its own tenant. */
 async function resultsFor(kind: Kind, role: Role): Promise<Record<string, unknown>> {
   const { tenantId } = await world.openTenant();
   const actor = { type: kind, id: `${kind}-${randomUUID()}` };
-  const operations = operationsAs({ tenantId, actor, principal: { roles: [role], teams: [] } });
+  const { workflows: operations, workflowSecrets: secrets } = operationsAs({
+    tenantId,
+    actor,
+    principal: { roles: [role], teams: [] },
+  });
   await world.seedWorkflows(tenantId, simple('open', OPEN_FORM), simple('closed'));
   const [othersRun] = await world.seedRuns(tenantId, 'closed', {
     launchedBy: { type: 'user', id: 'u-other' },
@@ -78,6 +96,7 @@ async function resultsFor(kind: Kind, role: Role): Promise<Record<string, unknow
     return JSON.parse(
       text
         .replaceAll(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g, '<id>')
+        .replaceAll(/whsec_[A-Za-z0-9+/=]+/g, '<key>')
         .replaceAll(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, '<time>'),
     ) as unknown;
   }
@@ -108,7 +127,15 @@ async function resultsFor(kind: Kind, role: Role): Promise<Record<string, unknow
     getRunMissing: await resultOf(operations.getRun({ run: randomUUID() })),
     deleteInUse: await resultOf(operations.delete({ workflow: 'open' })),
     delete: await resultOf(operations.delete({ workflow: 'made' })),
+    setSecret: await resultOf(secrets.set({ name: 'made', value: VALUE })),
+    replaceSecret: await resultOf(secrets.set({ name: 'DEPLOY', value: VALUE })),
+    setSecretShort: await resultOf(secrets.set({ name: 'short', value: 'short-7' })),
+    rotateSigningKey: await resultOf(secrets.rotateSigningKey({})),
+    listSecrets: await resultOf(secrets.list({})),
+    deleteSecret: await resultOf(secrets.delete({ name: 'made' })),
+    deleteSecretMissing: await resultOf(secrets.delete({ name: 'missing' })),
   };
+  expect(JSON.stringify(results)).not.toContain(VALUE);
   const { workflows, runs } = await world.stored(tenantId);
   const own = runs.find((run) => run['launched_by_id'] === actor.id);
   return {
@@ -116,15 +143,16 @@ async function resultsFor(kind: Kind, role: Role): Promise<Record<string, unknow
     getRun: await resultOf(operations.getRun({ run: own?.['id'] })),
     storedWorkflows: workflows.map(({ identifier, version }) => [identifier, version]),
     storedCallerIsActor: own?.['launched_by_type'] === kind,
+    storedSecrets: (await world.secretRows(tenantId)).map((row) => [row.kind, row.name]),
   };
 }
 
 const NOT_FOUND = { code: 'CATALOG_NOT_FOUND', status: 404 };
 const FORBIDDEN = { code: 'AUTH_FORBIDDEN' };
 
-describe('every actor gets the same results (task 4.7)', () => {
+describe('every actor gets the same results (tasks 4.7 and 7.2)', () => {
   it.each(MACHINES)(
-    '%s as an administrator: the eight operations',
+    '%s as an administrator: every operation',
     async (kind) => {
       const person = await resultsFor('user', 'admin');
       expect(person).toMatchObject({
@@ -167,8 +195,30 @@ describe('every actor gets the same results (task 4.7)', () => {
           ['open', 2],
         ],
         storedCallerIsActor: true,
+        setSecret: { value: { name: 'made', createdBy: '<caller>', updatedBy: '<caller>' } },
+        replaceSecret: {
+          value: { name: 'DEPLOY', createdBy: { id: 'u-seed' }, updatedBy: '<caller>' },
+        },
+        setSecretShort: { code: 'CATALOG_VALIDATION_FAILED', status: 400 },
+        rotateSigningKey: { value: { key: '<key>' } },
+        listSecrets: {
+          value: {
+            items: expect.arrayContaining([
+              expect.objectContaining({ name: 'DEPLOY' }),
+              expect.objectContaining({ name: 'made' }),
+            ]) as unknown,
+            signingKey: { createdBy: '<caller>' },
+            available: true,
+          },
+        },
+        deleteSecretMissing: NOT_FOUND,
+        storedSecrets: [
+          ['secret', 'DEPLOY'],
+          ['signing_key', 'default'],
+        ],
       });
       expect(person['delete']).toEqual({});
+      expect(person['deleteSecret']).toEqual({});
       expect(await resultsFor(kind, 'admin')).toEqual(person);
     },
     60_000,
@@ -201,6 +251,13 @@ describe('every actor gets the same results (task 4.7)', () => {
           ['open', 1],
         ],
         storedCallerIsActor: true,
+        setSecret: FORBIDDEN,
+        replaceSecret: FORBIDDEN,
+        rotateSigningKey: FORBIDDEN,
+        listSecrets: FORBIDDEN,
+        deleteSecret: FORBIDDEN,
+        deleteSecretMissing: FORBIDDEN,
+        storedSecrets: [['secret', 'DEPLOY']],
       });
       expect(await resultsFor(kind, 'member')).toEqual(person);
     },

@@ -5,15 +5,18 @@
 import { implement } from '@orpc/server';
 import { withApiErrors } from '@tayzu/catalog/pipeline';
 
+import type { WorkflowSecretService } from '../service/workflow-secrets.js';
 import type { WorkflowService } from '../service/workflows.js';
 import { workflowsContract } from './contract-definition.js';
 
 export interface WorkflowRouterServices {
   readonly workflows: WorkflowService;
+  readonly secrets: WorkflowSecretService;
 }
 
-export function createWorkflowRouter({ workflows: service }: WorkflowRouterServices) {
-  const os = implement(workflowsContract).$context<Record<string, unknown>>().workflows;
+export function createWorkflowRouter({ workflows: service, secrets }: WorkflowRouterServices) {
+  const { workflows: os, workflowSecrets: osSecrets } =
+    implement(workflowsContract).$context<Record<string, unknown>>();
 
   return {
     workflows: {
@@ -36,6 +39,20 @@ export function createWorkflowRouter({ workflows: service }: WorkflowRouterServi
       ),
       getRun: os.getRun.handler(({ context, input }) =>
         withApiErrors(() => service.getRun(context, input)),
+      ),
+    },
+    workflowSecrets: {
+      list: osSecrets.list.handler(({ context, input }) =>
+        withApiErrors(() => secrets.list(context, input)),
+      ),
+      set: osSecrets.set.handler(({ context, input }) =>
+        withApiErrors(() => secrets.set(context, input)),
+      ),
+      delete: osSecrets.delete.handler(({ context, input }) =>
+        withApiErrors(() => secrets.delete(context, input)),
+      ),
+      rotateSigningKey: osSecrets.rotateSigningKey.handler(({ context, input }) =>
+        withApiErrors(() => secrets.rotateSigningKey(context, input)),
       ),
     },
   };

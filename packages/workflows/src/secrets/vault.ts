@@ -29,6 +29,9 @@ export interface SecretPlace {
   readonly name: string;
 }
 
+/** The only name of its kind. */
+export const SIGNING_KEY_NAME = 'default';
+
 export interface LockedSecret {
   /** Of the key of the environment that opens `wrappedKey`. */
   readonly keyId: string;

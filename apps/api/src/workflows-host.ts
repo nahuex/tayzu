@@ -3,13 +3,18 @@ import { createBlueprintService } from '@tayzu/catalog';
 import { createJqRunner } from '@tayzu/expressions';
 import {
   createWorkflowRouter,
+  createWorkflowSecretService,
   createWorkflowService,
+  type WorkflowApiKeys,
   type WorkflowServiceOptions,
 } from '@tayzu/workflows';
 
-export type WorkflowsHostOptions = Pick<WorkflowServiceOptions, 'pool' | 'authz'>;
+export interface WorkflowsHostOptions extends Pick<WorkflowServiceOptions, 'pool' | 'authz'> {
+  /** Without them, no secret can be saved. */
+  readonly keys?: WorkflowApiKeys | undefined;
+}
 
-export function createWorkflowsHost({ pool, authz }: WorkflowsHostOptions) {
+export function createWorkflowsHost({ pool, authz, keys }: WorkflowsHostOptions) {
   const jq = createJqRunner();
   const workflows = createWorkflowService({
     pool,
@@ -17,8 +22,10 @@ export function createWorkflowsHost({ pool, authz }: WorkflowsHostOptions) {
     jq,
     blueprints: createBlueprintService({ pool, authz }),
   });
+  const secretsKey = keys?.secrets ?? null;
+  const secrets = createWorkflowSecretService({ pool, authz, secretsKey });
   return {
-    router: createWorkflowRouter({ workflows }),
+    router: createWorkflowRouter({ workflows, secrets }),
     /** Ends the thread that compiles the expressions of a definition. */
     close: () => jq.close(),
   };

@@ -92,6 +92,19 @@ const runDetailSchema = runSummarySchema.extend({
   nodes: z.array(nodeRunSchema),
 });
 
+const personSchema = z.strictObject({ type: z.string(), id: z.string() });
+
+const secretDatesSchema = z.strictObject({
+  createdAt: z.string(),
+  createdBy: personSchema,
+  updatedAt: z.string(),
+  updatedBy: personSchema,
+});
+
+const secretSummarySchema = secretDatesSchema.extend({ name: z.string() });
+
+const secretInputSchema = z.strictObject({ name: z.string() });
+
 const workflowInputSchema = z.strictObject({ workflow: z.string() });
 
 export const workflowsContract = oc.router({
@@ -139,6 +152,33 @@ export const workflowsContract = oc.router({
       .route({ method: 'GET', path: '/v1/workflow-runs/{run}' })
       .input(z.strictObject({ run: z.string() }))
       .output(runDetailSchema),
+  },
+  workflowSecrets: {
+    list: oc
+      .route({ method: 'GET', path: '/v1/workflow-secrets' })
+      .input(z.strictObject({}))
+      .output(
+        z.strictObject({
+          items: z.array(secretSummarySchema),
+          /** Null when the requests go without a signature. */
+          signingKey: secretDatesSchema.nullable(),
+          /** False in an environment that cannot save them. */
+          available: z.boolean(),
+        }),
+      ),
+    set: oc
+      .route({ method: 'PUT', path: '/v1/workflow-secrets/{name}', spec: markHighRisk })
+      .input(secretInputSchema.extend({ value: z.string() }))
+      .output(secretSummarySchema),
+    delete: oc
+      .route({ method: 'DELETE', path: '/v1/workflow-secrets/{name}', spec: markHighRisk })
+      .input(secretInputSchema)
+      .output(z.void()),
+    /** The only answer that has the key. */
+    rotateSigningKey: oc
+      .route({ method: 'POST', path: '/v1/workflow-signing-key', spec: markHighRisk })
+      .input(z.strictObject({}))
+      .output(z.strictObject({ key: z.string() })),
   },
 });
 

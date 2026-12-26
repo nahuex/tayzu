@@ -10,6 +10,7 @@ import { isAbsolute, join } from 'node:path';
 
 import { RATE_LIMIT_PRUNE_AGE_SECONDS, validateRecipient } from '@tayzu/auth';
 import { parseGithubConfig, type GithubConfig } from '@tayzu/integrations';
+import { parseWorkflowApiKeys, type WorkflowApiKeys } from '@tayzu/workflows';
 
 import { parseAuthSecrets, type AuthSecret } from './auth-secrets.js';
 import { TEST_TRUST_PROXY } from './trust-proxy.js';
@@ -54,6 +55,8 @@ export interface Config {
   };
   /** The GitHub App (004 D2): all of its variables, or undefined when none is set. */
   readonly github?: GithubConfig;
+  /** The keys of the workflows (006 D10, D11): all of them, or undefined when none is set. */
+  readonly workflowKeys?: WorkflowApiKeys;
   /** Pre-auth sign-in limit (D20); window in seconds. Enabled by default (Q39). */
   readonly preAuthSignInRateLimit: { readonly max: number; readonly window: number };
   /** Pre-auth password-check limit (Q52); window in seconds. Enabled by default (Q39). */
@@ -727,6 +730,7 @@ export function loadConfig(env: Env): Config {
       defaults,
     );
   const github = parseGithubConfig(env);
+  const workflowKeys = parseWorkflowApiKeys(env);
   const bodyLimit = optionalPositiveInt(env, 'BODY_LIMIT_BYTES') ?? DEFAULT_BODY_LIMIT_BYTES;
   const credentialCap = optionalPositiveInt(env, 'CREDENTIAL_CAP') ?? DEFAULT_CREDENTIAL_CAP;
   const serviceAccountCap =
@@ -749,6 +753,7 @@ export function loadConfig(env: Env): Config {
     emailDisabledTenantIds: loadEmailDisabledTenantIds(env),
     ...(sso === undefined ? {} : { sso }),
     ...(github === null ? {} : { github }),
+    ...(workflowKeys === null ? {} : { workflowKeys }),
     preAuthSignInRateLimit: { max: signIn.max, window: signIn.windowSeconds },
     preAuthPasswordCheckRateLimit: { max: passwordCheck.max, window: passwordCheck.windowSeconds },
     rateLimit: { max: perPrincipal.max, timeWindowMs: perPrincipal.windowSeconds * 1000 },

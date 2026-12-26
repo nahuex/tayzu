@@ -79,6 +79,11 @@ export const PUBLIC_ROUTE_ALLOWLIST: readonly PublicRoute[] = [
     path: '/v1/integrations/github/webhook',
     reason: 'GitHub webhook: authenticated by its HMAC signature over the raw body (004 D6).',
   },
+  {
+    method: 'POST',
+    path: '/v1/workflow-callbacks',
+    reason: 'report of a webhook: authenticated by the token of one node of one run (006 D10).',
+  },
   // 003 D9 (Q39): the web build's routes, registered only with `WEB_DIST_DIR`.
   {
     method: 'GET',

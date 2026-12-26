@@ -1,8 +1,9 @@
 /**
- * Task 4.7 of 006-workflow-engine-core: the operations of the workflows over HTTP (design D12), with
- * real sessions, the real Cerbos and the real database. They cover "Without a recent verification"
- * and "Another organization" of `specs/auth-and-rbac/spec.md`, and the errors that only these
- * operations have. The rest of each operation is tested in `packages/workflows/src/service`.
+ * Tasks 4.7 and 7.2 of 006-workflow-engine-core: the operations of the workflows and of their
+ * secrets over HTTP (design D12), with real sessions, the real Cerbos and the real database. They
+ * cover "Without a recent verification" and "Another organization" of `specs/auth-and-
+ * rbac/spec.md`, and the errors that only these operations have. The rest of each operation is
+ * tested in `packages/workflows/src/service`.
  */
 // Import order is load-bearing: it registers the telemetry before the instruments are created.
 import {
@@ -24,6 +25,7 @@ import { simple } from '../../../packages/workflows/src/service/__fixtures__/wor
 import { csrfHeaders } from './__fixtures__/csrf.js';
 import { testEmailOptions } from './__fixtures__/email-options.js';
 import { harnessPools } from './__fixtures__/pools.js';
+import { workflowKeys } from './__fixtures__/workflow-keys.js';
 
 /** Every member may launch it. */
 const FORM = {
@@ -40,6 +42,7 @@ beforeAll(async () => {
     mountIdentityRoutes: true,
     identityTokenHmacSecret: 'mount-wiring-test-only-secret-0123456789-abcdef',
     email: testEmailOptions(),
+    workflows: { keys: workflowKeys() },
   });
 }, 120_000);
 afterAll(async () => {
@@ -68,6 +71,19 @@ function requestsFor(workflow: string, run: string = randomUUID()) {
   } satisfies Record<string, Request>;
 }
 
+const VALUE = 'a value only for this test';
+
+/** One valid request for each operation of the secrets. */
+function secretRequestsFor(name: string) {
+  const url = `/v1/workflow-secrets/${name}`;
+  return {
+    list: { method: 'GET', url: '/v1/workflow-secrets' },
+    set: { method: 'PUT', url, body: { value: VALUE } },
+    delete: { method: 'DELETE', url },
+    rotateSigningKey: { method: 'POST', url: '/v1/workflow-signing-key', body: {} },
+  } satisfies Record<string, Request>;
+}
+
 const newName = () => `w-${randomUUID()}`;
 const outcome = ({ status, json }: Answer) => ({ status, code: json['code'] });
 
@@ -89,6 +105,16 @@ async function rowsOf(table: 'workflow' | 'workflow_run', { tenantId }: Person) 
   const { authPool: owner } = await harnessPools();
   const { rows } = await owner.query<Record<string, unknown>>(
     `select * from ${table} where tenant_id = $1 order by id`,
+    [tenantId],
+  );
+  return rows;
+}
+
+/** The secrets and the signing key, as they are stored. */
+async function secretRowsOf({ tenantId }: Person) {
+  const { authPool: owner } = await harnessPools();
+  const { rows } = await owner.query<Record<string, unknown>>(
+    'select * from workflow_secret where tenant_id = $1 order by kind, name',
     [tenantId],
   );
   return rows;
@@ -187,11 +213,121 @@ describe('the workflows over HTTP (task 4.7)', () => {
   }, 60_000);
 
   it('nobody without a credential reaches them', async () => {
-    for (const [name, request] of Object.entries(requestsFor(newName()))) {
+    const requests = [
+      ...Object.entries(requestsFor(newName())),
+      ...Object.entries(secretRequestsFor('DEPLOY')),
+    ];
+    for (const [name, request] of requests) {
       const answer = await api.send({ cookie: '' }, request);
       expect(outcome(answer), name).toEqual({ status: 401, code: 'CATALOG_CONTEXT_REQUIRED' });
     }
   });
+});
+
+describe('the secrets over HTTP (task 7.2)', () => {
+  it('an administrator sets, lists and deletes one, and no answer has its value', async () => {
+    const admin = await api.newAdmin();
+    const requests = secretRequestsFor('DEPLOY');
+
+    const set = expectOk(await api.send(admin, requests.set));
+    expect(set.json).toMatchObject({
+      name: 'DEPLOY',
+      createdBy: { type: 'user', id: admin.userId },
+    });
+    const listed = expectOk(await api.send(admin, requests.list));
+    expect(listed.json).toEqual({ items: [set.json], signingKey: null, available: true });
+    const stored = await secretRowsOf(admin);
+    expect(stored).toMatchObject([{ kind: 'secret', name: 'DEPLOY' }]);
+    expect((stored[0]?.['ciphertext'] as Buffer).includes(VALUE)).toBe(false);
+
+    const removed = expectOk(await api.send(admin, requests.delete));
+    for (const { body } of [set, listed, removed]) expect(body).not.toContain(VALUE);
+    expect(await secretRowsOf(admin)).toEqual([]);
+  }, 60_000);
+
+  it('an administrator asks for a signing key, that is shown once', async () => {
+    const admin = await api.newAdmin();
+    const { rotateSigningKey, list } = secretRequestsFor('DEPLOY');
+    const { json } = expectOk(await api.send(admin, rotateSigningKey));
+    expect(json).toEqual({ key: expect.stringMatching(/^whsec_/) as string });
+    const listed = expectOk(await api.send(admin, list));
+    expect(listed.json).toMatchObject({ signingKey: { createdBy: { id: admin.userId } } });
+    expect(listed.body).not.toContain(json['key']);
+  }, 60_000);
+
+  it('a value that is refused is not in the answer', async () => {
+    const admin = await api.newAdmin();
+    const { set } = secretRequestsFor('DEPLOY');
+    const answer = await api.send(admin, { ...set, body: { value: 'short-7' } });
+    expect(outcome(answer)).toEqual({ status: 400, code: 'CATALOG_VALIDATION_FAILED' });
+    expect(answer.json).toMatchObject({ data: { issues: [{ path: '/value' }] } });
+    expect(answer.body).not.toContain('short-7');
+  }, 60_000);
+
+  it('WORKFLOW_IN_USE is a 409 that says which workflow', async () => {
+    const admin = await api.newAdmin();
+    const requests = secretRequestsFor('DEPLOY');
+    expectOk(await api.send(admin, requests.set));
+    const name = newName();
+    const definition = simple(name);
+    const nodes = (definition['nodes'] as { identifier: string; config: object }[]).map((node) =>
+      node.identifier === 'hook'
+        ? { ...node, config: { ...node.config, body: '{{ .secrets.DEPLOY }}' } }
+        : node,
+    );
+    const body = { definition: { ...definition, nodes } };
+    expectOk(await api.send(admin, { ...requestsFor(name).create, body }));
+
+    const answer = await api.send(admin, requests.delete);
+    expect(outcome(answer)).toEqual({ status: 409, code: 'WORKFLOW_IN_USE' });
+    expect(answer.json).toMatchObject({
+      data: { details: { reason: 'secret_in_use', workflow: name } },
+    });
+    expect(await secretRowsOf(admin)).toHaveLength(1);
+  }, 60_000);
+
+  it('A member: each operation fails with AUTH_FORBIDDEN', async () => {
+    const admin = await api.newAdmin();
+    const member = await api.newMember(admin);
+    for (const [name, request] of Object.entries(secretRequestsFor('DEPLOY'))) {
+      expect(outcome(await api.send(member, request)), name).toEqual(FORBIDDEN);
+    }
+    expect(await secretRowsOf(admin)).toEqual([]);
+  }, 60_000);
+
+  it('Without a recent verification: writing asks for it again, and reading does not', async () => {
+    const admin = await api.newAdmin();
+    const requests = secretRequestsFor('DEPLOY');
+    expectOk(await api.send(admin, requests.set));
+    const before = await secretRowsOf(admin);
+    await api.ageVerification(admin, 10);
+
+    for (const name of ['set', 'delete', 'rotateSigningKey'] as const) {
+      expect(outcome(await api.send(admin, requests[name])), name).toEqual({
+        status: 403,
+        code: 'AUTH_STEP_UP_REQUIRED',
+      });
+    }
+    expect(await secretRowsOf(admin)).toEqual(before);
+    expectOk(await api.send(admin, requests.list));
+  }, 60_000);
+
+  it('Another organization: its secret is exactly as one that does not exist', async () => {
+    const [admin, other] = [await api.newAdmin(), await api.newAdmin()];
+    const theirs = secretRequestsFor('THEIRS');
+    expectOk(await api.send(other, theirs.set));
+    const before = await secretRowsOf(other);
+
+    const answer = await api.send(admin, theirs.delete);
+    const missing = await api.send(admin, secretRequestsFor('MISSING').delete);
+    expect(outcome(answer)).toEqual({ status: 404, code: 'CATALOG_NOT_FOUND' });
+    expect({ status: answer.status, body: answer.body }).toEqual({
+      status: missing.status,
+      body: missing.body,
+    });
+    expect(expectOk(await api.send(admin, theirs.list)).json).toMatchObject({ items: [] });
+    expect(await secretRowsOf(other)).toEqual(before);
+  }, 60_000);
 });
 
 describe('Without a recent verification (spec, task 4.7)', () => {
@@ -330,8 +466,13 @@ describe('the token of a machine (task 4.7)', () => {
     expect(expectOk(await api.send(machine, getRun)).json).toMatchObject(launched.json);
 
     // Never a step-up: that is only for people.
-    for (const request of [requestsFor(newName()).create, requests.update, requests.delete]) {
-      expect(outcome(await api.send(machine, request)), request.method).toEqual(FORBIDDEN);
+    for (const request of [
+      requestsFor(newName()).create,
+      requests.update,
+      requests.delete,
+      ...Object.values(secretRequestsFor('DEPLOY')),
+    ]) {
+      expect(outcome(await api.send(machine, request)), request.url).toEqual(FORBIDDEN);
     }
     expect(await rowsOf('workflow', admin)).toMatchObject([{ identifier: name, version: 1 }]);
   }, 60_000);
