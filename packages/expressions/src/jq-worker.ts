@@ -38,7 +38,7 @@ const MAX_BYTES = 128 * 1024 * 1024;
 
 interface Memory {
   readonly buffer: ArrayBuffer;
-  grow(this: Memory, pages: number): number;
+  grow: (this: Memory, pages: number) => number;
 }
 
 /** The module asks for more memory with `grow`, and ends when it gets none. */
