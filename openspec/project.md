@@ -371,7 +371,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `003-catalog-ui-core` | Catalog UI core: the web app shell (navigation, blueprint sidebar, light and dark theme), every authentication page, i18n (en, es), the per-blueprint catalog table (schema columns, keyset pagination, meta-field sort), the entity page (Details and Related tabs) and a minimal server-side search; page layouts, saved views, branding, banner, icons and enum colors moved to `047` (decision D13) | 001, 002 |
 | `004-integrations-sdk-core` | Integrations SDK ("Ocean" in TypeScript): the adapter framework, the jq mapping, full sync and live events, the Integrations page, and the basic GitHub adapter (repositories, pull requests, teams); the rest of GitHub moved to `054` (decision D20) | 001, 002 |
 | `005-search-and-query` | Unified search & query engine | 001, 002, 003 |
-| `006-workflow-engine-core` | Workflow graph engine (unified triggers/actions/conditions/input) | 001, 002, 005 |
+| `006-workflow-engine-core` | Workflow graph engine: versions, the manual, event and schedule triggers, the webhook, entity and condition nodes, runs, secrets, and a minimal page; approvals and composition moved to `055` (decision D21) | 001, 002, 005 |
 | `007-workflow-runs-and-execution` | Workflow run management & execution observability | 006 |
 | `008-workflow-canvas` | Visual workflow canvas (React Flow) + JSON editor | 006, 007 |
 | `009-workflow-ai-authoring` | AI-assisted workflow authoring | 006, 008 |
@@ -420,6 +420,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `052-full-text-search` | Full-text search: search inside the properties of every blueprint, with its indexes, the choice of indexed blueprints, and the replacement of the minimal search of `003` (decision D18); runs on demand after `005` | 005 |
 | `053-teams-and-membership` | Teams and membership: create, rename and delete teams, and put people in them, in the organization settings and the API, so that "My teams" and team ownership work (decision D19) | 043, 005 |
 | `054-integrations-github-depth` | GitHub in depth: files, README and CODEOWNERS, monorepos, issues and workflows, several accounts, incremental sync, relations by search and the flags for related entities, reusable custom authentication, and the lock of a service by a status check (decision D20) | 004 |
+| `055-workflow-approvals-and-composition` | Workflow approvals and composition: the node that waits for a person's approval, starting GitHub Actions, workflows that call others, the trigger for the end of a run, and launch permissions that depend on data (decision D21) | 004, 006 |
 
 **Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27, 2026-11-30 and 2026-12-21):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
@@ -571,3 +572,7 @@ dependency chain, not its position in the table.
   a change. `004-integrations-sdk-core` keeps the framework, the mapping, the sync, the live events and
   basic GitHub, so that real data arrives first. A new change, `054-integrations-github-depth` (a new id,
   not a renumbering), has the rest and runs when it is prioritized; `021`, `022` and `023` need only `004`.
+- **D21. `006` is split in two: approved (2026-12-26, `006` Q1).** The scope of `006` is over the size of
+  a change. `006-workflow-engine-core` keeps the engine, three triggers, the webhook, entity and condition
+  nodes, the secrets and a minimal page. A new change, `055-workflow-approvals-and-composition` (a new id,
+  not a renumbering), has the rest and runs right after it. `006` itself runs after `004`.

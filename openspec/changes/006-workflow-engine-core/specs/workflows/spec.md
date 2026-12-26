@@ -1,0 +1,373 @@
+# Delta spec: workflows
+
+## ADDED Requirements
+
+### Requirement: An administrator defines a workflow as a graph
+
+The system MUST store a workflow as nodes and connections, in the JSON structure of the design. It MUST reject, at its
+place in the document, whatever it does not support, a cycle, a node that no trigger reaches, an expression that does
+not compile, and a name that does not exist. It MUST NOT ignore anything in silence.
+
+#### Scenario: A first workflow
+
+- **WHEN** an administrator saves a workflow with a manual trigger, a condition and two actions
+- **THEN** it exists with version 1, and an entity of `_workflow` has its title and its owner team
+
+#### Scenario: A node that is not supported
+
+- **WHEN** the definition has a node of type `INPUT`
+- **THEN** it fails with an error at the `type` of that node that says it is not supported, and nothing is stored
+
+#### Scenario: A cycle
+
+- **WHEN** a connection goes back to a node that comes before
+- **THEN** it fails with an error at that connection
+
+#### Scenario: A node that nothing reaches
+
+- **WHEN** a node has no path from a trigger
+- **THEN** it fails with an error at that node
+
+#### Scenario: A name that does not exist
+
+- **WHEN** a node names a blueprint, a secret or the output of a node that is not before it
+- **THEN** it fails with an error at that name
+
+#### Scenario: Over a limit
+
+- **WHEN** a definition has more nodes, connections, triggers, expressions or bytes than the limits
+- **THEN** it fails with `CATALOG_LIMIT_EXCEEDED` before anything is compiled
+
+### Requirement: Every save is a version
+
+A save MUST create a version that never changes. It MUST name the version it is based on. A run MUST keep its version
+until it ends.
+
+#### Scenario: Two administrators at once
+
+- **GIVEN** two administrators who opened version 3
+- **WHEN** both save
+- **THEN** the first makes version 4, and the second fails with `CATALOG_VERSION_CONFLICT`
+
+#### Scenario: A change during a run
+
+- **GIVEN** a run of version 3 that waits for a report
+- **WHEN** version 4 removes the next node, and the report arrives
+- **THEN** the run continues with the nodes of version 3
+
+### Requirement: A person launches a workflow
+
+The system MUST let whoever a manual trigger allows launch it with inputs, and MUST check them before it creates the run.
+Without permissions in the trigger, only administrators MAY. A trigger that the caller may not launch MUST look as if it
+did not exist. People and agents MUST use the same operation with the same checks.
+
+#### Scenario: A member launches it
+
+- **GIVEN** a trigger that allows the team `payments`
+- **WHEN** a member of that team launches it with valid inputs
+- **THEN** a run exists, launched by them, and it executes
+
+#### Scenario: Somebody else
+
+- **WHEN** a member who is not in that team launches it
+- **THEN** it fails with `CATALOG_NOT_FOUND`, and their list does not have it
+
+#### Scenario: Without permissions
+
+- **GIVEN** a trigger that says nothing about permissions
+- **WHEN** a member launches it
+- **THEN** it fails with `CATALOG_NOT_FOUND`
+
+#### Scenario: An input that is wrong
+
+- **WHEN** an input is missing, unknown, of another type, or names an entity that does not exist
+- **THEN** it fails with `WORKFLOW_INPUT_INVALID` at that input, and there is no run
+
+#### Scenario: Not published
+
+- **GIVEN** a trigger with `published: false`
+- **WHEN** an administrator launches it
+- **THEN** it fails and there is no run
+
+#### Scenario: An agent launches it
+
+- **GIVEN** a person and an agent with the same roles and teams
+- **WHEN** each launches the same workflow
+- **THEN** both get the same answer, and each run says who launched it
+
+#### Scenario: Too many runs waiting
+
+- **GIVEN** 1,000 runs waiting in the organization
+- **WHEN** somebody launches a workflow
+- **THEN** it fails with `WORKFLOW_QUEUE_FULL`
+
+### Requirement: A change in the catalog starts a workflow
+
+The system MUST start one run for each published event trigger whose blueprint, kind of change and conditions match a
+change in the catalog, exactly once. Changes of other blueprints and from before the trigger existed MUST NOT start one.
+
+#### Scenario: An entity changes
+
+- **GIVEN** a trigger for updates of `service` with the condition that `tier` changed
+- **WHEN** somebody changes the `tier` of a service
+- **THEN** one run starts, with the entity before and after the change
+
+#### Scenario: The condition is not met
+
+- **WHEN** another property of that service changes
+- **THEN** no run starts
+
+#### Scenario: A worker that dies while it reads events
+
+- **GIVEN** ten events that match
+- **WHEN** the worker dies in the middle and another continues
+- **THEN** there are ten runs, one for each event
+
+#### Scenario: A condition that fails
+
+- **WHEN** the expression of a condition fails for an event
+- **THEN** no run starts, the workflow shows the problem, and the next event is read
+
+#### Scenario: A workflow that starts itself
+
+- **GIVEN** a workflow that updates the entity whose updates start it
+- **WHEN** somebody updates that entity
+- **THEN** five runs start one after another, and the sixth is stored as failed with `chain_too_long` and executes nothing
+
+#### Scenario: A full queue
+
+- **GIVEN** 1,000 runs waiting in an organization
+- **WHEN** more events match
+- **THEN** they wait and none is lost while they are less than 24 hours old, and the ones that are skipped are counted
+
+### Requirement: A schedule starts a workflow
+
+The system MUST start a run at each time of a published schedule, in UTC. It MUST reject a schedule with less than 5
+minutes between two times.
+
+#### Scenario: The time comes
+
+- **GIVEN** the schedule `0 8 * * 1-5`
+- **WHEN** it is Monday at 8:00 UTC
+- **THEN** one run starts, also with two workers
+
+#### Scenario: After a stop
+
+- **GIVEN** a schedule for each hour and a worker that was stopped for six
+- **WHEN** it starts again
+- **THEN** one run starts, and the next is at the next hour
+
+#### Scenario: Too often
+
+- **WHEN** an administrator saves the schedule `* * * * *`
+- **THEN** it fails with an error at the `cron` of that node
+
+### Requirement: The graph decides what runs
+
+The system MUST execute a node when every connection into it is decided and at least one was followed, and only once. It
+MUST follow every connection out of a node, and only one out of a condition.
+
+#### Scenario: Two branches and a join
+
+- **GIVEN** a node that two branches reach
+- **WHEN** both branches succeed
+- **THEN** it executes once, after both, and can read the output of each
+
+#### Scenario: A branch that was not chosen
+
+- **GIVEN** a condition with two outlets that lead to the same node
+- **WHEN** one is chosen
+- **THEN** the nodes of the other do not execute, and the common one does
+
+#### Scenario: No outlet matches
+
+- **WHEN** no outlet of a condition is true and it has no fallback
+- **THEN** that path ends and the run can succeed
+
+#### Scenario: A node fails
+
+- **WHEN** a node without `onFailure: continue` fails
+- **THEN** the run is failed, says which node, and nothing more starts
+
+#### Scenario: A failure that does not matter
+
+- **GIVEN** a webhook with `onFailure: continue`
+- **WHEN** it fails
+- **THEN** the next nodes execute and can read its error
+
+### Requirement: A run survives the server
+
+The system MUST save each node before the next one starts, and another worker MUST continue the run of one that died. It
+MUST NOT send a webhook again on its own.
+
+#### Scenario: A worker that dies between two nodes
+
+- **WHEN** the worker dies after the first of three nodes
+- **THEN** another one executes the second and the third, and the first does not execute again
+
+#### Scenario: A worker that dies during a webhook
+
+- **WHEN** the worker dies after a webhook went out and before its answer was stored
+- **THEN** the node is failed with `interrupted`, and the receiver got one request
+
+#### Scenario: A worker that dies while it writes an entity
+
+- **WHEN** the worker dies after the entity was written and before the node was saved
+- **THEN** the node executes again, and there is one entity and one change event
+
+#### Scenario: A run that ends the worker
+
+- **WHEN** a run ends two workers
+- **THEN** it is failed with `worker_died`, and the others continue
+
+#### Scenario: One organization with many runs
+
+- **GIVEN** an organization with 500 runs waiting
+- **WHEN** another one launches a workflow
+- **THEN** its run starts at the next free place, before those 500 end
+
+### Requirement: A workflow writes with its own identity
+
+A workflow MUST write entities as itself, on behalf of who launched it, through the same operations, checks and policies as
+everybody. It MUST reach only the blueprints that its version names.
+
+#### Scenario: Who changed it
+
+- **WHEN** a workflow that a member launched creates an entity
+- **THEN** its history names the workflow, the run and the member
+
+#### Scenario: What the member could not do
+
+- **GIVEN** a member who cannot update an entity of another team, and a workflow that does it and that they may launch
+- **WHEN** they launch it
+- **THEN** the entity changes
+
+#### Scenario: A locked entity
+
+- **WHEN** a workflow writes a locked entity
+- **THEN** the node fails and the entity stays as it was
+
+#### Scenario: A reserved blueprint
+
+- **WHEN** a definition writes entities of `_user`
+- **THEN** it cannot be saved
+
+### Requirement: A webhook goes only to the public internet
+
+The system MUST send a webhook only by `https`, to port 443 of a host that is written in the definition and whose every
+address is public, and MUST connect to an address that it checked. It MUST NOT follow a redirect.
+
+#### Scenario: A private address
+
+- **WHEN** the host is or resolves to an address that is private, loopback, link-local, reserved, one of those inside
+  IPv6, or that of the platform of Azure
+- **THEN** the node fails with `address_refused`, no connection opens, and a security event records it
+
+#### Scenario: A name that changes its address
+
+- **GIVEN** a host that answers a public address the first time and a private one the second
+- **WHEN** the webhook is sent
+- **THEN** the connection goes to the public address
+
+#### Scenario: A host from the data
+
+- **WHEN** a definition has an expression in the host of the address
+- **THEN** it cannot be saved
+
+#### Scenario: A redirect
+
+- **WHEN** the receiver answers `302`
+- **THEN** the node fails, and nothing is sent to the other address
+
+#### Scenario: Too slow or too large
+
+- **WHEN** the answer takes more than 10 seconds or has more than 256 KiB
+- **THEN** the node fails, and says which of the two
+
+#### Scenario: The signature
+
+- **GIVEN** an organization with a signing key
+- **WHEN** a webhook is sent
+- **THEN** a library of _Standard Webhooks_ accepts it with that key, and refuses it with one byte changed
+
+### Requirement: A receiver reports the end of its work
+
+An asynchronous webhook MUST leave the run waiting until its receiver reports or its time ends. The report MUST carry
+the token of that node, and the system MUST take the organization, the run and the node from the token only.
+
+#### Scenario: It reports a success
+
+- **WHEN** the receiver sends `SUCCESS` with an output
+- **THEN** the run continues, and the next nodes can read it
+
+#### Scenario: It never reports
+
+- **WHEN** the time of the node ends
+- **THEN** the node is failed with `timeout`, and the run follows `onTimeout`
+
+#### Scenario: It reports twice
+
+- **WHEN** a second report arrives, or one after the time ended
+- **THEN** it answers `409` and nothing changes
+
+#### Scenario: A token that is not good
+
+- **WHEN** the token is altered, is of another environment, or expired
+- **THEN** it answers `401`, the database is not asked, and nothing in the answer says why
+
+### Requirement: The secrets of an organization cannot be read back
+
+The system MUST store the secrets of an organization encrypted, so that the API cannot open them, and MUST NOT return, log
+or show a value. A node MUST get only the secrets that it names.
+
+#### Scenario: Use a secret
+
+- **GIVEN** the secret `DEPLOY_TOKEN`
+- **WHEN** a webhook has the header `Authorization: Bearer {{ .secrets.DEPLOY_TOKEN }}`
+- **THEN** the receiver gets the value, and the run does not show it
+
+#### Scenario: The receiver sends it back
+
+- **WHEN** the answer has the value of the secret
+- **THEN** the output has `***` in its place
+
+#### Scenario: Inside an expression
+
+- **WHEN** a definition has a secret inside a longer expression, a condition or an entity
+- **THEN** it cannot be saved
+
+#### Scenario: A row that was moved
+
+- **WHEN** the encrypted value of a secret is copied to another organization or another name
+- **THEN** it does not open, and the node fails
+
+#### Scenario: Another key of the environment
+
+- **GIVEN** a worker with the new private key and the old one
+- **WHEN** it finds a secret of the old one
+- **THEN** it works, and is stored with the new one
+
+#### Scenario: Delete one that is in use
+
+- **WHEN** an administrator deletes a secret that a published workflow names
+- **THEN** it fails with `WORKFLOW_IN_USE` and says which workflow
+
+### Requirement: Expressions of a workflow are contained
+
+The system MUST evaluate the expressions of a workflow with the limits of ADR-0012, apart from the API and with no reach
+outside their input.
+
+#### Scenario: One that never ends
+
+- **WHEN** an expression does not end
+- **THEN** its node fails after 5 seconds, and the runs of other organizations continue
+
+#### Scenario: An output that is too large
+
+- **WHEN** a node gives more than 256 KiB, or a run more than 4 MiB
+- **THEN** that node fails with `output_too_large`
+
+#### Scenario: The type of a value
+
+- **WHEN** a property is `{{ .outputs.trigger.replicas }}` and the input is the number 3
+- **THEN** the entity gets the number 3, not a text
