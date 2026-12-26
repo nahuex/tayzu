@@ -121,4 +121,4 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       check a signature, the system diagram, attack surfaces, secrets, crypto inventory, retention, how to write a node.
 - [x] 12.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and a security review. Verify: zero blocking
       findings.
-- [ ] 12.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
+- [x] 12.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.

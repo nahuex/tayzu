@@ -421,6 +421,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `053-teams-and-membership` | Teams and membership: create, rename and delete teams, and put people in them, in the organization settings and the API, so that "My teams" and team ownership work (decision D19) | 043, 005 |
 | `054-integrations-github-depth` | GitHub in depth: files, README and CODEOWNERS, monorepos, issues and workflows, several accounts, incremental sync, relations by search and the flags for related entities, reusable custom authentication, and the lock of a service by a status check (decision D20) | 004 |
 | `055-workflow-approvals-and-composition` | Workflow approvals and composition: the node that waits for a person's approval, starting GitHub Actions, workflows that call others, the trigger for the end of a run, and launch permissions that depend on data (decision D21) | 004, 006 |
+| `056-integration-and-expression-throughput` | Throughput of the integrations and the expressions: writing and authorizing in batches, skipping early what did not change, grouping the calls to jq and keeping it loaded, and a fixed measurement in CI (decision D22) | 004, 006 |
 
 **Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27, 2026-11-30 and 2026-12-21):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
@@ -575,4 +576,9 @@ dependency chain, not its position in the table.
 - **D21. `006` is split in two: approved (2026-12-26, `006` Q1).** The scope of `006` is over the size of
   a change. `006-workflow-engine-core` keeps the engine, three triggers, the webhook, entity and condition
   nodes, the secrets and a minimal page. A new change, `055-workflow-approvals-and-composition` (a new id,
-  not a renumbering), has the rest and runs right after it. `006` itself runs after `004`.
+  not a renumbering), has the rest and runs after it. `006` itself runs after `004`.
+- **D22. A change for throughput, and a rule for Rust: approved (2026-12-26).** Measured: about 70 % of a
+  sync is waiting for PostgreSQL, Cerbos or jq, one call for each object. A new change,
+  `056-integration-and-expression-throughput`, groups that work, in TypeScript, right after `006` and before
+  `055`. Rust is used only where a measurement shows that the limit is the CPU and that TypeScript is not
+  enough (ADR-0042).
