@@ -37,7 +37,7 @@ export async function openWorker(env: Env): Promise<WorkerHost> {
     appPool: app.pool,
     sources: [createGithubAdapter({ client: createGithubClient({ config: github }) })],
     entities: createEntityService({ pool: app.pool, authz }),
-    evaluatorFactory: () => createEvaluator(),
+    evaluatorFactory: (tenantId) => createEvaluator({ owner: tenantId }),
   });
   return openWorkerHost({
     name: 'integrations worker',

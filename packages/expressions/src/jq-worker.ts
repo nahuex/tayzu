@@ -13,6 +13,8 @@ export type JqRequest =
       readonly type: 'evaluate';
       readonly program: string;
       readonly objects: readonly unknown[];
+      /** How many objects jq gets in one call. */
+      readonly groupSize: number;
       readonly maxObjectBytes: number;
       /** Of all the objects that are answered. */
       readonly maxPageBytes: number;
@@ -83,25 +85,66 @@ function compile(jq: Jq, programs: readonly string[]): JqReply {
 /** What a program prints in place of a result that is too large. No JSON is like it. */
 const TOO_LARGE = '!';
 
-/** `program`, which gives one result, but jq itself measures it, so what is too large never leaves. */
+/** `program`, but jq itself measures each result, so what is too large never leaves. */
 function measured(program: string, maxBytes: number): string {
   return `(${program}\n) | tojson | if utf8bytelength > ${String(maxBytes)} then "${TOO_LARGE}" else . end`;
 }
 
+/** What `code` prints for one object, or `undefined` when it fails. */
+function printed(jq: Jq, code: string, object: unknown): string | undefined {
+  const { stdout, exitCode } = jq.raw(JSON.stringify(object), code, ['-r']);
+  return exitCode === 0 ? stdout : undefined;
+}
+
+/**
+ * The same for each of `objects`, in one call (056 design D3). A line has the results of an object,
+ * or `null` when it fails. Without a line for each one, nobody knows whose they are: one by one then.
+ */
+function printedOfEach(
+  jq: Jq,
+  code: string,
+  objects: readonly unknown[],
+): readonly (string | undefined)[] {
+  if (objects.length > 1) {
+    const { stdout, exitCode } = jq.raw(JSON.stringify(objects), `.[] | try [${code}] catch null`, [
+      '-c',
+    ]);
+    const lines = stdout.split('\n');
+    if (exitCode === 0 && lines.length === objects.length) {
+      return lines.map((line) => (JSON.parse(line) as string[] | null)?.join('\n'));
+    }
+  }
+  return objects.map((object) => printed(jq, code, object));
+}
+
 function evaluate(
   jq: Jq,
-  { program, objects, maxObjectBytes, maxPageBytes }: Extract<JqRequest, { type: 'evaluate' }>,
+  {
+    program,
+    objects,
+    groupSize,
+    maxObjectBytes,
+    maxPageBytes,
+  }: Extract<JqRequest, { type: 'evaluate' }>,
 ): JqReply {
   let left = maxPageBytes;
   const code = measured(program, maxObjectBytes);
-  const outputs = objects.map((object): JqObjectOutput => {
-    const { stdout, exitCode } = jq.raw(JSON.stringify(object), code, ['-r']);
-    if (exitCode !== 0 || stdout === '') return { type: 'failed' };
-    const bytes = Buffer.byteLength(stdout);
-    if (stdout === TOO_LARGE || bytes > left) return { type: 'too_large' };
-    left -= bytes;
-    return { type: 'output', text: stdout };
-  });
+  const outputs: JqObjectOutput[] = [];
+  for (let start = 0; start < objects.length; start += groupSize) {
+    for (const text of printedOfEach(jq, code, objects.slice(start, start + groupSize))) {
+      if (text === undefined || text === '') {
+        outputs.push({ type: 'failed' });
+        continue;
+      }
+      const bytes = Buffer.byteLength(text);
+      if (text === TOO_LARGE || bytes > left) {
+        outputs.push({ type: 'too_large' });
+        continue;
+      }
+      left -= bytes;
+      outputs.push({ type: 'output', text });
+    }
+  }
   return { type: 'evaluated', outputs, isHeavy: grownBytes > HEAVY_BYTES };
 }
 
@@ -110,10 +153,20 @@ function isOutOfMemory(error: unknown): boolean {
   return error instanceof Error && error.message.startsWith('Aborted()');
 }
 
+/** Loaded ahead, because it takes longer than most expressions (056 design D4). */
+let nextJq = loadAhead();
+
+function loadAhead(): Promise<Jq> {
+  const loading = loadJq();
+  // Whoever takes it gets the error.
+  loading.catch(() => undefined);
+  return loading;
+}
+
 async function answer(request: JqRequest): Promise<JqReply> {
   try {
     // A new instance each time: nothing passes from one request to another.
-    const jq = await loadJq();
+    const jq = await nextJq;
     if (request.type === 'compile') return compile(jq, request.programs);
     return evaluate(jq, request);
   } catch (error: unknown) {
@@ -126,6 +179,15 @@ function reply(message: JqReply): void {
 }
 
 parentPort?.on('message', (request: JqRequest) => {
-  void answer(request).then(reply);
+  void answer(request).then((answered) => {
+    reply(answered);
+    // Otherwise this thread ends now.
+    if (answered.type === 'compiled' || (answered.type === 'evaluated' && !answered.isHeavy)) {
+      nextJq = loadAhead();
+    }
+  });
 });
-reply({ type: 'ready' });
+const sayReady = (): void => {
+  reply({ type: 'ready' });
+};
+nextJq.then(sayReady, sayReady);

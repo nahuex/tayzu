@@ -15,10 +15,10 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change. N
 
 ### 2. jq (D3, D4)
 
-- [ ] 2.1 Objects in groups. Verify: "A bad object in a group", one that is too large, a group that
+- [x] 2.1 Objects in groups. Verify: "A bad object in a group", one that is too large, a group that
       crashes and is evaluated again in a new thread, a second crash that fails the page, and the same results as one by one over the cases of the evaluator.
-- [ ] 2.2 The time of a page. Verify: an expression that does not end takes the limit once.
-- [ ] 2.3 The instance loaded ahead. Verify: "Nothing passes from one evaluation to another", and a second evaluation that
+- [x] 2.2 The time of a page. Verify: an expression that does not end takes the limit once.
+- [x] 2.3 The instance loaded ahead. Verify: "Nothing passes from one evaluation to another", and a second evaluation that
       does not wait for a load.
 
 ### 3. Comparing (D1)
