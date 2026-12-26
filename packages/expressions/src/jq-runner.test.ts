@@ -329,8 +329,8 @@ describe('the memory of large results (056 task 2.1)', () => {
 
     const { given, tooLarge, peak } = JSON.parse(stdout) as Record<string, number>;
     // Eight of 1 MiB would fit, and each one has its two quotation marks too.
-    expect({ given, tooLarge }).toEqual({ given: 8, tooLarge: 92 });
-    // One by one it takes less than 200, and in groups of 50 more than 500.
+    expect({ given, tooLarge }).toEqual({ given: 8, tooLarge: 42 });
+    // With the limit it takes less than 200, and without it more than 350.
     expect(peak).toBeLessThan(320);
   }, 60_000);
 });
