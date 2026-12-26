@@ -43,6 +43,6 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change. N
 
 - [x] 5.1 _(setup)_ The measurement again, and the documents: `docs/integrations/performance.md`, `operations.md` and the
       `CLAUDE.md` of the packages. Verify: the goals.
-- [ ] 5.2 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and a security review. Verify: zero blocking
+- [x] 5.2 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and a security review. Verify: zero blocking
       findings.
 - [x] 5.3 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
