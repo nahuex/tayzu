@@ -16,8 +16,8 @@ organization run one after the other, so a long one holds back the rest. Almost 
 - **jq reads a page in groups** of objects, not one by one. If a group fails, its objects are evaluated one by one in a
   new thread, so a bad object has the same effect as today.
 - **jq is loaded ahead**, for the integrations and the workflows: a new instance waits for the next evaluation.
-- **A fixed measurement in CI** counts the transactions, the questions to Cerbos and the calls to jq of a sync, and
-  fails when they grow.
+- **A fixed measurement in CI** counts the transactions and the questions to Cerbos of a sync, and fails when they
+  grow.
 
 What a sync writes, deletes and reports does not change.
 

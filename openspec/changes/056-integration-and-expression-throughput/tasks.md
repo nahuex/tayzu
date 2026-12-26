@@ -10,7 +10,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change. N
 ### 1. Before
 
 - [x] 1.1 _(setup)_ The `vcdm-ssa-validator` in Mode A over these artifacts. Verify: zero open blocking gaps.
-- [ ] 1.2 _(setup)_ The measurement of D5 with 1,000 objects, over the code of today. Verify: the numbers are in
+- [x] 1.2 _(setup)_ The measurement of D5 with 1,000 objects, over the code of today. Verify: the numbers are in
       `docs/integrations/performance.md`.
 
 ### 2. jq (D3, D4)

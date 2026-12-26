@@ -85,14 +85,15 @@ _Rejected:_ using the same instance again. A mapping could leave something behin
 
 ### D5. What CI measures
 
-Time depends on the machine, so CI does not fail for it. An integration test runs a sync of 200 objects and counts:
+Time depends on the machine, so CI does not fail for it. An integration test runs a sync of 400 objects and counts:
 
-| Sync | Transactions | Questions to Cerbos | Calls to jq |
-| --- | --- | --- | --- |
-| Nothing changed | At most 10 for each 100 entities | 4 for each 100 entities | At most 2 for each page |
-| Everything new | At most 6 for each entity | At most 3 for each entity | At most 2 for each page |
+| Sync | Transactions | Questions to Cerbos |
+| --- | --- | --- |
+| Nothing changed | At most 5 for each 100 entities | 4 for each 100 entities |
+| Everything new | At most 6 for each entity | At most 3 for each entity |
 
 What a run does once, whatever its size, is added apart and has its own limit, 20 of each.
+The calls to jq are inside its thread, so nothing counts them: the tests of D3 cover the groups.
 
 It also prints the time, for whoever reads the log. `pnpm --filter @tayzu/integrations bench` runs it with 1,000 objects.
 The numbers before and after go in `docs/integrations/performance.md`.

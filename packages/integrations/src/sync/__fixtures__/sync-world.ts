@@ -282,6 +282,7 @@ export function openSyncWorld() {
   }
 
   return {
+    pool,
     entities,
     evaluator,
     newTenant,
