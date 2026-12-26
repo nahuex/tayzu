@@ -327,7 +327,7 @@ resource "azurerm_container_app" "otel_collector" {
 # and the App's id and private key, nothing of sessions, email or migrations.
 # One replica: nothing from outside would start it, and one is enough for now.
 resource "azurerm_container_app" "integrations_worker" {
-  count = var.workload_secrets_ready && var.github_app_enabled ? 1 : 0
+  count = var.workload_secrets_ready ? local.integrations_worker_count : 0
 
   name                         = "tayzu-integrations-worker"
   container_app_environment_id = azurerm_container_app_environment.this.id
@@ -443,6 +443,10 @@ resource "azurerm_container_app" "integrations_worker" {
 # (design D4, D5). The per-execution variables of a job's startEnv come from
 # its start, never from here.
 locals {
+  # Apart from `count`: the pinned Checkov replaces one variable at a time, in no fixed
+  # order, and reads `a && b` as true while `a` is still a name.
+  integrations_worker_count = var.github_app_enabled ? 1 : 0
+
   workloads = jsondecode(file("${path.module}/../../workloads.json"))
   jobs      = local.workloads.jobs
   collector = local.workloads.apps["tayzu-otel-collector"]
@@ -788,7 +792,7 @@ resource "azurerm_role_assignment" "release_otel_collector" {
 
 # Only where the environment has the worker (`004` design D11).
 resource "azurerm_role_assignment" "release_integrations_worker" {
-  count = var.workload_secrets_ready && var.github_app_enabled ? 1 : 0
+  count = var.workload_secrets_ready ? local.integrations_worker_count : 0
 
   scope              = azurerm_container_app.integrations_worker[0].id
   role_definition_id = azurerm_role_definition.release[0].role_definition_resource_id

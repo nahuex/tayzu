@@ -2111,8 +2111,9 @@ describe('infra: every container app and job pulls its images from the registry 
  *
  * The rules over every app of this file and its siblings (its image in `ignore_changes`, its registry
  * with its own identity, the gate of TAYZU_APP_006, versionless references) reach the worker too.
- * The two switches are one condition, `var.workload_secrets_ready && var.github_app_enabled`: the
- * pinned Checkov renders it, and not a conditional inside another.
+ * The count depends on `var.workload_secrets_ready` alone, and the switch of GitHub is in a local:
+ * the pinned Checkov does not render a conditional inside another, and renders two variables in one
+ * condition differently from one run to the next.
  */
 describe('infra: the integrations worker (004 task 9.3, design D1, D7, D11)', () => {
   const both = switches(true, true);
