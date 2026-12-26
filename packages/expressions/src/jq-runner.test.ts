@@ -2,6 +2,8 @@
  * What several runners of one process share (006 design D8). What one of them does is in the tests
  * of the mapping and of the templates.
  */
+import type { Worker } from 'node:worker_threads';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { createJqRunner, type JqRunner } from './index.js';
@@ -88,22 +90,36 @@ describe('several runners', () => {
   });
 
   it('one that uses much memory gives it back before the next one starts', async () => {
-    const open = [runner('a tenant'), runner('a tenant')];
-    const before = process.memoryUsage().rss;
-    let most = 0;
-    for (let round = 0; round < 5; round += 1) {
-      for (const one of open) {
-        const outputs = await one.evaluate({
-          ...LIMITS,
-          timeoutMs: 5_000,
-          program: '"x" * 110000000 | length',
-          objects: [null],
-        });
-        expect(outputs).toEqual([{ type: 'output', text: '110000000' }]);
-        most = Math.max(most, process.memoryUsage().rss - before);
-      }
+    const threads: Worker[] = [];
+    const onWorker = (thread: Worker) => threads.push(thread);
+    process.on('worker', onWorker);
+    try {
+      /** A thread that ended has the number -1, and its memory went with it. */
+      const alive = () => threads.map(({ threadId }) => threadId !== -1);
+      const one = runner('a tenant');
+      const evaluate = (program: string) =>
+        one.evaluate({ ...LIMITS, timeoutMs: 15_000, program, objects: [null] });
+
+      await evaluate('1');
+      await evaluate('2');
+      expect(alive()).toEqual([true]);
+
+      const heavy = evaluate('"x" * 80000000 | length');
+      let atStart: boolean[] = [];
+      const next = runner('a tenant').evaluate({
+        ...LIMITS,
+        timeoutMs: 15_000,
+        program: '3',
+        objects: [null],
+        onStart: () => {
+          atStart = alive();
+        },
+      });
+      expect(await heavy).toEqual([{ type: 'output', text: '80000000' }]);
+      expect(await next).toEqual([{ type: 'output', text: '3' }]);
+      expect(atStart).toEqual([false]);
+    } finally {
+      process.off('worker', onWorker);
     }
-    // One module has up to 128 MiB, and without this ten of them stayed.
-    expect(most).toBeLessThan(400 * 1024 * 1024);
-  }, 30_000);
+  }, 40_000);
 });
