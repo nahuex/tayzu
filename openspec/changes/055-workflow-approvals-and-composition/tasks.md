@@ -9,7 +9,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change. *
 
 ### 1. Before
 
-- [ ] 1.1 _(setup)_ The `vcdm-ssa-validator` in Mode A over these artifacts. Verify: zero open blocking gaps.
+- [x] 1.1 _(setup)_ The `vcdm-ssa-validator` in Mode A over these artifacts. Verify: zero open blocking gaps.
 
 ### 2. The base
 
@@ -20,11 +20,11 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change. *
 
 ### 3. The definition
 
-- [ ] 3.1 `INPUT` (D1). Verify: its limits, a button with no outlet, an outlet with no button, no responders, `usersQuery`,
+- [x] 3.1 `INPUT` (D1). Verify: its limits, a button with no outlet, an outlet with no button, no responders, `usersQuery`,
       and a connection of each outlet and of the fallback.
 - [ ] 3.2 `EXECUTE_WORKFLOW`, `WORKFLOW_TRIGGER` and `WORKFLOW_RUN_CONCLUDED_TRIGGER` (D3, D4). Verify: every field that is
       refused with its place, itself, "A name that does not exist", and "Deleting one that is called".
-- [ ] 3.3 `permissions.policy` (D5). Verify: each operator with each type, a missing value, "Rules with no list", and an input
+- [x] 3.3 `permissions.policy` (D5). Verify: each operator with each type, a missing value, "Rules with no list", and an input
       that does not exist.
 
 ### 4. Waiting for people
