@@ -29,7 +29,7 @@ import {
   type Json,
 } from './__fixtures__/definition.js';
 import { WORKFLOW_LIMITS } from './limits.js';
-import { expressionsOf, namesOf, parseDefinition, summaryOf } from './parse.js';
+import { definitionsOf, expressionsOf, namesOf, parseDefinition, summaryOf } from './parse.js';
 
 const HOOK = '/nodes/1/config';
 const INPUTS = `${FORM}/userInputs`;
@@ -597,36 +597,53 @@ describe('Too often, and a schedule that is not valid (3.1)', () => {
 });
 
 describe('what a list shows of a stored definition', () => {
-  it('has the same as the whole definition, with only its triggers', () => {
+  it('has the same as the whole definition: its texts, its types of trigger and its forms', () => {
     const { description, icon, nodes } = parseDefinition(fullDefinition());
-    const summary = summaryOf(fullDefinition());
 
-    expect(summary).toEqual({
+    expect(summaryOf(fullDefinition())).toEqual({
       ...(description !== undefined && { description }),
       ...(icon !== undefined && { icon }),
-      triggers: nodes.filter(({ config }) => config.type.endsWith('_TRIGGER')),
+      triggerTypes: ['SELF_SERVE_TRIGGER', 'EVENT_TRIGGER', 'SCHEDULE_TRIGGER'],
+      manualTriggers: nodes.filter(({ config }) => config.type === 'SELF_SERVE_TRIGGER'),
     });
-    expect(summary.triggers.length).toBeGreaterThan(1);
   });
 
-  it('reads no other node, so a list of large definitions does not hold the process', () => {
-    const definition = {
-      nodes: [
-        trigger('form'),
-        {
-          identifier: 'large',
-          get config() {
-            return {
-              type: 'WEBHOOK',
-              get body(): never {
-                throw new Error('It was read');
-              },
-            };
-          },
+  it('reads no expression, so a list of large definitions does not hold the process', () => {
+    const unread = (type: string) => ({
+      identifier: 'large',
+      config: Object.defineProperty({ type }, 'condition', {
+        enumerable: true,
+        get(): never {
+          throw new Error('It was read');
         },
-      ],
-    };
+      }),
+    });
+    const nodes = [trigger('form'), unread('EVENT_TRIGGER'), unread('WEBHOOK')];
 
-    expect(summaryOf(definition).triggers).toMatchObject([{ identifier: 'form' }]);
+    expect(summaryOf({ nodes })).toMatchObject({
+      triggerTypes: ['SELF_SERVE_TRIGGER', 'EVENT_TRIGGER'],
+      manualTriggers: [{ identifier: 'form' }],
+    });
+  });
+});
+
+describe('reading many stored definitions', () => {
+  it('lets the others run between two', async () => {
+    const order: string[] = [];
+    const other = () => {
+      order.push('other');
+      if (order.length < 20) setImmediate(other);
+    };
+    setImmediate(other);
+
+    const rows = ['a', 'b', 'c'].map((id) => ({ id, definition: fullDefinition() }));
+    for await (const [{ id }, definition] of definitionsOf(rows)) {
+      expect(definition).toEqual(parseDefinition(fullDefinition()));
+      order.push(id);
+    }
+
+    const at = (name: string) => order.indexOf(name);
+    expect(order.slice(at('a'), at('b'))).toContain('other');
+    expect(order.slice(at('b'), at('c'))).toContain('other');
   });
 });

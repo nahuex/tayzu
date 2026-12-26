@@ -8,8 +8,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { withTenantTransaction } from '@tayzu/db';
 import { ExpressionError, type JqRunner } from '@tayzu/expressions';
 
-import type { EventTriggerConfig } from '../definition/nodes.js';
-import { parseDefinition } from '../definition/parse.js';
+import type { EventTriggerConfig, WorkflowNode } from '../definition/nodes.js';
+import { definitionsOf } from '../definition/parse.js';
 import { evaluateExpressions, OutputTooLargeError } from '../definition/template.js';
 import { lockTenantWorkflows, type Pool } from '../persistence/database.js';
 import {
@@ -140,7 +140,7 @@ export async function readEvents(
   if (found === undefined) return { outcome: 'idle', ...NOTHING };
 
   const { rows, cursor, last, events, room } = found;
-  const triggers = withConfigs(rows, found.definitions);
+  const triggers = await withConfigs(rows, found.definitions);
   const findings = new Findings();
   const conditions = new Conditions(() => jqFactory(tenantId), findings, changeMs);
   const oldest = new Date(now().getTime() - MAX_AGE_MS);
@@ -204,13 +204,13 @@ export async function readEvents(
   };
 }
 
-function withConfigs(
+async function withConfigs(
   rows: readonly EventTriggerRow[],
   definitions: ReadonlyMap<string, unknown>,
-): readonly Trigger[] {
-  const parsed = new Map(
-    [...definitions].map(([id, definition]) => [id, parseDefinition(definition).nodes]),
-  );
+): Promise<readonly Trigger[]> {
+  const parsed = new Map<string, readonly WorkflowNode[]>();
+  const stored = [...definitions].map(([id, definition]) => ({ id, definition }));
+  for await (const [{ id }, { nodes }] of definitionsOf(stored)) parsed.set(id, nodes);
   return rows.flatMap((row) => {
     const config = parsed
       .get(row.workflowId)

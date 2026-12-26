@@ -28,13 +28,21 @@ export type JqReply =
   | { readonly type: 'ready' }
   /** `broken` is the first program that does not compile. */
   | { readonly type: 'compiled'; readonly broken?: number; readonly crashed: boolean }
-  | { readonly type: 'evaluated'; readonly outputs: readonly JqObjectOutput[] }
+  /** `isHeavy`: the thread keeps much memory of modules that ended, until it ends. */
+  | {
+      readonly type: 'evaluated';
+      readonly outputs: readonly JqObjectOutput[];
+      readonly isHeavy: boolean;
+    }
   /** The module ended. This thread is not used again. */
   | { readonly type: 'crashed'; readonly outOfMemory: boolean };
 
 const PAGE_BYTES = 64 * 1024;
 /** Of the module. It would take up to 256 MiB. */
 const MAX_BYTES = 128 * 1024 * 1024;
+/** Of what all the modules of this thread asked for. Nobody knows when their memory is collected. */
+const HEAVY_BYTES = 32 * 1024 * 1024;
+let grownBytes = 0;
 
 interface Memory {
   readonly buffer: ArrayBuffer;
@@ -46,6 +54,7 @@ function limitMemory(memory: Memory): void {
   const { grow } = memory;
   memory.grow = function growUpToLimit(pages) {
     if (this.buffer.byteLength + pages * PAGE_BYTES > MAX_BYTES) throw new RangeError('Too large');
+    grownBytes += pages * PAGE_BYTES;
     return grow.call(this, pages);
   };
 }
@@ -93,7 +102,7 @@ function evaluate(
     left -= bytes;
     return { type: 'output', text: stdout };
   });
-  return { type: 'evaluated', outputs };
+  return { type: 'evaluated', outputs, isHeavy: grownBytes > HEAVY_BYTES };
 }
 
 /** The module calls `abort()` when it has no memory left. Its other errors are of WebAssembly. */

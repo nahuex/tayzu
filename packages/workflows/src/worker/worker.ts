@@ -88,6 +88,11 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
     const run = await queue.take({ leaseMs, perTenant });
     if (run === null) return 'idle';
     try {
+      // It was told to stop in the meantime.
+      if (signal.aborted) {
+        await queue.release(run);
+        return 'idle';
+      }
       await executeRun(run, { ...options, leaseMs, signal, beat, onUnexpected: onError });
     } finally {
       queue.leave(run);

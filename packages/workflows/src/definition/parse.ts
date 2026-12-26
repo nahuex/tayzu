@@ -1,4 +1,6 @@
 /** Reads the definition of a workflow, with the structure of Port's (006 design D2). */
+import { setImmediate } from 'node:timers/promises';
+
 import { parseSafeInput } from '@tayzu/catalog';
 import { isIconName, isReadableText, limitExceeded, parseLabel } from '@tayzu/catalog/pipeline';
 
@@ -8,8 +10,10 @@ import {
   expressionsOfNode,
   IDENTIFIER_PATTERN,
   isTrigger,
+  type NodeType,
   readEntityIdentifier,
   readNode,
+  type SelfServeTriggerConfig,
   templatesOf,
   TRIGGER_TYPES,
   type WorkflowNode,
@@ -60,28 +64,47 @@ export interface DefinitionNames {
 
 /** What a list shows of a definition. */
 export interface DefinitionSummary extends Pick<WorkflowDefinition, 'description' | 'icon'> {
-  readonly triggers: readonly WorkflowNode[];
+  readonly triggerTypes: readonly NodeType[];
+  readonly manualTriggers: readonly WorkflowNode<SelfServeTriggerConfig>[];
+}
+
+function isManual(node: WorkflowNode): node is WorkflowNode<SelfServeTriggerConfig> {
+  return node.config.type === 'SELF_SERVE_TRIGGER';
 }
 
 /**
- * Of a definition that was checked when it was saved. A list has many, so this reads only the
- * triggers and not every node and expression.
+ * Of a definition that was checked when it was saved. A list has many, so this reads the forms and
+ * no expression, which is what takes long.
  */
 export function summaryOf(stored: unknown): DefinitionSummary {
   const { description, icon, nodes } = stored as {
     readonly description?: string;
     readonly icon?: string;
-    readonly nodes: readonly unknown[];
+    readonly nodes: readonly { readonly config: { readonly type: NodeType } }[];
   };
+  const triggers = nodes.filter(isTriggerDocument);
   return {
     ...(description !== undefined && { description }),
     ...(icon !== undefined && { icon }),
-    triggers: nodes.flatMap((node, index) =>
-      isTriggerDocument(node)
-        ? [readNode(parseSafeInput(node, { maxDepth: MAX_DEPTH }), childPath('/nodes', index))]
-        : [],
-    ),
+    triggerTypes: [...new Set(triggers.map(({ config }) => config.type))],
+    manualTriggers: triggers
+      .filter(({ config }) => config.type === 'SELF_SERVE_TRIGGER')
+      .map((node) => readNode(parseSafeInput(node, { maxDepth: MAX_DEPTH }), ''))
+      .filter(isManual),
   };
+}
+
+/**
+ * Every row with its definition. A large one takes some 30 ms to read, and an organization can have
+ * 100, so the others run between two.
+ */
+export async function* definitionsOf<Row extends { readonly definition: unknown }>(
+  rows: Iterable<Row>,
+): AsyncGenerator<readonly [Row, WorkflowDefinition]> {
+  for (const row of rows) {
+    await setImmediate();
+    yield [row, parseDefinition(row.definition)];
+  }
 }
 
 /** Checks the size before anything else, and rebuilds the input with safe keys. */

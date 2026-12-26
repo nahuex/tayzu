@@ -92,6 +92,8 @@ export function createJqRunner(owner: string | symbol = Symbol('runner')): JqRun
       }
       // The module of a crash gives wrong answers afterwards.
       if (reply.type === 'compiled' && reply.crashed) await endThread();
+      // Before the next evaluation starts, so its memory and this one never add up.
+      if (reply.type === 'evaluated' && reply.isHeavy) await endThread();
       return reply;
     } catch (error: unknown) {
       await endThread();

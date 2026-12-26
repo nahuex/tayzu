@@ -61,7 +61,7 @@ Of Tayzu:
 
 **Memory.** An expression can take up to 128 MiB, so the worker evaluates three at once,
 each of another organization, and the rest wait with their time intact. With eight runs that
-asked for all of it, the evaluations reached 550 MB (measured in the change `006`), and the
+asked for all of it, the process reached about 500 MB (measured in the change `006`), and the
 container has 1 GiB. Give it more memory before you raise `EVALUATIONS_AT_ONCE`.
 
 ## When an event starts nothing

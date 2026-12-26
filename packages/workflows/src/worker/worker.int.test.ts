@@ -255,6 +255,35 @@ describe('5.2 stopping the worker', () => {
     expect(await db.runRow(first)).toMatchObject({ state: 'queued', attempts: 0, lease_id: null });
     expect(await db.runRow(second)).toMatchObject({ state: 'queued', attempts: 0 });
   });
+
+  it('gives back a run that it was taking, without a turn of it', async () => {
+    const runId = await db.run(await db.workflow(), { createdAt: aMinuteAgo() });
+    const [pool] = db.workers;
+    const queue = createRunQueue({ pool });
+    const store = createRunStore({ pool: db.app });
+    const load = vi.fn<typeof store.load>((run) => store.load(run));
+    const taken = gate();
+    const { stop } = await startWorker(fakeExecutors(), {
+      places: 1,
+      store: { ...store, load },
+      queue: {
+        ...queue,
+        take: async (options) => {
+          const run = await queue.take(options);
+          await taken.pass();
+          return run;
+        },
+      },
+    });
+    await taken.reached;
+
+    const stopped = stop();
+    taken.open();
+    await stopped;
+
+    expect(load).not.toHaveBeenCalled();
+    expect(await db.runRow(runId)).toMatchObject({ state: 'queued', attempts: 0, lease_id: null });
+  });
 });
 
 describe('10.1, 10.2 the triggers and the cleaning', () => {

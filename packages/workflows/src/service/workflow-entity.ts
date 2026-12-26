@@ -10,7 +10,7 @@ import {
 } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 
-import type { NodeConfig, WorkflowNode } from '../definition/nodes.js';
+import type { NodeType } from '../definition/nodes.js';
 import type { WorkflowDefinition } from '../definition/parse.js';
 import type { TriggerType } from '../persistence/workflows-repository.js';
 import type { WorkflowServiceOptions } from './workflow-operation.js';
@@ -41,14 +41,14 @@ const WORKFLOW_BLUEPRINT: CreateBlueprintInput = {
   },
 };
 
-const TRIGGER_TYPES: Readonly<Partial<Record<NodeConfig['type'], TriggerType>>> = {
+const TRIGGER_TYPES: Readonly<Partial<Record<NodeType, TriggerType>>> = {
   SELF_SERVE_TRIGGER: 'manual',
   EVENT_TRIGGER: 'event',
   SCHEDULE_TRIGGER: 'schedule',
 };
 
-export function triggerTypesOf(nodes: readonly WorkflowNode[]): TriggerType[] {
-  const types = nodes.flatMap(({ config }) => TRIGGER_TYPES[config.type] ?? []);
+export function triggerTypesOf(nodes: readonly NodeType[]): TriggerType[] {
+  const types = nodes.flatMap((type) => TRIGGER_TYPES[type] ?? []);
   return [...new Set(types)];
 }
 
@@ -61,7 +61,7 @@ export function entityOf(definition: WorkflowDefinition): ReservedEntity {
     ...(icon !== undefined && { icon }),
     properties: {
       ...(description !== undefined && { description }),
-      triggers: triggerTypesOf(definition.nodes),
+      triggers: triggerTypesOf(definition.nodes.map(({ config }) => config.type)),
     },
     relations: { ...(ownerTeam !== undefined && { [OWNER_TEAM_RELATION]: ownerTeam }) },
   };

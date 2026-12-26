@@ -24,7 +24,6 @@ import { triggerTypesOf } from './workflow-entity.js';
 import { defineLaunchOperation, type RunWorkflowInput } from './workflow-launch.js';
 import {
   launchAttributes,
-  type ManualTrigger,
   type Operation,
   readName,
   workflowCheck,
@@ -108,10 +107,7 @@ export function createWorkflowService(options: WorkflowServiceOptions): Workflow
   ): Promise<WorkflowSummary[]> {
     const workflows = rows.map((row) => {
       const definition = summaryOf(row.definition);
-      const triggers = definition.triggers.filter(
-        (node): node is ManualTrigger =>
-          node.config.type === 'SELF_SERVE_TRIGGER' && node.config.published,
-      );
+      const triggers = definition.manualTriggers.filter(({ config }) => config.published);
       return { row, definition, triggers };
     });
     const checks = workflows.flatMap(({ row, triggers }) => [
@@ -135,7 +131,7 @@ export function createWorkflowService(options: WorkflowServiceOptions): Workflow
         icon: definition.icon ?? null,
         triggers: launchable.map(toLaunchTrigger),
         management: seesDefinition
-          ? { ...toManagement(row), triggerTypes: triggerTypesOf(definition.triggers) }
+          ? { ...toManagement(row), triggerTypes: triggerTypesOf(definition.triggerTypes) }
           : null,
       };
     });

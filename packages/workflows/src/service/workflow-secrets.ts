@@ -13,7 +13,7 @@ import {
 } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 
-import { namesOf, parseDefinition } from '../definition/parse.js';
+import { definitionsOf, namesOf } from '../definition/parse.js';
 import { createSigningKey } from '../nodes/signature.js';
 import { lockTenantWorkflows, type PoolClient } from '../persistence/database.js';
 import {
@@ -122,13 +122,12 @@ function parseSetInput(input: unknown): SetSecretInput {
 
 async function assertNotUsed(client: PoolClient, tenantId: string, name: string): Promise<void> {
   const workflows = await selectPublishedWith(client, tenantId, name);
-  const user = workflows.find(({ definition }) =>
-    namesOf(parseDefinition(definition)).secrets.some((secret) => secret.name === name),
-  );
-  if (user === undefined) return;
-  throw new CatalogError('WORKFLOW_IN_USE', 'A published workflow uses the secret', {
-    details: { reason: 'secret_in_use', workflow: user.identifier },
-  });
+  for await (const [{ identifier }, definition] of definitionsOf(workflows)) {
+    if (!namesOf(definition).secrets.some((secret) => secret.name === name)) continue;
+    throw new CatalogError('WORKFLOW_IN_USE', 'A published workflow uses the secret', {
+      details: { reason: 'secret_in_use', workflow: identifier },
+    });
+  }
 }
 
 export function createWorkflowSecretService({

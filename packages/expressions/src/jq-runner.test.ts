@@ -86,4 +86,24 @@ describe('several runners', () => {
       { type: 'output' },
     ]);
   });
+
+  it('one that uses much memory gives it back before the next one starts', async () => {
+    const open = [runner('a tenant'), runner('a tenant')];
+    const before = process.memoryUsage().rss;
+    let most = 0;
+    for (let round = 0; round < 5; round += 1) {
+      for (const one of open) {
+        const outputs = await one.evaluate({
+          ...LIMITS,
+          timeoutMs: 5_000,
+          program: '"x" * 110000000 | length',
+          objects: [null],
+        });
+        expect(outputs).toEqual([{ type: 'output', text: '110000000' }]);
+        most = Math.max(most, process.memoryUsage().rss - before);
+      }
+    }
+    // One module has up to 128 MiB, and without this ten of them stayed.
+    expect(most).toBeLessThan(400 * 1024 * 1024);
+  }, 30_000);
 });
