@@ -10,7 +10,7 @@ import {
 } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 
-import type { NodeConfig } from '../definition/nodes.js';
+import type { NodeConfig, WorkflowNode } from '../definition/nodes.js';
 import type { WorkflowDefinition } from '../definition/parse.js';
 import type { TriggerType } from '../persistence/workflows-repository.js';
 import type { WorkflowServiceOptions } from './workflow-operation.js';
@@ -47,7 +47,7 @@ const TRIGGER_TYPES: Readonly<Partial<Record<NodeConfig['type'], TriggerType>>> 
   SCHEDULE_TRIGGER: 'schedule',
 };
 
-export function triggerTypesOf({ nodes }: WorkflowDefinition): TriggerType[] {
+export function triggerTypesOf(nodes: readonly WorkflowNode[]): TriggerType[] {
   const types = nodes.flatMap(({ config }) => TRIGGER_TYPES[config.type] ?? []);
   return [...new Set(types)];
 }
@@ -61,7 +61,7 @@ export function entityOf(definition: WorkflowDefinition): ReservedEntity {
     ...(icon !== undefined && { icon }),
     properties: {
       ...(description !== undefined && { description }),
-      triggers: triggerTypesOf(definition),
+      triggers: triggerTypesOf(definition.nodes),
     },
     relations: { ...(ownerTeam !== undefined && { [OWNER_TEAM_RELATION]: ownerTeam }) },
   };

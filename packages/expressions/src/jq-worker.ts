@@ -32,6 +32,30 @@ export type JqReply =
   /** The module ended. This thread is not used again. */
   | { readonly type: 'crashed'; readonly outOfMemory: boolean };
 
+const PAGE_BYTES = 64 * 1024;
+/** Of the module. It would take up to 256 MiB. */
+const MAX_BYTES = 128 * 1024 * 1024;
+
+interface Memory {
+  readonly buffer: ArrayBuffer;
+  grow(this: Memory, pages: number): number;
+}
+
+/** The module asks for more memory with `grow`, and ends when it gets none. */
+function limitMemory(memory: Memory): void {
+  const { grow } = memory;
+  memory.grow = function growUpToLimit(pages) {
+    if (this.buffer.byteLength + pages * PAGE_BYTES > MAX_BYTES) throw new RangeError('Too large');
+    return grow.call(this, pages);
+  };
+}
+
+// The types of Node do not have the global.
+const { WebAssembly } = globalThis as unknown as {
+  readonly WebAssembly: { readonly Memory: { readonly prototype: Memory } };
+};
+limitMemory(WebAssembly.Memory.prototype);
+
 type Jq = Awaited<ReturnType<typeof loadJq>>;
 
 function compile(jq: Jq, programs: readonly string[]): JqReply {
@@ -47,16 +71,25 @@ function compile(jq: Jq, programs: readonly string[]): JqReply {
   return { type: 'compiled', crashed: false };
 }
 
+/** What a program prints in place of a result that is too large. No JSON is like it. */
+const TOO_LARGE = '!';
+
+/** `program`, which gives one result, but jq itself measures it, so what is too large never leaves. */
+function measured(program: string, maxBytes: number): string {
+  return `(${program}\n) | tojson | if utf8bytelength > ${String(maxBytes)} then "${TOO_LARGE}" else . end`;
+}
+
 function evaluate(
   jq: Jq,
   { program, objects, maxObjectBytes, maxPageBytes }: Extract<JqRequest, { type: 'evaluate' }>,
 ): JqReply {
   let left = maxPageBytes;
+  const code = measured(program, maxObjectBytes);
   const outputs = objects.map((object): JqObjectOutput => {
-    const { stdout, exitCode } = jq.raw(JSON.stringify(object), program, ['-c']);
+    const { stdout, exitCode } = jq.raw(JSON.stringify(object), code, ['-r']);
     if (exitCode !== 0 || stdout === '') return { type: 'failed' };
     const bytes = Buffer.byteLength(stdout);
-    if (bytes > Math.min(maxObjectBytes, left)) return { type: 'too_large' };
+    if (stdout === TOO_LARGE || bytes > left) return { type: 'too_large' };
     left -= bytes;
     return { type: 'output', text: stdout };
   });

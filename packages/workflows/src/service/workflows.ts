@@ -14,7 +14,7 @@ import {
 import { withTenantTransaction } from '@tayzu/db';
 
 import { IDENTIFIER_PATTERN } from '../definition/nodes.js';
-import { parseDefinition } from '../definition/parse.js';
+import { summaryOf } from '../definition/parse.js';
 import {
   selectWorkflow,
   selectWorkflows,
@@ -107,8 +107,8 @@ export function createWorkflowService(options: WorkflowServiceOptions): Workflow
     rows: readonly WorkflowRow[],
   ): Promise<WorkflowSummary[]> {
     const workflows = rows.map((row) => {
-      const definition = parseDefinition(row.definition);
-      const triggers = definition.nodes.filter(
+      const definition = summaryOf(row.definition);
+      const triggers = definition.triggers.filter(
         (node): node is ManualTrigger =>
           node.config.type === 'SELF_SERVE_TRIGGER' && node.config.published,
       );
@@ -135,7 +135,7 @@ export function createWorkflowService(options: WorkflowServiceOptions): Workflow
         icon: definition.icon ?? null,
         triggers: launchable.map(toLaunchTrigger),
         management: seesDefinition
-          ? { ...toManagement(row), triggerTypes: triggerTypesOf(definition) }
+          ? { ...toManagement(row), triggerTypes: triggerTypesOf(definition.triggers) }
           : null,
       };
     });

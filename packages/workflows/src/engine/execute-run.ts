@@ -40,7 +40,7 @@ export interface ExecuteOptions {
   readonly store: RunStore;
   readonly executors: NodeExecutors;
   /** One for each run: the runs of two tenants never share the memory of a thread. */
-  readonly jqFactory: () => JqRunner;
+  readonly jqFactory: (tenantId: string) => JqRunner;
   readonly leaseMs: number;
   /** The process stops. The node under way ends first: a webhook cannot be sent again. */
   readonly signal: AbortSignal;
@@ -100,7 +100,7 @@ async function executeStored(
     countRun(run, { ...end, createdAt: stored.createdAt });
     return;
   }
-  const jq = options.jqFactory();
+  const jq = options.jqFactory(run.tenantId);
   try {
     await new Execution(run, { ...loaded, definition }, nodeRuns, jq, lease, options).go();
   } finally {

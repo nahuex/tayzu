@@ -58,6 +58,32 @@ export interface DefinitionNames {
   readonly teams: readonly NameAt[];
 }
 
+/** What a list shows of a definition. */
+export interface DefinitionSummary extends Pick<WorkflowDefinition, 'description' | 'icon'> {
+  readonly triggers: readonly WorkflowNode[];
+}
+
+/**
+ * Of a definition that was checked when it was saved. A list has many, so this reads only the
+ * triggers and not every node and expression.
+ */
+export function summaryOf(stored: unknown): DefinitionSummary {
+  const { description, icon, nodes } = stored as {
+    readonly description?: string;
+    readonly icon?: string;
+    readonly nodes: readonly unknown[];
+  };
+  return {
+    ...(description !== undefined && { description }),
+    ...(icon !== undefined && { icon }),
+    triggers: nodes.flatMap((node, index) =>
+      isTriggerDocument(node)
+        ? [readNode(parseSafeInput(node, { maxDepth: MAX_DEPTH }), childPath('/nodes', index))]
+        : [],
+    ),
+  };
+}
+
 /** Checks the size before anything else, and rebuilds the input with safe keys. */
 function readSafely(input: unknown): unknown {
   let text: string | undefined;

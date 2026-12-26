@@ -72,8 +72,8 @@ export function startJqThread(): JqThread {
     // Nothing reads them: reading would keep the process alive, and the thread ends then anyway.
     stdout: true,
     stderr: true,
-    // The results of a request in JavaScript. The module has its own limit, 256 MiB.
-    resourceLimits: { maxOldGenerationSizeMb: 512 },
+    // The results of a request in JavaScript. The module has its own limit, 128 MiB.
+    resourceLimits: { maxOldGenerationSizeMb: 256 },
   });
 
   let waiting: { resolve(reply: JqReply): void; reject(error: ExpressionError): void } | undefined;

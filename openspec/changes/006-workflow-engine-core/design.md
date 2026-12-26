@@ -336,6 +336,8 @@ as `interrupted`. A warning has its code in `tayzu.workflow.reason`, and how man
 | T3: time zones in a schedule | Port has UTC only |
 | T5: a limit of webhooks for each organization and each host | Only administrators write them, and 8 runs at once bound them. It is needed before others can, so that nobody floods a third party through Tayzu |
 | T4: check the outbound address and the firewall in Azure, with `049` Part B | A customer may need to allow Tayzu's address, and there is no environment yet |
+| T6: keep jq loaded between evaluations, and evaluate the conditions of a change together | Each evaluation loads its module again, some 30 to 60 ms. The limits of Q13 bound it, and it needs its own measurements |
+| T7: which workflow or secret changed, in the security log, and alerts for `workflow_address_refused` and `callback_rejected` | The history and the log of Cerbos have most of it. With the first environment, where an alert can be tried |
 
 ## Open questions
 
@@ -357,3 +359,4 @@ None.
 | Q10 | Checkpoint 1 | Approved in chat. **The human, 2026-12-26.** |
 | Q11 | Checkpoint 3 of task 2.1 | The migration `0022`: the seven tables of D13, their row-level security, the role `tayzu_workflows`, and `workflow` in three checks of the catalog. Approved in chat. **The human, 2026-12-26.** |
 | Q12 | Checkpoint 3 of task 2.4 | The policies of `workflow`, `workflow_run` and `workflow_secret`, their entries in the role policies, and tests of the role `workflow` on entities. Approved in chat. **The human, 2026-12-26.** |
+| Q13 | Reviews before Checkpoint 2, 2026-12-26 | Three ways of one organization to hold back the others, found by the security review and closed: the conditions of one change have 10 seconds together; jq evaluates three at once in the process, one for each organization and with 128 MiB each, and measures a result before it leaves; a list reads only the triggers of each definition. Also: the report of a node that nobody read is cleared when its run ends, and a span of the API has the template of the route, not the name of a secret. |

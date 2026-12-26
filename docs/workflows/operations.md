@@ -59,6 +59,11 @@ Of Tayzu:
 | `internal_error` | Look for `workflows.internal_error` in the logs, at that time. It has the type of the error |
 | `worker_died`    | The worker stopped twice in this run. Look at its restarts and its memory                   |
 
+**Memory.** An expression can take up to 128 MiB, so the worker evaluates three at once,
+each of another organization, and the rest wait with their time intact. With eight runs that
+asked for all of it, the evaluations reached 550 MB (measured in the change `006`), and the
+container has 1 GiB. Give it more memory before you raise `EVALUATIONS_AT_ONCE`.
+
 ## When an event starts nothing
 
 1. Is the trigger published? The events before that moment do not count.

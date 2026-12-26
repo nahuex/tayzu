@@ -484,6 +484,34 @@ describe('9.2 matching', () => {
     expect(timesAsked()).toBe(2);
     expect(await startedSeqs(tenantId, 'changed')).toEqual(seqsAfter(start, 4));
   }, 30_000);
+
+  it('the conditions of one change share a time, so many slow ones do not hold back the others', async () => {
+    const tenantId = await world.tenant();
+    const triggers = ['a', 'b', 'c', 'd', 'e'].map((name) =>
+      onEvent(name, { condition: [ENDLESS] }),
+    );
+    const slow = await world.publish(tenantId, triggers);
+    await world.publish(tenantId, [onEvent('always')], { identifier: 'other' });
+    const start = await world.lastSeq(tenantId);
+    await world.change(tenantId, { tier: 'one' });
+    const jq = recordingJq();
+
+    const result = await read(tenantId, { jqFactory: jq.jqFactory, changeMs: 2_500 });
+
+    // Each one takes a second, so the last ones are not asked.
+    const asked = jq.programs.length;
+    expect(asked).toBeGreaterThan(1);
+    expect(asked).toBeLessThan(triggers.length);
+    expect(result).toMatchObject({ outcome: 'read', started: 1 });
+    expect(await startedSeqs(tenantId, 'always')).toEqual(seqsAfter(start, 1));
+    expect((await world.workflowRow(slow)).last_problem).toMatchObject({
+      trigger: 'e',
+      reason: 'condition_timeout',
+    });
+    // The change is done: the next turn does not ask again.
+    await read(tenantId, { jqFactory: jq.jqFactory, changeMs: 2_500 });
+    expect(jq.programs).toHaveLength(asked);
+  }, 30_000);
 });
 
 describe('9.3 chains', () => {

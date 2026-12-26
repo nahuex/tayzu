@@ -155,7 +155,7 @@ export default defineConfig(
         // These scripts belong to no tsconfig; the default (8) is below their count.
         projectService: {
           allowDefaultProject: ['scripts/ci/*.ts', 'scripts/rehearsal/*.ts'],
-          maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 16,
+          maximumDefaultProjectFileMatchCount_THIS_WILL_SLOW_DOWN_LINTING: 20,
         },
         tsconfigRootDir: import.meta.dirname,
       },

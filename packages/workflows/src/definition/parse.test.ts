@@ -29,7 +29,7 @@ import {
   type Json,
 } from './__fixtures__/definition.js';
 import { WORKFLOW_LIMITS } from './limits.js';
-import { expressionsOf, namesOf, parseDefinition } from './parse.js';
+import { expressionsOf, namesOf, parseDefinition, summaryOf } from './parse.js';
 
 const HOOK = '/nodes/1/config';
 const INPUTS = `${FORM}/userInputs`;
@@ -593,5 +593,40 @@ describe('what a definition names (3.4)', () => {
 describe('Too often, and a schedule that is not valid (3.1)', () => {
   it.each(['* * * * *', '0 0 31 2 *', '@daily', '0 3 * *'])('refuses the schedule %s', (cron) => {
     expectRefused(`${SCHEDULE}/cron`, cron);
+  });
+});
+
+describe('what a list shows of a stored definition', () => {
+  it('has the same as the whole definition, with only its triggers', () => {
+    const { description, icon, nodes } = parseDefinition(fullDefinition());
+    const summary = summaryOf(fullDefinition());
+
+    expect(summary).toEqual({
+      ...(description !== undefined && { description }),
+      ...(icon !== undefined && { icon }),
+      triggers: nodes.filter(({ config }) => config.type.endsWith('_TRIGGER')),
+    });
+    expect(summary.triggers.length).toBeGreaterThan(1);
+  });
+
+  it('reads no other node, so a list of large definitions does not hold the process', () => {
+    const definition = {
+      nodes: [
+        trigger('form'),
+        {
+          identifier: 'large',
+          get config() {
+            return {
+              type: 'WEBHOOK',
+              get body(): never {
+                throw new Error('It was read');
+              },
+            };
+          },
+        },
+      ],
+    };
+
+    expect(summaryOf(definition).triggers).toMatchObject([{ identifier: 'form' }]);
   });
 });

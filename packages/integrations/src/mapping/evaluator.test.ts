@@ -31,7 +31,7 @@ const LONG_MS = 60_000;
 /** It never ends and uses no memory. */
 const ENDLESS = 'last(repeat(1))';
 
-/** It needs far more than the 256 MiB of the module. */
+/** It needs far more than the 128 MiB of the module. */
 const ALL_THE_MEMORY = '[range(1e9)]';
 
 const open: Evaluator[] = [];

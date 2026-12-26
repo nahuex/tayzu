@@ -127,6 +127,13 @@ export async function compileExpressions(
   if (first !== undefined) refuse(first.path, 'Is not a valid jq expression');
 }
 
+export interface EvaluateLimits {
+  readonly timeoutMs: number;
+  readonly maxBytes: number;
+  /** When it starts, after those of others. Its time counts from there. */
+  readonly onStart?: () => void;
+}
+
 /**
  * Evaluates every expression with one request to jq. One that fails, or gives more than one
  * result, does not affect the others. No result is null.
@@ -135,7 +142,7 @@ export async function evaluateExpressions(
   codes: readonly string[],
   context: unknown,
   jq: JqRunner,
-  { timeoutMs, maxBytes }: { readonly timeoutMs: number; readonly maxBytes: number },
+  { timeoutMs, maxBytes, onStart }: EvaluateLimits,
 ): Promise<ReadonlyMap<string, EvaluatedExpression>> {
   const unique = [...new Set(codes)];
   if (unique.length === 0) return new Map();
@@ -146,6 +153,7 @@ export async function evaluateExpressions(
     timeoutMs,
     maxObjectBytes: maxBytes,
     maxTotalBytes: maxBytes,
+    onStart,
   });
   if (output?.type === 'too_large') throw new OutputTooLargeError();
   if (output?.type !== 'output') throw new ExpressionError('failed');

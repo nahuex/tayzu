@@ -38,6 +38,11 @@ const MAX_AGE_MS = 24 * 3_600_000;
 const MAX_CHAIN = 5;
 /** Of the conditions of one trigger for one change. */
 const CONDITION_MS = 1_000;
+/**
+ * Of those of all the triggers for one change. Without it, one tenant with many slow conditions
+ * would hold back the changes of every other one.
+ */
+const CHANGE_MS = 10_000;
 /** After this long, the rest is for the next turn of the tenant. */
 const TURN_MS = 5_000;
 /** They only say yes or no. */
@@ -47,8 +52,10 @@ export interface ReadEventsOptions {
   /** As `tayzu_app`. */
   readonly pool: Pool;
   /** One for each turn, only when there is a condition: two tenants never share its memory. */
-  readonly jqFactory: () => JqRunner;
+  readonly jqFactory: (tenantId: string) => JqRunner;
   readonly now?: () => Date;
+  /** How long the conditions for one change have, together. */
+  readonly changeMs?: number;
 }
 
 export interface ReadEventsResult {
@@ -109,7 +116,7 @@ class Findings {
 
 export async function readEvents(
   tenantId: string,
-  { pool, jqFactory, now = () => new Date() }: ReadEventsOptions,
+  { pool, jqFactory, now = () => new Date(), changeMs = CHANGE_MS }: ReadEventsOptions,
 ): Promise<ReadEventsResult> {
   const found = await withTenantTransaction(pool, { tenantId }, async (client) => {
     const rows = await selectEventTriggers(client, tenantId);
@@ -135,7 +142,7 @@ export async function readEvents(
   const { rows, cursor, last, events, room } = found;
   const triggers = withConfigs(rows, found.definitions);
   const findings = new Findings();
-  const conditions = new Conditions(jqFactory, findings);
+  const conditions = new Conditions(() => jqFactory(tenantId), findings, changeMs);
   const oldest = new Date(now().getTime() - MAX_AGE_MS);
   let position: Seq | null = null;
   let isFull = false;
@@ -156,6 +163,7 @@ export async function readEvents(
           isFull = findings.runs.length === 0;
           break;
         }
+        conditions.startChange();
         for (const trigger of candidates) {
           if (await conditions.areMet(trigger, event, row.occurredAt)) {
             findings.start(trigger, row, event);
@@ -215,11 +223,18 @@ class Conditions {
   readonly #broken = new Set<Trigger>();
   readonly #startedAt = performance.now();
   #jq: JqRunner | undefined;
+  /** For the current change. */
+  #leftMs = 0;
 
   constructor(
     private readonly jqFactory: () => JqRunner,
     private readonly findings: Findings,
+    private readonly changeMs: number,
   ) {}
+
+  startChange(): void {
+    this.#leftMs = this.changeMs;
+  }
 
   /** One that fails counts as not met. */
   async areMet(trigger: Trigger, event: EntityEvent, at: Date): Promise<boolean> {
@@ -227,13 +242,22 @@ class Conditions {
     if (condition === undefined || condition.expressions.length === 0) return true;
     // It took all its time for another change: it would do the same for each one.
     if (this.#broken.has(trigger)) return false;
+    if (this.#leftMs <= 0) {
+      this.findings.fail(trigger, 'condition_timeout', at);
+      return false;
+    }
     const { combinator, expressions } = condition;
     this.#jq ??= this.jqFactory();
+    // Not while it waits for the evaluations of others.
+    let startedAt: number | undefined;
     try {
       const codes = expressions.map(({ code }) => code);
       const results = await evaluateExpressions(codes, event, this.#jq, {
-        timeoutMs: CONDITION_MS,
+        timeoutMs: Math.ceil(Math.min(CONDITION_MS, this.#leftMs)),
         maxBytes: CONDITION_BYTES,
+        onStart: () => {
+          startedAt = performance.now();
+        },
       });
       const values = codes.map((code) => results.get(code));
       if (values.some((value) => value?.ok !== true)) {
@@ -248,6 +272,8 @@ class Conditions {
       if (isTimeout) this.#broken.add(trigger);
       this.findings.fail(trigger, isTimeout ? 'condition_timeout' : 'condition_failed', at);
       return false;
+    } finally {
+      if (startedAt !== undefined) this.#leftMs -= performance.now() - startedAt;
     }
   }
 

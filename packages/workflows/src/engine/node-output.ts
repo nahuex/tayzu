@@ -49,11 +49,15 @@ export function createEvaluate(
       workflowNodeRun: { ...scope.workflowNodeRun, ...own },
       ...(result !== undefined && { result }),
     };
-    const startedAt = performance.now();
+    // Not while it waits for the evaluations of others.
+    let startedAt: number | undefined;
     try {
       return await evaluateExpressions(codes, context, jq, {
         timeoutMs: Math.ceil(left),
         maxBytes: NODE_OUTPUT_BYTES,
+        onStart: () => {
+          startedAt = performance.now();
+        },
       });
     } catch (error: unknown) {
       if (error instanceof OutputTooLargeError) throw new NodeFailure('output_too_large');
@@ -62,7 +66,7 @@ export function createEvaluate(
       }
       throw error;
     } finally {
-      left -= performance.now() - startedAt;
+      if (startedAt !== undefined) left -= performance.now() - startedAt;
     }
   };
 }

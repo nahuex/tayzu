@@ -97,7 +97,9 @@ has `"type": "JQ"`, its `expressions`, and `combinator` (`and` or `or`):
 }
 ```
 
-An event starts the workflow once. It takes some seconds. It does not say who made the
+An event starts the workflow once. It takes some seconds. The conditions of one trigger
+have 1 second for each change, and those of all the triggers of the organization, 10
+seconds together: the ones that are left count as not met. It does not say who made the
 change, because that can be the email of a person. An expression that fails counts as
 not met, and the page of the workflow shows it.
 

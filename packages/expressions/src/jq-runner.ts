@@ -17,6 +17,41 @@ export interface EvaluateInput {
   readonly maxObjectBytes: number;
   /** Of all the outputs together. */
   readonly maxTotalBytes: number;
+  /** When it starts, after the evaluations before it. `timeoutMs` counts from there. */
+  readonly onStart?: (() => void) | undefined;
+}
+
+/**
+ * Of every runner of the process together. An expression of a tenant can take the 128 MiB of its
+ * module, so a few at once would end the process, with the work of every other tenant.
+ */
+const EVALUATIONS_AT_ONCE = 3;
+/** One for each owner, so the slow evaluations of one tenant leave a place for the others. */
+const evaluating = new Set<unknown>();
+/** In the order in which they came. */
+const waitingForPlace: { readonly owner: unknown; readonly start: () => void }[] = [];
+
+function givePlaces(): void {
+  while (evaluating.size < EVALUATIONS_AT_ONCE) {
+    const at = waitingForPlace.findIndex(({ owner }) => !evaluating.has(owner));
+    const [next] = at === -1 ? [] : waitingForPlace.splice(at, 1);
+    if (next === undefined) return;
+    evaluating.add(next.owner);
+    next.start();
+  }
+}
+
+async function inPlace<Value>(owner: unknown, work: () => Promise<Value>): Promise<Value> {
+  await new Promise<void>((start) => {
+    waitingForPlace.push({ owner, start });
+    givePlaces();
+  });
+  try {
+    return await work();
+  } finally {
+    evaluating.delete(owner);
+    givePlaces();
+  }
 }
 
 /** Every method rejects with an `ExpressionError` when the whole request fails. */
@@ -33,7 +68,8 @@ export function compileOnly(code: string): string {
   return `empty | (${code}\n)`;
 }
 
-export function createJqRunner(): JqRunner {
+/** Two runners of one `owner`, a tenant, never evaluate at the same time. */
+export function createJqRunner(owner: string | symbol = Symbol('runner')): JqRunner {
   let thread: JqThread | undefined;
   let closed = false;
   /** It resolves when every request before the next one has finished. */
@@ -92,14 +128,17 @@ export function createJqRunner(): JqRunner {
       return reply.broken;
     },
 
-    async evaluate({ program, objects, timeoutMs, maxObjectBytes, maxTotalBytes }) {
+    async evaluate({ program, objects, timeoutMs, maxObjectBytes, maxTotalBytes, onStart }) {
       const reply = await inTurn(
         (turn) => turn,
         () =>
-          request(
-            { type: 'evaluate', program, objects, maxObjectBytes, maxPageBytes: maxTotalBytes },
-            timeoutMs,
-          ),
+          inPlace(owner, () => {
+            onStart?.();
+            return request(
+              { type: 'evaluate', program, objects, maxObjectBytes, maxPageBytes: maxTotalBytes },
+              timeoutMs,
+            );
+          }),
       );
       if (reply.type !== 'evaluated') throw new ExpressionError('failed');
       return reply.outputs;
