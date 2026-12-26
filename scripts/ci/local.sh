@@ -84,7 +84,7 @@ step "web build" pnpm --filter @tayzu/web build
 step "web bundle check" pnpm --filter @tayzu/web check:bundle
 step "gitleaks (web dist)" bash "$SCRIPT_DIR/gitleaks.sh" dir apps/web/dist
 step "policy:compile" pnpm policy:compile
-step "test" pnpm test
+step "test" pnpm test --concurrency=2
 step "contract:check" pnpm contract:check
 step "otel-smoke-check" pnpm otel-smoke-check
 step "pnpm audit --prod --audit-level=high" pnpm audit --prod --audit-level=high

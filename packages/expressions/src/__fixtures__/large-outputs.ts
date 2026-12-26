@@ -8,7 +8,7 @@ const outputs = await runner.evaluate({
   // As JSON in JSON, each quotation mark takes four bytes. A string of them is fast to build.
   program: String.raw`"\"" * .`,
   objects: Array.from({ length: 50 }, () => 520_000),
-  // This measures memory, not speed: the machines of the CI take four times longer.
+  // This measures memory, not speed: a busy machine takes many times longer.
   timeoutMs: 40_000,
   maxObjectBytes: 2 * MEBIBYTE,
   maxTotalBytes: 8 * MEBIBYTE,
