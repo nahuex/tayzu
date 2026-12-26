@@ -1,6 +1,7 @@
 /** The runs, as the operations create and read them (006 design D4, D12, D13). */
 import { type CatalogContext, UUID_PATTERN } from '@tayzu/catalog/pipeline';
 
+import { WAKE_CHANNEL } from '../queue/channel.js';
 import type { PoolClient } from './database.js';
 import type { TriggerType } from './workflows-repository.js';
 
@@ -106,6 +107,8 @@ export async function insertRun(client: PoolClient, tenantId: string, run: NewRu
       run.traceParent,
     ],
   );
+  // At the commit, once for all the runs of the transaction.
+  await client.query(`select pg_notify($1, '')`, [WAKE_CHANNEL]);
 }
 
 export async function hasRunInProgress(

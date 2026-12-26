@@ -3,7 +3,13 @@ import { readJqSource } from '@tayzu/expressions';
 
 import { WORKFLOW_LIMITS } from './limits.js';
 import { childPath, mapNamed, readText, refuse } from './read.js';
-import { assertAllowed, parseTemplate, type ExpressionAt, type Template } from './template.js';
+import {
+  assertAllowed,
+  parseTemplate,
+  renderTemplate,
+  type ExpressionAt,
+  type Template,
+} from './template.js';
 
 /** Any JSON with templates in its texts. The names of its objects are as they were written. */
 export type TemplateValue =
@@ -72,5 +78,43 @@ export function templatesIn(value: TemplateValue): readonly Template[] {
       return value.items.flatMap(templatesIn);
     case 'object':
       return Object.values(value.fields).flatMap(templatesIn);
+  }
+}
+
+/** The code of every expression in `value`. */
+export function expressionsIn(value: TemplateValue): readonly string[] {
+  return templatesIn(value).flatMap(({ parts }) =>
+    parts.flatMap((part) => (part.type === 'expression' ? [part.code] : [])),
+  );
+}
+
+/** The secrets that `value` names. */
+export function secretsIn(value: TemplateValue): readonly string[] {
+  const names = templatesIn(value).flatMap(({ parts }) =>
+    parts.flatMap((part) => (part.type === 'secret' ? [part.name] : [])),
+  );
+  return [...new Set(names)];
+}
+
+/** `values` has the result of each expression by its code. */
+export function renderValue(
+  value: TemplateValue,
+  values: ReadonlyMap<string, unknown>,
+  secrets?: ReadonlyMap<string, string>,
+): unknown {
+  switch (value.type) {
+    case 'literal':
+      return value.value;
+    case 'template':
+      return renderTemplate(value.template, values, secrets);
+    case 'list':
+      return value.items.map((item) => renderValue(item, values, secrets));
+    case 'object':
+      return Object.fromEntries(
+        Object.entries(value.fields).map(([name, field]) => [
+          name,
+          renderValue(field, values, secrets),
+        ]),
+      );
   }
 }

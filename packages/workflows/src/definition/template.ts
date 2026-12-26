@@ -109,6 +109,11 @@ export function renderTemplate(
     .join('');
 }
 
+/** As a text, also when it is one expression alone. */
+export function renderText(...args: Parameters<typeof renderTemplate>): string {
+  return toText(renderTemplate(...args));
+}
+
 export async function compileExpressions(
   expressions: readonly ExpressionAt[],
   jq: JqRunner,

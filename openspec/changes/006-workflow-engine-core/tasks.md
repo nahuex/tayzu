@@ -58,11 +58,11 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 ### 5. The engine (D3, D4)
 
 - [x] 5.1 The next nodes of a graph. Verify: the scenarios of "The graph decides what runs", without a database.
-- [ ] 5.2 Taking, renewing and finishing a run. Verify: two workers never take the same one, and a lost lease continues.
-- [ ] 5.3 Executing a run, node by node. Verify: "A worker that dies between two nodes", "A change during a run".
-- [ ] 5.4 Turns and places. Verify: "One organization with many runs", and 2 at once for a tenant.
-- [ ] 5.5 A run that ends the worker, and one of an organization that is being deleted. Verify: their two scenarios.
-- [ ] 5.6 The limits of outputs and time. Verify: "One that never ends", "An output that is too large".
+- [x] 5.2 Taking, renewing and finishing a run. Verify: two workers never take the same one, and a lost lease continues.
+- [x] 5.3 Executing a run, node by node. Verify: "A worker that dies between two nodes", "A change during a run".
+- [x] 5.4 Turns and places. Verify: "One organization with many runs", and 2 at once for a tenant.
+- [x] 5.5 A run that ends the worker, and one of an organization that is being deleted. Verify: their two scenarios.
+- [x] 5.6 The limits of outputs and time. Verify: "One that never ends", "An output that is too large".
 
 ### 6. The nodes (D7, D8, D9)
 

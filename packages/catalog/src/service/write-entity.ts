@@ -94,7 +94,7 @@ export function isOwn({ context }: EntityWriter, { createdBy }: FoundEntity): bo
 /** `/spec/properties/tags/1` is `properties.tags`: a place inside a value is not of the mapping. */
 function fieldAt(path: string | undefined): string | undefined {
   const [, first, group, name] = path?.split('/') ?? [];
-  if (first === 'identifier' || first === 'title') return first;
+  if (first === 'identifier' || first === 'title' || first === 'icon') return first;
   if (first !== 'spec' || !group || !name) return undefined;
   return `${group}.${name.replaceAll('~1', '/').replaceAll('~0', '~')}`;
 }
