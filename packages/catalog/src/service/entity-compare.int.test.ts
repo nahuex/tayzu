@@ -210,6 +210,8 @@ describe('comparing entities (task 3.1)', () => {
         entity('locked', { properties: { locked: true } }),
         entity('not-there'),
         entity('not valid'),
+        // PostgreSQL refuses this one in any query.
+        entity('not\u0000valid'),
         entity('__proto__'),
         entity('platform', { blueprint: '_team', title: 'platform' }),
         entity('target-a', { blueprint: 'no_such_blueprint' }),

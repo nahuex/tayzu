@@ -82,6 +82,12 @@ function compile(jq: Jq, programs: readonly string[]): JqReply {
   return { type: 'compiled', crashed: false };
 }
 
+/**
+ * Of the results of one object in a group. What a group prints is in memory twice, before anybody
+ * can count it, so an object with more is evaluated alone.
+ */
+const MAX_BYTES_IN_GROUP = 64 * 1024;
+
 /** What a program prints in place of a result that is too large. No JSON is like it. */
 const TOO_LARGE = '!';
 
@@ -98,7 +104,8 @@ function printed(jq: Jq, code: string, object: unknown): string | undefined {
 
 /**
  * The same for each of `objects`, in one call (056 design D3). A line has the results of an object,
- * or `null` when it fails. Without a line for each one, nobody knows whose they are: one by one then.
+ * `null` when it fails, or that they are too large for a group. Without a line for each one, nobody
+ * knows whose they are: one by one then.
  */
 function printedOfEach(
   jq: Jq,
@@ -106,12 +113,19 @@ function printedOfEach(
   objects: readonly unknown[],
 ): readonly (string | undefined)[] {
   if (objects.length > 1) {
-    const { stdout, exitCode } = jq.raw(JSON.stringify(objects), `.[] | try [${code}] catch null`, [
-      '-c',
-    ]);
+    const isLarge = `(map(utf8bytelength) | add) > ${String(MAX_BYTES_IN_GROUP)}`;
+    const { stdout, exitCode } = jq.raw(
+      JSON.stringify(objects),
+      `.[] | try ([${code}] | if ${isLarge} then "${TOO_LARGE}" else . end) catch null`,
+      ['-c'],
+    );
     const lines = stdout.split('\n');
     if (exitCode === 0 && lines.length === objects.length) {
-      return lines.map((line) => (JSON.parse(line) as string[] | null)?.join('\n'));
+      return lines.map((line, index) => {
+        const results = JSON.parse(line) as string[] | typeof TOO_LARGE | null;
+        if (results === TOO_LARGE) return printed(jq, code, objects[index]);
+        return results?.join('\n');
+      });
     }
   }
   return objects.map((object) => printed(jq, code, object));

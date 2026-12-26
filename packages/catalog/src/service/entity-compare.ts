@@ -14,7 +14,7 @@ import { areCanonicallyEqual } from '../domain/canonical.js';
 import type { CatalogContext } from '../domain/context.js';
 import { assertEntitySpecSize } from '../domain/entity-limits.js';
 import { CatalogError, isCatalogError } from '../domain/errors.js';
-import { OWNER_TEAM_RELATION } from '../domain/identifiers.js';
+import { ENTITY_IDENTIFIER_PATTERN, OWNER_TEAM_RELATION } from '../domain/identifiers.js';
 import type { CatalogLimits } from '../domain/limits.js';
 import { validateRelationValues } from '../domain/relation-values.js';
 import { parseSafeInput } from '../domain/safe-parse.js';
@@ -73,8 +73,13 @@ function keyOf({ blueprint, identifier }: EntityRef): string {
 }
 
 /** A write may refuse an owner, and it decides who writes what is of the system. */
-function isForTheWrite({ blueprint, relations }: EntityToWrite): boolean {
-  return blueprint.startsWith('_') || Object.hasOwn(relations, OWNER_TEAM_RELATION);
+function isForTheWrite({ blueprint, identifier, relations }: EntityToWrite): boolean {
+  return (
+    blueprint.startsWith('_') ||
+    // PostgreSQL may refuse the text, and then the whole list would fail.
+    !ENTITY_IDENTIFIER_PATTERN.test(identifier) ||
+    Object.hasOwn(relations, OWNER_TEAM_RELATION)
+  );
 }
 
 /** Those that are once in the list. The last write of an entity wins, so all of them have to run. */

@@ -513,6 +513,28 @@ describe('a page whose entities point at each other (task 4.2)', () => {
     });
   });
 
+  it('an entity that is written again counts once as created', async () => {
+    const tenant = await world.newTenant();
+    const github = await tenant.connect(DEPENDENT_REPOSITORIES);
+    github.source.set('repository', [
+      repository('target'),
+      repository('api', { stars: 1, dependsOn: 'target' }),
+      repository('api', { stars: 2, dependsOn: null }),
+    ]);
+    const bothTried = meeting(2);
+    const { service } = watched({
+      beforeWrite: (name) => (name === 'target' ? bothTried.wait() : undefined),
+      afterWrite: (name) => {
+        if (name === 'api') bothTried.arrive();
+      },
+    });
+
+    const report = await github.sync({ entities: service });
+
+    expect(await tenant.identifiers('service')).toEqual(['api', 'target']);
+    expect(countsOf(report, 'repository')).toEqual(counts({ created: 2, updated: 1 }));
+  });
+
   it('what waits for a target of its own page is written before the next page', async () => {
     const tenant = await world.newTenant();
     const github = await tenant.connect(DEPENDENT_REPOSITORIES);

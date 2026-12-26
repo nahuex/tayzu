@@ -2,6 +2,9 @@
  * What several runners of one process share (006 design D8). What one of them does is in the tests
  * of the mapping and of the templates.
  */
+import { execFile } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import type { Worker } from 'node:worker_threads';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -315,4 +318,19 @@ describe('the instance loaded ahead (056, 2.3)', () => {
 
     expect(started).toBe(1);
   });
+});
+
+describe('the memory of large results (056 task 2.1)', () => {
+  it('a group of them does not take that of all of them together', async () => {
+    const program = fileURLToPath(new URL('./__fixtures__/large-outputs.ts', import.meta.url));
+
+    // A process of its own: nobody can measure one thread.
+    const { stdout } = await promisify(execFile)(process.execPath, ['--import', 'tsx', program]);
+
+    const { given, tooLarge, peak } = JSON.parse(stdout) as Record<string, number>;
+    // Eight of 1 MiB would fit, and each one has its two quotation marks too.
+    expect({ given, tooLarge }).toEqual({ given: 8, tooLarge: 92 });
+    // One by one it takes less than 200, and in groups of 50 more than 500.
+    expect(peak).toBeLessThan(320);
+  }, 60_000);
 });

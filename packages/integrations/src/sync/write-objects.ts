@@ -139,16 +139,22 @@ export function createObjectWriter({
     readonly results: readonly (WriteResult | undefined)[];
     readonly failure: { readonly index: number; readonly error: unknown } | undefined;
   }> {
-    stopIfAborted();
-    const results: (WriteResult | undefined)[] = (await compareEntities(writer, entities)).map(
-      (result) => (result.outcome === 'unchanged' ? result : undefined),
+    const compared = await compareEntities(writer, entities, stopIfAborted);
+    const results: (WriteResult | undefined)[] = compared.map((result) =>
+      result.outcome === 'unchanged' ? result : undefined,
     );
     const failures: { index: number; error: unknown }[] = [];
     async function writeAt(index: number, entity: MappedEntity): Promise<void> {
       if (failures.length > 0) return;
       try {
         stopIfAborted();
-        results[index] = await writeEntity(writer, entity);
+        const before = results[index]?.outcome;
+        const result = await writeEntity(writer, entity);
+        // It is written again only to be the last one, and it was created once.
+        results[index] =
+          before === 'created' && result.outcome !== 'failed'
+            ? { ...result, outcome: 'created' }
+            : result;
       } catch (error: unknown) {
         failures.push({ index, error });
       }

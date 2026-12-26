@@ -144,13 +144,18 @@ function readRefusal(error: unknown, isNew: boolean): Refusal {
   }
 }
 
-/** Which of `entities` a write would leave as they are, in their order. It writes nothing. */
+/**
+ * Which of `entities` a write would leave as they are, in their order. It writes nothing.
+ * `checkpoint` is called before each question, and stops the rest when it throws.
+ */
 export async function compareEntities(
   { entities: service, context }: EntityWriter,
   entities: readonly EntityToWrite[],
+  checkpoint: () => void = () => undefined,
 ): Promise<readonly CompareResult[]> {
   const results: CompareResult[] = [];
   for (let start = 0; start < entities.length; start += MAX_COMPARED) {
+    checkpoint();
     const part = entities.slice(start, start + MAX_COMPARED);
     results.push(...(await service.compare(context, { entities: part })).results);
   }

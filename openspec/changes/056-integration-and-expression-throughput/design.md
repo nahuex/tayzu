@@ -74,6 +74,10 @@ others, and its locks would last as long as the page.
   it runs out of memory, or when the results do not match. After a crash the thread ends first, and the second attempt
   is in a new one, in the same place of `006` Q13, so two instances never add up. A second crash fails the page, as
   today.
+- What a group prints is in memory twice before anybody can count it. So an object whose results have more than 64 KiB is
+  evaluated alone, with the limits of today.
+- An expression that imitates the labels of jq, `error({__jq: 1})`, can give another result in a group: the position of
+  the object in it. It is of its own page, and nobody writes that by accident.
 - The time of a page covers both attempts, so an expression that does not end costs the same as today: a page that ran
   out of time is not evaluated again.
 - An array of objects of one page is data of one tenant. Two tenants never share an instance.
@@ -115,10 +119,11 @@ The numbers before and after go in `docs/integrations/performance.md`.
 | --- | --- | --- |
 | `catalog.entity.compare` | Span | Those of every operation of the catalog, `tayzu.catalog.compare.count` and `tayzu.catalog.compare.unchanged` (numbers) |
 
-An entity that did not change has no span of its own any more, and it is not in the metrics of `entity.get`,
-`entity.upsert` nor of the decisions of Cerbos: `entity.compare` is one operation in `operation.duration`. No metric is
-added or changes its name. A denial is recorded as today, by `writeEntity`. No name, title or value of an entity
-is in the span.
+An entity that `entity.compare` calls unchanged has no span of its own any more, and it is not in the metrics of
+`entity.get`, `entity.upsert` nor of the decisions of Cerbos. The time of those questions is inside `entity.compare`, in
+`operation.duration`, with no `authz.check` span. No metric is added or changes its name. A denial is recorded as today,
+by `writeEntity`. A deadlock in the worker of the integrations is now a `CATALOG_VERSION_CONFLICT` that is tried again,
+and not an internal error in the log.
 
 ## Risks
 
@@ -131,6 +136,7 @@ is in the span.
 | Ticket | Why not here |
 | --- | --- |
 | T1: evaluate the conditions of several triggers together | With D4 each one costs a few milliseconds. Together, one that does not end would take the time of the others |
+| T2: a character that PostgreSQL refuses (U+0000) in a property or in a relation ends the sync with an error | It is so since `004`, and it was not seen in what GitHub sends. It should be a problem of that entity |
 
 ## Open questions
 
@@ -143,3 +149,5 @@ None.
 | Q1 | Checkpoint 1 | The human approved the scope in chat, and asked to go on with the recommended options without a question for each one. **The human, 2026-12-26.** |
 | Q2 | Mode A, 2026-12-26: four blocking gaps | Closed here: an entity twice in a page (D1), the declaration of the permissions (D1), the deadlock in the service of the worker (D2), and a crash of jq in a group (D3). |
 | Q3 | Two tests of `004` expected one write at a time | They have more than four entities now, and expect that exactly four end and no other one starts (D2). |
+| Q4 | Security review, 2026-12-26: two blocking findings | Fixed, with tests: the memory of a group with large results (D3), and an invalid identifier that ended the sync (D1). |
+| Q5 | Checkpoint 2 | The human approved in chat opening the pull request and merging it when everything passes. **The human, 2026-12-26.** |
