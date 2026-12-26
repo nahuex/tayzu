@@ -20,10 +20,10 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 2. Data and permissions (D7, D12, D13)
 
-- [ ] 2.1 **Checkpoint 3.** The migration: seven tables, their row-level security, the role `tayzu_workflows`, the grants,
+- [x] 2.1 **Checkpoint 3.** The migration: seven tables, their row-level security, the role `tayzu_workflows`, the grants,
       and `workflow` as a type of actor, with the way down. Verify: the migration tests, and the isolation of each table.
-- [ ] 2.2 What the worker's role can and cannot do. Verify: "What its database role can reach".
-- [ ] 2.3 The purge. Verify: "The purge of an organization", and the coverage test.
+- [x] 2.2 What the worker's role can and cannot do. Verify: "What its database role can reach".
+- [x] 2.3 The purge. Verify: "The purge of an organization", and the coverage test.
 - [x] 2.4 **Checkpoint 3.** The policies of `workflow`, `workflow_run` and `workflow_secret`, their entries in the role
       policies, `namedUser` and the lists of roles and teams, and the role `workflow` in the suites of the entities.
       Verify: `pnpm policy:compile`, with an administrator, a member with each kind of permission and without, a machine,

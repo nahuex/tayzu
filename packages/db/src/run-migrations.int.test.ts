@@ -67,6 +67,7 @@ import {
   getPurgeWarningTestDatabase,
   getRateLimitPruneTestDatabase,
   getTestDatabase,
+  getWorkflowsTestDatabase,
 } from './harness.js';
 import { RUNTIME_DATABASE_ROLES } from './index.js';
 import { assertMigrationRole, runMigrationCommand } from './run-migrations.js';
@@ -78,7 +79,8 @@ const MIGRATOR_ROLE = 'tayzu_migrator';
 /**
  * The harness login roles: the four task 2.3 names, the warning role of D14, which task
  * 12.2 adds, the prune role of 046 design D12 (migration `0018`), which 046 task 10.3
- * adds, and the worker's role of 004 design D10 (migration `0021`).
+ * adds, and the workers' roles of 004 design D10 (migration `0021`) and 006 design D13
+ * (migration `0022`).
  */
 const REFUSED_ROLES = [
   'tayzu_app',
@@ -88,6 +90,7 @@ const REFUSED_ROLES = [
   'tayzu_purge_warning',
   'tayzu_rate_limit_prune',
   'tayzu_integrations',
+  'tayzu_workflows',
 ] as const;
 
 type RefusedRole = (typeof REFUSED_ROLES)[number];
@@ -101,6 +104,7 @@ const HARNESS_POOLS: Record<RefusedRole, () => Promise<{ readonly pool: Pool }>>
   tayzu_purge_warning: getPurgeWarningTestDatabase,
   tayzu_rate_limit_prune: getRateLimitPruneTestDatabase,
   tayzu_integrations: getIntegrationsTestDatabase,
+  tayzu_workflows: getWorkflowsTestDatabase,
 };
 
 function databaseUrl(): string {
@@ -256,7 +260,7 @@ beforeAll(async () => {
 });
 
 describe('RUNTIME_DATABASE_ROLES (048 design D1)', () => {
-  it('is exported by @tayzu/db and contains tayzu_app, tayzu_auth, tayzu_purge, tayzu_deletion_admin, tayzu_purge_warning, tayzu_rate_limit_prune and tayzu_integrations', () => {
+  it('is exported by @tayzu/db and contains tayzu_app, tayzu_auth, tayzu_purge, tayzu_deletion_admin, tayzu_purge_warning, tayzu_rate_limit_prune, tayzu_integrations and tayzu_workflows', () => {
     expect(Array.isArray(RUNTIME_DATABASE_ROLES)).toBe(true);
     for (const role of REFUSED_ROLES) {
       expect(RUNTIME_DATABASE_ROLES).toContain(role);

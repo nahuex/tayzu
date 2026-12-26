@@ -82,6 +82,11 @@ function actorTypeCheck(column: AnyPgColumn): SQL {
   return sql`${column} in ('user', 'agent', 'integration', 'system')`;
 }
 
+/** The types of who writes an entity: a run of a workflow too (006 design D7, D13). */
+function entityWriterTypeCheck(column: AnyPgColumn): SQL {
+  return sql`${column} in ('user', 'agent', 'integration', 'system', 'workflow')`;
+}
+
 /** Blueprints: the schema of a kind of entity. */
 export const catalogBlueprint = pgTable(
   'catalog_blueprint',
@@ -191,8 +196,8 @@ export const catalogEntity = pgTable(
       columns: [t.tenantId, t.blueprintId],
       foreignColumns: [catalogBlueprint.tenantId, catalogBlueprint.id],
     }).onDelete('restrict'),
-    check('catalog_entity_created_by_type_check', actorTypeCheck(t.createdByType)),
-    check('catalog_entity_updated_by_type_check', actorTypeCheck(t.updatedByType)),
+    check('catalog_entity_created_by_type_check', entityWriterTypeCheck(t.createdByType)),
+    check('catalog_entity_updated_by_type_check', entityWriterTypeCheck(t.updatedByType)),
     // Search and sort indexes (003 design D7, migration 0015). The trigram
     // indexes need `pg_trgm`, which 0015 creates first; they do not lead with
     // `tenant_id` (that would need `btree_gin`).
@@ -286,7 +291,7 @@ export const catalogChangeEvent = pgTable(
   },
   (t) => [
     primaryKey({ name: 'catalog_change_event_pkey', columns: [t.tenantId, t.seq] }),
-    check('catalog_change_event_actor_type_check', actorTypeCheck(t.actorType)),
+    check('catalog_change_event_actor_type_check', entityWriterTypeCheck(t.actorType)),
     check(
       'catalog_change_event_on_behalf_of_type_check',
       sql`${t.onBehalfOfType} is null or ${actorTypeCheck(t.onBehalfOfType)}`,

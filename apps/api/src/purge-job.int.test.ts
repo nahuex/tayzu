@@ -94,6 +94,12 @@ import {
   SEEDED_INTEGRATION_ROWS,
   seedIntegration,
 } from './__fixtures__/integration-rows.js';
+import {
+  SEEDED_WORKFLOW_ROWS,
+  seedWorkflow,
+  WORKFLOW_TABLES,
+  workflowRows,
+} from './__fixtures__/workflow-rows.js';
 import type { Telemetry } from './telemetry.js';
 
 const createPoolMock = vi.hoisted(() => vi.fn<(url: string) => Pool>());
@@ -828,14 +834,27 @@ describe('Q178: the purge job refuses to run without telemetry', () => {
 /**
  * 004 task 2.3, spec `org-deletion-and-data-retention`, "The data of integrations expires and is
  * purged": the purge deletes the integrations of the organization, their runs, their records of
- * entities and the stored events of their installations.
+ * entities and the stored events of their installations. 006 task 2.3 adds its workflows, versions,
+ * triggers, runs, cursor and secrets.
  */
-describe('The purge covers the integrations (004 task 2.3)', () => {
-  async function allIntegrationRows(tenantId: string): Promise<Record<string, unknown[]>> {
-    const found: Record<string, unknown[]> = {};
-    for (const table of INTEGRATION_TABLES) found[table] = await integrationRows(table, tenantId);
-    return found;
-  }
+describe.each([
+  {
+    what: 'integrations (004 task 2.3)',
+    seed: seedIntegration,
+    counts: { ...SEEDED_INTEGRATION_ROWS, integration_entity: 1 },
+    read: (tenantId: string) =>
+      INTEGRATION_TABLES.map(async (table) => [table, await integrationRows(table, tenantId)]),
+  },
+  {
+    what: 'workflows (006 task 2.3)',
+    seed: seedWorkflow,
+    counts: SEEDED_WORKFLOW_ROWS,
+    read: (tenantId: string) =>
+      WORKFLOW_TABLES.map(async (table) => [table, await workflowRows(table, tenantId)]),
+  },
+])('The purge covers the $what', ({ seed, counts, read }) => {
+  const allRows = async (tenantId: string): Promise<Record<string, unknown[]>> =>
+    Object.fromEntries(await Promise.all(read(tenantId))) as Record<string, unknown[]>;
 
   it('The purge of an organization', async () => {
     const due = await seedTenant('due');
@@ -845,15 +864,15 @@ describe('The purge covers the integrations (004 task 2.3)', () => {
       unmarked.tenantId,
     ]);
     for (const { tenantId } of [due, future, unmarked]) {
-      await seedIntegration(tenantId);
-      const seeded = await allIntegrationRows(tenantId);
+      await seed(tenantId);
+      const seeded = await allRows(tenantId);
       expect(
         Object.fromEntries(Object.entries(seeded).map(([table, rows]) => [table, rows.length])),
-      ).toEqual({ ...SEEDED_INTEGRATION_ROWS, integration_entity: 1 });
+      ).toEqual(counts);
     }
     const before = {
-      future: await allIntegrationRows(future.tenantId),
-      unmarked: await allIntegrationRows(unmarked.tenantId),
+      future: await allRows(future.tenantId),
+      unmarked: await allRows(unmarked.tenantId),
     };
 
     await runPurge({
@@ -864,17 +883,10 @@ describe('The purge covers the integrations (004 task 2.3)', () => {
     });
 
     expect(await readMarker(due.tenantId)).toMatchObject({ state: 'purged' });
-    expect(await allIntegrationRows(due.tenantId), 'no row of its integrations is left').toEqual({
-      integration: [],
-      integration_run: [],
-      integration_entity: [],
-      integration_event: [],
-    });
-    expect(await allIntegrationRows(future.tenantId), 'a tenant that is not due').toEqual(
-      before.future,
+    expect(await allRows(due.tenantId), 'no row of them is left').toEqual(
+      Object.fromEntries(Object.keys(counts).map((table) => [table, []])),
     );
-    expect(await allIntegrationRows(unmarked.tenantId), 'a tenant with no marker').toEqual(
-      before.unmarked,
-    );
+    expect(await allRows(future.tenantId), 'a tenant that is not due').toEqual(before.future);
+    expect(await allRows(unmarked.tenantId), 'a tenant with no marker').toEqual(before.unmarked);
   });
 });
