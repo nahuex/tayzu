@@ -350,3 +350,5 @@ None.
 | Q8 | Mode A, 2026-12-26: eight blocking gaps | Closed here: the address in telemetry (Observability), the key of the token, a secret that comes back in a report and the context of the report (D10, D11), the lists of `execute` (D6), the grant of the worker (D13), and one transaction for the workflow and its entity (D2). The eighth is Q9. Its small findings are in D2 to D13. |
 | Q9 | OQ4, who sees that a workflow exists | Every member, in the catalog: its title, description, owner team and kinds of trigger, never its definition (D2, D6). Rejected: only its name, and hiding it. **The human, 2026-12-26.** |
 | Q10 | Checkpoint 1 | Approved in chat. **The human, 2026-12-26.** |
+| Q11 | Checkpoint 3 of task 2.1 | The migration `0022`: the seven tables of D13, their row-level security, the role `tayzu_workflows`, and `workflow` in three checks of the catalog. Approved in chat. **The human, 2026-12-26.** |
+| Q12 | Checkpoint 3 of task 2.4 | The policies of `workflow`, `workflow_run` and `workflow_secret`, their entries in the role policies, and tests of the role `workflow` on entities. Approved in chat. **The human, 2026-12-26.** |

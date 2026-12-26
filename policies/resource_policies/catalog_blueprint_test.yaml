@@ -84,3 +84,22 @@ tests:
       - principal: integration_service_t2
         resource: blueprint_t1
         actions: *integration_denied
+
+  # 006 task 2.4 (design D7): the same for the Moderator grant of a workflow.
+  - name: A workflow is denied every action on a blueprint, also one its version names, in any tenant
+    input:
+      principals: [workflow_service_t1, workflow_service_t2]
+      resources: [blueprint_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principal: workflow_service_t1
+        resource: blueprint_t1
+        actions: &workflow_denied
+          view: EFFECT_DENY
+          list: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: workflow_service_t2
+        resource: blueprint_t1
+        actions: *workflow_denied

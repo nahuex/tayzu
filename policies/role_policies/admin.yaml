@@ -48,3 +48,11 @@ rolePolicy:
     # integration.yaml.
     - resource: integration
       allowActions: [list, view, create, update, sync, delete]
+    # 006 task 2.4 (design D12, Q3): each kind with its named actions. The allows
+    # live in workflow.yaml, workflow_run.yaml and workflow_secret.yaml.
+    - resource: workflow
+      allowActions: [list, view, create, update, delete, execute]
+    - resource: workflow_run
+      allowActions: [list, view]
+    - resource: workflow_secret
+      allowActions: [list, set, delete]

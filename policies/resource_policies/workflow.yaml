@@ -1,0 +1,74 @@
+# Resource kind `workflow` (006 design D6, D12, Q3, Q9, task 2.4). Attributes:
+# `tenantId` and, for `execute` only, the `permissions` of the trigger:
+# - `executeRoles`: list of role names, `admin` or `member`;
+# - `executeTeams`: list of team identifiers, compared with the caller's `teams`;
+# - `namedUser`: boolean. The identifier of a person is an email and never
+#   reaches Cerbos, so the service compares it and sends only the answer.
+#
+# The first rule is the explicit cross-tenant deny of 002 D8. Only an admin sees
+# the definition (`view`) and writes. A member lists, and launches when one of
+# the three permissions matches. Each permission is a rule of its own, guarded
+# with has(): an absent or malformed attribute matches nothing. No other role
+# has an allow, and any other action stays denied by default.
+---
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  resource: workflow
+  version: default
+  importDerivedRoles:
+    - same_tenant
+  rules:
+    - actions: ['*']
+      effect: EFFECT_DENY
+      roles: ['*']
+      condition:
+        match:
+          expr: R.attr.tenantId != P.attr.tenantId
+
+    - actions: [list, view, create, update, delete, execute]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"admin" in P.roles'
+
+    - actions: [list]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"member" in P.roles'
+
+    # The permissions name the role `member`.
+    - actions: [execute]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"member" in P.roles'
+              - expr: has(R.attr.executeRoles) && "member" in R.attr.executeRoles
+
+    # The permissions name one of the caller's teams.
+    - actions: [execute]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"member" in P.roles'
+              - expr: has(R.attr.executeTeams) && has(P.attr.teams)
+              - expr: P.attr.teams.exists(team, team in R.attr.executeTeams)
+
+    # The permissions name the caller.
+    - actions: [execute]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"member" in P.roles'
+              - expr: has(R.attr.namedUser) && R.attr.namedUser == true

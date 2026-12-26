@@ -24,7 +24,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
       and `workflow` as a type of actor, with the way down. Verify: the migration tests, and the isolation of each table.
 - [ ] 2.2 What the worker's role can and cannot do. Verify: "What its database role can reach".
 - [ ] 2.3 The purge. Verify: "The purge of an organization", and the coverage test.
-- [ ] 2.4 **Checkpoint 3.** The policies of `workflow`, `workflow_run` and `workflow_secret`, their entries in the role
+- [x] 2.4 **Checkpoint 3.** The policies of `workflow`, `workflow_run` and `workflow_secret`, their entries in the role
       policies, `namedUser` and the lists of roles and teams, and the role `workflow` in the suites of the entities.
       Verify: `pnpm policy:compile`, with an administrator, a member with each kind of permission and without, a machine,
       an agent and another tenant.

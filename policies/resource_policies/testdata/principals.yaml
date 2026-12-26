@@ -93,3 +93,34 @@ principals:
       tenantId: t2
       teams: []
       moderatedBlueprints: [service]
+  # 006 task 2.4. An agent in a team: the same attributes as a person's.
+  agent_platform_t1:
+    id: agent_platform_t1
+    roles: [member]
+    attr:
+      tenantId: t1
+      teams: [platform]
+      moderatedBlueprints: []
+  # Malformed principal: a member with no `teams` attribute.
+  member_no_teams_attr_t1:
+    id: member_no_teams_attr_t1
+    roles: [member]
+    attr:
+      tenantId: t1
+      moderatedBlueprints: []
+  # 006 design D7. The principal the worker builds for a workflow: the role
+  # `workflow`, no teams, and the blueprints its version names as moderated.
+  workflow_service_t1:
+    id: workflow_service_t1
+    roles: [workflow]
+    attr:
+      tenantId: t1
+      teams: []
+      moderatedBlueprints: [service]
+  workflow_service_t2:
+    id: workflow_service_t2
+    roles: [workflow]
+    attr:
+      tenantId: t2
+      teams: []
+      moderatedBlueprints: [service]

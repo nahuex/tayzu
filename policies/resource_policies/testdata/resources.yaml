@@ -395,6 +395,119 @@ resources:
     id: _
     attr:
       tenantId: t1
+  # 006 task 2.4 (design D6, D12). Only `execute` reads `executeRoles`,
+  # `executeTeams` and `namedUser`; the other actions carry `tenantId` alone.
+  workflow_t1:
+    kind: workflow
+    id: deploy
+    attr:
+      tenantId: t1
+  # A trigger whose `permissions` match nobody.
+  workflow_nobody_t1:
+    kind: workflow
+    id: deploy
+    attr:
+      tenantId: t1
+      executeRoles: []
+      executeTeams: []
+      namedUser: false
+  workflow_role_member_t1:
+    kind: workflow
+    id: deploy
+    attr:
+      tenantId: t1
+      executeRoles: [member]
+      executeTeams: []
+      namedUser: false
+  workflow_role_admin_t1:
+    kind: workflow
+    id: deploy
+    attr:
+      tenantId: t1
+      executeRoles: [admin]
+      executeTeams: []
+      namedUser: false
+  workflow_team_platform_t1:
+    kind: workflow
+    id: deploy
+    attr:
+      tenantId: t1
+      executeRoles: []
+      executeTeams: [payments, platform]
+      namedUser: false
+  workflow_named_t1:
+    kind: workflow
+    id: deploy
+    attr:
+      tenantId: t1
+      executeRoles: []
+      executeTeams: []
+      namedUser: true
+  # Every permission matches: only the role or the tenant can deny.
+  workflow_open_t1:
+    kind: workflow
+    id: deploy
+    attr:
+      tenantId: t1
+      executeRoles: [admin, member]
+      executeTeams: [platform]
+      namedUser: true
+  # Malformed: one text where a list goes, and a text where a boolean goes.
+  workflow_malformed_t1:
+    kind: workflow
+    id: deploy
+    attr:
+      tenantId: t1
+      executeRoles: member
+      executeTeams: platform
+      namedUser: 'true'
+  # Malformed: everything matches, but there is no `tenantId`.
+  workflow_no_tenant:
+    kind: workflow
+    id: deploy
+    attr:
+      executeRoles: [admin, member]
+      executeTeams: [platform]
+      namedUser: true
+  # `launchedByCaller` is absent for `list`.
+  workflow_run_any_t1:
+    kind: workflow_run
+    id: _
+    attr:
+      tenantId: t1
+  workflow_run_own_t1:
+    kind: workflow_run
+    id: run-1
+    attr:
+      tenantId: t1
+      launchedByCaller: true
+  # Launched by another person, an event or a schedule.
+  workflow_run_not_own_t1:
+    kind: workflow_run
+    id: run-2
+    attr:
+      tenantId: t1
+      launchedByCaller: false
+  workflow_run_malformed_t1:
+    kind: workflow_run
+    id: run-3
+    attr:
+      tenantId: t1
+      launchedByCaller: 'true'
+  workflow_run_no_tenant:
+    kind: workflow_run
+    id: run-4
+    attr:
+      launchedByCaller: true
+  workflow_secret_t1:
+    kind: workflow_secret
+    id: DEPLOY_TOKEN
+    attr:
+      tenantId: t1
+  workflow_secret_no_tenant:
+    kind: workflow_secret
+    id: DEPLOY_TOKEN
+    attr: {}
   # No ownership configured.
   entity_service_unowned_t1:
     kind: catalog_entity

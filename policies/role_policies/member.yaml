@@ -35,6 +35,9 @@
 # their own personal views. No resource-policy rule gives a plain member a write
 # on a layout or on a shared view. `organization_appearance` (task 5.4) has
 # `view` only: no member changes it, moderators included.
+#
+# `workflow_secret` (006, task 2.4, Q3) is deliberately NOT listed: only an admin
+# manages secrets. workflow_secret_test.yaml asserts the member denial.
 ---
 apiVersion: api.cerbos.dev/v1
 rolePolicy:
@@ -55,3 +58,9 @@ rolePolicy:
       allowActions: [view, list, create, update, delete]
     - resource: organization_appearance
       allowActions: [view]
+    # 006 task 2.4 (design D6, D12). workflow.yaml narrows `execute` to the
+    # permissions of the trigger, and workflow_run.yaml `view` to who launched it.
+    - resource: workflow
+      allowActions: [list, execute]
+    - resource: workflow_run
+      allowActions: [list, view]
