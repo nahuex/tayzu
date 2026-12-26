@@ -2,6 +2,8 @@
  * The queue of the worker, as rows of PostgreSQL (004 design D7). The worker takes work across
  * all tenants as `tayzu_integrations`; `requestRun` and `saveReport` run as `tayzu_app`.
  */
+import { createTurns, listen, type Listener, type Turns } from '@tayzu/db/worker';
+
 import type { IntegrationState } from '../adapters/types.js';
 import { type QueueAges, readAges } from './age.js';
 import type { IntegrationRef, LeaseOptions, Pool, QueueContext } from './database.js';
@@ -16,7 +18,7 @@ import {
   type TakenEvent,
   takeEvents,
 } from './events.js';
-import { listen, type Listener } from './listen.js';
+import { WAKE_CHANNEL } from './listen.js';
 import {
   type FinalState,
   finish,
@@ -28,11 +30,9 @@ import {
   takeRun,
 } from './runs.js';
 import { clean, requestHourly, requestSync, setState } from './schedule.js';
-import { createTurns, type Turns } from './turns.js';
 
 export type { IntegrationRef, LeaseOptions } from './database.js';
 export type { BatchOptions, EventBatch, RetryAnswer, TakenEvent } from './events.js';
-export type { Listener } from './listen.js';
 export {
   type FinalState,
   requestRun,
@@ -98,6 +98,6 @@ export function createQueue({ pool, now }: QueueOptions): Queue {
     requestHourly: () => requestHourly(context),
     clean: () => clean(context),
     ages: () => readAges(context),
-    listen: (onWake) => listen(pool, onWake),
+    listen: (onWake) => listen({ pool, channel: WAKE_CHANNEL, onWake }),
   };
 }

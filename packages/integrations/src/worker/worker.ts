@@ -3,10 +3,9 @@
  * design D1, D7).
  */
 import { type Logger, SeverityNumber } from '@opentelemetry/api-logs';
+import { type Listener, type Loop, startLoop, type TurnResult } from '@tayzu/db/worker';
 
-import type { Listener } from '../queue/listen.js';
 import { logger as ownLogger, observeQueueAge } from '../telemetry/instruments.js';
-import { type Loop, startLoop, type TurnResult } from './loop.js';
 import { processBatch } from './process-batch.js';
 import { processRun, type TurnOptions } from './process-run.js';
 

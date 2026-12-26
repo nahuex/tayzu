@@ -2,6 +2,8 @@
  * Processes a batch of live events of one integration (004 design D6). An event only says what to
  * read again, so its order and its age do not matter.
  */
+import { withLease } from '@tayzu/db/worker';
+
 import {
   type EventRequest,
   type Installation,
@@ -12,7 +14,6 @@ import {
 } from '../adapters/types.js';
 import type { Evaluator } from '../mapping/evaluator.js';
 import { MappingError } from '../mapping/mapping-error.js';
-import { withLease } from '../queue/lease.js';
 import type { EventBatch, Queue, TakenEvent } from '../queue/queue.js';
 import { integrationPrincipal, type IntegrationPrincipalInput } from '../service/principal.js';
 import { openRecord, type Pool } from './entity-record.js';
