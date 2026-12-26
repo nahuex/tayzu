@@ -60,7 +60,22 @@ export interface JqSource {
   readonly contained: boolean;
 }
 
+/** `end` is where the braces that close the expression are, if they are there. */
+export interface JqTemplateSource extends JqSource {
+  readonly end: number | undefined;
+}
+
 export function readJqSource(source: string): JqSource {
+  const { code, usesForbiddenName, contained } = readTokens(source, false);
+  return { code, usesForbiddenName, contained };
+}
+
+/** Reads one expression up to the first `}}` that is not inside something it opened (006 D8). */
+export function readJqTemplate(source: string): JqTemplateSource {
+  return readTokens(source, true);
+}
+
+function readTokens(source: string, untilBraces: boolean): JqTemplateSource {
   /** What closes each open part. Inside a text, the last one is `"`. */
   const open: string[] = [];
   let code = '';
@@ -80,13 +95,23 @@ export function readJqSource(source: string): JqSource {
     return open.length <= MAX_NESTING;
   }
 
+  let end: number | undefined;
   while (position < source.length) {
+    const canEnd = untilBraces && open.length === 0;
+    if (canEnd && source.startsWith('}}', position)) {
+      end = position;
+      break;
+    }
     const inText = open.at(-1) === '"';
     const pattern = inText ? TEXT_PART : TOKEN;
     pattern.lastIndex = position;
     const match = pattern.exec(source);
     if (match === null) throw new Error('A pattern of jq tokens does not match every character');
-    const [token] = match;
+    let [token] = match;
+    // A comment does not hide the end.
+    if (canEnd && token.startsWith('#') && token.includes('}}')) {
+      token = token.slice(0, token.indexOf('}}'));
+    }
     position += token.length;
 
     if (inText) {
@@ -115,5 +140,5 @@ export function readJqSource(source: string): JqSource {
     contained = nest(token) && contained;
     previous = token;
   }
-  return { code, usesForbiddenName, contained: contained && open.length === 0 };
+  return { code, usesForbiddenName, contained: contained && open.length === 0, end };
 }

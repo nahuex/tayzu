@@ -1,0 +1,488 @@
+/** The types of node of a workflow and their options (006 design D2, D5, D6, D9). */
+import { ENTITY_IDENTIFIER_PATTERN } from '@tayzu/catalog';
+import {
+  parseBlueprintIdentifier,
+  parseLabel,
+  parsePropertyIdentifier,
+} from '@tayzu/catalog/pipeline';
+
+import { isTooFrequent, nextTime, parseCron } from './cron.js';
+import { readUserInputs, type UserInputs } from './inputs.js';
+import { WORKFLOW_LIMITS } from './limits.js';
+import {
+  childPath,
+  mapNamed,
+  readBoolean,
+  readChoice,
+  readList,
+  readMatch,
+  readObject,
+  readStructure,
+  readText,
+  refuse,
+} from './read.js';
+import type { ExpressionAt, Template } from './template.js';
+import {
+  readExpression,
+  readTemplate,
+  readTemplateValue,
+  templatesIn,
+  type TemplateValue,
+} from './values.js';
+
+/** Of a workflow, a node and an outlet. */
+export const IDENTIFIER_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+
+export const TRIGGER_TYPES = ['SELF_SERVE_TRIGGER', 'EVENT_TRIGGER', 'SCHEDULE_TRIGGER'] as const;
+export const ENTITY_EVENTS = [
+  'ENTITY_CREATED',
+  'ENTITY_UPDATED',
+  'ENTITY_DELETED',
+  'ANY_ENTITY_CHANGE',
+] as const;
+export const WEBHOOK_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+
+const ROLES = ['admin', 'member'] as const;
+const ON_FAILURE = ['terminate', 'continue'] as const;
+const ON_TIMEOUT = ['fail', 'continue'] as const;
+
+const MAX_WAIT_MINUTES = 30 * 24 * 60;
+const DEFAULT_WAIT_MINUTES = 24 * 60;
+const MAX_HEADERS = 50;
+
+/** A written host, and nothing of a template before what follows it. */
+const ADDRESS = /^https:\/\/([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::443)?(?=[/?]|$)/;
+const HEADER_NAME = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+/** The headers of the connection, of the signature and of the trace. */
+const REFUSED_HEADER =
+  /^(?:host|content-length|transfer-encoding|connection|keep-alive|te|trailer|upgrade|expect|traceparent|tracestate|proxy-.*|webhook-.*)$/i;
+
+type OnFailure = (typeof ON_FAILURE)[number];
+
+export interface Permissions {
+  readonly roles: readonly (typeof ROLES)[number][];
+  readonly users: readonly string[];
+  readonly teams: readonly string[];
+}
+
+export interface SelfServeTriggerConfig {
+  readonly type: 'SELF_SERVE_TRIGGER';
+  readonly published: boolean;
+  readonly userInputs?: UserInputs;
+  /** With none, only administrators. */
+  readonly permissions: Permissions;
+}
+
+export interface EventTriggerConfig {
+  readonly type: 'EVENT_TRIGGER';
+  readonly published: boolean;
+  readonly event: {
+    readonly type: (typeof ENTITY_EVENTS)[number];
+    readonly blueprintIdentifier: string;
+  };
+  readonly condition?: {
+    readonly combinator: 'and' | 'or';
+    readonly expressions: readonly ExpressionAt[];
+  };
+}
+
+export interface ScheduleTriggerConfig {
+  readonly type: 'SCHEDULE_TRIGGER';
+  readonly published: boolean;
+  readonly cron: string;
+}
+
+export interface Outlet {
+  readonly identifier: string;
+  readonly title?: string;
+  readonly expression: ExpressionAt;
+}
+
+export interface ConditionConfig {
+  readonly type: 'CONDITION';
+  readonly outlets: readonly Outlet[];
+}
+
+export interface WebhookConfig {
+  readonly type: 'WEBHOOK';
+  readonly url: Template;
+  /** As it is written in `url`. The host after the templates must be this one. */
+  readonly host: string;
+  readonly method: (typeof WEBHOOK_METHODS)[number];
+  readonly headers: Readonly<Record<string, Template>>;
+  readonly body?: TemplateValue;
+  readonly synchronized: boolean;
+  readonly onFailure: OnFailure;
+  readonly onTimeout: (typeof ON_TIMEOUT)[number];
+  /** How long it waits for the report. Only when it is not synchronized. */
+  readonly timeoutMinutes?: number;
+}
+
+export interface UpsertEntityConfig {
+  readonly type: 'UPSERT_ENTITY';
+  readonly blueprintIdentifier: string;
+  readonly mapping: {
+    readonly identifier?: Template;
+    readonly title?: Template;
+    readonly icon?: Template;
+    readonly team?: Template;
+    readonly properties: Readonly<Record<string, TemplateValue>>;
+    readonly relations: Readonly<Record<string, TemplateValue>>;
+  };
+  readonly onFailure: OnFailure;
+}
+
+export type NodeConfig =
+  | SelfServeTriggerConfig
+  | EventTriggerConfig
+  | ScheduleTriggerConfig
+  | ConditionConfig
+  | WebhookConfig
+  | UpsertEntityConfig;
+
+export type NodeType = NodeConfig['type'];
+
+export interface WorkflowNode<Config extends NodeConfig = NodeConfig> {
+  readonly identifier: string;
+  readonly title?: string;
+  readonly config: Config;
+  /** The output, in place of what the node gave. */
+  readonly variables?: Readonly<Record<string, TemplateValue>>;
+}
+
+const NO_SECRETS = { secrets: false };
+const WITH_SECRETS = { secrets: true };
+
+function readOwnBlueprint(value: unknown, path: string): string {
+  const blueprint = parseBlueprintIdentifier(value, path);
+  if (blueprint.startsWith('_')) refuse(path, 'A system blueprint is not allowed here');
+  return blueprint;
+}
+
+export function readEntityIdentifier(value: unknown, path: string): string {
+  return readMatch(value, path, ENTITY_IDENTIFIER_PATTERN);
+}
+
+function readItems<Item>(
+  value: unknown,
+  path: string,
+  read: (item: unknown, path: string) => Item,
+): readonly Item[] {
+  if (value === undefined) return [];
+  return readList(value, path).map((item, index) => read(item, childPath(path, index)));
+}
+
+function readPermissions(value: unknown, path: string): Permissions {
+  const { roles, users, teams } = readStructure(value ?? {}, path, ['roles', 'users', 'teams']);
+  return {
+    roles: readItems(roles, `${path}/roles`, (role, at) =>
+      readChoice(readText(role, at).toLowerCase(), at, ROLES),
+    ),
+    users: readItems(users, `${path}/users`, readEntityIdentifier),
+    teams: readItems(teams, `${path}/teams`, readEntityIdentifier),
+  };
+}
+
+function readSelfServeTrigger(value: unknown, path: string): SelfServeTriggerConfig {
+  const { published, userInputs, permissions } = readStructure(value, path, [
+    'type',
+    'published',
+    'userInputs',
+    'permissions',
+  ]);
+  return {
+    type: 'SELF_SERVE_TRIGGER',
+    published: readBoolean(published, `${path}/published`, true),
+    ...(userInputs !== undefined && {
+      userInputs: readUserInputs(userInputs, `${path}/userInputs`),
+    }),
+    permissions: readPermissions(permissions, `${path}/permissions`),
+  };
+}
+
+function readEventTrigger(value: unknown, path: string): EventTriggerConfig {
+  const { published, event, condition } = readStructure(value, path, [
+    'type',
+    'published',
+    'event',
+    'condition',
+  ]);
+  const { type, blueprintIdentifier } = readStructure(event, `${path}/event`, [
+    'type',
+    'blueprintIdentifier',
+  ]);
+  return {
+    type: 'EVENT_TRIGGER',
+    published: readBoolean(published, `${path}/published`, true),
+    event: {
+      type: readChoice(type, `${path}/event/type`, ENTITY_EVENTS),
+      blueprintIdentifier: readOwnBlueprint(
+        blueprintIdentifier,
+        `${path}/event/blueprintIdentifier`,
+      ),
+    },
+    ...(condition !== undefined && {
+      condition: readEventCondition(condition, `${path}/condition`),
+    }),
+  };
+}
+
+function readEventCondition(
+  value: unknown,
+  path: string,
+): NonNullable<EventTriggerConfig['condition']> {
+  const { type, expressions, combinator } = readStructure(value, path, [
+    'type',
+    'expressions',
+    'combinator',
+  ]);
+  readChoice(type, `${path}/type`, ['JQ']);
+  return {
+    combinator: readChoice(combinator, `${path}/combinator`, ['and', 'or'], 'and'),
+    expressions: readList(expressions, `${path}/expressions`).map((expression, index) =>
+      readExpression(expression, `${path}/expressions/${String(index)}`),
+    ),
+  };
+}
+
+function readScheduleTrigger(value: unknown, path: string): ScheduleTriggerConfig {
+  const { published, cron } = readStructure(value, path, ['type', 'published', 'cron']);
+  const at = `${path}/cron`;
+  const text = readText(cron, at);
+  const parsed = parseCron(text);
+  if (parsed === undefined) refuse(at, 'Must have the five fields of cron, with numbers');
+  if (isTooFrequent(parsed)) refuse(at, 'Must leave at least 5 minutes between two times');
+  if (nextTime(parsed, new Date()) === undefined) refuse(at, 'Never happens');
+  return {
+    type: 'SCHEDULE_TRIGGER',
+    published: readBoolean(published, `${path}/published`, true),
+    cron: text,
+  };
+}
+
+function readCondition(value: unknown, path: string): ConditionConfig {
+  const { outlets } = readStructure(value, path, ['type', 'outlets']);
+  const at = `${path}/outlets`;
+  const list = readList(outlets, at);
+  if (list.length === 0) refuse(at, 'Must have at least one outlet');
+  const seen = new Set<string>();
+  return {
+    type: 'CONDITION',
+    outlets: list.map((item, index) => {
+      const place = childPath(at, index);
+      const outlet = readStructure(item, place, ['identifier', 'title', 'expression']);
+      const identifier = readMatch(outlet.identifier, `${place}/identifier`, IDENTIFIER_PATTERN);
+      if (seen.has(identifier)) refuse(`${place}/identifier`, 'Is already the name of an outlet');
+      seen.add(identifier);
+      return {
+        identifier,
+        ...readTitle(outlet.title, `${place}/title`),
+        expression: readExpression(outlet.expression, `${place}/expression`),
+      };
+    }),
+  };
+}
+
+function readAddress(value: unknown, path: string): { url: Template; host: string } {
+  const url = readTemplate(value, path, WITH_SECRETS);
+  const [first] = url.parts;
+  const written = first?.type === 'text' ? first.text : '';
+  const [address, host] = ADDRESS.exec(written) ?? [];
+  // A template right after the host would make it longer.
+  if (host === undefined || (address === written && url.parts.length > 1)) {
+    refuse(path, 'Must start with https:// and a written host, with port 443 and no user');
+  }
+  if (url.parts.some((part) => part.type === 'text' && part.text.includes('#'))) {
+    refuse(path, 'Must have no fragment');
+  }
+  return { url, host };
+}
+
+function readHeaders(value: unknown, path: string): Readonly<Record<string, Template>> {
+  const seen = new Set<string>();
+  const headers = mapNamed(value ?? {}, path, (text, at, name) => {
+    if (!HEADER_NAME.test(name)) refuse(at, 'Is not a valid name of a header');
+    if (REFUSED_HEADER.test(name)) refuse(at, 'Is a header that the platform writes');
+    if (seen.has(name.toLowerCase())) refuse(at, 'Is already there with other capital letters');
+    seen.add(name.toLowerCase());
+    const template = readTemplate(text, at, WITH_SECRETS);
+    if (template.parts.some((part) => part.type === 'text' && /[\r\n]/.test(part.text))) {
+      refuse(at, 'Must be one line');
+    }
+    return template;
+  });
+  if (seen.size > MAX_HEADERS) refuse(path, `Must have at most ${String(MAX_HEADERS)} headers`);
+  return headers;
+}
+
+function readWait(value: unknown, path: string, synchronized: boolean): number | undefined {
+  if (synchronized) {
+    if (value !== undefined) refuse(path, 'Is only for a webhook that is not synchronized');
+    return undefined;
+  }
+  if (value === undefined) return DEFAULT_WAIT_MINUTES;
+  if (typeof value !== 'number' || !Number.isInteger(value)) refuse(path, 'Must be a whole number');
+  if (value < 1 || value > MAX_WAIT_MINUTES) {
+    refuse(path, `Must be from 1 to ${String(MAX_WAIT_MINUTES)}`);
+  }
+  return value;
+}
+
+function readWebhook(value: unknown, path: string): WebhookConfig {
+  const config = readStructure(value, path, [
+    'type',
+    'url',
+    'method',
+    'headers',
+    'body',
+    'synchronized',
+    'onFailure',
+    'onTimeout',
+    'timeoutMinutes',
+  ]);
+  const synchronized = readBoolean(config.synchronized, `${path}/synchronized`, true);
+  const method = readChoice(config.method, `${path}/method`, WEBHOOK_METHODS, 'POST');
+  if (method === 'GET' && config.body !== undefined) refuse(`${path}/body`, 'GET has no body');
+  const timeoutMinutes = readWait(config.timeoutMinutes, `${path}/timeoutMinutes`, synchronized);
+  return {
+    type: 'WEBHOOK',
+    ...readAddress(config.url, `${path}/url`),
+    method,
+    headers: readHeaders(config.headers, `${path}/headers`),
+    ...(config.body !== undefined && {
+      body: readTemplateValue(config.body, `${path}/body`, WITH_SECRETS),
+    }),
+    synchronized,
+    onFailure: readChoice(config.onFailure, `${path}/onFailure`, ON_FAILURE, 'terminate'),
+    onTimeout: readChoice(config.onTimeout, `${path}/onTimeout`, ON_TIMEOUT, 'fail'),
+    ...(timeoutMinutes !== undefined && { timeoutMinutes }),
+  };
+}
+
+/** The values of properties or relations. `refused` is a name that would give access. */
+function readValues(
+  value: unknown,
+  path: string,
+  refused: string,
+): Readonly<Record<string, TemplateValue>> {
+  return mapNamed(value ?? {}, path, (item, at, name) => {
+    parsePropertyIdentifier(name, at);
+    if (name === refused) refuse(at, 'Cannot be written by a workflow');
+    return readTemplateValue(item, at, NO_SECRETS);
+  });
+}
+
+function readUpsertEntity(value: unknown, path: string): UpsertEntityConfig {
+  const config = readStructure(value, path, [
+    'type',
+    'blueprintIdentifier',
+    'mapping',
+    'onFailure',
+  ]);
+  const at = `${path}/mapping`;
+  const mapping = readStructure(config.mapping, at, [
+    'identifier',
+    'title',
+    'icon',
+    'team',
+    'properties',
+    'relations',
+  ]);
+  const read = (key: 'identifier' | 'title' | 'icon' | 'team') =>
+    mapping[key] === undefined
+      ? {}
+      : { [key]: readTemplate(mapping[key], `${at}/${key}`, NO_SECRETS) };
+  return {
+    type: 'UPSERT_ENTITY',
+    blueprintIdentifier: readOwnBlueprint(
+      config.blueprintIdentifier,
+      `${path}/blueprintIdentifier`,
+    ),
+    mapping: {
+      ...read('identifier'),
+      ...read('title'),
+      ...read('icon'),
+      ...read('team'),
+      properties: readValues(mapping.properties, `${at}/properties`, 'locked'),
+      relations: readValues(mapping.relations, `${at}/relations`, 'ownerTeam'),
+    },
+    onFailure: readChoice(config.onFailure, `${path}/onFailure`, ON_FAILURE, 'terminate'),
+  };
+}
+
+const READERS: { readonly [Type in NodeType]: (value: unknown, path: string) => NodeConfig } = {
+  SELF_SERVE_TRIGGER: readSelfServeTrigger,
+  EVENT_TRIGGER: readEventTrigger,
+  SCHEDULE_TRIGGER: readScheduleTrigger,
+  CONDITION: readCondition,
+  WEBHOOK: readWebhook,
+  UPSERT_ENTITY: readUpsertEntity,
+};
+
+function readTitle(value: unknown, path: string): { title?: string } {
+  if (value === undefined) return {};
+  return { title: parseLabel(readText(value, path), path, WORKFLOW_LIMITS.titleLength) };
+}
+
+export function isTrigger(config: NodeConfig): boolean {
+  return (TRIGGER_TYPES as readonly NodeType[]).includes(config.type);
+}
+
+export function readNode(value: unknown, path: string): WorkflowNode {
+  const node = readStructure(value, path, ['identifier', 'title', 'config', 'variables']);
+  const identifier = readMatch(node.identifier, `${path}/identifier`, IDENTIFIER_PATTERN);
+  // `.outputs.trigger` is the trigger that fired, whatever its name.
+  if (identifier === 'trigger')
+    refuse(`${path}/identifier`, 'Is the name of the trigger that fired');
+
+  const at = `${path}/config`;
+  // The keys of a configuration depend on its type, so its reader checks them.
+  const type = (readObject(node.config, at) as { readonly type?: unknown }).type;
+  if (type === undefined) refuse(`${at}/type`, 'Must be a type of node');
+  if (typeof type !== 'string' || !Object.hasOwn(READERS, type)) {
+    refuse(`${at}/type`, 'Is not supported');
+  }
+  const config = READERS[type as NodeType](node.config, at);
+  const hasOutput = config.type === 'WEBHOOK' || config.type === 'UPSERT_ENTITY';
+  if (node.variables !== undefined && !hasOutput) {
+    refuse(`${path}/variables`, 'Is not supported in a node of this type');
+  }
+  return {
+    identifier,
+    ...readTitle(node.title, `${path}/title`),
+    config,
+    ...(node.variables !== undefined && {
+      variables: mapNamed(node.variables, `${path}/variables`, (item, place) =>
+        readTemplateValue(item, place, NO_SECRETS),
+      ),
+    }),
+  };
+}
+
+/** Every template of a node. */
+export function templatesOf({ config, variables = {} }: WorkflowNode): readonly Template[] {
+  const shaped = Object.values(variables).flatMap(templatesIn);
+  if (config.type === 'WEBHOOK') {
+    const body = config.body === undefined ? [] : templatesIn(config.body);
+    return [config.url, ...Object.values(config.headers), ...body, ...shaped];
+  }
+  if (config.type === 'UPSERT_ENTITY') {
+    const { identifier, title, icon, team, properties, relations } = config.mapping;
+    return [
+      ...[identifier, title, icon, team].filter((template) => template !== undefined),
+      ...[...Object.values(properties), ...Object.values(relations)].flatMap(templatesIn),
+      ...shaped,
+    ];
+  }
+  return [];
+}
+
+/** Every jq of a node, those of its templates included. */
+export function expressionsOfNode(node: WorkflowNode): readonly ExpressionAt[] {
+  const { config } = node;
+  if (config.type === 'EVENT_TRIGGER') return config.condition?.expressions ?? [];
+  if (config.type === 'CONDITION') return config.outlets.map(({ expression }) => expression);
+  return templatesOf(node).flatMap(({ path, parts }) =>
+    parts.flatMap((part) => (part.type === 'expression' ? [{ path, code: part.code }] : [])),
+  );
+}

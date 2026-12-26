@@ -36,12 +36,12 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 3. The definition (D2, D8)
 
-- [ ] 3.1 Parsing and limits. Verify: "A node that is not supported", "Over a limit", unsafe keys, each limit.
-- [ ] 3.2 The graph. Verify: "A cycle", "A node that nothing reaches", a connection into a trigger, two fallbacks.
-- [ ] 3.3 Templates and expressions. Verify: "The type of a value", text around an expression, and an expression that does not compile.
-- [ ] 3.4 The names. Verify: "A name that does not exist", "Inside an expression", "A host from the data", "A
+- [x] 3.1 Parsing and limits. Verify: "A node that is not supported", "Over a limit", unsafe keys, each limit.
+- [x] 3.2 The graph. Verify: "A cycle", "A node that nothing reaches", a connection into a trigger, two fallbacks.
+- [x] 3.3 Templates and expressions. Verify: "The type of a value", text around an expression, and an expression that does not compile.
+- [x] 3.4 The names. Verify: "A name that does not exist", "Inside an expression", "A host from the data", "A
       host that data makes longer", "A reserved blueprint", "Events of people".
-- [ ] 3.5 The schedule. Verify: "Too often", each operator, the end of a month, a leap year, and a time that never comes.
+- [x] 3.5 The schedule. Verify: "Too often", each operator, the end of a month, a leap year, and a time that never comes.
 
 ### 4. The operations (D6, D12)
 

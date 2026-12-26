@@ -13,7 +13,16 @@ export type {
 } from './service/pipeline.js';
 export { withApiErrors } from './api/errors.js';
 export type { CatalogContext } from './domain/context.js';
-export { invalidField, limitExceeded, parseObject } from './domain/customization-document.js';
+export {
+  invalidField,
+  isIconName,
+  isReadableText,
+  limitExceeded,
+  parseLabel,
+  parseObject,
+} from './domain/customization-document.js';
+export { parseBlueprintIdentifier, parsePropertyIdentifier } from './domain/identifiers.js';
+export { parsePropertyDefinition, type PropertyDefinition } from './domain/property-schema.js';
 export { withIssuePaths } from './domain/errors.js';
 export { decodeCursor, encodeCursor, invalidCursor, UUID_PATTERN } from './domain/pagination.js';
 export { pgErrorInfo, UNIQUE_VIOLATION_SQLSTATE } from './persistence/db-errors.js';

@@ -233,7 +233,7 @@ A trigger with `published: false` does not fire. An agent launches as a person d
 | `workflow_trigger` | The triggers of the current version: type, blueprint, next time | All | Read tenant, type, published and next time | Read, delete |
 | `workflow_run` | The queue and the history: state, lease, version, trigger, who, chain, when its wait ends | All | Take one (state, lease, attempts, wait); delete the old ones | Read, delete |
 | `workflow_node_run` | State, times, output, report, try | All | Nothing | Read, delete |
-| `workflow_event_cursor` | The last event seen | All | Read | Read, delete |
+| `workflow_event_cursor` | The last event seen | Read, insert, update | Read | Read, delete |
 | `workflow_secret` | Name, encrypted value and key, id of the key | All | Read tenant and id of the key | Read, delete |
 
 - Row-level security is enabled and forced on the seven, and every one has `tenant_id`.
