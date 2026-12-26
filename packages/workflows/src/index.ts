@@ -12,3 +12,4 @@ export type { WorkflowServiceOptions } from './service/workflow-operation.js';
 export { createWorkflowSecretService } from './service/workflow-secrets.js';
 export { createWorkflowService } from './service/workflows.js';
 export { emitCallbackRejected } from './telemetry/instruments.js';
+export { createWorkflowProcess, type WorkflowProcessOptions } from './worker/create.js';

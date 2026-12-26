@@ -11,6 +11,9 @@ import type { TriggerType } from '../persistence/workflows-repository.js';
 
 /** A run that ends the process twice would do it again. */
 const MAX_ATTEMPTS = 2;
+/** The policy of the role checks the same limit with the clock of the database. */
+const KEEP_DAYS = 90;
+const CLEAN_AT_ONCE = 1_000;
 
 export interface RunRef {
   readonly id: string;
@@ -25,6 +28,11 @@ export interface TakenRun extends QueuedRun {
   readonly leaseId: string;
   /** This one included. */
   readonly attempts: number;
+}
+
+export interface CleanedRun {
+  readonly tenantId: string;
+  readonly workflowId: string;
 }
 
 export interface TakeOptions {
@@ -43,6 +51,8 @@ export interface RunQueue {
   release(run: TakenRun): Promise<boolean>;
   /** Ends the runs that ended their worker twice. */
   failDied(): Promise<readonly QueuedRun[]>;
+  /** Deletes some of the runs that ended long ago, and says of which workflows: one for each run. */
+  clean(): Promise<readonly CleanedRun[]>;
 }
 
 export interface RunQueueOptions {
@@ -124,9 +134,9 @@ export function createRunQueue({ pool, now }: RunQueueOptions): RunQueue {
       const { rowCount } = await pool.query(
         `update workflow_run
             set state = 'queued', attempts = greatest(attempts - 1, 0), lease_id = null,
-                lease_until = null
-          where tenant_id = $1 and id = $2 and lease_id = $3 and state = 'running'`,
-        [run.tenantId, run.id, run.leaseId],
+                lease_until = null, not_before = ${NOW}
+          where tenant_id = $2 and id = $3 and lease_id = $4 and state = 'running'`,
+        [time(), run.tenantId, run.id, run.leaseId],
       );
       return rowCount === 1;
     },
@@ -142,6 +152,20 @@ export function createRunQueue({ pool, now }: RunQueueOptions): RunQueue {
                for update skip locked)
           returning id, tenant_id as "tenantId", trigger_type as "triggerType"`,
         [time(), MAX_ATTEMPTS],
+      );
+      return rows;
+    },
+
+    async clean() {
+      const { rows } = await pool.query<CleanedRun>(
+        `delete from workflow_run
+          where id in (
+            select id from workflow_run
+             where state in ('succeeded', 'failed')
+               and finished_at < ${NOW} - $2::integer * interval '1 day'
+             order by finished_at limit $3)
+          returning tenant_id as "tenantId", workflow_id as "workflowId"`,
+        [time(), KEEP_DAYS, CLEAN_AT_ONCE],
       );
       return rows;
     },

@@ -1,7 +1,7 @@
 /**
- * Integration tests for tasks 5.2, 5.4 and 5.5 of 006-workflow-engine-core (design D4): the worker,
- * from the queue to the end of a run. The nodes are fakes. The scenarios are of
- * `specs/workflows/spec.md`.
+ * Integration tests for tasks 5.2, 5.4, 5.5, 10.1 and 10.2 of 006-workflow-engine-core (design D4): the
+ * worker, from the queue to the end of a run, and its other loops. The nodes, the triggers and the
+ * cleaning of the versions are fakes. The scenarios are of `specs/workflows/spec.md`.
  *
  * It runs on the real time of the database, with short intervals. A wait is for something to happen;
  * what must not happen is checked after something later happened.
@@ -34,7 +34,20 @@ import { createWorkflowWorker } from './worker.js';
 type WorkerOptions = Parameters<typeof createWorkflowWorker>[0];
 
 const NEVER_MS = 3_600_000;
-const INTERVALS = { lookMs: 40, leaseMs: 120_000, stalledMs: 180_000, diedMs: NEVER_MS };
+const INTERVALS = {
+  lookMs: 40,
+  leaseMs: 120_000,
+  stalledMs: 180_000,
+  diedMs: NEVER_MS,
+  eventsMs: NEVER_MS,
+  schedulesMs: NEVER_MS,
+  cleanMs: NEVER_MS,
+};
+/** Nothing starts a run, and nothing is old. */
+const NO_TRIGGERS: WorkerOptions['triggers'] = {
+  readEvents: () => Promise.resolve(false),
+  fireSchedules: () => Promise.resolve(),
+};
 const WAIT = { timeout: 15_000, interval: 20 };
 
 let db: EngineDatabase;
@@ -70,6 +83,9 @@ async function startWorker(
     executors,
     jqFactory: createJqRunner,
     listen: (onWake) => listen({ pool, channel: WAKE_CHANNEL, onWake }),
+    triggers: NO_TRIGGERS,
+    cleanVersions: () => Promise.resolve(),
+    readAges: () => Promise.resolve({ runs: 0, events: 0, schedules: 0 }),
     intervals: { ...INTERVALS, ...intervals },
     ...options,
   });
@@ -77,7 +93,7 @@ async function startWorker(
   const stop = () => (stopped ??= worker.stop());
   stops.push(stop);
   await worker.start();
-  return { stop };
+  return { stop, health: () => worker.health() };
 }
 
 interface Held {
@@ -238,5 +254,208 @@ describe('5.2 stopping the worker', () => {
     expect(await db.nodesOf(first)).toMatchObject({ a: { state: 'succeeded' } });
     expect(await db.runRow(first)).toMatchObject({ state: 'queued', attempts: 0, lease_id: null });
     expect(await db.runRow(second)).toMatchObject({ state: 'queued', attempts: 0 });
+  });
+});
+
+describe('10.1, 10.2 the triggers and the cleaning', () => {
+  type Loops = 'events' | 'schedules' | 'clean';
+  const LOOPS: readonly Loops[] = ['events', 'schedules', 'clean'];
+  const INTERVAL_OF = { events: 'eventsMs', schedules: 'schedulesMs', clean: 'cleanMs' } as const;
+
+  /** What each loop does in its turn. The runs are those of the real queue. */
+  function doing(turns: Partial<Record<Loops, () => Promise<void>>>): Partial<WorkerOptions> {
+    const [pool] = db.workers;
+    return {
+      triggers: {
+        readEvents: async () => {
+          await turns.events?.();
+          return false;
+        },
+        fireSchedules: async () => turns.schedules?.(),
+      },
+      queue: {
+        ...createRunQueue({ pool }),
+        clean: async () => {
+          await turns.clean?.();
+          return [];
+        },
+      },
+    };
+  }
+
+  const oneRun = async (): Promise<string> =>
+    db.run(await db.workflow(), { createdAt: aMinuteAgo() });
+
+  it('each one has a turn when the worker starts', async () => {
+    const turns: Loops[] = [];
+    const turnOf = (loop: Loops) => () => {
+      turns.push(loop);
+      return Promise.resolve();
+    };
+    await startWorker(
+      fakeExecutors(),
+      doing({
+        events: turnOf('events'),
+        schedules: turnOf('schedules'),
+        clean: turnOf('clean'),
+      }),
+    );
+
+    await eventually(() => {
+      expect([...turns].sort()).toEqual([...LOOPS].sort());
+    });
+  });
+
+  it.each(LOOPS)(
+    '%s has its own interval, and an error does not end it or the runs',
+    async (loop) => {
+      const error = new Error('the database is down');
+      const onError = vi.fn();
+      let turns = 0;
+      const id = await oneRun();
+      await startWorker(fakeExecutors(), {
+        ...doing({
+          [loop]: () => {
+            turns += 1;
+            return turns === 1 ? Promise.reject(error) : Promise.resolve();
+          },
+        }),
+        onError,
+        intervals: { [INTERVAL_OF[loop]]: 20 },
+      });
+
+      await succeeded([id]);
+      await eventually(() => {
+        expect(turns).toBeGreaterThanOrEqual(3);
+      });
+      expect(onError.mock.calls).toEqual([[error]]);
+    },
+  );
+
+  it('reads again at once while there can be more events', async () => {
+    const answers = [true, true, false];
+    const readEvents = vi.fn(() => Promise.resolve(answers.shift() ?? false));
+    await startWorker(fakeExecutors(), { triggers: { ...NO_TRIGGERS, readEvents } });
+
+    await eventually(() => {
+      expect(readEvents).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it('an error of one organization is reported', async () => {
+    const error = new Error('of one organization');
+    const onError = vi.fn();
+    const triggers: WorkerOptions['triggers'] = {
+      readEvents: ({ onError: report }) => {
+        report(error);
+        return Promise.resolve(false);
+      },
+      fireSchedules: ({ onError: report }) => {
+        report(error);
+        return Promise.resolve();
+      },
+    };
+    await startWorker(fakeExecutors(), { triggers, onError });
+
+    await eventually(() => {
+      expect(onError.mock.calls).toEqual([[error], [error]]);
+    });
+  });
+
+  it('an unexpected error of a node is reported', async () => {
+    const error = new RangeError('unexpected');
+    const onError = vi.fn();
+    const id = await oneRun();
+    await startWorker(fakeExecutors({ a: () => Promise.reject(error) }), { onError });
+
+    await eventually(async () => {
+      expect(await db.runRow(id)).toMatchObject({ state: 'failed', reason: 'internal_error' });
+    });
+    expect(onError.mock.calls).toEqual([[error]]);
+  });
+
+  it('after the runs, it cleans the versions that they had', async () => {
+    const target = await db.workflow();
+    await db.run(target, { state: 'succeeded', createdAt: before(new Date(), minutes(91 * 1440)) });
+    const cleanVersions = vi.fn<WorkerOptions['cleanVersions']>(() => Promise.resolve());
+
+    await startWorker(fakeExecutors(), { cleanVersions });
+
+    await eventually(() => {
+      expect(cleanVersions).toHaveBeenCalledWith([target]);
+    });
+    const { rows } = await db.owner.query('select id from workflow_run');
+    expect(rows).toEqual([]);
+  });
+
+  it.each(LOOPS)('is not healthy while the turn of %s is stuck', async (loop) => {
+    const { reached, pass, open } = gate();
+    stops.push(() => {
+      open();
+      return Promise.resolve();
+    });
+    const { health } = await startWorker(fakeExecutors(), {
+      ...doing({ [loop]: pass }),
+      intervals: { stalledMs: 200 },
+    });
+    await reached;
+
+    await eventually(() => {
+      expect(health()).toBe(false);
+    });
+    open();
+    await eventually(() => {
+      expect(health()).toBe(true);
+    });
+  });
+
+  it.each(LOOPS)('stopping waits for the turn of %s', async (loop) => {
+    const { reached, pass, open } = gate();
+    const order: string[] = [];
+    const { stop } = await startWorker(
+      fakeExecutors(),
+      doing({
+        [loop]: async () => {
+          await pass();
+          order.push('turn');
+        },
+      }),
+    );
+    await reached;
+
+    const stopped = stop().then(() => order.push('stopped'));
+    open();
+    await stopped;
+
+    expect(order).toEqual(['turn', 'stopped']);
+  });
+
+  it('tells the triggers that it stops', async () => {
+    const signals: AbortSignal[] = [];
+    const untilStopped = ({ signal }: { readonly signal: AbortSignal }): Promise<void> => {
+      signals.push(signal);
+      return new Promise((resolve) => {
+        signal.addEventListener('abort', () => {
+          resolve();
+        });
+      });
+    };
+    const { stop } = await startWorker(fakeExecutors(), {
+      triggers: {
+        readEvents: async (round) => {
+          await untilStopped(round);
+          return false;
+        },
+        fireSchedules: untilStopped,
+      },
+    });
+    await eventually(() => {
+      expect(signals).toHaveLength(2);
+    });
+
+    // It would never end without them.
+    await stop();
+
+    expect(signals.map(({ aborted }) => aborted)).toEqual([true, true]);
   });
 });

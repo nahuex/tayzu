@@ -6,6 +6,7 @@ import {
   selectTenantsWithEvents,
   selectTenantsWithSchedules,
 } from '../persistence/triggers-repository.js';
+import { observeEvents } from '../telemetry/instruments.js';
 import { fireSchedules } from './fire-schedules.js';
 import { readEvents, type ReadEventsOptions, type ReadEventsResult } from './read-events.js';
 
@@ -55,7 +56,11 @@ export function createTriggers({ workerPool, ...options }: TriggersOptions): Tri
       const tenants = await selectTenantsWithEvents(workerPool, turns.past());
       await forEach(tenants, round, async (tenantId) => {
         turns.took(tenantId);
-        const result = await readEvents(tenantId, options);
+        const result = await observeEvents(tenantId, async (tell) => {
+          const read = await readEvents(tenantId, options);
+          tell(read.outcome);
+          return read;
+        });
         if (result.outcome === 'read') hasMore = true;
         round.onRead?.(tenantId, result);
       });

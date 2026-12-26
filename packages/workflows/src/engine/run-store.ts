@@ -125,13 +125,14 @@ async function endRun(
   client: PoolClient,
   run: TakenRun,
   { state, reason, failedNode }: RunEnd,
+  time: Date | undefined,
 ): Promise<void> {
   await closeOpenNodes(client, run, 'run_ended');
   await client.query(
-    `update workflow_run set state = $3, reason = $4, failed_node = $5, finished_at = now(),
-       lease_id = null, lease_until = null
+    `update workflow_run set state = $3, reason = $4, failed_node = $5,
+       finished_at = coalesce($6::timestamptz, now()), lease_id = null, lease_until = null
      where tenant_id = $1 and id = $2`,
-    [run.tenantId, run.id, state, reason, failedNode],
+    [run.tenantId, run.id, state, reason, failedNode, time],
   );
 }
 
@@ -247,22 +248,22 @@ export function createRunStore({ pool, now }: RunStoreOptions): RunStore {
             change.deadline,
           ],
         );
-        if (end !== undefined) await endRun(client, run, end);
+        if (end !== undefined) await endRun(client, run, end, now?.());
       }),
 
-    finish: (run, end) => whileHeld(run, (client) => endRun(client, run, end)),
+    finish: (run, end) => whileHeld(run, (client) => endRun(client, run, end, now?.())),
 
     wait: (run, until) =>
       whileHeld(run, async (client) => {
         // After the lock: a report that was arriving is seen here, or finds the run waiting.
         await client.query(
           `update workflow_run r set lease_id = null, lease_until = null, attempts = 0,
-             wait_until = $3,
+             wait_until = $3, not_before = coalesce($4::timestamptz, now()),
              state = case when exists (select 1 from workflow_node_run n
                where n.tenant_id = r.tenant_id and n.run_id = r.id and n.state = 'waiting'
                  and n.reported_at is not null) then 'queued' else 'waiting' end
            where r.tenant_id = $1 and r.id = $2`,
-          [run.tenantId, run.id, until],
+          [run.tenantId, run.id, until, now?.()],
         );
       }),
 

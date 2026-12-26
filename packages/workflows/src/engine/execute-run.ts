@@ -9,6 +9,13 @@ import type { NodeConfig, WorkflowNode } from '../definition/nodes.js';
 import { parseDefinition, type WorkflowDefinition } from '../definition/parse.js';
 import type { RunQueue, TakenRun } from '../queue/run-queue.js';
 import {
+  countRun,
+  type NodeOutcome,
+  observeNode,
+  observeRun,
+  type RunOutcome,
+} from '../telemetry/instruments.js';
+import {
   type EndedNode,
   type NodeContext,
   type NodeExecutor,
@@ -42,6 +49,11 @@ export interface ExecuteOptions {
   readonly onUnexpected: (error: unknown) => void;
 }
 
+interface ObservedOptions extends ExecuteOptions {
+  /** How this turn of the run ended. */
+  readonly tell: (outcome: RunOutcome) => void;
+}
+
 /** What is left to do with a node. */
 type Step =
   | { readonly type: 'start' }
@@ -62,23 +74,38 @@ export async function executeRun(run: TakenRun, options: ExecuteOptions): Promis
     try {
       const stored = await store.load(run);
       if (stored === undefined) return;
-      const definition = readStored(stored);
-      if (definition === undefined) {
-        await store.finish(run, { state: 'failed', reason: 'definition_invalid' });
-        return;
-      }
-      const { nodeRuns, ...loaded } = stored;
-      const jq = options.jqFactory();
-      try {
-        await new Execution(run, { ...loaded, definition }, nodeRuns, jq, lease, options).go();
-      } finally {
-        await jq.close();
-      }
+      const { traceParent } = stored;
+      await observeRun({ ...run, ...(traceParent !== undefined && { traceParent }) }, (tell) =>
+        executeStored(run, stored, lease, { ...options, tell }),
+      );
     } catch (error: unknown) {
       // The other worker goes on with it.
       if (!(error instanceof RunLostError)) throw error;
     }
   });
+}
+
+async function executeStored(
+  run: TakenRun,
+  stored: StoredRun,
+  lease: Lease,
+  options: ObservedOptions,
+): Promise<void> {
+  const definition = readStored(stored);
+  const { nodeRuns, ...loaded } = stored;
+  if (definition === undefined) {
+    const end = { state: 'failed', reason: 'definition_invalid' } as const;
+    await options.store.finish(run, end);
+    options.tell(end.state);
+    countRun(run, { ...end, createdAt: stored.createdAt });
+    return;
+  }
+  const jq = options.jqFactory();
+  try {
+    await new Execution(run, { ...loaded, definition }, nodeRuns, jq, lease, options).go();
+  } finally {
+    await jq.close();
+  }
 }
 
 function readStored({ definition }: StoredRun): WorkflowDefinition | undefined {
@@ -102,7 +129,7 @@ class Execution {
     private readonly nodeRuns: readonly StoredNodeRun[],
     private readonly jq: JqRunner,
     private readonly lease: Lease,
-    private readonly options: ExecuteOptions,
+    private readonly options: ObservedOptions,
   ) {
     this.#outputs = { trigger: run.triggerOutput };
     this.#bytes = jsonBytes(run.triggerOutput);
@@ -132,10 +159,12 @@ class Execution {
         if (!(await this.#execute(next, { type: 'start' }))) return;
       } else if (finished) {
         await this.options.store.finish(this.taken, { state: 'succeeded' });
+        this.#ended({ state: 'succeeded' });
         return;
       } else {
         const nearest = Math.min(...[...this.#deadlines.values()].map((date) => date.getTime()));
         await this.options.store.wait(this.taken, new Date(nearest));
+        this.options.tell('waiting');
         return;
       }
     }
@@ -153,16 +182,31 @@ class Execution {
 
   async #mayGoOn(): Promise<boolean> {
     if (this.options.signal.aborted) {
-      await this.options.queue.release(this.taken);
+      if (await this.options.queue.release(this.taken)) this.options.tell('released');
       return false;
     }
     return this.lease.check();
   }
 
+  /** Once it is saved. */
+  #ended(end: RunEnd): void {
+    this.options.tell(end.state);
+    countRun(this.taken, { ...end, createdAt: this.run.createdAt });
+  }
+
   /** False when the run ended here, or it is not of this worker any more. */
-  async #execute(identifier: string, step: Step): Promise<boolean> {
-    const { store, onUnexpected } = this.options;
+  #execute(identifier: string, step: Step): Promise<boolean> {
     const node = this.#nodeOf(identifier);
+    return observeNode(node.config.type, (tell) => this.#executeNode(node, step, tell));
+  }
+
+  async #executeNode(
+    node: WorkflowNode,
+    step: Step,
+    tell: (outcome: NodeOutcome) => void,
+  ): Promise<boolean> {
+    const { store, onUnexpected } = this.options;
+    const { identifier } = node;
     const nodeRunId = await store.startNode(this.taken, identifier);
     let result: NodeResult;
     try {
@@ -177,6 +221,7 @@ class Execution {
 
     if (result.state === 'waiting') {
       await store.saveNode(this.taken, { nodeRunId, ...result });
+      tell(result.state);
       this.#progress.set(identifier, { state: 'open' });
       this.#deadlines.set(identifier, result.deadline);
       return true;
@@ -184,6 +229,7 @@ class Execution {
     this.#deadlines.delete(identifier);
     if (result.state === 'succeeded') {
       await store.saveNode(this.taken, { nodeRunId, ...result });
+      tell(result.state);
       this.#keep(identifier, result.output, result.outlet);
       return true;
     }
@@ -191,6 +237,8 @@ class Execution {
     const goesOn = continuesAfter(node.config, result.reason);
     const end: RunEnd = { state: 'failed', reason: result.reason, failedNode: identifier };
     await store.saveNode(this.taken, { nodeRunId, ...result, output }, goesOn ? undefined : end);
+    tell(result.state);
+    if (!goesOn) this.#ended(end);
     this.#keep(identifier, output);
     return goesOn;
   }

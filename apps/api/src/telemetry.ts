@@ -172,7 +172,15 @@ function queryFreeExporter(inner: tracing.SpanExporter): tracing.SpanExporter {
   } as tracing.SpanExporter;
 }
 
-export function startTelemetry(env: Env): Telemetry | undefined {
+export interface TelemetryOptions {
+  /** False for a process that sends requests to an address that can have a secret in its path. */
+  readonly outgoingRequests?: boolean;
+}
+
+export function startTelemetry(
+  env: Env,
+  { outgoingRequests = true }: TelemetryOptions = {},
+): Telemetry | undefined {
   if (!hasOtlpEndpoint(env)) {
     if ((env['NODE_ENV'] ?? process.env['NODE_ENV']) === 'test') {
       return undefined;
@@ -203,6 +211,7 @@ export function startTelemetry(env: Env): Telemetry | undefined {
     instrumentations: [
       new HttpInstrumentation({
         headersToSpanAttributes: {},
+        disableOutgoingRequestInstrumentation: !outgoingRequests,
         // Also emit the legacy method attribute (the request method is not
         // tenant data), so dashboards keyed on `http.method` keep working.
         startIncomingSpanHook: (request) => ({ 'http.method': request.method ?? '' }),

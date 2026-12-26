@@ -1,10 +1,18 @@
 /** The worker of the workflows: some places that execute runs at once (006 design D4). */
-import { type Logger, SeverityNumber } from '@opentelemetry/api-logs';
 import { type Listener, type Loop, startLoop, type TurnResult } from '@tayzu/db/worker';
 
 import { type ExecuteOptions, executeRun } from '../engine/execute-run.js';
-import type { RunQueue } from '../queue/run-queue.js';
-import { logger as ownLogger } from '../telemetry/instruments.js';
+import type { QueueAges } from '../queue/age.js';
+import type { CleanedRun, RunQueue } from '../queue/run-queue.js';
+import {
+  countRun,
+  emitChainTooLong,
+  emitEventsSkipped,
+  emitInternalError,
+  observeQueueAge,
+} from '../telemetry/instruments.js';
+import type { ReadEventsResult } from '../triggers/read-events.js';
+import type { RoundOptions, Triggers } from '../triggers/triggers.js';
 
 export interface WorkerIntervals {
   /** To look for a run that no notification told about. */
@@ -14,6 +22,10 @@ export interface WorkerIntervals {
   readonly stalledMs: number;
   /** To look for the runs that ended their worker twice. */
   readonly diedMs: number;
+  /** To read the changes of the catalog, which tell nobody. */
+  readonly eventsMs: number;
+  readonly schedulesMs: number;
+  readonly cleanMs: number;
 }
 
 const DEFAULT_INTERVALS: WorkerIntervals = {
@@ -21,6 +33,9 @@ const DEFAULT_INTERVALS: WorkerIntervals = {
   leaseMs: 120_000,
   stalledMs: 180_000,
   diedMs: 30_000,
+  eventsMs: 2_000,
+  schedulesMs: 10_000,
+  cleanMs: 3_600_000,
 };
 
 export interface WorkflowWorkerOptions extends Pick<
@@ -28,13 +43,17 @@ export interface WorkflowWorkerOptions extends Pick<
   'store' | 'executors' | 'jqFactory'
 > {
   readonly queue: RunQueue;
+  readonly triggers: Triggers;
+  /** Deletes the versions that only the runs that were cleaned had. */
+  readonly cleanVersions: (runs: readonly CleanedRun[]) => Promise<void>;
+  readonly readAges: () => Promise<QueueAges>;
   readonly listen: (onWake: () => void) => Promise<Listener>;
   /** The runs at once. */
   readonly places?: number;
   /** Of the same tenant. */
   readonly perTenant?: number;
   readonly intervals?: Partial<WorkerIntervals>;
-  readonly logger?: Pick<Logger, 'emit'>;
+  readonly onError?: (error: unknown) => void;
 }
 
 export interface WorkflowWorker {
@@ -47,7 +66,8 @@ export interface WorkflowWorker {
 }
 
 export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWorker {
-  const { queue, store, places = 8, perTenant = 2, logger = ownLogger } = options;
+  const { queue, store, triggers, places = 8, perTenant = 2 } = options;
+  const { onError = emitInternalError } = options;
   const intervals = { ...DEFAULT_INTERVALS, ...options.intervals };
   const { leaseMs } = intervals;
   const stopping = new AbortController();
@@ -58,15 +78,8 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
   let starting: Promise<void> | undefined;
   let stopped: Promise<void> | undefined;
   let listener: Listener | undefined;
+  let stopAges: (() => void) | undefined;
 
-  /** Only the type: a message can have a text of the tenant or of a receiver. */
-  const logError = (error: unknown): void => {
-    logger.emit({
-      eventName: 'workflows.internal_error',
-      severityNumber: SeverityNumber.ERROR,
-      attributes: { 'exception.type': error instanceof Error ? error.name : typeof error },
-    });
-  };
   const wake = (): void => {
     for (const loop of runLoops) loop.wake();
   };
@@ -75,7 +88,7 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
     const run = await queue.take({ leaseMs, perTenant });
     if (run === null) return 'idle';
     try {
-      await executeRun(run, { ...options, leaseMs, signal, beat, onUnexpected: logError });
+      await executeRun(run, { ...options, leaseMs, signal, beat, onUnexpected: onError });
     } finally {
       queue.leave(run);
       // The tenant has a place again, and those that found it full wait.
@@ -85,15 +98,49 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
   }
 
   async function failDied(): Promise<TurnResult> {
-    for (const run of await queue.failDied()) await store.closeNodes(run, 'worker_died');
+    const reason = 'worker_died';
+    for (const run of await queue.failDied()) {
+      countRun(run, { state: 'failed', reason });
+      await store.closeNodes(run, reason);
+    }
     return 'idle';
+  }
+
+  const round = (beat: () => void): RoundOptions => ({ beat, signal, onError });
+
+  function onRead(tenantId: string, { skipped, tooLong }: ReadEventsResult): void {
+    if (skipped > 0) emitEventsSkipped(tenantId, skipped);
+    if (tooLong > 0) emitChainTooLong(tenantId, tooLong);
+  }
+
+  async function readEvents(beat: () => void): Promise<TurnResult> {
+    return (await triggers.readEvents({ ...round(beat), onRead })) ? 'worked' : 'idle';
+  }
+
+  async function fireSchedules(beat: () => void): Promise<TurnResult> {
+    await triggers.fireSchedules(round(beat));
+    return 'idle';
+  }
+
+  async function clean(): Promise<TurnResult> {
+    const runs = await queue.clean();
+    if (runs.length === 0) return 'idle';
+    await options.cleanVersions(runs);
+    return 'worked';
   }
 
   function startLoops(): void {
     const start = (waitMs: number, turn: (beat: () => void) => Promise<TurnResult>): Loop =>
-      startLoop({ waitMs, turn, onError: logError, signal });
+      startLoop({ waitMs, turn, onError, signal });
     runLoops = Array.from({ length: places }, () => start(intervals.lookMs, takeRun));
-    loops = [...runLoops, start(intervals.diedMs, failDied)];
+    loops = [
+      ...runLoops,
+      start(intervals.diedMs, failDied),
+      start(intervals.eventsMs, readEvents),
+      start(intervals.schedulesMs, fireSchedules),
+      start(intervals.cleanMs, clean),
+    ];
+    stopAges = observeQueueAge(options.readAges, onError);
   }
 
   return {
@@ -109,6 +156,7 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
         stopping.abort();
         // Its failure is of who started it.
         await starting?.catch(() => undefined);
+        stopAges?.();
         await listener?.close();
         await Promise.all(loops.map(({ ended }) => ended));
       })();

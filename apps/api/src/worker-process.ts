@@ -2,7 +2,7 @@
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-import { startTelemetry } from './telemetry.js';
+import { startTelemetry, type TelemetryOptions } from './telemetry.js';
 import type { Env, WorkerHost } from './worker-host.js';
 
 /** Container Apps ends a container 30 seconds after `SIGTERM`. */
@@ -23,14 +23,15 @@ export interface WorkerProcess {
    * that exists before it never exports anything.
    */
   readonly load: () => Promise<{ readonly openWorker: (env: Env) => Promise<WorkerHost> }>;
+  readonly telemetry?: TelemetryOptions;
 }
 
 export async function startWorker(
   env: Env,
-  { name, load }: WorkerProcess,
+  { name, load, telemetry: telemetryOptions }: WorkerProcess,
   { stopMs = STOP_MS }: StartOptions = {},
 ): Promise<RunningWorker> {
-  const telemetry = startTelemetry(env);
+  const telemetry = startTelemetry(env, telemetryOptions);
   let host: WorkerHost;
   try {
     const { openWorker } = await load();

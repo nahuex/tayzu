@@ -1,6 +1,6 @@
 /**
- * The integrations worker as it runs in production, for the tests of 004 task 9.1: verified TLS, two
- * roles of the database, and a process of its own.
+ * A worker as it runs in production, for the tests of 004 task 9.1 (integrations) and 006 task 10.1
+ * (workflows): verified TLS, two roles of the database, and a process of its own.
  *
  * The database of the tests has no TLS, and the worker does not start without it. So a small proxy
  * gives it, with a certificate that only the address of the tests trusts. It can also hold the
@@ -19,6 +19,7 @@ export type Env = Record<string, string | undefined>;
 
 export const APP_ROLE = 'tayzu_app';
 export const WORKER_ROLE = 'tayzu_integrations';
+export const WORKFLOWS_ROLE = 'tayzu_workflows';
 
 /** A query that waits until the test lets it go. */
 export interface Held {
@@ -164,15 +165,36 @@ export interface WorkerProcess {
   readonly output: () => string;
 }
 
-const WORKER = fileURLToPath(new URL('../integrations-worker.ts', import.meta.url));
-const SHORT_STOP = fileURLToPath(new URL('./worker-entry.ts', import.meta.url));
-const GITHUB = new URL('./worker-github.ts', import.meta.url).href;
+const pathOf = (file: string): string => fileURLToPath(new URL(file, import.meta.url));
 
-/** `shortStop` is the only difference with the process of the image: it has less time to stop. */
-export function spawnWorker(env: Env, { shortStop = false } = {}): WorkerProcess {
+/** The entry point of each worker, the one that has less time to stop, and what is loaded before. */
+const WORKERS = {
+  integrations: {
+    entry: pathOf('../integrations-worker.ts'),
+    shortStop: pathOf('./worker-entry.ts'),
+    outside: new URL('./worker-github.ts', import.meta.url).href,
+  },
+  workflows: {
+    entry: pathOf('../workflows-worker.ts'),
+    shortStop: pathOf('./workflows-worker-entry.ts'),
+    outside: new URL('./worker-receiver.ts', import.meta.url).href,
+  },
+} as const;
+
+export interface SpawnOptions {
+  /** The only difference with the process of the image: it has less time to stop. */
+  readonly shortStop?: boolean;
+  readonly worker?: keyof typeof WORKERS;
+}
+
+export function spawnWorker(
+  env: Env,
+  { shortStop = false, worker = 'integrations' }: SpawnOptions = {},
+): WorkerProcess {
+  const files = WORKERS[worker];
   const child: ChildProcess = spawn(
     process.execPath,
-    ['--import', 'tsx', '--import', GITHUB, shortStop ? SHORT_STOP : WORKER],
+    ['--import', 'tsx', '--import', files.outside, shortStop ? files.shortStop : files.entry],
     // Only what it needs: nothing of the environment of the tests.
     { env: { PATH: process.env['PATH'], ...env }, stdio: ['ignore', 'pipe', 'pipe'] },
   );

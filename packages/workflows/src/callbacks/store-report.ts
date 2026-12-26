@@ -60,7 +60,7 @@ export function storeReport(
     );
     if (stored !== 1) return false;
     await client.query(
-      `update workflow_run set state = 'queued', wait_until = null
+      `update workflow_run set state = 'queued', wait_until = null, not_before = now()
        where tenant_id = $1 and id = $2 and state = 'waiting'`,
       [tenantId, runId],
     );
