@@ -107,17 +107,17 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 11. The pages (D14)
 
-- [ ] 11.1 The list and the form. Verify: "Nothing to launch", "An input with an error", and each type of input.
-- [ ] 11.2 A run. Verify: "Launch and follow", "A run that failed".
-- [ ] 11.3 The definition. Verify: "A definition with an error", the conflict of versions, leaving with changes, delete.
-- [ ] 11.4 The secrets and the signing key. Verify: "A secret", with the verification.
-- [ ] 11.5 Both languages, both themes, keyboard and accessibility. Verify: axe on each page.
+- [x] 11.1 The list and the form. Verify: "Nothing to launch", "An input with an error", and each type of input.
+- [x] 11.2 A run. Verify: "Launch and follow", "A run that failed".
+- [x] 11.3 The definition. Verify: "A definition with an error", the conflict of versions, leaving with changes, delete.
+- [x] 11.4 The secrets and the signing key. Verify: "A secret", with the verification.
+- [x] 11.5 Both languages, both themes, keyboard and accessibility. Verify: axe on each page.
 
 ### 12. Finish
 
-- [ ] 12.1 End-to-end, with a receiver: write a workflow, launch it as a member, receive the webhook, report, see the entity,
+- [x] 12.1 End-to-end, with a receiver: write a workflow, launch it as a member, receive the webhook, report, see the entity,
       and one that an event starts. Verify: `scripts/ci/e2e.sh`.
-- [ ] 12.2 _(setup)_ Documentation: the ADRs of the engine, the secrets and the outbound requests, `docs/workflows/`, how to
+- [x] 12.2 _(setup)_ Documentation: the ADRs of the engine, the secrets and the outbound requests, `docs/workflows/`, how to
       check a signature, the system diagram, attack surfaces, secrets, crypto inventory, retention, how to write a node.
 - [ ] 12.3 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and a security review. Verify: zero blocking
       findings.

@@ -33,15 +33,29 @@ export async function apiGet(page: Page, path: string): Promise<BrowserAnswer> {
   return send(page, path, { credentials: 'same-origin' });
 }
 
-/** A same-origin `PUT` of `body` to `path`, as the app sends it, for a write with no form. */
-export async function apiPut(page: Page, path: string, body: unknown): Promise<BrowserAnswer> {
+async function write(
+  page: Page,
+  method: 'POST' | 'PUT',
+  path: string,
+  body: unknown,
+): Promise<BrowserAnswer> {
   if (!path.startsWith('/') || path.startsWith('//')) {
-    throw new Error('apiPut takes an absolute path of the app.');
+    throw new Error('A write takes an absolute path of the app.');
   }
   return send(page, path, {
-    method: 'PUT',
+    method,
     credentials: 'same-origin',
     headers: { 'content-type': 'application/json', 'x-csrf-token': 'orpc' },
     body: JSON.stringify(body),
   });
+}
+
+/** A same-origin `PUT` of `body` to `path`, as the app sends it, for a write with no form. */
+export function apiPut(page: Page, path: string, body: unknown): Promise<BrowserAnswer> {
+  return write(page, 'PUT', path, body);
+}
+
+/** The same with `POST`. */
+export function apiPost(page: Page, path: string, body: unknown): Promise<BrowserAnswer> {
+  return write(page, 'POST', path, body);
 }

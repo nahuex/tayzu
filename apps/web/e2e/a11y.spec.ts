@@ -26,6 +26,9 @@
  * 004 task 11.1 adds the integrations pages (`fixtures/integrations.ts`), in one test that looks at
  * each stop in both themes, because each connection costs a new sign-in with a code.
  *
+ * 006 task 12.1 adds the workflows pages in the same way, and also at the width of a phone
+ * (`fixtures/workflows.ts`).
+ *
  * Operable by keyboard alone (the requirement's first clause): one test walks the main
  * flows with the keyboard only (no click, no `fill`): sign-in, the skip link, opening a
  * blueprint from the sidebar, sorting by title and paging forward, opening an entity,
@@ -54,6 +57,7 @@ import { tourIntegrations } from './fixtures/integrations.js';
 import { tabTo } from './fixtures/keyboard.js';
 import { tourTeams } from './fixtures/teams.js';
 import { expect, test, type SeedUser } from './fixtures/test.js';
+import { tourWorkflows } from './fixtures/workflows.js';
 
 /** WCAG 2.2 A and AA, as design D16 names them. */
 const WCAG_22_A_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
@@ -333,6 +337,30 @@ test.describe('integrations', () => {
     const watches = THEMES.map((theme) => ({ theme, axe: axeChecks(page, theme) }));
     try {
       await tourIntegrations(page, seed, guard, async (stop) => {
+        for (const { theme, axe } of watches) {
+          await page.emulateMedia({ colorScheme: theme });
+          await expectTheme(page, theme);
+          await axe.checkpoint(stop);
+        }
+      });
+    } finally {
+      for (const { axe } of watches) await publishViolations(axe, testInfo);
+    }
+    expect(watches.flatMap(({ axe }) => axe.violations)).toEqual([]);
+  });
+});
+
+test.describe('workflows', () => {
+  test.use({ locale: 'en-US', signInBudget: 1 });
+
+  test('No accessibility violation on any page: workflows, both themes', async ({
+    page,
+    seed,
+  }, testInfo) => {
+    test.setTimeout(300_000);
+    const watches = THEMES.map((theme) => ({ theme, axe: axeChecks(page, theme) }));
+    try {
+      await tourWorkflows(page, seed, async (stop) => {
         for (const { theme, axe } of watches) {
           await page.emulateMedia({ colorScheme: theme });
           await expectTheme(page, theme);

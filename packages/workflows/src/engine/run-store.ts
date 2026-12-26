@@ -114,8 +114,9 @@ async function closeOpenNodes(
   { tenantId, id }: RunRef,
   reason: string,
 ): Promise<void> {
+  // Nobody read their report, so a secret that comes back in it was never hidden.
   await client.query(
-    `update workflow_node_run set state = 'failed', reason = $3, finished_at = now()
+    `update workflow_node_run set state = 'failed', reason = $3, report = null, finished_at = now()
      where tenant_id = $1 and run_id = $2 and state in ('started', 'waiting')`,
     [tenantId, id, reason],
   );

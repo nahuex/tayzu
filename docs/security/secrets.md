@@ -308,14 +308,25 @@ start with any `GITHUB_APP_*` variable.
 
 ### Keys of the workflows
 
-Each environment has a pair of keys and one key for the reports. They are made
-outside the repository, and saved in Key Vault before `workload_secrets_ready` is
-turned on:
+Each environment has a pair of keys and one key for the reports. The operator
+makes them in Cloud Shell, never on a laptop, and saves them in Key Vault before
+`workload_secrets_ready` is turned on. They only touch a folder in memory, which
+is deleted also when a step fails:
 
 ```sh
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out private.pem
-openssl pkey -in private.pem -pubout -out public.pem
-openssl rand -base64 48 | tr -d '\n' > callback-key
+(
+  set -eu
+  umask 077
+  keys="$(mktemp -d -p /dev/shm)"
+  trap 'rm -rf "$keys"' EXIT
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$keys/private.pem"
+  openssl pkey -in "$keys/private.pem" -pubout -out "$keys/public.pem"
+  openssl rand -base64 48 | tr -d '\n' > "$keys/callback-key"
+  save() { az keyvault secret set --vault-name "$VAULT" --name "$1" --file "$2" --output none; }
+  save workflow-secrets-private-key "$keys/private.pem"
+  save workflow-secrets-public-key "$keys/public.pem"
+  save workflow-callback-key "$keys/callback-key"
+)
 ```
 
 **The pair** (`WORKFLOW_SECRETS_PUBLIC_KEY` and `WORKFLOW_SECRETS_PRIVATE_KEY`),
@@ -329,7 +340,7 @@ every 12 months or on suspicion:
    API locks.
 3. The worker locks each secret again when a workflow uses it. Keep the old key
    until `select key_id, count(*) from workflow_secret group by key_id` gives one
-   row. A secret that no workflow uses stays with the old key until an
+   row, as `tayzu_workflows`: another role sees no row without an organization. A secret that no workflow uses stays with the old key until an
    administrator replaces or deletes it.
 4. Remove the variable and the old key.
 

@@ -634,6 +634,28 @@ describe('5.3 a run that waits', () => {
     });
     expect(nodes['a']?.finished_at).toBeInstanceOf(Date);
   });
+
+  it('a report that nobody read is not kept when the run ends: it can have a secret', async () => {
+    let waiting = '';
+    const fakes = fakeExecutors({
+      a: ({ context }) => {
+        waiting = context.nodeRunId;
+        return waitsUntil(after(clock.at, minutes(5)));
+      },
+      b: async () => {
+        await db.report(waiting, REPORT);
+        return failure('refused');
+      },
+    });
+    const definition = graph(
+      [trigger('form'), webhook('a', ASYNC), webhook('b')],
+      [link('form', 'a'), link('form', 'b')],
+    );
+
+    const { nodes } = await executed(definition, fakes);
+
+    expect(nodes['a']).toMatchObject({ state: 'failed', reason: 'run_ended', report: null });
+  });
 });
 
 /** `node` never answers in the first worker, which dies. Returns once it was called. */

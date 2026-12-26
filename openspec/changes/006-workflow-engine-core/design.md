@@ -288,6 +288,11 @@ path, so this worker makes none for a webhook: `workflows.node` covers it.
 
 An expression, an input, an output, an address, the name of a secret and a title never reach these signals.
 
+What the tables leave open: the key of the last column of each metric is `tayzu.workflow.outcome`, or `tayzu.workflow.queue`.
+`webhook.requests` also counts `too_large`, and not a request that was refused before it went out. The span of a node can end
+as `interrupted`. A warning has its code in `tayzu.workflow.reason`, and how many events were skipped in
+`tayzu.workflow.count`. The automatic spans of the API have the template of a route, and not the name of a secret.
+
 ## Security assessment (SSA)
 
 | Section | Applies | Where |
