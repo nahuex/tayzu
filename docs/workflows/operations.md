@@ -1,0 +1,108 @@
+# Operations of the workflows
+
+What each state means, what to do, and what alerts.
+
+## States of a run
+
+| State            | In the API  | What it means                                                            |
+| ---------------- | ----------- | ------------------------------------------------------------------------ |
+| Waiting to start | `queued`    | No worker took it yet, or it goes on after a report                      |
+| Running          | `running`   | A worker is doing it                                                     |
+| Waiting          | `waiting`   | Only reports from other systems are missing. It holds no worker          |
+| Completed        | `succeeded` | Nothing is left to do. A node with `onFailure: continue` can have failed |
+| Not completed    | `failed`    | A node ended it. `reason` and `failedNode` say why                       |
+
+## Reasons
+
+Of a request:
+
+| Code                 | What to do                                                                                                                                |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `address_refused`    | The address is not public, or a template changed its host. It is also a security event: look at who wrote the workflow                    |
+| `request_failed`     | The name does not exist, nobody answered, or the certificate is not valid                                                                 |
+| `request_timeout`    | It took more than 10 seconds, or 5 for one that reports later. Use `"synchronized": false` for a long job                                 |
+| `request_invalid`    | A header has a character that is not allowed, often a new line that came from an input                                                    |
+| `request_too_large`  | The body has more than 1 MiB                                                                                                              |
+| `response_too_large` | The answer has more than 256 KiB                                                                                                          |
+| `http_status`        | The answer was not from 200 to 299. Its status and its body are in the output                                                             |
+| `timeout`            | No report came in time. Look at the job in the other system, and at `timeoutMinutes`                                                      |
+| `reported_failure`   | The receiver reported `FAILED`. Its output says why                                                                                       |
+| `interrupted`        | The worker stopped while the request was going out. Look in the other system if it arrived before you launch it again                     |
+| `secret_not_found`   | The secret was deleted after the save                                                                                                     |
+| `secret_not_opened`  | The secret was locked with a key that the worker does not have. See [Keys of the workflows](../security/secrets.md#keys-of-the-workflows) |
+
+Of an entity:
+
+| Code                  | What to do                                                         |
+| --------------------- | ------------------------------------------------------------------ |
+| `blueprint_not_found` | It was deleted after the save                                      |
+| `target_not_found`    | The entity of a relation does not exist                            |
+| `entity_invalid`      | A value does not fit the blueprint. The output says in which field |
+| `entity_locked`       | Somebody locked the entity                                         |
+| `entity_conflict`     | Somebody kept changing it at the same time. Launch it again        |
+| `entity_forbidden`    | The policies do not let the workflow write it                      |
+
+Of the workflow:
+
+| Code                                      | What to do                                                                                               |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `expression_failed`, `condition_failed`   | An expression failed with those data. It is often a `null`: use `// ""` or `?`                           |
+| `expression_timeout`, `condition_timeout` | The expressions of the node took more than 5 seconds                                                     |
+| `output_too_large`, `output_invalid`      | The output is too large, or has a character that the database does not store. Take less with `variables` |
+| `chain_too_long`                          | Workflows start one another in a circle. Add a `condition` to the trigger of one of them                 |
+| `definition_invalid`                      | A new version of Tayzu does not accept the saved definition. Correct it and save it                      |
+
+Of Tayzu:
+
+| Code             | What to do                                                                                  |
+| ---------------- | ------------------------------------------------------------------------------------------- |
+| `internal_error` | Look for `workflows.internal_error` in the logs, at that time. It has the type of the error |
+| `worker_died`    | The worker stopped twice in this run. Look at its restarts and its memory                   |
+
+## When an event starts nothing
+
+1. Is the trigger published? The events before that moment do not count.
+2. Does the page of the workflow show a problem? A `condition` that fails counts as not
+   met. It says too how many events were skipped for being older than 24 hours.
+3. Does the organization have 1,000 runs waiting? The events wait until there is room.
+
+## Alerts
+
+Both have severity 2 and are checked every 5 minutes. They are in
+`infra/alerts/alerts.json`.
+
+| Alert                               | When                                            | What to do                                                                                                                                                                                                     |
+| ----------------------------------- | ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workflows-queue-age`               | The oldest work has waited more than 15 minutes | The metric says if it is of the runs, the events or the schedules. Look at the replica of `tayzu-workflows-worker` and its last logs. An organization with many runs waits for its own turn: 2 execute at once |
+| `workflows-worker-telemetry-absent` | The worker sent nothing for 15 minutes          | The worker is stopped, or cannot reach the collector. If it does not start, a variable or a secret is missing, and its first log says which                                                                    |
+
+Nothing is lost while the worker is stopped. The runs wait, a report that arrives is
+stored, and the events wait up to 24 hours. A schedule fires once when it is back. A wait
+for a report that ended in the meantime fails with `timeout`.
+
+A restart of the worker is safe at any time. It ends the node that it is doing and gives
+the run back. It is unhealthy when it shows no activity for 3 minutes, and then Azure
+restarts it.
+
+## To stop a workflow
+
+Set `"published": false` in its triggers and save. What already started goes on. A
+workflow with a run that has not ended cannot be deleted.
+
+To stop them all, stop `tayzu-workflows-worker`. Everything waits.
+
+## Telemetry
+
+| Kind          | Names                                                                                                                                       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Spans         | `workflows.<operation>`, `workflowSecrets.<operation>`, `workflows.run.execute`, `workflows.node`, `workflows.events`, `workflows.callback` |
+| Metrics       | `tayzu.workflows.runs`, `.run.duration`, `.nodes`, `.queue.age`, `.webhook.requests`                                                        |
+| Logs          | `workflows.run_failed`, `workflows.events_skipped`, `workflows.chain_too_long`, `workflows.callback_rejected`, `workflows.internal_error`   |
+| Security logs | `catalog.security.workflow_changed`, `_deleted`, `_launched`, `_secret_set`, `_secret_deleted`, `_signing_key_rotated`, `_address_refused`  |
+
+`tayzu.workflows.webhook.requests` has the class of the status (`2xx`), or
+`refused_address`, `timeout`, `network` or `too_large`. A run keeps the trace of who
+launched it, and the receiver gets it in `traceparent`.
+
+None of them has an address, an input, an output, a title or an expression. The worker
+makes no automatic span of a request that goes out, because it would have its address.

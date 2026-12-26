@@ -8,6 +8,8 @@ Amended 2026-11-18 by `045-org-deletion-and-data-retention`: see the
 [addendum](#addendum-2026-11-18-five-roles-and-better-auth-row-level-security)
 at the end. Amended 2026-12-23 by `004-integrations-sdk-core`: see the
 [second addendum](#addendum-2026-12-23-the-role-of-the-integrations-worker).
+Amended 2026-12-26 by `006-workflow-engine-core`: see the
+[third addendum](#addendum-2026-12-26-the-role-of-the-workflows-worker).
 The sections before the addenda are the original decision, unchanged.
 
 ## Context
@@ -209,3 +211,31 @@ adds one role and four tables. No other role changes what it could do before.
    exists. `integration_event` has forced row-level security too. `tayzu_app` can
    only insert, so nothing that serves a request can read the events of anybody.
    `tayzu_purge` finds them through the integration of the tenant it deletes.
+
+## Addendum, 2026-12-26: the role of the workflows worker
+
+- **Change**: [`006-workflow-engine-core`](../../openspec/changes/006-workflow-engine-core/design.md) (design D13; migration `0022_workflows`)
+
+The workflows worker ([ADR-0039](0039-workflow-engine-in-postgresql.md)) also has to
+find work before it knows the tenant. `0022` adds one role and seven tables. No other
+role changes what it could do before.
+
+1. **`tayzu_workflows`.** `LOGIN`, with no attribute that passes over row-level security,
+   no password in the migration and no membership in another role. It says which work
+   there is, and reads nothing of what a tenant wrote:
+
+   | Table                     | What it can do                                                                                                               |
+   | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+   | `workflow_trigger`        | Read the tenant, the type, whether it is published and the next time                                                         |
+   | `workflow_run`            | Read the columns of the queue, never the inputs. Change the state, the lease and the wait. Delete one that ended 90 days ago |
+   | `workflow_event_cursor`   | Read                                                                                                                         |
+   | `workflow_secret`         | Read the tenant and which key locked it. Never the name or the value                                                         |
+   | `catalog_tenant_sequence` | Read the tenant and the number of its last change                                                                            |
+   | `tenant_deletion_marker`  | Read the tenant and the state of a pending deletion                                                                          |
+
+   It has no grant on the definitions, on the outputs, on another table of the catalog or
+   on `auth`. Once it has the work, the worker reads and writes as `tayzu_app` with the
+   tenant set.
+
+2. **Seven tenant tables.** They follow decision 2: forced row-level security, with
+   `tenant_isolation` for `tayzu_app` and the policies of `tayzu_purge`.

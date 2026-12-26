@@ -108,7 +108,8 @@ not due, whatever the request path does.
      `0021` (`004`) adds `integration`, `integration_run` and
      `integration_entity`, also with the same. `integration_event` has no tenant:
      there it holds `SELECT (external_id), DELETE`, for the installations of a
-     due tenant.
+     due tenant. `0022` (`006`) adds the seven tables of the workflows, with the
+     same grants and policies as the first ones.
    - The append-only trigger of `0001` is amended: a `DELETE` passes only when
      `current_user = 'tayzu_purge'`, a real identity rather than a settable
      flag. `UPDATE` and `TRUNCATE` still raise for every role, and a `DELETE`
@@ -149,7 +150,8 @@ not due, whatever the request path does.
    idempotent steps per tenant, with progress on the marker:
    - **Step 1, catalog**: deletes in foreign-key order (since `004`, first the
      events, entity records and runs of the integrations and then the
-     integrations, because an event is found only through its integration;
+     integrations, because an event is found only through its integration; since
+     `006`, also the runs, versions, triggers, cursor and secrets of the workflows;
      entity relations,
      entities, relation definitions, page layouts, saved views, the
      organization's appearance, blueprints, change events, the tenant
