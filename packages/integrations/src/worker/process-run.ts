@@ -1,4 +1,5 @@
 /** One full sync, from the queue to its report (004 design D5, D7, D9). */
+import type { EntityWriter } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 import { type Lease, type TurnResult, withLease } from '@tayzu/db/worker';
 
@@ -12,7 +13,6 @@ import type { Pool } from '../queue/database.js';
 import { type FinalState, type Queue, type RunToDo, saveReport } from '../queue/queue.js';
 import { runFullSync, type RunReport } from '../sync/full-sync.js';
 import { toStoredReport } from '../sync/report.js';
-import type { EntityWriter } from '../sync/write-entity.js';
 import { entityCounter, observeRun } from '../telemetry/instruments.js';
 import { loadIntegration } from './load-integration.js';
 

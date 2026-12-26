@@ -1,4 +1,6 @@
 /** Makes the catalog match the whole source (004 design D5). */
+import { BlueprintNotFoundError, type EntityWriter } from '@tayzu/catalog/pipeline';
+
 import { SourceError, type Installation, type SourceAdapter } from '../adapters/types.js';
 import type { Evaluator } from '../mapping/evaluator.js';
 import { MappingError } from '../mapping/mapping-error.js';
@@ -13,7 +15,6 @@ import {
   type ResourceFailureCode,
   type RunReport,
 } from './report.js';
-import { BlueprintNotFoundError, type EntityWriter } from './write-entity.js';
 import { createObjectWriter } from './write-objects.js';
 
 export type { RunReport } from './report.js';

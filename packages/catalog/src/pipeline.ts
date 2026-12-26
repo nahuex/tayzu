@@ -22,6 +22,18 @@ export type {
   DefineCatalogOperationOptions,
 } from './service/pipeline.js';
 export { callerMay, callerMayEach } from './service/caller-may.js';
+export {
+  BlueprintNotFoundError,
+  type EntityRef,
+  type EntityToWrite,
+  type EntityWriter,
+  findEntity,
+  isOwn,
+  type MissingTargets,
+  writeEntity,
+  type WriteProblem,
+  type WriteResult,
+} from './service/write-entity.js';
 export { withApiErrors } from './api/errors.js';
 export type { CatalogContext } from './domain/context.js';
 export {

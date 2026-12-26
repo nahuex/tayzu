@@ -2,13 +2,13 @@
  * Turns objects of the source into entities (004 design D3, D5). It is the same for a page of a full
  * sync and for the one object of an event.
  */
+import { writeEntity, type EntityWriter, type MissingTargets } from '@tayzu/catalog/pipeline';
 import type { Evaluator } from '../mapping/evaluator.js';
 import type { MappedEntity } from '../mapping/jq-program.js';
 import type { MappingResource } from '../mapping/parse.js';
 import { SeenEntities, type EntityRecord } from './entity-record.js';
 import { MAX_PASSES, repeatWhileItHelps } from './passes.js';
 import type { EntityProblem, ReportBuilder } from './report.js';
-import { writeEntity, type EntityWriter, type MissingTargets } from './write-entity.js';
 
 const BATCH_SIZE = 100;
 /** What waits for its targets is in memory for the whole run, so it has a limit (D4). */

@@ -1,9 +1,11 @@
-/** Writes or deletes one entity through the entity service (004 design D5, D8). */
-import { CatalogError, ENTITY_IDENTIFIER_PATTERN, type EntityService } from '@tayzu/catalog';
-import type { CatalogContext } from '@tayzu/catalog/pipeline';
-
-import type { MappedEntity } from '../mapping/jq-program.js';
-import type { EntityProblem } from './report.js';
+/**
+ * Writes one entity that an expression gave, for the integrations and the workflows (004 design D5,
+ * D8; 006 D7). It goes through the entity service, with the checks and the policies of everybody.
+ */
+import type { CatalogContext } from '../domain/context.js';
+import { CatalogError } from '../domain/errors.js';
+import { ENTITY_IDENTIFIER_PATTERN } from '../domain/identifiers.js';
+import type { EntityService } from './entities.js';
 
 const MAX_TRIES = 3;
 
@@ -17,6 +19,27 @@ export interface EntityRef {
   readonly identifier: string;
 }
 
+export interface EntityToWrite extends EntityRef {
+  /** Without it, the entity keeps the one it has. */
+  readonly title?: string;
+  readonly icon?: string;
+  /** `null` removes the property from the entity. */
+  readonly properties: Readonly<Record<string, unknown>>;
+  readonly relations: Readonly<Record<string, string | readonly string[] | null>>;
+}
+
+export interface WriteProblem {
+  readonly code:
+    | 'target_not_found'
+    | 'entity_invalid'
+    | 'entity_locked'
+    /** It kept changing. */
+    | 'entity_conflict'
+    | 'entity_forbidden';
+  /** The part of the entity. */
+  readonly field?: string;
+}
+
 /** A relation that points at what does not exist yet. */
 export interface MissingTargets {
   readonly relation: string;
@@ -28,22 +51,16 @@ export interface MissingTargets {
 export type WriteResult =
   | {
       readonly outcome: 'created' | 'updated' | 'unchanged';
-      /** Whether this integration is its author. */
+      /** Whether who writes is its author. */
       readonly own: boolean;
     }
   | {
       readonly outcome: 'failed';
-      readonly problem: EntityProblem;
+      readonly problem: WriteProblem;
       readonly missing?: MissingTargets;
     };
 
-export type DeleteResult =
-  | { readonly outcome: 'deleted' }
-  /** It is not there any more, or it is of somebody else. */
-  | { readonly outcome: 'left' }
-  | { readonly outcome: 'failed'; readonly problem: EntityProblem };
-
-/** The blueprint of a resource does not exist, so none of its entities can be written. */
+/** The blueprint does not exist, so none of its entities can be written. */
 export class BlueprintNotFoundError extends Error {
   constructor() {
     super('The blueprint does not exist');
@@ -57,7 +74,7 @@ function codeOf(error: unknown): unknown {
   return error instanceof Error && 'code' in error ? error.code : undefined;
 }
 
-async function findEntity(
+export async function findEntity(
   { entities, context }: EntityWriter,
   { blueprint, identifier }: EntityRef,
 ): Promise<FoundEntity | undefined> {
@@ -69,8 +86,8 @@ async function findEntity(
   }
 }
 
-/** The id is enough: that of an integration is a random UUID. */
-function isOwn({ context }: EntityWriter, { createdBy }: FoundEntity): boolean {
+/** The id is enough: that of an integration and that of a run are random. */
+export function isOwn({ context }: EntityWriter, { createdBy }: FoundEntity): boolean {
   return createdBy.id === context.actor.id;
 }
 
@@ -95,7 +112,7 @@ type Refusal = Extract<WriteResult, { outcome: 'failed' }> & {
 
 /** Why the catalog refused a write. Anything else is thrown: it is not about this entity. */
 function readRefusal(error: unknown, isNew: boolean): Refusal {
-  const refusal = (problem: EntityProblem, mayPass = false): Refusal => ({
+  const refusal = (problem: WriteProblem, mayPass = false): Refusal => ({
     outcome: 'failed',
     problem,
     mayPass,
@@ -128,7 +145,7 @@ function readRefusal(error: unknown, isNew: boolean): Refusal {
 
 export async function writeEntity(
   writer: EntityWriter,
-  { blueprint, identifier, title, properties, relations }: MappedEntity,
+  { blueprint, identifier, title, icon, properties, relations }: EntityToWrite,
 ): Promise<WriteResult> {
   if (!ENTITY_IDENTIFIER_PATTERN.test(identifier)) {
     return { outcome: 'failed', problem: { code: 'entity_invalid', field: 'identifier' } };
@@ -143,6 +160,7 @@ export async function writeEntity(
       blueprint,
       identifier,
       title: title ?? current?.title ?? identifier,
+      ...(icon !== undefined && { icon }),
       spec: { properties, relations },
     };
     try {
@@ -152,8 +170,8 @@ export async function writeEntity(
         return { outcome: 'created', own: true };
       }
       const written = await entities.upsert(context, {
-        ...input,
         ...(current.icon !== undefined && { icon: current.icon }),
+        ...input,
         mode: 'merge',
         expectedVersion: current.version,
       });
@@ -161,38 +179,6 @@ export async function writeEntity(
     } catch (error: unknown) {
       const { mayPass, ...result } = readRefusal(error, current === undefined);
       if (!mayPass || tries >= MAX_TRIES) return result;
-    }
-  }
-}
-
-/** Only one that this integration created, that is not locked, and in the version that was checked. */
-export async function deleteOwnEntity(writer: EntityWriter, ref: EntityRef): Promise<DeleteResult> {
-  const current = await findEntity(writer, ref);
-  if (current === undefined || !isOwn(writer, current)) return { outcome: 'left' };
-  if (current.spec.properties['locked'] === true) {
-    return { outcome: 'failed', problem: { code: 'entity_locked' } };
-  }
-  const { blueprint, identifier } = ref;
-  try {
-    await writer.entities.delete(writer.context, {
-      blueprint,
-      identifier,
-      expectedVersion: current.version,
-    });
-    return { outcome: 'deleted' };
-  } catch (error: unknown) {
-    switch (codeOf(error)) {
-      case 'CATALOG_NOT_FOUND':
-        return { outcome: 'left' };
-      case 'CATALOG_REFERENCE_VIOLATION':
-        return { outcome: 'failed', problem: { code: 'entity_in_use' } };
-      // Not tried again: whoever changed it is using it, and the next sync decides.
-      case 'CATALOG_VERSION_CONFLICT':
-        return { outcome: 'failed', problem: { code: 'entity_conflict' } };
-      case 'AUTH_FORBIDDEN':
-        return { outcome: 'failed', problem: { code: 'entity_forbidden' } };
-      default:
-        throw error;
     }
   }
 }
