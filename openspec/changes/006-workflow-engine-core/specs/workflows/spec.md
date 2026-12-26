@@ -58,8 +58,8 @@ until it ends.
 ### Requirement: A person launches a workflow
 
 The system MUST let whoever a manual trigger allows launch it with inputs, and MUST check them before it creates the run.
-Without permissions in the trigger, only administrators MAY. A trigger that the caller may not launch MUST look as if it
-did not exist. People and agents MUST use the same operation with the same checks.
+Without permissions in the trigger, only administrators MAY. For the operations of workflows, a trigger that the
+caller may not launch MUST look as if it did not exist. People and agents MUST use the same operation with the same checks.
 
 #### Scenario: A member launches it
 
@@ -70,7 +70,8 @@ did not exist. People and agents MUST use the same operation with the same check
 #### Scenario: Somebody else
 
 - **WHEN** a member who is not in that team launches it
-- **THEN** it fails with `CATALOG_NOT_FOUND`, and their list does not have it
+- **THEN** it fails with `CATALOG_NOT_FOUND`, and their list of workflows does not have it
+- **AND** the catalog shows them its title, description and owner team, and nothing of its definition
 
 #### Scenario: Without permissions
 
@@ -122,6 +123,11 @@ change in the catalog, exactly once. Changes of other blueprints and from before
 - **GIVEN** ten events that match
 - **WHEN** the worker dies in the middle and another continues
 - **THEN** there are ten runs, one for each event
+
+#### Scenario: Events of people
+
+- **WHEN** a definition has an event trigger for `_user`
+- **THEN** it cannot be saved
 
 #### Scenario: A condition that fails
 
@@ -274,6 +280,11 @@ address is public, and MUST connect to an address that it checked. It MUST NOT f
 - **WHEN** a definition has an expression in the host of the address
 - **THEN** it cannot be saved
 
+#### Scenario: A host that data makes longer
+
+- **WHEN** a definition has the address `https://api.example.com{{ .outputs.trigger.path }}`
+- **THEN** it cannot be saved
+
 #### Scenario: A redirect
 
 - **WHEN** the receiver answers `302`
@@ -307,12 +318,12 @@ the token of that node, and the system MUST take the organization, the run and t
 
 #### Scenario: It reports twice
 
-- **WHEN** a second report arrives, or one after the time ended
+- **WHEN** a second report arrives, or one in the hour after the time ended
 - **THEN** it answers `409` and nothing changes
 
 #### Scenario: A token that is not good
 
-- **WHEN** the token is altered, is of another environment, or expired
+- **WHEN** the token is altered, is of another environment, or is older than its wait and one hour more
 - **THEN** it answers `401`, the database is not asked, and nothing in the answer says why
 
 ### Requirement: The secrets of an organization cannot be read back
@@ -330,6 +341,12 @@ or show a value. A node MUST get only the secrets that it names.
 
 - **WHEN** the answer has the value of the secret
 - **THEN** the output has `***` in its place
+
+#### Scenario: A report sends it back
+
+- **GIVEN** a secret that a webhook sent
+- **WHEN** the receiver reports an output with its value, as it is, inside JSON, or in its URL or base64 form
+- **THEN** the output has `***`, and before that no operation returns the report
 
 #### Scenario: Inside an expression
 

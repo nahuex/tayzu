@@ -12,11 +12,11 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 1. Pre-assessment
 
-- [ ] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over these artifacts, with a drift check of the design's
+- [x] 1.1 _(setup)_ Run the `vcdm-ssa-validator` in Mode A over these artifacts, with a drift check of the design's
       Context against `master`. Verify: zero open blocking gaps.
-- [ ] 1.2 _(setup)_ `@tayzu/expressions` with the evaluator of `004` and its tests. Verify: the tests of
+- [x] 1.2 _(setup)_ `@tayzu/expressions` with the evaluator of `004` and its tests. Verify: the tests of
       `@tayzu/integrations` pass with only their imports changed.
-- [ ] 1.3 _(setup)_ The package `@tayzu/workflows` with its `CLAUDE.md`. Verify: `pnpm lint` and `pnpm typecheck`.
+- [x] 1.3 _(setup)_ The package `@tayzu/workflows` with its `CLAUDE.md`. Verify: `pnpm lint` and `pnpm typecheck`.
 
 ### 2. Data and permissions (D7, D12, D13)
 
@@ -25,17 +25,22 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 2.2 What the worker's role can and cannot do. Verify: "What its database role can reach".
 - [ ] 2.3 The purge. Verify: "The purge of an organization", and the coverage test.
 - [ ] 2.4 **Checkpoint 3.** The policies of `workflow`, `workflow_run` and `workflow_secret`, their entries in the role
-      policies, and the role `workflow` in the suites of the entities. Verify: `pnpm policy:compile`, with an
-      administrator, a member with each kind of permission and without, a machine, an agent and another tenant.
-- [ ] 2.5 The actor `workflow` in the catalog and its principal. Verify: "A locked entity", and a blueprint that the
-      version does not name, against real Cerbos.
+      policies, `namedUser` and the lists of roles and teams, and the role `workflow` in the suites of the entities.
+      Verify: `pnpm policy:compile`, with an administrator, a member with each kind of permission and without, a machine,
+      an agent and another tenant.
+- [ ] 2.5 The actor `workflow` in the catalog (its context, contract, OpenAPI document, table definitions and the web's labels)
+      and its principal. Verify: "A credential that asks for it", "A locked entity", and a blueprint that the version
+      does not name, against real Cerbos.
+- [ ] 2.6 The pipeline: attributes with lists, and the write of a reserved entity inside an open transaction. Verify: its
+      tests and those of the entities pass unchanged, and a rollback leaves neither.
 
 ### 3. The definition (D2, D8)
 
 - [ ] 3.1 Parsing and limits. Verify: "A node that is not supported", "Over a limit", unsafe keys, each limit.
 - [ ] 3.2 The graph. Verify: "A cycle", "A node that nothing reaches", a connection into a trigger, two fallbacks.
 - [ ] 3.3 Templates and expressions. Verify: "The type of a value", text around an expression, and an expression that does not compile.
-- [ ] 3.4 The names. Verify: "A name that does not exist", "Inside an expression", "A host from the data", "A reserved blueprint".
+- [ ] 3.4 The names. Verify: "A name that does not exist", "Inside an expression", "A host from the data", "A
+      host that data makes longer", "A reserved blueprint", "Events of people".
 - [ ] 3.5 The schedule. Verify: "Too often", each operator, the end of a month, a leap year, and a time that never comes.
 
 ### 4. The operations (D6, D12)
@@ -71,7 +76,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 
 ### 7. Secrets (D11)
 
-- [ ] 7.1 Locking and opening. Verify: "A row that was moved", "Another key of the environment", and that the public key does
+- [ ] 7.1 Locking and opening. Verify: "A row that was moved", the signing key in the place of a secret, "Another key of the environment", and that the public key does
       not open.
 - [ ] 7.2 The operations. Verify: "Delete one that is in use", the limits, and that no answer has a value.
 - [ ] 7.3 In a webhook. Verify: "Use a secret", "The receiver sends it back".
@@ -79,8 +84,9 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 ### 8. Reports (D10)
 
 - [ ] 8.1 The token. Verify: "A token that is not good", for each field of it.
-- [ ] 8.2 The route. Verify: "Without a token", "Too many requests", and the list of public routes.
-- [ ] 8.3 The asynchronous webhook. Verify: "It reports a success", "It never reports", "It reports twice".
+- [ ] 8.2 The route and its context. Verify: an organization that is being deleted, "Without a token", "Too many requests", and the list of public routes.
+- [ ] 8.3 The asynchronous webhook. Verify: "It reports a success", "It never reports", "It reports twice", "A report sends it
+      back", and one that arrives before the node waits.
 
 ### 9. The other triggers (D5)
 
@@ -94,7 +100,8 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [ ] 10.1 The entry point: start, stop without losing work, health, and what each process receives. Verify: a stop in the
       middle of a run, and "What each process receives".
 - [ ] 10.2 Cleaning. Verify: "An old run", with a fixed clock.
-- [ ] 10.3 The telemetry contract. Verify: `otel-smoke-check`, one trace for a run, and that no value of a tenant reaches it.
+- [ ] 10.3 The telemetry contract. Verify: `otel-smoke-check`, one trace for a run, and that no value of a tenant reaches it,
+      with a secret in the path of a webhook.
 - [ ] 10.4 Container App, identity, role, secrets and alert, in OpenTofu. Verify: "It does not advance", the `infra` tests
       and Checkov with no new exception.
 

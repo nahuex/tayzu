@@ -30,7 +30,7 @@
   `triggers/`, `queue/`, `secrets/`, `service/`, `api/` and `worker/`. It depends on `@tayzu/catalog`, never the other way.
 - `@tayzu/expressions`: the evaluator of `004`, moved without changes of behavior. `@tayzu/integrations` uses it from there.
 - The worker is `apps/api/src/workflows-worker.ts`, another entry point of the same image and **another process than the
-  worker of the integrations**: that one holds the key of the GitHub App, which reads the accounts of every customer, and
+  worker of the integrations** (Q7): that one holds the key of the GitHub App, which reads the accounts of every customer, and
   this one sends requests to addresses that tenants write.
 - The API stores and reads. It never executes a node or evaluates an expression over data.
 
@@ -41,19 +41,22 @@
   a condition, `sourceOutletIdentifier` or `fallback`.
 - The types: `SELF_SERVE_TRIGGER`, `EVENT_TRIGGER`, `SCHEDULE_TRIGGER`, `WEBHOOK`, `UPSERT_ENTITY` and `CONDITION`. A type
   or an option of Port that is not here is an error at its place that says so. Nothing is ignored in silence.
+- The identifier of a workflow follows the pattern of a blueprint's, up to 64 characters.
 - Checked when it is saved: the shape, the limits, unique identifiers, connections between nodes that exist, no cycles,
   every node reachable from a trigger, no connection into a trigger, every expression compiles, every secret and
   blueprint that it names exists, and each `outputs["x"]` with a literal name is of a node that comes before.
 - **Versions.** A save creates a version, which never changes afterwards. It names the version it is based on, and another
   one saved in between is `CATALOG_VERSION_CONFLICT`. A run keeps its version until it ends.
-- A version that is not the current one is deleted when no run uses it.
+- A version that is not the current one is deleted when no run uses it: on a save, and when old runs are cleaned.
 - Limits: 100 workflows for a tenant; 256 KiB, 50 nodes, 100 connections, 10 triggers and 300 expressions for a workflow;
   30 inputs for a trigger.
 
 **Where it lives.** The definition is in its own table, because it has addresses and bodies that only administrators may
 see, and every member can read the catalog. In the same transaction, the `system` actor writes an entity of `_workflow`
-with its title, description, owner team and kinds of trigger. That makes a workflow something that the search finds and
-that relations and scorecards can point to, as §3 of the project asks. The first workflow of a tenant creates the blueprint.
+with its title, description, owner team and kinds of trigger. For that, the body of the entity's upsert and delete moves to a
+function that takes an open transaction, and `@tayzu/catalog/pipeline` exports it for reserved blueprints only. That makes a workflow something
+that the search finds and that relations and scorecards can point to, as §3 of the project asks. The first workflow of a
+tenant creates the blueprint before its own transaction; creating it twice does nothing.
 
 ### D3. The graph
 
@@ -67,7 +70,7 @@ that relations and scorecards can point to, as §3 of the project asks. The firs
   entity) the run follows, and the node's output is its error. A condition whose expression fails always ends it.
 - A run succeeds when nothing is left to do and no node ended it.
 
-### D4. Executing (OQ3)
+### D4. Executing
 
 - The run is the row of the queue: `queued`, `running`, `waiting`, `succeeded`, `failed`. A worker takes it with
   `for update skip locked` and a lease of 2 minutes that it renews, executes what is ready, and saves each node before the
@@ -91,18 +94,21 @@ with jq in a form (`visible`, `readOnly`, `disabled`, `dependsOn`, a default) is
 that a named entity exists included, and creates the run.
 
 **Event.** `EVENT_TRIGGER` for an entity of one blueprint that was created, updated, deleted, or any of them, with
-conditions in jq over `.diff.before` and `.diff.after`.
+conditions in jq over `.diff.before` and `.diff.after`. A change of status is an update. Reserved blueprints are refused: a
+`_user` has a person's email, and a webhook would send it out.
 
 - The worker keeps a cursor for each tenant with a published event trigger, and compares it with the last number of
   `catalog_tenant_sequence`. It reads the events after it, evaluates the conditions, and creates the runs and moves the
   cursor in one transaction. So an event starts a workflow once, never zero or two times, and writing in the catalog costs nothing more.
-- `before` is the snapshot of the event before of the same entity.
-- A new trigger sees what happens from then on.
+- `before` is the snapshot of the event before of the same entity, and null for one that was created, also when an older one
+  had its name. For a deletion, `before` is the last snapshot and `after` is null.
+- Each trigger stores the number of the last event when it was published, and ignores up to that one.
 - A condition that fails counts as not met, and the workflow shows it as its last problem.
 - With 1,000 runs waiting, the cursor of that tenant stops until there is room. Events older than 24 hours are skipped, and
   the workflow says how many.
 - **Loops.** What a workflow writes can start another. Each run knows how many came before it in the chain, and the sixth
-  one does not start: it is stored as failed with `chain_too_long`, so that somebody sees it.
+  one does not start: it is stored as failed with `chain_too_long`, so that somebody sees it. The query takes the run from the
+  actor of an event only where its type is `workflow`, so no code looks at the type of actor.
 
 **Schedule.** `SCHEDULE_TRIGGER` with a cron of 5 fields in UTC, at least 5 minutes apart. After a stop of the worker it
 fires once, not once for each time that it missed. The parser is ours, about 100 lines: UTC has no daylight saving.
@@ -113,9 +119,12 @@ A trigger with `published: false` does not fire. An agent launches as a person d
 
 - `permissions` of a manual trigger has `roles`, `users` and `teams`; one that matches is enough. Without it, only
   administrators, who always can.
-- Cerbos decides, with the three lists as attributes of the kind `workflow` and the action `execute`. Port's `policy`, with
+- Cerbos decides, for the kind `workflow` and the action `execute`. The lists of roles and teams are attributes, so the pipeline
+  accepts a list of texts. The identifier of a person is an email and never goes to Cerbos: the service compares it and sends
+  `namedUser`, true or false. A machine cannot be in `users`. Port's `policy`, with
   rules over data, is refused with its place (`055`).
-- A trigger that a person may not launch does not exist for them.
+- A trigger that a person may not launch does not exist for them in the Workflows pages and in the operations. In
+  the catalog every member sees its title, description and owner team, so that they know whom to ask (Q9).
 
 ### D7. As whom it writes
 
@@ -141,8 +150,8 @@ A trigger with `published: false` does not fire. An agent launches as a person d
 - **Asynchronous**: 5 seconds to accept it, and then the run waits for a report, 24 hours if it does not say otherwise, up to
   30 days.
 - **Where it can go.** The security of this node is the main risk of the change:
-  - `https` and port 443 only. The host is written in the definition: a template can fill the path, the query, the headers
-    and the body, never the host. So the data of an event cannot choose who receives a secret.
+  - `https` and port 443 only. The address starts with a written host followed by `/` or `?`, with no user or password: a
+    template can fill the path, the query, the headers and the body. The host is compared again after the templates. So the data of an event cannot choose who receives a secret.
   - The name is resolved once, every address must be public, and the connection goes to the address that was checked. Refused:
     private, loopback, link-local, shared, multicast, reserved, their forms inside IPv6, and `168.63.129.16`, the
     address of Azure's platform, which is in a public range.
@@ -152,27 +161,37 @@ A trigger with `published: false` does not fire. An agent launches as a person d
   of the three and the body, with a key of the organization. There are libraries for it in many languages. Port's own
   format uses its client secret, which here is a hash.
 
-### D10. Reporting back (OQ2)
+### D10. Reporting back (Q6)
 
 - An asynchronous webhook gives the receiver `.workflowNodeRun.callbackUrl` and `.workflowNodeRun.callbackToken`.
 - `POST /v1/workflow-callbacks` with that token as `Bearer`, and `{ status: "SUCCESS" | "FAILED", output? }`.
-- **The token** has the tenant, the run, the node and when it expires, signed with a key that is derived from one of the
-  environment. The API checks the signature before it reads anything else, and takes the tenant from there, never from the body.
+- **The token** has the tenant, the run, the node and when it expires, signed with HMAC-SHA256 and a **key of its own** in Key
+  Vault, that only the API and this worker have. It is never derived from the secrets of the sessions. The current and the
+  previous one are accepted, so that it rotates without breaking what waits up to 30 days.
+- The route of `apps/api` checks the signature before it reads anything else, and builds the context: the tenant of the token,
+  never of the body, and the actor `system` with the id `workflow-callback`. Then one update in that tenant looks for that run
+  and that node, started or waiting, in an organization that is not being deleted. There is no Cerbos check: the token is
+  the permission, for that node only.
+- The token lives an hour more than the wait, so a late report is `409` and not `401`.
+- **The API cannot open secrets, so it cannot hide one that comes back in a report.** It stores the report apart, no operation
+  returns it, and the worker hides them before it becomes the output (D11).
 - It finishes that node, once. A second report, or one after the time ended, is `409`. A bad token is `401`, whatever it is.
 - It is a public route, with the limit for each address that the webhook of GitHub has, and 256 KiB.
-- It is masked in the stored request of the node, which has only the method, the host and the status.
+- The run never shows it: of a request it has only the method, the host and the status.
 
-### D11. Secrets (OQ1)
+### D11. Secrets (Q5)
 
 - An administrator creates, replaces and deletes them. The value goes in and never comes out: the list has the name, who
   and when. Up to 100 for a tenant, 8 KiB each.
 - **The API can lock a secret and cannot open it.** Each has its own AES-256-GCM key, and that key is encrypted with
   RSA-OAEP-256 and a public key of the environment. Only the worker has the private one, in Key Vault. The tenant and the
-  name are authenticated with the data, so a row copied to another place does not open.
+  name, and whether it is a secret or the signing key, are authenticated with the data, so a row copied to another place does not open.
 - The worker accepts two private keys. When it finds a secret with the old one, it locks its key again with the new one.
 - Only in a webhook, and only as `{{ .secrets.NAME }}` with nothing else inside: the value replaces it after jq ends, so it is
   never inside the evaluator. In the path, a header or the body.
-- If the answer has the value of a secret, it is stored as `***`.
+- If an answer or a report has the value of a secret that the node used, it is stored as `***`: as it is, as JSON writes it, and in
+  its URL and base64 forms. A secret has at least 8 characters, so that this does not cut common words. A receiver that
+  changes it in another way can still show it; the documentation says so.
 - A secret that a published trigger's workflow uses cannot be deleted; the error names the workflow.
 - The key of the signature (D9) is stored the same way. The API makes it and shows it once.
   Until an administrator asks for it, the requests go without a signature, and the page says so.
@@ -192,11 +211,13 @@ A trigger with `published: false` does not fire. An agent launches as a person d
 | `workflowSecrets.list` | `GET /v1/workflow-secrets` | `workflow_secret` `list` | No |
 | `workflowSecrets.set` | `PUT /v1/workflow-secrets/{name}` | `workflow_secret` `set` | Yes |
 | `workflowSecrets.delete` | `DELETE /v1/workflow-secrets/{name}` | `workflow_secret` `delete` | Yes |
-| `workflowSecrets.rotateSigningKey` | `POST /v1/workflow-secrets/signing-key` | `workflow_secret` `set` | Yes |
+| `workflowSecrets.rotateSigningKey` | `POST /v1/workflow-signing-key` | `workflow_secret` `set` | Yes |
 
 - Only administrators write a workflow, see its definition or manage secrets (Q3). A member sees the title, the description
   and the inputs of what they can launch.
 - A run is seen by administrators and by who launched it. A member's list has only theirs.
+- The report of D10 is not in this table: it is a route of the host, not an operation.
+- `list` asks Cerbos in groups of 50, up to 1,000 triggers, and only for the page that it returns: 25 workflows.
 - They run in the pipeline of the catalog. High risk needs a verification from the last 5 minutes.
 - 60 launches a minute for a tenant. With 1,000 runs waiting, launching is `WORKFLOW_QUEUE_FULL` (`409`).
 - A workflow is deleted with its runs. With a run that has not ended it is refused; unpublishing its triggers stops new ones.
@@ -210,13 +231,16 @@ A trigger with `published: false` does not fire. An agent launches as a person d
 | `workflow` | Identifier, title, current version, last problem | All | Nothing | Read, delete |
 | `workflow_version` | The definition | Read, insert, delete | Nothing | Read, delete |
 | `workflow_trigger` | The triggers of the current version: type, blueprint, next time | All | Read tenant, type, published and next time | Read, delete |
-| `workflow_run` | The queue and the history: state, lease, version, trigger, who, chain | All | Take one (state, lease, attempts); delete the old ones | Read, delete |
-| `workflow_node_run` | State, times, output, try | All | Nothing | Read, delete |
+| `workflow_run` | The queue and the history: state, lease, version, trigger, who, chain, when its wait ends | All | Take one (state, lease, attempts, wait); delete the old ones | Read, delete |
+| `workflow_node_run` | State, times, output, report, try | All | Nothing | Read, delete |
 | `workflow_event_cursor` | The last event seen | All | Read | Read, delete |
 | `workflow_secret` | Name, encrypted value and key, id of the key | All | Read tenant and id of the key | Read, delete |
 
 - Row-level security is enabled and forced on the seven, and every one has `tenant_id`.
-- `tayzu_workflows` also reads `catalog_tenant_sequence` and which tenants are being deleted. It reaches no other table.
+- `tayzu_workflows` also reads the tenant and the number of `catalog_tenant_sequence`, with a policy of its own because that
+  table forces its row-level security, and which tenants are being deleted. It reaches no other table.
+- No credential gives the type `workflow`: only this worker makes that actor. `openspec/specs/catalog-core` lists the types, so
+  it changes too, and lets a workflow act on behalf of somebody.
 - `workflow` joins the types of actor in the checks of `catalog_entity` and `catalog_change_event`.
 - `workflow_node_run` has a number of try, always 1 here, so that `007` adds a new one from the failed node without a change.
 - Runs are deleted 90 days after they end. What they wrote stays in the history of the catalog.
@@ -242,7 +266,8 @@ A trigger with `published: false` does not fire. An agent launches as a person d
 | `workflows.callback` (API) | `tayzu.workflow.outcome` |
 
 A run keeps the trace of who launched it, so one trace has the launch, each time that a worker takes it, and its nodes. A
-webhook sends `traceparent`.
+webhook sends `traceparent`. The automatic span of an outgoing request has its address, and an address can have a secret in its
+path, so this worker makes none for a webhook: `workflows.node` covers it.
 
 | Metric | Type, unit | Attributes |
 | --- | --- | --- |
@@ -254,7 +279,7 @@ webhook sends `traceparent`.
 
 | Log event | Level |
 | --- | --- |
-| `catalog.security.workflow_changed`, `_deleted` | info |
+| `catalog.security.workflow_changed`, `_deleted`, `_launched` | info |
 | `catalog.security.workflow_secret_set`, `_deleted`, `workflow_signing_key_rotated` | info |
 | `catalog.security.workflow_address_refused` | warn |
 | `workflows.callback_rejected` | warn |
@@ -271,11 +296,12 @@ An expression, an input, an output, an address, the name of a secret and a title
 | SEC03 Access control | Yes | Three kinds (D6, D12), the reach of a workflow (D7), and the token of a report (D10) |
 | SEC05 Cryptography | Yes | AES-256-GCM, RSA-OAEP-256 and HMAC-SHA256, all of `node:crypto`; the inventory gets the three |
 | SEC06 Misuse | Yes | Limits before work, turns between tenants, chains, the minimum of a schedule |
-| SEC09, SEC10 Secrets | Yes | The first secrets of tenants (D11), and two keys of the environment with their rotation |
+| SEC07 Dependencies | Yes | None new. The checks of an address and the schedule are ours, so they get tests for each range and each operator |
+| SEC09, SEC10 Secrets | Yes | The first secrets of tenants (D11), and two keys of the environment with their rotation (D10, D11) |
 | SEC12 Tests | Yes | A receiver for the tests; every refused address and every limit has a test |
 | SEC13, SEC14, SEC15 Deployment and infrastructure | Yes | No ingress, its own identity and role, its own Cerbos beside it |
 | SEC16 Logging | Yes | The contract above |
-| SEC04, SEC07, SEC08, SEC11 | No | No passwords, new dependencies, uploads or emails |
+| SEC04, SEC08, SEC11 | No | No passwords, new dependencies, uploads or emails |
 
 ## Risks
 
@@ -292,7 +318,7 @@ An expression, an input, an output, an address, the name of a secret and a title
 ## Migration plan
 
 1. One migration, only additions and three wider checks, with its way down. Nothing is deployed yet.
-2. The pair of keys is made for each environment and saved in Key Vault. Without it the API answers `WORKFLOW_NOT_AVAILABLE`
+2. The pair of keys of D11 and the key of D10 are made for each environment and saved in Key Vault. Without it the API answers `WORKFLOW_NOT_AVAILABLE`
    to secrets, and everything else works.
 3. To go back: stop the worker. The runs wait.
 
@@ -303,13 +329,12 @@ An expression, an input, an output, an address, the name of a secret and a title
 | T1: a list of hosts that an organization allows | Only administrators write workflows. It makes sense when others can |
 | T2: try a workflow without executing it | Port has it for drafts. It needs simulated outputs, with `008` |
 | T3: time zones in a schedule | Port has UTC only |
+| T5: a limit of webhooks for each organization and each host | Only administrators write them, and 8 runs at once bound them. It is needed before others can, so that nobody floods a third party through Tayzu |
 | T4: check the outbound address and the firewall in Azure, with `049` Part B | A customer may need to allow Tayzu's address, and there is no environment yet |
 
 ## Open questions
 
-- **OQ1.** Where the secrets of an organization are stored.
-- **OQ2.** How the receiver of an asynchronous webhook proves who it is.
-- **OQ3.** Whether the workflows have a worker of their own.
+None.
 
 ## Resolved decisions
 
@@ -319,3 +344,9 @@ An expression, an input, an output, an address, the name of a secret and a title
 | Q2 | As whom a workflow writes | With an identity of its own, limited to the blueprints it names (D7). Rejected: the permissions of who launches it. **The human, 2026-12-26.** |
 | Q3 | Who writes workflows | Only administrators (D12). Rejected: moderators too. **The human, 2026-12-26.** |
 | Q4 | What page | A minimal one (D14). Rejected: only the API. **The human, 2026-12-26.** |
+| Q5 | OQ1, the secrets of an organization | Encrypted in the database, and only the worker can open them (D11). Rejected: each one in Key Vault, and no secrets. **The human, 2026-12-26.** |
+| Q6 | OQ2, who reports the end of a job | A signed token for one node (D10). Rejected: a machine credential. **The human, 2026-12-26.** |
+| Q7 | OQ3, the process | A worker of their own (D1). Rejected: the one of the integrations. **The human, 2026-12-26.** |
+| Q8 | Mode A, 2026-12-26: eight blocking gaps | Closed here: the address in telemetry (Observability), the key of the token, a secret that comes back in a report and the context of the report (D10, D11), the lists of `execute` (D6), the grant of the worker (D13), and one transaction for the workflow and its entity (D2). The eighth is Q9. Its small findings are in D2 to D13. |
+| Q9 | OQ4, who sees that a workflow exists | Every member, in the catalog: its title, description, owner team and kinds of trigger, never its definition (D2, D6). Rejected: only its name, and hiding it. **The human, 2026-12-26.** |
+| Q10 | Checkpoint 1 | Approved in chat. **The human, 2026-12-26.** |

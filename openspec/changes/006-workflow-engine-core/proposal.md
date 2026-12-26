@@ -1,6 +1,6 @@
 # Proposal: 006-workflow-engine-core
 
-**Status:** waiting for Checkpoint 1.
+**Status:** Checkpoint 1 approved by the human in chat on 2026-12-26 (`design.md` Q5 to Q10).
 
 ## Why
 
@@ -41,10 +41,11 @@ Not in this change:
 
 ### Modified Capabilities
 
-- `auth-and-rbac`: three new kinds, the actor `workflow`, and one public route that only a signed token opens.
+- `catalog-core`: `workflow` as a type of actor.
+- `auth-and-rbac`: three new kinds, and one public route that only a signed token opens.
 - `catalog-ui-core`: the Workflows pages.
 - `org-deletion-and-data-retention`: the purge covers the new tables, and runs expire.
-- `platform-deployment`: the second worker, its database role and its key.
+- `platform-deployment`: the second worker, its database role and its keys.
 
 ## Impact
 
