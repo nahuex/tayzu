@@ -5,13 +5,16 @@
   "description": "Workflows: their definition, the engine that runs them, its triggers, nodes and secrets.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./contract": "./src/api/contract-definition.ts"
   },
   "scripts": {
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:unit": "vitest run --project \"*unit*\""
+    "test:unit": "vitest run --project \"*unit*\"",
+    "contract:generate": "tsx src/api/generate-contract.ts",
+    "contract:check": "tsx src/api/check-contract.ts"
   },
   "dependencies": {
     "@opentelemetry/api": "^1.9.1",

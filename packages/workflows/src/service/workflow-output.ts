@@ -1,6 +1,4 @@
 /** What the operations of the workflows answer (006 design D12). */
-import type { PropertyDefinition } from '@tayzu/catalog/pipeline';
-
 import type { InputReference, UserInputs } from '../definition/inputs.js';
 import type { NodeType } from '../definition/nodes.js';
 import type {
@@ -16,7 +14,7 @@ import type { ManualTrigger } from './workflow-operation.js';
 export interface LaunchInputOutput {
   readonly identifier: string;
   /** As a property of the catalog. */
-  readonly definition: PropertyDefinition;
+  readonly definition: Record<string, unknown>;
   readonly description: string | null;
   readonly required: boolean;
   readonly reference: InputReference | null;
@@ -55,7 +53,7 @@ export interface WorkflowDetail {
   readonly lastProblem: unknown;
   readonly skippedEvents: number;
   /** As it was saved. */
-  readonly definition: unknown;
+  readonly definition: Record<string, unknown>;
 }
 
 export interface RunSummary {
@@ -115,7 +113,7 @@ function toInputs(inputs: UserInputs | undefined): LaunchInputOutput[] {
     if (input === undefined) return [];
     return {
       identifier,
-      definition: input.definition,
+      definition: { ...input.definition },
       description: input.description ?? null,
       required: inputs.required.includes(identifier),
       reference: input.reference ?? null,

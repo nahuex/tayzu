@@ -52,7 +52,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change.
 - [x] 4.5 Launch. Verify: "A member launches it", "Somebody else", "Without permissions", "Not published", "An agent
       launches it", "Too many runs waiting".
 - [x] 4.6 The lists and a run. Verify: "What a member sees of a workflow", "Another member", "A run that nobody launched".
-- [ ] 4.7 The contract, the routes, the verification and the errors. Verify: "Without a recent verification", "Another
+- [x] 4.7 The contract, the routes, the verification and the errors. Verify: "Without a recent verification", "Another
       organization", and the document of the contract.
 
 ### 5. The engine (D3, D4)

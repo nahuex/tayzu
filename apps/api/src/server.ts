@@ -97,6 +97,7 @@ import { DEFAULT_SPA_FALLBACK_RATE_LIMIT, registerSpaFallback } from './spa-fall
 import { assignStyleNonce, styleNonceOf } from './style-nonce.js';
 import { TEST_TRUST_PROXY, type TrustProxy } from './trust-proxy.js';
 import { registerWebStatic } from './web-static.js';
+import { createWorkflowsHost } from './workflows-host.js';
 
 type Pool = ReturnType<typeof createPool>;
 
@@ -653,6 +654,8 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     github: options.github,
   });
 
+  const workflows = createWorkflowsHost({ pool: appPool, authz });
+
   // D10: one router, one handler, one interceptor chain for every operation.
   const router = {
     ...createCatalogRouter({
@@ -664,6 +667,7 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
       teams: createTeamService({ pool: appPool, authz }),
     }),
     ...integrations.router,
+    ...workflows.router,
     ...(identityEmail === undefined
       ? {}
       : createIdentityRouter({
@@ -1139,6 +1143,7 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     rateLimits: options.github?.webhookRateLimits,
   });
   app.addHook('onClose', () => integrations.close());
+  app.addHook('onClose', () => workflows.close());
 
   // Q36: the re-authorization callback, a `GET` query redirect only (048 D6: a `POST`
   // reaches the `/v1/*` catch-all). The single-use `state`, the nonce and the session

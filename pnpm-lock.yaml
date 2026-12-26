@@ -114,9 +114,15 @@ importers:
       '@tayzu/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@tayzu/expressions':
+        specifier: workspace:*
+        version: link:../../packages/expressions
       '@tayzu/integrations':
         specifier: workspace:*
         version: link:../../packages/integrations
+      '@tayzu/workflows':
+        specifier: workspace:*
+        version: link:../../packages/workflows
       drizzle-orm:
         specifier: ^0.45.3
         version: 0.45.3(@opentelemetry/api@1.9.1)(kysely@0.29.6)(pg@8.23.0)

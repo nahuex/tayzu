@@ -112,7 +112,8 @@ digest in `scripts/ci/Dockerfile.images`:
 - **Baseline scan** of the running API, through the pinned
   `zaproxy/action-baseline`.
 - **API scan** of `openapi/catalog.openapi.json`, then of
-  `openapi/integrations.openapi.json` (`004` design D9), then a
+  `openapi/integrations.openapi.json` (`004` design D9) and
+  `openapi/workflows.openapi.json` (`006` design D12), then a
   last pass over `openapi/identity.openapi.json` (`046` design D13, I2).
   All are passive (`-S`); active DAST belongs to `022`. Each document goes
   through `scripts/ci/dast-openapi.ts`, which drops the excluded operations

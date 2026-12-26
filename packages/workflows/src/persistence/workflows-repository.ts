@@ -18,7 +18,7 @@ export interface WorkflowRow {
   readonly skipped_events: number;
   readonly created_at: Date;
   readonly updated_at: Date;
-  readonly definition: unknown;
+  readonly definition: Record<string, unknown>;
 }
 
 export interface TriggerRow {

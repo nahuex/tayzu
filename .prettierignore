@@ -11,4 +11,5 @@ docs/references/**/*.md
 # (contract:check compares openapi/ byte for byte; drizzle-kit rewrites meta/)
 openapi/catalog.openapi.json
 openapi/integrations.openapi.json
+openapi/workflows.openapi.json
 packages/db/migrations/meta/
