@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 7.1 of openspec/changes/006-workflow-engine-core (design D11): "A row that was
+ * Unit tests for task 7.1 of openspec/changes/archive/2026-12-26-006-workflow-engine-core (design D11): "A row that was
  * moved", the signing key in the place of a secret, and "Another key of the environment".
  */
 import { constants, generateKeyPairSync, privateDecrypt } from 'node:crypto';

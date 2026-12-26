@@ -214,7 +214,7 @@ adds one role and four tables. No other role changes what it could do before.
 
 ## Addendum, 2026-12-26: the role of the workflows worker
 
-- **Change**: [`006-workflow-engine-core`](../../openspec/changes/006-workflow-engine-core/design.md) (design D13; migration `0022_workflows`)
+- **Change**: [`006-workflow-engine-core`](../../openspec/changes/archive/2026-12-26-006-workflow-engine-core/design.md) (design D13; migration `0022_workflows`)
 
 The workflows worker ([ADR-0039](0039-workflow-engine-in-postgresql.md)) also has to
 find work before it knows the tenant. `0022` adds one role and seven tables. No other

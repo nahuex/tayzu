@@ -1,4 +1,4 @@
-/** Unit tests for task 6.5 of openspec/changes/006-workflow-engine-core (design D9): "The signature". */
+/** Unit tests for task 6.5 of openspec/changes/archive/2026-12-26-006-workflow-engine-core (design D9): "The signature". */
 import { createHmac } from 'node:crypto';
 
 import { describe, expect, it } from 'vitest';

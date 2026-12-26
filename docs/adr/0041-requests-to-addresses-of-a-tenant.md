@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-26
-- **Change**: [`006-workflow-engine-core`](../../openspec/changes/006-workflow-engine-core/design.md) (design D9; ticket T1)
+- **Change**: [`006-workflow-engine-core`](../../openspec/changes/archive/2026-12-26-006-workflow-engine-core/design.md) (design D9; ticket T1)
 
 ## Context
 

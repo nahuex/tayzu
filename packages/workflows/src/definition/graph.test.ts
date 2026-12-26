@@ -1,5 +1,5 @@
 /**
- * Unit tests for tasks 3.2 and 3.4 of openspec/changes/006-workflow-engine-core (design D2, D3): the
+ * Unit tests for tasks 3.2 and 3.4 of openspec/changes/archive/2026-12-26-006-workflow-engine-core (design D2, D3): the
  * connections of a definition, and the outputs that a node may name. All through `parseDefinition`.
  *
  * Where the design says only that a connection is wrong, the test accepts its path or one inside it.

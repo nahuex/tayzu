@@ -1,5 +1,5 @@
 /**
- * Unit tests for the pure part of task 6.3 of openspec/changes/006-workflow-engine-core (design D9):
+ * Unit tests for the pure part of task 6.3 of openspec/changes/archive/2026-12-26-006-workflow-engine-core (design D9):
  * "A private address" for each range, and "A name that changes its address".
  */
 import { describe, expect, it, vi } from 'vitest';

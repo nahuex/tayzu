@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 3.5 of openspec/changes/006-workflow-engine-core (design D5, "Schedule"):
+ * Unit tests for task 3.5 of openspec/changes/archive/2026-12-26-006-workflow-engine-core (design D5, "Schedule"):
  * a cron of five fields in UTC, at least 5 minutes apart. The error at the `cron` of a node is in
  * the tests of `./parse.js`.
  */
