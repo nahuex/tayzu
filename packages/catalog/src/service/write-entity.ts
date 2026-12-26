@@ -6,11 +6,12 @@ import type { CatalogContext } from '../domain/context.js';
 import { CatalogError } from '../domain/errors.js';
 import { ENTITY_IDENTIFIER_PATTERN } from '../domain/identifiers.js';
 import type { EntityService } from './entities.js';
+import { type CompareResult, MAX_COMPARED } from './entity-compare.js';
 
 const MAX_TRIES = 3;
 
 export interface EntityWriter {
-  readonly entities: Pick<EntityService, 'get' | 'create' | 'upsert' | 'delete'>;
+  readonly entities: Pick<EntityService, 'get' | 'compare' | 'create' | 'upsert' | 'delete'>;
   readonly context: CatalogContext;
 }
 
@@ -141,6 +142,19 @@ function readRefusal(error: unknown, isNew: boolean): Refusal {
     default:
       throw error;
   }
+}
+
+/** Which of `entities` a write would leave as they are, in their order. It writes nothing. */
+export async function compareEntities(
+  { entities: service, context }: EntityWriter,
+  entities: readonly EntityToWrite[],
+): Promise<readonly CompareResult[]> {
+  const results: CompareResult[] = [];
+  for (let start = 0; start < entities.length; start += MAX_COMPARED) {
+    const part = entities.slice(start, start + MAX_COMPARED);
+    results.push(...(await service.compare(context, { entities: part })).results);
+  }
+  return results;
 }
 
 export async function writeEntity(

@@ -14,7 +14,7 @@ export interface SyncCost {
 }
 
 /** Counts while `run` runs. Nothing else may use `world` at the same time. */
-async function costOf(
+export async function costOf(
   world: ReturnType<typeof openSyncWorld>,
   run: () => Promise<RunReport>,
 ): Promise<SyncCost> {

@@ -36,7 +36,8 @@ route has it.
   declares that each entity is checked inside (`compose`), because no single question to Cerbos describes it. A list
   with more than 100 is compared in parts.
 - One transaction reads the blueprints, the entities, their relations and what the policies need of them.
-- Then it asks Cerbos for `view` and `update` of each entity, in groups. It holds no connection meanwhile.
+- Then it asks Cerbos for `view` and `update` of each entity that is equal, in groups. It holds no connection
+  meanwhile.
 - `unchanged` needs all of this: the entity exists, both answers are yes, it is not locked, and the merge of the
   entity with what the mapping gave is equal to what is stored, after the same validation as a write.
 - **These are always `unknown`**: an entity that is more than once in the list, because the last one wins; one with
@@ -57,7 +58,8 @@ others, and its locks would last as long as the page.
 - **The order of the report does not change**: the results are counted in the order of the page.
 - A target that is written at the same time may not exist yet. The entity then waits for the second pass, as today
   with a target of a later page. What waits has the limit of today, 4 MiB; a page writes again, before it goes on, those
-  whose targets were in the same page, so that this order does not fill it.
+  whose targets were in the same page, so that this order does not fill it. An entity that is more than once in the
+  page is written again from there on, so the last one still wins.
 - The second pass stays one at a time: chains and pairs that point at each other need its order.
 - Two writes that point at each other can deadlock in PostgreSQL, which ends one. The service of the integrations
   worker turns on `deadlockIsConflict`, which is off today, so it is a conflict and `writeEntity` tries again.
@@ -140,3 +142,4 @@ None.
 | --- | --- | --- |
 | Q1 | Checkpoint 1 | The human approved the scope in chat, and asked to go on with the recommended options without a question for each one. **The human, 2026-12-26.** |
 | Q2 | Mode A, 2026-12-26: four blocking gaps | Closed here: an entity twice in a page (D1), the declaration of the permissions (D1), the deadlock in the service of the worker (D2), and a crash of jq in a group (D3). |
+| Q3 | Two tests of `004` expected one write at a time | They have more than four entities now, and expect that exactly four end and no other one starts (D2). |

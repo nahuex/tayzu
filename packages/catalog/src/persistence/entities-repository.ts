@@ -63,6 +63,22 @@ export async function selectEntityRow(
   return result.rows[0];
 }
 
+/** The rows of `identifiers` of one blueprint, in no order. One that does not exist is not there. */
+export async function selectEntityRowsByIdentifiers(
+  tx: EntityRepositoryTx,
+  tenantId: string,
+  blueprintId: string,
+  identifiers: readonly string[],
+): Promise<EntityRow[]> {
+  const result = await tx.execute<EntityRow>(sql`
+    select ${ENTITY_COLUMNS}
+    from catalog_entity
+    where tenant_id = ${tenantId} and blueprint_id = ${blueprintId}
+      and identifier = any(${sql.param([...identifiers])}::text[])
+  `);
+  return result.rows;
+}
+
 /**
  * The `catalog_entity` row of internal `id`, locked, or `undefined` when it does not exist. Used to
  * rebuild a referrer after a detach: the lock keeps right the absolute version written next.
@@ -566,6 +582,24 @@ export async function selectRelationEdgesForEntity(
     join catalog_entity te on te.tenant_id = cer.tenant_id and te.id = cer.target_entity_id
     where cer.tenant_id = ${tenantId} and cer.source_entity_id = ${sourceEntityId}
     order by cer.relation_definition_id, cer.scope, cer.position
+  `);
+  return result.rows;
+}
+
+/** The same for many entities, with the entity of each edge. */
+export async function selectRelationEdgesForEntities(
+  tx: EntityRepositoryTx,
+  tenantId: string,
+  sourceEntityIds: readonly string[],
+): Promise<(EntityEdgeRow & { readonly source_entity_id: string })[]> {
+  const result = await tx.execute<EntityEdgeRow & { readonly source_entity_id: string }>(sql`
+    select cer.source_entity_id, cer.relation_definition_id, cer.scope, cer.position,
+      te.identifier as target_identifier
+    from catalog_entity_relation cer
+    join catalog_entity te on te.tenant_id = cer.tenant_id and te.id = cer.target_entity_id
+    where cer.tenant_id = ${tenantId}
+      and cer.source_entity_id = any(${sql.param([...sourceEntityIds])}::uuid[])
+    order by cer.source_entity_id, cer.relation_definition_id, cer.scope, cer.position
   `);
   return result.rows;
 }

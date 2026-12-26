@@ -9,7 +9,8 @@ expressions of the workflows. Global rules are in the root `CLAUDE.md`.
   reach outside their input or change what is around them.
 - `src/jq-worker.ts`: the thread that runs jq. It imports no other file of the
   repository.
-- `src/jq-runner.ts`: one thread, its turns, and its limits.
+- `src/jq-runner.ts`: one thread, its turns, and its limits. It gives jq the objects
+  in groups, and one by one in a new thread when a group ends jq (056 design D3).
 
 ## Boundaries
 

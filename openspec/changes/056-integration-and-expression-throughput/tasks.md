@@ -16,31 +16,32 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change. N
 ### 2. jq (D3, D4)
 
 - [x] 2.1 Objects in groups. Verify: "A bad object in a group", one that is too large, a group that
-      crashes and is evaluated again in a new thread, a second crash that fails the page, and the same results as one by one over the cases of the evaluator.
+      crashes and is evaluated again in a new thread, a second crash that fails the page, and the same
+      results as one by one over the cases of the evaluator.
 - [x] 2.2 The time of a page. Verify: an expression that does not end takes the limit once.
 - [x] 2.3 The instance loaded ahead. Verify: "Nothing passes from one evaluation to another", and a second evaluation that
       does not wait for a load.
 
 ### 3. Comparing (D1)
 
-- [ ] 3.1 `entity.compare`: the read and the comparison. Verify: "The same answer as writing", for a property, a title, an
+- [x] 3.1 `entity.compare`: the read and the comparison. Verify: "The same answer as writing", for a property, a title, an
       icon, a relation, a `null`, a locked entity, one that does not exist, one with an
       owner team, one of the system, one that is twice in the list, and a schema that changed.
-- [ ] 3.2 Its permissions. Verify: "An entity that the caller may not write", and another tenant.
-- [ ] 3.3 Its span. Verify: the smoke check of the telemetry.
+- [x] 3.2 Its permissions. Verify: "An entity that the caller may not write", and another tenant.
+- [x] 3.3 Its span. Verify: the smoke check of the telemetry.
 
 ### 4. The sync (D1, D2)
 
-- [ ] 4.1 A page is compared first. Verify: "Nothing changed, at a bounded cost", "The same entity twice in a page", a page
+- [x] 4.1 A page is compared first. Verify: "Nothing changed, at a bounded cost", "The same entity twice in a page", a page
       with more than 100 entities, and every test of the sync as it is.
-- [ ] 4.2 Four writes at once. Verify: never more than four, two with the same identifier in order, the report in the
+- [x] 4.2 Four writes at once. Verify: never more than four, two with the same identifier in order, the report in the
       order of the page, a stop and an error in the middle, a deadlock that is tried again, and a page
       whose entities point at each other.
-- [ ] 4.3 The count of CI. Verify: the table of D5.
+- [x] 4.3 The count of CI. Verify: the table of D5.
 
 ### 5. Close
 
-- [ ] 5.1 _(setup)_ The measurement again, and the documents: `docs/integrations/performance.md`, `operations.md` and the
+- [x] 5.1 _(setup)_ The measurement again, and the documents: `docs/integrations/performance.md`, `operations.md` and the
       `CLAUDE.md` of the packages. Verify: the goals.
 - [ ] 5.2 _(setup)_ `pnpm ci:local`, the `observability-auditor`, Mode A again and a security review. Verify: zero blocking
       findings.

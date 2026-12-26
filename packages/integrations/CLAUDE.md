@@ -20,6 +20,8 @@ design disagree, stop and ask.
 
 - This package depends on `@tayzu/catalog`, never the other way, and writes
   entities only through its entity service, with the integration as the actor.
+- A page is compared with the catalog first, and only what differs is written, four at
+  a time. `sync-cost.int.test.ts` fails when a sync asks more of PostgreSQL or Cerbos.
 - An adapter reads its source and never touches the database.
 - The API checks a mapping when it is saved, and never runs one over data.
 - A mapping, an answer of a source and a webhook are untrusted: limits come before

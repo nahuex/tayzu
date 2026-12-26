@@ -201,6 +201,12 @@ export interface AuthorizationDeclaration {
  */
 export const PLAN_AUTHORIZED = { mode: 'plan' } as const;
 
+/**
+ * Declares an operation over a list, that asks Cerbos for each item inside and says nothing of
+ * those that the caller may not use (056 design D1). As explicit and mandatory as the others.
+ */
+export const CHECKED_INSIDE = { mode: 'inside' } as const;
+
 interface CommonOperationOptions<Input> {
   /** For example `'entity.upsert'`: span `catalog.entity.upsert`, attribute value `'entity.upsert'`. */
   readonly name: string;
@@ -219,7 +225,8 @@ interface CommonOperationOptions<Input> {
         readonly ctx: CatalogContext;
         readonly input: Input;
       }) => AuthorizationDeclaration)
-    | typeof PLAN_AUTHORIZED;
+    | typeof PLAN_AUTHORIZED
+    | typeof CHECKED_INSIDE;
   /**
    * Optional (003 design D5): checks the still-untrusted input before
    * authorization and the tenant transaction, so a rejected input makes no

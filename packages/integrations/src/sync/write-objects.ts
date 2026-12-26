@@ -2,7 +2,13 @@
  * Turns objects of the source into entities (004 design D3, D5). It is the same for a page of a full
  * sync and for the one object of an event.
  */
-import { writeEntity, type EntityWriter, type MissingTargets } from '@tayzu/catalog/pipeline';
+import {
+  compareEntities,
+  writeEntity,
+  type EntityWriter,
+  type MissingTargets,
+  type WriteResult,
+} from '@tayzu/catalog/pipeline';
 import type { Evaluator } from '../mapping/evaluator.js';
 import type { MappedEntity } from '../mapping/jq-program.js';
 import type { MappingResource } from '../mapping/parse.js';
@@ -11,6 +17,8 @@ import { MAX_PASSES, repeatWhileItHelps } from './passes.js';
 import type { EntityProblem, ReportBuilder } from './report.js';
 
 const BATCH_SIZE = 100;
+/** Two pages at once, of a sync and of its events, leave connections of the pool (056 design D2). */
+const WRITES_AT_ONCE = 4;
 /** What waits for its targets is in memory for the whole run, so it has a limit (D4). */
 export const MAX_WAITING_BYTES = 4 * 1024 * 1024;
 
@@ -99,7 +107,17 @@ export function createObjectWriter({
     created = false,
   ): Promise<Waiting | undefined> {
     stopIfAborted();
-    const result = await writeEntity(writer, entity);
+    return take(resource, entity, await writeEntity(writer, entity), seen, created);
+  }
+
+  /** What a write did, in the report and in `seen`. */
+  function take(
+    resource: MappingResource,
+    entity: MappedEntity,
+    result: WriteResult,
+    seen: SeenEntities,
+    created = false,
+  ): Waiting | undefined {
     if (result.outcome !== 'failed') {
       seen.add(entity, result.own);
       report.count(resource.kind, created ? 'created' : result.outcome);
@@ -111,6 +129,59 @@ export function createObjectWriter({
     if (missing !== undefined) return { resource, entity, problem, missing, created };
     report.entityFailed(resource, entity.identifier, problem);
     return undefined;
+  }
+
+  /**
+   * Compares the entities of a page and writes those that are different, a few at once (056 design
+   * D1, D2). It gives the result of each one that ended, by position, and the first error.
+   */
+  async function writePage(entities: readonly MappedEntity[]): Promise<{
+    readonly results: readonly (WriteResult | undefined)[];
+    readonly failure: { readonly index: number; readonly error: unknown } | undefined;
+  }> {
+    stopIfAborted();
+    const results: (WriteResult | undefined)[] = (await compareEntities(writer, entities)).map(
+      (result) => (result.outcome === 'unchanged' ? result : undefined),
+    );
+    const failures: { index: number; error: unknown }[] = [];
+    async function writeAt(index: number, entity: MappedEntity): Promise<void> {
+      if (failures.length > 0) return;
+      try {
+        stopIfAborted();
+        results[index] = await writeEntity(writer, entity);
+      } catch (error: unknown) {
+        failures.push({ index, error });
+      }
+    }
+
+    // The writes of one entity are never at once, and the last one wins.
+    const keyOf = ({ blueprint, identifier }: MappedEntity) =>
+      JSON.stringify([blueprint, identifier]);
+    const lanes = new Map<string, [number, MappedEntity][]>();
+    for (const [index, entity] of entities.entries()) {
+      if (results[index]) continue;
+      const lane = lanes.get(keyOf(entity)) ?? [];
+      lane.push([index, entity]);
+      lanes.set(keyOf(entity), lane);
+    }
+    const left = lanes.values();
+    const writeLanes = async () => {
+      for (const lane of left) for (const [index, entity] of lane) await writeAt(index, entity);
+    };
+    await Promise.all(Array.from({ length: WRITES_AT_ONCE }, writeLanes));
+
+    // A target may have been written at the same time. One by one, as each may point at the one before.
+    const names = new Set(entities.map(({ identifier }) => identifier));
+    const again = new Set<string>();
+    for (const [index, entity] of entities.entries()) {
+      const result = results[index];
+      const missing = result?.outcome === 'failed' ? result.missing : undefined;
+      if (missing?.identifiers.every((id) => names.has(id))) again.add(keyOf(entity));
+      // Those of the same entity that come after it too, so the last one still wins.
+      if (again.has(keyOf(entity))) await writeAt(index, entity);
+    }
+    const [failure] = failures.sort((one, other) => one.index - other.index);
+    return { results, failure };
   }
 
   /** `writeItem` on each one, in batches. It gives those that still wait. */
@@ -165,10 +236,15 @@ export function createObjectWriter({
         broken.length > 0 ? await evaluator.evaluate(identityOf(resource), broken) : []
       ).values();
       const seen = new SeenEntities();
+      const page = await writePage(
+        results.flatMap(({ entities, problems }) => (problems.length === 0 ? entities : [])),
+      );
+      const written = page.results.values();
       for (const { entities, problems } of results) {
         if (problems.length === 0) {
           for (const entity of entities) {
-            const waiting = await writeOne(resource, entity, seen);
+            const result = written.next().value;
+            const waiting = result && take(resource, entity, result, seen);
             if (waiting) keepForLater(waiting);
           }
           continue;
@@ -183,6 +259,7 @@ export function createObjectWriter({
         if (!identified) report.deleteNothing('object_not_identified');
         for (const entity of identified ?? []) seen.add(entity);
       }
+      if (page.failure) throw page.failure.error;
       stopIfAborted();
       await record.save(seen);
     },
