@@ -76,6 +76,8 @@ function checkLimits(document: unknown, limits: CatalogLimits): void {
   const count = Math.max(
     Array.isArray(blueprints) ? blueprints.length : 0,
     isRecord(scorecards) ? Object.keys(scorecards).length : 0,
+    // Each one costs a look at the rules, also when it is not a filter.
+    isRecord(filters) ? Object.keys(filters).length : 0,
   );
   if (count > limits.scorecardGroup.maxBlueprints) {
     limitExceeded('scorecardGroup.maxBlueprints', 'Group has too many blueprints');

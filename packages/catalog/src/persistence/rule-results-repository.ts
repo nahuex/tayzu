@@ -126,7 +126,7 @@ export async function savePasses(tx: Tx, tenantId: string, passes: readonly Pass
   `);
 }
 
-/** The most changes of one entity that a result names. */
+/** The most people, agents and machines whose change of one entity a result names. */
 export const MAX_CAUSES = 50;
 
 export type ChangedEntity = {
@@ -134,9 +134,9 @@ export type ChangedEntity = {
   readonly identifier: string;
   readonly first: Seq;
   readonly first_at: string;
-  /** The last ones, the oldest first. */
+  /** The last change of each author, the oldest first: nobody hides behind many of their own. */
   readonly causes: readonly Seq[];
-  readonly count: number;
+  readonly authors: number;
 };
 
 /** The entities of `blueprints` that changed after `after`, first the one that did it first. */
@@ -161,14 +161,20 @@ export async function selectChangedEntities(
       : sql` and resource_identifier = any(${textsOf(identifiers)})`;
   const { rows } = await tx.execute<ChangedEntity>(sql`
     select blueprint_identifier as blueprint, resource_identifier as identifier,
-      min(seq)::text as first, min(occurred_at) as first_at, count(*)::int as count,
-      array(select unnest((array_agg(seq order by seq desc))[1:${MAX_CAUSES}::int])
+      min(first)::text as first, min(first_at) as first_at, count(*)::int as authors,
+      array(select unnest((array_agg(last order by last desc))[1:${MAX_CAUSES}::int])
         order by 1)::text[] as causes
-    from catalog_change_event
-    where tenant_id = ${tenantId} and seq > ${after} and resource_kind = 'entity'
-      and blueprint_identifier = any(${textsOf(blueprints)})${only}
+    from (
+      select blueprint_identifier, resource_identifier,
+        min(seq) as first, max(seq) as last, min(occurred_at) as first_at
+      from catalog_change_event
+      where tenant_id = ${tenantId} and seq > ${after} and resource_kind = 'entity'
+        and blueprint_identifier = any(${textsOf(blueprints)})${only}
+      group by blueprint_identifier, resource_identifier,
+        actor_type, actor_id, on_behalf_of_type, on_behalf_of_id
+    ) of_author
     group by blueprint_identifier, resource_identifier
-    order by min(seq) limit ${limit}
+    order by min(first) limit ${limit}
   `);
   return rows;
 }
@@ -331,12 +337,28 @@ export async function appendResultEvents(
   `);
 }
 
+/** The first lock of who writes the results, so that two of them never wait for each other. */
+async function holdPlace(tx: Tx, tenantId: string): Promise<void> {
+  await tx.execute(
+    sql`select 1 from catalog_rule_result_cursor where tenant_id = ${tenantId} for update`,
+  );
+}
+
+/** Less than the second after which PostgreSQL ends one of two that wait for each other. */
+const GIVES_WAY_MS = 500;
+
+/** This transaction fails, instead of somebody's change, when it has to wait for a lock. */
+export async function giveWay(tx: Tx): Promise<void> {
+  await tx.execute(sql`select set_config('lock_timeout', ${String(GIVES_WAY_MS)}, true)`);
+}
+
 /** Every scorecard starts again, and nothing from before `lastSeq` is read. */
 export async function openPlace(
   tx: Tx,
   tenantId: string,
   { lastSeq, now }: { readonly lastSeq: Seq; readonly now: Date },
 ): Promise<void> {
+  await holdPlace(tx, tenantId);
   await tx.execute(sql`delete from catalog_rule_result_walk where tenant_id = ${tenantId}`);
   await tx.execute(sql`
     insert into catalog_rule_result_cursor (tenant_id, last_seq, next_at)
@@ -349,6 +371,7 @@ const DELETED_AT_ONCE = 5_000;
 
 /** True when nothing is left. The place goes last, so that a worker comes back for the rest. */
 export async function deleteResults(tx: Tx, tenantId: string): Promise<boolean> {
+  await holdPlace(tx, tenantId);
   await tx.execute(sql`delete from catalog_rule_result_walk where tenant_id = ${tenantId}`);
   const { rowCount } = await tx.execute(sql`
     delete from catalog_rule_result where tenant_id = ${tenantId} and ctid = any(array(

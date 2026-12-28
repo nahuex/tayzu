@@ -3,6 +3,7 @@
  * starts when the result of a rule changes"): the last result of each rule, and the event of each one
  * that changes. What starts a run is of `@tayzu/workflows`.
  */
+import type { PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import * as pipeline from '../pipeline.js';
@@ -715,5 +716,62 @@ describe('Time (5.3)', () => {
       all.map((name) => `recent-deploy:${name} Passed > Not passed`),
     );
     expect(await tenant.nextPasses()).toEqual({ dated: new Date(START.getTime() + 2 * HOUR) });
+  });
+});
+
+describe('A step and what people do at the same time (5.1)', () => {
+  /** What happens while another transaction has the row of `table`. */
+  async function whileHeld(
+    { tenantId }: ResultsTenant,
+    table: 'catalog_tenant_sequence' | 'catalog_rule_result_cursor',
+    work: (holder: PoolClient) => Promise<void>,
+  ): Promise<void> {
+    const holder = await world.owner.connect();
+    try {
+      await holder.query('begin');
+      await holder.query(`select 1 from ${table} where tenant_id = $1 for update`, [tenantId]);
+      await work(holder);
+    } finally {
+      await holder.query('rollback');
+      holder.release();
+    }
+  }
+
+  it('it gives way to who has the counter of the changes, and loses nothing', async () => {
+    const tenant = await started({ api: GOOD });
+    const cause = await tenant.put('api', NO_OWNER);
+
+    await whileHeld(tenant, 'catalog_tenant_sequence', async () => {
+      const step = await tenant.resultsWith().refresh(tenant.tenantId);
+      expect(step).toEqual({ outcome: 'lost', entities: 0, changed: 0 });
+    });
+
+    await tenant.drain();
+    expect(await tenant.changes()).toEqual([BROKEN]);
+    expect(await tenant.causes()).toEqual({ 'has-owner:api': [cause] });
+  });
+
+  it.each(['open', 'close'] as const)('%s waits for the place, and holds nothing', async (name) => {
+    const tenant = await started({ api: GOOD });
+    let done: Promise<unknown> = Promise.resolve();
+
+    await whileHeld(tenant, 'catalog_rule_result_cursor', async (holder) => {
+      const { rows } = await holder.query<{ pid: number }>('select pg_backend_pid() as pid');
+      done = tenant[name]();
+      const blocked = async () => {
+        const waiting = await world.owner.query(
+          'select 1 from pg_stat_activity where $1::int = any(pg_blocking_pids(pid))',
+          [rows[0]?.pid],
+        );
+        return waiting.rowCount;
+      };
+      await expect.poll(blocked).toBe(1);
+      const walk = await holder.query(
+        'select 1 from catalog_rule_result_walk where tenant_id = $1 for update nowait',
+        [tenant.tenantId],
+      );
+      expect(walk.rowCount).toBe(1);
+    });
+    await done;
   });
 });

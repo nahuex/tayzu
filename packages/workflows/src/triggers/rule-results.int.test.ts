@@ -678,7 +678,7 @@ describe('5.5 who caused it', () => {
     await refresh();
     await read();
     const run = (await onlyRun(tenantId)) as TriggeredRun & { readonly caused_by: unknown };
-    return { causedBy: sorted(run.caused_by), chain: run.chain };
+    return { causedBy: sorted(run.caused_by) as readonly Cause[] | null, chain: run.chain };
   };
 
   /** Who writes as a run of the workflow `writer`, that `causedBy` caused after `chain` others. */
@@ -725,14 +725,24 @@ describe('5.5 who caused it', () => {
   });
 
   it.each([
-    [50, [ANA, { type: 'user', id: 'u-seed' }]],
-    [51, null],
-  ])('with %i changes', async (count, causedBy) => {
+    [49, 50],
+    [50, null],
+  ])('with who broke it and %i more', async (count, known) => {
     const tenantId = await readyTenant();
     await breakRule(tenantId, as(tenantId, ANA));
-    await world.seedChanges(tenantId, { count: count - 1 });
+    await world.seedChanges(tenantId, { count, actor: 'each' });
 
-    expect(await causeOf(tenantId)).toEqual({ causedBy, chain: 0 });
+    const { causedBy, chain } = await causeOf(tenantId);
+    expect({ known: causedBy?.length ?? null, chain }).toEqual({ known, chain: 0 });
+  });
+
+  it('who broke it cannot hide behind many changes of their own', async () => {
+    const tenantId = await readyTenant();
+    await breakRule(tenantId, as(tenantId, ANA));
+    await world.seedChanges(tenantId, { count: 60 });
+
+    const seed = { type: 'user', id: 'u-seed' };
+    expect(await causeOf(tenantId)).toEqual({ causedBy: [ANA, seed], chain: 0 });
   });
 });
 

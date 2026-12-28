@@ -188,7 +188,7 @@ the chat gives for incoming messages:
         "type": "WEBHOOK",
         "url": "https://hooks.slack.com/services/{{ .secrets.CHAT_URL_PATH }}",
         "body": {
-          "text": "{{ .outputs.trigger.impactedEntity.title }} no longer passes {{ .outputs.trigger.diff.after.title }}"
+          "text": "{{ .outputs.trigger.impactedEntity.title | gsub(\"&\"; \"&amp;\") | gsub(\"<\"; \"&lt;\") }} no longer passes {{ .outputs.trigger.diff.after.title | gsub(\"&\"; \"&amp;\") | gsub(\"<\"; \"&lt;\") }}"
         }
       }
     }
@@ -199,12 +199,13 @@ the chat gives for incoming messages:
 
 ### To an issue
 
-The same trigger, with this `WEBHOOK`. The repository is a property of the service:
+The same trigger, with this `WEBHOOK`. The repository is a property of the service, which whoever edits
+the service writes: `@uri` keeps it inside this address, and the token should reach only these repositories:
 
 ```json
 {
   "type": "WEBHOOK",
-  "url": "https://api.github.com/repos/acme/{{ .outputs.trigger.impactedEntity.properties.repository }}/issues",
+  "url": "https://api.github.com/repos/acme/{{ .outputs.trigger.impactedEntity.properties.repository | @uri }}/issues",
   "headers": {
     "authorization": "Bearer {{ .secrets.GITHUB_TOKEN }}",
     "accept": "application/vnd.github+json"

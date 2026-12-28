@@ -13,6 +13,7 @@ import {
   type ScorecardDefinition,
 } from '../domain/scorecard.js';
 import { selectBlueprintRow } from '../persistence/blueprints-repository.js';
+import { LOCK_NOT_AVAILABLE_SQLSTATE, pgErrorInfo } from '../persistence/db-errors.js';
 import {
   appendResultEvents,
   countResults,
@@ -20,6 +21,7 @@ import {
   deleteResults,
   type EvaluatedEntity,
   evaluateEntities,
+  giveWay,
   keepRows,
   MAX_CAUSES,
   movePlace,
@@ -383,6 +385,19 @@ export function createRuleResults({
     return { place, to: place.last, reason: undefined, ...NOTHING, passes: toSave, nextAt };
   }
 
+  /** Undefined when another worker was first, or somebody's change was in the way. */
+  async function trySave(tenantId: string, planned: Plan, at: Date) {
+    try {
+      return await withTenantTransaction(pool, { tenantId }, (client) =>
+        save(drizzle(client), tenantId, planned, at),
+      );
+    } catch (error) {
+      const { code } = pgErrorInfo(error);
+      if (code === LOCK_NOT_AVAILABLE_SQLSTATE) return undefined;
+      throw error;
+    }
+  }
+
   /** Undefined when another worker was first. Otherwise, what was saved. */
   async function save(
     tx: NodePgDatabase,
@@ -390,6 +405,7 @@ export function createRuleResults({
     { place, to, nextAt, passes, results, events, finished }: Plan,
     at: Date,
   ) {
+    await giveWay(tx);
     if (!(await movePlace(tx, tenantId, { mark: place.mark, to, nextAt }))) return undefined;
     // What was deleted meanwhile is left out.
     const scorecardIds = [...passes, ...results].map(({ scorecard_id }) => scorecard_id);
@@ -427,9 +443,7 @@ export function createRuleResults({
         );
         if (planned === undefined) return { outcome: 'idle', entities: 0, changed: 0 };
         const { reason, entities, changedAt } = planned;
-        const saved = await withTenantTransaction(pool, { tenantId }, (client) =>
-          save(drizzle(client), tenantId, planned, at),
-        );
+        const saved = await trySave(tenantId, planned, at);
         if (saved === undefined) return { outcome: 'lost', entities: 0, changed: 0 };
         const { events, counts } = saved;
         const passed = events.filter(({ isPassed }) => isPassed).length;
@@ -515,7 +529,7 @@ function resultsOf(
           before,
           after,
           causes: cause?.causes ?? [],
-          ...(cause !== undefined && cause.count > MAX_CAUSES && { moreCauses: true }),
+          ...(cause !== undefined && cause.authors > MAX_CAUSES && { moreCauses: true }),
         },
       });
     }

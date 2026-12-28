@@ -79,11 +79,12 @@ for organizations that would not use them.
 
 ### D3. Who caused it
 
-The row names every change of the entity since the last evaluation, up to 50. Who caused the run is everybody who caused one
-of them, and its place in a chain is the highest of theirs. So the chain of `006` stops two workflows that break and repair
-the same rule, and nobody can hide behind the edit of another person to approve what they caused (`055`). With more than 50,
-nobody knows who it was, and `055` already says what that means. When it was only time, the cause is `system`, and whoever
-the step names can answer. As with every event, the workflow does not see who it was.
+The row names the last change of everybody who changed the entity since the last evaluation, up to 50 authors. Who caused
+the run is everybody who caused one of them, and its place in a chain is the highest of theirs. So the chain of `006`
+stops two workflows that break and repair the same rule, and nobody can hide behind the edit of another person to approve
+what they caused (`055`). With more than 50 authors, nobody knows who it was, and `055` already says what that means. When
+it was only time, the cause is `system`, and whoever the step names can answer. As with every event, the workflow does not
+see who it was.
 
 ### D4. A group
 

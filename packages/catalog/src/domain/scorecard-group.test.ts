@@ -268,6 +268,8 @@ describe('parseScorecardGroup (013 task 2.1; design D4)', () => {
 
   describe('limits, before the rest', () => {
     const names = (count: number) => times(count, (n) => `b${String(n)}`);
+    const filtersOf = (count: number) =>
+      Object.fromEntries(names(count).map((name) => [name, query(tier)]));
     const ownOf = (count: number) =>
       own(Object.fromEntries(names(count).map((name) => [name, { rules: rules(1) }])));
 
@@ -313,6 +315,12 @@ describe('parseScorecardGroup (013 task 2.1; design D4)', () => {
         shared({ blueprints: names(MAX.blueprints + 1) }),
       ],
       ['scorecardGroup.maxBlueprints', ownOf(MAX.blueprints), ownOf(MAX.blueprints + 1)],
+      [
+        // Also the ones that are not a filter: each one costs the rules once more.
+        'scorecardGroup.maxBlueprints',
+        shared({ blueprints: names(MAX.blueprints), filters: filtersOf(MAX.blueprints) }),
+        shared({ filters: { ...filtersOf(MAX.blueprints), another: 0 } }),
+      ],
       ['scorecardGroup.maxBytes', ofBytes(MAX.bytes), ofBytes(MAX.bytes + 1)],
       ['scorecard.maxRules', shared({ rules: plain(30) }), shared({ rules: plain(31) })],
       ['scorecard.maxRules', ownLibrary({ rules: plain(30) }), ownLibrary({ rules: plain(31) })],

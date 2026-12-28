@@ -66,6 +66,8 @@ export interface ChangeSeed {
   readonly kind?: 'entity' | 'blueprint' | 'rule_result';
   readonly blueprint?: string;
   readonly identifier?: string;
+  /** The same person for all, or another one for each. */
+  readonly actor?: 'one' | 'each';
 }
 
 interface ChangeOptions {
@@ -389,6 +391,7 @@ export async function openTriggerWorld() {
         kind = 'entity',
         blueprint = 'service',
         identifier = 'api',
+        actor = 'one',
       }: ChangeSeed = {},
     ): Promise<void> {
       const snapshot = {
@@ -406,7 +409,8 @@ export async function openTriggerWorld() {
          insert into catalog_change_event (tenant_id, seq, occurred_at, actor_type, actor_id,
            action, resource_kind, blueprint_identifier, resource_identifier, version,
            changed_fields, snapshot)
-         select $1, last_seq - $2::integer + place, $3, 'user', 'u-seed', $4, $5, $6, $7, 1, '{}',
+         select $1, last_seq - $2::integer + place, $3, 'user',
+                case $9 when 'each' then 'u-seed-' || place else 'u-seed' end, $4, $5, $6, $7, 1, '{}',
                 $8::jsonb
            from last, generate_series(1, $2::integer) as place`,
         [
@@ -418,6 +422,7 @@ export async function openTriggerWorld() {
           blueprint,
           identifier,
           JSON.stringify(snapshot),
+          actor,
         ],
       );
     },

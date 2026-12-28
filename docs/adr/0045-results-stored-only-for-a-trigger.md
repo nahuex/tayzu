@@ -19,8 +19,8 @@ such as "deployed in the last 30 days" breaks with no change of anything.
    the rules about dates.
 3. **What is new starts nothing**: the first time, a scorecard, a rule or a blueprint that changes, an entity that
    is new, or one that enters or leaves the filter. It is stored and is not an event.
-4. **Everybody who changed the entity since the last evaluation is stored as a cause**, up to 50, so
-   that nobody can approve what they caused ([ADR-0043](0043-who-can-answer-an-approval.md)), and two workflows cannot start each
+4. **Everybody who changed the entity since the last evaluation is stored as a cause**, up to 50 people,
+   agents and machines with the last change of each one, so that nobody can approve what they caused ([ADR-0043](0043-who-can-answer-an-approval.md)), and two workflows cannot start each
    other for ever.
 
 ## Alternatives considered

@@ -71,7 +71,8 @@ describe('The changes that caused it (5.2)', () => {
     await tenant.drain();
 
     expect(new Set([byRun, bySync, byStatus]).size).toBe(3);
-    expect(await tenant.causes()).toEqual({ 'has-owner:api': [byRun, bySync, byStatus] });
+    // The last one of each author: both of the sync have the same.
+    expect(await tenant.causes()).toEqual({ 'has-owner:api': [byRun, byStatus] });
   });
 
   it('every rule of one change has it', async () => {
@@ -86,14 +87,35 @@ describe('The changes that caused it (5.2)', () => {
     });
   });
 
+  it('nobody hides behind many changes of their own: one for each author, the last', async () => {
+    const tenant = await started({ api: GOOD });
+    const agent = (person: string) => ({
+      ...tenant.as('agent', 'helper'),
+      actor: { type: 'agent', id: 'helper', onBehalfOf: { type: 'user', id: person } } as const,
+    });
+    await tenant.put('api', NO_OWNER, tenant.as('user', 'ana'));
+    const ofAgent = await tenant.put('api', { ...NO_OWNER, note: 'a' }, agent('ana'));
+    const ofAnother = await tenant.put('api', { ...NO_OWNER, note: 'b' }, agent('bea'));
+    let last = '';
+    for (let change = 0; change < 51; change += 1) {
+      const note = String(change);
+      last = await tenant.put('api', { ...NO_OWNER, note }, tenant.as('user', 'ana'));
+    }
+    await tenant.drain();
+
+    expect(await tenant.causes()).toEqual({ 'has-owner:api': [ofAgent, ofAnother, last] });
+    expect((await tenant.events())[0]?.snapshot).not.toHaveProperty('moreCauses');
+  });
+
   it.each([
     [50, false],
     [51, true],
-  ])('with %i changes, the last 50', async (count, hasMore) => {
+  ])('with %i authors, the last 50', async (count, hasMore) => {
     const tenant = await started({ api: GOOD });
     const seqs = [await tenant.put('api', NO_OWNER)];
     while (seqs.length < count) {
-      seqs.push(await tenant.put('api', { ...NO_OWNER, note: String(seqs.length) }));
+      const note = String(seqs.length);
+      seqs.push(await tenant.put('api', { ...NO_OWNER, note }, tenant.as('user', `u-${note}`)));
     }
     await tenant.drain();
 
@@ -107,7 +129,8 @@ describe('The changes that caused it (5.2)', () => {
     const tenant = await started({ a: GOOD, b: GOOD, c: GOOD });
     const entities = ['a', 'b', 'c'];
     const broken: Record<string, string> = {};
-    for (const entity of entities) broken[entity] = await tenant.put(entity, NO_OWNER);
+    const ana = tenant.as('user', 'ana');
+    for (const entity of entities) broken[entity] = await tenant.put(entity, NO_OWNER, ana);
     const slow = tenant.resultsWith({ events: 1 });
 
     expect(await slow.refresh(tenant.tenantId)).toMatchObject({ outcome: 'moved', changed: 1 });
