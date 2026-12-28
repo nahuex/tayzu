@@ -13,7 +13,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change. *
 
 ### 2. The base
 
-- [ ] 2.1 The migration `0023` and its way down (D6). Verify: each check, the isolation of `workflow_response`, what each role
+- [x] 2.1 The migration `0023` and its way down (D6). Verify: each check, the isolation of `workflow_response`, what each role
       can and cannot do, and an organization that is deleted with answers in it.
 - [ ] 2.2 The policies (D2, D5), by the `policy-writer`. Verify: `pnpm policy:compile`, with each list, an administrator that
       is not named, who caused the run, a missing attribute, and another tenant.

@@ -19,12 +19,13 @@ const ORG_DELETIONS_METRIC = 'tayzu.identity.org_deletions';
 const PURGE_SPAN = 'identity.organization.purge';
 const ENTITIES_REMOVED = 'tayzu.identity.org_deletion.entities_removed';
 
-/** The fourteen tables step 1 empties (migrations `0013`, `0020` and `0021` name them one by one). */
+/** The tables that step 1 empties. The migrations `0013` and `0020` to `0023` name them one by one. */
 export type CatalogPurgeTable =
   | 'integration_event'
   | 'integration_entity'
   | 'integration_run'
   | 'integration'
+  | 'workflow_response'
   | 'workflow_node_run'
   | 'workflow_run'
   | 'workflow_trigger'
@@ -65,7 +66,7 @@ export interface CatalogPurgeResult {
  * definitions reference blueprints. Layouts and views would cascade from the blueprint;
  * they are named so that no row depends on a cascade, as are the runs and the entity records
  * of an integration. The other tables reference nothing.
- * Every statement is a fixed literal; the policies of `0013`, `0020`, `0021` and `0022` limit it to a
+ * Every statement is a fixed literal; the policies of those migrations limit it to a
  * tenant with a due marker.
  */
 const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sql: string }[] = [
@@ -77,6 +78,7 @@ const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sq
   { table: 'integration_entity', sql: 'delete from integration_entity where tenant_id = $1' },
   { table: 'integration_run', sql: 'delete from integration_run where tenant_id = $1' },
   { table: 'integration', sql: 'delete from integration where tenant_id = $1' },
+  { table: 'workflow_response', sql: 'delete from workflow_response where tenant_id = $1' },
   { table: 'workflow_node_run', sql: 'delete from workflow_node_run where tenant_id = $1' },
   { table: 'workflow_run', sql: 'delete from workflow_run where tenant_id = $1' },
   { table: 'workflow_trigger', sql: 'delete from workflow_trigger where tenant_id = $1' },

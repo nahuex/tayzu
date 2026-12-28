@@ -66,8 +66,8 @@ const NON_PURGE_ROLES = [
 
 /**
  * The tenant's tables `tayzu_purge` deletes from, named one by one (task 2.2;
- * the last thirteen are 047's, migration `0020`, 004's, migration `0021`, and
- * 006's, migration `0022`).
+ * the last fourteen are 047's, migration `0020`, 004's, migration `0021`,
+ * 006's, migration `0022`, and 055's, migration `0023`).
  */
 const TENANT_TABLES = [
   'catalog_blueprint',
@@ -83,6 +83,7 @@ const TENANT_TABLES = [
   'integration',
   'integration_run',
   'integration_entity',
+  'workflow_response',
   'workflow_node_run',
   'workflow_run',
   'workflow_trigger',
@@ -99,6 +100,7 @@ type TenantTable = (typeof TENANT_TABLES)[number];
  * that cascade from another one before it, so that each delete is counted.
  */
 const DELETE_ORDER: readonly TenantTable[] = [
+  'workflow_response',
   'workflow_node_run',
   'workflow_run',
   'workflow_trigger',
@@ -136,6 +138,7 @@ const SEEDED: Record<TenantTable, number> = {
   integration: 1,
   integration_run: 2,
   integration_entity: 1,
+  workflow_response: 1,
   workflow_node_run: 1,
   workflow_run: 1,
   workflow_trigger: 1,
@@ -394,6 +397,7 @@ async function seedTenantData(tenantId: string): Promise<void> {
     );
     const workflowId = randomUUID();
     const runId = randomUUID();
+    const nodeRunId = randomUUID();
     const audit = "now(), 'user', 'user-1'";
     for (const [statement, params] of [
       [
@@ -423,8 +427,14 @@ async function seedTenantData(tenantId: string): Promise<void> {
       ],
       [
         `insert into workflow_node_run (id, tenant_id, run_id, node, state, started_at)
-         values (gen_random_uuid(), $1, $2, 'call', 'waiting', now())`,
-        [runId],
+         values ($3, $1, $2, 'call', 'waiting', now())`,
+        [runId, nodeRunId],
+      ],
+      [
+        `insert into workflow_response
+           (tenant_id, node_run_id, responder_type, responder_id, button, inputs, responded_at)
+         values ($1, $2, 'user', 'user-1', 'approve', '{}'::jsonb, now())`,
+        [nodeRunId],
       ],
       [
         `insert into workflow_event_cursor (tenant_id, last_seq, updated_at) values ($1, 2, now())`,

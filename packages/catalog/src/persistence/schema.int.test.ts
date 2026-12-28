@@ -435,7 +435,9 @@ describe('0000_catalog_core migration (design D4)', () => {
     // `0021_integrations`) adds the four `integration*` tables, asserted in
     // `@tayzu/db`'s `integrations-schema.int.test.ts`. Change 006 (task 2.1, migration
     // `0022_workflows`) adds the seven `workflow*` tables, asserted in its
-    // `workflows-schema.int.test.ts`.
+    // `workflows-schema.int.test.ts`. Change 055 (task 2.1, migration
+    // `0023_workflow_approvals`) adds `workflow_response`, asserted in its
+    // `workflow-approvals-schema.int.test.ts`.
     expect(result.rows.map((row) => row.name)).toEqual([
       'catalog_blueprint',
       'catalog_blueprint_layout',
@@ -455,6 +457,7 @@ describe('0000_catalog_core migration (design D4)', () => {
       'workflow',
       'workflow_event_cursor',
       'workflow_node_run',
+      'workflow_response',
       'workflow_run',
       'workflow_secret',
       'workflow_trigger',

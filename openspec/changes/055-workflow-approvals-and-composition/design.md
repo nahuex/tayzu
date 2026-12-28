@@ -219,3 +219,4 @@ None.
 | Q3 | Who caused a run cannot answer it, by default | D1, the recommended option. Port does not document it. |
 | Q4 | The policy and the lists | The lists give and the policy takes away (D5), the recommended option. |
 | Q5 | Programs cannot answer | D1, the recommended option of the Mode A review. An option for each node can come when somebody needs it. |
+| Q6 | Checkpoint 3: the migration `0023`, and the Cerbos policies of `workflow_input`, of `execute` of a workflow and of the two roles | Approved as written, with only named people answering. **The human, 2026-12-28.** |
