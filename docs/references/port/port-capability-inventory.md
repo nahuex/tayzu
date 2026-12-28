@@ -227,7 +227,7 @@ assigned with confidence.
 |---|---|---|---|
 | Visual graph editor + raw JSON editor | Drag/connect canvas and full-JSON edit, same underlying graph | `/build-workflows/quickstart.md` | 008-workflow-canvas |
 | AI-assisted natural-language builder | Describe intent; AI proposes the graph for review | same | 009-workflow-ai-authoring |
-| Test-run a draft (mocked node outputs, single-node + ancestors execution) | Validate before publishing | `/test-workflows.md` | 008-workflow-canvas |
+| Test-run a draft (mocked node outputs, single-node + ancestors execution) | Validate before publishing | `/test-workflows.md` | 058-workflow-test-runs |
 | Visual run-replay page + per-node run detail panel | Live per-node status overlay on the exact graph version used | `/track-workflow-execution/workflow-run-page.md` | 008-workflow-canvas |
 
 ## 17. Workflows — Permissions & governance

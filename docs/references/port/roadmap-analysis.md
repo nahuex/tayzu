@@ -153,12 +153,12 @@ links/verbose, outlet status labels, entity-page Runs-tab data.
 #### 008-workflow-canvas
 **Title**: Visual workflow canvas (React Flow) + JSON editor
 **Scope**: The visual graph editor and raw-JSON editor as two views of the same
-graph (project.md §4/§5), a test-run mode (mocked node outputs, single-node +
-ancestors execution), and the visual run-replay page with live per-node status
+graph (project.md §4/§5), and the visual run-replay page with live per-node status
 overlay and per-node run detail panel, built on 007's run data.
-**Port capabilities covered**: visual editor, raw JSON editor, test-run a draft
-(mocked outputs, single-node execution), visual run-replay page, per-node run
-detail panel.
+The test-run mode (mocked node outputs, single-node + ancestors execution) moved to
+`058-workflow-test-runs` (project.md D24).
+**Port capabilities covered**: visual editor, raw JSON editor, visual run-replay
+page, per-node run detail panel.
 **Dependencies**: 006, 007.
 **Port docs**: `/workflows/build-workflows/quickstart.md`, `/test-workflows.md`,
 `/track-workflow-execution/workflow-run-page.md`; Backstage's "Catalog Graph" UX
