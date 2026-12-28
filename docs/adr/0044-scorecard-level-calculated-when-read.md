@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-28
-- **Change**: [`012-scorecards-core`](../../openspec/changes/012-scorecards-core/design.md) (design D2, D3 and D6; Resolved decisions Q1 to Q5)
+- **Change**: [`012-scorecards-core`](../../openspec/changes/archive/2026-12-28-012-scorecards-core/design.md) (design D2, D3 and D6; Resolved decisions Q1 to Q5)
 
 ## Context
 
