@@ -20,6 +20,8 @@ import {
   type ResolvedRule,
 } from '@tayzu/catalog/filter';
 
+import type { ScorecardItem } from '../scorecards/scorecard-queries.js';
+
 import {
   valueControlOf,
   type Blueprint,
@@ -81,6 +83,9 @@ export const CUSTOM_PERIOD = 'custom';
 
 type UnknownRecord = Record<string, unknown>;
 
+/** The ones of the blueprint, or `undefined` when they could not be read. */
+type Scorecards = readonly ScorecardItem[] | undefined;
+
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -101,11 +106,19 @@ function refusalOf<T>(check: () => T): T | CatalogError {
 }
 
 /** What the language reads in one rule, or why it refuses it. */
-function readRule(rule: unknown, blueprint: Blueprint): ResolvedRule | CatalogError | undefined {
+function readRule(
+  rule: unknown,
+  blueprint: Blueprint,
+  scorecards: Scorecards,
+): ResolvedRule | CatalogError | undefined {
   const result = refusalOf(() =>
     resolveFilter(parseFilter({ combinator: 'and', rules: [rule] }), {
       blueprint,
       blueprints: () => undefined,
+      scorecards: (identifier) => {
+        const found = scorecards?.find((scorecard) => scorecard.identifier === identifier);
+        return found && { levels: [...found.levels] };
+      },
       now: new Date(),
     }),
   );
@@ -165,26 +178,30 @@ function readRow(
   id: number,
   fields: readonly FilterField[],
   blueprint: Blueprint,
+  scorecards: Scorecards,
 ): DraftRow {
   const kept = (key: string, name = ''): KeptRow => {
     return { kind: 'kept', id, rule, reason: { key: `table.filter.${key}`, values: { name } } };
   };
   const written = isRecord(rule) ? rule : {};
-  const isRelation = 'relation' in written;
-  const name = isRelation ? written['relation'] : written['property'];
+  const kind = (['scorecard', 'relation'] as const).find((key) => key in written) ?? 'property';
+  const name = written[kind];
   if (typeof name !== 'string') return kept('advanced');
+  // Whether it passes a rule is for the links of the page of the scorecard.
+  if (kind === 'scorecard' && (scorecards === undefined || 'scorecardRule' in written)) {
+    return kept('advanced');
+  }
 
-  const field = fields.find(({ target }) =>
-    'relation' in target ? isRelation && target.relation === name : target.property === name,
-  );
+  const field = fields.find(({ id: fieldId }) => fieldId === `${kind}:${name}`);
   if (field === undefined) return kept('problem.missing', name);
-  const read = readRule(rule, blueprint);
+  const read = readRule(rule, blueprint, scorecards);
   if (read === undefined || isCatalogError(read) || !('operator' in read)) {
     return kept('problem.invalid', field.label);
   }
 
   const row: ConditionRow = { ...conditionRow(id, field, read.operator), rule };
-  const { value } = read;
+  // A level is read as its position.
+  const value = 'levels' in read ? (written['value'] as string | string[]) : read.value;
   if (value === undefined) return row;
   if (value instanceof Date) return { ...row, text: toLocalText(value) };
   if (typeof value === 'object' && 'context' in value) return { ...row, isContext: true };
@@ -217,11 +234,12 @@ export function readDraft(
   filter: unknown,
   groups: readonly FilterFieldGroup[],
   blueprint: Blueprint,
+  scorecards?: Scorecards,
 ): FilterDraft {
   const fields = groups.flatMap((group) => group.fields);
   return {
     combinator: isRecord(filter) && filter['combinator'] === 'or' ? 'or' : 'and',
-    rows: rulesOf(filter).map((rule, index) => readRow(rule, index, fields, blueprint)),
+    rows: rulesOf(filter).map((rule, index) => readRow(rule, index, fields, blueprint, scorecards)),
   };
 }
 
@@ -234,8 +252,9 @@ export function problemOfRule(
   index: number,
   groups: readonly FilterFieldGroup[],
   blueprint: Blueprint,
+  scorecards?: Scorecards,
 ): FilterMessage | undefined {
-  const row = readDraft(filter, groups, blueprint).rows[index];
+  const row = readDraft(filter, groups, blueprint, scorecards).rows[index];
   if (row?.kind === 'kept') {
     return row.reason.key === 'table.filter.advanced' ? undefined : row.reason;
   }
@@ -305,7 +324,13 @@ function valueOf(row: ConditionRow, field: FilterField, control: ValueControl): 
   }
 }
 
-const NAMED_LIMITS = ['maxListValues', 'maxTextLength', 'maxRules', 'maxRelationRules'] as const;
+const NAMED_LIMITS = [
+  'maxListValues',
+  'maxTextLength',
+  'maxRules',
+  'maxRelationRules',
+  'maxScorecardRules',
+] as const;
 
 /** What to do about a limit of the filter, by its name. */
 export function limitMessage(exceeded: unknown): FilterMessage {
@@ -341,6 +366,7 @@ function rowProblem(error: CatalogError, field: FilterField, control: ValueContr
 function writeRow(
   row: DraftRow,
   blueprint: Blueprint,
+  scorecards: Scorecards,
 ): { readonly rule: unknown; readonly problem?: RowProblem } {
   if (row.rule !== undefined || row.kind === 'kept') return { rule: row.rule };
   const { field, operator } = row;
@@ -353,7 +379,7 @@ function writeRow(
   const control = valueControlOf(field, operator);
   const value = valueOf(row, field, control);
   const rule = { ...field.target, operator, ...(value === undefined ? {} : { value }) };
-  const read = readRule(rule, blueprint);
+  const read = readRule(rule, blueprint, scorecards);
   return isCatalogError(read) ? { rule, problem: rowProblem(read, field, control) } : { rule };
 }
 
@@ -361,9 +387,10 @@ function writeRow(
 export function writeDraft(
   draft: FilterDraft,
   blueprint: Blueprint,
+  scorecards?: Scorecards,
 ): { readonly filter: Filter | undefined } | { readonly refused: FilterDraft } {
   const { combinator, rows } = draft;
-  const written = rows.map((row) => ({ row, ...writeRow(row, blueprint) }));
+  const written = rows.map((row) => ({ row, ...writeRow(row, blueprint, scorecards) }));
   if (written.some(({ problem }) => problem !== undefined)) {
     return {
       refused: {

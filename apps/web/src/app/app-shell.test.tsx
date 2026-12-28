@@ -421,6 +421,25 @@ it('has the workflows before the catalog, in a navigation of their own, for ever
   });
 });
 
+// 012 design D8.
+it('has the scorecards between the workflows and the catalog, for everybody', async () => {
+  const user = userEvent.setup();
+  const server = createFakeServer({ me: meWith({ role: 'member' }) });
+  const { history } = await renderApp('/', server);
+  const catalog = await sidebar();
+  const automation = await sidebar('Automation');
+
+  const standards = await sidebar('Standards');
+  expect(linkNames(standards)).toEqual(['Scorecards']);
+  expect(automation.compareDocumentPosition(standards)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(standards.compareDocumentPosition(catalog)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  await user.click(within(standards).getByRole('link', { name: 'Scorecards' }));
+
+  await waitFor(() => {
+    expect(history.location.pathname).toBe('/scorecards');
+  });
+});
+
 describe('the header', () => {
   it('holds the product name, the search trigger with its shortcut hint, the locale selector, the theme toggle and the user menu', async () => {
     const server = createFakeServer({ me: meWith() });

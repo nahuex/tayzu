@@ -12,7 +12,7 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
-import type { CatalogColumn } from './columns.js';
+import { SCORECARD_PREFIX, type CatalogColumn } from './columns.js';
 import { ItemOrderEditor } from './item-order-editor.js';
 import type { ResolvedColumn } from './resolve-columns.js';
 import { SteadyButton } from './steady-button.js';
@@ -65,7 +65,7 @@ export function ColumnMenu(props: {
             items={resolved.map(({ id, hidden }) => ({
               id,
               hidden,
-              label: headers.get(id) ?? id,
+              label: headers.get(id) ?? id.replace(SCORECARD_PREFIX, ''),
               alwaysShown: id === 'identifier',
             }))}
             labels={{

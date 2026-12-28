@@ -37,7 +37,7 @@ import type { ThemeStore } from '../state/theme.js';
 
 import { AnnouncementBanner } from './announcement-banner.js';
 import { appearanceQuery } from './appearance.js';
-import { AutomationNav, BlueprintSidebar } from './blueprint-sidebar.js';
+import { AutomationNav, BlueprintSidebar, StandardsNav } from './blueprint-sidebar.js';
 import { LocaleSelector } from './locale-selector.js';
 import { OrganizationBrand } from './organization-brand.js';
 import { sessionQueryOptions, type SessionSource } from './session-gate.js';
@@ -134,6 +134,7 @@ export function AppShell({
       <div className="flex flex-1 flex-col md:flex-row">
         <aside className="max-h-44 shrink-0 overflow-y-auto border-b md:max-h-none md:w-60 md:border-r md:border-b-0">
           <AutomationNav apiClient={apiClient} queryClient={queryClient} />
+          <StandardsNav />
           <BlueprintSidebar apiClient={apiClient} queryClient={queryClient} />
         </aside>
         <main id={MAIN_ID} ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 outline-none">

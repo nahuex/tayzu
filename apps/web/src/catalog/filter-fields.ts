@@ -1,11 +1,12 @@
 /**
  * What a condition can be about (005 design D1): the properties, the status properties, the
- * relations and the entity's own fields, with what the filter language accepts for each.
+ * relations, the level in each scorecard and the entity's own fields, with what the filter language accepts for each.
  */
 import type { CatalogContractClient } from '@tayzu/catalog/contract';
 import {
   contextOfTarget,
   findField,
+  LEVEL_OPERATORS,
   META_PROPERTIES,
   operandOf,
   RELATION_OPERATORS,
@@ -16,8 +17,10 @@ import {
 } from '@tayzu/catalog/filter';
 
 import { localizedText, type Locale } from '../i18n/i18n.js';
+import { levelColor } from '../scorecards/level-badge.js';
+import type { ScorecardItem } from '../scorecards/scorecard-queries.js';
 
-import { columnsFor } from './columns.js';
+import { columnsFor, SCORECARD_PREFIX } from './columns.js';
 
 export type Blueprint = Awaited<ReturnType<CatalogContractClient['blueprints']['get']>>;
 
@@ -25,7 +28,8 @@ export interface FilterField {
   readonly id: string;
   readonly label: string;
   /** How a rule names it. */
-  readonly target: { readonly property: string } | { readonly relation: string };
+  readonly target:
+    { readonly property: string } | { readonly relation: string } | { readonly scorecard: string };
   readonly operators: readonly FilterOperator[];
   /** Absent when it takes no value. */
   readonly valueType?: ValueType;
@@ -38,7 +42,7 @@ export interface FilterField {
 }
 
 export interface FilterFieldGroup {
-  readonly name: 'spec' | 'status' | 'relations' | 'meta';
+  readonly name: 'spec' | 'status' | 'relations' | 'scorecards' | 'meta';
   readonly fields: readonly FilterField[];
 }
 
@@ -75,10 +79,26 @@ function propertyField(
   ];
 }
 
+function scorecardField({ identifier, title, levels }: ScorecardItem): FilterField {
+  return {
+    id: `${SCORECARD_PREFIX}${identifier}`,
+    label: title,
+    target: { scorecard: identifier },
+    operators: LEVEL_OPERATORS,
+    valueType: 'text',
+    isList: false,
+    choices: levels.map((level) => level.title),
+    schema: {
+      enumColors: Object.fromEntries(levels.map((level) => [level.title, levelColor(level)])),
+    },
+  };
+}
+
 export function filterFieldsOf(
   blueprint: Blueprint,
   locale: Locale,
   t: (key: string) => string,
+  scorecards: readonly ScorecardItem[] = [],
 ): FilterFieldGroup[] {
   const columns = columnsFor(blueprint, locale, t);
   const status = Object.entries(blueprint.statusSchema?.properties ?? {});
@@ -121,6 +141,7 @@ export function filterFieldsOf(
           : [],
       ),
     },
+    { name: 'scorecards', fields: scorecards.map(scorecardField) },
     {
       name: 'meta',
       fields: META_PROPERTIES.flatMap((property) =>

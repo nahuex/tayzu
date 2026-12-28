@@ -8,6 +8,7 @@ export { FILTER_PRESETS } from './filter-dates.js';
 export {
   filterOperators,
   findField,
+  LEVEL_OPERATORS,
   META_PROPERTIES,
   operandOf,
   RELATION_OPERATORS,

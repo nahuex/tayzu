@@ -119,6 +119,8 @@ export function createCatalogServer(catalog: CatalogFixture) {
     if (pathname === '/v1/blueprints') return { items: catalog.blueprints };
     // The navigation asks for it on every page.
     if (pathname === '/v1/workflow-inputs') return { items: [] };
+    // The table asks for it: there are none.
+    if (pathname === '/v1/scorecards') return { items: [], canCreate: false };
     if (pathname === '/v1/search/entities') return { items: catalog.searchItems ?? [] };
     // Nothing is customized: `appearance.get`, `layouts.get` and `views.list`.
     if (pathname === '/v1/appearance') return { version: null, canUpdate: false };

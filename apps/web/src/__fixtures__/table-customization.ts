@@ -18,6 +18,9 @@ import {
 export type LayoutAnswer = Awaited<ReturnType<CatalogContractClient['layouts']['get']>>;
 export type Layout = NonNullable<LayoutAnswer['layout']>;
 export type SavedView = Awaited<ReturnType<CatalogContractClient['views']['get']>>;
+type Client = CatalogContractClient['scorecards'];
+export type ListedScorecard = Awaited<ReturnType<Client['list']>>['items'][number];
+export type EntityLevels = Awaited<ReturnType<Client['levels']>>['items'][number];
 export type User = ReturnType<typeof userEvent.setup>;
 
 // ---------------------------------------------------------------------------
@@ -163,6 +166,50 @@ export function savedView(id: string, name: string, extra: Partial<SavedView> = 
   };
 }
 
+function scorecard(
+  identifier: string,
+  title: string,
+  ...levels: ListedScorecard['levels']
+): ListedScorecard {
+  const written = { ruleCount: 1, version: 1, updatedAt: TIME };
+  return { blueprint: 'service', identifier, title, levels, ...written };
+}
+
+/** The scorecards of `service` in the order of the API, which is not the one of their titles. */
+export const SCORECARDS: readonly ListedScorecard[] = [
+  scorecard(
+    'readiness',
+    'Production readiness',
+    { title: 'Basic', color: 'paleBlue' },
+    { title: 'Bronze', color: 'bronze' },
+    { title: 'Gold', color: 'gold' },
+  ),
+  scorecard(
+    'docs',
+    'Documentation',
+    { title: 'Poor', color: 'red' },
+    { title: 'Good', color: 'green' },
+  ),
+];
+
+/** Both have a level in `readiness`; `worker` has none in `docs`. */
+export const LEVELS: readonly EntityLevels[] = [
+  {
+    entity: 'api',
+    levels: [
+      { scorecard: 'readiness', level: 'Gold' },
+      { scorecard: 'docs', level: 'Poor' },
+    ],
+  },
+  {
+    entity: 'worker',
+    levels: [
+      { scorecard: 'readiness', level: 'Basic' },
+      { scorecard: 'docs', level: null },
+    ],
+  },
+];
+
 // ---------------------------------------------------------------------------
 // The fake API
 
@@ -176,11 +223,13 @@ export type Operation =
   | 'views.create'
   | 'views.get'
   | 'views.update'
-  | 'views.delete';
+  | 'views.delete'
+  | 'scorecards.list'
+  | 'scorecards.levels';
 
 export interface Call {
   readonly operation: Operation;
-  /** The blueprint, or the view's id. */
+  /** The blueprint, or the view's id. Empty for `scorecards.list`, which has it in `search`. */
   readonly target: string;
   readonly search: Readonly<Record<string, string>>;
   readonly body: unknown;
@@ -197,6 +246,8 @@ const OPERATIONS: Readonly<Partial<Record<string, Operation>>> = {
   'GET view': 'views.get',
   'PUT view': 'views.update',
   'DELETE view': 'views.delete',
+  'GET scorecards': 'scorecards.list',
+  'POST entities/scorecards': 'scorecards.levels',
 };
 
 export function json(status: number, body: unknown): Response {
@@ -253,6 +304,10 @@ export function createTableServer(
     paged?: boolean;
     /** The identifiers of the entities that a search finds; `api` only without it. */
     matches?: (query: unknown) => readonly string[];
+    /** The scorecards of `service`; none without it. */
+    scorecards?: readonly ListedScorecard[];
+    /** The levels of the entities of `service`; `LEVELS` without it. */
+    levels?: readonly EntityLevels[];
   } = {},
 ) {
   const base = createCatalogServer(CATALOG);
@@ -329,6 +384,15 @@ export function createTableServer(
           views = views.filter((item) => item.id !== target);
           return new Response(null, { status: 204 });
         });
+      case 'scorecards.list': {
+        const items = call.search['blueprint'] === 'service' ? (options.scorecards ?? []) : [];
+        return json(200, { items, canCreate: false });
+      }
+      case 'scorecards.levels': {
+        const { entities } = call.body as { entities: readonly string[] };
+        const known = options.levels ?? LEVELS;
+        return json(200, { items: known.filter(({ entity }) => entities.includes(entity)) });
+      }
     }
   };
 
@@ -336,9 +400,12 @@ export function createTableServer(
     const request = new Request(input, init);
     const { pathname, searchParams } = new URL(request.url);
     const onBlueprint =
-      /^\/v1\/blueprints\/([^/]+)\/(entities|entities\/search|layout|views)$/.exec(pathname);
+      /^\/v1\/blueprints\/([^/]+)\/(entities|entities\/search|entities\/scorecards|layout|views)$/.exec(
+        pathname,
+      );
     const onView = /^\/v1\/views\/([^/]+)$/.exec(pathname);
-    const operation = OPERATIONS[`${request.method} ${onView ? 'view' : (onBlueprint?.[2] ?? '')}`];
+    const path = pathname === '/v1/scorecards' ? 'scorecards' : (onBlueprint?.[2] ?? '');
+    const operation = OPERATIONS[`${request.method} ${onView ? 'view' : path}`];
     if (operation === undefined) return base.fetch(request);
     const body = await request.clone().text();
     const call: Call = {
@@ -364,7 +431,8 @@ export function createTableServer(
       calls
         .filter((call) => call.operation === 'entities.query' && call.target === 'service')
         .map((call) => call.body),
-    writes: (): Call[] => calls.filter((call) => !/\.(get|list|query)$/.test(call.operation)),
+    writes: (): Call[] =>
+      calls.filter((call) => !/\.(get|list|query|levels)$/.test(call.operation)),
     /** Another person saves the layout. */
     changeLayout: (next: Layout): void => {
       layout = { ...layout, layout: next, version: (layout.version ?? 0) + 1 };

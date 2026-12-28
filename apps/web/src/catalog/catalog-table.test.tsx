@@ -365,6 +365,10 @@ function createFakeServer(entities: Readonly<Record<string, readonly Entity[]>>)
     if (/^\/v1\/blueprints\/[^/]+\/views$/.test(pathname)) {
       return Promise.resolve(jsonResponse(200, { items: [] }));
     }
+    // 012: no scorecards.
+    if (pathname === '/v1/scorecards') {
+      return Promise.resolve(jsonResponse(200, { items: [], canCreate: false }));
+    }
     const match = /^\/v1\/blueprints\/([^/]+)(\/entities)?$/.exec(pathname);
     const found = BLUEPRINTS.find((item) => item.identifier === match?.[1]);
     if (match === null || found === undefined) return Promise.resolve(notFound());

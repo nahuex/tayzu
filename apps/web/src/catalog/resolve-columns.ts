@@ -21,6 +21,8 @@ import {
   type SortOrder,
 } from '../app/search-params.js';
 
+import { SCORECARD_PREFIX } from './columns.js';
+
 type Blueprint = Awaited<ReturnType<CatalogContractClient['blueprints']['get']>>;
 export type LayoutAnswer = Awaited<ReturnType<CatalogContractClient['layouts']['get']>>;
 export type SavedView = Awaited<ReturnType<CatalogContractClient['views']['get']>>;
@@ -77,14 +79,25 @@ function isSortField(field: string | undefined): field is SortField {
 }
 
 /** The ids of `columnsFor`, in the same authored order. */
-function authoredIds({ schema, relations }: Pick<Blueprint, 'schema' | 'relations'>): string[] {
+function authoredIds(
+  { schema, relations }: Pick<Blueprint, 'schema' | 'relations'>,
+  scorecards: readonly string[],
+): string[] {
   return [
     'identifier',
     'title',
     ...Object.keys(schema.properties).map((key) => `property:${key}`),
     ...Object.keys(relations).map((key) => `relation:${key}`),
     'updatedAt',
+    ...scorecards.map((identifier) => `${SCORECARD_PREFIX}${identifier}`),
   ];
+}
+
+/** The scorecards that `stored` names, for when nobody knows which ones exist. */
+function storedScorecards(stored: readonly ShownItem[]): string[] {
+  return stored.flatMap(({ id }) =>
+    id.startsWith(SCORECARD_PREFIX) ? [id.slice(SCORECARD_PREFIX.length)] : [],
+  );
 }
 
 /** The stored items that are still known, each once, then the ones they do not name, shown. */
@@ -143,14 +156,17 @@ export function resolvePaging(sources: PagingSources): ResolvedPaging {
 export function resolveColumns(
   input: PagingSources & {
     readonly blueprint: Pick<Blueprint, 'schema' | 'relations'>;
+    /** The identifiers of its scorecards. Without them, the stored ones are kept. */
+    readonly scorecards?: readonly string[] | undefined;
     /** The unsaved columns of the column panel; they come before the view's. */
     readonly unsaved?: readonly ResolvedColumn[] | undefined;
   },
 ): ResolvedTable {
   const stored =
     input.unsaved ?? input.view?.config.columns ?? input.layout?.layout?.table.columns ?? [];
+  const authored = authoredIds(input.blueprint, input.scorecards ?? storedScorecards(stored));
   return {
-    columns: mergeStored(authoredIds(input.blueprint), stored).map(({ id, hidden }) => ({
+    columns: mergeStored(authored, stored).map(({ id, hidden }) => ({
       id,
       hidden: hidden && id !== 'identifier',
     })),

@@ -1,0 +1,83 @@
+{
+  "title": "Scorecards",
+  "description": "Reglas que dicen qué tan buena es cada entidad, y el nivel que tiene.",
+  "loading": "Cargando...",
+  "cancel": "Cancelar",
+  "noLevel": "Sin nivel",
+  "result": {
+    "passed": "Cumple",
+    "notPassed": "No cumple",
+    "cannotBeChecked": "No se puede comprobar",
+    "why": "El blueprint no tiene lo que pide esta regla."
+  },
+  "filterCannotBeChecked": "El filtro de este scorecard pide algo que el blueprint no tiene, así que nadie tiene un nivel.",
+  "entity": {
+    "empty": "Este blueprint no tiene scorecards.",
+    "leftOut": "Este scorecard no es para esta entidad.",
+    "missing": "Falta para {{level}}"
+  },
+  "list": {
+    "more": "Mostrar más",
+    "new": "Nuevo scorecard",
+    "empty": "Todavía no hay scorecards.",
+    "rules_one": "{{count}} regla",
+    "rules_many": "{{count}} reglas",
+    "rules_other": "{{count}} reglas"
+  },
+  "summary": {
+    "levels": "Niveles",
+    "rules": "Reglas",
+    "counting": "Contando...",
+    "total_one": "{{count}} entidad, de las que puedes ver",
+    "total_many": "{{count}} entidades, de las que puedes ver",
+    "total_other": "{{count}} entidades, de las que puedes ver",
+    "empty": "Todavía no hay entidades para este scorecard.",
+    "passed": "Cumplen {{passed}} de {{total}}",
+    "notPassed_one": "{{count}} no cumple",
+    "notPassed_many": "{{count}} no cumplen",
+    "notPassed_other": "{{count}} no cumplen",
+    "retry": "Intentar de nuevo",
+    "error": {
+      "slow": "Hay demasiadas entidades para contarlas ahora.",
+      "busy": "Hay demasiadas búsquedas en curso. Inténtalo de nuevo en un momento.",
+      "server": "No se pudieron cargar los números. Inténtalo de nuevo más tarde."
+    }
+  },
+  "definition": {
+    "title": "Definición",
+    "label": "Definición (JSON)",
+    "blueprint": "Blueprint",
+    "choose": "Elige un blueprint",
+    "save": "Guardar",
+    "create": "Crear",
+    "saved": "Guardado.",
+    "leave": "Se pierden los cambios de la definición.",
+    "loadSaved": "Cargar la versión guardada",
+    "fault": {
+      "syntax": "Línea {{line}}: esto no es JSON válido.",
+      "refused": "Línea {{line}}: esto no se acepta.",
+      "whole": "La definición no se acepta."
+    },
+    "error": {
+      "save": "No se pudo guardar la definición. Inténtalo de nuevo más tarde.",
+      "conflict": "Otra persona cambió este scorecard mientras lo editabas. Tus cambios no se guardaron. Cargar la versión guardada reemplaza lo que escribiste.",
+      "limit": "Esto supera un límite: un blueprint puede tener 10 scorecards, y un scorecard 10 niveles y 30 reglas.",
+      "taken": "Este blueprint ya tiene un scorecard con este identificador."
+    }
+  },
+  "delete": {
+    "open": "Eliminar",
+    "title": "¿Eliminar {{title}}?",
+    "description": "Sus niveles desaparecen de las entidades. Las entidades no cambian.",
+    "error": "No se pudo eliminar. Inténtalo de nuevo más tarde."
+  },
+  "error": {
+    "load": "No se pudieron cargar los scorecards. Inténtalo de nuevo más tarde.",
+    "loadOne": "No se pudo cargar el scorecard. Inténtalo de nuevo más tarde.",
+    "loadBlueprint": "No se pudo cargar el blueprint. Inténtalo de nuevo más tarde.",
+    "forbidden": "No tienes permiso para hacer esto.",
+    "rateLimited": "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo.",
+    "busy": "Otra persona cambió esto al mismo tiempo. Vuelve a intentarlo.",
+    "notFound": "Este scorecard ya no existe."
+  }
+}

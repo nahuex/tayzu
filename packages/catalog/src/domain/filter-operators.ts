@@ -68,6 +68,9 @@ const OPERATORS = {
 
 export const RELATION_OPERATORS: readonly FilterOperator[] = [...OPERATORS.reference, ...EMPTY];
 
+/** For the level of a scorecard (012 design D5). */
+export const LEVEL_OPERATORS: readonly FilterOperator[] = ['=', '!=', 'in', 'notIn'];
+
 /** The type of one value: of the field itself, or of the items of a list. */
 export type ValueType = 'text' | 'number' | 'boolean' | 'date';
 

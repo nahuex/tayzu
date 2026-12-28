@@ -38,17 +38,17 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 - [x] 5.1 The routes and the contract (D4). Verify: the contract check, and a session, an agent and another tenant over HTTP.
 - [x] 5.2 The telemetry. Verify: the smoke check.
-- [ ] 5.3 The tab of an entity (D8). Verify: its scenario, a rule that cannot be checked, and accessibility.
-- [ ] 5.4 The columns and the filter panel (D8). Verify: the rows do not wait, a layout and a view that hide one, and a
+- [x] 5.3 The tab of an entity (D8). Verify: its scenario, a rule that cannot be checked, and accessibility.
+- [x] 5.4 The columns and the filter panel (D8). Verify: the rows do not wait, a layout and a view that hide one, and a
       failure of the levels.
-- [ ] 5.5 The page (D8). Verify: the numbers, the links to the table, the errors of the JSON, and who does not see the
+- [x] 5.5 The page (D8). Verify: the numbers, the links to the table, the errors of the JSON, and who does not see the
       editor.
 - [ ] 5.6 E2E. Verify: an administrator writes one, a member sees the level, somebody repairs the entity, and the level
       goes up.
 
 ### 6. Close
 
-- [ ] 6.1 The documents: an ADR on calculating when it is read, the guide of scorecards, search and query, the diagram
+- [x] 6.1 The documents: an ADR on calculating when it is read, the guide of scorecards, search and query, the diagram
       and the attack surfaces. Verify: markdownlint.
 - [ ] 6.2 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
 - [ ] 6.3 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.

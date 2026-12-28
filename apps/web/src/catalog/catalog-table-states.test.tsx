@@ -316,6 +316,8 @@ function createFakeServer(options: { tenant?: Tenant; override?: Override } = {}
         ? jsonResponse(200, { items: [] })
         : jsonResponse(200, { layout: null, version: null, canUpdate: false });
     }
+    // 012: no scorecards.
+    if (pathname === '/v1/scorecards') return jsonResponse(200, { items: [], canCreate: false });
     const match = /^\/v1\/blueprints\/([^/]+)(\/entities)?$/.exec(pathname);
     if (match?.[1] === undefined) return notFound();
     const blueprintId = match[1];

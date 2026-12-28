@@ -54,7 +54,8 @@
  * - `/catalog/$blueprint`: `sort` `identifier` | `title` | `updatedAt`, `order` `asc` |
  *   `desc`, `pageSize` 25 | 50 | 100 and `view`, each absent by default and when invalid
  *   (047 D8; what a malformed `view` becomes is left open), `cursor` a string of at most 512 characters (default absent).
- * - `/catalog/$blueprint/$entity`: `tab` `details` | `related` (default `details`).
+ * - `/catalog/$blueprint/$entity`: `tab` `details` | `related` | `scorecards` (default
+ *   `details`).
  * - `/search`: `q` a string of at most 100 characters (default absent); a query of digits
  *   stays the same text.
  * - `/sign-in`: `returnTo`, always `safeReturnPath(raw)`, so `/` when absent or hostile.
@@ -104,6 +105,9 @@ const ROUTES: readonly (readonly [PageName, string])[] = [
   ['workflowRun', '/workflow-runs/run-1'],
   ['newWorkflow', '/new-workflow'],
   ['settingsWorkflowSecrets', '/settings/workflow-secrets'],
+  ['scorecards', '/scorecards'],
+  ['scorecard', '/scorecards/service/production-readiness'],
+  ['newScorecard', '/new-scorecard'],
 ];
 
 /**
@@ -145,6 +149,9 @@ const PROBES: AppPages = {
   workflowRun: () => <Probe name="workflowRun" />,
   newWorkflow: () => <Probe name="newWorkflow" />,
   settingsWorkflowSecrets: () => <Probe name="settingsWorkflowSecrets" />,
+  scorecards: () => <Probe name="scorecards" />,
+  scorecard: () => <Probe name="scorecard" />,
+  newScorecard: () => <Probe name="newScorecard" />,
 };
 
 /** Renders the app router at `path` (memory history) inside the i18n provider. */
@@ -207,6 +214,20 @@ describe('the route tree', () => {
 
     const { params } = await pageProps('entity');
     expect(params).toMatchObject({ blueprint: 'service', entity: 'payments-api' });
+  });
+
+  // 012 design D8.
+  it('passes the blueprint and the scorecard to the page of a scorecard', async () => {
+    await renderAt('/scorecards/service/production-readiness');
+
+    const { params } = await pageProps('scorecard');
+    expect(params).toMatchObject({ blueprint: 'service', scorecard: 'production-readiness' });
+  });
+
+  it('passes the chosen blueprint to the page of a new scorecard', async () => {
+    await renderAt('/new-scorecard?blueprint=service');
+
+    expect((await pageProps('newScorecard')).search.blueprint).toBe('service');
   });
 });
 
@@ -387,7 +408,7 @@ describe('the entity search params', () => {
     expect((await pageProps('entity')).search.tab).toBe('details');
   });
 
-  it.each(['details', 'related'])('keeps the tab %s', async (tab) => {
+  it.each(['details', 'related', 'scorecards'])('keeps the tab %s', async (tab) => {
     await renderAt(`/catalog/service/payments-api?tab=${tab}`);
 
     expect((await pageProps('entity')).search.tab).toBe(tab);

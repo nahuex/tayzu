@@ -10,7 +10,7 @@ import {
   ownValue,
   type UnknownRecord,
 } from './filter-checks.js';
-import { isFilterOperator } from './filter-operators.js';
+import { isFilterOperator, LEVEL_OPERATORS } from './filter-operators.js';
 import type { Filter, ScorecardFilterRule } from './filter-types.js';
 import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
 import { UNSAFE_KEYS } from './safe-parse.js';
@@ -36,8 +36,6 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   'scorecard',
   'scorecardRule',
 ]);
-
-const LEVEL_OPERATORS: readonly unknown[] = ['=', '!=', 'in', 'notIn'];
 
 /** The bytes that `maxBytes` leaves for the rest of the filter. */
 interface Budget {
@@ -219,7 +217,8 @@ function checkScorecardRule(rule: UnknownRecord, path: string): void {
   checkText(rule, 'scorecard', path);
   const isAboutRule = 'scorecardRule' in rule;
   if (isAboutRule) checkText(rule, 'scorecardRule', path);
-  if (!(isAboutRule ? ['='] : LEVEL_OPERATORS).includes(rule['operator'])) {
+  const operators: readonly unknown[] = isAboutRule ? ['='] : LEVEL_OPERATORS;
+  if (!operators.includes(rule['operator'])) {
     invalid(`${path}/operator`, 'A scorecard does not accept this operator');
   }
 }

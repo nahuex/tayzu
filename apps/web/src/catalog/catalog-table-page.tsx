@@ -14,6 +14,9 @@
  * the layout and the view of the URL are known. When the layout or the views cannot be
  * read, the page works without them and says so.
  *
+ * The columns of the scorecards (012 design D8) arrive after the rest, and the levels after the
+ * rows: neither holds anything up.
+ *
  * Paging keeps the cursors already visited in memory, in order: "Next" keeps the
  * current page's place and follows the cursor the API returned, "Previous" goes back to
  * the cursor before the current one (none for the first page). A view, sort, order,
@@ -63,16 +66,19 @@ import {
 import { currentLocale, localizedText, type Locale } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
 import { IconText, PropertyLabel } from '../lib/icons/icon-text.js';
+import { blueprintScorecardsQuery, type ScorecardItem } from '../scorecards/scorecard-queries.js';
 
 import { PropertyCell } from './cells.js';
 import {
   columnsFor,
   isAddressableIdentifier,
+  SCORECARD_PREFIX,
   type CatalogColumn,
   type PropertyDefinition,
 } from './columns.js';
 import { useLayoutQuery, useViewsQuery } from './customization-queries.js';
 import { FilterMenu } from './filter-menu.js';
+import { LevelCell, useTableLevels, type TableLevels } from './level-cell.js';
 import { isCursorRefusal } from './paging.js';
 import { resolvePaging, type ResolvedPaging } from './resolve-columns.js';
 import { useEntityPage, type Entity } from './table-entities.js';
@@ -215,8 +221,10 @@ function EntityCell(props: {
   /** The blueprint's icon, for an entity with none of its own. */
   readonly fallbackIcon: string | undefined;
   readonly locale: Locale;
+  readonly scorecards: readonly ScorecardItem[] | undefined;
+  readonly levels: TableLevels;
 }): React.JSX.Element {
-  const { column, entity, fallbackIcon, locale } = props;
+  const { column, entity, fallbackIcon, locale, scorecards, levels } = props;
   switch (column.kind) {
     case 'identifier':
       return <IdentifierCell blueprint={entity.blueprint} identifier={entity.identifier} />;
@@ -240,6 +248,14 @@ function EntityCell(props: {
       );
     case 'updatedAt':
       return <>{formatDate(entity.updatedAt, locale)}</>;
+    case 'scorecard':
+      return (
+        <LevelCell
+          entity={entity.identifier}
+          scorecard={scorecards?.find(({ identifier }) => identifier === column.key)}
+          levels={levels}
+        />
+      );
   }
 }
 
@@ -256,6 +272,8 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
     queryKey: ['blueprints', 'get', { blueprint }],
     queryFn: () => apiClient.blueprints.get({ blueprint }),
   });
+  const scorecardsQuery = useQuery(blueprintScorecardsQuery(apiClient, blueprint));
+  const scorecards = scorecardsQuery.data?.items;
   const layoutQuery = useLayoutQuery(blueprint);
   const viewsQuery = useViewsQuery(blueprint);
   const views = viewsQuery.data?.items ?? [];
@@ -268,6 +286,7 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
   const chosen = { ...search, filter: url.filter };
   const draft = useTableDraft({
     blueprint: blueprintQuery.data,
+    scorecards: scorecards?.map(({ identifier }) => identifier),
     stored: { layout: layoutQuery.data, view: storedView },
     isReading: !isReady || layoutQuery.isFetching || viewsQuery.isFetching,
     viewParam,
@@ -294,6 +313,14 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
   }, [staleCursor, go]);
 
   const page = useEntityPage({ blueprint, paging, cursor, enabled: isReady });
+  const levels = useTableLevels({
+    blueprint,
+    entities: page.data?.items.map(({ identifier }) => identifier),
+    enabled:
+      scorecards !== undefined &&
+      draft.table?.columns.some(({ id, hidden }) => !hidden && id.startsWith(SCORECARD_PREFIX)) ===
+        true,
+  });
 
   const blueprintError =
     blueprintQuery.error === null ? undefined : toApiError(blueprintQuery.error);
@@ -329,7 +356,7 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
   }
 
   const title = localizedText(definition.title, locale);
-  const allColumns = columnsFor(definition, locale, (text) => t(text));
+  const allColumns = columnsFor(definition, locale, (text) => t(text), scorecards);
   const columnsById = new Map(allColumns.map((column) => [column.id as string, column]));
   const columns = table.columns.flatMap(({ id, hidden }) => {
     const column = hidden ? undefined : columnsById.get(id);
@@ -338,6 +365,7 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
   const notices = [
     hasFailed(layoutQuery) && t('table.notice.layoutUnavailable'),
     hasFailed(viewsQuery) && t('table.notice.viewsUnavailable'),
+    hasFailed(scorecardsQuery) && t('table.notice.scorecardsUnavailable'),
     // With no list, nobody knows whether the view exists.
     viewParam !== undefined &&
       draft.base.view === undefined &&
@@ -390,6 +418,8 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
             onOpenChange={tableFilter.setOpen}
             triggerRef={tableFilter.triggerRef}
             blueprint={definition}
+            scorecards={scorecards}
+            isLoading={!isSettled(scorecardsQuery)}
             filter={filter?.state === 'filter' ? filter.filter : undefined}
             refuse={tableFilter.refuse}
             onApply={tableFilter.apply}
@@ -436,6 +466,8 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
                         entity={entity}
                         fallbackIcon={definition.icon}
                         locale={locale}
+                        scorecards={scorecards}
+                        levels={levels}
                       />
                     </TableCell>
                   ))}
@@ -476,6 +508,7 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
           refusal={refusal}
           filter={filter}
           blueprint={definition}
+          scorecards={scorecards}
           isRetrying={page.isFetching}
           onRetry={() => {
             void page.refetch();

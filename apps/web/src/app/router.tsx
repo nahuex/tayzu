@@ -63,6 +63,11 @@ import {
   WorkflowSecretsPage,
   WorkflowsPage,
 } from '../workflows/lazy-workflows-pages.js';
+import {
+  NewScorecardPage,
+  ScorecardPage,
+  ScorecardsPage,
+} from '../scorecards/lazy-scorecards-pages.js';
 
 import { AppShell, type ShellSources } from './app-shell.js';
 import { AppErrorBoundary, ErrorPage } from './error-boundary.js';
@@ -72,6 +77,7 @@ import {
   connectionReturnSearchSchema,
   entitySearchSchema,
   gatePageSearchSchema,
+  newScorecardSearchSchema,
   omitDefaultReturnTo,
   parseSearch,
   searchPageSearchSchema,
@@ -109,6 +115,9 @@ export const PAGE_NAMES = [
   'workflowRun',
   'newWorkflow',
   'settingsWorkflowSecrets',
+  'scorecards',
+  'scorecard',
+  'newScorecard',
 ] as const;
 
 export type PageName = (typeof PAGE_NAMES)[number];
@@ -146,6 +155,9 @@ const DEFAULT_PAGES: AppPageOptions = {
   workflowRun: WorkflowRunPage,
   newWorkflow: NewWorkflowPage,
   settingsWorkflowSecrets: WorkflowSecretsPage,
+  scorecards: ScorecardsPage,
+  scorecard: ScorecardPage,
+  newScorecard: NewScorecardPage,
   passwordExpired: PasswordExpiredPage,
 };
 
@@ -354,6 +366,25 @@ function buildRouteTree(
         path: 'settings/workflow-secrets',
         beforeLoad: guard('/settings/workflow-secrets'),
         component: routeComponent(pages.settingsWorkflowSecrets),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'scorecards',
+        beforeLoad: guard('/scorecards'),
+        component: routeComponent(pages.scorecards),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'scorecards/$blueprint/$scorecard',
+        beforeLoad: guard('/scorecards/$blueprint/$scorecard'),
+        component: routeComponent(pages.scorecard),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'new-scorecard',
+        validateSearch: newScorecardSearchSchema,
+        beforeLoad: guard('/new-scorecard'),
+        component: routeComponent(pages.newScorecard),
       }),
     ]),
   ]);
