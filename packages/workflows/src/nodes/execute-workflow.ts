@@ -17,13 +17,14 @@ const MINUTE_MS = 60_000;
 
 /** What the end of the called run stores for this node. */
 interface Report {
-  readonly status: 'SUCCESS' | 'FAILED';
+  readonly status: 'SUCCESS' | 'FAILED' | 'CANCELLED';
   readonly output?: Readonly<Record<string, unknown>>;
 }
 
 interface Caller {
   readonly chain: number;
   readonly causedBy: readonly ActorRef[] | null;
+  readonly causeUnknown: boolean;
 }
 
 /** Locks it. A worker that lost it calls nobody. */
@@ -32,7 +33,7 @@ async function selectCaller(
   { run: { id, tenantId }, nodeRunId }: NodeContext,
 ): Promise<Caller> {
   const { rows } = await client.query<Caller>(
-    `select r.chain, r.caused_by as "causedBy" from workflow_run r
+    `select r.chain, r.caused_by as "causedBy", r.cause_unknown as "causeUnknown" from workflow_run r
      where r.tenant_id = $1 and r.id = $2 and r.state = 'running'
        and exists (select 1 from workflow_node_run n
          where n.tenant_id = r.tenant_id and n.run_id = r.id and n.id = $3 and n.state = 'started')
@@ -98,7 +99,7 @@ function call(
   const { tenantId, launchedBy, traceParent } = run;
   return withTenantTransaction(pool, { tenantId }, async (client) => {
     await lockTenantWorkflows(client, tenantId);
-    const { chain, causedBy } = await selectCaller(client, context);
+    const { chain, causedBy, causeUnknown } = await selectCaller(client, context);
     if (await wasCalled(client, context)) return;
     const { workflow, config: called } = await findTrigger(client, tenantId, config);
     if (chain + 1 >= MAX_CHAIN) throw new NodeFailure('chain_too_long');
@@ -113,6 +114,7 @@ function call(
       triggerOutput,
       ...(launchedBy && { launchedBy }),
       causedBy,
+      causeUnknown,
       ...(traceParent !== undefined && { traceParent }),
       chain: chain + 1,
     });
@@ -156,11 +158,11 @@ export function createExecuteWorkflowExecutor({
         return Promise.resolve({ state: 'failed', reason: 'timeout', output: own });
       }
       const { status, output } = waited.report as Report;
-      return Promise.resolve(
-        status === 'SUCCESS'
-          ? { state: 'succeeded', output: { ...output, ...own, status } }
-          : { state: 'failed', reason: 'workflow_failed', output: { ...own, status } },
-      );
+      if (status === 'SUCCESS') {
+        return Promise.resolve({ state: 'succeeded', output: { ...output, ...own, status } });
+      }
+      const reason = status === 'CANCELLED' ? 'workflow_cancelled' : 'workflow_failed';
+      return Promise.resolve({ state: 'failed', reason, output: { ...own, status } });
     },
   };
 }

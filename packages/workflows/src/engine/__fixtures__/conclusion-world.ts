@@ -34,7 +34,7 @@ interface FollowOptions {
   /** Its identifier, and `follower` when absent. */
   readonly identifier?: string;
   /** Both when absent. */
-  readonly results?: readonly ('SUCCESS' | 'FAILED')[];
+  readonly results?: readonly ('SUCCESS' | 'FAILED' | 'CANCELLED')[];
   readonly published?: boolean;
 }
 

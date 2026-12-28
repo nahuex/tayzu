@@ -265,7 +265,7 @@ describe('5.3 executing a run', () => {
 
     const { run, nodes } = await stored(runId);
     expect(run.state).toBe('succeeded');
-    const node = { id: nodes['b']?.id, identifier: 'b' };
+    const node = { id: nodes['b']?.id, identifier: 'b', attempt: 1 };
     expect(seen).toEqual([
       {
         outputs: { trigger: { replicas: 3 }, a: outputOf('a') },

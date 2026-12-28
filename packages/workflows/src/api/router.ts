@@ -49,6 +49,12 @@ export function createWorkflowRouter({
       getRun: os.getRun.handler(({ context, input }) =>
         withApiErrors(() => service.getRun(context, input)),
       ),
+      cancelRun: os.cancelRun.handler(({ context, input }) =>
+        withApiErrors(() => service.cancelRun(context, input)),
+      ),
+      retryRun: os.retryRun.handler(({ context, input }) =>
+        withApiErrors(() => service.retryRun(context, input)),
+      ),
     },
     workflowInputs: {
       list: osInputs.list.handler(({ context, input }) =>

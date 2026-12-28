@@ -27,12 +27,16 @@ import {
 } from './node-executor.js';
 import { assertOutput, createEvaluate, jsonBytes, shapeOutput } from './node-output.js';
 import { type NodeProgress, planRun } from './plan.js';
+import { continuesAfter, isRepeated } from './repeat.js';
 import {
+  type EndState,
   type LoadedRun,
+  RunCancelledError,
   type RunEnd,
   RunLostError,
   type RunStore,
   type StoredNodeRun,
+  type StartedNode,
   type StoredRun,
 } from './run-store.js';
 
@@ -82,7 +86,7 @@ export async function executeRun(run: TakenRun, options: ExecuteOptions): Promis
         executeStored(run, stored, lease, {
           ...options,
           tell: (outcome) => {
-            hasEnded = outcome === 'succeeded' || outcome === 'failed';
+            hasEnded = outcome !== 'waiting' && outcome !== 'released';
             tell(outcome);
           },
         }),
@@ -105,9 +109,9 @@ async function executeStored(
   const { nodeRuns, ...loaded } = stored;
   if (definition === undefined) {
     const end = { state: 'failed', reason: 'definition_invalid' } as const;
-    await options.store.finish(run, end);
-    options.tell(end.state);
-    countRun(run, { ...end, createdAt: stored.createdAt });
+    const state = await options.store.finish(run, end);
+    options.tell(state);
+    countRun(run, { ...end, state, createdAt: stored.createdAt });
     return;
   }
   const jq = options.jqFactory(run.tenantId);
@@ -143,7 +147,9 @@ class Execution {
   ) {
     this.#outputs = { trigger: run.triggerOutput };
     this.#bytes = jsonBytes(run.triggerOutput);
-    for (const { node, state, output, outlet, deadline } of nodeRuns) {
+    for (const nodeRun of nodeRuns) {
+      const { node, state, output, outlet, deadline } = nodeRun;
+      if (isRepeated(this.#nodeOf(node).config, nodeRun)) continue;
       if (state === 'started' || state === 'waiting') {
         this.#progress.set(node, { state: 'open' });
         if (state === 'waiting' && deadline !== null) this.#deadlines.set(node, deadline);
@@ -154,6 +160,15 @@ class Execution {
   }
 
   async go(): Promise<void> {
+    try {
+      await this.#go();
+    } catch (error: unknown) {
+      if (!(error instanceof RunCancelledError)) throw error;
+      await this.#finish({ state: 'cancelled' });
+    }
+  }
+
+  async #go(): Promise<void> {
     for (const nodeRun of this.nodeRuns) {
       const step = this.#stepOf(nodeRun);
       if (step === undefined) continue;
@@ -170,8 +185,7 @@ class Execution {
       } else if (finished) {
         const end = await this.#lastEnd();
         if (this.lease.lost() !== undefined) return;
-        await this.options.store.finish(this.taken, end);
-        this.#ended(end);
+        await this.#finish(end);
         return;
       } else {
         const nearest = Math.min(...[...this.#deadlines.values()].map((date) => date.getTime()));
@@ -214,10 +228,14 @@ class Execution {
     return this.lease.check();
   }
 
-  /** Once it is saved. */
-  #ended(end: RunEnd): void {
-    this.options.tell(end.state);
-    countRun(this.taken, { ...end, createdAt: this.run.createdAt });
+  async #finish(end: RunEnd): Promise<void> {
+    this.#ended(await this.options.store.finish(this.taken, end), end);
+  }
+
+  /** Once it is saved, with the state that it has. */
+  #ended(state: EndState, end: RunEnd): void {
+    this.options.tell(state);
+    countRun(this.taken, { ...end, state, createdAt: this.run.createdAt });
   }
 
   /** False when the run ended here, or it is not of this worker any more. */
@@ -233,10 +251,11 @@ class Execution {
   ): Promise<boolean> {
     const { store, onUnexpected } = this.options;
     const { identifier } = node;
-    const nodeRunId = await store.startNode(this.taken, identifier);
+    const started = await store.startNode(this.taken, identifier);
+    const nodeRunId = started.id;
     let result: NodeResult;
     try {
-      result = await this.#resultOf(node, step, this.#contextOf(identifier, nodeRunId));
+      result = await this.#resultOf(node, step, this.#contextOf(identifier, started));
     } catch (error: unknown) {
       if (this.lease.lost() !== undefined) return false;
       if (error instanceof RunLostError) throw error;
@@ -263,11 +282,17 @@ class Execution {
     const output = this.#failedOutput(result);
     const goesOn = continuesAfter(node.config, result.reason);
     const end: RunEnd = { state: 'failed', reason: result.reason, failedNode: identifier };
-    await store.saveNode(this.taken, { nodeRunId, ...result, output }, goesOn ? undefined : end);
+    const change = { nodeRunId, ...result, output };
+    if (goesOn) {
+      await store.saveNode(this.taken, change);
+      tell(result.state);
+      this.#keep(identifier, output);
+      return true;
+    }
+    const state = await store.saveLastNode(this.taken, change, end);
     tell(result.state);
-    if (!goesOn) this.#ended(end);
-    this.#keep(identifier, output);
-    return goesOn;
+    this.#ended(state, end);
+    return false;
   }
 
   /** With the shape of its `variables`, and inside the limits. */
@@ -301,9 +326,10 @@ class Execution {
     }
   }
 
-  #contextOf(identifier: string, nodeRunId: string): NodeContext {
-    const evaluate = this.#evaluateWith({ id: nodeRunId, identifier });
-    return { run: this.run, nodeRunId, evaluate, signal: this.lease.signal };
+  #contextOf(identifier: string, { id, attempt, webhookId, since }: StartedNode): NodeContext {
+    const evaluate = this.#evaluateWith({ id, identifier, attempt });
+    const { signal } = this.lease;
+    return { run: this.run, nodeRunId: id, webhookId, since, evaluate, signal };
   }
 
   #evaluateWith(workflowNodeRun?: object): Evaluate {
@@ -347,10 +373,4 @@ function failureOf(error: unknown): Extract<EndedNode, { state: 'failed' }> {
   if (!(error instanceof NodeFailure)) return { state: 'failed', reason: 'internal_error' };
   const { reason, output } = error;
   return { state: 'failed', reason, ...(output !== undefined && { output }) };
-}
-
-/** `timeout`: its report did not arrive, or nobody answered. */
-function continuesAfter(config: NodeConfig, reason: string): boolean {
-  if ('onTimeout' in config && reason === 'timeout') return config.onTimeout === 'continue';
-  return 'onFailure' in config && config.onFailure === 'continue';
 }

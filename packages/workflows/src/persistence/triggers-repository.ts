@@ -119,6 +119,7 @@ export interface Cause {
   readonly chain: number;
   /** Null when nobody knows. */
   readonly causedBy: readonly ActorRef[] | null;
+  readonly causeUnknown: boolean;
 }
 
 interface EventRow {
@@ -202,7 +203,8 @@ export async function selectEvents(
        order by b.seq desc limit 1
      ) i on e.resource_kind = 'rule_result' and i.action <> 'deleted'
      cross join lateral (
-       select coalesce(jsonb_agg(jsonb_build_object('chain', coalesce(r.chain + 1, 0), 'causedBy',
+       select coalesce(jsonb_agg(jsonb_build_object('chain', coalesce(r.chain + 1, 0),
+         'causeUnknown', coalesce(r.cause_unknown, false), 'causedBy',
          -- Without its run, nobody knows who caused what a workflow wrote.
          case when m.actor_type = 'workflow' and r.id is not null then r.caused_by
            when m.on_behalf_of_id is null then jsonb_build_array(

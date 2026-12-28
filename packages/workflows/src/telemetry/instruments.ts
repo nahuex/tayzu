@@ -75,7 +75,7 @@ function parentOf(traceParent: string | undefined): Context {
   return trace.setSpanContext(context.active(), { traceId, spanId, traceFlags, isRemote: true });
 }
 
-export type RunOutcome = 'succeeded' | 'failed' | 'waiting' | 'released';
+export type RunOutcome = 'succeeded' | 'failed' | 'cancelled' | 'waiting' | 'released';
 
 export interface ObservedRun extends QueuedRun {
   readonly traceParent?: string;
@@ -101,7 +101,7 @@ export function countRun(
     reason,
     createdAt,
   }: {
-    readonly state: 'succeeded' | 'failed';
+    readonly state: 'succeeded' | 'failed' | 'cancelled';
     readonly reason?: string;
     readonly createdAt?: Date;
   },

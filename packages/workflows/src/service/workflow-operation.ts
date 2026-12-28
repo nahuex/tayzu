@@ -6,12 +6,14 @@ import {
   type DefineCatalogOperationOptions,
   invalidField,
   isAuthorizationError,
+  parseObject,
 } from '@tayzu/catalog/pipeline';
 import type { JqRunner } from '@tayzu/expressions';
 
 import type { Permissions, SelfServeTriggerConfig, WorkflowNode } from '../definition/nodes.js';
 import { parseDefinition } from '../definition/parse.js';
-import type { Pool } from '../persistence/database.js';
+import type { Pool, PoolClient } from '../persistence/database.js';
+import { wasLaunchedBy } from '../persistence/runs-repository.js';
 import type { Names } from './workflow-output.js';
 
 /** Of the members of the tenant of `ctx`, by id. Only the host knows them. */
@@ -34,7 +36,7 @@ export interface WorkflowInput {
 
 export type Operation<Input, Output> = (rawContext: unknown, input: Input) => Promise<Output>;
 
-type Attributes = NonNullable<AuthorizationDeclaration['attributes']>;
+export type Attributes = NonNullable<AuthorizationDeclaration['attributes']>;
 
 /** The resource id in Cerbos when there is none. */
 const NONE = '_';
@@ -48,7 +50,7 @@ export function workflowCheck(
 }
 
 export function runCheck(
-  action: 'list' | 'view',
+  action: 'list' | 'view' | 'cancel' | 'retry',
   run: string = NONE,
   attributes?: Attributes,
 ): AuthorizationDeclaration {
@@ -94,6 +96,28 @@ export function runNotFound(): CatalogError {
 /** For `mapError`: what the caller may not do looks as if it did not exist. */
 export function deniedAs(notFound: () => CatalogError): (error: unknown) => unknown {
   return (error) => (isAuthorizationError(error) ? notFound() : error);
+}
+
+export interface RunInput {
+  readonly run: string;
+}
+
+export function parseRun(input: unknown): void {
+  readName(parseObject(input, '', ['run']).run, '/run');
+}
+
+/** For Cerbos, of one run. */
+export async function runAttributes({
+  ctx: { tenantId, actor },
+  client,
+  input,
+}: {
+  readonly ctx: CatalogContext;
+  readonly client: PoolClient;
+  readonly input: RunInput;
+}): Promise<Attributes | undefined> {
+  const launchedByCaller = await wasLaunchedBy(client, tenantId, input.run, actor);
+  return launchedByCaller === undefined ? undefined : { launchedByCaller };
 }
 
 export function readName(value: unknown, path: string): string {

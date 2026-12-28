@@ -83,7 +83,7 @@ export function createWebhookExecutor({
   onAnswer,
 }: WebhookExecutorOptions): NodeExecutor<WebhookConfig> {
   async function start(config: WebhookConfig, context: NodeContext): Promise<NodeResult> {
-    const { run, nodeRunId, evaluate, signal } = context;
+    const { run, nodeRunId, webhookId, evaluate, signal } = context;
     const { tenantId } = run;
     const { method, host, synchronized, timeoutMinutes = 0 } = config;
     const shape = shapeOf(config);
@@ -118,10 +118,10 @@ export function createWebhookExecutor({
           renderText(template, values, secrets),
         ]),
       ),
-      'webhook-id': nodeRunId,
+      'webhook-id': webhookId,
       'webhook-timestamp': String(timestamp),
       ...(signingKey !== undefined && {
-        'webhook-signature': signRequest({ id: nodeRunId, timestamp, body, key: signingKey }),
+        'webhook-signature': signRequest({ id: webhookId, timestamp, body, key: signingKey }),
       }),
     };
     propagation.inject(activeContext.active(), headers);

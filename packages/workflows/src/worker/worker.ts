@@ -122,7 +122,7 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
 
   async function failDied(): Promise<TurnResult> {
     for (const run of await queue.failDied()) {
-      countRun(run, { state: 'failed', reason: 'worker_died' });
+      countRun(run, { state: run.state, reason: 'worker_died' });
       await conclude(run);
     }
     return 'idle';

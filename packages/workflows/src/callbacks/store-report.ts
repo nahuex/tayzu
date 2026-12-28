@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 import { isStorable } from '../definition/read.js';
 import type { Pool } from '../persistence/database.js';
-import { storeNodeReport } from '../persistence/node-reports.js';
+import { selectOpenTry, storeNodeReport } from '../persistence/node-reports.js';
 import type { CallbackClaims } from './token.js';
 
 export const WORKFLOW_CALLBACK_PATH = '/v1/workflow-callbacks';
@@ -52,6 +52,8 @@ export function storeReport(
       [tenantId, runId],
     );
     if (found !== 1) return false;
-    return storeNodeReport(client, { tenantId, runId, nodeRunId, report });
+    const open = await selectOpenTry(client, tenantId, runId, nodeRunId);
+    if (open === undefined) return false;
+    return storeNodeReport(client, { tenantId, runId, nodeRunId: open, report });
   });
 }

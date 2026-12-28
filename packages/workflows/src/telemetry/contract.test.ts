@@ -36,6 +36,8 @@ const DESIGN_SPANS = [
     'workflows.run',
     'workflows.listRuns',
     'workflows.getRun',
+    'workflows.cancelRun',
+    'workflows.retryRun',
     'workflowSecrets.list',
     'workflowSecrets.set',
     'workflowSecrets.delete',
@@ -111,6 +113,11 @@ const DESIGN_LOG_EVENTS = [
     severity: 'INFO',
     attributes: [...ACTOR, RUN_ID, NODE_RUN_ID],
   },
+  ...['cancelled', 'retried'].map((name) => ({
+    name: `catalog.security.workflow_run_${name}`,
+    severity: 'INFO',
+    attributes: [...ACTOR, RUN_ID],
+  })),
   {
     name: 'catalog.security.workflow_address_refused',
     severity: 'WARN',

@@ -58,6 +58,10 @@ export interface NodeContext {
   readonly run: LoadedRun;
   /** The same one when the node executes again. */
   readonly nodeRunId: string;
+  /** Of its request. A try after another can have the one of that. */
+  readonly webhookId: string;
+  /** When the first try with that `webhookId` started. */
+  readonly since: Date;
   /** With what is left of the time of this node. */
   readonly evaluate: Evaluate;
   /** Ends when the run was lost. */

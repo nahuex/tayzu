@@ -37,9 +37,18 @@ const operation = (name: string): SpanContract => ({
 });
 
 export const SPANS: readonly SpanContract[] = [
-  ...['list', 'get', 'create', 'update', 'delete', 'run', 'listRuns', 'getRun'].map((name) =>
-    operation(`workflows.${name}`),
-  ),
+  ...[
+    'list',
+    'get',
+    'create',
+    'update',
+    'delete',
+    'run',
+    'listRuns',
+    'getRun',
+    'cancelRun',
+    'retryRun',
+  ].map((name) => operation(`workflows.${name}`)),
   ...['list', 'set', 'delete', 'rotateSigningKey'].map((name) =>
     operation(`workflowSecrets.${name}`),
   ),
@@ -119,6 +128,8 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
     (name) => securityEvent(name),
   ),
   securityEvent('input_answered', runId, nodeRunId),
+  securityEvent('run_cancelled', runId),
+  securityEvent('run_retried', runId),
   {
     name: 'catalog.security.workflow_address_refused',
     severity: 'WARN',

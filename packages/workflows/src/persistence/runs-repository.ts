@@ -11,7 +11,7 @@ type Actor = CatalogContext['actor'];
 /** A person or a program. */
 export type ActorRef = Pick<Actor, 'type' | 'id'>;
 
-export type RunState = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed';
+export type RunState = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
 export type NodeState = 'started' | 'waiting' | 'succeeded' | 'failed';
 
 export interface RunRow {
@@ -29,11 +29,22 @@ export interface RunRow {
   readonly created_at: Date;
   readonly started_at: Date | null;
   readonly finished_at: Date | null;
+  readonly cancel_requested_at: Date | null;
+  readonly retries: number;
 }
 
 export interface RunWithVersionRow extends RunRow {
   readonly trigger_output: unknown;
   readonly caused_by: readonly ActorRef[] | null;
+  readonly cause_unknown: boolean;
+  readonly cancelled_by_type: Actor['type'] | null;
+  readonly cancelled_by_id: string | null;
+  /** Too long ago from its first end. */
+  readonly is_too_late: boolean;
+  /** What follows its end is done. */
+  readonly concluded: boolean;
+  /** The one of its workflow today. */
+  readonly current_version: number;
   /** The run whose node called this one. */
   readonly called_by: string | null;
   /** Of the version that it runs. */
@@ -55,6 +66,8 @@ export interface NodeRunRow {
   readonly asks: Asks | null;
   /** It called the run with its own id. */
   readonly is_caller: boolean;
+  /** And that one did not end. */
+  readonly calls_open_run: boolean;
 }
 
 export interface NewRun {
@@ -68,6 +81,8 @@ export interface NewRun {
   readonly launchedBy?: ActorRef;
   /** Who cannot answer what it asks (055 design D1). Absent when nobody did it, as in a schedule. */
   readonly causedBy?: readonly ActorRef[] | null;
+  /** One of the runs before it says so. */
+  readonly causeUnknown?: boolean;
   readonly traceParent?: string;
   /** Of the change that started it. */
   readonly eventSeq?: string;
@@ -84,25 +99,34 @@ export const MAX_QUEUED_RUNS = 1_000;
 export const MAX_WAITING_RUNS = 5_000;
 /** Of one launcher, so that nobody fills the ones of all. It does not count what starts by itself. */
 export const MAX_WAITING_OF_LAUNCHER = 500;
+/** For one that failed, from its first end. */
+export const RETRY_DAYS = 7;
 /** A run with this many before it does not start. */
 export const MAX_CHAIN = 5;
 
 const RUN_COLUMNS = `r.id, w.identifier as workflow, w.title as workflow_title, r.version, r.trigger,
   r.trigger_type, r.state, r.reason, r.failed_node, r.launched_by_type, r.launched_by_id,
-  r.created_at, r.started_at, r.finished_at`;
+  r.created_at, r.started_at, r.finished_at, r.cancel_requested_at, r.retries`;
 const FROM_RUN = `from workflow_run r
   join workflow w on w.tenant_id = r.tenant_id and w.id = r.workflow_id`;
 
-/** The runs launched by hand in the last minute. It stops at the limit. */
+/**
+ * The runs launched by hand in the last minute. It stops at the limit. Those that were tried again
+ * have no index: only another try counts them.
+ */
 export async function countLaunches(
   client: PoolClient,
   tenantId: string,
   limit: number,
+  { withRetries = false }: { readonly withRetries?: boolean } = {},
 ): Promise<number> {
+  const retried = `union all select 1 from workflow_run
+         where tenant_id = $1 and last_retry_at > now() - interval '1 minute'`;
   const { rows } = await client.query<{ count: number }>(
     `select count(*)::int as count from (select 1 from workflow_run
-       where tenant_id = $1 and trigger_type = 'manual'
-         and created_at > now() - interval '1 minute' limit $2) as launched`,
+         where tenant_id = $1 and trigger_type = 'manual'
+           and created_at > now() - interval '1 minute'
+       ${withRetries ? retried : ''} limit $2) as launched`,
     [tenantId, limit],
   );
   return rows[0]?.count ?? limit;
@@ -154,10 +178,11 @@ export async function insertRun(client: PoolClient, tenantId: string, run: NewRu
   await client.query(
     `insert into workflow_run (id, tenant_id, workflow_id, version, trigger, trigger_type, state,
        trigger_output, launched_by_type, launched_by_id, trace_parent, event_seq, scheduled_for,
-       chain, reason, created_at, finished_at, caused_by)
+       chain, reason, created_at, finished_at, caused_by,
+       cause_unknown)
      values ($1, $2, $3, $4, $5, $6, case when $14::text is null then 'queued' else 'failed' end,
        $7, $8, $9, $10, $11, $12, $13, $14, now(), case when $14::text is not null then now() end,
-       $15)`,
+       $15, $16)`,
     [
       run.id,
       tenantId,
@@ -174,6 +199,7 @@ export async function insertRun(client: PoolClient, tenantId: string, run: NewRu
       run.chain ?? 0,
       run.failure,
       run.causedBy && JSON.stringify(run.causedBy),
+      run.causeUnknown ?? false,
     ],
   );
   // At the commit, once for all the runs of the transaction.
@@ -229,14 +255,17 @@ export async function selectRun(
 ): Promise<RunWithVersionRow | undefined> {
   if (!UUID_PATTERN.test(id)) return undefined;
   const { rows } = await client.query<RunWithVersionRow>(
-    `select ${RUN_COLUMNS}, r.trigger_output, r.caused_by, v.definition,
+    `select ${RUN_COLUMNS}, r.trigger_output, r.caused_by, r.cause_unknown, r.cancelled_by_type,
+       r.cancelled_by_id, r.concluded,
+       coalesce(coalesce(r.first_finished_at, r.finished_at)
+         < now() - $3::integer * interval '1 day', false) as is_too_late, w.version as current_version, v.definition,
        (select c.run_id from workflow_node_run c
          where c.tenant_id = r.tenant_id and c.id = r.id) as called_by
      ${FROM_RUN}
      join workflow_version v
        on v.tenant_id = r.tenant_id and v.workflow_id = r.workflow_id and v.version = r.version
      where r.tenant_id = $1 and r.id = $2`,
-    [tenantId, id],
+    [tenantId, id, RETRY_DAYS],
   );
   return rows[0];
 }
@@ -265,11 +294,38 @@ export async function selectNodeRuns(
 ): Promise<NodeRunRow[]> {
   const { rows } = await client.query<NodeRunRow>(
     `select n.id, n.node, n.attempt, n.state, n.output, n.outlet, n.request, n.reason, n.deadline,
-       n.started_at, n.finished_at, n.asks, exists (select 1 from workflow_run r
-         where r.tenant_id = n.tenant_id and r.id = n.id) as is_caller
-     from workflow_node_run n where n.tenant_id = $1 and n.run_id = $2
+       n.started_at, n.finished_at, n.asks, c.id is not null as is_caller,
+       c.id is not null and c.finished_at is null as calls_open_run
+     from workflow_node_run n
+     left join workflow_run c on c.tenant_id = n.tenant_id and c.id = n.id
+     where n.tenant_id = $1 and n.run_id = $2
      order by n.started_at, n.id`,
     [tenantId, runId],
   );
   return rows;
+}
+
+/**
+ * Back to the queue, with its inputs and its version. Call `lockTenantWorkflows` and `lockRun` first,
+ * and check that it can be. Its steps stay as they are: the worker sees which ones to repeat.
+ */
+export async function requeueRun(
+  client: PoolClient,
+  tenantId: string,
+  id: string,
+  {
+    causedBy,
+    causeUnknown,
+  }: { readonly causedBy: readonly ActorRef[] | null; readonly causeUnknown: boolean },
+): Promise<void> {
+  await client.query(
+    `update workflow_run set state = 'queued', reason = null, failed_node = null, output = null,
+       first_finished_at = coalesce(first_finished_at, finished_at), finished_at = null,
+       concluded = false, attempts = 0, lease_id = null, lease_until = null, wait_until = null,
+       not_before = now(), retries = retries + 1, last_retry_at = now(), caused_by = $3,
+       cause_unknown = $4
+     where tenant_id = $1 and id = $2`,
+    [tenantId, id, JSON.stringify(causedBy), causeUnknown],
+  );
+  await client.query(`select pg_notify($1, '')`, [WAKE_CHANNEL]);
 }

@@ -334,6 +334,16 @@
                       "items": {
                         "additionalProperties": false,
                         "properties": {
+                          "cancelRequestedAt": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "createdAt": {
                             "type": "string"
                           },
@@ -393,6 +403,11 @@
                               }
                             ]
                           },
+                          "retries": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
                           "startedAt": {
                             "anyOf": [
                               {
@@ -409,7 +424,8 @@
                               "running",
                               "waiting",
                               "succeeded",
-                              "failed"
+                              "failed",
+                              "cancelled"
                             ],
                             "type": "string"
                           },
@@ -451,7 +467,9 @@
                           "launchedBy",
                           "createdAt",
                           "startedAt",
-                          "finishedAt"
+                          "finishedAt",
+                          "cancelRequestedAt",
+                          "retries"
                         ],
                         "type": "object"
                       },
@@ -494,6 +512,53 @@
                       "anyOf": [
                         {
                           "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "canCancel": {
+                      "type": "boolean"
+                    },
+                    "cancelRequestedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "cancelledBy": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "id",
+                            "name"
+                          ],
+                          "type": "object"
                         },
                         {
                           "type": "null"
@@ -798,6 +863,68 @@
                         }
                       ]
                     },
+                    "retries": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "retry": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "refusal": {
+                              "anyOf": [
+                                {
+                                  "enum": [
+                                    "not_failed",
+                                    "called_by_another",
+                                    "not_possible",
+                                    "old_version",
+                                    "not_published",
+                                    "too_many",
+                                    "too_late",
+                                    "not_concluded",
+                                    "called_run_open"
+                                  ],
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "steps": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "mayRepeatRequest": {
+                                    "type": "boolean"
+                                  },
+                                  "node": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "node",
+                                  "mayRepeatRequest"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "refusal",
+                            "steps"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "startedAt": {
                       "anyOf": [
                         {
@@ -814,7 +941,8 @@
                         "running",
                         "waiting",
                         "succeeded",
-                        "failed"
+                        "failed",
+                        "cancelled"
                       ],
                       "type": "string"
                     },
@@ -861,9 +989,346 @@
                     "createdAt",
                     "startedAt",
                     "finishedAt",
+                    "cancelRequestedAt",
+                    "retries",
                     "unknownCause",
                     "calledBy",
+                    "cancelledBy",
+                    "canCancel",
+                    "retry",
                     "nodes"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/workflow-runs/{run}/attempts": {
+      "post": {
+        "operationId": "workflows.retryRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cancelRequestedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "failedNode": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "finishedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "launchedBy": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "id"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "retries": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "startedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "state": {
+                      "enum": [
+                        "queued",
+                        "running",
+                        "waiting",
+                        "succeeded",
+                        "failed",
+                        "cancelled"
+                      ],
+                      "type": "string"
+                    },
+                    "trigger": {
+                      "type": "string"
+                    },
+                    "triggerType": {
+                      "enum": [
+                        "manual",
+                        "event",
+                        "schedule",
+                        "workflow",
+                        "run"
+                      ],
+                      "type": "string"
+                    },
+                    "version": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "workflow": {
+                      "type": "string"
+                    },
+                    "workflowTitle": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "workflow",
+                    "workflowTitle",
+                    "version",
+                    "trigger",
+                    "triggerType",
+                    "state",
+                    "reason",
+                    "failedNode",
+                    "launchedBy",
+                    "createdAt",
+                    "startedAt",
+                    "finishedAt",
+                    "cancelRequestedAt",
+                    "retries"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/workflow-runs/{run}/cancellation": {
+      "post": {
+        "operationId": "workflows.cancelRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cancelRequestedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "failedNode": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "finishedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "launchedBy": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "type": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "id"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "reason": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "retries": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "startedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "state": {
+                      "enum": [
+                        "queued",
+                        "running",
+                        "waiting",
+                        "succeeded",
+                        "failed",
+                        "cancelled"
+                      ],
+                      "type": "string"
+                    },
+                    "trigger": {
+                      "type": "string"
+                    },
+                    "triggerType": {
+                      "enum": [
+                        "manual",
+                        "event",
+                        "schedule",
+                        "workflow",
+                        "run"
+                      ],
+                      "type": "string"
+                    },
+                    "version": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
+                    "workflow": {
+                      "type": "string"
+                    },
+                    "workflowTitle": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "workflow",
+                    "workflowTitle",
+                    "version",
+                    "trigger",
+                    "triggerType",
+                    "state",
+                    "reason",
+                    "failedNode",
+                    "launchedBy",
+                    "createdAt",
+                    "startedAt",
+                    "finishedAt",
+                    "cancelRequestedAt",
+                    "retries"
                   ],
                   "type": "object"
                 }
@@ -1738,6 +2203,16 @@
                 "schema": {
                   "additionalProperties": false,
                   "properties": {
+                    "cancelRequestedAt": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -1797,6 +2272,11 @@
                         }
                       ]
                     },
+                    "retries": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    },
                     "startedAt": {
                       "anyOf": [
                         {
@@ -1813,7 +2293,8 @@
                         "running",
                         "waiting",
                         "succeeded",
-                        "failed"
+                        "failed",
+                        "cancelled"
                       ],
                       "type": "string"
                     },
@@ -1855,7 +2336,9 @@
                     "launchedBy",
                     "createdAt",
                     "startedAt",
-                    "finishedAt"
+                    "finishedAt",
+                    "cancelRequestedAt",
+                    "retries"
                   ],
                   "type": "object"
                 }

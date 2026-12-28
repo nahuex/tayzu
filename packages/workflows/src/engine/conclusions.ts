@@ -27,7 +27,8 @@ import type { TriggerType } from '../persistence/workflows-repository.js';
 import type { RunRef } from '../queue/run-queue.js';
 import { emitChainTooLong, observeConclusion } from '../telemetry/instruments.js';
 import { forEachTenant, type RoundOptions } from '../triggers/triggers.js';
-import { closeOpenNodes } from './run-store.js';
+import { cancelCalled } from './cancel-run.js';
+import { closeOpenNodes, type EndState } from './run-store.js';
 
 const RUNS_AT_ONCE = 200;
 
@@ -52,10 +53,11 @@ interface EndedRun {
   readonly id: string;
   readonly workflow: string;
   readonly triggerType: TriggerType;
-  readonly state: 'succeeded' | 'failed';
+  readonly state: EndState;
   readonly reason: string | null;
   readonly chain: number;
   readonly causedBy: readonly ActorRef[] | null;
+  readonly causeUnknown: boolean;
   readonly output: unknown;
   readonly finishedAt: Date;
 }
@@ -72,7 +74,7 @@ async function selectEndedRun(
 ): Promise<EndedRun | undefined> {
   const { rows } = await client.query<EndedRun>(
     `select r.id, w.identifier as workflow, r.trigger_type as "triggerType", r.state, r.reason,
-       r.chain, r.caused_by as "causedBy", r.output, r.finished_at as "finishedAt"
+       r.chain, r.caused_by as "causedBy", r.cause_unknown as "causeUnknown", r.output, r.finished_at as "finishedAt"
      from workflow_run r
      join workflow w on w.tenant_id = r.tenant_id and w.id = r.workflow_id
      where r.tenant_id = $1 and r.id = $2 and r.finished_at is not null and not r.concluded
@@ -82,7 +84,16 @@ async function selectEndedRun(
   return rows[0];
 }
 
-const resultOf = ({ state }: EndedRun): RunResult => (state === 'succeeded' ? 'SUCCESS' : 'FAILED');
+const RESULTS: Readonly<Record<EndState, RunResult>> = {
+  succeeded: 'SUCCESS',
+  failed: 'FAILED',
+  cancelled: 'CANCELLED',
+};
+/** What its open steps have as their reason. */
+function closedAs({ state, reason }: EndedRun): string {
+  if (state === 'cancelled') return 'run_cancelled';
+  return reason === 'worker_died' ? reason : 'run_ended';
+}
 
 /** The run has the id of the node that called it. One that does not wait ended already. */
 async function tellCaller(
@@ -97,7 +108,7 @@ async function tellCaller(
   );
   const runId = rows[0]?.run_id;
   if (runId === undefined || !(await lockRun(client, tenantId, runId))) return;
-  const report = { status: resultOf(run), ...(run.output !== null && { output: run.output }) };
+  const report = { status: RESULTS[run.state], ...(run.output !== null && { output: run.output }) };
   const at = now && { now };
   await storeNodeReport(client, { tenantId, runId, nodeRunId: run.id, report, ...at });
 }
@@ -110,7 +121,7 @@ async function startFollowers(
   const done = { outcome: 'concluded', tooLong: 0 } as const;
   // It is only stored so that somebody sees it. Without this, a loop would never end.
   if (run.reason === 'chain_too_long') return done;
-  const result = resultOf(run);
+  const result = RESULTS[run.state];
   const wanted = { sourceWorkflow: run.workflow, result } as const;
   const triggers = await selectRunTriggers(client, tenantId, wanted);
   if (triggers.length === 0) return done;
@@ -133,7 +144,7 @@ async function startFollowers(
       return { outcome: 'full', tooLong: 0 };
     }
   }
-  const { id, workflow, causedBy } = run;
+  const { id, workflow, causedBy, causeUnknown } = run;
   const workflowRun = { identifier: id, workflowIdentifier: workflow, status: 'COMPLETED', result };
   for (const { workflowId, version, identifier } of triggers) {
     const next: NewRun = {
@@ -144,6 +155,7 @@ async function startFollowers(
       triggerType: 'run',
       triggerOutput: { workflowRun },
       causedBy,
+      causeUnknown,
       chain,
       ...(isTooLong && { failure: 'chain_too_long' }),
     };
@@ -152,7 +164,10 @@ async function startFollowers(
   return { outcome: 'concluded', tooLong: isTooLong ? triggers.length : 0 };
 }
 
-/** The locks are always in this order: the one of the workflows, the run that ended, and its caller. */
+/**
+ * The locks are always in this order: the one of the workflows, the run that ended, those that it
+ * called, and the one that called it.
+ */
 async function concludeIn(
   client: PoolClient,
   ref: RunRef,
@@ -162,7 +177,8 @@ async function concludeIn(
   await lockTenantWorkflows(client, tenantId);
   const run = await selectEndedRun(client, ref);
   if (run === undefined) return { outcome: 'idle', tooLong: 0 };
-  await closeOpenNodes(client, ref, run.reason === 'worker_died' ? run.reason : 'run_ended');
+  await closeOpenNodes(client, ref, closedAs(run));
+  if (run.state === 'cancelled') await cancelCalled(client, ref);
   if (run.triggerType === 'workflow') await tellCaller(client, tenantId, run, now);
   const conclusion = await startFollowers(client, tenantId, run);
   if (conclusion.outcome === 'concluded') {

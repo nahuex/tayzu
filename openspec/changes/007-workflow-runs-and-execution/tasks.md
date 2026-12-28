@@ -17,19 +17,19 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 3. Cancelling
 
-- [ ] 3.1 The operation (D1). Verify: each state, twice, one that ended, each role, and another tenant.
-- [ ] 3.2 The worker obeys. Verify: during a step, before a wait, a worker that dies once and twice, one that ends well or
+- [x] 3.1 The operation (D1). Verify: each state, twice, one that ended, each role, and another tenant.
+- [x] 3.2 The worker obeys. Verify: during a step, before a wait, a worker that dies once and twice, one that ends well or
       fails in the meantime, and a report, an answer and a worker at the same time as the request.
-- [ ] 3.3 What follows it. Verify: the runs that it called over two levels, the one that called it, and the triggers with
+- [x] 3.3 What follows it. Verify: the runs that it called over two levels, the one that called it, and the triggers with
       `CANCELLED`, `FAILED` and none.
 
 ### 4. Trying again
 
-- [ ] 4.1 The operation (D2). Verify: each refusal, two at once, the limits, the current version, who may launch it now,
+- [x] 4.1 The operation (D2). Verify: each refusal, two at once, the limits, the current version, who may launch it now,
       an end that was not concluded, a called run that goes on, and the causes: none, an agent, and unknown.
-- [ ] 4.2 The new try. Verify: only the failed and the open steps, two branches, `onFailure`, an approval that was
+- [x] 4.2 The new try. Verify: only the failed and the open steps, two branches, `onFailure`, an approval that was
       decided, one that was open with an answer, one that ran out of time, and a called run.
-- [ ] 4.3 The `webhook-id` and `attempt`. Verify: each reason of a request, the token of the earlier try with the same id
+- [x] 4.3 The `webhook-id` and `attempt`. Verify: each reason of a request, the token of the earlier try with the same id
       and with another, and an expression that reads it.
 
 ### 5. What a job says

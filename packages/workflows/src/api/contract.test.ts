@@ -22,6 +22,8 @@ const OPERATIONS = [
   ['workflows.run', 'post', '/v1/workflows/{workflow}/runs', false],
   ['workflows.listRuns', 'get', '/v1/workflow-runs', false],
   ['workflows.getRun', 'get', '/v1/workflow-runs/{run}', false],
+  ['workflows.cancelRun', 'post', '/v1/workflow-runs/{run}/cancellation', false],
+  ['workflows.retryRun', 'post', '/v1/workflow-runs/{run}/attempts', false],
   ['workflowSecrets.list', 'get', '/v1/workflow-secrets', false],
   ['workflowSecrets.set', 'put', '/v1/workflow-secrets/{name}', true],
   ['workflowSecrets.delete', 'delete', '/v1/workflow-secrets/{name}', true],
@@ -68,7 +70,7 @@ function writeDocument(document: unknown): string {
 }
 
 describe('the contract of the workflows (tasks 4.7 and 7.2, design D12)', () => {
-  it('has exactly the fourteen operations, with their routes, methods and risk', async () => {
+  it('has exactly these operations, with their routes, methods and risk', async () => {
     const found = operationsOf(await generate()).map(({ path, method, operation }) => [
       operation.operationId,
       method,
@@ -96,6 +98,8 @@ describe('the contract of the workflows (tasks 4.7 and 7.2, design D12)', () => 
       'workflows.run': ['inputs', 'trigger', 'workflow'],
       'workflows.listRuns': ['cursor', 'pageSize', 'workflow'],
       'workflows.getRun': ['run'],
+      'workflows.cancelRun': ['run'],
+      'workflows.retryRun': ['run'],
       'workflowSecrets.list': [],
       'workflowSecrets.set': ['name', 'value'],
       'workflowSecrets.delete': ['name'],

@@ -2,6 +2,7 @@
  * The operations of the workflows (006 design D12), in the pipeline of `@tayzu/catalog`. The ones
  * that write, launch and read runs have their own files.
  */
+import { defineRunControlOperations } from './workflow-run-control.js';
 import {
   type CatalogContext,
   callerMayEach,
@@ -23,6 +24,7 @@ import {
 import { triggerTypesOf } from './workflow-entity.js';
 import { defineLaunchOperation, type RunWorkflowInput } from './workflow-launch.js';
 import {
+  type RunInput,
   launchAttributes,
   type Operation,
   readName,
@@ -40,12 +42,7 @@ import {
   type WorkflowDetail,
   type WorkflowSummary,
 } from './workflow-output.js';
-import {
-  defineRunOperations,
-  type GetRunInput,
-  type ListRunsInput,
-  type ListRunsOutput,
-} from './workflow-runs.js';
+import { defineRunOperations, type ListRunsInput, type ListRunsOutput } from './workflow-runs.js';
 import {
   type CreateWorkflowInput,
   defineWriteOperations,
@@ -77,7 +74,11 @@ export interface WorkflowService {
   readonly delete: Operation<WorkflowInput, undefined>;
   readonly run: Operation<RunWorkflowInput, RunSummary>;
   readonly listRuns: Operation<ListRunsInput, ListRunsOutput>;
-  readonly getRun: Operation<GetRunInput, RunDetail>;
+  readonly getRun: Operation<RunInput, RunDetail>;
+  /** At once, or after the step under way (007 design D1). */
+  readonly cancelRun: Operation<RunInput, RunSummary>;
+  /** The same run, again from what failed (007 design D2). */
+  readonly retryRun: Operation<RunInput, RunSummary>;
 }
 
 function parseWorkflowCursor(cursor: unknown): string {
@@ -185,5 +186,6 @@ export function createWorkflowService(options: WorkflowServiceOptions): Workflow
     ...defineWriteOperations(options),
     run: defineLaunchOperation(options),
     ...defineRunOperations(options),
+    ...defineRunControlOperations(options),
   };
 }

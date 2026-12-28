@@ -3,7 +3,7 @@
  * with published workflows, runs that have a cause, and the conclusion of the runs that end.
  */
 import { createConclusions } from '../../engine/conclusions.js';
-import type { Json } from '../../definition/__fixtures__/definition.js';
+import { type Json, link } from '../../definition/__fixtures__/definition.js';
 import {
   type RunRow,
   type RunSeed,
@@ -19,6 +19,35 @@ export interface Actor {
   readonly type: string;
   readonly id: string;
 }
+
+/** Asks two people of `platform` to approve. */
+export function ask(config: Json = {}): Json {
+  return {
+    identifier: 'ask',
+    config: {
+      type: 'INPUT',
+      description: 'Deploy?',
+      userInputs: {
+        properties: {},
+        buttons: [{ identifier: 'approve', label: 'Approve', variant: 'primary' }],
+      },
+      outlets: [{ evaluationMethod: 'button', identifier: 'approve', numOfResponders: 2 }],
+      responders: { teams: ['platform'] },
+      ...config,
+    },
+  };
+}
+
+/** The connection that follows when they approve. */
+export const whenApproved = (target: string): Json =>
+  link('ask', target, { sourceOutletIdentifier: 'approve' });
+
+/** A member of `platform`. */
+export const approver = (tenantId: string, id: string) => ({
+  tenantId,
+  actor: { type: 'user', id } as const,
+  principal: { roles: ['member'], teams: ['platform'] },
+});
 
 export interface CausedSeed extends Partial<RunSeed> {
   readonly chain?: number;
@@ -38,6 +67,7 @@ export interface CompositionRun extends RunRow {
   readonly chain: number;
   readonly output: unknown;
   readonly concluded: boolean;
+  readonly cause_unknown: boolean;
 }
 
 export async function openCompositionWorld() {
@@ -64,10 +94,20 @@ export async function openCompositionWorld() {
     return rows;
   }
 
-  /** What the worker does after a run ends. */
+  /** What the worker does after a run ends, also for those that end because of it. */
   async function conclude(): Promise<void> {
-    const ended = await runsWhere(`r.state in ('succeeded', 'failed') and not r.concluded`);
-    for (const { id, tenant_id: tenantId } of ended) await conclusions.conclude({ id, tenantId });
+    const seen = new Set<string>();
+    for (;;) {
+      const ended = await runsWhere(
+        `r.state in ('succeeded', 'failed', 'cancelled') and not r.concluded`,
+      );
+      const next = ended.filter(({ id }) => !seen.has(id));
+      if (next.length === 0) return;
+      for (const { id, tenant_id: tenantId } of next) {
+        seen.add(id);
+        await conclusions.conclude({ id, tenantId });
+      }
+    }
   }
 
   /** A worker executes one run, and what ended is concluded. */

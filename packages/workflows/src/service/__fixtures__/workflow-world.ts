@@ -86,6 +86,8 @@ export interface Workflows {
   run(context: unknown, input: unknown): Promise<Run>;
   listRuns(context: unknown, input: unknown): Promise<Page<Run>>;
   getRun(context: unknown, input: unknown): Promise<Run & { readonly nodes: readonly Json[] }>;
+  cancelRun(context: unknown, input: unknown): Promise<Run>;
+  retryRun(context: unknown, input: unknown): Promise<Run>;
 }
 
 interface Changed {
@@ -664,8 +666,16 @@ export type WorkflowWorld = ReturnType<typeof openWorkflowWorld>;
 /** One security event of the contract, by `caller`, with nothing else in it. */
 export function securityEvent(
   name:
-    'changed' | 'deleted' | 'launched' | 'secret_set' | 'secret_deleted' | 'signing_key_rotated',
+    | 'changed'
+    | 'deleted'
+    | 'launched'
+    | 'run_cancelled'
+    | 'run_retried'
+    | 'secret_set'
+    | 'secret_deleted'
+    | 'signing_key_rotated',
   { tenantId, actor }: Caller,
+  others: Json = {},
 ): unknown {
   return {
     name: `catalog.security.workflow_${name}`,
@@ -675,6 +685,7 @@ export function securityEvent(
       'tayzu.tenant.id': tenantId,
       'tayzu.actor.type': actor.type,
       'tayzu.actor.id': actor.id,
+      ...others,
     },
   };
 }

@@ -33,6 +33,7 @@ export async function selectAsked(
 export interface WaitingRow extends AskedRow {
   readonly workflow: string;
   readonly workflow_title: string;
+  readonly cause_unknown: boolean;
   readonly node: string;
   readonly title: string | null;
   readonly launched_by_type: ActorRef['type'] | null;
@@ -58,7 +59,8 @@ export async function selectWaitingFor(
   limit: number,
 ): Promise<readonly WaitingRow[]> {
   const { rows } = await client.query<WaitingRow>(
-    `select n.id, n.run_id, n.asks, r.caused_by, w.identifier as workflow, w.title as workflow_title,
+    `select n.id, n.run_id, n.asks, r.caused_by, r.cause_unknown, w.identifier as workflow,
+       w.title as workflow_title,
        n.node, (select one ->> 'title' from jsonb_array_elements(v.definition -> 'nodes') as one
          where one ->> 'identifier' = n.node) as title,
        r.launched_by_type, r.launched_by_id, n.started_at, n.deadline

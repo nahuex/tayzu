@@ -110,6 +110,7 @@ class Findings {
       eventSeq: row.seq,
       chain,
       causedBy: causedBy(row),
+      causeUnknown: row.causes.some((cause) => cause.causeUnknown),
       ...(chain >= MAX_CHAIN && { failure: 'chain_too_long' }),
     });
   }

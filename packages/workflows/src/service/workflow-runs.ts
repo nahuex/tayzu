@@ -1,6 +1,8 @@
 /** The runs, for who launched them and for administrators (006 design D12). */
 import {
   callerMay,
+  callerMayEach,
+  type CatalogContext,
   decodeCursor,
   defineCatalogOperation,
   encodeCursor,
@@ -14,19 +16,27 @@ import { withTenantTransaction } from '@tayzu/db';
 
 import { selectResponses } from '../persistence/inputs-repository.js';
 import {
+  type RunWithVersionRow,
   selectNodeRuns,
   selectRun,
   selectRuns,
-  wasLaunchedBy,
 } from '../persistence/runs-repository.js';
 import {
+  type Attributes,
   deniedAs,
   readName,
+  launchAttributes,
+  parseRun,
   readNoNames,
+  runAttributes,
   runCheck,
+  type RunInput,
   runNotFound,
+  workflowCheck,
   type WorkflowServiceOptions,
 } from './workflow-operation.js';
+import { planRetry } from './run-retry.js';
+import { manualTriggerOf } from './workflow-run-control.js';
 import { type RunDetail, type RunSummary, toRunDetail, toRunSummary } from './workflow-output.js';
 
 const DEFAULT_PAGE_SIZE = 25;
@@ -45,10 +55,6 @@ export interface ListRunsOutput {
   /** The newest first. */
   readonly items: RunSummary[];
   readonly cursor?: string;
-}
-
-export interface GetRunInput {
-  readonly run: string;
 }
 
 function parseRunCursor(cursor: unknown): string | undefined {
@@ -105,29 +111,57 @@ export function defineRunOperations({
     },
   });
 
-  const getRun = defineCatalogOperation<GetRunInput, RunDetail>({
+  const getRun = defineCatalogOperation<RunInput, RunDetail>({
     ...common,
     name: 'getRun',
     authorization: ({ input }) => runCheck('view', input.run),
-    validateInput: (input) => {
-      readName(parseObject(input, '', ['run']).run, '/run');
-    },
-    loadAttributes: async ({ ctx: { tenantId, actor }, client, input }) => {
-      const launchedByCaller = await wasLaunchedBy(client, tenantId, input.run, actor);
-      return launchedByCaller === undefined ? undefined : { launchedByCaller };
-    },
+    validateInput: parseRun,
+    loadAttributes: runAttributes,
     mapError: deniedAs(runNotFound),
-    handler: async ({ ctx, client, input }) => {
+    compose: async ({ ctx, input: { run: id }, authorizedAttributes }) => {
       const { tenantId } = ctx;
-      const run = await selectRun(client, tenantId, input.run);
-      if (run === undefined) throw runNotFound();
-      const nodes = await selectNodeRuns(client, tenantId, run.id);
-      const responses = await selectResponses(client, tenantId, { run: run.id });
-      const responders = responses.map(({ responder_id: id }) => id);
-      const names = await readNames(ctx, responders);
-      return { output: toRunDetail(run, nodes, responses, names) };
+      const { run, nodes, responses } = await withTenantTransaction(pool, ctx, async (client) => {
+        const found = await selectRun(client, tenantId, id);
+        if (found === undefined) throw runNotFound();
+        return {
+          run: found,
+          nodes: await selectNodeRuns(client, tenantId, id),
+          responses: await selectResponses(client, tenantId, { run: id }),
+        };
+      });
+      // With no connection held.
+      const people = responses.map(({ responder_id: responder }) => responder);
+      const names = await readNames(ctx, [
+        ...people,
+        ...(run.cancelled_by_id === null ? [] : [run.cancelled_by_id]),
+      ]);
+      const may = await readActions(ctx, run, { ...authorizedAttributes });
+      const retry = may.retry ? planRetry(run, nodes) : null;
+      return toRunDetail(run, { nodes, responses, names, canCancel: may.cancel, retry });
     },
   });
+
+  /** What the caller may do with it now. */
+  async function readActions(ctx: CatalogContext, run: RunWithVersionRow, attributes: Attributes) {
+    const trigger = run.state === 'failed' ? manualTriggerOf(run) : undefined;
+    const [cancel, retry, launch] = await callerMayEach(authz, ctx, [
+      runCheck('cancel', run.id, attributes),
+      runCheck('retry', run.id, attributes),
+      ...(trigger
+        ? [
+            workflowCheck(
+              'execute',
+              run.workflow,
+              launchAttributes(ctx, trigger.config.permissions),
+            ),
+          ]
+        : []),
+    ]);
+    return {
+      cancel: cancel === true && run.finished_at === null && run.cancel_requested_at === null,
+      retry: retry === true && run.state === 'failed' && (trigger === undefined || launch === true),
+    };
+  }
 
   return { listRuns, getRun };
 }

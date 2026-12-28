@@ -363,7 +363,9 @@ describe('5.5 a run that ends the worker', () => {
     const other = await ready();
 
     expect((await take(worker)).id, 'nobody takes it a third time').toBe(other.runId);
-    expect(await worker.failDied()).toEqual([{ id: runId, tenantId, triggerType: 'schedule' }]);
+    expect(await worker.failDied()).toEqual([
+      { id: runId, tenantId, triggerType: 'schedule', state: 'failed' },
+    ]);
 
     expect(await db.runRow(runId)).toMatchObject({
       state: 'failed',
@@ -373,6 +375,27 @@ describe('5.5 a run that ends the worker', () => {
     expect(await db.runRow(other.runId)).toMatchObject({ state: 'running', reason: null });
     expect(await worker.failDied()).toEqual([]);
     expect(await tryTake()).toBeNull();
+  });
+
+  it('A worker that dies twice while somebody cancels: the run is cancelled and not failed', async () => {
+    const { runId, tenantId } = await ready();
+    await take(worker);
+    await db.askToCancel(runId);
+    loseTheLease();
+    await take(otherWorker);
+    loseTheLease();
+
+    expect(await worker.failDied()).toEqual([
+      { id: runId, tenantId, triggerType: 'manual', state: 'cancelled' },
+    ]);
+    expect(await db.runRow(runId)).toMatchObject({
+      state: 'cancelled',
+      reason: null,
+      failed_node: null,
+      finished_at: clock.at,
+      lease_id: null,
+      lease_until: null,
+    });
   });
 });
 

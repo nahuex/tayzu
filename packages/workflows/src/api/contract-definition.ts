@@ -68,13 +68,17 @@ const runSummarySchema = z.strictObject({
   version: z.number().int(),
   trigger: z.string(),
   triggerType: triggerTypeSchema,
-  state: z.enum(['queued', 'running', 'waiting', 'succeeded', 'failed']),
+  state: z.enum(['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled']),
   reason: z.string().nullable(),
   failedNode: z.string().nullable(),
   launchedBy: personSchema.nullable(),
   createdAt: z.string(),
   startedAt: z.string().nullable(),
   finishedAt: z.string().nullable(),
+  /** With `running`, its worker did not read it yet. */
+  cancelRequestedAt: z.string().nullable(),
+  /** How many times it was tried again. */
+  retries: z.number().int(),
 });
 
 const buttonSchema = z.strictObject({
@@ -128,6 +132,31 @@ const runDetailSchema = runSummarySchema.extend({
   unknownCause: z.boolean(),
   /** The run that called it. */
   calledBy: z.string().nullable(),
+  cancelledBy: namedPersonSchema.nullable(),
+  /** The caller may, and nobody did it yet. */
+  canCancel: z.boolean(),
+  /** Null when it did not fail, or the caller may not. */
+  retry: z
+    .strictObject({
+      /** Why it cannot be now, or null. */
+      refusal: z
+        .enum([
+          'not_failed',
+          'called_by_another',
+          'not_possible',
+          'old_version',
+          'not_published',
+          'too_many',
+          'too_late',
+          'not_concluded',
+          'called_run_open',
+        ])
+        .nullable(),
+      /** What it would do again. The receiver of a request can have it already. */
+      steps: z.array(z.strictObject({ node: z.string(), mayRepeatRequest: z.boolean() })),
+    })
+    .nullable(),
+  /** Every try of each step. */
   nodes: z.array(nodeRunSchema),
 });
 
@@ -157,6 +186,8 @@ const secretDatesSchema = z.strictObject({
 const secretSummarySchema = secretDatesSchema.extend({ name: z.string() });
 
 const secretInputSchema = z.strictObject({ name: z.string() });
+
+const runInputSchema = z.strictObject({ run: z.string() });
 
 const workflowInputSchema = z.strictObject({ workflow: z.string() });
 
@@ -203,8 +234,18 @@ export const workflowsContract = oc.router({
       .output(z.strictObject({ items: z.array(runSummarySchema), cursor: z.string().optional() })),
     getRun: oc
       .route({ method: 'GET', path: '/v1/workflow-runs/{run}' })
-      .input(z.strictObject({ run: z.string() }))
+      .input(runInputSchema)
       .output(runDetailSchema),
+    /** At once, or after the step under way. */
+    cancelRun: oc
+      .route({ method: 'POST', path: '/v1/workflow-runs/{run}/cancellation' })
+      .input(runInputSchema)
+      .output(runSummarySchema),
+    /** Again from what failed: the same run, with one try more. */
+    retryRun: oc
+      .route({ method: 'POST', path: '/v1/workflow-runs/{run}/attempts' })
+      .input(runInputSchema)
+      .output(runSummarySchema),
   },
   workflowInputs: {
     /** What waits for the caller, the oldest first. */

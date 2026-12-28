@@ -27,6 +27,9 @@ export const CATALOG_ERROR_CODES = [
   // 055 design D2, D5.
   'WORKFLOW_INPUT_CLOSED',
   'WORKFLOW_NOT_ALLOWED',
+  // 007 design D1, D2.
+  'WORKFLOW_RUN_ENDED',
+  'WORKFLOW_RUN_NOT_RETRYABLE',
 ] as const;
 
 export type CatalogErrorCode = (typeof CATALOG_ERROR_CODES)[number];

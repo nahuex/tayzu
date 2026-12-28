@@ -79,13 +79,21 @@ export function entity(identifier: string, config: Json = {}): Json {
   };
 }
 
-export type RunState = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed';
+export type RunState = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
 export type NodeState = 'started' | 'waiting' | 'succeeded' | 'failed';
 
 export interface SeededWorkflow {
   readonly tenantId: string;
   readonly workflowId: string;
 }
+
+export interface Person {
+  readonly type: string;
+  readonly id: string;
+}
+
+/** Who cancels, unless a test says another. */
+export const CANCELLER: Person = { type: 'user', id: 'u-cancels' };
 
 export interface RunSeed {
   readonly state?: RunState;
@@ -98,7 +106,20 @@ export interface RunSeed {
   readonly version?: number;
   readonly triggerType?: 'manual' | 'event' | 'schedule';
   readonly triggerOutput?: unknown;
-  readonly launchedBy?: { readonly type: string; readonly id: string };
+  readonly launchedBy?: Person;
+  /** Who asked to cancel it. `CANCELLER` when it is cancelled and this is absent. */
+  readonly cancelledBy?: Person;
+}
+
+export interface NodeSeed {
+  readonly state: NodeState;
+  readonly output?: unknown;
+  readonly deadline?: Date;
+  readonly reason?: string;
+  /** 1 when absent. */
+  readonly attempt?: number;
+  /** The one of an earlier try. Its own id when absent. */
+  readonly webhookId?: string;
 }
 
 export interface RunRow {
@@ -114,6 +135,9 @@ export interface RunRow {
   readonly created_at: Date;
   readonly started_at: Date | null;
   readonly finished_at: Date | null;
+  readonly cancelled_by_type: string | null;
+  readonly cancelled_by_id: string | null;
+  readonly cancel_requested_at: Date | null;
 }
 
 export interface NodeRow {
@@ -127,6 +151,7 @@ export interface NodeRow {
   readonly report: unknown;
   readonly reason: string | null;
   readonly deadline: Date | null;
+  readonly webhook_id: string | null;
   readonly started_at: Date;
   readonly finished_at: Date | null;
 }
@@ -157,14 +182,20 @@ export interface EngineDatabase {
   run(target: SeededWorkflow, seed: RunSeed): Promise<string>;
   runRow(id: string): Promise<RunRow>;
   /** Returns the id of the run of the node. */
-  node(
-    target: SeededWorkflow,
-    runId: string,
-    node: string,
-    seed: { readonly state: NodeState; readonly output?: unknown; readonly deadline?: Date },
-  ): Promise<string>;
-  /** By the identifier of the node. */
+  node(target: SeededWorkflow, runId: string, node: string, seed: NodeSeed): Promise<string>;
+  /** By the identifier of the node, when none was tried again. */
   nodesOf(runId: string): Promise<Readonly<Record<string, NodeRow>>>;
+  /** Every try of each node, the first one first. */
+  triesOf(runId: string): Promise<Readonly<Record<string, readonly NodeRow[]>>>;
+  /** As `cancelRun` leaves a run that a worker has: it only says who asked for it, and when. */
+  askToCancel(runId: string, by?: Person): Promise<void>;
+  /** As `cancelRun` leaves a run that waits. */
+  cancel(runId: string, by?: Person): Promise<void>;
+  /** As `retryRun` leaves a run that failed. `by` joins its causes. */
+  retry(
+    runId: string,
+    options?: { readonly by?: Person; readonly isCauseUnknown?: boolean },
+  ): Promise<void>;
   /** What the receiver of a webhook does: it stores the report, and queues a run that waits. */
   report(nodeRunId: string, report: unknown): Promise<void>;
   close(): Promise<void>;
@@ -236,13 +267,16 @@ export async function openEngineDatabase(): Promise<EngineDatabase> {
   ): Promise<readonly string[]> {
     const ids = Array.from({ length: count }, () => randomUUID());
     const state = seed.state ?? 'queued';
+    const cancelledBy = seed.cancelledBy ?? (state === 'cancelled' ? CANCELLER : undefined);
     await owner.query(
       `insert into workflow_run (id, tenant_id, workflow_id, version, trigger, trigger_type, state,
          trigger_output, launched_by_type, launched_by_id, attempts, lease_id, lease_until,
-         not_before, wait_until, created_at, started_at, finished_at)
+         not_before, wait_until, created_at, started_at, finished_at
+         ${cancelledBy ? ', cancelled_by_type, cancelled_by_id, cancel_requested_at' : ''})
        select id, $2, $3, $4, 'form', $5, $6::text, $7, $8, $9, $10, $11, $12, $13, $14, at,
               case when $6::text <> 'queued' then at end,
-              case when $6::text in ('succeeded', 'failed') then at end
+              case when $6::text in ('succeeded', 'failed', 'cancelled') then at end
+              ${cancelledBy ? ', $16, $17, at' : ''}
          from unnest($1::uuid[]) with ordinality as given(id, place),
               lateral (select $15::timestamptz + (place - 1) * interval '1 millisecond' as at) as m`,
       [
@@ -261,9 +295,35 @@ export async function openEngineDatabase(): Promise<EngineDatabase> {
         seed.notBefore ?? seed.createdAt,
         seed.waitUntil ?? null,
         seed.createdAt,
+        ...(cancelledBy ? [cancelledBy.type, cancelledBy.id] : []),
       ],
     );
     return ids;
+  }
+
+  /** Changes one run, and fails when it is not in one of these states. */
+  async function change(
+    runId: string,
+    states: readonly RunState[],
+    set: string,
+    values: readonly unknown[],
+  ): Promise<void> {
+    // `set` is a literal of this file.
+    const { rowCount } = await owner.query(
+      `update workflow_run set ${set} where id = $1 and state = any($2::text[])`,
+      [runId, states, ...values],
+    );
+    if (rowCount !== 1) throw new Error(`the run is not ${states.join(' or ')}`);
+  }
+
+  async function askToCancel(runId: string, by = CANCELLER): Promise<void> {
+    await change(
+      runId,
+      ['running'],
+      `cancelled_by_type = $3, cancelled_by_id = $4, cancel_requested_at = now(),
+         caused_by = coalesce(caused_by, '[]') || $5::jsonb`,
+      [by.type, by.id, JSON.stringify([by])],
+    );
   }
 
   return {
@@ -323,13 +383,19 @@ export async function openEngineDatabase(): Promise<EngineDatabase> {
       return row;
     },
 
-    async node({ tenantId }, runId, node, { state, output, deadline }) {
+    async node(
+      { tenantId },
+      runId,
+      node,
+      { state, output, deadline, reason, attempt = 1, webhookId },
+    ) {
       const id = randomUUID();
       await owner.query(
         `insert into workflow_node_run (id, tenant_id, run_id, node, state, output, deadline,
-           started_at, finished_at)
-         values ($1, $2, $3, $4, $5::text, $6, $7, now(),
-           case when $5::text in ('succeeded', 'failed') then now() end)`,
+           reason, attempt, started_at, finished_at ${webhookId === undefined ? '' : ', webhook_id'})
+         values ($1, $2, $3, $4, $5::text, $6, $7, $8, $9, now(),
+           case when $5::text in ('succeeded', 'failed') then now() end
+           ${webhookId === undefined ? '' : ', $10'})`,
         [
           id,
           tenantId,
@@ -338,9 +404,54 @@ export async function openEngineDatabase(): Promise<EngineDatabase> {
           state,
           output === undefined ? null : JSON.stringify(output),
           deadline ?? null,
+          reason ?? null,
+          attempt,
+          ...(webhookId === undefined ? [] : [webhookId]),
         ],
       );
       return id;
+    },
+
+    async triesOf(runId) {
+      const { rows } = await owner.query<NodeRow>(
+        'select * from workflow_node_run where run_id = $1 order by attempt',
+        [runId],
+      );
+      const tries: Record<string, NodeRow[]> = {};
+      for (const row of rows) (tries[row.node] ??= []).push(row);
+      return tries;
+    },
+
+    askToCancel,
+
+    async cancel(runId, by = CANCELLER) {
+      await change(
+        runId,
+        ['queued', 'waiting'],
+        `state = 'cancelled', finished_at = now(), wait_until = null, cancelled_by_type = $3,
+           cancelled_by_id = $4, cancel_requested_at = now(),
+           caused_by = coalesce(caused_by, '[]') || $5::jsonb`,
+        [by.type, by.id, JSON.stringify([by])],
+      );
+      await owner.query(
+        `update workflow_node_run set state = 'failed', reason = 'run_cancelled', report = null,
+           finished_at = now() where run_id = $1 and state in ('started', 'waiting')`,
+        [runId],
+      );
+    },
+
+    async retry(runId, { by, isCauseUnknown = false } = {}) {
+      await change(
+        runId,
+        ['failed'],
+        `state = 'queued', reason = null, failed_node = null, first_finished_at =
+           coalesce(first_finished_at, finished_at), finished_at = null, output = null,
+           wait_until = null, lease_id = null, lease_until = null, attempts = 0, not_before = now(),
+           concluded = false, retries = retries + 1, last_retry_at = now(), cause_unknown = $3,
+           caused_by = case when $4::jsonb is null then caused_by
+                            else coalesce(caused_by, '[]') || $4::jsonb end`,
+        [isCauseUnknown, by === undefined ? null : JSON.stringify([by])],
+      );
     },
 
     async nodesOf(runId) {

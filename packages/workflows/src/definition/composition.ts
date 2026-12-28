@@ -16,7 +16,7 @@ import {
 import { readTemplateValue, type TemplateValue } from './values.js';
 
 const DEFAULT_WAIT_MINUTES = 24 * 60;
-const RUN_RESULTS = ['SUCCESS', 'FAILED'] as const;
+const RUN_RESULTS = ['SUCCESS', 'FAILED', 'CANCELLED'] as const;
 /** What the node that calls has beside the output of the called run. */
 const OWN_OUTPUTS = ['workflowRunIdentifier', 'status', 'error'];
 

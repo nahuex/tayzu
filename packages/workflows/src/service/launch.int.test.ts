@@ -68,6 +68,8 @@ describe('launching a workflow', () => {
       createdAt: new Date(run.createdAt).toISOString(),
       startedAt: null,
       finishedAt: null,
+      cancelRequestedAt: null,
+      retries: 0,
     });
     expect((await world.stored(tenantId)).runs).toMatchObject([
       {
