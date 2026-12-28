@@ -54,7 +54,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change. *
 
 ### 7. The API and the web
 
-- [ ] 7.1 The two operations in the API, and the contract. Verify: the contract check, the codes of D2 and D5, and a
+- [x] 7.1 The two operations in the API, and the contract. Verify: the contract check, the codes of D2 and D5, and a
       session, an agent and another tenant over HTTP.
 - [x] 7.2 The telemetry. Verify: the smoke check.
 - [x] 7.3 "Waiting for you" (D8). Verify: the scenarios of `catalog-ui-core`, and the accessibility checks.
