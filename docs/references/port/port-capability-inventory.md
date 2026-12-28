@@ -376,7 +376,7 @@ assigned with confidence.
 | Scorecard views & dashboards (entity tab, catalog columns w/ aggregation, dedicated dashboards) | Standard scorecard consumption surfaces | same | 012-scorecards-core (tab/columns) + 020 (dashboards) |
 | Manage scorecards (UI/API/Terraform, raw-JSON mode) | CRUD across surfaces | `/manage-scorecards.md` | 012-scorecards-core (UI/API) + 024 (Terraform) |
 | Scorecard Groups (apply one rule set across multiple blueprints) | Shared or per-blueprint rule modes, aggregated reporting | `/manage-scorecard-groups.md` | 013-scorecards-integrations-and-groups |
-| Extend scorecards for SLA tracking | Due-date properties + reminder/escalation automations | `/examples/extend-data-model.md` | 013-scorecards-integrations-and-groups |
+| Extend scorecards for SLA tracking | Due-date properties + reminder/escalation automations | `/examples/extend-data-model.md` | 057-scorecard-deadlines |
 | Scorecard as AI-agent dispatch guardrail | Pass/fail gate before routing to an AI-agent workflow step | `/examples/scorecard-use-cases.md` | 028-ai-agents |
 | DORA-style metrics scorecards | Rules built on aggregation properties (deployment frequency, etc.) | same | 035-engineering-intelligence-metrics |
 | Third-party compliance integrations (Jira/GitHub issue automation, Slack messaging, generic rule-result notifications) | Auto-create/close issues and notify on rule violations | `/manage-using-3rd-party-apps/*.md`, `/examples/automation-use-cases.md` | 013-scorecards-integrations-and-groups (generic) + 021-integrations-devops-batch (Jira/GitHub — moved here so `013` never depends on the later `021`, see Critic review) + 034-notifications-and-slack (Slack) |

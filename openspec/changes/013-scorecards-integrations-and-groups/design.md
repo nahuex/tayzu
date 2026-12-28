@@ -103,7 +103,7 @@ Port's JSON, with one of these two shapes:
   "identifier": "readiness",
   "title": "Readiness",
   "levels": [],
-  "scorecards": { "service": { "rules": [], "filters": {} } }
+  "scorecards": { "service": { "rules": [], "filter": {} } }
 }
 ```
 
@@ -148,14 +148,18 @@ Migration `0025`, with the isolation, the grants and the purge of `0024`:
 
 - `catalog_scorecard_group`: the identifier, the definition without its blueprints, the version and the authors.
 - `catalog_scorecard.group_id`, which can be null, with a foreign key inside the organization that deletes in cascade.
-- `catalog_rule_result`: the scorecard, the entity, the rules not passed with their dates, the level, and the versions. It
-  goes with its scorecard and its entity.
-- `catalog_rule_result_cursor`: up to which change it is up to date, and when its next turn is.
-- `catalog_change_event` accepts the kind `rule_result`. Its row has the entity before and after in the same document,
-  because there is no earlier row to look at. The way down deletes the rows of this kind.
+- `catalog_rule_result`: the scorecard, the entity, the rules not passed with their dates, the level, and the basis: a hash of
+  the filter, the levels, the rules, and the types of the properties that they use. Another basis is a new start. It goes
+  with its scorecard and its entity.
+- `catalog_rule_result_walk`: for each scorecard, its basis, how far a pass over every entity is, and when the next one for
+  dates is. Without it, a change of a scorecard, which is not a change of the catalog, would never be seen.
+- `catalog_rule_result_cursor`: up to which change an organization is up to date, and when its next turn is.
+- `catalog_change_event` accepts the kind `rule_result`. Its row has the results before and after and the numbers of the
+  changes that caused them, because there is no earlier row to look at. Its actor is always `system`. The way down leaves the
+  rows of this kind where they are, since the table only grows, and nobody else reads them.
 
-The worker writes with `tayzu_app`, inside the organization. To know whose turn it is, `tayzu_workflows` gets `SELECT` on
-three columns of the last table: `tenant_id`, `last_seq` and `next_at`. It reads no result.
+The worker writes with `tayzu_app`, inside the organization. To know whose turn it is, `tayzu_workflows` gets `SELECT` on the
+last table, which has only `tenant_id`, `last_seq` and `next_at`. It reads no result.
 
 ### D8. Deadlines go to `057-scorecard-deadlines`
 
@@ -192,3 +196,5 @@ leaves what they need: since when each rule is not passed. `057` depends on `011
 | Id | Question | Decision |
 | --- | --- | --- |
 | Q1 | The security review of the design, before Checkpoint 1 | Six blocking findings, all of them in D2, D3 and D7 now: emails of system blueprints, who caused a run, a blueprint that changes, a loop of its own, the rights of the worker, and short transactions |
+| Q2 | Checkpoint 1 | Approved by the human on 2026-12-28: results are stored only for the organizations with the trigger; the first time and a rule that changes start nothing; one event for each rule; only administrators write groups; and the deadlines go to `057` |
+| Q3 | Details that the code decided, after Checkpoint 1 | A scorecard that changes gives no event of the catalog, so each one has its own pass over the entities (D7). The table of events refuses deletes, so the way down keeps its rows |
