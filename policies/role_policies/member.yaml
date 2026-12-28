@@ -59,11 +59,12 @@ rolePolicy:
     - resource: organization_appearance
       allowActions: [view]
     # 006 task 2.4 (design D6, D12). workflow.yaml narrows `execute` to the
-    # permissions of the trigger, and workflow_run.yaml `view` to who launched it.
+    # permissions of the trigger, and workflow_run.yaml `view`, `cancel` and
+    # `retry` (007 task 2.2, design D7) to who launched it.
     - resource: workflow
       allowActions: [list, execute]
     - resource: workflow_run
-      allowActions: [list, view]
+      allowActions: [list, view, cancel, retry]
     # 055 task 2.2 (design D1, D2). workflow_input.yaml narrows `respond` to a
     # person that the node names and that did not cause the run.
     - resource: workflow_input

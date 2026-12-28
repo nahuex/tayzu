@@ -67,6 +67,7 @@ export {
   isCatalogError,
   withIssuePaths,
 } from './domain/errors.js';
+export { type EntityInput, entityViewCheck } from './service/entity-view.js';
 export { type EntityValues, readEntityValues } from './service/entity-values.js';
 export { decodeCursor, encodeCursor, invalidCursor, UUID_PATTERN } from './domain/pagination.js';
 export { readBlueprintIdentifiers } from './persistence/blueprints-repository.js';

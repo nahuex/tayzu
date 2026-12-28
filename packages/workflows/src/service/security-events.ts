@@ -8,6 +8,8 @@ export type SecurityEvent = `catalog.security.workflow_${
   | 'changed'
   | 'deleted'
   | 'launched'
+  | 'run_cancelled'
+  | 'run_retried'
   | 'input_answered'
   | 'secret_set'
   | 'secret_deleted'

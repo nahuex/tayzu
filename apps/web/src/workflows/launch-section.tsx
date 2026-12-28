@@ -10,13 +10,13 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 
 import { useApiClient } from '../api/api-client-context.js';
-import { exceededLimit } from '../api/errors.js';
 import { ConfirmDialog } from '../settings/confirm-dialog.js';
 import { FailureAlert } from '../settings/failure-alert.js';
-import { failureKey } from '../settings/failure-key.js';
 
+import { launchFailureKey } from './launch-failure.js';
 import { useInputsForm, type Inputs } from './use-inputs-form.js';
-import type { LaunchTrigger } from './workflow-queries.js';
+import { useDateText } from './workflow-labels.js';
+import type { LaunchTrigger, RunDetail } from './workflow-queries.js';
 
 /** Launches the workflow and goes to its run. */
 function useLaunch(workflow: string, trigger: string) {
@@ -32,28 +32,19 @@ function useLaunch(workflow: string, trigger: string) {
 }
 
 function LaunchFailure({ error }: { readonly error: unknown }): React.JSX.Element {
-  const isTooMany = exceededLimit(error) === 'workflows.launchesPerMinute';
-  const messageKey = failureKey(error, {
-    server: 'launch.error.server',
-    validation: 'launch.error.invalid',
-    limit: isTooMany ? 'launch.error.tooMany' : 'launch.error.tooLarge',
-    notFound: 'launch.error.notAvailable',
-    codes: {
-      WORKFLOW_QUEUE_FULL: 'launch.error.queueFull',
-      WORKFLOW_NOT_AVAILABLE: 'launch.error.notAvailable',
-      WORKFLOW_NOT_ALLOWED: 'launch.error.notAllowed',
-    },
-  });
-  return <FailureAlert texts="workflows" messageKey={messageKey} />;
+  return <FailureAlert texts="workflows" messageKey={launchFailureKey(error)} />;
 }
 
 function LaunchForm(props: {
   readonly workflow: string;
   readonly trigger: LaunchTrigger;
+  readonly again: RunDetail | undefined;
 }): React.JSX.Element {
+  const { again } = props;
   const { identifier, inputs } = props.trigger;
   const { t } = useTranslation('workflows');
-  const { formRef, fields, read, refuse, isSaid } = useInputsForm(inputs);
+  const dateText = useDateText();
+  const { formRef, fields, read, refuse, isSaid } = useInputsForm(inputs, again?.triggerOutput);
   const launch = useLaunch(props.workflow, identifier);
 
   function submit(event: SubmitEvent<HTMLFormElement>): void {
@@ -65,6 +56,11 @@ function LaunchForm(props: {
 
   return (
     <form ref={formRef} noValidate className="flex max-w-xl flex-col gap-5" onSubmit={submit}>
+      {again !== undefined && (
+        <p className="text-sm text-muted-foreground">
+          {t('again.values', { date: dateText(again.createdAt) })}
+        </p>
+      )}
       {fields}
       {launch.isError && !isSaid(launch.error) && <LaunchFailure error={launch.error} />}
       <Button type="submit" className="self-start" disabled={launch.isPending}>
@@ -124,6 +120,8 @@ export function LaunchSection(props: {
   readonly workflow: string;
   readonly workflowTitle: string;
   readonly trigger: LaunchTrigger;
+  /** The form starts with its values. */
+  readonly again: RunDetail | undefined;
 }): React.JSX.Element {
   const { workflow, trigger } = props;
   const { t } = useTranslation('workflows');
@@ -140,7 +138,7 @@ export function LaunchSection(props: {
           title={trigger.title ?? props.workflowTitle}
         />
       ) : (
-        <LaunchForm workflow={workflow} trigger={trigger} />
+        <LaunchForm workflow={workflow} trigger={trigger} again={props.again} />
       )}
     </section>
   );

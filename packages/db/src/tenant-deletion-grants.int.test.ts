@@ -66,9 +66,10 @@ const NON_PURGE_ROLES = [
 
 /**
  * The tenant's tables `tayzu_purge` deletes from, named one by one (task 2.2;
- * the last nineteen are 047's, migration `0020`, 012's, migration `0024`, 013's,
+ * the last twenty are 047's, migration `0020`, 012's, migration `0024`, 013's,
  * migration `0025`, 004's,
- * migration `0021`, 006's, migration `0022`, and 055's, migration `0023`).
+ * migration `0021`, 006's, migration `0022`, 055's, migration `0023`, and 007's,
+ * migration `0026`).
  */
 const TENANT_TABLES = [
   'catalog_blueprint',
@@ -89,6 +90,7 @@ const TENANT_TABLES = [
   'integration',
   'integration_run',
   'integration_entity',
+  'workflow_node_log',
   'workflow_response',
   'workflow_node_run',
   'workflow_run',
@@ -106,6 +108,7 @@ type TenantTable = (typeof TENANT_TABLES)[number];
  * that cascade from another one before it, so that each delete is counted.
  */
 const DELETE_ORDER: readonly TenantTable[] = [
+  'workflow_node_log',
   'workflow_response',
   'workflow_node_run',
   'workflow_run',
@@ -154,6 +157,7 @@ const SEEDED: Record<TenantTable, number> = {
   integration: 1,
   integration_run: 2,
   integration_entity: 1,
+  workflow_node_log: 1,
   workflow_response: 1,
   workflow_node_run: 1,
   workflow_run: 1,
@@ -476,6 +480,11 @@ async function seedTenantData(tenantId: string): Promise<void> {
         `insert into workflow_node_run (id, tenant_id, run_id, node, state, started_at)
          values ($3, $1, $2, 'call', 'waiting', now())`,
         [runId, nodeRunId],
+      ],
+      [
+        `insert into workflow_node_log (tenant_id, node_run_id, seq, received_at, content)
+         values ($1, $2, 1, now(), '["line"]'::jsonb)`,
+        [nodeRunId],
       ],
       [
         `insert into workflow_response

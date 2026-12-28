@@ -3,8 +3,9 @@
  * (D2), from its own data, so it is the same for everybody who may see the entity. No change
  * event is written.
  */
+import { entityViewCheck } from './entity-view.js';
 import { trace } from '@opentelemetry/api';
-import { type CerbosClient, RESOURCE_KINDS } from '@tayzu/authz';
+import type { CerbosClient } from '@tayzu/authz';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Pool } from 'pg';
 import { uuidv7 } from 'uuidv7';
@@ -62,13 +63,11 @@ import {
   type ScorecardRow,
 } from '../persistence/scorecards-repository.js';
 import { callerMay, callerMayEach } from './caller-may.js';
-import { loadEntityAuthzAttributes } from './entity-authz-attributes.js';
 import { planEntityList } from './entity-list-plan.js';
 import { loadFilterBlueprint } from './filter-blueprints.js';
 import {
   defineCatalogOperation,
   inputString,
-  maskUserIdentifier,
   PLAN_AUTHORIZED,
   type CatalogMutationAudit,
   type MutationKind,
@@ -636,18 +635,7 @@ export function createScorecardService({
     pool,
     authz,
     statementTimeoutMs,
-    loadAttributes: ({ ctx, client, input }) =>
-      loadEntityAuthzAttributes({
-        ctx,
-        client,
-        input: { blueprint: input.blueprint, identifier: input.entity },
-      }),
-    authorization: ({ input }) => ({
-      kind: RESOURCE_KINDS.catalogEntity,
-      action: 'view',
-      resourceId: maskUserIdentifier(inputString(input, 'blueprint'), inputString(input, 'entity')),
-      attributes: { blueprintId: inputString(input, 'blueprint') },
-    }),
+    ...entityViewCheck,
     handler: async ({ ctx, client, input }) => {
       const tx = drizzle(client);
       const { entity } = input;

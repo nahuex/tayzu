@@ -378,6 +378,8 @@ describe('the runs', () => {
       asks: null,
       responses: [],
       calledRun: null,
+      links: [],
+      entity: null,
     };
     const startedAt = expect.any(String) as string;
     expect(detail.nodes).toEqual([

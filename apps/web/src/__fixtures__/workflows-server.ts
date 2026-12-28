@@ -1,6 +1,7 @@
 /**
  * The fake API of `catalog-app.tsx` with workflows, their runs and their secrets, for the tests of
- * 006 tasks 11.1 to 11.5 (design D12 and D14) and of 055 tasks 7.3 and 7.4 (design D8).
+ * 006 tasks 11.1 to 11.5 (design D12 and D14), of 055 tasks 7.3 and 7.4 (design D8) and of 007 tasks
+ * 7.2 to 7.4 (design D3 and D9).
  *
  * Every answer goes through the contract, so it cannot drift. It answers as the API does: to write a
  * workflow or a secret needs a verification, and a member gets no `management` and no definition. No
@@ -21,6 +22,8 @@ export type TriggerFixture = Summary['triggers'][number];
 export type InputFixture = TriggerFixture['inputs'][number];
 export type RunFixture = Awaited<ReturnType<Workflows['getRun']>>;
 export type NodeFixture = RunFixture['nodes'][number];
+export type LogLineFixture = Awaited<ReturnType<Workflows['listRunLogs']>>['items'][number];
+export type EntityRunFixture = Awaited<ReturnType<Workflows['listEntityRuns']>>['items'][number];
 export type WaitingFixture = Awaited<
   ReturnType<WorkflowsContractClient['workflowInputs']['list']>
 >['items'][number];
@@ -68,6 +71,10 @@ export const ROUTES = {
   run: 'POST /v1/workflows/deploy/runs',
   listRuns: 'GET /v1/workflow-runs',
   getRun: 'GET /v1/workflow-runs/run-1',
+  cancelRun: 'POST /v1/workflow-runs/run-1/cancellation',
+  retryRun: 'POST /v1/workflow-runs/run-1/attempts',
+  listLogs: 'GET /v1/workflow-runs/run-1/logs',
+  entityRuns: 'GET /v1/blueprints/service/entities/checkout/workflow-runs',
   listInputs: 'GET /v1/workflow-inputs',
   respond: 'POST /v1/workflow-inputs/input-1/responses',
   listSecrets: 'GET /v1/workflow-secrets',
@@ -143,6 +150,21 @@ export function nodeFixture(change: Partial<NodeFixture> = {}): NodeFixture {
     asks: null,
     responses: [],
     calledRun: null,
+    links: [],
+    entity: null,
+    ...change,
+  };
+}
+
+/** A line that the receiver of `notify` sent in its first try. */
+export function logLineFixture(change: Partial<LogLineFixture> = {}): LogLineFixture {
+  return {
+    node: 'notify',
+    attempt: 1,
+    at: TIME,
+    level: 'INFO',
+    source: 'receiver',
+    message: 'Cloning the template',
     ...change,
   };
 }
@@ -188,6 +210,11 @@ export function runFixture(change: Partial<RunFixture> = {}): RunFixture {
     triggerOutput: {},
     unknownCause: false,
     calledBy: null,
+    cancelRequestedAt: null,
+    cancelledBy: null,
+    canCancel: false,
+    retries: 0,
+    retry: null,
     nodes: [],
     ...change,
   };
@@ -220,6 +247,10 @@ export const BROKEN: Failure = { status: 500, code: 'INTERNAL_SERVER_ERROR' };
 /** The step ended, or the caller answered it before. */
 export const CLOSED: Failure = { status: 409, code: 'WORKFLOW_INPUT_CLOSED' };
 
+/** The run ended before it was cancelled. */
+export const ENDED: Failure = { status: 409, code: 'WORKFLOW_RUN_ENDED' };
+export const NOT_RETRYABLE: Failure = { status: 409, code: 'WORKFLOW_RUN_NOT_RETRYABLE' };
+
 const STEP_UP: Failure = { status: 403, code: 'AUTH_STEP_UP_REQUIRED' };
 
 function answer(status: number, body: unknown): Response {
@@ -240,6 +271,8 @@ const outputs = {
   run: workflowsContract.workflows.run['~orpc'].outputSchema,
   runs: workflowsContract.workflows.listRuns['~orpc'].outputSchema,
   runDetail: workflowsContract.workflows.getRun['~orpc'].outputSchema,
+  logs: workflowsContract.workflows.listRunLogs['~orpc'].outputSchema,
+  entityRuns: workflowsContract.workflows.listEntityRuns['~orpc'].outputSchema,
   inputs: workflowsContract.workflowInputs.list['~orpc'].outputSchema,
   response: workflowsContract.workflowInputs.respond['~orpc'].outputSchema,
   secrets: workflowsContract.workflowSecrets.list['~orpc'].outputSchema,
@@ -269,7 +302,32 @@ function page<Item>(items: readonly Item[], search: URLSearchParams, size: numbe
 }
 
 /** What only the detail of a run has. */
-const DETAIL_KEYS = new Set(['triggerOutput', 'unknownCause', 'calledBy', 'nodes']);
+const DETAIL_KEYS = new Set([
+  'triggerOutput',
+  'unknownCause',
+  'calledBy',
+  'cancelledBy',
+  'canCancel',
+  'retry',
+  'nodes',
+]);
+
+const ENDED_STATES: ReadonlySet<string> = new Set(['succeeded', 'failed', 'cancelled']);
+
+/** Whether the filters of the list take `run`. */
+function isWanted(run: RunFixture, search: URLSearchParams): boolean {
+  const is = (key: string, value: string): boolean => (search.get(key) ?? value) === value;
+  const created = Date.parse(run.createdAt);
+  const [from, to] = [search.get('from'), search.get('to')];
+  return (
+    is('workflow', run.workflow) &&
+    is('state', run.state) &&
+    is('triggerType', run.triggerType) &&
+    (search.get('mine') !== 'true' || run.launchedBy?.id === 'u_1') &&
+    (from === null || created >= Date.parse(from)) &&
+    (to === null || created < Date.parse(to))
+  );
+}
 
 export function createWorkflowsServer(
   options: {
@@ -277,6 +335,10 @@ export function createWorkflowsServer(
     readonly workflows?: readonly WorkflowFixture[];
     /** The newest first. */
     readonly runs?: readonly RunFixture[];
+    /** The lines of every run, the oldest first. */
+    readonly logs?: readonly LogLineFixture[];
+    /** The runs that changed `checkout`. */
+    readonly entityRuns?: readonly EntityRunFixture[];
     /** What waits for the caller, the oldest first. */
     readonly waiting?: readonly WaitingFixture[];
     /** An answer of the caller is enough for the run to go on. */
@@ -297,6 +359,7 @@ export function createWorkflowsServer(
   let workflows = [...(options.workflows ?? [workflowFixture()])];
   let runs = [...(options.runs ?? [])];
   let waiting = [...(options.waiting ?? [])];
+  let logs = [...(options.logs ?? [])];
   let secrets = (options.secrets ?? []).map(secretFixture);
   let signingKey = options.signingKey ?? null;
   let verified = options.verified ?? true;
@@ -352,9 +415,55 @@ export function createWorkflowsServer(
   }
 
   function listRuns(search: URLSearchParams): Response {
-    const only = search.get('workflow');
-    const found = runs.filter(({ workflow }) => only === null || workflow === only);
+    const found = runs.filter((run) => isWanted(run, search));
     return answerAs('runs', page(found.map(runSummary), search, pageCap));
+  }
+
+  /** The cursor says how many lines were given. */
+  function listLogs(search: URLSearchParams): Response {
+    const { items } = page(logs, search, pageCap);
+    const given = Number(search.get('cursor') ?? 0) + items.length;
+    const cursor = given === 0 ? null : String(given);
+    return answerAs('logs', { items, cursor, hasMore: given < logs.length });
+  }
+
+  function change(run: RunFixture, next: Partial<RunFixture>): Response {
+    const changed = { ...run, ...next };
+    runs = runs.map((item) => (item === run ? changed : item));
+    return answerAs('run', runSummary(changed));
+  }
+
+  /** At once, or, while a step is under way, when `setRun` says it. */
+  function cancel(run: RunFixture): Response {
+    if (ENDED_STATES.has(run.state)) return failed(ENDED);
+    const asked = {
+      canCancel: false,
+      cancelRequestedAt: TIME,
+      cancelledBy: { type: 'user', id: 'u_1', name: MIA.name },
+    };
+    if (run.state === 'running') return change(run, asked);
+    return change(run, { ...asked, state: 'cancelled', finishedAt: TIME });
+  }
+
+  function retry(run: RunFixture): Response {
+    if (run.retry?.refusal !== null) return failed(NOT_RETRYABLE);
+    return change(run, {
+      state: 'queued',
+      reason: null,
+      failedNode: null,
+      finishedAt: null,
+      retries: run.retries + 1,
+      retry: null,
+      canCancel: true,
+    });
+  }
+
+  function runRoute(id: string, part: string | undefined, search: URLSearchParams): Response {
+    const found = runs.find((run) => run.id === id);
+    if (found === undefined) return failed(NOT_FOUND);
+    if (part === 'logs') return listLogs(search);
+    if (part === 'cancellation') return cancel(found);
+    return part === 'attempts' ? retry(found) : answerAs('runDetail', found);
   }
 
   function launch(workflow: WorkflowFixture, { trigger, inputs }: Json): Response {
@@ -462,6 +571,8 @@ export function createWorkflowsServer(
         return verified ? create(body) : failed(STEP_UP);
       case ROUTES.listRuns:
         return listRuns(searchParams);
+      case ROUTES.entityRuns:
+        return answerAs('entityRuns', { items: options.entityRuns ?? [] });
       case ROUTES.listInputs:
         return answerAs('inputs', { items: waiting });
       case ROUTES.listSecrets:
@@ -477,11 +588,8 @@ export function createWorkflowsServer(
       default:
         break;
     }
-    const run = /^\/v1\/workflow-runs\/([^/]+)$/.exec(pathname)?.[1];
-    if (run !== undefined) {
-      const found = runs.find(({ id }) => id === run);
-      return found === undefined ? failed(NOT_FOUND) : answerAs('runDetail', found);
-    }
+    const run = /^\/v1\/workflow-runs\/([^/]+)(?:\/(logs|cancellation|attempts))?$/.exec(pathname);
+    if (run?.[1] !== undefined) return runRoute(run[1], run[2], searchParams);
     const asked = /^\/v1\/workflow-inputs\/([^/]+)\/responses$/.exec(pathname)?.[1];
     if (asked !== undefined) return answerInput(asked, body);
     const secret = /^\/v1\/workflow-secrets\/([^/]+)$/.exec(pathname)?.[1];
@@ -535,6 +643,10 @@ export function createWorkflowsServer(
     /** What the worker did with a run. */
     setRun(id: string, next: Partial<RunFixture>): void {
       runs = runs.map((run) => (run.id === id ? { ...run, ...next } : run));
+    },
+    /** What the receiver of a step said since then. */
+    addLogs(...lines: readonly LogLineFixture[]): void {
+      logs = [...logs, ...lines];
     },
     /** Someone else's change of the definition of `deploy`. */
     changeDefinition(definition: Record<string, unknown>): void {

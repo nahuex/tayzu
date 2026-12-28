@@ -131,7 +131,7 @@ function toWaitingInput(row: WaitingRow, names: Names): WaitingInput {
     inputs: toInputs(userInputs),
     buttons: buttons.map(({ identifier, label, variant }) => ({ identifier, label, variant })),
     launchedBy: launcher && toNamed(launcher, names),
-    unknownCause: isCauseUnknown(row.caused_by),
+    unknownCause: isCauseUnknown(row.caused_by, row.cause_unknown),
     waitingSince: row.started_at.toISOString(),
     deadline: row.deadline.toISOString(),
   };

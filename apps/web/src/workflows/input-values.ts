@@ -74,9 +74,8 @@ function textOf(value: unknown): string {
   return typeof value === 'number' || typeof value === 'boolean' ? String(value) : '';
 }
 
-/** What a control starts with: the default, or nothing. */
-export function startOf(input: LaunchInput): Draft {
-  const start = input.definition['default'];
+/** What a control has for `start`, or for nothing. */
+function draftOf(input: LaunchInput, start: unknown): Draft {
   const items: readonly unknown[] = Array.isArray(start) ? start : [start];
   const texts = items.map(textOf).filter((text) => text !== '');
   switch (kindOf(input)) {
@@ -94,6 +93,9 @@ export function startOf(input: LaunchInput): Draft {
       return textOf(start);
   }
 }
+
+/** What a control starts with: the default, or nothing. */
+export const startOf = (input: LaunchInput): Draft => draftOf(input, input.definition['default']);
 
 const EMPTY: InputValue = { state: 'empty' };
 const INVALID: InputValue = { state: 'problem', problem: 'invalid' };
@@ -163,4 +165,31 @@ export function readInput(input: LaunchInput, draft: Draft): InputValue {
   return value.state === 'empty' && input.required
     ? { state: 'problem', problem: 'required' }
     : value;
+}
+
+/** A `datetime-local` has no seconds. */
+const withoutSeconds = (value: unknown): unknown =>
+  typeof value === 'string' ? value.slice(0, 'yyyy-mm-ddThh:mm'.length) : value;
+
+/** With the order of the names of an object, which nothing changes on the way. */
+const isSame = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * What a control starts with when there are values of another time: the one of its input, or nothing
+ * when it does not fit it any more.
+ */
+export function startFrom(input: LaunchInput, values: unknown): Draft {
+  const name = input.identifier;
+  if (typeof values !== 'object' || values === null || !Object.hasOwn(values, name)) {
+    return startOf(input);
+  }
+  const value = (values as Readonly<Record<string, unknown>>)[name];
+  const draft = draftOf(input, value);
+  const result = read(input, draft);
+  if (result.state !== 'value') return draftOf(input, undefined);
+  const isTime = kindOf(input) === 'date-time';
+  const fits = isTime
+    ? isSame(withoutSeconds(result.value), withoutSeconds(value))
+    : isSame(result.value, value);
+  return fits ? draft : draftOf(input, undefined);
 }

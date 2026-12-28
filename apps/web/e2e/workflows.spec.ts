@@ -4,7 +4,8 @@
  * fails on a CSP violation, a console error, an undeclared error answer or a request to another
  * origin). The API and the worker are the real ones, and a webhook reaches a receiver of the stack.
  *
- * 055 task 7.5 (design D8) adds what waits for a person, and a workflow that calls another one.
+ * 055 task 7.5 (design D8) adds what waits for a person, and a workflow that calls another one, and
+ * 007 task 7.5 (design D1 to D4 and D9) what is done with a run, and what a job says.
  *
  * The accessibility of the pages is in `a11y.spec.ts`. Here the administrator has just signed in
  * with a code, which is the verification that a secret, the signing key and a definition need.
@@ -186,6 +187,155 @@ test.describe('a member and an administrator', () => {
     await expectEntity(page, blueprint, name, `Service ${name}`);
     await expect(page.getByRole('main').getByText(address, { exact: true })).toBeVisible();
     await expect(page.getByRole('main').getByText('gold', { exact: true })).toBeVisible();
+  });
+});
+
+/** Asks `label`, and answers yes. */
+async function confirm(page: Page, label: string): Promise<void> {
+  await page.getByRole('main').getByRole('button', { name: label, exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('button', { name: label, exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+}
+
+test.describe('a member who manages a run', () => {
+  test.use({ signInBudget: 2 });
+
+  test('A job says what it does and fails, its launcher tries again, and cancels another run', async ({
+    page,
+    seed,
+  }) => {
+    test.setTimeout(240_000);
+    const { admin, member } = seed.tenants.customization.users;
+
+    // GIVEN a workflow with a job, which has a secret
+    await continueAsJustVerified(page, admin);
+    const secret = await addSecret(page);
+    const jobPath = `/jobs/${randomUUID()}`;
+    const definition = inOrder(uniqueName('job'), uniqueName('Run a job'), [
+      {
+        identifier: 'form',
+        title: 'New job',
+        config: {
+          type: 'SELF_SERVE_TRIGGER',
+          published: true,
+          userInputs: { properties: { name: { type: 'string', title: 'Job name' } } },
+          permissions: { roles: ['member'] },
+        },
+      },
+      {
+        identifier: 'job',
+        title: 'Do the job',
+        config: {
+          type: 'WEBHOOK',
+          url: `https://${RECEIVER_HOST}${jobPath}`,
+          headers: { 'x-job-token': `{{ .secrets.${secret.name} }}` },
+          body: {
+            callbackUrl: '{{ .workflowNodeRun.callbackUrl }}',
+            callbackToken: '{{ .workflowNodeRun.callbackToken }}',
+          },
+          synchronized: false,
+          timeoutMinutes: 10,
+          links: [`https://${RECEIVER_HOST}/dashboard`],
+          verbose: true,
+        },
+      },
+    ]);
+    await createWorkflow(page, definition);
+    await continueAs(page, member);
+
+    const start = async (name: string): Promise<string> => {
+      await page.goto(workflowPath(definition));
+      await page.getByLabel('Job name', { exact: true }).fill(name);
+      const path = await launch(page);
+      await expectRunState(page, 'Waiting');
+      return path;
+    };
+    /** Where the last request says that its report goes. */
+    const lastJob = async (count: number) => {
+      const requests = await receivedAt(jobPath);
+      expect(requests).toHaveLength(count);
+      const request = requests.at(-1);
+      if (request === undefined) throw new Error('The receiver got nothing.');
+      const { callbackUrl, callbackToken } = JSON.parse(request.body) as Record<string, string>;
+      if (callbackUrl === undefined || callbackToken === undefined) throw new Error('No token.');
+      return { url: callbackUrl, token: callbackToken, id: request.headers['webhook-id'] };
+    };
+
+    // WHEN the job says something, with its secret in it, and fails
+    const failedRun = await start('first');
+    const first = await lastJob(1);
+    const address = `https://${RECEIVER_HOST}/runs/${randomUUID()}`;
+    const logs = [
+      { level: 'INFO', message: 'Cloning the template' },
+      { level: 'ERROR', message: `Denied for ${secret.value}` },
+    ];
+    const said = { url: `${first.url}/logs`, token: first.token };
+    expect(await sendReport({ ...said, report: { logs, links: [address] } })).toBe(202);
+    expect(await sendReport({ ...first, report: { status: 'FAILED' } })).toBe(202);
+    await expectRunState(page, 'Failed');
+
+    // THEN the page has the links and the lines, and the secret is nowhere
+    const step = stepOf(page, 'Do the job');
+    for (const link of [`https://${RECEIVER_HOST}/dashboard`, address]) {
+      // The worker hides the secrets some seconds later.
+      await expect(async () => {
+        await page.reload();
+        await expect(step.getByRole('link', { name: link, exact: true })).toHaveAttribute(
+          'href',
+          link,
+        );
+      }).toPass({ timeout: RUN_TIMEOUT_MS });
+    }
+    await step.locator('summary').filter({ hasText: 'Log' }).click();
+    const lines = step.getByRole('list', { name: 'Log', exact: true }).getByRole('listitem');
+    await expect(lines.filter({ hasText: 'Cloning the template' })).toHaveCount(1);
+    await expect(lines.filter({ hasText: `POST to ${RECEIVER_HOST}` })).toHaveCount(1);
+    await step.getByRole('searchbox', { name: 'Search in the log' }).fill('denied');
+    await expect(lines).toHaveCount(1);
+    await expect(lines).toContainText('Denied for ***');
+    const answer = await apiGet(page, `/v1${failedRun}/logs`);
+    expect(answer.status).toBe(200);
+    for (const text of [await page.content(), JSON.stringify(answer.body)]) {
+      expect(text.includes(secret.value), 'the secret is there').toBe(false);
+    }
+
+    // WHEN its launcher tries again, and the job ends well
+    await page.reload();
+    await confirm(page, 'Try again');
+    await expectRunState(page, 'Waiting');
+    const second = await lastJob(2);
+    expect(second.id).not.toBe(first.id);
+    expect(await sendReport({ ...first, report: { status: 'SUCCESS' } })).toBe(409);
+    expect(await sendReport({ ...second, report: { status: 'SUCCESS' } })).toBe(202);
+
+    // THEN it is the same run, with both tries
+    await expectRunState(page, 'Succeeded');
+    expect(new URL(page.url()).pathname).toBe(failedRun);
+    await expect(page.getByText('Tried again once', { exact: true })).toBeVisible();
+    await step.locator('summary').filter({ hasText: '1 earlier try' }).click();
+    await expect(step).toContainText('The receiver reported that it failed.');
+
+    // WHEN they run it again, and cancel that one
+    await page.getByRole('main').getByRole('link', { name: 'Run again', exact: true }).click();
+    await expect(page.getByLabel('Job name', { exact: true })).toHaveValue('first');
+    await launch(page);
+    await expectRunState(page, 'Waiting');
+    const third = await lastJob(3);
+    await confirm(page, 'Cancel the run');
+
+    // THEN nothing goes on with it
+    await expectRunState(page, 'Cancelled');
+    await expect(page.getByText(`Cancelled by ${member.name}`, { exact: true })).toBeVisible();
+    expect(await sendReport({ ...third, report: { status: 'SUCCESS' } })).toBe(409);
+
+    // And it is found by its state.
+    await page.goto(workflowPath(definition));
+    const runs = page.getByRole('list', { name: 'Runs', exact: true }).getByRole('listitem');
+    await expect(runs).toHaveCount(2);
+    await page.getByLabel('State', { exact: true }).selectOption({ label: 'Cancelled' });
+    await expect(runs).toHaveCount(1);
+    await expect(page).toHaveURL((url) => url.searchParams.get('state') === 'cancelled');
   });
 });
 

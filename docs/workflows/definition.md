@@ -137,7 +137,7 @@ one gets, with templates over the nodes of this one.
 ```
 
 **`WORKFLOW_RUN_CONCLUDED_TRIGGER`**: a run of another workflow ended. It has the
-`workflowIdentifier`, and `results`, with `SUCCESS`, `FAILED` or both. It gives `workflowRun`,
+`workflowIdentifier`, and `results`, with one or more of `SUCCESS`, `FAILED` and `CANCELLED`. It gives `workflowRun`,
 with `identifier`, `workflowIdentifier`, `status` and `result`. It starts some seconds after
 the end, once for each run. A run that is refused for its [chain](#limits) starts nothing.
 
@@ -189,6 +189,8 @@ the ones that deny**: `!=` over an empty property is a refusal. Whoever is refus
 | `synchronized`   | `true` when it is not there: the answer has 10 seconds, and a status from 200 to 299 is a success. With `false`, 5 seconds to accept it, and then the run waits for a [report](webhooks.md#report-the-end) |
 | `timeoutMinutes` | How long it waits for the report: 1,440 (a day) when it is not there, and up to 43,200 (30 days)                                                                                                           |
 | `onTimeout`      | When no report came: `fail`, or `continue`                                                                                                                                                                 |
+| `links`          | Up to three `https` addresses for the page of the run, such as the one of the job. Templates, with `.result` as the output of the node, and with no secret and no token of the callback                    |
+| `verbose`        | With `true`, the [log](webhooks.md#say-what-it-does) of the step says the method, the host, the status and the time of the request                                                                         |
 | `onFailure`      | `terminate` ends the run. With `continue` the next nodes execute, and the output has `error.reason`                                                                                                        |
 
 **`UPSERT_ENTITY`** creates or updates an entity of `blueprintIdentifier`. Its `mapping` has

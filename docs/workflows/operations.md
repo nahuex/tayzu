@@ -11,6 +11,41 @@ What each state means, what to do, and what alerts.
 | Waiting          | `waiting`   | Only people, reports or other runs are missing. It holds no worker       |
 | Completed        | `succeeded` | Nothing is left to do. A node with `onFailure: continue` can have failed |
 | Not completed    | `failed`    | A node ended it. `reason` and `failedNode` say why                       |
+| Cancelled        | `cancelled` | Somebody cancelled it                                                    |
+
+## To cancel a run
+
+"Cancel the run" is in its page, for who launched it and for administrators. A run that waits
+ends at once. When a worker is doing a step, that step ends and no other one starts: until then
+the page says "Cancelling". The runs that it called are cancelled too, and the ones that
+follow its end start only if they follow `CANCELLED`.
+
+What was sent or written stays. Tayzu does not tell the other system, so stop the job there
+too.
+
+## To try it again
+
+"Try again" is in the page of a run that failed. It is the same run: only the step that failed,
+and the ones that were open, are repeated. An approval that somebody gave stays, and who tries
+it again cannot give the ones that are left.
+
+It is not possible when:
+
+| What the page says                  | What to do                                                      |
+| ----------------------------------- | --------------------------------------------------------------- |
+| The workflow has a newer version    | "Run again", which launches the new one with the same values    |
+| What started it is not published    | Publish its trigger                                             |
+| It was tried too many times         | It was 10 times. Look for the cause, and then "Run again"       |
+| It ended more than 7 days ago       | "Run again"                                                     |
+| Another run called this one         | Try that one again. It calls this workflow from the start       |
+| A run that it started has not ended | Wait for it, or cancel it                                       |
+| It cannot be tried again            | Its workflows go in a circle, or its definition is not accepted |
+
+**A request can go out twice** when nobody knows if the last one arrived. The page names those
+steps. See [The same request twice](webhooks.md#the-same-request-twice).
+
+"Run again" is for a run of a form that ended. It opens the form with the values of that run,
+and launches a new one. A value that does not fit the form of today is empty.
 
 ## Reasons
 
@@ -27,8 +62,9 @@ Of a request:
 | `http_status`        | The answer was not from 200 to 299. Its status and its body are in the output                                                             |
 | `timeout`            | No report came in time. Look at the job in the other system, and at `timeoutMinutes`                                                      |
 | `reported_failure`   | The receiver reported `FAILED`. Its output says why                                                                                       |
-| `interrupted`        | The worker stopped while the request was going out. Look in the other system if it arrived before you launch it again                     |
+| `interrupted`        | The worker stopped while the request was going out. Look in the other system if it arrived before you try it again                        |
 | `secret_not_found`   | The secret was deleted after the save                                                                                                     |
+| `secret_changed`     | The secret was changed while the step waited, so it could not be hidden in the report. Try it again: the job gets a new request           |
 | `secret_not_opened`  | The secret was locked with a key that the worker does not have. See [Keys of the workflows](../security/secrets.md#keys-of-the-workflows) |
 
 Of an entity:
@@ -52,6 +88,7 @@ Of an approval, or of another workflow:
 | `workflow_failed`        | The other run failed. Its page says why                                                            |
 | `queue_full`             | 1,000 runs waited to start, or 5,000 waited for something                                          |
 | `run_ended`              | Another node ended the run while this one waited                                                   |
+| `run_cancelled`          | Somebody cancelled the run                                                                         |
 
 Of the workflow:
 
@@ -85,6 +122,14 @@ container has 1 GiB. Give it more memory before you raise `EVALUATIONS_AT_ONCE`.
 
 Nobody can answer for somebody else. If nobody is left who can, wait for its time, or correct
 the workflow and launch it again.
+
+## When the log of a step is empty
+
+1. Does the receiver send it? Only a webhook has a log, with `"verbose": true` or with what its
+   [receiver says](webhooks.md#say-what-it-does).
+2. Is the worker running? It hides the secrets, and before that nobody sees the lines.
+3. Does a line of Tayzu say that it deleted them? A secret of the step was deleted or changed
+   after the step started. Look for `workflows.logs_dropped`: it has the reason and how many.
 
 ## When an event starts nothing
 
@@ -126,16 +171,18 @@ To stop them all, stop `tayzu-workflows-worker`. Everything waits.
 
 ## Telemetry
 
-| Kind          | Names                                                                                                                                                                                           |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Spans         | `workflows.<operation>`, `workflowInputs.<operation>`, `workflowSecrets.<operation>`, `workflows.run.execute`, `workflows.conclude`, `workflows.node`, `workflows.events`, `workflows.callback` |
-| Metrics       | `tayzu.workflows.runs`, `.run.duration`, `.nodes`, `.queue.age`, `.webhook.requests`, `.responses`                                                                                              |
-| Logs          | `workflows.run_failed`, `workflows.events_skipped`, `workflows.chain_too_long`, `workflows.callback_rejected`, `workflows.internal_error`                                                       |
-| Security logs | `catalog.security.workflow_changed`, `_deleted`, `_launched`, `_input_answered`, `_secret_set`, `_secret_deleted`, `_signing_key_rotated`, `_address_refused`                                   |
+| Kind          | Names                                                                                                                                                                                                             |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Spans         | `workflows.<operation>`, `workflowInputs.<operation>`, `workflowSecrets.<operation>`, `workflows.run.execute`, `workflows.conclude`, `workflows.node`, `workflows.events`, `workflows.logs`, `workflows.callback` |
+| Metrics       | `tayzu.workflows.runs`, `.run.duration`, `.nodes`, `.queue.age`, `.webhook.requests`, `.responses`, `.log.lines`                                                                                                  |
+| Logs          | `workflows.run_failed`, `workflows.events_skipped`, `workflows.chain_too_long`, `workflows.callback_rejected`, `workflows.logs_dropped`, `workflows.internal_error`                                               |
+| Security logs | `catalog.security.workflow_changed`, `_deleted`, `_launched`, `_run_cancelled`, `_run_retried`, `_input_answered`, `_secret_set`, `_secret_deleted`, `_signing_key_rotated`, `_address_refused`                   |
 
 `tayzu.workflows.webhook.requests` has the class of the status (`2xx`), or
 `refused_address`, `timeout`, `network` or `too_large`. A run keeps the trace of who
 launched it, and the receiver gets it in `traceparent`.
+A run that is tried again counts once for each time that it ends, and its duration is from
+when it was created.
 
-None of them has an address, an input, an output, a title or an expression. The worker
+None of them has a line of a log, a link, an address, an input, an output, a title or an expression. The worker
 makes no automatic span of a request that goes out, because it would have its address.

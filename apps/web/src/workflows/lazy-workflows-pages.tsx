@@ -4,6 +4,8 @@ import { lazyPage } from '../settings/lazy-page.js';
 
 const load = () => import('./workflows-pages.js');
 
+/** A tab of the page of an entity. */
+export const EntityRuns = lazyPage(async () => (await load()).EntityRuns);
 export const WorkflowsPage = lazyPage(async () => (await load()).WorkflowsPage);
 export const WorkflowPage = lazyPage(async () => (await load()).WorkflowPage);
 export const WorkflowRunPage = lazyPage(async () => (await load()).WorkflowRunPage);

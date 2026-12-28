@@ -615,6 +615,30 @@ describe('9.3 chains', () => {
     ]);
   });
 
+  it('a run that a run with an unknown cause started has it unknown too (007 design D2)', async () => {
+    const tenantId = await world.tenant();
+    const writer = await world.db.workflow({ tenantId, identifier: 'writer' });
+    await world.publish(tenantId, [onEvent('changed')]);
+    const definition = parseDefinition(startedBy(onEvent('changed')));
+    for (const isUnknown of [true, false]) {
+      const runId = await runAt(writer, 0);
+      await world.db.owner.query(
+        `update workflow_run set cause_unknown = $2, caused_by = '[{"type":"user","id":"u-1"}]'
+          where id = $1`,
+        [runId, isUnknown],
+      );
+      const by = workflowPrincipal({ tenantId, workflow: 'writer', runId, definition });
+      await world.change(tenantId, { tier: `unknown-${String(isUnknown)}` }, { by });
+    }
+
+    await readAll(tenantId);
+
+    expect(await world.runsOf(tenantId)).toMatchObject([
+      { chain: 1, cause_unknown: true },
+      { chain: 1, cause_unknown: false },
+    ]);
+  });
+
   it('a person whose id looks like a run starts a chain of their own', async () => {
     const tenantId = await world.tenant();
     const target = await world.publish(tenantId, [onEvent('changed')]);

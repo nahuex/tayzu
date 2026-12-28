@@ -26,11 +26,14 @@ export function createSecretReader({ pool, keys }: SecretReaderOptions): SecretR
     tenantId: string,
     kind: SecretPlace['kind'],
     names: readonly string[],
+    since?: Date,
   ): Promise<ReadonlyMap<string, string>> {
     if (names.length === 0) return new Map();
     return withTenantTransaction(pool, { tenantId }, async (client) => {
       const opened = new Map<string, string>();
       for (const row of await selectLocked(client, { tenantId, kind, names })) {
+        // What was sent had another value, and nobody has it to look for it.
+        if (since !== undefined && row.updatedAt >= since) throw new NodeFailure('secret_changed');
         const place = { tenantId, kind, name: row.name };
         opened.set(row.name, openOne(place, row));
         const relocked = relockSecret(place, row, keys);
@@ -50,8 +53,8 @@ export function createSecretReader({ pool, keys }: SecretReaderOptions): SecretR
   }
 
   return {
-    async open(tenantId, names) {
-      const opened = await openAll(tenantId, 'secret', names);
+    async open(tenantId, names, since) {
+      const opened = await openAll(tenantId, 'secret', names, since);
       if (names.some((name) => !opened.has(name))) throw new NodeFailure('secret_not_found');
       return opened;
     },

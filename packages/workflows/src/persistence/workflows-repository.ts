@@ -6,7 +6,8 @@ import type { PoolClient } from './database.js';
 
 type Actor = CatalogContext['actor'];
 
-export type TriggerType = 'manual' | 'event' | 'schedule' | 'workflow' | 'run';
+export const TRIGGER_TYPES = ['manual', 'event', 'schedule', 'workflow', 'run'] as const;
+export type TriggerType = (typeof TRIGGER_TYPES)[number];
 
 /** A workflow with the definition of its current version. */
 export interface WorkflowRow {

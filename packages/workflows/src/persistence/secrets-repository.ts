@@ -45,6 +45,10 @@ export async function countOtherSecrets(
   return rows[0]?.count ?? 0;
 }
 
+/**
+ * The time is the one of the row and not the one of the transaction, which can wait before it: a
+ * step that started meanwhile has the value of before (007 design D4).
+ */
 export async function saveSecret(
   client: PoolClient,
   { tenantId, kind, name }: SecretPlace,
@@ -54,10 +58,11 @@ export async function saveSecret(
   const { rows } = await client.query<SecretRow>(
     `insert into workflow_secret (tenant_id, kind, name, key_id, wrapped_key, nonce, ciphertext,
        created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
-     values ($1, $2, $3, $4, $5, $6, $7, now(), $8, $9, now(), $8, $9)
+     select $1, $2, $3, $4, $5, $6, $7, clock.now, $8, $9, clock.now, $8, $9
+     from (select clock_timestamp() as now) as clock
      on conflict (tenant_id, kind, name) do update set key_id = excluded.key_id,
        wrapped_key = excluded.wrapped_key, nonce = excluded.nonce,
-       ciphertext = excluded.ciphertext, updated_at = excluded.updated_at,
+       ciphertext = excluded.ciphertext, updated_at = clock_timestamp(),
        updated_by_type = excluded.updated_by_type, updated_by_id = excluded.updated_by_id
      returning ${COLUMNS}`,
     [tenantId, kind, name, keyId, wrappedKey, nonce, ciphertext, actor.type, actor.id],
@@ -101,15 +106,20 @@ export async function selectPublishedWith(
 
 export interface LockedRow extends LockedSecret {
   readonly name: string;
+  /** When somebody wrote its value. */
+  readonly updatedAt: Date;
 }
 
+/** It waits for who is replacing one, and who replaces one waits for it. Always in one order. */
 export async function selectLocked(
   client: PoolClient,
   { tenantId, kind, names }: Omit<SecretPlace, 'name'> & { readonly names: readonly string[] },
 ): Promise<readonly LockedRow[]> {
   const { rows } = await client.query<LockedRow>(
-    `select name, key_id as "keyId", wrapped_key as "wrappedKey", nonce, ciphertext
-     from workflow_secret where tenant_id = $1 and kind = $2 and name = any($3::text[])`,
+    `select name, key_id as "keyId", wrapped_key as "wrappedKey", nonce, ciphertext,
+       updated_at as "updatedAt"
+     from workflow_secret where tenant_id = $1 and kind = $2 and name = any($3::text[])
+     order by name for no key update`,
     [tenantId, kind, names],
   );
   return rows;

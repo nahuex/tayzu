@@ -36,6 +36,8 @@ import {
 import { getOwnerPool, getTestDatabase } from './harness.js';
 
 const TAG = '0023_workflow_approvals';
+/** It goes down first in the scratch database: its table depends on a constraint of this one. */
+const NEXT_TAG = '0026_workflow_run_management';
 const RESPONSE = 'workflow_response';
 const WORKER: Actor = { role: 'workflows' };
 const DAY_MS = 86_400_000;
@@ -472,7 +474,7 @@ const read = (...path: string[]): Promise<string> =>
   readFile(join(MIGRATIONS_DIR, ...path), 'utf8');
 const upStatements = async (): Promise<string[]> =>
   (await read(`${TAG}.sql`)).split('--> statement-breakpoint');
-const downFile = (): Promise<string> => read('down', `${TAG}.down.sql`);
+const downFile = (tag = TAG): Promise<string> => read('down', `${tag}.down.sql`);
 
 describe(`the migration ${TAG} (055 task 2.1)`, () => {
   it('follows 0022 in the journal and in the snapshots', async () => {
@@ -488,13 +490,14 @@ describe(`the migration ${TAG} (055 task 2.1)`, () => {
     expect((await snapshot('0023')).prevId).toBe((await snapshot('0022')).id);
   });
 
-  // Each test leaves the scratch database migrated.
+  // Each test leaves the scratch database migrated up to this one.
   describe('on a private scratch database', () => {
     const ownerRole = `tayzu_test_owner_${randomUUID().replaceAll('-', '')}`;
     let scratch: Scratch;
 
     beforeAll(async () => {
       scratch = await createScratch('tayzu_approvals');
+      await scratch.pool.query(await downFile(NEXT_TAG));
     }, 120_000);
 
     afterAll(async () => {

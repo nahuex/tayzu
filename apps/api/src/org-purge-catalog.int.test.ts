@@ -26,7 +26,7 @@
  *   | 'catalog_scorecard' | 'catalog_scorecard_group'
  *   | 'catalog_rule_result' | 'catalog_rule_result_cursor' | 'catalog_rule_result_walk'
  *   | 'integration_event' | 'integration_entity' | 'integration_run' | 'integration'
- *   | 'workflow_response' | 'workflow_node_run' | 'workflow_run' | 'workflow_trigger' | 'workflow_version' | 'workflow'
+ *   | 'workflow_node_log' | 'workflow_response' | 'workflow_node_run' | 'workflow_run' | 'workflow_trigger' | 'workflow_version' | 'workflow'
  *   | 'workflow_event_cursor' | 'workflow_secret';
  * export interface PurgeCatalogOptions {
  *   // Failure seam (design "Failure seams ... after step 1"): awaited after the
@@ -143,6 +143,7 @@ const RESTRICT_EDGES: readonly (readonly [TenantTable, TenantTable])[] = [
   ['catalog_rule_result', 'catalog_scorecard'],
   ['catalog_rule_result_walk', 'catalog_scorecard'],
   ['catalog_scorecard', 'catalog_scorecard_group'],
+  ['workflow_node_log', 'workflow_node_run'],
   ['workflow_response', 'workflow_node_run'],
   ['workflow_node_run', 'workflow_run'],
   ['workflow_run', 'workflow_version'],

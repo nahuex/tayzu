@@ -1,7 +1,7 @@
 /**
  * Drizzle table definitions of the workflows (006 design D13). `drizzle.config.ts` of
  * `@tayzu/db` globs this file. What Drizzle cannot express is only in the migrations
- * `0022` and `0023`: the grants, `FORCE ROW LEVEL SECURITY` and the policies of the worker and the
+ * `0022`, `0023` and `0026`: the grants, `FORCE ROW LEVEL SECURITY` and the policies of the worker and the
  * purge.
  */
 import { sql, type SQL } from 'drizzle-orm';
@@ -187,6 +187,16 @@ export const workflowRun = pgTable(
     output: jsonb('output'),
     /** What depends on its end was done (055 design D4). */
     concluded: boolean('concluded').notNull().default(false),
+    /** Who asked to cancel it. Its worker reads that somebody did (007 design D1). */
+    cancelledByType: text('cancelled_by_type'),
+    cancelledById: text('cancelled_by_id'),
+    cancelRequestedAt: moment('cancel_requested_at'),
+    /** How many times it was tried again (007 design D2). */
+    retries: integer('retries').notNull().default(0),
+    lastRetryAt: moment('last_retry_at'),
+    firstFinishedAt: moment('first_finished_at'),
+    /** Nobody knew who caused it, before somebody tried it again. */
+    causeUnknown: boolean('cause_unknown').notNull().default(false),
   },
   (t) => [
     // FK target of `workflow_node_run`.
@@ -209,8 +219,17 @@ export const workflowRun = pgTable(
     check('workflow_run_trigger_type_check', triggerTypeCheck(t.triggerType)),
     check(
       'workflow_run_state_check',
-      sql`${t.state} in ('queued', 'running', 'waiting', 'succeeded', 'failed')`,
+      sql`${t.state} in ('queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled')`,
     ),
+    check(
+      'workflow_run_cancelled_by_check',
+      sql`(${t.cancelledByType} is null) = (${t.cancelRequestedAt} is null) and (${t.cancelledById} is null) = (${t.cancelRequestedAt} is null) and (${t.cancelledByType} is null or ${actorTypeCheck(t.cancelledByType)})`,
+    ),
+    check(
+      'workflow_run_cancelled_check',
+      sql`${t.state} <> 'cancelled' or ${t.cancelRequestedAt} is not null`,
+    ),
+    check('workflow_run_retries_check', sql`${t.retries} >= 0`),
     check(
       'workflow_run_launched_by_check',
       sql`(${t.launchedByType} is null) = (${t.launchedById} is null) and (${t.launchedByType} is null or ${actorTypeCheck(t.launchedByType)})`,
@@ -239,6 +258,7 @@ export const workflowRun = pgTable(
       .where(sql`${t.state} = 'waiting'`),
     index('workflow_run_history_idx').on(t.tenantId, t.workflowId, t.createdAt, t.id),
     index('workflow_run_recent_idx').on(t.tenantId, t.createdAt, t.id),
+    index('workflow_run_state_idx').on(t.tenantId, t.state, t.createdAt, t.id),
     index('workflow_run_launcher_idx').on(t.tenantId, t.launchedById, t.createdAt, t.id),
     index('workflow_run_finished_idx')
       .on(t.finishedAt)
@@ -273,6 +293,9 @@ export const workflowNodeRun = pgTable(
     finishedAt: moment('finished_at'),
     /** What it asks to people, and to whom (055 design D1). */
     asks: jsonb('asks'),
+    links: jsonb('links'),
+    /** The `webhook-id` of its request, which another try can repeat (007 design D2). */
+    webhookId: uuid('webhook_id'),
   },
   (t) => [
     // FK target of `workflow_response`.
@@ -291,6 +314,34 @@ export const workflowNodeRun = pgTable(
     index('workflow_node_run_asks_idx')
       .on(t.tenantId, t.startedAt)
       .where(sql`${t.state} = 'waiting' and ${t.asks} is not null`),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
+/** What a receiver says while it works, one row for each request (007 design D4). */
+export const workflowNodeLog = pgTable(
+  'workflow_node_log',
+  {
+    tenantId: text('tenant_id').notNull(),
+    nodeRunId: uuid('node_run_id').notNull(),
+    seq: integer('seq').notNull(),
+    receivedAt: moment('received_at').notNull(),
+    /** Its lines and links. No operation gives them until `shown`. */
+    content: jsonb('content').notNull(),
+    /** The worker hid the secrets. */
+    shown: boolean('shown').notNull().default(false),
+  },
+  (t) => [
+    primaryKey({ name: 'workflow_node_log_pk', columns: [t.tenantId, t.nodeRunId, t.seq] }),
+    foreignKey({
+      name: 'workflow_node_log_node_run_fk',
+      columns: [t.tenantId, t.nodeRunId],
+      foreignColumns: [workflowNodeRun.tenantId, workflowNodeRun.id],
+    }).onDelete('cascade'),
+    check('workflow_node_log_seq_check', sql`${t.seq} >= 1`),
+    index('workflow_node_log_hidden_idx')
+      .on(t.tenantId, t.nodeRunId)
+      .where(sql`not ${t.shown}`),
     tenantIsolationPolicy(t.tenantId),
   ],
 );

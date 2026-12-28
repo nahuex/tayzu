@@ -9,6 +9,12 @@ import { oc, type ContractRouterClient } from '@orpc/contract';
 import { markHighRisk, queryIntegerSchema } from '@tayzu/catalog/contract';
 import { z } from 'zod';
 
+/** In a query everything is a text. */
+const queryBooleanSchema = z.preprocess(
+  (raw) => (raw === 'true' ? true : raw === 'false' ? false : raw),
+  z.boolean(),
+);
+
 const triggerTypeSchema = z.enum(['manual', 'event', 'schedule', 'workflow', 'run']);
 
 const launchInputSchema = z.strictObject({
@@ -61,6 +67,8 @@ const personSchema = z.strictObject({ type: z.string(), id: z.string() });
 /** `name` is `null` for who is not a member now, and for a program. */
 const namedPersonSchema = personSchema.extend({ name: z.string().nullable() });
 
+const runStateSchema = z.enum(['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled']);
+
 const runSummarySchema = z.strictObject({
   id: z.string(),
   workflow: z.string(),
@@ -68,13 +76,17 @@ const runSummarySchema = z.strictObject({
   version: z.number().int(),
   trigger: z.string(),
   triggerType: triggerTypeSchema,
-  state: z.enum(['queued', 'running', 'waiting', 'succeeded', 'failed']),
+  state: runStateSchema,
   reason: z.string().nullable(),
   failedNode: z.string().nullable(),
   launchedBy: personSchema.nullable(),
   createdAt: z.string(),
   startedAt: z.string().nullable(),
   finishedAt: z.string().nullable(),
+  /** With `running`, its worker did not read it yet. */
+  cancelRequestedAt: z.string().nullable(),
+  /** How many times it was tried again. */
+  retries: z.number().int(),
 });
 
 const buttonSchema = z.strictObject({
@@ -120,6 +132,10 @@ const nodeRunSchema = z.strictObject({
   ),
   /** The run that it called. */
   calledRun: z.string().nullable(),
+  /** Only `https`. A person sees the whole address. */
+  links: z.array(z.string()),
+  /** The one that it wrote. */
+  entity: z.strictObject({ blueprint: z.string(), identifier: z.string() }).nullable(),
 });
 
 const runDetailSchema = runSummarySchema.extend({
@@ -128,6 +144,31 @@ const runDetailSchema = runSummarySchema.extend({
   unknownCause: z.boolean(),
   /** The run that called it. */
   calledBy: z.string().nullable(),
+  cancelledBy: namedPersonSchema.nullable(),
+  /** The caller may, and nobody did it yet. */
+  canCancel: z.boolean(),
+  /** Null when it did not fail, or the caller may not. */
+  retry: z
+    .strictObject({
+      /** Why it cannot be now, or null. */
+      refusal: z
+        .enum([
+          'not_failed',
+          'called_by_another',
+          'not_possible',
+          'old_version',
+          'not_published',
+          'too_many',
+          'too_late',
+          'not_concluded',
+          'called_run_open',
+        ])
+        .nullable(),
+      /** What it would do again. The receiver of a request can have it already. */
+      steps: z.array(z.strictObject({ node: z.string(), mayRepeatRequest: z.boolean() })),
+    })
+    .nullable(),
+  /** Every try of each step. */
   nodes: z.array(nodeRunSchema),
 });
 
@@ -157,6 +198,8 @@ const secretDatesSchema = z.strictObject({
 const secretSummarySchema = secretDatesSchema.extend({ name: z.string() });
 
 const secretInputSchema = z.strictObject({ name: z.string() });
+
+const runInputSchema = z.strictObject({ run: z.string() });
 
 const workflowInputSchema = z.strictObject({ workflow: z.string() });
 
@@ -196,6 +239,13 @@ export const workflowsContract = oc.router({
       .input(
         z.strictObject({
           workflow: z.string().optional(),
+          state: runStateSchema.optional(),
+          triggerType: triggerTypeSchema.optional(),
+          /** Only those that the caller launched. */
+          mine: queryBooleanSchema.optional(),
+          /** ISO 8601, of when they were created. `to` is not included. */
+          from: z.string().optional(),
+          to: z.string().optional(),
           pageSize: queryIntegerSchema.optional(),
           cursor: z.string().optional(),
         }),
@@ -203,8 +253,58 @@ export const workflowsContract = oc.router({
       .output(z.strictObject({ items: z.array(runSummarySchema), cursor: z.string().optional() })),
     getRun: oc
       .route({ method: 'GET', path: '/v1/workflow-runs/{run}' })
-      .input(z.strictObject({ run: z.string() }))
+      .input(runInputSchema)
       .output(runDetailSchema),
+    /** The oldest first. A cursor also gives what came after the last page. */
+    listRunLogs: oc
+      .route({ method: 'GET', path: '/v1/workflow-runs/{run}/logs' })
+      .input(runInputSchema.extend({ cursor: z.string().optional() }))
+      .output(
+        z.strictObject({
+          items: z.array(
+            z.strictObject({
+              node: z.string(),
+              attempt: z.number().int(),
+              at: z.string(),
+              level: z.enum(['DEBUG', 'INFO', 'WARN', 'ERROR']),
+              source: z.enum(['receiver', 'tayzu']),
+              /** A plain text: never HTML. */
+              message: z.string(),
+            }),
+          ),
+          cursor: z.string().nullable(),
+          hasMore: z.boolean(),
+        }),
+      ),
+    /** The runs that changed an entity, for who can see it. */
+    listEntityRuns: oc
+      .route({
+        method: 'GET',
+        path: '/v1/blueprints/{blueprint}/entities/{entity}/workflow-runs',
+      })
+      .input(z.strictObject({ blueprint: z.string(), entity: z.string() }))
+      .output(
+        z.strictObject({
+          items: z.array(
+            z.strictObject({
+              workflowTitle: z.string(),
+              changedAt: z.string(),
+              /** Null for who may not see the run. */
+              run: z.strictObject({ id: z.string(), state: runStateSchema }).nullable(),
+            }),
+          ),
+        }),
+      ),
+    /** At once, or after the step under way. */
+    cancelRun: oc
+      .route({ method: 'POST', path: '/v1/workflow-runs/{run}/cancellation' })
+      .input(runInputSchema)
+      .output(runSummarySchema),
+    /** Again from what failed: the same run, with one try more. */
+    retryRun: oc
+      .route({ method: 'POST', path: '/v1/workflow-runs/{run}/attempts' })
+      .input(runInputSchema)
+      .output(runSummarySchema),
   },
   workflowInputs: {
     /** What waits for the caller, the oldest first. */

@@ -6,6 +6,9 @@
  * `specs/org-deletion-and-data-retention/spec.md`. What the engine does with a report is tested in
  * `packages/workflows`.
  *
+ * And task 5.2 of 007-workflow-runs-and-execution (design D4): `POST /v1/workflow-callbacks/logs`, the
+ * lines of a receiver while it works.
+ *
  * The database is of this file only, so nobody else takes its runs or wakes its channel.
  */
 // Import order is load-bearing: it registers the telemetry before the instruments are created.
@@ -40,12 +43,15 @@ import {
   type RunState,
   type SeededWorkflow,
 } from '../../../packages/workflows/src/engine/__fixtures__/engine-world.js';
+import { logsOf } from '../../../packages/workflows/src/logs/__fixtures__/stored-logs.js';
 import { WAKE_CHANNEL } from '../../../packages/workflows/src/queue/channel.js';
 import { callbackKeyText } from '../../../packages/workflows/src/secrets/__fixtures__/keys.js';
 import { workflowKeys } from './__fixtures__/workflow-keys.js';
 
 const PATH = '/v1/workflow-callbacks';
+const LOGS_PATH = `${PATH}/logs`;
 const LIMIT = 256 * 1024;
+const LOGS_LIMIT = 512 * 1024;
 const WARN = 13;
 /** Text of the receiver that no answer and no telemetry may have. */
 const MARKER = 'receiver-marker-51c8';
@@ -101,11 +107,12 @@ async function post(
   api: IntegrationsApp,
   headers: Headers,
   payload: string | Readable,
+  url = PATH,
 ): Promise<Answer> {
   return answerOf(
     await api.app.app.inject({
       method: 'POST',
-      url: PATH,
+      url,
       headers: {
         'content-type': 'application/json',
         'x-forwarded-for': randomIp(),
@@ -120,6 +127,14 @@ const bearer = (token: string): Headers => ({ authorization: `Bearer ${token}` }
 
 const report = (api: IntegrationsApp, token: string, body: unknown = SUCCESS, headers = {}) =>
   post(api, { ...bearer(token), ...headers }, JSON.stringify(body));
+
+/** Port's body, with a text that nobody but who can see the run may see. */
+const LOGS = {
+  logs: [{ level: 'WARN', message: MARKER }],
+  links: ['https://ci.example.com/runs/42'],
+};
+const tells = (api: IntegrationsApp, headers: Headers, body: unknown = LOGS) =>
+  post(api, headers, typeof body === 'string' ? body : JSON.stringify(body), LOGS_PATH);
 
 const outcome = ({ status, json }: Answer) => ({ status, code: json['code'] });
 const REFUSED = { status: 409, code: 'WORKFLOW_CALLBACK_REFUSED' };
@@ -539,6 +554,71 @@ describe('POST /v1/workflow-callbacks (task 8.2, design D10)', () => {
     });
   });
 
+  describe('the lines of a receiver (007 task 5.2, design D4)', () => {
+    it("Lines while it works: Port's body is stored and not shown, and the report still arrives", async () => {
+      const one = await waiting();
+      const before = await stateOf(one);
+
+      const answer = await tells(api, bearer(one.token));
+
+      expect({ status: answer.status, body: answer.body }).toEqual({ status: 202, body: '{}' });
+      const { logs: lines, links } = LOGS;
+      expect(await logsOf(db, one.nodeRunId)).toEqual([
+        { seq: 1, shown: false, content: { source: 'receiver', lines, links } },
+      ]);
+      expect(await stateOf(one)).toEqual(before);
+      expect((await report(api, one.token)).status).toBe(202);
+      const text = await telemetryText();
+      for (const hidden of [MARKER, one.token]) expect(text).not.toContain(hidden);
+    });
+
+    it('a token that is not good is 401 before its body and the database', async () => {
+      const one = await waiting();
+      const past = before(new Date(), 1000);
+      const expired = createCallbackToken({ ...one.claims, expiresAt: past }, { current });
+      asked.count = 0;
+      for (const headers of [{}, bearer(MARKER), bearer(expired)]) {
+        for (const body of [LOGS, '{"broken": ']) {
+          expect(outcome(await tells(api, headers, body))).toEqual({
+            status: 401,
+            code: 'UNAUTHORIZED',
+          });
+        }
+      }
+      expect(asked.count, 'the database was asked').toBe(0);
+    });
+
+    it('After the end it is a conflict, and with 2,000 lines another one', async () => {
+      const [ended, full] = [await waiting({ node: 'succeeded' }), await waiting()];
+      const lines = Array.from({ length: 2000 }, () => ({ level: 'INFO', message: 'x' }));
+      await db.owner.query(
+        `insert into workflow_node_log (tenant_id, node_run_id, seq, received_at, content)
+         values ($1, $2, 1, now(), $3)`,
+        [full.target.tenantId, full.nodeRunId, JSON.stringify({ source: 'receiver', lines })],
+      );
+
+      expect(outcome(await tells(api, bearer(ended.token)))).toEqual(REFUSED);
+      const refused = await tells(api, bearer(full.token));
+      expect(outcome(refused)).toEqual({ status: 409, code: 'WORKFLOW_LOG_FULL' });
+      expect(refused.body).not.toContain(MARKER);
+      expect((await stateOf(full)).run.state).toBe('waiting');
+      expect((await report(api, full.token)).status).toBe(202);
+    });
+
+    it('a body that is not good is 400, one of 512 KiB is read, and a larger one is 413', async () => {
+      const one = await waiting();
+      for (const body of ['not json', '{}', { logs: [{ message: MARKER, level: MARKER }] }]) {
+        const answer = await tells(api, bearer(one.token), body);
+        expect(answer.status).toBe(400);
+        expect(answer.body).not.toContain(MARKER);
+      }
+      const body = JSON.stringify(LOGS);
+      expect((await tells(api, {}, body.padEnd(LOGS_LIMIT + 1))).status).toBe(413);
+      expect(await logsOf(db, one.nodeRunId)).toEqual([]);
+      expect((await tells(api, bearer(one.token), body.padEnd(LOGS_LIMIT))).status).toBe(202);
+    });
+  });
+
   it('by default an address has 3,000 requests a minute', async () => {
     const address = { 'x-forwarded-for': randomIp() };
     for (let sent = 0; sent < 3000; sent += 1) {
@@ -578,6 +658,19 @@ describe('the limit of an address (task 8.2)', () => {
     expect(await rejections()).toHaveLength(3);
     expect((await report(api, one.token)).status).toBe(202);
   });
+
+  it('the lines have a limit of their own, so they never take the place of the reports (007 task 5.2)', async () => {
+    const one = await waiting();
+    const address = { ...bearer(one.token), 'x-forwarded-for': randomIp() };
+    for (let sent = 0; sent < 3; sent += 1) {
+      expect((await tells(api, address)).status).toBe(202);
+    }
+    asked.count = 0;
+    expect(outcome(await tells(api, address))).toEqual({ status: 429, code: 'TOO_MANY_REQUESTS' });
+    expect((await tells(api, address, 'a'.repeat(LOGS_LIMIT + 1))).status).toBe(429);
+    expect(asked.count).toBe(0);
+    expect((await post(api, address, JSON.stringify(SUCCESS))).status).toBe(202);
+  });
 });
 
 describe('with the people of an organization (task 8.2)', () => {
@@ -599,6 +692,7 @@ describe('with the people of an organization (task 8.2)', () => {
       const one = await waiting();
       expect((await report(api, one.token)).status).toBe(404);
       expect((await post(api, {}, '{}')).status).toBe(404);
+      expect((await tells(api, bearer(one.token))).status).toBe(404);
 
       const admin = await api.newAdmin();
       const url = '/v1/workflow-secrets';

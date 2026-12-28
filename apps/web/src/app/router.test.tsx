@@ -54,8 +54,8 @@
  * - `/catalog/$blueprint`: `sort` `identifier` | `title` | `updatedAt`, `order` `asc` |
  *   `desc`, `pageSize` 25 | 50 | 100 and `view`, each absent by default and when invalid
  *   (047 D8; what a malformed `view` becomes is left open), `cursor` a string of at most 512 characters (default absent).
- * - `/catalog/$blueprint/$entity`: `tab` `details` | `related` | `scorecards` (default
- *   `details`).
+ * - `/catalog/$blueprint/$entity`: `tab` `details` | `related` | `scorecards` | `runs`
+ *   (default `details`).
  * - `/search`: `q` a string of at most 100 characters (default absent); a query of digits
  *   stays the same text.
  * - `/sign-in`: `returnTo`, always `safeReturnPath(raw)`, so `/` when absent or hostile.
@@ -70,7 +70,7 @@ import {
   useParams,
   useSearch,
 } from '@tanstack/react-router';
-import { render, screen } from '@testing-library/react';
+import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { I18nextProvider } from 'react-i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -434,7 +434,7 @@ describe('the entity search params', () => {
     expect((await pageProps('entity')).search.tab).toBe('details');
   });
 
-  it.each(['details', 'related', 'scorecards'])('keeps the tab %s', async (tab) => {
+  it.each(['details', 'related', 'scorecards', 'runs'])('keeps the tab %s', async (tab) => {
     await renderAt(`/catalog/service/payments-api?tab=${tab}`);
 
     expect((await pageProps('entity')).search.tab).toBe(tab);
@@ -448,6 +448,48 @@ describe('the entity search params', () => {
       expect((await pageProps('entity')).search.tab).toBe('details');
     },
   );
+});
+
+// 007 design D3 and D9.
+describe.each([
+  ['workflows', '/workflows'],
+  ['workflow', '/workflows/deploy'],
+] as const)('the search params of the %s page', (name, path) => {
+  const searchOf = async (query: string) => {
+    await renderAt(`${path}${query}`);
+    return (await pageProps(name)).search;
+  };
+
+  it('keeps the filters, and the run to start from only for one workflow', async () => {
+    const search = await searchOf(
+      '?state=cancelled&trigger=run&mine=true&from=2026-12-01&to=2026-12-31&again=run-1',
+    );
+
+    expect(search).toMatchObject({
+      state: 'cancelled',
+      trigger: 'run',
+      from: '2026-12-01',
+      to: '2026-12-31',
+    });
+    expect(String(search.mine)).toBe('true');
+    if (name === 'workflow') expect(search.again).toBe('run-1');
+  });
+
+  it('ignores each wrong value on its own', async () => {
+    const wrong = await searchOf(
+      '?state=Failed&trigger=bogus&mine=yes&from=2026-02-30&to=2026-12-1',
+    );
+    expect(wrong).toEqual({});
+    cleanup();
+
+    expect(await searchOf('?state=failed&from=2026-12-01T10:00')).toEqual({ state: 'failed' });
+  });
+});
+
+it('ignores a run to start from that is too long', async () => {
+  await renderAt(`/workflows/deploy?state=failed&again=${'r'.repeat(3000)}`);
+
+  expect((await pageProps('workflow')).search).toEqual({ state: 'failed' });
 });
 
 describe('the search page search params', () => {

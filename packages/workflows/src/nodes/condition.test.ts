@@ -54,6 +54,8 @@ async function decide(outlets: Readonly<Record<string, string>>): Promise<NodeRe
   const context: NodeContext = {
     run: {} as LoadedRun,
     nodeRunId: 'node-run-1',
+    webhookId: 'node-run-1',
+    since: new Date(0),
     evaluate: createEvaluate(jq, {
       outputs: { trigger: { replicas: 3 } },
       workflowNodeRun: { id: 'node-run-1', identifier: 'check' },

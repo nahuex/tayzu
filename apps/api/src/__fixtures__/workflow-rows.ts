@@ -1,6 +1,6 @@
 /**
- * The rows of a workflow for the purge tests (006 task 2.3, design D13; 055 task 2.1, design D6), written and read through
- * the owner pool.
+ * The rows of a workflow for the purge tests (006 task 2.3, design D13; 055 task 2.1, design D6; 007
+ * task 2.1, design D8), written and read through the owner pool.
  */
 import { randomUUID } from 'node:crypto';
 
@@ -12,6 +12,7 @@ export const WORKFLOW_TABLES = [
   'workflow_trigger',
   'workflow_run',
   'workflow_node_run',
+  'workflow_node_log',
   'workflow_response',
   'workflow_event_cursor',
   'workflow_secret',
@@ -26,12 +27,13 @@ export const SEEDED_WORKFLOW_ROWS: Readonly<Record<WorkflowTable, number>> = {
   workflow_trigger: 3,
   workflow_run: 2,
   workflow_node_run: 2,
+  workflow_node_log: 2,
   workflow_response: 2,
   workflow_event_cursor: 1,
   workflow_secret: 2,
 };
 
-/** A workflow with an old version in use, a finished run and one that waits, an answer in each, and two secrets. */
+/** A workflow with an old version in use, a finished run and one that waits, an answer and a line of log in each, and two secrets. */
 export async function seedWorkflow(tenantId: string): Promise<void> {
   const owner = await getOwnerPool();
   const id = randomUUID();
@@ -72,6 +74,11 @@ export async function seedWorkflow(tenantId: string): Promise<void> {
       `insert into workflow_node_run (id, tenant_id, run_id, node, state, started_at)
        values ($1, $2, $3, 'call', $4, now())`,
       [nodeRunId, tenantId, runId, state],
+    );
+    await owner.query(
+      `insert into workflow_node_log (tenant_id, node_run_id, seq, received_at, content)
+       values ($1, $2, 1, now(), '["line"]'::jsonb)`,
+      [tenantId, nodeRunId],
     );
     await owner.query(
       `insert into workflow_response

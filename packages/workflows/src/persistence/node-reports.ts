@@ -24,6 +24,27 @@ export interface NodeReport {
 }
 
 /**
+ * The open try that a token is good for: its own, or a later one that sent the same `webhook-id`
+ * (007 design D2). Call `lockRun` first.
+ */
+export async function selectOpenTry(
+  client: PoolClient,
+  tenantId: string,
+  runId: string,
+  nodeRunId: string,
+): Promise<string | undefined> {
+  const { rows } = await client.query<{ id: string }>(
+    `select o.id from workflow_node_run t
+     join workflow_node_run o on o.tenant_id = t.tenant_id and o.run_id = t.run_id
+       and o.node = t.node and o.state in ('started', 'waiting')
+       and coalesce(o.webhook_id, o.id) = coalesce(t.webhook_id, t.id)
+     where t.tenant_id = $1 and t.run_id = $2 and t.id = $3`,
+    [tenantId, runId, nodeRunId],
+  );
+  return rows[0]?.id;
+}
+
+/**
  * Call `lockRun` first. False when it is late: the node ended, its time too, or it has a report. The
  * time is the one after the lock, or a worker that saw the node overdue would disagree.
  */

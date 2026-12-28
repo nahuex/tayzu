@@ -30,6 +30,12 @@ export interface TakenRun extends QueuedRun {
   readonly attempts: number;
 }
 
+/** One that ended its worker twice. */
+export interface DiedRun extends QueuedRun {
+  /** `cancelled` when somebody had asked for it. */
+  readonly state: 'failed' | 'cancelled';
+}
+
 export interface CleanedRun {
   readonly tenantId: string;
   readonly workflowId: string;
@@ -50,7 +56,7 @@ export interface RunQueue {
   /** Back to the queue. The attempt does not count, or two deploys would fail the run. */
   release(run: TakenRun): Promise<boolean>;
   /** Ends the runs that ended their worker twice. */
-  failDied(): Promise<readonly QueuedRun[]>;
+  failDied(): Promise<readonly DiedRun[]>;
   /** Deletes some of the runs that ended long ago, and says of which workflows: one for each run. */
   clean(): Promise<readonly CleanedRun[]>;
 }
@@ -142,15 +148,16 @@ export function createRunQueue({ pool, now }: RunQueueOptions): RunQueue {
     },
 
     async failDied() {
-      const { rows } = await pool.query<QueuedRun>(
+      const { rows } = await pool.query<DiedRun>(
         `update workflow_run
-            set state = 'failed', reason = 'worker_died', finished_at = ${NOW}, lease_id = null,
+            set state = case when cancel_requested_at is null then 'failed' else 'cancelled' end,
+                reason = case when cancel_requested_at is null then 'worker_died' end, finished_at = ${NOW}, lease_id = null,
                 lease_until = null
           where id in (
             select id from workflow_run
              where state = 'running' and lease_until <= ${NOW} and attempts >= $2
                for update skip locked)
-          returning id, tenant_id as "tenantId", trigger_type as "triggerType"`,
+          returning id, tenant_id as "tenantId", trigger_type as "triggerType", state`,
         [time(), MAX_ATTEMPTS],
       );
       return rows;
@@ -161,7 +168,7 @@ export function createRunQueue({ pool, now }: RunQueueOptions): RunQueue {
         `delete from workflow_run
           where id in (
             select id from workflow_run
-             where state in ('succeeded', 'failed')
+             where state in ('succeeded', 'failed', 'cancelled')
                and finished_at < ${NOW} - $2::integer * interval '1 day'
              order by finished_at limit $3)
           returning tenant_id as "tenantId", workflow_id as "workflowId"`,

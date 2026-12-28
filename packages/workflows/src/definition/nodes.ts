@@ -35,6 +35,7 @@ import {
   readTemplate,
   readTemplateValue,
   templatesIn,
+  expressionsIn,
   type TemplateValue,
 } from './values.js';
 
@@ -69,6 +70,7 @@ const ON_TIMEOUT = ['fail', 'continue'] as const;
 
 const DEFAULT_WAIT_MINUTES = 24 * 60;
 const MAX_HEADERS = 50;
+const MAX_LINKS = 3;
 
 /** A written host, and nothing of a template before what follows it. */
 const ADDRESS = /^https:\/\/([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::443)?(?=[/?]|$)/;
@@ -135,6 +137,10 @@ export interface WebhookConfig {
   readonly onTimeout: (typeof ON_TIMEOUT)[number];
   /** How long it waits for the report. Only when it is not synchronized. */
   readonly timeoutMinutes?: number;
+  /** For the page of the run (007 design D4). They have no secret and no token. */
+  readonly links: readonly Template[];
+  /** The step says what it does, in lines of its own. */
+  readonly verbose: boolean;
 }
 
 export interface UpsertEntityConfig {
@@ -345,6 +351,20 @@ function readWait(value: unknown, path: string, synchronized: boolean): number |
   });
 }
 
+function readLinks(value: unknown, path: string): readonly Template[] {
+  const items = readList(value ?? [], path);
+  if (items.length > MAX_LINKS) refuse(path, `Must have at most ${String(MAX_LINKS)} links`);
+  return items.map((item, index) => {
+    const at = childPath(path, index);
+    const template = readTemplate(item, at, NO_SECRETS);
+    // Who sees the run could report with it.
+    if (expressionsIn({ type: 'template', template }).some((code) => /callbackToken/.test(code))) {
+      refuse(at, 'Cannot have the token of the callback');
+    }
+    return template;
+  });
+}
+
 function readWebhook(value: unknown, path: string): WebhookConfig {
   const config = readStructure(value, path, [
     'type',
@@ -356,6 +376,8 @@ function readWebhook(value: unknown, path: string): WebhookConfig {
     'onFailure',
     'onTimeout',
     'timeoutMinutes',
+    'links',
+    'verbose',
   ]);
   const synchronized = readBoolean(config.synchronized, `${path}/synchronized`, true);
   const method = readChoice(config.method, `${path}/method`, WEBHOOK_METHODS, 'POST');
@@ -373,6 +395,8 @@ function readWebhook(value: unknown, path: string): WebhookConfig {
     onFailure: readChoice(config.onFailure, `${path}/onFailure`, ON_FAILURE, 'terminate'),
     onTimeout: readChoice(config.onTimeout, `${path}/onTimeout`, ON_TIMEOUT, 'fail'),
     ...(timeoutMinutes !== undefined && { timeoutMinutes }),
+    links: readLinks(config.links, `${path}/links`),
+    verbose: readBoolean(config.verbose, `${path}/verbose`, false),
   };
 }
 
@@ -483,7 +507,7 @@ export function templatesOf({ config, variables = {} }: WorkflowNode): readonly 
   switch (config.type) {
     case 'WEBHOOK': {
       const body = config.body === undefined ? [] : templatesIn(config.body);
-      return [config.url, ...Object.values(config.headers), ...body, ...shaped];
+      return [config.url, ...Object.values(config.headers), ...body, ...config.links, ...shaped];
     }
     case 'UPSERT_ENTITY': {
       const { identifier, title, icon, team, properties, relations } = config.mapping;

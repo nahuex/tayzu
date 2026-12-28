@@ -108,6 +108,17 @@ describe('An old run (10.2)', () => {
     expect(await cleanAt(NOW)).toEqual([]);
   });
 
+  it('deletes a cancelled one after 90 days too', async () => {
+    const target = await world.db.workflow();
+    const [, recent] = [
+      await world.db.run(target, { state: 'cancelled', createdAt: before(NOW, RETENTION + 1) }),
+      await world.db.run(target, { state: 'cancelled', createdAt: before(NOW, RETENTION - 1) }),
+    ];
+
+    expect(await cleanAt(NOW)).toEqual([target]);
+    expect(await idsOf('workflow_run')).toEqual([recent]);
+  });
+
   it.each(['queued', 'running', 'waiting'] as const)(
     'never deletes a run that did not end: %s',
     async (state) => {

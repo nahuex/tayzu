@@ -3,12 +3,13 @@
  * administrators its definition. One that the person cannot launch is the not-found page.
  */
 import { useQuery } from '@tanstack/react-query';
-import { useParams, useRouter } from '@tanstack/react-router';
+import { useParams, useRouter, useSearch } from '@tanstack/react-router';
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApiClient } from '../api/api-client-context.js';
 import { NotFoundPage } from '../app/not-found-page.js';
+import { workflowSearchSchema } from '../app/search-params.js';
 import { isAdministrator } from '../app/session-gate.js';
 import { useMe } from '../app/use-me.js';
 import { BackLink } from '../settings/back-link.js';
@@ -22,8 +23,8 @@ import { RunsSection } from './runs-section.js';
 import { isUnpublished } from './workflow-labels.js';
 import {
   definitionQuery,
+  runQuery,
   useDropWorkflowReads,
-  useRuns,
   workflowQuery,
   type WorkflowSummary,
 } from './workflow-queries.js';
@@ -72,6 +73,18 @@ function WorkflowHeader(props: {
   );
 }
 
+/** The run whose values the form starts with. The address only has its id. */
+function useRunAgain() {
+  // `unknown`: the hook is typed `any` inside the tree that the router type comes from.
+  const search: unknown = useSearch({ strict: false });
+  const { again } = workflowSearchSchema.parse(search);
+  const query = runQuery(useApiClient(), again ?? '');
+  // One that goes on is not asked for again: its values are the same.
+  const options = { enabled: again !== undefined, refetchInterval: false } as const;
+  const { data, error } = useQuery({ ...query, ...options });
+  return { run: data, error };
+}
+
 function WorkflowContent({ identifier }: { readonly identifier: string }): React.JSX.Element {
   const { t } = useTranslation('workflows');
   const me = useMe();
@@ -79,7 +92,7 @@ function WorkflowContent({ identifier }: { readonly identifier: string }): React
   const apiClient = useApiClient();
   const query = useQuery(workflowQuery(apiClient, identifier));
   const definition = useQuery({ ...definitionQuery(apiClient, identifier), enabled: canWrite });
-  const runs = useRuns(identifier);
+  const again = useRunAgain();
   const workflow = query.data;
   // The text starts from a fresh read.
   const detail = definition.isFetchedAfterMount ? definition.data : undefined;
@@ -110,19 +123,21 @@ function WorkflowContent({ identifier }: { readonly identifier: string }): React
       )}
       {workflow !== undefined && (
         <>
+          {again.error !== null && <FailureAlert texts="workflows" messageKey="error.loadRun" />}
           {workflow.triggers.map((trigger) => (
             // A form with other inputs starts again.
             <LaunchSection
-              key={JSON.stringify(trigger)}
+              key={JSON.stringify([trigger, again.run?.id])}
               workflow={identifier}
               workflowTitle={workflow.title}
               trigger={trigger}
+              again={again.run?.trigger === trigger.identifier ? again.run : undefined}
             />
           ))}
           {workflow.triggers.length === 0 && (
             <p>{t(isUnpublished(workflow) ? 'list.notPublished' : 'launch.byItself')}</p>
           )}
-          <RunsSection title={t('runs.title')} query={runs} />
+          <RunsSection title={t('runs.title')} workflow={identifier} />
           {definition.isError && (
             <FailureAlert
               texts="workflows"

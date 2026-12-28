@@ -4,7 +4,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -18,16 +18,17 @@ import { FailureAlert } from '../settings/failure-alert.js';
 import { failureKey } from '../settings/failure-key.js';
 
 import { JsonDetails } from './json-details.js';
+import { RunActions } from './run-actions.js';
 import { RunStep } from './run-step.js';
 import { StateBadge } from './state-badge.js';
-import { useDateText, useReasonText, useStarterText } from './workflow-labels.js';
-import { runQuery, type RunDetail } from './workflow-queries.js';
+import { useDateText, usePersonName, useReasonText, useStarterText } from './workflow-labels.js';
+import { hasEnded, runQuery, type NodeRun, type RunDetail } from './workflow-queries.js';
 
 function RunFailure({ run }: { readonly run: RunDetail }): React.JSX.Element | null {
   const { t } = useTranslation('workflows');
   const reason = useReasonText()(run.reason);
   if (run.state !== 'failed') return null;
-  const failed = run.nodes.find(({ node }) => node === run.failedNode);
+  const failed = run.nodes.findLast(({ node }) => node === run.failedNode);
   const node = failed?.title ?? run.failedNode;
   return (
     <Alert variant="destructive">
@@ -42,6 +43,9 @@ function RunHeader({ run }: { readonly run: RunDetail }): React.JSX.Element {
   const { t } = useTranslation('workflows');
   const dateText = useDateText();
   const starterText = useStarterText();
+  const nameOf = usePersonName();
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const isCancelling = run.cancelRequestedAt !== null && !hasEnded(run);
   const dates = [
     ['run.created', run.createdAt],
     ['run.started', run.startedAt],
@@ -49,7 +53,11 @@ function RunHeader({ run }: { readonly run: RunDetail }): React.JSX.Element {
   ] as const;
   return (
     <div className="flex flex-col gap-3">
-      <h1 className="text-2xl font-semibold wrap-anywhere">
+      <h1
+        ref={headingRef}
+        tabIndex={-1}
+        className="text-2xl font-semibold wrap-anywhere outline-none"
+      >
         <Link
           to="/workflows/$workflow"
           params={{ workflow: run.workflow }}
@@ -61,7 +69,9 @@ function RunHeader({ run }: { readonly run: RunDetail }): React.JSX.Element {
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm">
         {/* It stays on the page, so a screen reader says each new state. */}
         <p role="status">
-          <StateBadge hasFailed={run.state === 'failed'}>{t(`run.state.${run.state}`)}</StateBadge>
+          <StateBadge hasFailed={run.state === 'failed'}>
+            {t(isCancelling ? 'run.cancelling' : `run.state.${run.state}`)}
+          </StateBadge>
         </p>
         <p>{t('definition.version', { version: run.version })}</p>
         <p className="min-w-0 wrap-anywhere">{starterText(run)}</p>
@@ -74,6 +84,12 @@ function RunHeader({ run }: { readonly run: RunDetail }): React.JSX.Element {
             {t('run.calledBy')}
           </Link>
         )}
+        {run.cancelledBy !== null && (
+          <p className="min-w-0 wrap-anywhere">
+            {t('run.cancelledBy', { name: nameOf(run.cancelledBy) })}
+          </p>
+        )}
+        {run.retries > 0 && <p>{t('run.retries', { count: run.retries })}</p>}
       </div>
       {run.unknownCause && <p className="text-sm text-muted-foreground">{t('unknownCause')}</p>}
       <dl className="flex flex-wrap gap-x-8 gap-y-3 text-sm">
@@ -86,9 +102,16 @@ function RunHeader({ run }: { readonly run: RunDetail }): React.JSX.Element {
             ),
         )}
       </dl>
+      <RunActions run={run} fallbackFocus={headingRef} />
     </div>
   );
 }
+
+/** The one that counts of each step, in the order of the run. */
+const lastTries = (nodes: readonly NodeRun[]): readonly NodeRun[] =>
+  nodes.filter(({ node, attempt }) =>
+    nodes.every((other) => other.node !== node || other.attempt <= attempt),
+  );
 
 function RunSteps({ run }: { readonly run: RunDetail }): React.JSX.Element {
   const { t } = useTranslation('workflows');
@@ -102,8 +125,14 @@ function RunSteps({ run }: { readonly run: RunDetail }): React.JSX.Element {
         <p className="text-sm text-muted-foreground">{t('run.noSteps')}</p>
       ) : (
         <ol aria-labelledby={headingId} className="flex flex-col divide-y rounded-lg border">
-          {run.nodes.map((step) => (
-            <RunStep key={step.node} step={step} />
+          {lastTries(run.nodes).map((step) => (
+            <RunStep
+              key={step.node}
+              step={step}
+              earlier={run.nodes.filter((one) => one.node === step.node && one !== step)}
+              run={run.id}
+              isActive={!hasEnded(run)}
+            />
           ))}
         </ol>
       )}

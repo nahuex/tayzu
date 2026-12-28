@@ -343,6 +343,30 @@ describe('The called one fails (5.2)', () => {
   });
 });
 
+describe('The one that called it (007 task 3.3)', () => {
+  it.each(ON_FAILURE)(
+    'the called one is cancelled: with onFailure: %s the run is %s',
+    async (onFailure, end) => {
+      const started = await start({ onFailure });
+      await started.turn();
+      const { id } = await onlyCalled(started);
+
+      await world.db.cancel(id);
+      await world.conclude();
+      await started.settle();
+
+      const output = {
+        workflowRunIdentifier: id,
+        status: 'CANCELLED',
+        error: { reason: 'workflow_cancelled' },
+      };
+      await expectFailed(started, output, end);
+      expect(await onlyCalled(started)).toMatchObject({ state: 'cancelled', concluded: true });
+      expect((await started.stored()).run).toMatchObject({ cancelled_by_id: null });
+    },
+  );
+});
+
 describe('the time ends (5.2)', () => {
   it.each(ON_FAILURE)(
     'with onFailure: %s the run is %s, and the called one goes on',

@@ -12,7 +12,7 @@ import { failureKey } from '../settings/failure-key.js';
 import { RunsSection } from './runs-section.js';
 import { WaitingInputs } from './waiting-inputs.js';
 import { isUnpublished } from './workflow-labels.js';
-import { useRuns, useWorkflows, type WorkflowSummary } from './workflow-queries.js';
+import { useWorkflows, type WorkflowSummary } from './workflow-queries.js';
 
 /** What only administrators know of a workflow. */
 function Management({
@@ -58,7 +58,6 @@ export function WorkflowsPage(): React.JSX.Element {
   const me = useMe();
   const canWrite = me !== undefined && isAdministrator(me);
   const query = useWorkflows();
-  const runs = useRuns();
   const workflows = query.data?.pages.flatMap(({ items }) => items);
   return (
     <div className="flex w-full max-w-4xl flex-col gap-8 p-6">
@@ -110,7 +109,7 @@ export function WorkflowsPage(): React.JSX.Element {
           </Button>
         )}
       </div>
-      <RunsSection title={t('runs.recent')} query={runs} />
+      <RunsSection title={t('runs.recent')} />
     </div>
   );
 }

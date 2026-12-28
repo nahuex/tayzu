@@ -42,6 +42,7 @@ const FORM = {
   permissions: { roles: ['member'] },
   userInputs: { properties: { count: { type: 'integer', default: 2 } } },
 };
+const NOT_FOUND = { status: 404, code: 'CATALOG_NOT_FOUND' };
 const FORBIDDEN = { status: 403, code: 'AUTH_FORBIDDEN' };
 
 let api: IntegrationsApp;
@@ -81,6 +82,10 @@ function requestsFor(workflow: string, run: string = randomUUID()) {
     run: { method: 'POST', url: `${url}/runs`, body: { trigger: 'form', inputs: { count: 3 } } },
     listRuns: { method: 'GET', url: '/v1/workflow-runs' },
     getRun: { method: 'GET', url: `/v1/workflow-runs/${run}` },
+    cancelRun: { method: 'POST', url: `/v1/workflow-runs/${run}/cancellation`, body: {} },
+    retryRun: { method: 'POST', url: `/v1/workflow-runs/${run}/attempts`, body: {} },
+    listRunLogs: { method: 'GET', url: `/v1/workflow-runs/${run}/logs` },
+    listEntityRuns: { method: 'GET', url: '/v1/blueprints/service/entities/x/workflow-runs' },
   } satisfies Record<string, Request>;
 }
 
@@ -212,6 +217,9 @@ describe('the workflows over HTTP (task 4.7)', () => {
         triggerOutput: { count: 3 },
         unknownCause: false,
         calledBy: null,
+        cancelledBy: null,
+        canCancel: true,
+        retry: null,
         nodes: [],
       });
       const runs = expectOk(await api.send(reader, listRuns));
@@ -428,7 +436,15 @@ describe('Another organization (spec, task 4.7)', () => {
       type: headers['content-type'],
     });
 
-    for (const name of ['get', 'update', 'delete', 'run', 'getRun'] as const) {
+    for (const name of [
+      'get',
+      'update',
+      'delete',
+      'run',
+      'getRun',
+      'cancelRun',
+      'retryRun',
+    ] as const) {
       const answer = await api.send(admin, theirs[name]);
       expect(outcome(answer), name).toEqual({ status: 404, code: 'CATALOG_NOT_FOUND' });
       expect(visible(answer), name).toEqual(visible(await api.send(admin, nobodys[name])));
@@ -486,6 +502,63 @@ describe('the errors of the workflows (task 4.7)', () => {
   }, 60_000);
 });
 
+describe('a run that is managed over HTTP (007 task 7.1, design D1, D2, D4 to D6)', () => {
+  it.each(['a session', 'a machine'])(
+    '%s launches one, finds it and cancels it',
+    async (who) => {
+      const admin = await api.newAdmin();
+      const name = await saved(admin);
+      const caller = who === 'a session' ? await api.newMember(admin) : await newAgent(admin);
+      const launched = expectOk(await api.send(caller, requestsFor(name).run));
+      const id = String(launched.json['id']);
+      const requests = requestsFor(name, id);
+      const listed = async (query: string) => {
+        const url = `/v1/workflow-runs?${query}`;
+        return expectOk(await api.send(caller, { method: 'GET', url })).json;
+      };
+
+      const tomorrow = encodeURIComponent(new Date(Date.now() + 86_400_000).toISOString());
+      expect(
+        await listed(`state=queued&triggerType=manual&mine=true&to=${tomorrow}`),
+      ).toMatchObject({
+        items: [{ id }],
+      });
+      expect(await listed(`from=${tomorrow}`)).toEqual({ items: [] });
+      const wrong = { method: 'GET', url: '/v1/workflow-runs?mine=perhaps' } as const;
+      expect(outcome(await api.send(caller, wrong))).toMatchObject({ status: 400 });
+
+      const logs = expectOk(await api.send(caller, requests.listRunLogs));
+      expect(logs.json).toEqual({ items: [], cursor: null, hasMore: false });
+      expect(outcome(await api.send(caller, requests.listEntityRuns))).toEqual(NOT_FOUND);
+
+      // The second one changes nothing.
+      for (const request of [requests.cancelRun, requests.cancelRun]) {
+        const { json } = expectOk(await api.send(caller, request));
+        expect(json).toMatchObject({ id, state: 'cancelled' });
+      }
+      expect(outcome(await api.send(caller, requests.retryRun))).toEqual({
+        status: 409,
+        code: 'WORKFLOW_RUN_NOT_RETRYABLE',
+      });
+      expect(await listed('state=cancelled')).toMatchObject({ items: [{ id }] });
+    },
+    60_000,
+  );
+
+  it('another member and another organization find nothing of it', async () => {
+    const admin = await api.newAdmin();
+    const name = await saved(admin);
+    const launched = expectOk(await api.send(admin, requestsFor(name).run));
+    const { cancelRun, retryRun, listRunLogs } = requestsFor(name, String(launched.json['id']));
+    for (const reader of [await api.newMember(admin), await api.newAdmin()]) {
+      for (const request of [cancelRun, retryRun, listRunLogs]) {
+        expect(outcome(await api.send(reader, request)), request.url).toEqual(NOT_FOUND);
+      }
+    }
+    expect(await rowsOf('workflow_run', admin)).toMatchObject([{ state: 'queued' }]);
+  }, 60_000);
+});
+
 describe('the token of a machine (task 4.7)', () => {
   it('launches and reads its run as a member does, and writes nothing', async () => {
     const admin = await api.newAdmin();
@@ -516,8 +589,6 @@ describe('the token of a machine (task 4.7)', () => {
 });
 
 describe('the answers of people over HTTP (055 task 7.1)', () => {
-  const NOT_FOUND = { status: 404, code: 'CATALOG_NOT_FOUND' };
-
   interface Waiting {
     readonly admin: Admin;
     readonly member: Person;

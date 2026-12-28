@@ -32,6 +32,7 @@ const runDuration = meter.createHistogram('tayzu.workflows.run.duration', { unit
 const nodes = meter.createCounter('tayzu.workflows.nodes', { unit: '{node}' });
 const requests = meter.createCounter('tayzu.workflows.webhook.requests', { unit: '{request}' });
 const responses = meter.createCounter('tayzu.workflows.responses', { unit: '{response}' });
+const logLines = meter.createCounter('tayzu.workflows.log.lines', { unit: '{line}' });
 const queueAge = meter.createObservableGauge('tayzu.workflows.queue.age', { unit: 's' });
 
 /** An error stopped the work, or another worker has it. */
@@ -75,7 +76,7 @@ function parentOf(traceParent: string | undefined): Context {
   return trace.setSpanContext(context.active(), { traceId, spanId, traceFlags, isRemote: true });
 }
 
-export type RunOutcome = 'succeeded' | 'failed' | 'waiting' | 'released';
+export type RunOutcome = 'succeeded' | 'failed' | 'cancelled' | 'waiting' | 'released';
 
 export interface ObservedRun extends QueuedRun {
   readonly traceParent?: string;
@@ -101,7 +102,7 @@ export function countRun(
     reason,
     createdAt,
   }: {
-    readonly state: 'succeeded' | 'failed';
+    readonly state: 'succeeded' | 'failed' | 'cancelled';
     readonly reason?: string;
     readonly createdAt?: Date;
   },
@@ -157,6 +158,18 @@ export function observeConclusion<Result>(
   return withOutcome({ name: 'workflows.conclude', attributes: { [TENANT]: tenantId } }, work);
 }
 
+/** The lines of the receivers of one tenant. `dropped`: also when it is only some of them. */
+export function observeLogs<Result>(
+  tenantId: string,
+  work: (tell: Tell<'shown' | 'dropped'>) => Promise<Result>,
+): Promise<Result> {
+  return withOutcome({ name: 'workflows.logs', attributes: { [TENANT]: tenantId } }, work);
+}
+
+export function countLogLines(outcome: 'shown' | 'dropped', count: number): void {
+  if (count > 0) logLines.add(count, { [KEYS.logOutcome]: outcome });
+}
+
 /** `decided`: the run goes on with it. */
 export function countResponse(outcome: 'counted' | 'decided'): void {
   responses.add(1, { [KEYS.outcome]: outcome });
@@ -168,6 +181,18 @@ function warn(eventName: string, attributes: Readonly<Record<string, string | nu
 
 export function emitEventsSkipped(tenantId: string, count: number): void {
   warn('workflows.events_skipped', { [TENANT]: tenantId, [KEYS.count]: count });
+}
+
+/** `reason` is a code. */
+export function emitLogsDropped(
+  tenantId: string,
+  { reason, count }: { readonly reason: string; readonly count: number },
+): void {
+  warn('workflows.logs_dropped', {
+    [TENANT]: tenantId,
+    [KEYS.reason]: reason,
+    [KEYS.count]: count,
+  });
 }
 
 export function emitChainTooLong(tenantId: string, count: number): void {

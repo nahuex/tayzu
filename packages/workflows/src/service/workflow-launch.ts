@@ -75,8 +75,12 @@ async function find(
   return { workflow, trigger, attributes: launchAttributes(ctx, trigger.config.permissions) };
 }
 
-async function assertRoom(client: PoolClient, { tenantId, actor }: CatalogContext): Promise<void> {
-  if ((await countLaunches(client, tenantId, MAX_LAUNCHES)) >= MAX_LAUNCHES) {
+export async function assertRoom(
+  client: PoolClient,
+  { tenantId, actor }: CatalogContext,
+  options: { readonly withRetries?: boolean } = {},
+): Promise<void> {
+  if ((await countLaunches(client, tenantId, MAX_LAUNCHES, options)) >= MAX_LAUNCHES) {
     limitExceeded('workflows.launchesPerMinute', 'Too many workflows were launched in a minute');
   }
   if ((await countRoom(client, tenantId)) <= 0) {
@@ -96,6 +100,33 @@ function activeTraceParent(): string | undefined {
   return `00-${span.traceId}-${span.spanId}-${flags}`;
 }
 
+export interface LaunchOptions {
+  readonly ignoresPolicy: boolean;
+}
+
+/** What `launch` gives, that does nothing when the rules of the trigger are not met. */
+export async function launchAsAllowed(
+  authz: WorkflowServiceOptions['authz'],
+  ctx: CatalogContext,
+  { workflow, attributes }: { readonly workflow: string; readonly attributes: object },
+  launch: (options: LaunchOptions) => Promise<RunWithVersionRow | 'policy_not_met'>,
+): Promise<RunWithVersionRow> {
+  let run = await launch({ ignoresPolicy: false });
+  // Nothing was created. Cerbos says who may do it anyway, with no connection held (055 design D5).
+  if (run === 'policy_not_met') {
+    const unmatched = { ...attributes, policyMatched: false };
+    if (await callerMay(authz, ctx, workflowCheck('execute', workflow, unmatched))) {
+      run = await launch({ ignoresPolicy: true });
+    }
+  }
+  if (run === 'policy_not_met') throw launchNotAllowed();
+  return run;
+}
+
+export function launchNotAllowed(): CatalogError {
+  return new CatalogError('WORKFLOW_NOT_ALLOWED', 'The rules of the workflow do not allow it');
+}
+
 export function defineLaunchOperation({ pool, authz }: WorkflowServiceOptions) {
   const operation = defineCatalogOperation<RunWorkflowInput, RunSummary>({
     name: 'run',
@@ -107,18 +138,10 @@ export function defineLaunchOperation({ pool, authz }: WorkflowServiceOptions) {
     loadAttributes: async ({ ctx, client, input }) => (await find(client, ctx, input))?.attributes,
     mapError: deniedAs(workflowNotFound),
     compose: async ({ ctx, input, authorizedAttributes }) => {
-      const launch = (options: LaunchOptions) => create(ctx, input, authorizedAttributes, options);
-      let run = await launch({ ignoresPolicy: false });
-      // Nothing was created. Cerbos says who may do it anyway, with no connection held (055 design D5).
-      if (run === 'policy_not_met') {
-        const unmatched = { ...authorizedAttributes, policyMatched: false };
-        if (await callerMay(authz, ctx, workflowCheck('execute', input.workflow, unmatched))) {
-          run = await launch({ ignoresPolicy: true });
-        }
-      }
-      if (run === 'policy_not_met') {
-        throw new CatalogError('WORKFLOW_NOT_ALLOWED', 'The rules of the workflow do not allow it');
-      }
+      const asked = { workflow: input.workflow, attributes: { ...authorizedAttributes } };
+      const run = await launchAsAllowed(authz, ctx, asked, (options) =>
+        create(ctx, input, authorizedAttributes, options),
+      );
       emitSecurityEvent('catalog.security.workflow_launched', ctx);
       return toRunSummary(run);
     },
@@ -172,8 +195,4 @@ export function defineLaunchOperation({ pool, authz }: WorkflowServiceOptions) {
       return run;
     });
   }
-}
-
-interface LaunchOptions {
-  readonly ignoresPolicy: boolean;
 }

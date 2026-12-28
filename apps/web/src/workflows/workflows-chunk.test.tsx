@@ -108,10 +108,12 @@ it('launches with only the keyboard, and the focus goes back when a dialog close
 
 it.each([
   [LIST_PATH, ['Waiting for you', 'Recent runs', 'New workflow', 'Failed']],
+  [LIST_PATH, ['Any', 'Started by', 'From', 'Until', 'Only mine']],
   [WORKFLOW_PATH, ['Runs', 'Definition', 'Save', 'Run', 'Delete']],
   [NEW_PATH, ['Create']],
   [RUN_PATH, ['Steps', 'Inputs', 'Output', 'Send a request', 'Started by a schedule']],
   [RUN_PATH, ['Ask people', 'Who can answer', 'The run that called it']],
+  [RUN_PATH, ['Try again', 'Tried again once', 'Log', 'It wrote:']],
   [SECRETS_PATH, ['Add a secret', 'Signature', 'Create the key']],
 ])('%s is in Spanish for a Spanish user', async (path, english) => {
   window.localStorage.setItem('tayzu.locale', 'es');
@@ -121,8 +123,15 @@ it.each([
     triggerType: 'schedule',
     launchedBy: null,
     calledBy: 'run-0',
+    retries: 1,
+    retry: { refusal: null, steps: [{ node: 'notify', mayRepeatRequest: true }] },
     nodes: [
-      nodeFixture({ state: 'failed', reason: 'timeout' }),
+      nodeFixture({
+        state: 'failed',
+        reason: 'timeout',
+        links: ['https://ci.example.com/runs/42'],
+        entity: { blueprint: 'service', identifier: 'checkout' },
+      }),
       nodeFixture({
         node: 'approval',
         type: 'INPUT',

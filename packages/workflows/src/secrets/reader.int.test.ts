@@ -18,6 +18,7 @@ import {
 } from '../../../catalog/src/service/__fixtures__/blueprint-test-helpers.js';
 import { NodeFailure } from '../engine/node-executor.js';
 import type { PoolClient } from '../persistence/database.js';
+import { saveSecret } from '../persistence/secrets-repository.js';
 import type { SecretRow } from '../service/__fixtures__/workflow-world.js';
 import { vaultPair } from './__fixtures__/keys.js';
 import { createSecretReader } from './reader.js';
@@ -150,6 +151,41 @@ describe('the secrets of a node', () => {
   });
 });
 
+describe('a secret that changed since the request had it (007 task 5.3, design D4)', () => {
+  const updatedAt = async (place: SecretPlace): Promise<Date> => {
+    const row = (await rowAt(place)) as { readonly updated_at?: Date } | undefined;
+    if (row?.updated_at === undefined) throw new Error('the row does not exist');
+    return row.updated_at;
+  };
+
+  it('is secret_changed when it was written at that time or later, and only if it is named', async () => {
+    const tenantId = randomTenantId();
+    await store(secret(tenantId, 'OTHER'), VALUE, newPublic);
+    await store(secret(tenantId), VALUE, newPublic);
+    const written = await updatedAt(secret(tenantId));
+    const after = new Date(written.getTime() + 1);
+    const before = await updatedAt(secret(tenantId, 'OTHER'));
+
+    expect(await reasonOf(reader.open(tenantId, ['DEPLOY'], written))).toBe('secret_changed');
+    expect(await reasonOf(reader.open(tenantId, ['OTHER', 'DEPLOY'], before))).toBe(
+      'secret_changed',
+    );
+    expect([...(await reader.open(tenantId, ['DEPLOY'], after))]).toEqual([['DEPLOY', VALUE]]);
+    expect(await reasonOf(reader.open(tenantId, ['MISSING'], after))).toBe('secret_not_found');
+  });
+
+  it('a rotation of the key of Tayzu is not a change', async () => {
+    const tenantId = randomTenantId();
+    await store(secret(tenantId), VALUE, oldPublic);
+    const since = new Date((await updatedAt(secret(tenantId))).getTime() + 1);
+
+    for (let time = 0; time < 2; time += 1) {
+      expect([...(await reader.open(tenantId, ['DEPLOY'], since))]).toEqual([['DEPLOY', VALUE]]);
+    }
+    expect((await rowAt(secret(tenantId)))?.key_id).toBe(newPublic.keyId);
+  });
+});
+
 describe('the signing key', () => {
   it('is the one of the organization, and undefined when nobody asked for it', async () => {
     const [tenantId, other] = [randomTenantId(), randomTenantId()];
@@ -279,5 +315,37 @@ describe('Another key of the environment', () => {
       );
       expect(await rowAt(secret(tenantId))).toBeUndefined();
     });
+  });
+});
+
+describe('a secret that is replaced while a step starts (007 design D4)', () => {
+  it('waits for the new value, and says that a request before it had another one', async () => {
+    const tenantId = randomTenantId();
+    const place = secret(tenantId);
+    await store(place, 'the old value of it', newPublic);
+    const client = await owner.connect();
+    try {
+      await client.query('begin');
+      // The transaction has its time here, and somebody makes it wait.
+      await client.query('select now()');
+      const { rows } = await owner.query<{ since: Date }>('select clock_timestamp() as since');
+      const [{ since } = { since: new Date() }] = rows;
+      await saveSecret(client, place, lockSecret(place, VALUE, newPublic), {
+        type: 'user',
+        id: 'u-admin',
+      });
+      const opening = reader.open(tenantId, ['DEPLOY']);
+      const first = await Promise.race([
+        opening.then(() => 'opened'),
+        new Promise((resolve) => setTimeout(resolve, 300, 'waits')),
+      ]);
+      await client.query('commit');
+
+      expect(first).toBe('waits');
+      expect(await opening).toEqual(new Map([['DEPLOY', VALUE]]));
+      expect(await reasonOf(reader.open(tenantId, ['DEPLOY'], since))).toBe('secret_changed');
+    } finally {
+      client.release();
+    }
   });
 });

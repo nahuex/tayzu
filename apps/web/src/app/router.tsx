@@ -83,12 +83,14 @@ import {
   newScorecardSearchSchema,
   omitDefaultReturnTo,
   parseSearch,
+  runsSearchSchema,
   scorecardsSearchSchema,
   searchPageSearchSchema,
   signInSearchSchema,
   stepUpCompleteSearchSchema,
   stringifySearch,
   tableSearchSchema,
+  workflowSearchSchema,
 } from './search-params.js';
 import { isPasswordExpired, sessionGuard, type SessionSource } from './session-gate.js';
 
@@ -348,12 +350,14 @@ function buildRouteTree(
       createRoute({
         getParentRoute: () => shellRoute,
         path: 'workflows',
+        validateSearch: runsSearchSchema,
         beforeLoad: guard('/workflows'),
         component: routeComponent(pages.workflows),
       }),
       createRoute({
         getParentRoute: () => shellRoute,
         path: 'workflows/$workflow',
+        validateSearch: workflowSearchSchema,
         beforeLoad: guard('/workflows/$workflow'),
         component: routeComponent(pages.workflow),
       }),

@@ -10,12 +10,16 @@ import { withTenantTransaction } from '@tayzu/db';
 import type { Asks } from '../definition/nodes.js';
 import type { WorkflowDefinition } from '../definition/parse.js';
 import type { Pool, PoolClient } from '../persistence/database.js';
+import type { LogLine } from '../logs/lines.js';
+import { insertLog, saveLinks } from '../persistence/logs-repository.js';
 import type { NodeState } from '../persistence/runs-repository.js';
 import type { TriggerType } from '../persistence/workflows-repository.js';
 import type { RunRef, TakenRun } from '../queue/run-queue.js';
+import { repeatsRequest } from './repeat.js';
 
 type Actor = CatalogContext['actor'];
 
+/** The last try of a node. */
 export interface StoredNodeRun {
   readonly id: string;
   readonly node: string;
@@ -48,6 +52,7 @@ export interface StoredRun {
   readonly launchedBy?: Pick<Actor, 'type' | 'id'>;
   readonly traceParent?: string;
   readonly createdAt: Date;
+  /** One for each node. */
   readonly nodeRuns: readonly StoredNodeRun[];
 }
 
@@ -64,10 +69,27 @@ export interface NodeChange {
   readonly request?: unknown;
   readonly deadline?: Date;
   readonly asks?: Asks;
+  readonly links?: readonly string[];
+  readonly receivedLinks?: readonly string[];
+  /** Of Tayzu. */
+  readonly lines?: readonly LogLine[];
 }
 
+/** One try of a node (007 design D2). */
+export interface StartedNode {
+  readonly id: string;
+  /** From 1. */
+  readonly attempt: number;
+  /** The one of the try before, when nobody knows if its request arrived. */
+  readonly webhookId: string;
+  /** When the first try with that `webhookId` started. */
+  readonly since: Date;
+}
+
+export type EndState = 'succeeded' | 'failed' | 'cancelled';
+
 export interface RunEnd {
-  readonly state: 'succeeded' | 'failed';
+  readonly state: EndState;
   readonly reason?: string;
   readonly failedNode?: string;
   /** For the run that called it. */
@@ -77,12 +99,20 @@ export interface RunEnd {
 export interface RunStore {
   /** Undefined when the worker lost it. */
   load(run: TakenRun): Promise<StoredRun | undefined>;
-  /** The id of the node in this run. A node that executes again keeps the one it had. */
-  startNode(run: TakenRun, node: string): Promise<string>;
-  /** With `end`, both in one transaction. */
-  saveNode(run: TakenRun, change: NodeChange, end?: RunEnd): Promise<void>;
-  finish(run: TakenRun, end: RunEnd): Promise<void>;
-  /** Until a report arrives, or that time. One that already arrived puts the run in the queue. */
+  /**
+   * One that executes again keeps its try, and one that ended gets another. Rejects with a
+   * `RunCancelledError` when somebody asked to cancel the run.
+   */
+  startNode(run: TakenRun, node: string): Promise<StartedNode>;
+  saveNode(run: TakenRun, change: NodeChange): Promise<void>;
+  /** Both in one transaction. How it ended, as `finish`. */
+  saveLastNode(run: TakenRun, change: NodeChange, end: RunEnd): Promise<EndState>;
+  /** How it ended: one that fails after somebody asked to cancel it is cancelled. */
+  finish(run: TakenRun, end: RunEnd): Promise<EndState>;
+  /**
+   * Until a report arrives, or that time. One that already arrived puts the run in the queue. It
+   * rejects as `startNode`.
+   */
   wait(run: TakenRun, until: Date): Promise<void>;
 }
 
@@ -91,6 +121,14 @@ export class RunLostError extends Error {
   constructor() {
     super('The run is not of this worker any more');
     this.name = 'RunLostError';
+  }
+}
+
+/** Somebody asked to cancel the run, and its worker does nothing more of it. */
+export class RunCancelledError extends Error {
+  constructor() {
+    super('The run was cancelled');
+    this.name = 'RunCancelledError';
   }
 }
 
@@ -126,12 +164,14 @@ export async function closeOpenNodes(
 }
 
 async function endRun(
-  client: PoolClient,
+  { client, isCancelled }: Held,
   run: TakenRun,
-  { state, reason, failedNode, output }: RunEnd,
+  end: RunEnd,
   time: Date | undefined,
-): Promise<void> {
-  await closeOpenNodes(client, run, 'run_ended');
+): Promise<EndState> {
+  const { state, reason, failedNode, output }: RunEnd =
+    isCancelled && end.state === 'failed' ? { state: 'cancelled' } : end;
+  await closeOpenNodes(client, run, state === 'cancelled' ? 'run_cancelled' : 'run_ended');
   await client.query(
     `update workflow_run set state = $3, reason = $4, failed_node = $5,
        output = $7,
@@ -139,6 +179,45 @@ async function endRun(
      where tenant_id = $1 and id = $2`,
     [run.tenantId, run.id, state, reason, failedNode, time, json(output)],
   );
+  return state;
+}
+
+/** The transaction of the worker that has the run. */
+interface Held {
+  readonly client: PoolClient;
+  /** Somebody asked for it. */
+  readonly isCancelled: boolean;
+}
+
+interface Try {
+  readonly id: string;
+  readonly attempt: number;
+  readonly state: NodeState;
+  readonly reason: string | null;
+  readonly webhook_id: string | null;
+}
+
+/** The one that is open, or a new one. */
+async function openTry(client: PoolClient, { tenantId, id }: RunRef, node: string): Promise<Try> {
+  const own = 'id, attempt, state, reason, webhook_id';
+  const { rows: tries } = await client.query<Try>(
+    `select ${own} from workflow_node_run where tenant_id = $1 and run_id = $2 and node = $3
+     order by attempt desc limit 1`,
+    [tenantId, id, node],
+  );
+  const [last] = tries;
+  // It keeps its start: its request went out after it, with the secrets of that moment.
+  if (last?.state === 'started' || last?.state === 'waiting') return last;
+  const webhookId = last && repeatsRequest(last.reason) ? (last.webhook_id ?? last.id) : null;
+  const { rows } = await client.query<Try>(
+    `insert into workflow_node_run (id, tenant_id, run_id, node, attempt, state, webhook_id,
+       started_at)
+     values ($1, $2, $3, $4, $5, 'started', $6, now()) returning ${own}`,
+    [randomUUID(), tenantId, id, node, (last?.attempt ?? 0) + 1, webhookId],
+  );
+  const [started] = rows;
+  if (started === undefined) throw new Error('The node could not be started');
+  return started;
 }
 
 export interface RunStoreOptions {
@@ -155,31 +234,78 @@ export function createRunStore({ pool, now }: RunStoreOptions): RunStore {
     return withTenantTransaction(pool, { tenantId }, work);
   }
 
-  async function isHeld(client: PoolClient, run: TakenRun): Promise<boolean> {
-    const { rowCount } = await client.query(
-      `select 1 from workflow_run
+  /** Undefined when the worker lost it. */
+  async function hold(client: PoolClient, run: TakenRun): Promise<Held | undefined> {
+    const { rows } = await client.query<{ is_cancelled: boolean }>(
+      `select cancel_requested_at is not null as is_cancelled from workflow_run
        where tenant_id = $1 and id = $2 and lease_id = $3 and state = 'running' for update`,
       [run.tenantId, run.id, run.leaseId],
     );
-    return rowCount === 1;
+    const [row] = rows;
+    return row && { client, isCancelled: row.is_cancelled };
   }
 
   /** A transaction of the worker that has the run. */
   function whileHeld<Result>(
     run: TakenRun,
-    work: (client: PoolClient) => Promise<Result>,
+    work: (held: Held) => Promise<Result>,
   ): Promise<Result> {
     return inTenant(run, async (client) => {
-      if (!(await isHeld(client, run))) throw new RunLostError();
+      const held = await hold(client, run);
+      if (held === undefined) throw new RunLostError();
+      return work(held);
+    });
+  }
+
+  /** The same, for what a run that was cancelled does not do. */
+  function whileWanted<Result>(
+    run: TakenRun,
+    work: (client: PoolClient) => Promise<Result>,
+  ): Promise<Result> {
+    return whileHeld(run, ({ client, isCancelled }) => {
+      if (isCancelled) throw new RunCancelledError();
       return work(client);
     });
+  }
+
+  async function saveChange(
+    client: PoolClient,
+    { tenantId }: RunRef,
+    change: NodeChange,
+  ): Promise<void> {
+    // The report of a receiver that answers at once can be here before the node waits.
+    await client.query(
+      `update workflow_node_run set state = $3, output = $4, outlet = $5, reason = $6,
+         request = coalesce($7, request), deadline = coalesce($8, deadline),
+         asks = coalesce($9, asks),
+         report = case when $3 = 'waiting' then report end,
+         finished_at = case when $3 = 'waiting' then null else now() end
+       where tenant_id = $1 and id = $2`,
+      [
+        tenantId,
+        change.nodeRunId,
+        change.state,
+        json(change.output),
+        change.outlet,
+        change.reason,
+        json(change.request),
+        change.deadline,
+        json(change.asks),
+      ],
+    );
+    const { links: own, receivedLinks: received = [], lines = [] } = change;
+    await saveLinks(client, tenantId, change.nodeRunId, { ...(own && { own }), received });
+    if (lines.length > 0) {
+      const content = { source: 'tayzu', lines } as const;
+      await insertLog(client, tenantId, change.nodeRunId, { content, shown: true });
+    }
   }
 
   return {
     load: (run) =>
       inTenant(run, async (client) => {
         const { tenantId, id } = run;
-        if (!(await isHeld(client, run))) return undefined;
+        if ((await hold(client, run)) === undefined) return undefined;
         await client.query(
           `update workflow_run set started_at = coalesce(started_at, $3::timestamptz, now())
            where tenant_id = $1 and id = $2`,
@@ -198,9 +324,13 @@ export function createRunStore({ pool, now }: RunStoreOptions): RunStore {
         const [row] = rows;
         if (row === undefined) return undefined;
         const { rows: nodeRuns } = await client.query<StoredNodeRun>(
-          `select id, node, state, output, outlet, reason, report, reported_at as "reportedAt",
-             deadline, coalesce(deadline <= coalesce($3::timestamptz, now()), false) as "isOverdue"
-           from workflow_node_run where tenant_id = $1 and run_id = $2 order by started_at, id`,
+          `select n.* from (
+             select distinct on (node) id, node, state, output, outlet, reason, report,
+               reported_at as "reportedAt", deadline, started_at,
+               coalesce(deadline <= coalesce($3::timestamptz, now()), false) as "isOverdue"
+             from workflow_node_run where tenant_id = $1 and run_id = $2
+             order by node, attempt desc
+           ) as n order by n.started_at, n.id`,
           [tenantId, id, now?.()],
         );
         const { launched_by_type: type, launched_by_id: actorId } = row;
@@ -220,48 +350,31 @@ export function createRunStore({ pool, now }: RunStoreOptions): RunStore {
       }),
 
     startNode: (run, node) =>
-      whileHeld(run, async (client) => {
-        const { rows } = await client.query<{ id: string }>(
-          `insert into workflow_node_run (id, tenant_id, run_id, node, state, started_at)
-           values ($1, $2, $3, $4, 'started', now())
-           on conflict (tenant_id, run_id, node, attempt) do update set started_at = now()
-           returning id`,
-          [randomUUID(), run.tenantId, run.id, node],
+      whileWanted(run, async (client) => {
+        const { id, attempt, webhook_id: repeated } = await openTry(client, run, node);
+        const webhookId = repeated ?? id;
+        const { rows } = await client.query<{ since: Date }>(
+          `select min(started_at) as since from workflow_node_run
+           where tenant_id = $1 and run_id = $2 and node = $3 and coalesce(webhook_id, id) = $4`,
+          [run.tenantId, run.id, node, webhookId],
         );
-        const [row] = rows;
-        if (row === undefined) throw new Error('The node could not be started');
-        return row.id;
+        const [first] = rows;
+        if (first === undefined) throw new Error('The node could not be started');
+        return { id, attempt, webhookId, since: first.since };
       }),
 
-    saveNode: (run, change, end) =>
-      whileHeld(run, async (client) => {
-        // The report of a receiver that answers at once can be here before the node waits.
-        await client.query(
-          `update workflow_node_run set state = $3, output = $4, outlet = $5, reason = $6,
-             request = coalesce($7, request), deadline = coalesce($8, deadline),
-             asks = coalesce($9, asks),
-             report = case when $3 = 'waiting' then report end,
-             finished_at = case when $3 = 'waiting' then null else now() end
-           where tenant_id = $1 and id = $2`,
-          [
-            run.tenantId,
-            change.nodeRunId,
-            change.state,
-            json(change.output),
-            change.outlet,
-            change.reason,
-            json(change.request),
-            change.deadline,
-            json(change.asks),
-          ],
-        );
-        if (end !== undefined) await endRun(client, run, end, now?.());
+    saveNode: (run, change) => whileHeld(run, ({ client }) => saveChange(client, run, change)),
+
+    saveLastNode: (run, change, end) =>
+      whileHeld(run, async (held) => {
+        await saveChange(held.client, run, change);
+        return endRun(held, run, end, now?.());
       }),
 
-    finish: (run, end) => whileHeld(run, (client) => endRun(client, run, end, now?.())),
+    finish: (run, end) => whileHeld(run, (held) => endRun(held, run, end, now?.())),
 
     wait: (run, until) =>
-      whileHeld(run, async (client) => {
+      whileWanted(run, async (client) => {
         // After the lock: a report that was arriving is seen here, or finds the run waiting.
         await client.query(
           `update workflow_run r set lease_id = null, lease_until = null, attempts = 0,

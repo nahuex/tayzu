@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import { checkContract, generateOpenApiDocument, OPENAPI_DOCUMENT_PATH } from './contract.js';
 
-/** The table of design D12, and the answers of 055 (design D2): operation, method, path and high risk. */
+/** The table of design D12, with 055 (design D2) and 007 (design D4 to D6): operation, method, path and high risk. */
 const OPERATIONS = [
   ['workflows.list', 'get', '/v1/workflows', false],
   ['workflows.get', 'get', '/v1/workflows/{workflow}', false],
@@ -22,6 +22,15 @@ const OPERATIONS = [
   ['workflows.run', 'post', '/v1/workflows/{workflow}/runs', false],
   ['workflows.listRuns', 'get', '/v1/workflow-runs', false],
   ['workflows.getRun', 'get', '/v1/workflow-runs/{run}', false],
+  ['workflows.cancelRun', 'post', '/v1/workflow-runs/{run}/cancellation', false],
+  ['workflows.retryRun', 'post', '/v1/workflow-runs/{run}/attempts', false],
+  ['workflows.listRunLogs', 'get', '/v1/workflow-runs/{run}/logs', false],
+  [
+    'workflows.listEntityRuns',
+    'get',
+    '/v1/blueprints/{blueprint}/entities/{entity}/workflow-runs',
+    false,
+  ],
   ['workflowSecrets.list', 'get', '/v1/workflow-secrets', false],
   ['workflowSecrets.set', 'put', '/v1/workflow-secrets/{name}', true],
   ['workflowSecrets.delete', 'delete', '/v1/workflow-secrets/{name}', true],
@@ -68,7 +77,7 @@ function writeDocument(document: unknown): string {
 }
 
 describe('the contract of the workflows (tasks 4.7 and 7.2, design D12)', () => {
-  it('has exactly the fourteen operations, with their routes, methods and risk', async () => {
+  it('has exactly these operations, with their routes, methods and risk', async () => {
     const found = operationsOf(await generate()).map(({ path, method, operation }) => [
       operation.operationId,
       method,
@@ -94,8 +103,21 @@ describe('the contract of the workflows (tasks 4.7 and 7.2, design D12)', () => 
       'workflows.update': ['definition', 'expectedVersion', 'workflow'],
       'workflows.delete': ['workflow'],
       'workflows.run': ['inputs', 'trigger', 'workflow'],
-      'workflows.listRuns': ['cursor', 'pageSize', 'workflow'],
+      'workflows.listRuns': [
+        'cursor',
+        'from',
+        'mine',
+        'pageSize',
+        'state',
+        'to',
+        'triggerType',
+        'workflow',
+      ],
       'workflows.getRun': ['run'],
+      'workflows.cancelRun': ['run'],
+      'workflows.retryRun': ['run'],
+      'workflows.listRunLogs': ['cursor', 'run'],
+      'workflows.listEntityRuns': ['blueprint', 'entity'],
       'workflowSecrets.list': [],
       'workflowSecrets.set': ['name', 'value'],
       'workflowSecrets.delete': ['name'],

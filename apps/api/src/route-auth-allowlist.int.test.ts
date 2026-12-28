@@ -299,16 +299,20 @@ describe('every Fastify route is public-allowlisted or behind resolveContext (ta
     ).not.toContain('POST');
   });
 
-  it('the route of the reports of webhooks is allowlisted for POST only, at its exact path, and its credential is its token (006 task 8.2, design D10)', () => {
-    const CALLBACKS_PATH = '/v1/workflow-callbacks';
-    const entries = allowlist.filter((entry) => entry.path.startsWith('/v1/workflow'));
+  it('the routes of the reports and of the lines of webhooks are allowlisted for POST only, at their exact paths, and their credential is their token (006 task 8.2, design D10; 007 task 5.2, design D4)', () => {
+    const paths = ['/v1/workflow-callbacks', '/v1/workflow-callbacks/logs'];
+    const entries = allowlist
+      .filter((entry) => entry.path.startsWith('/v1/workflow'))
+      .sort((one, other) => one.path.localeCompare(other.path));
 
-    expect(entries).toEqual([
-      { method: 'POST', path: CALLBACKS_PATH, reason: expect.stringMatching(/token/i) as string },
-    ]);
-    expect(
-      real.pairs.filter((pair) => pair.path === CALLBACKS_PATH).map((pair) => pair.method),
-    ).toEqual(['POST']);
+    const reason = expect.stringMatching(/token/i) as string;
+    expect(entries).toEqual(paths.map((path) => ({ method: 'POST', path, reason })));
+    for (const path of paths) {
+      expect(
+        real.pairs.filter((pair) => pair.path === path).map((pair) => pair.method),
+        path,
+      ).toEqual(['POST']);
+    }
   });
 
   /*

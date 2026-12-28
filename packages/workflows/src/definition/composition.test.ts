@@ -229,8 +229,19 @@ describe('The end of a run starts another workflow (3.2)', () => {
       workflowIdentifier: 'deploy',
       published: true,
     });
-    expect(config).toHaveProperty('results', ['SUCCESS', 'FAILED']);
+    const { results } = config as unknown as { readonly results: readonly string[] };
+    expect([...results].sort()).toEqual(['CANCELLED', 'FAILED', 'SUCCESS']);
   });
+
+  it.each([[['FAILED']], [['CANCELLED']], [['SUCCESS', 'FAILED', 'CANCELLED']]])(
+    'Only the results that it asks for: %j',
+    (results) => {
+      expect(parseDefinition(following({ results })).nodes[0]?.config).toHaveProperty(
+        'results',
+        results,
+      );
+    },
+  );
 
   it('Only the failures', () => {
     const written = { results: ['FAILED'], published: false };
@@ -249,7 +260,7 @@ describe('The end of a run starts another workflow (3.2)', () => {
     ['none', [], `${START}/results`],
     ['a text', 'FAILED', `${START}/results`],
     ['one twice', ['FAILED', 'FAILED'], new RegExp(`^${START}/results(/1)?$`)],
-    ['CANCELLED', ['FAILED', 'CANCELLED'], `${START}/results/1`],
+    ['one that does not exist', ['FAILED', 'TIMED_OUT'], `${START}/results/1`],
   ])('refuses as results %s', (_name, results, path) => {
     expectRefused(following(), `${START}/results`, results, path);
   });

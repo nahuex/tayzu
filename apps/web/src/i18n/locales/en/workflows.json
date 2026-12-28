@@ -44,7 +44,8 @@
     "recent": "Recent runs",
     "title": "Runs",
     "empty": "Nothing has run yet.",
-    "more": "Show older runs"
+    "more": "Show older runs",
+    "noMatch": "No run matches."
   },
   "launch": {
     "title": "Run",
@@ -126,7 +127,8 @@
       "running": "Running",
       "waiting": "Waiting",
       "succeeded": "Succeeded",
-      "failed": "Failed"
+      "failed": "Failed",
+      "cancelled": "Cancelled"
     },
     "startedBy": {
       "person": "Started by {{name}}",
@@ -145,7 +147,11 @@
     "inputs": "Inputs",
     "values": "Values",
     "output": "Output",
-    "calledBy": "The run that called it"
+    "calledBy": "The run that called it",
+    "cancelling": "Cancelling",
+    "cancelledBy": "Cancelled by {{name}}",
+    "retries_one": "Tried again once",
+    "retries_other": "Tried again {{count}} times"
   },
   "step": {
     "state": {
@@ -176,7 +182,12 @@
       "role": "Role {{role}}",
       "team": "Team {{team}}",
       "launcher": "Also who started it"
-    }
+    },
+    "links": "Links",
+    "entity": "It wrote:",
+    "attempt": "Try {{attempt}}",
+    "earlier_one": "{{count}} earlier try",
+    "earlier_other": "{{count}} earlier tries"
   },
   "secrets": {
     "title": "Workflow secrets",
@@ -232,7 +243,8 @@
     "forbidden": "You do not have permission to do this.",
     "notFound": "This no longer exists.",
     "busy": "Someone else changed this at the same time. Try again.",
-    "rateLimited": "Too many requests. Wait a moment and try again."
+    "rateLimited": "Too many requests. Wait a moment and try again.",
+    "loadLogs": "The log could not be loaded. Try again later."
   },
   "unknownReason": "Something went wrong.",
   "reason": {
@@ -261,13 +273,84 @@
     "request_timeout": "The receiver took too long to answer.",
     "request_too_large": "The request is too large.",
     "response_too_large": "The answer of the receiver is too large.",
+    "run_cancelled": "The run was cancelled.",
     "run_ended": "The run ended before this step.",
+    "secret_changed": "A secret that it uses was changed while it waited.",
     "secret_not_found": "A secret that it uses does not exist.",
     "secret_not_opened": "A secret that it uses could not be opened. Replace it.",
     "target_not_found": "A related entity does not exist.",
     "timeout": "The time ended.",
     "worker_died": "The run was interrupted twice.",
+    "workflow_cancelled": "The workflow that it called was cancelled.",
     "workflow_failed": "The workflow that it called failed.",
     "workflow_not_available": "The workflow that it calls is not available."
+  },
+  "close": "Close",
+  "filter": {
+    "title": "Filter the runs",
+    "any": "Any",
+    "state": "State",
+    "trigger": "Started by",
+    "mine": "Only mine",
+    "from": "From",
+    "to": "Until",
+    "clear": "Clear the filters",
+    "startedBy": {
+      "manual": "A person",
+      "event": "A change in the catalog",
+      "schedule": "A schedule",
+      "workflow": "Another workflow",
+      "run": "The end of another run"
+    }
+  },
+  "again": {
+    "open": "Run again",
+    "values": "It has the values of the run of {{date}}. A value that does not fit any more is empty."
+  },
+  "cancelRun": {
+    "open": "Cancel the run",
+    "title": "Cancel the run of {{title}}?",
+    "description": "No other step starts. What was sent or written stays, and another system may go on with it.",
+    "error": {
+      "server": "It could not be cancelled. Try again later.",
+      "ended": "It ended before."
+    }
+  },
+  "retry": {
+    "open": "Try again",
+    "title": "Try {{title}} again?",
+    "description": "It is the same run. What ended well is not repeated.",
+    "repeats": "These steps are repeated:",
+    "twice": "Its request may have arrived. The receiver can get it twice.",
+    "error": {
+      "changed": "It cannot be tried again any more."
+    },
+    "refusal": {
+      "called_by_another": "Another run called this one. Try that one again.",
+      "not_possible": "It cannot be tried again.",
+      "old_version": "It cannot be tried again: the workflow has a newer version.",
+      "not_published": "It cannot be tried again: what started it is not published now.",
+      "limit": "It cannot be tried again: it was tried too many times.",
+      "too_late": "It cannot be tried again: it ended more than 7 days ago.",
+      "not_concluded": "It cannot be tried again yet. Wait a moment.",
+      "called_run_open": "It cannot be tried again yet: a run that it started has not ended."
+    }
+  },
+  "logs": {
+    "title": "Log",
+    "search": "Search in the log",
+    "empty": "There is nothing in the log.",
+    "found_one": "{{count}} line",
+    "found_other": "{{count}} lines",
+    "level": {
+      "DEBUG": "Debug",
+      "INFO": "Info",
+      "WARN": "Warning",
+      "ERROR": "Error"
+    }
+  },
+  "entityRuns": {
+    "title": "Runs that changed this entity",
+    "empty": "No workflow changed this entity."
   }
 }

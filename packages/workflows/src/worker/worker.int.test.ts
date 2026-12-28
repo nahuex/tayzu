@@ -45,6 +45,7 @@ const INTERVALS = {
   schedulesMs: NEVER_MS,
   resultsMs: NEVER_MS,
   conclusionsMs: NEVER_MS,
+  logsMs: NEVER_MS,
   cleanMs: NEVER_MS,
 };
 /** Nothing starts a run, and nothing is old. */
@@ -95,6 +96,7 @@ async function startWorker(
     listen: (onWake) => listen({ pool, channel: WAKE_CHANNEL, onWake }),
     triggers: NO_TRIGGERS,
     conclusions: NO_CONCLUSIONS,
+    showLogs: () => Promise.resolve(false),
     cleanVersions: () => Promise.resolve(),
     readAges: () => Promise.resolve({ runs: 0, events: 0, schedules: 0 }),
     intervals: { ...INTERVALS, ...intervals },

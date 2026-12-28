@@ -11,6 +11,7 @@ import type {
   RunWithVersionRow,
 } from '../persistence/runs-repository.js';
 import type { TriggerType, WorkflowRow } from '../persistence/workflows-repository.js';
+import type { RetryPlan } from './run-retry.js';
 import type { ManualTrigger } from './workflow-operation.js';
 
 export interface LaunchInputOutput {
@@ -73,6 +74,10 @@ export interface RunSummary {
   readonly createdAt: string;
   readonly startedAt: string | null;
   readonly finishedAt: string | null;
+  /** With `running`, its worker did not read it yet. */
+  readonly cancelRequestedAt: string | null;
+  /** How many times it was tried again. */
+  readonly retries: number;
 }
 
 // A type and not an interface: it is plain JSON for who reads it.
@@ -109,6 +114,10 @@ export type NodeRunOutput = {
   }[];
   /** The run that it called. */
   readonly calledRun: string | null;
+  /** Of the step and of its receiver: only `https`. */
+  readonly links: string[];
+  /** The one that it wrote. */
+  readonly entity: { readonly blueprint: string; readonly identifier: string } | null;
 };
 
 export interface RunDetail extends RunSummary {
@@ -117,7 +126,12 @@ export interface RunDetail extends RunSummary {
   readonly unknownCause: boolean;
   /** The run that called it. */
   readonly calledBy: string | null;
-  /** In the order in which they started. */
+  readonly cancelledBy: NamedPerson | null;
+  /** The caller may, and nobody did it yet. */
+  readonly canCancel: boolean;
+  /** Null when it did not fail, or the caller may not. */
+  readonly retry: RetryPlan | null;
+  /** Every try of each one, in the order in which they started. */
   readonly nodes: NodeRunOutput[];
 }
 
@@ -126,7 +140,7 @@ interface StoredNodes {
   readonly nodes: readonly {
     readonly identifier: string;
     readonly title?: string;
-    readonly config: { readonly type: NodeType };
+    readonly config: { readonly type: NodeType; readonly blueprintIdentifier?: string };
   }[];
 }
 
@@ -204,6 +218,8 @@ export function toRunSummary(row: RunRow): RunSummary {
     createdAt: row.created_at.toISOString(),
     startedAt: textOf(row.started_at),
     finishedAt: textOf(row.finished_at),
+    cancelRequestedAt: textOf(row.cancel_requested_at),
+    retries: row.retries,
   };
 }
 
@@ -231,19 +247,43 @@ function toResponse(row: ResponseRow, names: Names): NodeRunOutput['responses'][
   };
 }
 
+/** Its `variables` can give another shape to what it wrote, and then nobody knows which one it is. */
+function toWritten(
+  { type, blueprintIdentifier: blueprint }: StoredNodes['nodes'][number]['config'],
+  { state, output }: NodeRunRow,
+): NodeRunOutput['entity'] {
+  if (type !== 'UPSERT_ENTITY' || state !== 'succeeded' || blueprint === undefined) return null;
+  const { identifier } = (output ?? {}) as { readonly identifier?: unknown };
+  return typeof identifier === 'string' ? { blueprint, identifier } : null;
+}
+
 export function toRunDetail(
   run: RunWithVersionRow,
-  nodeRuns: readonly NodeRunRow[],
-  responses: readonly ResponseRow[],
-  names: Names,
+  {
+    nodes: nodeRuns,
+    responses,
+    names,
+    canCancel,
+    retry,
+  }: {
+    readonly nodes: readonly NodeRunRow[];
+    readonly responses: readonly ResponseRow[];
+    readonly names: Names;
+    readonly canCancel: boolean;
+    readonly retry: RetryPlan | null;
+  },
 ): RunDetail {
+  const canceller = toActor(run.cancelled_by_type, run.cancelled_by_id);
   const { nodes } = run.definition as StoredNodes;
   const nodeOf = new Map(nodes.map((node) => [node.identifier, node]));
   return {
     ...toRunSummary(run),
     triggerOutput: run.trigger_output,
-    unknownCause: isCauseUnknown(run.caused_by),
+    unknownCause: isCauseUnknown(run.caused_by, run.cause_unknown),
     calledBy: run.called_by,
+    cancelledBy: canceller && toNamed(canceller, names),
+    canCancel,
+    retry,
     nodes: nodeRuns.flatMap((row) => {
       const node = nodeOf.get(row.node);
       if (node === undefined) return [];
@@ -265,6 +305,8 @@ export function toRunDetail(
           .filter((one) => one.node_run_id === row.id)
           .map((one) => toResponse(one, names)),
         calledRun: row.is_caller ? row.id : null,
+        links: [...new Set([...(row.links?.own ?? []), ...(row.links?.received ?? [])])],
+        entity: toWritten(node.config, row),
       };
     }),
   };
