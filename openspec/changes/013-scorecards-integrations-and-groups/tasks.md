@@ -49,12 +49,12 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 - [x] 6.2 The telemetry. Verify: the smoke check.
 - [x] 6.3 The pages of the groups (D9). Verify: the totals, one that is too large, the errors of the JSON, who does not see
       the editor, and accessibility.
-- [ ] 6.4 E2E. Verify: an administrator writes a group for two blueprints and a workflow, an entity breaks a rule, and the
+- [x] 6.4 E2E. Verify: an administrator writes a group for two blueprints and a workflow, an entity breaks a rule, and the
       webhook receives it.
 
 ### 7. Close
 
-- [ ] 7.1 The documents: an ADR on the stored result, the guide of scorecards with recipes for a chat and an issue, the
+- [x] 7.1 The documents: an ADR on the stored result, the guide of scorecards with recipes for a chat and an issue, the
       workflows, the diagram and the attack surfaces. Verify: markdownlint.
 - [ ] 7.2 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
 - [ ] 7.3 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.

@@ -10,6 +10,7 @@ import { createBlueprint, definitionArea, submitDefinition, uniqueName } from '.
 
 export const SCORECARDS_PATH = '/scorecards';
 export const NEW_SCORECARD_PATH = '/new-scorecard';
+export const NEW_GROUP_PATH = '/new-scorecard-group';
 
 /** The only rule of `scorecardFor`, of its last level. */
 export const RULE = 'Has an address';
@@ -105,6 +106,47 @@ export async function repair(page: Page, entity: SeedEntity): Promise<void> {
   expect(status, 'the entity is repaired').toBe(200);
 }
 
+/** Takes its address away again. */
+export async function breakRule(page: Page, entity: SeedEntity): Promise<void> {
+  const { status } = await apiPut(page, entityApiPath(entity), {
+    title: entity.title,
+    mode: 'replace',
+    spec: { properties: {} },
+  });
+  expect(status, 'the entity loses its address').toBe(200);
+}
+
+/** The definition of a group with the rule of `newScorecard` for each blueprint (013 design D4). */
+export function newGroup(blueprints: readonly SeedBlueprint[]): Group {
+  const { levels, rules } = newScorecard();
+  return {
+    // The name of its scorecards has it, after the one of the blueprint.
+    identifier: uniqueName('ready'),
+    title: uniqueName('Ready'),
+    levels,
+    blueprints: blueprints.map(({ identifier }) => identifier),
+    rules,
+  };
+}
+
+export interface Group extends Scorecard {
+  readonly blueprints: readonly string[];
+}
+
+export function groupPath({ identifier }: Group): string {
+  return `/scorecard-groups/${identifier}`;
+}
+
+/** Writes the group in its page, of an administrator, and waits for the page that "Create" goes to. */
+export async function createGroup(page: Page, group: Group): Promise<void> {
+  await page.goto(NEW_GROUP_PATH);
+  await submitDefinition(page, JSON.stringify(group, null, 2));
+  await expect(page).toHaveURL((url) => url.pathname === groupPath(group));
+  await expect(
+    page.getByRole('heading', { level: 1, name: group.title, exact: true }),
+  ).toBeVisible();
+}
+
 /** Opens the tab "Scorecards" of the entity from its page, and gives the part of `scorecard`. */
 export async function openEntityScorecard(
   page: Page,
@@ -194,4 +236,32 @@ export async function tourScorecards(page: Page, seed: E2eSeed, check: Checkpoin
   const deletion = await openDeletion(page, scorecard);
   await checkPage('delete scorecard dialog', deletion);
   await confirmDeletion(page, deletion, scorecard);
+
+  await page.goto(NEW_GROUP_PATH);
+  await expect(definitionArea(page)).toHaveValue(/"has-team"/);
+  await checkPage('new group, the example');
+  const other = await createCatalog(page);
+  const group = newGroup([blueprint, other.blueprint]);
+  await createGroup(page, group);
+  await expect(main.getByRole('table', { name: 'Blueprints', exact: true })).toBeVisible();
+  await expect(main.getByRole('status').filter({ hasText: 'Counting...' })).toHaveCount(0);
+  await expect(definitionArea(page)).toBeVisible();
+  await checkPage('group, with its definition');
+  await page.goto(`${SCORECARDS_PATH}?tab=groups`);
+  await expect(main.getByRole('link', { name: group.title, exact: true })).toBeVisible();
+  await checkPage('groups');
+  await page.goto(`${SCORECARDS_PATH}/${blueprint.identifier}/${memberName(blueprint, group)}`);
+  await expect(main.getByRole('link', { name: group.title, exact: true })).toBeVisible();
+  await checkPage('scorecard of a group');
+  await page.goto(groupPath(group));
+  const groupDeletion = await openDeletion(page, group);
+  await checkPage('delete group dialog', groupDeletion);
+  await groupDeletion.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(main.getByRole('link', { name: 'New group', exact: true })).toBeVisible();
+  await expect(main.getByRole('link', { name: group.title, exact: true })).toHaveCount(0);
+}
+
+/** The scorecard that a group has in a blueprint. */
+export function memberName(blueprint: SeedBlueprint, group: Group): string {
+  return `${blueprint.identifier}_${group.identifier}`;
 }
