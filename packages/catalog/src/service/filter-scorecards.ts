@@ -8,7 +8,11 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { CatalogContext } from '../domain/context.js';
 import type { Filter, FilterBlueprint, ResolveFilterOptions } from '../domain/filter.js';
 import { scorecardsOf } from '../domain/filter.js';
-import { resolveScorecard, type ResolvedScorecard } from '../domain/scorecard.js';
+import {
+  resolveScorecard,
+  SCORECARD_IDENTIFIER_PATTERN,
+  type ResolvedScorecard,
+} from '../domain/scorecard.js';
 import { selectBlueprintScorecards } from '../persistence/scorecards-repository.js';
 import { callerMayEach } from './caller-may.js';
 import { scorecardCheck } from './scorecard-check.js';
@@ -25,7 +29,8 @@ export async function loadFilterScorecards(
   blueprint: FilterBlueprint,
   filter: Filter,
 ): Promise<FilterScorecards> {
-  const names = scorecardsOf(filter);
+  // The database refuses some of the texts that are not an identifier.
+  const names = scorecardsOf(filter).filter((name) => SCORECARD_IDENTIFIER_PATTERN.test(name));
   if (names.length === 0) return { find: () => undefined, resolved: new Map() };
 
   const rows = await selectBlueprintScorecards(tx, ctx.tenantId, blueprint.identifier, names);

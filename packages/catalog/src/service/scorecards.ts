@@ -18,7 +18,11 @@ import {
 } from '../domain/customization-document.js';
 import { CatalogError } from '../domain/errors.js';
 import type { FilterBlueprint } from '../domain/filter.js';
-import { BLUEPRINT_IDENTIFIER_PATTERN, guardIdentifier } from '../domain/identifiers.js';
+import {
+  BLUEPRINT_IDENTIFIER_PATTERN,
+  ENTITY_IDENTIFIER_PATTERN,
+  guardIdentifier,
+} from '../domain/identifiers.js';
 import { defaultCatalogLimits, type CatalogLimits } from '../domain/limits.js';
 import {
   assertCursorLength,
@@ -252,6 +256,7 @@ function parseUpdate(input: unknown, limits: CatalogLimits) {
   return { expectedVersion, definition: parseScorecard({ ...definition, identifier }, limits) };
 }
 
+/** The identifiers, once each. The ones that no entity can have are left out: they do not exist. */
 function parseEntities(input: unknown, limits: CatalogLimits): string[] {
   const { entities } = parseObject(input, '', ['blueprint', 'entities']);
   if (!Array.isArray(entities) || entities.length === 0) {
@@ -262,7 +267,7 @@ function parseEntities(input: unknown, limits: CatalogLimits): string[] {
   }
   const names = (entities as unknown[]).filter((item) => typeof item === 'string');
   if (names.length < entities.length) invalidField('/entities', 'Must be a list of identifiers');
-  return [...new Set(names)];
+  return [...new Set(names)].filter((name) => ENTITY_IDENTIFIER_PATTERN.test(name));
 }
 
 function toOutput(row: ScorecardRow, canUpdate: boolean): ScorecardOutput {

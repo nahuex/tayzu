@@ -469,6 +469,11 @@ describe('the entities of a page (4.3)', () => {
     expect(items.map(({ entity }) => entity)).toEqual(['b', 'a']);
   });
 
+  it('an identifier that no entity can have is absent too', async () => {
+    const { items } = await levels(['a\u0000', 'a', 'x'.repeat(257)]);
+    expect(items.map(({ entity }) => entity)).toEqual(['a']);
+  });
+
   it.each([[[]], [undefined], ['a'], [[1]], [['a', null]]])(
     '%j is refused at /entities',
     async (entities) => {

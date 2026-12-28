@@ -218,7 +218,8 @@ describe('a filter by level', () => {
 
     const missing = await refused(caller, and(level('=', 'Gold', 'missing')));
     expect(missing).toMatchObject(NO_SCORECARD);
-    for (const name of ['own', 'of-system']) {
+    // The database refuses a NUL, so a name that no scorecard can have never reaches it.
+    for (const name of ['own', 'of-system', 'rea\u0000dy']) {
       expect(await refused(caller, and(level('=', 'Gold', name))), name).toEqual(missing);
     }
   });
@@ -390,6 +391,7 @@ describe('a view with a rule about a scorecard', () => {
 
   it.each([
     { wrong: level('=', 'Gold', 'missing'), path: '/scorecard' },
+    { wrong: level('=', 'Gold', 'rea\u0000dy'), path: '/scorecard' },
     { wrong: level('=', 'Silver'), path: '/value' },
     { wrong: passes('missing', true), path: '/scorecardRule' },
   ])('is refused when it is saved with a wrong $path', async ({ wrong, path }) => {

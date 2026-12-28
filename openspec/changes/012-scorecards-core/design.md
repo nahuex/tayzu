@@ -237,3 +237,6 @@ every table; the application role reads and writes it, and the purge role delete
 | Q3 | Small points of D1 and D3, after Checkpoint 1 | A level without rules is skipped, as in Port, so nobody stays at one that asks nothing. A scorecard has at least one rule, and the first level has none. The exact characters of the identifiers |
 | Q4 | The workers of the integrations and of the workflows carry `moderatedBlueprints` without the role `member` | The rule for moderators also asks for `member`, so neither worker reads or writes a scorecard (D6) |
 | Q5 | Checkpoint 3 | Approved by the human on 2026-12-28: the migration `0024` and the policy `scorecard` |
+| Q6 | Is a column of a scorecard checked when a layout or a view is saved? | Only that it can be an identifier. The app leaves out the ones that do not exist, as with a property that is gone |
+| Q7 | Where is the blueprint of a new scorecard? | In the URL (`/new-scorecard?blueprint=…`). The page asks for it when it is not there |
+| Q8 | Do `levels` and `ofEntity` take a place, as `summary` does? | No (D4). The security review measured that 20 at once, with entities of 240 KB, make an unrelated read wait 3.7 s, and that `entities.list` does the same today (3.1 s). A cap for the reads of a page, and the size of the pool, are for a separate change |
