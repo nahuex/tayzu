@@ -105,7 +105,7 @@ function WorkflowContent({ identifier }: { readonly identifier: string }): React
   };
 
   return (
-    <div className="flex w-full max-w-4xl flex-col gap-8 p-6">
+    <div className="flex w-full max-w-6xl flex-col gap-8 p-6">
       <div className="flex flex-col gap-3">
         <BackLink to="/workflows">{t('title')}</BackLink>
         {workflow !== undefined && <WorkflowHeader workflow={workflow} canWrite={canWrite} />}

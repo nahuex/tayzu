@@ -1,4 +1,4 @@
-/** `/new-workflow` (006 design D14): the editor of a definition, with an example to start from. */
+/** `/new-workflow` (006 design D14): the editor of a definition, with a form to start from. */
 import { useRouter } from '@tanstack/react-router';
 import { useTranslation } from 'react-i18next';
 
@@ -9,34 +9,15 @@ import { DefinitionEditor } from './definition-editor.js';
 import { definitionToText } from './definition-json.js';
 import { useRefreshWorkflows } from './workflow-queries.js';
 
-/** The smallest one that does something: a form with a text, and an entity with it. */
-const EXAMPLE = {
-  identifier: 'record-service',
-  title: 'Record a service',
+/** A form and nothing else, which is a workflow that can be saved and launched (008 task 4.6). */
+const newDefinition = (title: string, form: string) => ({
+  identifier: 'new-workflow',
+  title,
   nodes: [
-    {
-      identifier: 'form',
-      config: {
-        type: 'SELF_SERVE_TRIGGER',
-        published: true,
-        userInputs: {
-          properties: { name: { type: 'string', title: 'Name' } },
-          required: ['name'],
-        },
-      },
-    },
-    {
-      identifier: 'record',
-      title: 'Record',
-      config: {
-        type: 'UPSERT_ENTITY',
-        blueprintIdentifier: 'service',
-        mapping: { identifier: '{{ .workflowRun.id }}', title: '{{ .outputs.trigger.name }}' },
-      },
-    },
+    { identifier: 'form', title: form, config: { type: 'SELF_SERVE_TRIGGER', published: true } },
   ],
-  connections: [{ sourceIdentifier: 'form', targetIdentifier: 'record' }],
-};
+  connections: [],
+});
 
 export function NewWorkflowPage(): React.JSX.Element {
   const { t } = useTranslation('workflows');
@@ -44,11 +25,17 @@ export function NewWorkflowPage(): React.JSX.Element {
   const router = useRouter();
   const refresh = useRefreshWorkflows();
   return (
-    <div className="flex w-full max-w-4xl flex-col gap-6 p-6">
+    <div className="flex w-full max-w-6xl flex-col gap-6 p-6">
       <BackLink to="/workflows">{t('title')}</BackLink>
       <h1 className="text-2xl font-semibold">{t('list.new')}</h1>
       <DefinitionEditor
-        start={{ text: definitionToText(EXAMPLE), version: 0 }}
+        start={{
+          text: definitionToText(
+            newDefinition(t('graph.new.title'), t('graph.type.SELF_SERVE_TRIGGER')),
+          ),
+          version: 0,
+        }}
+        isNew
         action={t('definition.create')}
         save={async (definition) => {
           const { identifier, version } = await apiClient.workflows.create({ definition });

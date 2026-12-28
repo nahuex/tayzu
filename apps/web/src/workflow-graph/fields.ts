@@ -1,0 +1,184 @@
+/** The fields of each type of step in its panel (008 design D3). What is not here is in the JSON. */
+import { asObject, asText } from './json.js';
+import type { StepType } from './changes.js';
+
+type FieldName =
+  | 'published'
+  | 'formInputs'
+  | 'permissions'
+  | 'event'
+  | 'blueprint'
+  | 'condition'
+  | 'cron'
+  | 'gives'
+  | 'workflow'
+  | 'results'
+  | 'url'
+  | 'method'
+  | 'headers'
+  | 'body'
+  | 'synchronized'
+  | 'minutes'
+  | 'onTimeout'
+  | 'onFailure'
+  | 'links'
+  | 'verbose'
+  | 'mapping'
+  | 'ways'
+  | 'question'
+  | 'buttons'
+  | 'responders'
+  | 'launcher'
+  | 'trigger'
+  | 'wait';
+
+interface FieldBase {
+  /** Of its label. */
+  readonly name: FieldName;
+  /** In the node. */
+  readonly path: readonly string[];
+  /** Whether the others make it something to fill in. */
+  readonly when?: (node: unknown) => boolean;
+}
+
+export type StepField = FieldBase &
+  (
+    | { readonly kind: 'text' | 'long' | 'number' | 'json' }
+    | { readonly kind: 'flag'; readonly byDefault: boolean }
+    | {
+        readonly kind: 'choice';
+        readonly options: readonly string[];
+        /** What it is when nobody wrote it. */
+        readonly byDefault?: string;
+        /** With no text of their own, such as the methods. */
+        readonly isLiteral?: boolean;
+      }
+  );
+
+/** The value at `path`, or `undefined`. */
+export function valueAt(node: unknown, path: readonly string[]): unknown {
+  return path.reduce<unknown>((value, name) => {
+    const object = asObject(value);
+    return object !== undefined && Object.hasOwn(object, name) ? object[name] : undefined;
+  }, node);
+}
+
+const inConfig = (...path: readonly string[]) => ['config', ...path];
+const simple = (
+  kind: 'text' | 'long' | 'number' | 'json',
+  name: FieldName,
+  ...path: readonly string[]
+): StepField => ({ kind, name, path: inConfig(...path) });
+const flag = (name: FieldName, key: string, byDefault: boolean): StepField => ({
+  kind: 'flag',
+  name,
+  path: inConfig(key),
+  byDefault,
+});
+
+const PUBLISHED = flag('published', 'published', true);
+const ON_FAILURE: StepField = {
+  kind: 'choice',
+  name: 'onFailure',
+  path: inConfig('onFailure'),
+  options: ['terminate', 'continue'],
+  byDefault: 'terminate',
+};
+const ON_TIMEOUT: StepField = {
+  kind: 'choice',
+  name: 'onTimeout',
+  path: inConfig('onTimeout'),
+  options: ['fail', 'continue'],
+  byDefault: 'fail',
+};
+const MINUTES = simple('number', 'minutes', 'timeoutMinutes');
+const GIVES: StepField = { kind: 'json', name: 'gives', path: ['variables'] };
+
+const waitsForReport = (node: unknown): boolean =>
+  valueAt(node, inConfig('synchronized')) === false;
+const waitsForRun = (node: unknown): boolean => valueAt(node, inConfig('wait')) !== false;
+
+const FIELDS: Readonly<Record<StepType, readonly StepField[]>> = {
+  SELF_SERVE_TRIGGER: [
+    PUBLISHED,
+    simple('json', 'formInputs', 'userInputs'),
+    simple('json', 'permissions', 'permissions'),
+  ],
+  EVENT_TRIGGER: [
+    PUBLISHED,
+    {
+      kind: 'choice',
+      name: 'event',
+      path: inConfig('event', 'type'),
+      options: ['ENTITY_CREATED', 'ENTITY_UPDATED', 'ENTITY_DELETED', 'ANY_ENTITY_CHANGE'],
+    },
+    simple('text', 'blueprint', 'event', 'blueprintIdentifier'),
+    simple('json', 'condition', 'condition'),
+  ],
+  SCHEDULE_TRIGGER: [PUBLISHED, simple('text', 'cron', 'cron')],
+  WORKFLOW_TRIGGER: [
+    PUBLISHED,
+    simple('json', 'formInputs', 'userInputs'),
+    simple('json', 'gives', 'output'),
+  ],
+  WORKFLOW_RUN_CONCLUDED_TRIGGER: [
+    PUBLISHED,
+    simple('text', 'workflow', 'workflowIdentifier'),
+    simple('json', 'results', 'results'),
+  ],
+  WEBHOOK: [
+    simple('text', 'url', 'url'),
+    {
+      kind: 'choice',
+      name: 'method',
+      path: inConfig('method'),
+      options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
+      byDefault: 'POST',
+      isLiteral: true,
+    },
+    simple('json', 'headers', 'headers'),
+    simple('json', 'body', 'body'),
+    flag('synchronized', 'synchronized', true),
+    { ...MINUTES, when: waitsForReport },
+    { ...ON_TIMEOUT, when: waitsForReport },
+    ON_FAILURE,
+    simple('json', 'links', 'links'),
+    flag('verbose', 'verbose', false),
+    GIVES,
+  ],
+  UPSERT_ENTITY: [
+    simple('text', 'blueprint', 'blueprintIdentifier'),
+    simple('json', 'mapping', 'mapping'),
+    ON_FAILURE,
+    GIVES,
+  ],
+  CONDITION: [simple('json', 'ways', 'outlets')],
+  INPUT: [
+    simple('long', 'question', 'description'),
+    simple('json', 'buttons', 'userInputs'),
+    simple('json', 'ways', 'outlets'),
+    simple('json', 'responders', 'responders'),
+    MINUTES,
+    ON_TIMEOUT,
+    flag('launcher', 'allowLauncher', false),
+  ],
+  EXECUTE_WORKFLOW: [
+    simple('text', 'workflow', 'workflowIdentifier'),
+    simple('text', 'trigger', 'triggerIdentifier'),
+    simple('json', 'formInputs', 'input'),
+    flag('wait', 'wait', true),
+    { ...MINUTES, when: waitsForRun },
+    { ...ON_FAILURE, when: waitsForRun },
+    GIVES,
+  ],
+};
+
+/** Those to show now. Undefined for a type that this page does not know. */
+export function fieldsOf(node: unknown): readonly StepField[] | undefined {
+  const type = asText(valueAt(node, inConfig('type')));
+  if (type === undefined || !Object.hasOwn(FIELDS, type)) return undefined;
+  return FIELDS[type as StepType].filter(({ when }) => when === undefined || when(node));
+}
+
+export const keyOf = (step: string, path: readonly string[]): string =>
+  JSON.stringify([step, ...path]);

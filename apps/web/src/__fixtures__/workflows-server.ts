@@ -216,6 +216,7 @@ export function runFixture(change: Partial<RunFixture> = {}): RunFixture {
     retries: 0,
     retry: null,
     nodes: [],
+    graph: null,
     ...change,
   };
 }
@@ -310,6 +311,7 @@ const DETAIL_KEYS = new Set([
   'canCancel',
   'retry',
   'nodes',
+  'graph',
 ]);
 
 const ENDED_STATES: ReadonlySet<string> = new Set(['succeeded', 'failed', 'cancelled']);

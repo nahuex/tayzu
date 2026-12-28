@@ -1,7 +1,8 @@
 /**
  * `/workflow-runs/$run` (006 task 11.2, design D14; delta spec catalog-ui-core, "Launch and follow"
  * and "A run that failed"). The people that a run asks and the runs that it calls are of 055 task
- * 7.4 (design D8; delta spec catalog-ui-core, "The answers of a run").
+ * 7.4 (design D8; delta spec catalog-ui-core, "The answers of a run"). The steps that did not start
+ * are of 008 task 5.3.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -396,6 +397,78 @@ describe('A run that asks people and calls other workflows', () => {
     await open({ nodes: [callNode({ state: 'failed', reason })] });
 
     expect(step('Call')).toHaveTextContent(text);
+  });
+});
+
+// 008 task 5.3, design D6.
+describe('The steps of a run that did not start', () => {
+  const graph: NonNullable<RunFixture['graph']> = {
+    steps: [
+      { node: 'other', title: 'Every night', type: 'SCHEDULE_TRIGGER' },
+      { node: 'form', title: 'The form', type: 'SELF_SERVE_TRIGGER' },
+      { node: 'record', title: 'Record', type: 'UPSERT_ENTITY' },
+      { node: 'ask', title: null, type: 'INPUT' },
+      { node: 'notify', title: 'Notify', type: 'WEBHOOK' },
+    ],
+    connections: [
+      ['form', 'notify'],
+      ['notify', 'record'],
+      ['record', 'ask'],
+    ].map(([source = '', target = '']) => ({
+      ...{ source, target },
+      ...{ outlet: null, outletTitle: null, fallback: false },
+    })),
+  };
+  const items = (): readonly HTMLElement[] =>
+    within(main().getByRole('list', { name: 'Steps' })).getAllByRole('listitem');
+
+  it('are after the others, in the order of the graph, and say "Not done" when it ended', async () => {
+    const failed = nodeFixture({ state: 'failed', reason: 'http_status' });
+    await open({ graph, state: 'failed', reason: 'http_status', nodes: [failed] });
+
+    expect(items()).toHaveLength(3);
+    const [notify, record, ask] = items() as [HTMLElement, HTMLElement, HTMLElement];
+    expect(notify).toHaveTextContent('Notify');
+    expect(notify).toHaveTextContent('Failed');
+    expect(notify).not.toHaveTextContent('Not done');
+    for (const text of ['Record', 'Write an entity', 'Not done']) {
+      expect(record).toHaveTextContent(text);
+    }
+    for (const text of ['ask', 'Ask people', 'Not done']) expect(ask).toHaveTextContent(text);
+  });
+
+  it('say "Not started" while it goes on, also when none started', async () => {
+    await open({ graph, state: 'running', finishedAt: null });
+
+    expect(items()).toHaveLength(3);
+    for (const [index, name] of ['Record', 'ask', 'Notify'].entries()) {
+      expect(items()[index]).toHaveTextContent(name);
+      expect(items()[index]).toHaveTextContent('Not started');
+    }
+    expect(screen.getByRole('main')).not.toHaveTextContent('No step has started yet.');
+  });
+
+  it('are not there without a graph', async () => {
+    await open({ graph: null, state: 'running', finishedAt: null });
+
+    expect(screen.getByRole('main')).toHaveTextContent('No step has started yet.');
+    expect(screen.getByRole('main')).not.toHaveTextContent('Not started');
+    // It says why there is less than in other runs.
+    expect(screen.getByRole('main')).toHaveTextContent('This run cannot be drawn.');
+  });
+});
+
+describe('A step that ended with its run or with another one', () => {
+  it.each([
+    ['run_cancelled', 'Cancelled', 'Failed'],
+    // Only the workflow that it called was cancelled.
+    ['workflow_cancelled', 'Failed', 'Cancelled'],
+  ])('with the reason %s says "%s"', async (reason, said, other) => {
+    const call = { node: 'call', title: 'Call', type: 'EXECUTE_WORKFLOW' };
+    await open({ nodes: [nodeFixture({ ...call, state: 'failed', reason })] });
+
+    expect(within(step('Call')).getByText(said)).toBeVisible();
+    expect(within(step('Call')).queryByText(other)).not.toBeInTheDocument();
   });
 });
 
