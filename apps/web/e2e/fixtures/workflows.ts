@@ -526,7 +526,11 @@ export async function tourWorkflows(page: Page, seed: E2eSeed, check: Checkpoint
 
   await stepOf(page, 'Record the harbor').getByRole('link').click();
   await main.getByRole('tab', { name: 'Runs', exact: true }).click();
-  await expect(main.getByRole('link', { name: definition.title, exact: true })).toBeVisible();
+  // Its name also has when the run changed the entity.
+  const changes = main.getByRole('list', { name: 'Runs that changed this entity', exact: true });
+  await expect(
+    changes.getByRole('link').filter({ hasText: definition.title }).getByRole('time'),
+  ).toBeVisible();
   await checkPage('entity, its runs');
 
   await page.goto(WORKFLOWS_PATH);
