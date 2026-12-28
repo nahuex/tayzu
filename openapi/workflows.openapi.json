@@ -740,6 +740,98 @@
                         }
                       ]
                     },
+                    "graph": {
+                      "anyOf": [
+                        {
+                          "additionalProperties": false,
+                          "properties": {
+                            "connections": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "fallback": {
+                                    "type": "boolean"
+                                  },
+                                  "outlet": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "outletTitle": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "source": {
+                                    "type": "string"
+                                  },
+                                  "target": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "source",
+                                  "target",
+                                  "outlet",
+                                  "outletTitle",
+                                  "fallback"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            },
+                            "steps": {
+                              "items": {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "node": {
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "node",
+                                  "title",
+                                  "type"
+                                ],
+                                "type": "object"
+                              },
+                              "type": "array"
+                            }
+                          },
+                          "required": [
+                            "steps",
+                            "connections"
+                          ],
+                          "type": "object"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "id": {
                       "type": "string"
                     },
@@ -1179,7 +1271,8 @@
                     "cancelledBy",
                     "canCancel",
                     "retry",
-                    "nodes"
+                    "nodes",
+                    "graph"
                   ],
                   "type": "object"
                 }
