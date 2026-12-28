@@ -17,14 +17,15 @@ export type EntityScorecard = Awaited<
 /** The maximum of the API, and more than a blueprint can have. */
 const PAGE_SIZE = 100;
 
-const ALL = ['scorecards'] as const;
+/** The start of every key of the scorecards and their groups. */
+export const ALL_SCORECARDS = ['scorecards'] as const;
 
 const FIRST_PAGE = undefined as string | undefined;
 
 export function useAllScorecards() {
   const apiClient = useApiClient();
   return useInfiniteQuery({
-    queryKey: [...ALL, 'all'],
+    queryKey: [...ALL_SCORECARDS, 'all'],
     queryFn: ({ pageParam }) =>
       apiClient.scorecards.list(pageParam === undefined ? {} : { cursor: pageParam }),
     initialPageParam: FIRST_PAGE,
@@ -34,35 +35,35 @@ export function useAllScorecards() {
 
 export function blueprintScorecardsQuery(apiClient: Scorecards, blueprint: string) {
   return queryOptions({
-    queryKey: [...ALL, 'list', { blueprint }],
+    queryKey: [...ALL_SCORECARDS, 'list', { blueprint }],
     queryFn: () => apiClient.scorecards.list({ blueprint, pageSize: PAGE_SIZE }),
   });
 }
 
 export function levelsQuery(apiClient: Scorecards, blueprint: string, entities: readonly string[]) {
   return queryOptions({
-    queryKey: [...ALL, 'levels', { blueprint, entities }],
+    queryKey: [...ALL_SCORECARDS, 'levels', { blueprint, entities }],
     queryFn: () => apiClient.scorecards.levels({ blueprint, entities: [...entities] }),
   });
 }
 
 export function entityScorecardsQuery(apiClient: Scorecards, blueprint: string, entity: string) {
   return queryOptions({
-    queryKey: [...ALL, 'entity', { blueprint, entity }],
+    queryKey: [...ALL_SCORECARDS, 'entity', { blueprint, entity }],
     queryFn: () => apiClient.scorecards.ofEntity({ blueprint, entity }),
   });
 }
 
 export function scorecardQuery(apiClient: Scorecards, blueprint: string, scorecard: string) {
   return queryOptions({
-    queryKey: [...ALL, 'get', { blueprint, scorecard }],
+    queryKey: [...ALL_SCORECARDS, 'get', { blueprint, scorecard }],
     queryFn: () => apiClient.scorecards.get({ blueprint, scorecard }),
   });
 }
 
 export function summaryQuery(apiClient: Scorecards, blueprint: string, scorecard: string) {
   return queryOptions({
-    queryKey: [...ALL, 'summary', { blueprint, scorecard }],
+    queryKey: [...ALL_SCORECARDS, 'summary', { blueprint, scorecard }],
     queryFn: () => apiClient.scorecards.summary({ blueprint, scorecard }),
   });
 }
@@ -72,7 +73,7 @@ export function useRefreshScorecards() {
   const queryClient = useQueryClient();
   return useCallback(async () => {
     await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ALL }),
+      queryClient.invalidateQueries({ queryKey: ALL_SCORECARDS }),
       queryClient.invalidateQueries({ queryKey: ['entities', 'list'] }),
     ]);
   }, [queryClient]);

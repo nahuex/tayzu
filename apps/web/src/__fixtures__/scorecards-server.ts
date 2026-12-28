@@ -11,7 +11,7 @@ import { catalogContract, type CatalogContractClient } from '@tayzu/catalog/cont
 import { blueprintFixture, createCatalogServer, entityFixture } from './catalog-app.js';
 import { SERVER_TEXT } from './customization-server.js';
 
-type Json = Readonly<Record<string, unknown>>;
+export type Json = Readonly<Record<string, unknown>>;
 type Scorecards = CatalogContractClient['scorecards'];
 
 export type ScorecardDetail = Awaited<ReturnType<Scorecards['get']>>;
@@ -19,7 +19,7 @@ export type SummaryFixture = Awaited<ReturnType<Scorecards['summary']>>;
 export type EntityScorecard = Awaited<ReturnType<Scorecards['ofEntity']>>['items'][number];
 export type ScorecardFixture = Omit<ScorecardDetail, 'canUpdate'>;
 
-interface Failure {
+export interface Failure {
   readonly status: number;
   readonly code: string;
   readonly data?: unknown;
@@ -139,14 +139,14 @@ export const BROKEN: Failure = { status: 500, code: 'INTERNAL_SERVER_ERROR' };
 export const FORBIDDEN: Failure = { status: 403, code: 'AUTH_FORBIDDEN' };
 export const RATE_LIMITED: Failure = { status: 429, code: 'AUTH_RATE_LIMITED' };
 
-function answer(status: number, body: unknown): Response {
+export function answer(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json' },
   });
 }
 
-const failed = ({ status, code, data }: Failure): Response =>
+export const failed = ({ status, code, data }: Failure): Response =>
   answer(status, { defined: false, code, status, message: SERVER_TEXT, data });
 
 const outputs = {
@@ -184,6 +184,8 @@ export function createScorecardsServer(
     readonly moderates?: string;
     /** The most items of a page. */
     readonly pageCap?: number;
+    /** Answers before the rest, unless it gives `undefined`. */
+    readonly first?: (method: string, url: URL, body: Json) => Response | undefined;
   } = {},
 ) {
   const canWrite = options.canWrite ?? true;
@@ -212,7 +214,11 @@ export function createScorecardsServer(
   };
 
   const detail = (stored: ScorecardFixture): Response =>
-    answerAs('detail', { ...stored, canUpdate: canWrite });
+    answerAs('detail', {
+      ...stored,
+      // The API gives it so: only the group writes it.
+      canUpdate: canWrite && stored.group === undefined,
+    });
 
   function list(search: URLSearchParams): Response {
     const only = search.get('blueprint');
@@ -302,7 +308,11 @@ export function createScorecardsServer(
     await held.get(call);
     const failure = failures.get(call);
     if (failure !== undefined) return failed(failure);
-    return respond(request.method, url, body ?? {}) ?? base.fetch(request);
+    return (
+      options.first?.(request.method, url, body ?? {}) ??
+      respond(request.method, url, body ?? {}) ??
+      base.fetch(request)
+    );
   };
 
   return {

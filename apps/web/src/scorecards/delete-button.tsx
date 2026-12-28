@@ -1,29 +1,25 @@
-import { useMutation } from '@tanstack/react-query';
+import type { UseMutationResult } from '@tanstack/react-query';
 import { useState, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
 
-import { useApiClient } from '../api/api-client-context.js';
 import { ConfirmDialog } from '../settings/confirm-dialog.js';
 import { FailureAlert } from '../settings/failure-alert.js';
 import { failureKey } from '../settings/failure-key.js';
 
-/** "Delete", which asks first. */
-export function DeleteScorecard(props: {
-  readonly blueprint: string;
-  readonly scorecard: string;
+/** "Delete", of a scorecard or of a group, which asks first. */
+export function DeleteButton(props: {
   readonly title: string;
+  /** What is lost. */
+  readonly description: string;
+  readonly mutation: UseMutationResult<unknown, Error, void>;
   readonly fallbackFocus: RefObject<HTMLElement | null>;
   readonly onDeleted: () => void;
 }): React.JSX.Element {
-  const { blueprint, scorecard } = props;
+  const { mutation } = props;
   const { t } = useTranslation('scorecards');
-  const apiClient = useApiClient();
   const [isOpen, setIsOpen] = useState(false);
-  const mutation = useMutation({
-    mutationFn: () => apiClient.scorecards.delete({ blueprint, scorecard }),
-  });
   return (
     <>
       <Button
@@ -38,7 +34,7 @@ export function DeleteScorecard(props: {
       {isOpen && (
         <ConfirmDialog
           title={t('delete.title', { title: props.title })}
-          description={t('delete.description')}
+          description={props.description}
           confirm={t('delete.open')}
           cancel={t('cancel')}
           pending={mutation.isPending}

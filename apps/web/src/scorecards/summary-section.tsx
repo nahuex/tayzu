@@ -11,32 +11,14 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 
 import { useApiClient } from '../api/api-client-context.js';
-import { exceededLimit } from '../api/errors.js';
 import { filterHash } from '../app/filter-hash.js';
-import { currentLocale, type Locale } from '../i18n/i18n.js';
 import { FailureAlert } from '../settings/failure-alert.js';
-import { failureKey } from '../settings/failure-key.js';
 
 import { LevelBadge } from './level-badge.js';
+import { Bar, LevelCount } from './level-count.js';
 import { RuleResult } from './rule-result.js';
 import { summaryQuery, type ScorecardSummary } from './scorecard-queries.js';
-
-function percent(part: number, total: number, locale: Locale): string {
-  return new Intl.NumberFormat(locale, { style: 'percent', maximumFractionDigits: 1 }).format(
-    total === 0 ? 0 : part / total,
-  );
-}
-
-/** Beside a text that says the same. */
-function Bar({ part, total }: { readonly part: number; readonly total: number }) {
-  const width = total === 0 ? 0 : (100 * part) / total;
-  return (
-    <svg aria-hidden="true" className="h-2 w-full overflow-hidden rounded-full">
-      <rect width="100%" height="100%" className="fill-muted" />
-      <rect width={`${String(width)}%`} height="100%" className="fill-primary" />
-    </svg>
-  );
-}
+import { summaryFailure } from './summary-failure.js';
 
 /** Opens the table of the blueprint with the entities that match `rule`. */
 function EntitiesLink(props: {
@@ -73,8 +55,7 @@ function Section(props: { readonly title: string; readonly children: ReactNode }
 
 function Levels({ summary }: { readonly summary: ScorecardSummary }): React.JSX.Element {
   const { blueprint, identifier, total, levels } = summary;
-  const { t, i18n } = useTranslation('scorecards');
-  const locale = currentLocale(i18n);
+  const { t } = useTranslation('scorecards');
   if (!summary.filterCanBeChecked) return <p>{t('filterCannotBeChecked')}</p>;
   if (total === 0) return <p>{t('summary.empty')}</p>;
   return (
@@ -82,18 +63,14 @@ function Levels({ summary }: { readonly summary: ScorecardSummary }): React.JSX.
       <p className="text-sm text-muted-foreground">{t('summary.total', { count: total })}</p>
       <ul className="flex flex-col gap-3">
         {levels.map(({ count, ...level }) => (
-          <li key={level.title} className="flex flex-col gap-1">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-              <EntitiesLink
-                blueprint={blueprint}
-                rule={{ scorecard: identifier, operator: '=', value: level.title }}
-              >
-                <LevelBadge level={level} />
-              </EntitiesLink>
-              <span>{`${String(count)} (${percent(count, total, locale)})`}</span>
-            </div>
-            <Bar part={count} total={total} />
-          </li>
+          <LevelCount key={level.title} count={count} total={total}>
+            <EntitiesLink
+              blueprint={blueprint}
+              rule={{ scorecard: identifier, operator: '=', value: level.title }}
+            >
+              <LevelBadge level={level} />
+            </EntitiesLink>
+          </LevelCount>
         ))}
       </ul>
     </>
@@ -155,17 +132,6 @@ function RulesOfLevel(props: {
   );
 }
 
-function failureOf(error: unknown): string | undefined {
-  switch (exceededLimit(error)) {
-    case 'filter.duration':
-      return 'summary.error.slow';
-    case 'filter.concurrency':
-      return 'summary.error.busy';
-    default:
-      return failureKey(error, { server: 'summary.error.server' });
-  }
-}
-
 export function SummarySection(props: {
   readonly blueprint: string;
   readonly scorecard: string;
@@ -176,7 +142,7 @@ export function SummarySection(props: {
   // Numbers that could not be read again are of another definition.
   if (query.isError && !query.isFetching) {
     return (
-      <FailureAlert texts="scorecards" messageKey={failureOf(query.error)}>
+      <FailureAlert texts="scorecards" messageKey={summaryFailure(query.error)}>
         <Button
           type="button"
           variant="outline"

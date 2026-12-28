@@ -64,6 +64,8 @@ import {
   WorkflowsPage,
 } from '../workflows/lazy-workflows-pages.js';
 import {
+  GroupPage,
+  NewGroupPage,
   NewScorecardPage,
   ScorecardPage,
   ScorecardsPage,
@@ -74,12 +76,14 @@ import { AppErrorBoundary, ErrorPage } from './error-boundary.js';
 import { NotFoundPage } from './not-found-page.js';
 import {
   ENTITY_SEARCH_DEFAULTS,
+  SCORECARDS_SEARCH_DEFAULTS,
   connectionReturnSearchSchema,
   entitySearchSchema,
   gatePageSearchSchema,
   newScorecardSearchSchema,
   omitDefaultReturnTo,
   parseSearch,
+  scorecardsSearchSchema,
   searchPageSearchSchema,
   signInSearchSchema,
   stepUpCompleteSearchSchema,
@@ -118,6 +122,8 @@ export const PAGE_NAMES = [
   'scorecards',
   'scorecard',
   'newScorecard',
+  'scorecardGroup',
+  'newScorecardGroup',
 ] as const;
 
 export type PageName = (typeof PAGE_NAMES)[number];
@@ -158,6 +164,8 @@ const DEFAULT_PAGES: AppPageOptions = {
   scorecards: ScorecardsPage,
   scorecard: ScorecardPage,
   newScorecard: NewScorecardPage,
+  scorecardGroup: GroupPage,
+  newScorecardGroup: NewGroupPage,
   passwordExpired: PasswordExpiredPage,
 };
 
@@ -370,6 +378,8 @@ function buildRouteTree(
       createRoute({
         getParentRoute: () => shellRoute,
         path: 'scorecards',
+        validateSearch: scorecardsSearchSchema,
+        search: { middlewares: [stripSearchParams(SCORECARDS_SEARCH_DEFAULTS)] },
         beforeLoad: guard('/scorecards'),
         component: routeComponent(pages.scorecards),
       }),
@@ -385,6 +395,18 @@ function buildRouteTree(
         validateSearch: newScorecardSearchSchema,
         beforeLoad: guard('/new-scorecard'),
         component: routeComponent(pages.newScorecard),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'scorecard-groups/$group',
+        beforeLoad: guard('/scorecard-groups/$group'),
+        component: routeComponent(pages.scorecardGroup),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'new-scorecard-group',
+        beforeLoad: guard('/new-scorecard-group'),
+        component: routeComponent(pages.newScorecardGroup),
       }),
     ]),
   ]);

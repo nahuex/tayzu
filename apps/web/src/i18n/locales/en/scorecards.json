@@ -68,6 +68,34 @@
     "description": "Its levels disappear from the entities. The entities do not change.",
     "error": "It could not be deleted. Try again later."
   },
+  "group": {
+    "title": "Groups",
+    "description": "The same standard for several blueprints. Each one gets its own scorecard.",
+    "new": "New group",
+    "empty": "There are no groups yet.",
+    "hint": "It creates a scorecard in each blueprint of the list. Use \"scorecards\" instead of \"blueprints\" and \"rules\" for rules of each one.",
+    "blueprints": "Blueprints",
+    "entities": "Entities",
+    "noBlueprints": "This group has no blueprints.",
+    "noEntities": "There are no entities for this group yet.",
+    "missing": "Missing from the total: {{blueprints}}.",
+    "writes": "This scorecard is changed only through its group:",
+    "delete_one": "Its scorecard in {{count}} blueprint is deleted too. The entities do not change.",
+    "delete_other": "Its scorecards in {{count}} blueprints are deleted too. The entities do not change.",
+    "fault": {
+      "refusedBy": "Line {{line}}: the blueprint \"{{blueprint}}\" does not accept this."
+    },
+    "error": {
+      "load": "The groups could not be loaded. Try again later.",
+      "loadOne": "The group could not be loaded. Try again later.",
+      "loadBlueprints": "The blueprints could not be loaded. Try again later.",
+      "conflict": "Someone else changed this group while you were editing. Your changes were not saved. Loading the saved version replaces what you wrote.",
+      "limit": "This is over a limit: an organization can have 50 groups, a group 20 blueprints, and a scorecard 10 levels and 30 rules.",
+      "full": "The blueprint \"{{blueprint}}\" would have more than 10 scorecards.",
+      "taken": "There is already a group with this identifier.",
+      "takenScorecard": "The blueprint \"{{blueprint}}\" already has a scorecard \"{{scorecard}}\" that is not of this group."
+    }
+  },
   "error": {
     "load": "The scorecards could not be loaded. Try again later.",
     "loadOne": "The scorecard could not be loaded. Try again later.",

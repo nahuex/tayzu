@@ -131,6 +131,12 @@ export const entitySearchSchema = z
   .object({ tab: oneOf(ENTITY_TABS, ENTITY_SEARCH_DEFAULTS.tab) })
   .transform(({ tab }) => ({ tab }));
 
+/** `/scorecards`: the open tab. */
+export const SCORECARDS_SEARCH_DEFAULTS = { tab: 'scorecards' } as const;
+export const scorecardsSearchSchema = z
+  .object({ tab: oneOf(['scorecards', 'groups'], SCORECARDS_SEARCH_DEFAULTS.tab) })
+  .transform(({ tab }) => ({ tab }));
+
 /** `/new-scorecard`: the blueprint of the new one. */
 export const newScorecardSearchSchema = z
   .object({ blueprint: boundedText(MAX_QUERY_LENGTH) })

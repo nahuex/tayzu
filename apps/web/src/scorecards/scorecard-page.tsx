@@ -1,39 +1,46 @@
 /** `/scorecards/$blueprint/$scorecard` (012 design D8): its numbers, and its JSON for who may change it. */
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams, useRouter } from '@tanstack/react-router';
 import { useId, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApiClient } from '../api/api-client-context.js';
 import { toApiError } from '../api/errors.js';
-import { sidebarBlueprintsQuery } from '../app/blueprint-sidebar.js';
 import { NotFoundPage } from '../app/not-found-page.js';
-import { currentLocale, localizedText } from '../i18n/i18n.js';
 import { BackLink } from '../settings/back-link.js';
 import { FailureAlert } from '../settings/failure-alert.js';
 import { failureKey } from '../settings/failure-key.js';
 
-import { DeleteScorecard } from './delete-scorecard.js';
+import { DeleteButton } from './delete-button.js';
 import { ScorecardEditor } from './scorecard-editor.js';
 import { savedTextOf } from './scorecard-json.js';
-import { scorecardQuery, useRefreshScorecards, type ScorecardDetail } from './scorecard-queries.js';
+import { groupQuery } from './group-queries.js';
+import {
+  ALL_SCORECARDS,
+  scorecardQuery,
+  useRefreshScorecards,
+  type ScorecardDetail,
+} from './scorecard-queries.js';
 import { SummarySection } from './summary-section.js';
+import { useBlueprintTitle } from './use-blueprint-title.js';
 
 function Header({ scorecard }: { readonly scorecard: ScorecardDetail }): React.JSX.Element {
   const { blueprint, identifier, title, canUpdate } = scorecard;
-  const { i18n } = useTranslation('scorecards');
+  const { t } = useTranslation('scorecards');
+  const apiClient = useApiClient();
   const router = useRouter();
   const queryClient = useQueryClient();
   const refresh = useRefreshScorecards();
   const headingRef = useRef<HTMLHeadingElement>(null);
-  const found = useQuery(sidebarBlueprintsQuery(useApiClient())).data?.items.find(
-    (item) => item.identifier === blueprint,
-  );
+  const titleOf = useBlueprintTitle();
+  const mutation = useMutation({
+    mutationFn: () => apiClient.scorecards.delete({ blueprint, scorecard: identifier }),
+  });
 
   const leaveDeleted = async (): Promise<void> => {
     // Its definition is gone, so there is nothing to ask about.
     await router.navigate({ to: '/scorecards', ignoreBlocker: true });
-    queryClient.removeQueries({ queryKey: ['scorecards'], type: 'inactive' });
+    queryClient.removeQueries({ queryKey: ALL_SCORECARDS, type: 'inactive' });
     await refresh();
   };
 
@@ -52,14 +59,14 @@ function Header({ scorecard }: { readonly scorecard: ScorecardDetail }): React.J
           params={{ blueprint }}
           className="self-start text-sm underline underline-offset-4"
         >
-          {found === undefined ? blueprint : localizedText(found.title, currentLocale(i18n))}
+          {titleOf(blueprint)}
         </Link>
       </div>
       {canUpdate && (
-        <DeleteScorecard
-          blueprint={blueprint}
-          scorecard={identifier}
+        <DeleteButton
           title={title}
+          description={t('delete.description')}
+          mutation={mutation}
           fallbackFocus={headingRef}
           onDeleted={() => {
             void leaveDeleted();
@@ -67,6 +74,24 @@ function Header({ scorecard }: { readonly scorecard: ScorecardDetail }): React.J
         />
       )}
     </div>
+  );
+}
+
+/** Its group writes it, so it is not changed here. */
+function OfGroup({ group }: { readonly group: string }): React.JSX.Element {
+  const { t } = useTranslation('scorecards');
+  const title = useQuery(groupQuery(useApiClient(), group)).data?.title ?? group;
+  return (
+    <p>
+      {t('group.writes')}{' '}
+      <Link
+        to="/scorecard-groups/$group"
+        params={{ group }}
+        className="underline underline-offset-4 wrap-anywhere"
+      >
+        {title}
+      </Link>
+    </p>
   );
 }
 
@@ -128,6 +153,7 @@ function ScorecardContent(props: {
         <BackLink to="/scorecards">{t('title')}</BackLink>
         {scorecard !== undefined && <Header scorecard={scorecard} />}
       </div>
+      {scorecard?.group !== undefined && <OfGroup group={scorecard.group} />}
       {query.isError && (
         <FailureAlert
           texts="scorecards"

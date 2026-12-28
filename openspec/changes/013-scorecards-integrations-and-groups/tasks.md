@@ -47,7 +47,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 - [x] 6.1 The routes and the contract (D5). Verify: the contract check, and a session, an agent and another tenant over
       HTTP.
 - [x] 6.2 The telemetry. Verify: the smoke check.
-- [ ] 6.3 The pages of the groups (D9). Verify: the totals, one that is too large, the errors of the JSON, who does not see
+- [x] 6.3 The pages of the groups (D9). Verify: the totals, one that is too large, the errors of the JSON, who does not see
       the editor, and accessibility.
 - [ ] 6.4 E2E. Verify: an administrator writes a group for two blueprints and a workflow, an entity breaks a rule, and the
       webhook receives it.
