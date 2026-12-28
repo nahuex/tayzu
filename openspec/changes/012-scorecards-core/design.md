@@ -234,3 +234,4 @@ every table; the application role reads and writes it, and the purge role delete
 | Q2 | The security review of the design | One blocking finding: a level could be read without `view` on the scorecard (D4). Also the limits of a filter, the cost of the relations, measured, and the places of a search |
 | Q3 | Small points of D1 and D3, after Checkpoint 1 | A level without rules is skipped, as in Port, so nobody stays at one that asks nothing. A scorecard has at least one rule, and the first level has none. The exact characters of the identifiers |
 | Q4 | The workers of the integrations and of the workflows carry `moderatedBlueprints` without the role `member` | The rule for moderators also asks for `member`, so neither worker reads or writes a scorecard (D6) |
+| Q5 | Checkpoint 3 | Approved by the human on 2026-12-28: the migration `0024` and the policy `scorecard` |

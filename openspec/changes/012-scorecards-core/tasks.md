@@ -20,7 +20,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
       and an organization that are deleted.
 - [x] 3.2 The policy `scorecard` (D6), by the `policy-writer`. Verify: `pnpm policy:compile`, each role, a moderator of
       another blueprint, a missing attribute, and another tenant.
-- [ ] 3.3 _(setup)_ Checkpoint 3: the migration and the policy. Verify: the approval is a Resolved decision.
+- [x] 3.3 _(setup)_ Checkpoint 3: the migration and the policy. Verify: the approval is a Resolved decision.
 
 ### 4. The operations
 
