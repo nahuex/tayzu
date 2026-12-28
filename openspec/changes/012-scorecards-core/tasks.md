@@ -4,7 +4,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 1. Approval
 
-- [ ] 1.1 _(setup)_ Checkpoint 1. Verify: the approval is a Resolved decision.
+- [x] 1.1 _(setup)_ Checkpoint 1. Verify: the approval is a Resolved decision.
 
 ### 2. The definition
 

@@ -226,5 +226,5 @@ every table; the application role reads and writes it, and the purge role delete
 
 | Id | Question | Decision |
 | --- | --- | --- |
-| Q1 | Checkpoint 1 | Open |
+| Q1 | Checkpoint 1 | Approved by the human on 2026-12-28, with the level calculated when it is read (D2), conditions only about the entity itself (D1), administrators and moderators as writers (D6), and the JSON of Port without a form (T1) |
 | Q2 | The security review of the design | One blocking finding: a level could be read without `view` on the scorecard (D4). Also the limits of a filter, the cost of the relations, measured, and the places of a search |
