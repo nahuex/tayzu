@@ -110,6 +110,8 @@ export interface ScorecardItem {
   readonly identifier: string;
   readonly title: string;
   readonly levels: readonly ScorecardLevel[];
+  /** The group that writes it. */
+  readonly group?: string;
   readonly ruleCount: number;
   readonly version: number;
   readonly updatedAt: string;
@@ -124,6 +126,8 @@ export interface ListScorecardsOutput {
 
 export interface ScorecardOutput extends ScorecardDefinition {
   readonly blueprint: string;
+  /** The group that writes it. Then nobody changes it on its own (013 design D4). */
+  readonly group?: string;
   readonly version: number;
   readonly createdAt: string;
   readonly createdBy: Pick<Principal, 'type' | 'id'>;
@@ -274,6 +278,7 @@ function toOutput(row: ScorecardRow, canUpdate: boolean): ScorecardOutput {
   return {
     blueprint: row.blueprint,
     ...row.definition,
+    ...(row.group !== null && { group: row.group }),
     version: row.version,
     createdAt: new Date(row.created_at).toISOString(),
     createdBy: { type: row.created_by_type, id: row.created_by_id },
@@ -281,6 +286,14 @@ function toOutput(row: ScorecardRow, canUpdate: boolean): ScorecardOutput {
     updatedBy: { type: row.updated_by_type, id: row.updated_by_id },
     canUpdate,
   };
+}
+
+/** The one of a group is written only with it: it would not be the same standard (013 design D4). */
+function assertOwn({ group }: ScorecardRow): void {
+  if (group === null) return;
+  throw new CatalogError('CATALOG_REFERENCE_VIOLATION', 'The scorecard belongs to a group', {
+    details: { reason: 'scorecard_group', group },
+  });
 }
 
 function auditOf(mutation: MutationKind, row: ScorecardRow): CatalogMutationAudit {
@@ -428,11 +441,12 @@ export function createScorecardService({
       );
       return {
         output: {
-          items: items.map(({ blueprint, identifier, definition, version, updated_at }) => ({
+          items: items.map(({ blueprint, identifier, definition, group, version, updated_at }) => ({
             blueprint,
             identifier,
             title: definition.title,
             levels: definition.levels,
+            ...(group !== null && { group }),
             ruleCount: definition.rules.length,
             version,
             updatedAt: new Date(updated_at).toISOString(),
@@ -454,11 +468,9 @@ export function createScorecardService({
     authorization: ({ input }) => scorecardCheck('view', blueprintOf(input), scorecardOf(input)),
     handler: async ({ ctx, client, input }) => {
       const row = await requireScorecard(drizzle(client), ctx, input);
-      const canUpdate = await callerMay(
-        authz,
-        ctx,
-        scorecardCheck('update', row.blueprint, row.identifier),
-      );
+      const canUpdate =
+        row.group === null &&
+        (await callerMay(authz, ctx, scorecardCheck('update', row.blueprint, row.identifier)));
       return { output: toOutput(row, canUpdate) };
     },
   });
@@ -506,6 +518,7 @@ export function createScorecardService({
         blueprint: blueprintRow.identifier,
         identifier,
         definition,
+        group: null,
         version: 1,
         created_at: now.toISOString(),
         created_by_type: actor.type,
@@ -532,6 +545,7 @@ export function createScorecardService({
       const { definition, expectedVersion } = parseUpdate(input, limits);
       const tx = drizzle(client);
       const current = await requireScorecard(tx, ctx, input, { forUpdate: true });
+      assertOwn(current);
       if (expectedVersion !== current.version) {
         throw new CatalogError('CATALOG_VERSION_CONFLICT', 'Scorecard was updated by someone else');
       }
@@ -562,6 +576,7 @@ export function createScorecardService({
     handler: async ({ ctx, client, input }) => {
       const tx = drizzle(client);
       const row = await requireScorecard(tx, ctx, input, { forUpdate: true });
+      assertOwn(row);
       await deleteScorecardRow(tx, ctx.tenantId, row.id);
       return { output: undefined, audit: auditOf('deleted', row) };
     },

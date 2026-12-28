@@ -85,6 +85,7 @@ const BODIES: Readonly<Record<string, Fields>> = {
   'scorecards.create': { ...CARD, identifier: 'created' },
   'scorecards.update': { ...CARD, expectedVersion: 1 },
   'scorecards.levels': { entities: ['nobody'] },
+  'scorecardGroups.update': { ...CARD, blueprints: ['service'], expectedVersion: 1 },
 };
 
 /** The query of each operation that needs one. */
@@ -143,12 +144,14 @@ describe('A request names its target once (053 task 7.6)', () => {
     entity: `checkout-${suffix}`,
     team: `payments-${suffix}`,
     scorecard: `readiness-${suffix}`,
+    group: `standard-${suffix.slice(0, 8)}`,
   };
   const another: Record<string, string> = {
     blueprint: `database-${suffix.slice(0, 8)}`,
     entity: `orders-${suffix}`,
     team: `ledger-${suffix}`,
     scorecard: `security-${suffix}`,
+    group: `baseline-${suffix.slice(0, 8)}`,
   };
   let app: App;
   let admin = '';
@@ -238,6 +241,11 @@ describe('A request names its target once (053 task 7.6)', () => {
       for (const identifier of [address['scorecard'], another['scorecard']]) {
         await ok('POST', `${blueprint}/scorecards`, { ...CARD, identifier });
       }
+      await ok('POST', '/v1/scorecard-groups', {
+        ...CARD,
+        identifier: values['group'],
+        blueprints: [values['blueprint']],
+      });
       const view = await ok('POST', `${blueprint}/views`, { ...VIEW, visibility: 'shared' });
       values['view'] = String((JSON.parse(view) as Fields)['id']);
       await ok('POST', '/v1/teams', { identifier: values['team'], title: 'Team' });
@@ -281,6 +289,9 @@ describe('A request names its target once (053 task 7.6)', () => {
         'scorecards.summary',
         'scorecards.ofEntity',
         'scorecards.levels',
+        'scorecardGroups.get',
+        'scorecardGroups.update',
+        'scorecardGroups.delete',
       ]),
     );
   });

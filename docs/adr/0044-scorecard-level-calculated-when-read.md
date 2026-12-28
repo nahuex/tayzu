@@ -1,7 +1,7 @@
 # ADR-0044: The level of a scorecard is calculated when it is read
 
 - **Status**: Accepted
-- **Date**: 2026-12-28
+- **Date**: 2026-12-28. [ADR-0045](0045-results-stored-only-for-a-trigger.md) adds what a workflow needs
 - **Change**: [`012-scorecards-core`](../../openspec/changes/archive/2026-12-28-012-scorecards-core/design.md) (design D2, D3 and D6; Resolved decisions Q1 to Q5)
 
 ## Context

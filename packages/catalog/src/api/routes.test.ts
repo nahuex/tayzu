@@ -231,6 +231,27 @@ const OPERATIONS: readonly OperationExpectation[] = [
     method: 'post',
     path: '/v1/blueprints/{blueprint}/entities/scorecards',
   },
+  // 013-scorecards-integrations-and-groups task 6.1 (design D5).
+  {
+    operationId: 'scorecardGroups.list',
+    method: 'get',
+    path: '/v1/scorecard-groups',
+    queryParams: [],
+  },
+  { operationId: 'scorecardGroups.create', method: 'post', path: '/v1/scorecard-groups' },
+  {
+    operationId: 'scorecardGroups.get',
+    method: 'get',
+    path: '/v1/scorecard-groups/{group}',
+    queryParams: [],
+  },
+  { operationId: 'scorecardGroups.update', method: 'put', path: '/v1/scorecard-groups/{group}' },
+  {
+    operationId: 'scorecardGroups.delete',
+    method: 'delete',
+    path: '/v1/scorecard-groups/{group}',
+    queryParams: [],
+  },
 ];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
@@ -724,6 +745,17 @@ describe('the customization operations in the contract (047 task 9.1)', () => {
     for (const field of [...FORBIDDEN_CONTEXT_FIELDS, 'owner', 'ownerId', 'ownerType']) {
       expect(names.has(field), `${operationId}: ${field}`).toBe(false);
     }
+  });
+});
+
+describe('the group of a scorecard in the contract (013 task 6.1, design D4)', () => {
+  it.each(['scorecards.get', 'scorecards.list'])('%s has an optional `group`', async (id) => {
+    const answer = okResponseSchema(await loadOperation(id));
+    const { items } = answer['properties'] as { items?: { items: Record<string, unknown> } };
+    const scorecard = items?.items ?? answer;
+
+    expect(scorecard['properties']).toMatchObject({ group: { type: 'string' } });
+    expect(sortedStrings(scorecard['required'])).not.toContain('group');
   });
 });
 

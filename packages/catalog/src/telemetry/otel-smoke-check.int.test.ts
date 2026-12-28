@@ -122,6 +122,12 @@ import {
 } from '../service/__fixtures__/entities-query-helpers.js';
 import { seedCatalog } from '../persistence/__fixtures__/filter-seed.js';
 import {
+  GOOD,
+  NO_OWNER,
+  openResultsWorld,
+  type ResultsWorld,
+} from '../service/__fixtures__/rule-results-helpers.js';
+import {
   condition,
   query,
   refusal as scorecardRefusal,
@@ -298,6 +304,15 @@ const SCORECARD_OPERATIONS = [
   'scorecard.delete',
 ] as const;
 
+/** 013 design, Observability contract: the values `tayzu.catalog.operation` gains. */
+const SCORECARD_GROUP_OPERATIONS = [
+  'scorecard_group.create',
+  'scorecard_group.get',
+  'scorecard_group.list',
+  'scorecard_group.update',
+  'scorecard_group.delete',
+] as const;
+
 /**
  * An operation span carries only the common attributes, the ones `contract.ts` declares
  * for it, and those of the authorization check and of a failure.
@@ -444,6 +459,7 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
   let db: TestDb;
   let pool: TestDb['$client'];
   let harness: TelemetryTestHarness;
+  let world: ResultsWorld;
   let client: ReturnType<
     typeof createRouterClient<ReturnType<typeof createCatalogRouter>, Record<string, unknown>>
   >;
@@ -470,10 +486,12 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       ...customizationServices({ pool, authz }),
     });
     client = createRouterClient(router, { context: (raw: Record<string, unknown>) => raw });
+    world = await openResultsWorld();
   }, 60_000);
 
   afterAll(async () => {
     await harness.shutdown();
+    await world.end();
     await endQuietly(pool);
     await endQuietly(db.$client);
   }, 60_000);
@@ -1080,6 +1098,108 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     }
 
     // ---------------------------------------------------------------
+    // The five operations on groups of scorecards (013 task 6.2). The last span of each name is a
+    // success, as above.
+    // ---------------------------------------------------------------
+    const standard = { group: 'standard' };
+    const group = { title: 'Standard', blueprints: ['widget'], rules: card.rules };
+    const groupChange = { ...group, ...standard, title: 'Changed', expectedVersion: 1 };
+    const refusedGroupCalls: readonly (readonly [
+      string,
+      CatalogErrorCode,
+      () => Promise<unknown>,
+    ])[] = [
+      [
+        'scorecard_group.create',
+        'CATALOG_VALIDATION_FAILED',
+        () => client.scorecardGroups.create({ ...group, identifier: 'standard', rules: [] }, host),
+      ],
+      [
+        'scorecard_group.get',
+        'CATALOG_NOT_FOUND',
+        () => client.scorecardGroups.get(standard, host),
+      ],
+      [
+        'scorecard_group.update',
+        'CATALOG_NOT_FOUND',
+        () => client.scorecardGroups.update(groupChange, host),
+      ],
+      [
+        'scorecard_group.delete',
+        'CATALOG_NOT_FOUND',
+        () => client.scorecardGroups.delete(standard, host),
+      ],
+    ];
+    for (const [operation, code, call] of refusedGroupCalls) {
+      const captureRefused = spanTracker(harness.spanExporter, `catalog.${operation}`);
+      await expectCatalogErrorCode(call(), code);
+      expect(captureRefused().attributes['error.type'], `${operation} ${code}`).toBe(code);
+      expectOnlyDeclaredAttributes(captureRefused());
+    }
+
+    const captureGroups = SCORECARD_GROUP_OPERATIONS.map(
+      (operation) =>
+        [operation, spanTracker(harness.spanExporter, `catalog.${operation}`)] as const,
+    );
+    await client.scorecardGroups.create({ ...group, identifier: 'standard' }, host);
+    await client.scorecardGroups.get(standard, host);
+    await client.scorecardGroups.list({}, host);
+    await client.scorecardGroups.update(groupChange, host);
+    await client.scorecardGroups.delete(standard, host);
+    for (const [operation, capture] of captureGroups) {
+      expect(capture().status.code, operation).not.toBe(2 /* SpanStatusCode.ERROR */);
+      expect(capture().attributes['tayzu.catalog.operation']).toBe(operation);
+      expectOnlyDeclaredAttributes(capture());
+    }
+
+    // ---------------------------------------------------------------
+    // The results of the rules (013 task 6.2): the first time, a rule that is broken and passes
+    // again, a step that fails, and one with nothing to do, which is the last span.
+    // ---------------------------------------------------------------
+    const results = await world.tenant({ api: GOOD });
+    const ofTenant = { 'tayzu.tenant.id': results.tenantId };
+    const captureFirstDone = logTracker(harness.logExporter, 'catalog.rule_result.first_done');
+    await results.start();
+    expect(captureFirstDone().attributes).toEqual({
+      ...ofTenant,
+      'tayzu.catalog.rule_result.entities': 1,
+    });
+    await results.put('api', NO_OWNER);
+    await results.drain();
+    await results.put('api', GOOD);
+    await results.drain();
+
+    const captureFailed = logTracker(harness.logExporter, 'catalog.rule_result.failed');
+    const captureFailedStep = spanTracker(harness.spanExporter, 'catalog.rule_result.refresh');
+    const { pool: failingPool } = observedPool(world.app, {
+      statement: (_statement, connection) => connection.query('select 1 / 0'),
+    });
+    await expect(
+      results.resultsWith(undefined, failingPool).refresh(results.tenantId),
+    ).rejects.toThrow();
+    const divisionByZero = { ...ofTenant, 'error.type': '22012' };
+    expect(captureFailed().attributes).toEqual(divisionByZero);
+    expect(captureFailedStep().attributes).toEqual(divisionByZero);
+    expect(captureFailedStep().status).toEqual({ code: 2 /* SpanStatusCode.ERROR */ });
+    await results.drain();
+
+    const steps = finishedSpans(harness.spanExporter, 'catalog.rule_result.refresh').map(
+      ({ attributes }) => attributes,
+    );
+    const stepOf = (entities: number, changed: number, reason?: string) => ({
+      ...ofTenant,
+      'tayzu.catalog.rule_result.entities': entities,
+      'tayzu.catalog.rule_result.changed': changed,
+      ...(reason === undefined ? {} : { 'tayzu.catalog.rule_result.reason': reason }),
+    });
+    expect(steps).toContainEqual(stepOf(1, 0, 'first'));
+    expect(steps.filter((step) => step['tayzu.catalog.rule_result.changed'] === 1)).toEqual([
+      stepOf(1, 1, 'change'),
+      stepOf(1, 1, 'change'),
+    ]);
+    expect(steps.at(-1)).toEqual(stepOf(0, 0));
+
+    // ---------------------------------------------------------------
     // The five operations on teams (053 task 7.3), in an organization that has the
     // system blueprints. The last span of each name is a success, as above. What the
     // two security events say is in `./security-events-of-teams.int.test.ts`.
@@ -1630,22 +1750,41 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       ).toBe(kindOf(record) === 'saved_view' ? 'shared' : undefined);
     }
 
-    // 012 design D4: every write of a scorecard, with no change event.
-    expect(
+    // 012 design D4: every write of a scorecard, with no change event. 013 design D4: also the ones
+    // of a group, which has its own.
+    const auditsOf = (kind: string) =>
       audits
-        .filter((record) => kindOf(record) === 'scorecard')
+        .filter((record) => kindOf(record) === kind)
+        .filter(({ attributes }) => attributes['tayzu.tenant.id'] === tenantId)
         .map(({ attributes }) => [
           attributes['tayzu.catalog.mutation'],
           attributes['tayzu.catalog.resource.identifier'],
           attributes['tayzu.catalog.blueprint.identifier'],
           attributes['tayzu.catalog.version'],
           attributes['tayzu.catalog.change_event.seq'],
-        ]),
-    ).toEqual([
+        ]);
+    expect(auditsOf('scorecard')).toEqual([
       ['created', 'readiness', 'widget', 1, undefined],
       ['updated', 'readiness', 'widget', 2, undefined],
       ['deleted', 'readiness', 'widget', 2, undefined],
+      ['created', 'widget_standard', 'widget', 1, undefined],
+      ['updated', 'widget_standard', 'widget', 2, undefined],
+      ['deleted', 'widget_standard', 'widget', 2, undefined],
     ]);
+    expect(auditsOf('scorecard_group')).toEqual([
+      ['created', 'standard', undefined, 1, undefined],
+      ['updated', 'standard', undefined, 2, undefined],
+      ['deleted', 'standard', undefined, 2, undefined],
+    ]);
+
+    // 013 design, Observability contract: one rule was broken and passed again.
+    const changePoints = sumDataPoints(harness.metricExporter, 'tayzu.catalog.rule_result.changes');
+    for (const result of ['passed', 'not_passed']) {
+      const counted = changePoints
+        .filter((point) => point.attributes['tayzu.catalog.rule_result'] === result)
+        .reduce((total, { value }) => total + value, 0);
+      expect(counted, `changes to ${result}`).toBe(1);
+    }
 
     // Named anchor checks for the two counters this test's error scenarios
     // specifically drove (design.md, Metrics table: allowed error.type
@@ -1769,12 +1908,16 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       ).toBe(true);
     }
 
-    // 047 design, Metrics table: `tayzu.catalog.operation` gains the ten values. 012: and eight.
+    // 047 design, Metrics table: `tayzu.catalog.operation` gains the ten values. 012: and eight. 013: and five.
     const operationPoints = allMetricDataPointAttributes(
       harness.metricExporter,
       'tayzu.catalog.operation.duration',
     ).filter((attributes) => attributes['tayzu.tenant.id'] === tenantId);
-    for (const operation of [...CUSTOMIZATION_OPERATIONS, ...SCORECARD_OPERATIONS]) {
+    for (const operation of [
+      ...CUSTOMIZATION_OPERATIONS,
+      ...SCORECARD_OPERATIONS,
+      ...SCORECARD_GROUP_OPERATIONS,
+    ]) {
       expect(
         operationPoints.some(
           (attributes) =>
@@ -2384,6 +2527,98 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       expect(telemetry).toContain(`catalog.${operation}`);
     }
     expect(telemetry).not.toContain(MARKER);
+    expect(JSON.stringify(refused)).not.toContain(MARKER);
+  }, 60_000);
+
+  it('Nothing that a group says, and no entity whose rule changes, reaches telemetry (013 task 6.2)', async () => {
+    const MARKER = 'Results-marker-613';
+    const EMAIL = 'results-owner-613@example.test';
+    const ENTITY = 'results-entity-613';
+    const CAUSE = 'results-cause-613';
+    const tenant = await world.tenant({}, []);
+    const host = { context: tenant.admin };
+    const memberHost = { context: { ...tenant.admin, principal: { roles: ['member'] } } };
+    const ownedBy = (owner: string) =>
+      world.entities.upsert(tenant.admin, {
+        blueprint: 'service',
+        identifier: ENTITY,
+        title: MARKER,
+        spec: { properties: { owner, note: MARKER } },
+        mode: 'replace',
+      });
+    const isOwned = condition('owner', '=', EMAIL);
+    const document = {
+      title: `${MARKER} group`,
+      blueprints: ['service'],
+      levels: [
+        { title: `${MARKER} low`, color: 'red' as const },
+        { title: `${MARKER} high`, color: 'green' as const },
+      ],
+      rules: [{ ...ruleOf('one', `${MARKER} high`, isOwned), title: `${MARKER} rule` }],
+      filters: { service: query(condition('note', '=', MARKER)) },
+    };
+    const change = { ...document, group: 'marked', expectedVersion: 1 };
+
+    // WHEN a group is written, and one of its rules is broken...
+    await ownedBy(EMAIL);
+    await client.scorecardGroups.create({ ...document, identifier: 'marked' }, host);
+    await tenant.start();
+    await ownedBy('nobody');
+    await tenant.drain();
+    const events = JSON.stringify(await tenant.events());
+    for (const text of [MARKER, ENTITY]) expect(events, 'not vacuous').toContain(text);
+
+    // ...the operations are refused...
+    const unknown = { rules: [ruleOf('one', `${MARKER} high`, condition(MARKER, 'isEmpty'))] };
+    const refused = await Promise.all(
+      [
+        client.scorecardGroups.create({ ...document, identifier: 'marked' }, host),
+        client.scorecardGroups.create({ ...document, identifier: 'other' }, memberHost),
+        client.scorecardGroups.update({ ...change, ...unknown }, host),
+        client.scorecardGroups.update({ ...change, expectedVersion: 9 }, host),
+      ].map(errorAnswer),
+    );
+    expect(refused.map(({ code }) => code)).toEqual([
+      'CATALOG_ALREADY_EXISTS',
+      'AUTH_FORBIDDEN',
+      'CATALOG_VALIDATION_FAILED',
+      'CATALOG_VERSION_CONFLICT',
+    ]);
+
+    // ...and a step fails, with a message of the database that has a text. The span of `pg` has it
+    // too, until the application exports it (`apps/api/src/telemetry.ts`).
+    const { pool: failingPool } = observedPool(world.app, {
+      statement: (_statement, connection) => connection.query('select $1::int', [CAUSE]),
+    });
+    await expect(
+      tenant.resultsWith(undefined, failingPool).refresh(tenant.tenantId),
+    ).rejects.toThrow(CAUSE);
+    await client.scorecardGroups.delete({ group: 'marked' }, host);
+
+    // THEN no text is in any span, metric, log or refusal, nor the entity in any of the new ones.
+    await harness.forceFlush();
+    const telemetry = exportedTelemetry(harness);
+    const signals = (JSON.parse(telemetry) as unknown[][])
+      .flat()
+      .map((signal) => JSON.stringify(signal))
+      .filter((signal) => /rule_result|scorecard_group/.test(signal));
+    for (const name of [
+      ...SCORECARD_GROUP_OPERATIONS.map((operation) => `catalog.${operation}`),
+      'catalog.rule_result.refresh',
+      'catalog.rule_result.first_done',
+      'catalog.rule_result.failed',
+      'tayzu.catalog.rule_result.changes',
+      'tayzu.catalog.rule_result.lag',
+    ]) {
+      expect(
+        signals.some((signal) => signal.includes(`"${name}"`)),
+        name,
+      ).toBe(true);
+    }
+    for (const text of [MARKER, EMAIL]) expect(telemetry).not.toContain(text);
+    for (const text of [ENTITY, CAUSE]) {
+      expect(signals.filter((signal) => signal.includes(text))).toEqual([]);
+    }
     expect(JSON.stringify(refused)).not.toContain(MARKER);
   }, 60_000);
 

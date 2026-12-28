@@ -170,7 +170,9 @@ on nine Better Auth tables. Everything else above still holds: no role has
    tables with the same policies: `catalog_blueprint_layout`,
    `catalog_saved_view` and `catalog_organization_appearance`. `tayzu_app` has
    no `DELETE` on the last one, because no operation deletes an appearance.
-   `0024` (`012`) adds `catalog_scorecard`, with the same policies.
+   `0024` (`012`) adds `catalog_scorecard`, with the same policies, and `0025`
+   (`013`) `catalog_scorecard_group`, `catalog_rule_result`,
+   `catalog_rule_result_walk` and `catalog_rule_result_cursor`.
 
 5. **The migrations that carry the grants.** Each is its own Checkpoint 3
    review and has a `down` script next to it: `0012_tenant_deletion` (the

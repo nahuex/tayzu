@@ -73,6 +73,7 @@ import {
   SCORECARD_IDENTIFIER_PATTERN,
   guardIdentifier,
 } from '../domain/identifiers.js';
+import { SCORECARD_GROUP_IDENTIFIER_PATTERN } from '../domain/scorecard-group.js';
 import { UUID_PATTERN } from '../domain/pagination.js';
 import { USER_ENTITY_IDENTIFIER_PLACEHOLDER } from '../telemetry/contract.js';
 import { pgErrorInfo } from '../persistence/db-errors.js';
@@ -156,11 +157,17 @@ interface AppearanceMutationAudit extends MutationAuditBase {
   readonly resourceKind: 'appearance';
 }
 
+/** 013 design D4: a group of scorecards, which has several blueprints and no change event. */
+interface ScorecardGroupMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'scorecard_group';
+}
+
 /** design.md, log events table ("catalog.audit.mutation"): what a successful mutation reports. */
 export type CatalogMutationAudit =
   | CatalogDataMutationAudit
   | LayoutMutationAudit
   | ScorecardMutationAudit
+  | ScorecardGroupMutationAudit
   | SavedViewMutationAudit
   | AppearanceMutationAudit;
 
@@ -171,7 +178,8 @@ export type CatalogMutationAudit =
  */
 export interface CatalogOperationResult<Output> {
   readonly output: Output;
-  readonly audit?: CatalogMutationAudit;
+  /** A list when it changed several resources. */
+  readonly audit?: CatalogMutationAudit | readonly CatalogMutationAudit[];
 }
 
 const USER_BLUEPRINT_IDENTIFIER = '_user';
@@ -399,7 +407,14 @@ export function maskUserIdentifier(blueprint: string, identifier: string): strin
  * The blueprint, the change-event sequence and the visibility are absent when the resource has
  * none (047 D9).
  */
-export function emitAuditMutationLog(ctx: CatalogContext, audit: CatalogMutationAudit): void {
+export function emitAuditMutationLog(
+  ctx: CatalogContext,
+  audit: CatalogMutationAudit | readonly CatalogMutationAudit[],
+): void {
+  for (const each of [audit].flat()) emitOneAudit(ctx, each);
+}
+
+function emitOneAudit(ctx: CatalogContext, audit: CatalogMutationAudit): void {
   const attributes: Record<string, string | number> = {
     [TENANT_ATTRIBUTE]: ctx.tenantId,
     [ACTOR_TYPE_ATTRIBUTE]: ctx.actor.type,
@@ -412,7 +427,7 @@ export function emitAuditMutationLog(ctx: CatalogContext, audit: CatalogMutation
         : audit.resourceIdentifier,
     'tayzu.catalog.version': audit.version,
   };
-  if (audit.resourceKind !== 'appearance') {
+  if ('blueprintIdentifier' in audit) {
     attributes['tayzu.catalog.blueprint.identifier'] = audit.blueprintIdentifier;
   }
   if (audit.resourceKind === 'blueprint' || audit.resourceKind === 'entity') {
@@ -476,6 +491,7 @@ const GUARDED_RESOURCE_ID_PATTERNS: Readonly<Partial<Record<ResourceKind, RegExp
   [RESOURCE_KINDS.blueprintLayout]: BLUEPRINT_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.savedView]: UUID_PATTERN,
   [RESOURCE_KINDS.scorecard]: SCORECARD_IDENTIFIER_PATTERN,
+  [RESOURCE_KINDS.scorecardGroup]: SCORECARD_GROUP_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.organizationAppearance]: /^appearance$/,
   [RESOURCE_KINDS.integration]: UUID_PATTERN,
   // The one of a workflow has no `_` before it, as a blueprint can.

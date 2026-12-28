@@ -23,10 +23,10 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 4. The groups
 
-- [ ] 4.1 `create`, `get` and `list` (D5). Verify: each blueprint has its scorecard, one rule that does not fit refuses all,
+- [x] 4.1 `create`, `get` and `list` (D5). Verify: each blueprint has its scorecard, one rule that does not fit refuses all,
       the limits, one written by hand with the same name, each role, and another tenant.
-- [ ] 4.2 `update` and `delete`. Verify: a blueprint more and one less, two people at once, and a blueprint that is deleted.
-- [ ] 4.3 A scorecard of a group (D4). Verify: it is not changed or deleted on its own, and it says its group.
+- [x] 4.2 `update` and `delete`. Verify: a blueprint more and one less, two people at once, and a blueprint that is deleted.
+- [x] 4.3 A scorecard of a group (D4). Verify: it is not changed or deleted on its own, and it says its group.
 
 ### 5. The results
 
@@ -44,9 +44,9 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 6. The API and the web
 
-- [ ] 6.1 The routes and the contract (D5). Verify: the contract check, and a session, an agent and another tenant over
+- [x] 6.1 The routes and the contract (D5). Verify: the contract check, and a session, an agent and another tenant over
       HTTP.
-- [ ] 6.2 The telemetry. Verify: the smoke check.
+- [x] 6.2 The telemetry. Verify: the smoke check.
 - [ ] 6.3 The pages of the groups (D9). Verify: the totals, one that is too large, the errors of the JSON, who does not see
       the editor, and accessibility.
 - [ ] 6.4 E2E. Verify: an administrator writes a group for two blueprints and a workflow, an entity breaks a rule, and the

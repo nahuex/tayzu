@@ -109,7 +109,8 @@ not due, whatever the request path does.
      `integration_entity`, also with the same. `integration_event` has no tenant:
      there it holds `SELECT (external_id), DELETE`, for the installations of a
      due tenant. `0022` (`006`) adds the seven tables of the workflows, and
-     `0024` (`012`) `catalog_scorecard`, with the same grants and policies as the first ones.
+     `0024` (`012`) `catalog_scorecard` and `0025` (`013`) the groups of scorecards and the
+     three tables of the results, with the same grants and policies as the first ones.
    - The append-only trigger of `0001` is amended: a `DELETE` passes only when
      `current_user = 'tayzu_purge'`, a real identity rather than a settable
      flag. `UPDATE` and `TRUNCATE` still raise for every role, and a `DELETE`

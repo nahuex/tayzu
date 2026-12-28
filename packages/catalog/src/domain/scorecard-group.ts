@@ -44,6 +44,14 @@ export interface ParsedScorecardGroup {
 /** With the name of the longest blueprint, the one of its scorecard still has 100 characters. */
 export const SCORECARD_GROUP_IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,34}$/;
 
+/** Where in a group a path of the scorecard of `blueprint` is. */
+export function scorecardPathOf(blueprint: string, isShared: boolean): (path: string) => string {
+  const own = `/scorecards/${blueprint}`;
+  const rules = isShared ? '/rules' : `${own}/rules`;
+  const filter = isShared ? `/filters/${blueprint}` : `${own}/filter`;
+  return (path) => path.replace(/^\/rules(?=\/|$)/, rules).replace(/^\/filter(?=\/|$)/, filter);
+}
+
 const SHARED_KEYS = ['blueprints', 'rules', 'filters'] as const;
 
 /** The scorecard of `blueprint` in `group`, as Port names it. */
@@ -79,13 +87,11 @@ function checkLimits(document: unknown, limits: CatalogLimits): void {
   }
 }
 
-/** The document of the scorecard of a blueprint, and where its rules and its filter are in the group. */
+/** What the document says of one blueprint. */
 interface Written {
   readonly blueprint: string;
   readonly rules: unknown;
   readonly filter: unknown;
-  readonly rulesAt: string;
-  readonly filterAt: string;
 }
 
 function readShared({ blueprints, rules, filters }: Record<string, unknown>): Written[] {
@@ -100,13 +106,7 @@ function readShared({ blueprints, rules, filters }: Record<string, unknown>): Wr
     names.add(name);
   }
   const own = filters === undefined ? {} : parseObject(filters, '/filters', [...names]);
-  return [...names].map((blueprint) => ({
-    blueprint,
-    rules,
-    filter: own[blueprint],
-    rulesAt: '/rules',
-    filterAt: `/filters/${blueprint}`,
-  }));
+  return [...names].map((blueprint) => ({ blueprint, rules, filter: own[blueprint] }));
 }
 
 function readEachOwn(scorecards: unknown): Written[] {
@@ -117,9 +117,8 @@ function readEachOwn(scorecards: unknown): Written[] {
     invalidField('/scorecards', 'Every key must be the identifier of a blueprint of yours');
   }
   return Object.entries(scorecards).map(([blueprint, value]) => {
-    const path = `/scorecards/${blueprint}`;
-    const { rules, filter } = parseObject(value, path, ['rules', 'filter']);
-    return { blueprint, rules, filter, rulesAt: `${path}/rules`, filterAt: `${path}/filter` };
+    const { rules, filter } = parseObject(value, `/scorecards/${blueprint}`, ['rules', 'filter']);
+    return { blueprint, rules, filter };
   });
 }
 
@@ -147,9 +146,8 @@ export function parseScorecardGroup(
   parseLabel(title, '/title', 256);
 
   const written = isShared ? readShared(shared) : readEachOwn(scorecards);
-  const members = written.map(({ blueprint, rules, filter, rulesAt, filterAt }): GroupMember => {
-    const toGroup = (path: string): string =>
-      path.replace(/^\/rules(?=\/|$)/, rulesAt).replace(/^\/filter(?=\/|$)/, filterAt);
+  const members = written.map(({ blueprint, rules, filter }): GroupMember => {
+    const toGroup = scorecardPathOf(blueprint, isShared);
     const own = {
       identifier: memberIdentifier(blueprint, identifier),
       title,
