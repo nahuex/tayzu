@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-28
-- **Change**: [`013-scorecards-integrations-and-groups`](../../openspec/changes/013-scorecards-integrations-and-groups/design.md) (design D1 to D3 and D7; Resolved decisions Q1 to Q4)
+- **Change**: [`013-scorecards-integrations-and-groups`](../../openspec/changes/archive/2026-12-28-013-scorecards-integrations-and-groups/design.md) (design D1 to D3 and D7; Resolved decisions Q1 to Q4)
 
 ## Context
 
