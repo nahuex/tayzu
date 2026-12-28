@@ -15,9 +15,9 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 3. The base
 
-- [ ] 3.1 The migration `0025` and its way down (D7). Verify: the isolation, the roles, each cascade, the kinds of an event,
+- [x] 3.1 The migration `0025` and its way down (D7). Verify: the isolation, the roles, each cascade, the kinds of an event,
       and an organization that is deleted.
-- [ ] 3.2 The policy `scorecard_group` (D6), by the `policy-writer`. Verify: `pnpm policy:compile`, each role, a moderator,
+- [x] 3.2 The policy `scorecard_group` (D6), by the `policy-writer`. Verify: `pnpm policy:compile`, each role, a moderator,
       an agent, the workers, and another tenant.
 - [ ] 3.3 _(setup)_ Checkpoint 3: the migration and the policy. Verify: the approval is a Resolved decision.
 

@@ -420,21 +420,24 @@ describe('schema hardening: enumerated-column CHECK constraints and the change-e
   });
 
   describe('catalog_change_event.resource_kind', () => {
-    it('has a CHECK constraint restricting resource_kind to blueprint, entity', async () => {
+    it('has a CHECK constraint restricting resource_kind to blueprint, entity, rule_result', async () => {
       const constraints = await readConstraints(db, 'catalog_change_event');
       expectCheckConstraintExists(constraints, 'catalog_change_event_resource_kind_check');
       const definition = normalize(
         constraints.find((row) => row.name === 'catalog_change_event_resource_kind_check')
           ?.definition ?? '',
       );
-      for (const value of ['blueprint', 'entity']) {
+      for (const value of ['blueprint', 'entity', 'rule_result']) {
         expect(definition).toMatch(new RegExp(`'${value}'`));
       }
     });
 
-    it.each(['blueprint', 'entity'])('accepts resource_kind %s', async (resourceKind) => {
-      await expect(insertChangeEvent(db, { resourceKind })).resolves.toBeUndefined();
-    });
+    it.each(['blueprint', 'entity', 'rule_result'])(
+      'accepts resource_kind %s',
+      async (resourceKind) => {
+        await expect(insertChangeEvent(db, { resourceKind })).resolves.toBeUndefined();
+      },
+    );
 
     it('rejects an invalid resource_kind with SQLSTATE 23514', async () => {
       await expectCheckViolation(

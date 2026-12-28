@@ -23,6 +23,8 @@ import { runMigrations } from './index.js';
 
 const TABLE = 'catalog_scorecard';
 const TAG = '0024_scorecards';
+/** It goes down first in the scratch database: its tables depend on the one of this migration. */
+const NEXT_TAG = '0025_scorecard_groups_and_results';
 const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url));
 
 const UNIQUE_VIOLATION = '23505';
@@ -246,8 +248,11 @@ const EXPECTED_COLUMNS = {
 };
 
 describe('catalog_scorecard (012 task 3.1; design D7)', () => {
-  it('has exactly the columns of the design', async () => {
-    expect(await columnsOf(await getOwnerPool())).toEqual(EXPECTED_COLUMNS);
+  it('has exactly the columns of the design, and the group of 013', async () => {
+    expect(await columnsOf(await getOwnerPool())).toEqual({
+      ...EXPECTED_COLUMNS,
+      group_id: 'uuid',
+    });
   });
 
   it('an identifier is unique in its blueprint, and free in another one and in another tenant', async () => {
@@ -456,8 +461,8 @@ async function applyUp(pool: Pool): Promise<void> {
   for (const statement of text.split('--> statement-breakpoint')) await pool.query(statement);
 }
 
-async function applyDown(pool: Pool): Promise<void> {
-  await pool.query(await readFile(join(MIGRATIONS_DIR, 'down', `${TAG}.down.sql`), 'utf8'));
+async function applyDown(pool: Pool, tag = TAG): Promise<void> {
+  await pool.query(await readFile(join(MIGRATIONS_DIR, 'down', `${tag}.down.sql`), 'utf8'));
 }
 
 describe('the migration file 0024 (012 task 3.1; design D7)', () => {
@@ -478,6 +483,7 @@ describe('the migration file 0024 (012 task 3.1; design D7)', () => {
     await admin.query(`create database ${escapeIdentifier(name)}`);
     scratch = { name, pool: new Pool({ connectionString: scratchDatabaseUrl(name), max: 2 }) };
     await runMigrations(scratch.pool);
+    await applyDown(scratch.pool, NEXT_TAG);
   }, 120_000);
 
   afterAll(async () => {

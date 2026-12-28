@@ -276,11 +276,15 @@ async function readMarker(tenantId: string): Promise<Marker | undefined> {
   return rows[0];
 }
 
-/** The tables of 047 (migration `0020`) and 012 (migration `0024`), fixed literals. */
+/** The tables of 047 (migration `0020`), 012 (`0024`) and 013 (`0025`), fixed literals. */
 const CUSTOMIZATION_TABLES = [
   'catalog_blueprint_layout',
   'catalog_saved_view',
   'catalog_scorecard',
+  'catalog_scorecard_group',
+  'catalog_rule_result',
+  'catalog_rule_result_cursor',
+  'catalog_rule_result_walk',
   'catalog_organization_appearance',
 ] as const;
 
@@ -293,6 +297,10 @@ async function customizationRows(tenantId: string): Promise<CustomizationRows> {
     catalog_blueprint_layout: [],
     catalog_saved_view: [],
     catalog_scorecard: [],
+    catalog_scorecard_group: [],
+    catalog_rule_result: [],
+    catalog_rule_result_cursor: [],
+    catalog_rule_result_walk: [],
     catalog_organization_appearance: [],
   };
   for (const table of CUSTOMIZATION_TABLES) {
@@ -315,7 +323,7 @@ async function seedAppearance(tenantId: string): Promise<void> {
   );
 }
 
-/** A layout, two views and a scorecard of the tenant's blueprint, and its appearance. */
+/** A layout, two views and a scorecard of a group with a result, and the appearance. */
 async function seedCustomization(tenantId: string): Promise<void> {
   const actorId = `actor-${randomUUID()}`;
   await ownerQuery(
@@ -338,13 +346,38 @@ async function seedCustomization(tenantId: string): Promise<void> {
       [tenantId, randomUUID(), ownerType, ownerId, actorId],
     );
   }
+  const groupId = randomUUID();
+  await ownerQuery(
+    `insert into catalog_scorecard_group
+       (id, tenant_id, identifier, definition, version,
+        created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+     values ($2, $1, 'readiness', '{}'::jsonb, 1, now(), 'user', $3, now(), 'user', $3)`,
+    [tenantId, groupId, actorId],
+  );
+  const scorecardId = randomUUID();
   await ownerQuery(
     `insert into catalog_scorecard
-       (id, tenant_id, blueprint_id, identifier, definition, version,
+       (id, tenant_id, blueprint_id, identifier, definition, version, group_id,
         created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
-     select $2, tenant_id, id, 'readiness', '{}'::jsonb, 1, now(), 'user', $3, now(), 'user', $3
+     select $2, tenant_id, id, 'readiness', '{}'::jsonb, 1, $4, now(), 'user', $3, now(), 'user', $3
        from catalog_blueprint where tenant_id = $1`,
-    [tenantId, randomUUID(), actorId],
+    [tenantId, scorecardId, actorId, groupId],
+  );
+  await ownerQuery(
+    `insert into catalog_rule_result (tenant_id, scorecard_id, entity_id, failed, level, basis)
+     select tenant_id, $2, id, '{}'::jsonb, 1, 'basis-1'
+       from catalog_entity where tenant_id = $1 limit 1`,
+    [tenantId, scorecardId],
+  );
+  await ownerQuery(
+    `insert into catalog_rule_result_walk
+       (tenant_id, scorecard_id, scorecard_version, blueprint_version, basis)
+     values ($1, $2, 1, 1, 'basis-1')`,
+    [tenantId, scorecardId],
+  );
+  await ownerQuery(
+    `insert into catalog_rule_result_cursor (tenant_id, last_seq, next_at) values ($1, 1, now())`,
+    [tenantId],
   );
   await seedAppearance(tenantId);
 }
@@ -641,6 +674,10 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
     catalog_blueprint_layout: [],
     catalog_saved_view: [],
     catalog_scorecard: [],
+    catalog_scorecard_group: [],
+    catalog_rule_result: [],
+    catalog_rule_result_cursor: [],
+    catalog_rule_result_walk: [],
     catalog_organization_appearance: [],
   };
 
@@ -657,6 +694,10 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
     expect(before.catalog_blueprint_layout).toHaveLength(1);
     expect(before.catalog_saved_view, 'a shared and a personal view').toHaveLength(2);
     expect(before.catalog_scorecard).toHaveLength(1);
+    expect(before.catalog_scorecard_group).toHaveLength(1);
+    expect(before.catalog_rule_result).toHaveLength(1);
+    expect(before.catalog_rule_result_cursor).toHaveLength(1);
+    expect(before.catalog_rule_result_walk).toHaveLength(1);
     expect(before.catalog_organization_appearance).toHaveLength(1);
 
     await purge(tenantId);

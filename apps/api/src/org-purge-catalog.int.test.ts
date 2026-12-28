@@ -23,7 +23,8 @@
  *   | 'catalog_blueprint' | 'catalog_change_event' | 'catalog_tenant_sequence'
  *   | 'machine_credential_revocation'
  *   | 'catalog_blueprint_layout' | 'catalog_saved_view' | 'catalog_organization_appearance'
- *   | 'catalog_scorecard'
+ *   | 'catalog_scorecard' | 'catalog_scorecard_group'
+ *   | 'catalog_rule_result' | 'catalog_rule_result_cursor' | 'catalog_rule_result_walk'
  *   | 'integration_event' | 'integration_entity' | 'integration_run' | 'integration'
  *   | 'workflow_response' | 'workflow_node_run' | 'workflow_run' | 'workflow_trigger' | 'workflow_version' | 'workflow'
  *   | 'workflow_event_cursor' | 'workflow_secret';
@@ -80,8 +81,8 @@ import {
 } from './__fixtures__/workflow-rows.js';
 
 /**
- * The seven tenant tables of `0013`, the three of `0020` (047), the one of `0024` (012), the four of `0021` (004), whose
- * events belong to a tenant through its installation, and the seven of `0022` (006).
+ * The seven tenant tables of `0013`, the three of `0020` (047), the one of `0024` (012), the four of `0025` (013),
+ * the four of `0021` (004), whose events belong to a tenant through its installation, and the seven of `0022` (006).
  */
 const TENANT_TABLES = [
   'catalog_blueprint',
@@ -94,6 +95,10 @@ const TENANT_TABLES = [
   'catalog_blueprint_layout',
   'catalog_saved_view',
   'catalog_scorecard',
+  'catalog_scorecard_group',
+  'catalog_rule_result',
+  'catalog_rule_result_cursor',
+  'catalog_rule_result_walk',
   'catalog_organization_appearance',
   ...INTEGRATION_TABLES,
   ...WORKFLOW_TABLES,
@@ -113,6 +118,10 @@ const SEEDED: Record<TenantTable, number> = {
   catalog_blueprint_layout: 1,
   catalog_saved_view: 2,
   catalog_scorecard: 1,
+  catalog_scorecard_group: 1,
+  catalog_rule_result: 1,
+  catalog_rule_result_cursor: 1,
+  catalog_rule_result_walk: 1,
   catalog_organization_appearance: 1,
   ...SEEDED_INTEGRATION_ROWS,
   integration_entity: 3,
@@ -121,14 +130,19 @@ const SEEDED: Record<TenantTable, number> = {
 
 /**
  * The `RESTRICT` foreign keys of the schema, as `[referencing, referenced]`:
- * the referencing table's rows must be deleted before the referenced table's. The workflows
- * would go by a cascade, except a version in use, and no row may depend on one.
+ * the referencing table's rows must be deleted before the referenced table's. The workflows,
+ * the results and the scorecards of a group would go by a cascade, except a version in use, and no
+ * row may depend on one.
  */
 const RESTRICT_EDGES: readonly (readonly [TenantTable, TenantTable])[] = [
   ['catalog_entity_relation', 'catalog_entity'],
   ['catalog_entity_relation', 'catalog_relation_definition'],
   ['catalog_entity', 'catalog_blueprint'],
   ['catalog_relation_definition', 'catalog_blueprint'],
+  ['catalog_rule_result', 'catalog_entity'],
+  ['catalog_rule_result', 'catalog_scorecard'],
+  ['catalog_rule_result_walk', 'catalog_scorecard'],
+  ['catalog_scorecard', 'catalog_scorecard_group'],
   ['workflow_response', 'workflow_node_run'],
   ['workflow_node_run', 'workflow_run'],
   ['workflow_run', 'workflow_version'],
@@ -251,12 +265,36 @@ async function seedTenantData(tenantId: string): Promise<void> {
         [randomUUID(), tenantId, serviceId, ownerType, ownerId, actorId],
       );
     }
+    const groupId = randomUUID();
+    await client.query(
+      `insert into catalog_scorecard_group
+         (id, tenant_id, identifier, definition, version,
+          created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+       values ($1, $2, 'readiness', '{}'::jsonb, 1, now(), 'user', $3, now(), 'user', $3)`,
+      [groupId, tenantId, actorId],
+    );
+    const scorecardId = randomUUID();
     await client.query(
       `insert into catalog_scorecard
-         (id, tenant_id, blueprint_id, identifier, definition, version,
+         (id, tenant_id, blueprint_id, identifier, definition, version, group_id,
           created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
-       values ($1, $2, $3, 'readiness', '{}'::jsonb, 1, now(), 'user', $4, now(), 'user', $4)`,
-      [randomUUID(), tenantId, serviceId, actorId],
+       values ($1, $2, $3, 'readiness', '{}'::jsonb, 1, $5, now(), 'user', $4, now(), 'user', $4)`,
+      [scorecardId, tenantId, serviceId, actorId, groupId],
+    );
+    await client.query(
+      `insert into catalog_rule_result (tenant_id, scorecard_id, entity_id, failed, level, basis)
+       values ($1, $2, $3, '{}'::jsonb, 1, 'basis-1')`,
+      [tenantId, scorecardId, apiId],
+    );
+    await client.query(
+      `insert into catalog_rule_result_walk
+         (tenant_id, scorecard_id, scorecard_version, blueprint_version, basis)
+       values ($1, $2, 1, 1, 'basis-1')`,
+      [tenantId, scorecardId],
+    );
+    await client.query(
+      `insert into catalog_rule_result_cursor (tenant_id, last_seq, next_at) values ($1, 1, now())`,
+      [tenantId],
     );
     await client.query(
       `insert into catalog_organization_appearance

@@ -32,6 +32,7 @@ import {
   pgRole,
   pgTable,
   primaryKey,
+  smallint,
   text,
   timestamp,
   unique,
@@ -309,7 +310,7 @@ export const catalogChangeEvent = pgTable(
     ),
     check(
       'catalog_change_event_resource_kind_check',
-      sql`${t.resourceKind} in ('blueprint', 'entity')`,
+      sql`${t.resourceKind} in ('blueprint', 'entity', 'rule_result')`,
     ),
     // "The state of a resource at any past version can be read from its
     // events" (spec, "Change events record resulting values") as an index
@@ -477,6 +478,38 @@ export const catalogSavedView = pgTable(
   ],
 );
 
+/**
+ * A group of scorecards (013 design D4). Its blueprints are the ones of its scorecards, so they are
+ * not here.
+ */
+export const catalogScorecardGroup = pgTable(
+  'catalog_scorecard_group',
+  {
+    id: uuid('id').notNull().primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    identifier: text('identifier').notNull(),
+    definition: jsonb('definition').notNull(),
+    version: integer('version').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    createdByType: text('created_by_type').notNull(),
+    createdById: text('created_by_id').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    updatedByType: text('updated_by_type').notNull(),
+    updatedById: text('updated_by_id').notNull(),
+  },
+  (t) => [
+    unique('catalog_scorecard_group_identifier_uq').on(t.tenantId, t.identifier),
+    unique('catalog_scorecard_group_tenant_id_uq').on(t.tenantId, t.id),
+    check(
+      'catalog_scorecard_group_identifier_check',
+      sql`char_length(${t.identifier}) BETWEEN 1 AND 35`,
+    ),
+    check('catalog_scorecard_group_created_by_type_check', actorTypeCheck(t.createdByType)),
+    check('catalog_scorecard_group_updated_by_type_check', actorTypeCheck(t.updatedByType)),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
 /** The scorecards of a blueprint (012 design D7). The results are never stored (D2). */
 export const catalogScorecard = pgTable(
   'catalog_scorecard',
@@ -484,6 +517,8 @@ export const catalogScorecard = pgTable(
     id: uuid('id').notNull().primaryKey(),
     tenantId: text('tenant_id').notNull(),
     blueprintId: uuid('blueprint_id').notNull(),
+    /** Then only the group writes it. */
+    groupId: uuid('group_id'),
     identifier: text('identifier').notNull(),
     definition: jsonb('definition').notNull(),
     version: integer('version').notNull(),
@@ -497,6 +532,15 @@ export const catalogScorecard = pgTable(
   (t) => [
     // Also the index of every read: tenant, blueprint, then the identifier.
     unique('catalog_scorecard_identifier_uq').on(t.tenantId, t.blueprintId, t.identifier),
+    unique('catalog_scorecard_tenant_id_uq').on(t.tenantId, t.id),
+    index('catalog_scorecard_group_idx')
+      .on(t.tenantId, t.groupId)
+      .where(sql`${t.groupId} is not null`),
+    foreignKey({
+      name: 'catalog_scorecard_group_fk',
+      columns: [t.tenantId, t.groupId],
+      foreignColumns: [catalogScorecardGroup.tenantId, catalogScorecardGroup.id],
+    }).onDelete('cascade'),
     foreignKey({
       name: 'catalog_scorecard_blueprint_fk',
       columns: [t.tenantId, t.blueprintId],
@@ -510,6 +554,83 @@ export const catalogScorecard = pgTable(
     check('catalog_scorecard_updated_by_type_check', actorTypeCheck(t.updatedByType)),
     tenantIsolationPolicy(t.tenantId),
   ],
+);
+
+/**
+ * The last result of each rule, only for a tenant with a trigger on it (013 design D2). Nobody reads it
+ * to show it: the level that people see is always calculated.
+ */
+export const catalogRuleResult = pgTable(
+  'catalog_rule_result',
+  {
+    tenantId: text('tenant_id').notNull(),
+    scorecardId: uuid('scorecard_id').notNull(),
+    entityId: uuid('entity_id').notNull(),
+    /** Since when each rule that is not passed is not, by its identifier. */
+    failed: jsonb('failed').notNull(),
+    /** An index in the levels. */
+    level: smallint('level').notNull(),
+    /** A hash of what gives a result. With another one there is nothing to compare. */
+    basis: text('basis').notNull(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'catalog_rule_result_pk',
+      columns: [t.tenantId, t.scorecardId, t.entityId],
+    }),
+    index('catalog_rule_result_entity_idx').on(t.tenantId, t.entityId),
+    foreignKey({
+      name: 'catalog_rule_result_scorecard_fk',
+      columns: [t.tenantId, t.scorecardId],
+      foreignColumns: [catalogScorecard.tenantId, catalogScorecard.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'catalog_rule_result_entity_fk',
+      columns: [t.tenantId, t.entityId],
+      foreignColumns: [catalogEntity.tenantId, catalogEntity.id],
+    }).onDelete('cascade'),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
+/** The pass of a scorecard over every entity: the first one, and the ones for the dates (013 design D2). */
+export const catalogRuleResultWalk = pgTable(
+  'catalog_rule_result_walk',
+  {
+    tenantId: text('tenant_id').notNull(),
+    scorecardId: uuid('scorecard_id').notNull(),
+    /** Those that `basis` comes from. */
+    scorecardVersion: integer('scorecard_version').notNull(),
+    blueprintVersion: integer('blueprint_version').notNull(),
+    basis: text('basis').notNull(),
+    /** Why there is a pass under way, or null. */
+    reason: text('reason'),
+    /** The last entity of that pass. */
+    position: uuid('position'),
+    /** Of the next pass. Null without a condition about dates. */
+    nextAt: timestamp('next_at', { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ name: 'catalog_rule_result_walk_pk', columns: [t.tenantId, t.scorecardId] }),
+    foreignKey({
+      name: 'catalog_rule_result_walk_scorecard_fk',
+      columns: [t.tenantId, t.scorecardId],
+      foreignColumns: [catalogScorecard.tenantId, catalogScorecard.id],
+    }).onDelete('cascade'),
+    check('catalog_rule_result_walk_reason_check', sql`${t.reason} in ('first', 'time')`),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
+/** A tenant whose results are kept, and when it has its turn (013 design D2). */
+export const catalogRuleResultCursor = pgTable(
+  'catalog_rule_result_cursor',
+  {
+    tenantId: text('tenant_id').notNull().primaryKey(),
+    lastSeq: bigint('last_seq', { mode: 'bigint' }).notNull(),
+    nextAt: timestamp('next_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [tenantIsolationPolicy(t.tenantId)],
 );
 
 /** The display name, icon and banner of an organization, at most one row per tenant (047 design D6). */
