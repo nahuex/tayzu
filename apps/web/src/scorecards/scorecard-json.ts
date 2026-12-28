@@ -41,11 +41,8 @@ export function readKeys(
 }
 
 export function readScorecard(text: string, blueprint: string): Record<string, unknown> {
-  const definition = readKeys(
-    text,
-    ['scorecard', 'expectedVersion'],
-    ({ blueprint: written }) =>
-      written !== undefined && written !== blueprint ? 'blueprint' : undefined,
+  const definition = readKeys(text, ['scorecard', 'expectedVersion'], ({ blueprint: written }) =>
+    written !== undefined && written !== blueprint ? 'blueprint' : undefined,
   );
   // It is in the address.
   return Object.fromEntries(Object.entries(definition).filter(([key]) => key !== 'blueprint'));
