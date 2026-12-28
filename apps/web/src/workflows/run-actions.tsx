@@ -186,8 +186,11 @@ export function RunActions(props: {
         </AskedAction>
         {run.triggerType === 'manual' && hasEnded(run) && <RunAgain run={run} />}
       </div>
+      {/* A key that ends in `_many` is a plural for i18next. */}
       {refusal !== null && refusal !== 'not_failed' && (
-        <p className="text-sm text-muted-foreground">{t(`retry.refusal.${refusal}`)}</p>
+        <p className="text-sm text-muted-foreground">
+          {t(`retry.refusal.${refusal === 'too_many' ? 'limit' : refusal}`)}
+        </p>
       )}
     </div>
   );

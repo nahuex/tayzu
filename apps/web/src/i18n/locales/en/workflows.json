@@ -330,7 +330,7 @@
       "not_possible": "It cannot be tried again.",
       "old_version": "It cannot be tried again: the workflow has a newer version.",
       "not_published": "It cannot be tried again: what started it is not published now.",
-      "too_many": "It cannot be tried again: it was tried too many times.",
+      "limit": "It cannot be tried again: it was tried too many times.",
       "too_late": "It cannot be tried again: it ended more than 7 days ago.",
       "not_concluded": "It cannot be tried again yet. Wait a moment.",
       "called_run_open": "It cannot be tried again yet: a run that it started has not ended."

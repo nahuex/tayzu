@@ -112,7 +112,7 @@ run, and only when that version is the current one.
 
 #### Scenario: A job that said that it failed
 
-- **GIVEN** a step whose job reported `FAILED`
+- **GIVEN** a step whose job reported `FAILED`, or whose report was lost because a secret was changed while it waited
 - **WHEN** it is tried again
 - **THEN** the new request has another `webhook-id` and another token, and the old token is not good any more
 

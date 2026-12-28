@@ -333,7 +333,7 @@
       "not_possible": "No se puede reintentar.",
       "old_version": "No se puede reintentar: el workflow tiene una versión más nueva.",
       "not_published": "No se puede reintentar: lo que la inició no está publicado ahora.",
-      "too_many": "No se puede reintentar: se intentó demasiadas veces.",
+      "limit": "No se puede reintentar: se intentó demasiadas veces.",
       "too_late": "No se puede reintentar: terminó hace más de 7 días.",
       "not_concluded": "Todavía no se puede reintentar. Espera un momento.",
       "called_run_open": "Todavía no se puede reintentar: una ejecución que inició no ha terminado."

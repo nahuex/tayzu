@@ -7,7 +7,7 @@ import type { Checkpoint } from './app-tour.js';
 import { apiPost } from './browser-api.js';
 import { continueAsJustVerified } from './customization.js';
 import { checkBothWidths } from './filter.js';
-import type { ReceivedRequest } from './receiver-control.js';
+import { RECEIVER_HOST, type ReceivedRequest } from './receiver-control.js';
 import { expect, type E2eSeed } from './test.js';
 
 export const WORKFLOWS_PATH = '/workflows';
@@ -375,6 +375,16 @@ function tourDefinition(blueprint: string, entities: string): Definition {
       },
     },
   });
+  const notify = {
+    identifier: 'notify',
+    title: 'Tell the harbor',
+    config: {
+      type: 'WEBHOOK',
+      url: `https://${RECEIVER_HOST}/tour`,
+      links: [`https://${RECEIVER_HOST}/dashboard`],
+      verbose: true,
+    },
+  };
   return {
     identifier: uniqueName('tour'),
     title: uniqueName('Open a harbor'),
@@ -382,13 +392,15 @@ function tourDefinition(blueprint: string, entities: string): Definition {
       form,
       check,
       upsert('record', 'Record the harbor', { address: 'Pier 4' }),
+      notify,
       // The name is not one of the tiers, which only the run knows.
       upsert('grade', 'Grade the harbor', { tier: '{{ .outputs.trigger.name }}' }),
     ],
     connections: [
       { sourceIdentifier: 'form', targetIdentifier: 'check' },
       { sourceIdentifier: 'check', targetIdentifier: 'record', sourceOutletIdentifier: 'named' },
-      { sourceIdentifier: 'record', targetIdentifier: 'grade' },
+      { sourceIdentifier: 'record', targetIdentifier: 'notify' },
+      { sourceIdentifier: 'notify', targetIdentifier: 'grade' },
     ],
   };
 }
@@ -503,7 +515,19 @@ export async function tourWorkflows(page: Page, seed: E2eSeed, check: Checkpoint
     'It failed at Grade the harbor: The entity does not fit its blueprint.',
   );
   await openDetails(page);
+  const log = stepOf(page, 'Tell the harbor').getByRole('list', { name: 'Log', exact: true });
+  await expect(log.getByRole('listitem').first()).toBeVisible();
   await checkPage('workflow run, ended');
+  await main.getByRole('button', { name: 'Try again', exact: true }).click();
+  const asking = page.getByRole('dialog');
+  await expect(asking.getByText('These steps are repeated:', { exact: true })).toBeVisible();
+  await checkPage('question to try a run again', asking);
+  await asking.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await stepOf(page, 'Record the harbor').getByRole('link').click();
+  await main.getByRole('tab', { name: 'Runs', exact: true }).click();
+  await expect(main.getByRole('link', { name: definition.title, exact: true })).toBeVisible();
+  await checkPage('entity, its runs');
 
   await page.goto(WORKFLOWS_PATH);
   await expect(main.getByRole('link', { name: definition.title, exact: true })).toBeVisible();
