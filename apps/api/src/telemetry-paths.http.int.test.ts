@@ -9,7 +9,7 @@
  *
  * Plus the task's Verify clause: the template matcher covers every route of D10 (twelve
  * path templates) and the three `_user` catalog templates (fifteen), and
- * `docs/catalog/catalog-core.md` names the three `_user` route templates.
+ * `docs/catalog/catalog-core.md` names the four `_user` route templates.
  *
  * ## 045 task 8.7: `DELETE /v1/organization`
  *
@@ -119,6 +119,7 @@ const USER_STATUS = '/v1/users/{user}/status';
 const CATALOG_USER = '/v1/blueprints/_user/entities/{entity}';
 const CATALOG_USER_STATUS = '/v1/blueprints/_user/entities/{entity}/status';
 const CATALOG_USER_RELATED = '/v1/blueprints/_user/entities/{entity}/related';
+const CATALOG_USER_SCORECARDS = '/v1/blueprints/_user/entities/{entity}/scorecards';
 const CREDENTIAL_ROTATE = '/v1/credentials/{credential}/rotate';
 const ORGANIZATION = '/v1/organization';
 
@@ -821,12 +822,27 @@ describe('the route template matcher (task 15.5)', () => {
     ['/v1/blueprints/_user/entities/a@b.test', CATALOG_USER],
     ['/v1/blueprints/_user/entities/a@b.test/status', CATALOG_USER_STATUS],
     ['/v1/blueprints/_user/entities/a@b.test/related', CATALOG_USER_RELATED],
+    ['/v1/blueprints/_user/entities/a@b.test/scorecards', CATALOG_USER_SCORECARDS],
   ];
 
-  it('covers the twelve identity templates and the three `_user` templates', () => {
-    expect(new Set(cases.map(([, template]) => template)).size).toBe(15);
+  it('covers the twelve identity templates and the four `_user` templates', () => {
+    expect(new Set(cases.map(([, template]) => template)).size).toBe(16);
     for (const [path, template] of cases) {
       expect(routeTemplate(path), path).toBe(template);
+    }
+  });
+
+  it('covers every route of the catalog that names an entity', () => {
+    const document = JSON.parse(
+      readFileSync(new URL('../../../openapi/catalog.openapi.json', import.meta.url), 'utf8'),
+    ) as { paths: Record<string, unknown> };
+    const templates = Object.keys(document.paths)
+      .filter((path) => path.includes('/entities/{entity}'))
+      .map((path) => path.replace('{blueprint}', '_user'));
+
+    expect(templates).toContain(CATALOG_USER);
+    for (const template of templates) {
+      expect(routeTemplate(template.replace('{entity}', 'a@b.test')), template).toBe(template);
     }
   });
 
@@ -854,12 +870,17 @@ describe('the route template matcher (task 15.5)', () => {
 });
 
 describe('docs/catalog/catalog-core.md (task 15.5)', () => {
-  it('names the three `_user` route templates', () => {
+  it('names the four `_user` route templates', () => {
     const doc = readFileSync(
       new URL('../../../docs/catalog/catalog-core.md', import.meta.url),
       'utf8',
     );
-    for (const template of [CATALOG_USER, CATALOG_USER_STATUS, CATALOG_USER_RELATED]) {
+    for (const template of [
+      CATALOG_USER,
+      CATALOG_USER_STATUS,
+      CATALOG_USER_RELATED,
+      CATALOG_USER_SCORECARDS,
+    ]) {
       expect(doc).toContain(template);
     }
   });

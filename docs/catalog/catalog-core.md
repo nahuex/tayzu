@@ -253,9 +253,10 @@ Database spans (`pg.*`) come from `@opentelemetry/instrumentation-pg`, with
 
 The HTTP server span of the catalog `_user` routes exports the route template as its
 path, never the request path, because the `{entity}` segment is an email address. The
-three templates are `/v1/blueprints/_user/entities/{entity}`,
-`/v1/blueprints/_user/entities/{entity}/status` and
-`/v1/blueprints/_user/entities/{entity}/related`. The routes of every other blueprint
+four templates are `/v1/blueprints/_user/entities/{entity}`,
+`/v1/blueprints/_user/entities/{entity}/status`,
+`/v1/blueprints/_user/entities/{entity}/related` and
+`/v1/blueprints/_user/entities/{entity}/scorecards`. The routes of every other blueprint
 keep their paths and identifiers.
 
 ### Metrics
@@ -265,8 +266,8 @@ actor IDs are never metric attributes. The value of `tayzu.catalog.operation` is
 the operation name without the `catalog.` prefix, such as `entity.list`,
 `entity.query` or `entity.search`.
 
-`tayzu.catalog.query.refusals` counts the filtered searches that were refused to
-protect the database. `tayzu.catalog.query.refusal.reason` is `duration` (over
+`tayzu.catalog.query.refusals` counts the filtered searches, and the counts of a scorecard
+(`scorecard.summary`), that were refused to protect the database. `tayzu.catalog.query.refusal.reason` is `duration` (over
 its time limit) or `concurrency` (too many at once for the caller or the tenant).
 
 | Metric                                  | Instrument | Unit          | Allowed attributes                                                                                      |
@@ -308,8 +309,8 @@ event can be joined. The durable audit record is the append-only
 `catalog_change_event` table; `catalog.audit.mutation` is a best-effort copy
 for centralized logging.
 
-`tayzu.catalog.resource.kind` is `blueprint`, `entity`, `layout`, `saved_view`
-or `appearance`. Layouts, saved views and the appearance write no
+`tayzu.catalog.resource.kind` is `blueprint`, `entity`, `layout`, `saved_view`,
+`appearance` or `scorecard`. Layouts, saved views, the appearance and scorecards write no
 `catalog_change_event` row, so for them `catalog.audit.mutation` is the only
 record and has no `tayzu.catalog.change_event.seq`. The appearance belongs to
 no blueprint, so it has no `tayzu.catalog.blueprint.identifier` either. The
