@@ -3,7 +3,7 @@ import { Link } from '@tanstack/react-router';
 import { ChevronLeftIcon } from 'lucide-react';
 
 export function BackLink(props: {
-  readonly to: '/settings/teams' | '/settings/integrations' | '/workflows';
+  readonly to: '/settings/teams' | '/settings/integrations' | '/workflows' | '/scorecards';
   readonly children: string;
 }): React.JSX.Element {
   return (

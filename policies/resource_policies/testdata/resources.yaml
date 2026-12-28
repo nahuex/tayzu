@@ -785,3 +785,28 @@ resources:
       tenantId: t1
       blueprintId: deployment
       locked: false
+  # 012 task 3.2 (design D6). The resource id is the scorecard identifier.
+  scorecard_service_t1:
+    kind: scorecard
+    id: production-readiness
+    attr:
+      tenantId: t1
+      blueprintId: service
+  scorecard_deployment_t1:
+    kind: scorecard
+    id: deployment-quality
+    attr:
+      tenantId: t1
+      blueprintId: deployment
+  # No `blueprintId`: a list over every blueprint, or a malformed resource.
+  scorecard_no_blueprint_t1:
+    kind: scorecard
+    id: all-blueprints
+    attr:
+      tenantId: t1
+  # Malformed resource: no `tenantId`. Every rule must fail closed.
+  scorecard_no_tenant:
+    kind: scorecard
+    id: no-tenant
+    attr:
+      blueprintId: service

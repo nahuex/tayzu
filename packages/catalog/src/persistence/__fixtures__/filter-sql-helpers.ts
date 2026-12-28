@@ -7,6 +7,11 @@ import { expect } from 'vitest';
 
 import { compileFilter, type FilterCaller } from '../filter-sql.js';
 import { parseFilter, resolveFilter, type ResolvedGroup } from '../../domain/filter.js';
+import {
+  parseScorecard,
+  resolveScorecard,
+  type ScorecardDefinition,
+} from '../../domain/scorecard.js';
 import type { TestDb } from '../../service/__fixtures__/blueprint-test-helpers.js';
 import { findBlueprint, type World } from './filter-seed.js';
 
@@ -23,22 +28,41 @@ export interface RunOptions {
   /** The plan: on the declaring entities through the compiler, and on the results, as the page does. */
   readonly plan?: SQL;
   readonly timeZone?: string;
+  /** The scorecards of the blueprint, as somebody wrote them (012 design D5). */
+  readonly scorecards?: readonly unknown[];
 }
 
-export function resolve(blueprint: string, input: unknown, timeZone?: string): ResolvedGroup {
+export function resolve(
+  blueprint: string,
+  input: unknown,
+  timeZone?: string,
+  scorecards: ReadonlyMap<string, ScorecardDefinition> = new Map(),
+): ResolvedGroup {
   const found = findBlueprint(blueprint);
   if (found === undefined) throw new Error(`no blueprint ${blueprint}`);
   return resolveFilter(parseFilter(input), {
     blueprint: found,
     blueprints: findBlueprint,
     now: NOW,
+    scorecards: (identifier) => scorecards.get(identifier),
     ...(timeZone === undefined ? {} : { timeZone }),
   });
 }
 
 function compile(world: World, blueprint: string, input: unknown, options: RunOptions): SQL {
-  return compileFilter(resolve(blueprint, input, options.timeZone), {
+  const found = findBlueprint(blueprint);
+  if (found === undefined) throw new Error(`no blueprint ${blueprint}`);
+  const scorecards = new Map(
+    (options.scorecards ?? []).map((written) => {
+      const definition = parseScorecard(written);
+      return [definition.identifier, definition];
+    }),
+  );
+  return compileFilter(resolve(blueprint, input, options.timeZone, scorecards), {
     tenantId: world.tenantId,
+    scorecards: new Map(
+      [...scorecards].map(([name, item]) => [name, resolveScorecard(item, found, NOW)]),
+    ),
     caller: options.caller ?? NOBODY,
     ...(options.plan === undefined ? {} : { authorizationFilter: options.plan }),
   });

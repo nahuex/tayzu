@@ -16,10 +16,20 @@ import type {
   ResolvedGroup,
   ResolvedProperty,
   ResolvedRule,
+  ResolvedScorecardLevel,
+  ResolvedScorecardRule,
 } from '../domain/filter-types.js';
 import { OWNER_TEAM_RELATION } from '../domain/identifiers.js';
-import { pathSet, relatedToSet, relationSet, type RelationScope } from './filter-relations-sql.js';
+import type { ResolvedScorecard } from '../domain/scorecard.js';
+import {
+  ofEntity,
+  pathSet,
+  relatedToSet,
+  relationSet,
+  type RelationScope,
+} from './filter-relations-sql.js';
 import { catalogEntity } from './schema.js';
+import { hasLevel, hasPassed, type CompiledScorecard } from './scorecard-sql.js';
 
 /** Who is asking, from the trusted context. Only a person has a `userIdentifier`. */
 export interface FilterCaller {
@@ -30,9 +40,18 @@ export interface FilterCaller {
 
 export interface CompileFilterOptions extends RelationScope {
   readonly caller: FilterCaller;
+  /** Those that the filter names (012 design D5). */
+  readonly scorecards?: ReadonlyMap<string, ResolvedScorecard>;
 }
 
-type Rule = Exclude<ResolvedRule, ResolvedGroup>;
+export interface CompileScorecardOptions {
+  readonly tenantId: string;
+  /** For a few entities: looks a relation up from each one, and not as a set (012 design D2). */
+  readonly fromEntity?: boolean;
+}
+
+type ScorecardRule = ResolvedScorecardLevel | ResolvedScorecardRule;
+type Rule = Exclude<ResolvedRule, ResolvedGroup | ScorecardRule>;
 type Value = ResolvedProperty['value'];
 type MetaName = Extract<ResolvedField, { source: 'meta' }>['name'];
 
@@ -185,7 +204,7 @@ function matchStored(
 const isIn = (ids: SQL): SQL => sql`${catalogEntity.id} in (${ids})`;
 
 /** A rule with a positive operator, and no contextual value left in it. */
-function matchRule(rule: Rule, scope: RelationScope): SQL {
+function matchRule(rule: Rule, scope: CompileFilterOptions): SQL {
   switch (rule.kind) {
     case 'property':
       if (rule.field.source === 'meta' && rule.field.name === 'team') {
@@ -205,9 +224,12 @@ function matchRelation(
   relation: string,
   operator: FilterOperator,
   value: Value,
-  scope: RelationScope,
+  scope: CompileFilterOptions,
 ): SQL {
-  return isIn(relationSet(relation, operator === 'isNotEmpty' ? undefined : textsOf(value), scope));
+  const names = operator === 'isNotEmpty' ? undefined : textsOf(value);
+  return scope.fromEntity === true
+    ? ofEntity(relation, names, scope)
+    : isIn(relationSet(relation, names, scope));
 }
 
 function isContextValue(value: Value): value is ContextValue {
@@ -229,8 +251,23 @@ function fillCaller(rule: Rule, caller: FilterCaller): Rule | undefined {
   return 'values' in rule ? { ...rule, values: names } : { ...rule, value: names };
 }
 
+/** Nobody has a level when the filter of the scorecard cannot be checked (012 design D3). */
+function matchScorecard(rule: ScorecardRule, options: CompileFilterOptions): SQL {
+  const scorecard = options.scorecards?.get(rule.scorecard) ?? unsupported();
+  const compiled = compileScorecard(scorecard, options);
+  if (rule.kind === 'scorecardRule') {
+    const index = scorecard.rules.findIndex(({ identifier }) => identifier === rule.rule);
+    return hasPassed(compiled, compiled.rules[index]?.passed ?? unsupported(), rule.passed);
+  }
+  const has = hasLevel(compiled, rule.levels);
+  return NEGATED[rule.operator] === undefined ? has : sql`not ${has}`;
+}
+
 function compileRule(rule: ResolvedRule, options: CompileFilterOptions): SQL {
   if (rule.kind === 'group') return compileFilter(rule, options);
+  if (rule.kind === 'scorecard' || rule.kind === 'scorecardRule') {
+    return matchScorecard(rule, options);
+  }
 
   const filled = fillCaller(rule, options.caller);
   // Also with a negative operator: a rule about nobody matches nothing.
@@ -252,4 +289,20 @@ function compileRule(rule: ResolvedRule, options: CompileFilterOptions): SQL {
 export function compileFilter(filter: ResolvedGroup, options: CompileFilterOptions): SQL {
   const rules = filter.rules.map((rule) => compileRule(rule, options));
   return sql`(${sql.join(rules, filter.combinator === 'and' ? sql` and ` : sql` or `)})`;
+}
+
+/** Nobody is looking: a scorecard has no contextual value (012 design D1). */
+const NO_CALLER: FilterCaller = { actorId: '', teams: [] };
+
+/** The conditions of a scorecard on the row of `catalog_entity`. What cannot be checked is false. */
+export function compileScorecard(
+  { filter, rules }: ResolvedScorecard,
+  { tenantId, fromEntity = false }: CompileScorecardOptions,
+): CompiledScorecard {
+  const compile = (query: ResolvedGroup | null): SQL =>
+    query === null ? sql`false` : compileFilter(query, { tenantId, fromEntity, caller: NO_CALLER });
+  return {
+    filter: filter === undefined ? sql`true` : compile(filter),
+    rules: rules.map(({ level, query }) => ({ level, passed: compile(query) })),
+  };
 }

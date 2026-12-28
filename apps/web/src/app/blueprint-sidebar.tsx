@@ -86,6 +86,22 @@ export function AutomationNav({
   );
 }
 
+/** What the entities are measured with (012 design D8). */
+export function StandardsNav(): React.JSX.Element {
+  const { t } = useTranslation('common');
+  return (
+    <nav aria-label={t('nav.standards')} className="px-3">
+      <ul>
+        <li>
+          <Link to="/scorecards" className={LINK_CLASS}>
+            {t('nav.scorecards')}
+          </Link>
+        </li>
+      </ul>
+    </nav>
+  );
+}
+
 export function BlueprintSidebar({
   apiClient,
   queryClient,

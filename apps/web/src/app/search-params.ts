@@ -56,7 +56,7 @@ export function stringifySearch(search: Record<string, unknown>): string {
 export const SORT_FIELDS = ['identifier', 'title', 'updatedAt'] as const;
 export const SORT_ORDERS = ['asc', 'desc'] as const;
 export const PAGE_SIZES = [25, 50, 100] as const;
-export const ENTITY_TABS = ['details', 'related'] as const;
+export const ENTITY_TABS = ['details', 'related', 'scorecards'] as const;
 
 /** `CatalogLimits`: the longest cursor and search query the API accepts. */
 export const MAX_CURSOR_LENGTH = 512;
@@ -130,6 +130,11 @@ export const tableSearchSchema = z
 export const entitySearchSchema = z
   .object({ tab: oneOf(ENTITY_TABS, ENTITY_SEARCH_DEFAULTS.tab) })
   .transform(({ tab }) => ({ tab }));
+
+/** `/new-scorecard`: the blueprint of the new one. */
+export const newScorecardSearchSchema = z
+  .object({ blueprint: boundedText(MAX_QUERY_LENGTH) })
+  .transform(({ blueprint }) => ({ blueprint }));
 
 /** `/search`: the query, kept as text. */
 export const searchPageSearchSchema = z

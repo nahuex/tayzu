@@ -13,7 +13,8 @@ export interface Filter {
 }
 
 /** A `value` stays `unknown` until the blueprint says which type it must have. */
-export type FilterRule = Filter | PropertyRule | RelationRule | RelatedToRule | PathRule;
+export type FilterRule =
+  Filter | PropertyRule | RelationRule | RelatedToRule | PathRule | ScorecardFilterRule;
 
 export interface PropertyRule {
   property: string;
@@ -45,6 +46,21 @@ export interface PathRule {
   value?: unknown;
 }
 
+/** The level of an entity, or with `scorecardRule`, whether it passes that rule (012 design D5). */
+export interface ScorecardFilterRule {
+  scorecard: string;
+  scorecardRule?: string;
+  operator: FilterOperator;
+  value?: unknown;
+}
+
+/** What a filter needs to know of a scorecard of the blueprint. */
+export interface FilterScorecard {
+  levels: { title: string }[];
+  /** Absent when only the server knows them. */
+  rules?: { identifier: string }[];
+}
+
 /**
  * The part of a parsed blueprint definition that a filter needs. Structural,
  * because `blueprint-definition.ts` reaches a package and the app cannot.
@@ -66,7 +82,13 @@ export type FilterPropertyDefinition =
   | { type: 'array'; items: { type: 'string' | 'number' | 'integer' | 'boolean' } };
 
 export type ResolvedRule =
-  ResolvedGroup | ResolvedProperty | ResolvedRelation | ResolvedRelatedTo | ResolvedPath;
+  | ResolvedGroup
+  | ResolvedProperty
+  | ResolvedRelation
+  | ResolvedRelatedTo
+  | ResolvedPath
+  | ResolvedScorecardLevel
+  | ResolvedScorecardRule;
 
 export interface ResolvedGroup {
   kind: 'group';
@@ -129,4 +151,19 @@ export interface ResolvedPath {
   /** `maxHops` is 1 for a plain step. */
   steps: { relation: string; maxHops: number }[];
   values: string[] | ContextValue;
+}
+
+export interface ResolvedScorecardLevel {
+  kind: 'scorecard';
+  scorecard: string;
+  operator: FilterOperator;
+  /** Their indexes. */
+  levels: number[];
+}
+
+export interface ResolvedScorecardRule {
+  kind: 'scorecardRule';
+  scorecard: string;
+  rule: string;
+  passed: boolean;
 }

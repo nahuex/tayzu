@@ -262,6 +262,9 @@ async function renderApp(
     workflow: () => <Probe name="workflow" />,
     workflowRun: () => <Probe name="workflowRun" />,
     settingsWorkflowSecrets: () => <Probe name="settingsWorkflowSecrets" />,
+    scorecards: () => <Probe name="scorecards" />,
+    scorecard: () => <Probe name="scorecard" />,
+    newScorecard: () => <Probe name="newScorecard" />,
     passwordExpired: () => <Probe name="passwordExpired" withSignOut />,
     ...extraPages,
   };
@@ -311,6 +314,9 @@ const SIGNED_IN_ROUTES: readonly (readonly [PageName, string])[] = [
   ['workflow', '/workflows/restart-service'],
   ['workflowRun', '/workflow-runs/7b1f0a52-3c55-4f0e-9d0a-5a1f6f2f9c11'],
   ['settingsWorkflowSecrets', '/settings/workflow-secrets'],
+  ['scorecards', '/scorecards'],
+  ['scorecard', '/scorecards/service/production-readiness'],
+  ['newScorecard', '/new-scorecard?blueprint=service'],
 ];
 
 /** The public pages of D12, which render without a session. */

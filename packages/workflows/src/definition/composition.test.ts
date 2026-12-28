@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 3.2 of openspec/changes/055-workflow-approvals-and-composition (design D3, D4): a
+ * Unit tests for task 3.2 of openspec/changes/archive/2026-12-28-055-workflow-approvals-and-composition (design D3, D4): a
  * workflow that calls another, one that others call, and one that starts at the end of another. All
  * through `parseDefinition`. That the names exist is checked by the service, with what `namesOf` gives.
  */

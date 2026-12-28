@@ -9,6 +9,7 @@ import { Alert, AlertDescription } from '@/components/ui/alert';
 
 import { exceededLimit, toApiError, type ApiError } from '../api/errors.js';
 import { currentLocale } from '../i18n/i18n.js';
+import type { ScorecardItem } from '../scorecards/scorecard-queries.js';
 
 import { limitMessage, problemOfRule, type FilterMessage } from './filter-draft.js';
 import { filterFieldsOf, type Blueprint } from './filter-fields.js';
@@ -88,17 +89,18 @@ export function FilterRefused(props: {
   readonly refusal: FilterRefusal;
   readonly filter: ShownFilter | undefined;
   readonly blueprint: Blueprint;
+  readonly scorecards: readonly ScorecardItem[] | undefined;
   readonly isRetrying: boolean;
   readonly onRetry: () => void;
   readonly onEdit: () => void;
   readonly onDrop: () => void;
 }): React.JSX.Element {
-  const { refusal, filter, blueprint } = props;
+  const { refusal, filter, blueprint, scorecards } = props;
   const { t, i18n } = useTranslation('catalog');
-  const groups = filterFieldsOf(blueprint, currentLocale(i18n), t);
+  const groups = filterFieldsOf(blueprint, currentLocale(i18n), t, scorecards);
   const written = filter?.state === 'filter' ? filter.filter : undefined;
   const problems = refusal.rules.flatMap((index) => {
-    const problem = problemOfRule(written, index, groups, blueprint);
+    const problem = problemOfRule(written, index, groups, blueprint, scorecards);
     return problem === undefined ? [] : [{ index, problem }];
   });
   const button = { variant: 'outline', size: 'sm', className: 'text-foreground' } as const;

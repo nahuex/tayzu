@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 
 import { currentLocale } from '../i18n/i18n.js';
+import type { ScorecardItem } from '../scorecards/scorecard-queries.js';
 
 import { FilterCondition } from './filter-condition.js';
 import {
@@ -33,6 +34,10 @@ export function FilterMenu(props: {
   readonly onOpenChange: (open: boolean) => void;
   readonly triggerRef: RefObject<HTMLButtonElement | null>;
   readonly blueprint: Blueprint;
+  /** `undefined` when they could not be read. */
+  readonly scorecards?: readonly ScorecardItem[] | undefined;
+  /** Whether the scorecards are still being read. */
+  readonly isLoading?: boolean;
   /** As written: it can be older than the blueprint, or not a filter at all. */
   readonly filter: unknown;
   /** Why a valid filter cannot be applied. The panel says it, and stays open. */
@@ -40,7 +45,7 @@ export function FilterMenu(props: {
   /** Gets `undefined` for no filter. */
   readonly onApply: (filter: Filter | undefined) => void;
 }): React.JSX.Element {
-  const { open, onOpenChange, triggerRef, blueprint, filter, refuse, onApply } = props;
+  const { open, onOpenChange, triggerRef, blueprint, scorecards, filter, refuse, onApply } = props;
   const { t } = useTranslation('catalog');
   const count = rulesOf(filter).length;
 
@@ -58,17 +63,24 @@ export function FilterMenu(props: {
         collisionPadding={8}
         className="w-120 max-w-[calc(100vw-1rem)]"
       >
-        <FilterPanel
-          // A new copy of the same filter keeps the draft; another filter starts a new one.
-          key={JSON.stringify(filter)}
-          blueprint={blueprint}
-          filter={filter}
-          refuse={refuse}
-          onApply={(next) => {
-            onApply(next);
-            onOpenChange(false);
-          }}
-        />
+        {props.isLoading === true ? (
+          <p role="status" aria-busy="true">
+            {t('table.level.loading')}
+          </p>
+        ) : (
+          <FilterPanel
+            // A new copy of the same filter keeps the draft; another filter starts a new one.
+            key={JSON.stringify(filter)}
+            blueprint={blueprint}
+            scorecards={scorecards}
+            filter={filter}
+            refuse={refuse}
+            onApply={(next) => {
+              onApply(next);
+              onOpenChange(false);
+            }}
+          />
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -76,16 +88,20 @@ export function FilterMenu(props: {
 
 function FilterPanel(props: {
   readonly blueprint: Blueprint;
+  readonly scorecards: readonly ScorecardItem[] | undefined;
   readonly filter: unknown;
   readonly refuse: ((filter: Filter | undefined) => FilterMessage | undefined) | undefined;
   readonly onApply: (filter: Filter | undefined) => void;
 }): React.JSX.Element {
-  const { blueprint, filter, refuse, onApply } = props;
+  const { blueprint, scorecards, filter, refuse, onApply } = props;
   const { t, i18n } = useTranslation('catalog');
   const locale = currentLocale(i18n);
   const baseId = useId();
-  const groups = useMemo(() => filterFieldsOf(blueprint, locale, t), [blueprint, locale, t]);
-  const [draft, setDraft] = useState(() => readDraft(filter, groups, blueprint));
+  const groups = useMemo(
+    () => filterFieldsOf(blueprint, locale, t, scorecards),
+    [blueprint, locale, t, scorecards],
+  );
+  const [draft, setDraft] = useState(() => readDraft(filter, groups, blueprint, scorecards));
   /** In an object of its own, so that the same control can get the focus twice. */
   const [focus, setFocus] = useState<{ readonly id: string }>();
 
@@ -121,7 +137,7 @@ function FilterPanel(props: {
   };
 
   const apply = (): void => {
-    const result = writeDraft(draft, blueprint);
+    const result = writeDraft(draft, blueprint, scorecards);
     if ('filter' in result) {
       const problem = refuse?.(result.filter);
       if (problem === undefined) onApply(result.filter);

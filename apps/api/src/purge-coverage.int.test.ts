@@ -136,6 +136,10 @@ const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
       'the shared and personal views (047 D5), which hold user ids and names a person wrote; ' +
       'named by the step, and cascading from the blueprint',
   },
+  'tenant table public.catalog_scorecard': {
+    coverage: 'deleted by step 1',
+    reason: 'the scorecards (012 D7); named by the step, and cascading from the blueprint',
+  },
   'tenant table public.catalog_organization_appearance': {
     coverage: 'deleted by step 1',
     reason: 'the display name and the banner (047 D6); no foreign key, so nothing cascades to it',
@@ -681,6 +685,13 @@ async function seedCatalogRows(tenantId: string): Promise<void> {
       );
     }
     await client.query(
+      `insert into catalog_scorecard
+         (id, tenant_id, blueprint_id, identifier, definition, version,
+          created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+       values ($1, $2, $3, 'readiness', '{}'::jsonb, 1, now(), 'user', $4, now(), 'user', $4)`,
+      [randomUUID(), tenantId, serviceId, actorId],
+    );
+    await client.query(
       `insert into catalog_organization_appearance
          (tenant_id, display_name, version, updated_at, updated_by_type, updated_by_id)
        values ($1, 'Acme', 1, now(), 'user', $2)`,
@@ -828,6 +839,7 @@ const STEP_1_TABLES = [
   'machine_credential_revocation',
   'catalog_blueprint_layout',
   'catalog_saved_view',
+  'catalog_scorecard',
   'catalog_organization_appearance',
   ...INTEGRATION_TENANT_TABLES,
   ...WORKFLOW_TABLES,

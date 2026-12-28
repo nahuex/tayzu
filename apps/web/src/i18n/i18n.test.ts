@@ -85,7 +85,14 @@ const LOCALE_FILES: Record<string, unknown> = import.meta.glob('./locales/*/*.js
 });
 
 const EXPECTED_LOCALES = ['en', 'es'] as const;
-const EXPECTED_NAMESPACES = ['common', 'auth', 'catalog', 'search', 'workflows'] as const;
+const EXPECTED_NAMESPACES = [
+  'common',
+  'auth',
+  'catalog',
+  'search',
+  'workflows',
+  'scorecards',
+] as const;
 
 /** The CLDR plural suffixes i18next appends to a key (`items_one`, `items_many`, ...). */
 const PLURAL_SUFFIX = /_(zero|one|two|few|many|other)$/;

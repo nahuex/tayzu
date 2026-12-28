@@ -846,6 +846,19 @@ describe('the guard covers the layout, the saved view and the appearance (047 ta
     }
   });
 
+  it('scorecard: its own identifier passes, anything else becomes `_` (012 design D1, D6)', () => {
+    const guarded = (id: string) =>
+      guardCheckResource(RESOURCE_KINDS.scorecard, id, { blueprintId: `${id} <x>` });
+
+    for (const id of ['readiness', '7', 'A.b:c=d@e_f-g', 'x'.repeat(100), PLACEHOLDER]) {
+      expect(guarded(id).id).toBe(id);
+    }
+    for (const id of ['', '.a', '_a', 'a b', 'a/b', 'a\n', 'x'.repeat(101)]) {
+      expect(guarded(id).id, JSON.stringify(id)).toBe(PLACEHOLDER);
+      expect(guarded(id).attributes['blueprintId']).toBe(PLACEHOLDER);
+    }
+  });
+
   it('organization_appearance: only the literal `appearance` passes, anything else becomes `_`', () => {
     const guardedId = (id: string): string =>
       guardCheckResource(RESOURCE_KINDS.organizationAppearance, id, undefined).id;

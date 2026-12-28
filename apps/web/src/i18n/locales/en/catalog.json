@@ -81,6 +81,7 @@
         "spec": "Properties",
         "status": "Status",
         "relations": "Relations",
+        "scorecards": "Scorecards",
         "meta": "Entity"
       },
       "meta": {
@@ -141,7 +142,8 @@
         "maxTextLength": "Each value can have at most {{max}} characters.",
         "maxRules": "A filter can have at most {{max}} conditions, nested ones included.",
         "maxRelationRules": "A filter can have at most {{max}} conditions on relations.",
-        "other": "The filter is too large. Remove some values or a condition."
+        "other": "The filter is too large. Remove some values or a condition.",
+        "maxScorecardRules": "A filter can have at most {{max}} conditions about scorecards."
       },
       "empty": "No entities match the filter.",
       "edit": "Edit filter",
@@ -176,7 +178,8 @@
     "notice": {
       "layoutUnavailable": "The layout could not be loaded. The table shows the columns in their default order.",
       "viewsUnavailable": "The saved views could not be loaded.",
-      "viewNotFound": "This view does not exist."
+      "viewNotFound": "This view does not exist.",
+      "scorecardsUnavailable": "The scorecards could not be loaded, so their columns are not shown."
     },
     "views": {
       "label": "View",
@@ -214,7 +217,12 @@
         "server": "The view could not be saved. Try again later."
       }
     },
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "level": {
+      "none": "No level",
+      "unavailable": "Not available",
+      "loading": "Loading..."
+    }
   },
   "cells": {
     "empty": "No value",
@@ -244,7 +252,8 @@
     "tabs": {
       "label": "Entity sections",
       "details": "Details",
-      "related": "Related"
+      "related": "Related",
+      "scorecards": "Scorecards"
     },
     "details": {
       "spec": {

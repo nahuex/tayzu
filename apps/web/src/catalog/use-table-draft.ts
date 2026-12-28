@@ -69,13 +69,14 @@ function rebased(draft: Draft, stored: Partial<TableBase>): Draft {
 
 export function useTableDraft(input: {
   readonly blueprint: ColumnSource['blueprint'] | undefined;
+  readonly scorecards: ColumnSource['scorecards'];
   readonly stored: TableBase;
   /** Whether `stored` is being read again, so what it holds may be old. */
   readonly isReading: boolean;
   readonly viewParam: string | undefined;
   readonly search: ColumnSource['search'];
 }): TableDraft {
-  const { blueprint, stored, isReading, viewParam, search } = input;
+  const { blueprint, scorecards, stored, isReading, viewParam, search } = input;
   const [kept, setDraft] = useState<Draft>();
   const draft = kept?.viewParam === viewParam ? kept : undefined;
   const base = draft?.base ?? stored;
@@ -83,11 +84,11 @@ export function useTableDraft(input: {
   let table: ResolvedTable | undefined;
   let hasChanges = false;
   if (blueprint !== undefined) {
-    table = resolveColumns({ blueprint, ...base, search, unsaved: draft?.columns });
+    table = resolveColumns({ blueprint, scorecards, ...base, search, unsaved: draft?.columns });
     // A layout has no page size and no filter, so those of the URL are changes of a view only.
     hasChanges = !isSameTable(
       table,
-      resolveColumns({ blueprint, ...base, search: {} }),
+      resolveColumns({ blueprint, scorecards, ...base, search: {} }),
       base.view !== undefined,
     );
   }

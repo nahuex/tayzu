@@ -100,6 +100,8 @@ test("Another tenant's blueprint is not found", async ({ page, seed, guard }) =>
     guard.expectApiError(404, `/v1/blueprints/${identifier}/layout`);
     guard.expectApiError(404, `/v1/blueprints/${identifier}/views`);
   }
+  // And the read of its scorecards, whose blueprint goes in the query (012 D4).
+  guard.expectApiError(404, '/v1/scorecards');
 
   await signInWithoutMfa(page, a.users.member);
   // The sidebar never lists it.

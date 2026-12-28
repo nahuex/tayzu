@@ -611,6 +611,134 @@ const setAppearanceInputSchema = z.strictObject({
   expectedVersion: z.number().int().optional(),
 });
 
+/** `../domain/scorecard.ts`'s `LEVEL_COLORS`, which this module cannot import. */
+const levelColors = [
+  ...(['blue', 'turquoise', 'orange', 'purple', 'pink', 'yellow', 'green', 'red', 'gold'] as const),
+  ...(['silver', 'paleBlue', 'darkGray', 'lightGray', 'bronze', 'lime', 'olive', 'brown'] as const),
+] as const;
+
+const scorecardLevelSchema = z.object({ title: z.string(), color: z.enum(levelColors) });
+
+const scorecardQuerySchema = z.object({
+  combinator: z.enum(['and', 'or']),
+  conditions: z.array(
+    z.object({
+      property: z.string().optional(),
+      relation: z.string().optional(),
+      operator: z.string(),
+      value: z.unknown().optional(),
+    }),
+  ),
+});
+
+const scorecardRuleSchema = z.object({
+  identifier: z.string(),
+  title: z.string(),
+  description: z.string().optional(),
+  level: z.string(),
+  query: scorecardQuerySchema,
+});
+
+/** `../service/scorecards.ts`'s `ScorecardOutput`. */
+const scorecardOutputSchema = z.object({
+  blueprint: z.string(),
+  identifier: z.string(),
+  title: z.string(),
+  filter: scorecardQuerySchema.optional(),
+  levels: z.array(scorecardLevelSchema).readonly(),
+  rules: z.array(scorecardRuleSchema).readonly(),
+  version: z.number().int(),
+  createdAt: z.string(),
+  createdBy: principalOutputSchema,
+  updatedAt: z.string(),
+  updatedBy: principalOutputSchema,
+  canUpdate: z.boolean(),
+});
+
+const scorecardListOutputSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        blueprint: z.string(),
+        identifier: z.string(),
+        title: z.string(),
+        levels: z.array(scorecardLevelSchema).readonly(),
+        ruleCount: z.number().int(),
+        version: z.number().int(),
+        updatedAt: z.string(),
+      }),
+    )
+    .readonly(),
+  cursor: z.string().optional(),
+  canCreate: z.boolean(),
+});
+
+const scorecardSummaryOutputSchema = z.object({
+  blueprint: z.string(),
+  identifier: z.string(),
+  title: z.string(),
+  filterCanBeChecked: z.boolean(),
+  total: z.number().int(),
+  levels: z.array(scorecardLevelSchema.extend({ count: z.number().int() })).readonly(),
+  rules: z
+    .array(
+      scorecardRuleSchema.pick({ identifier: true, title: true, level: true }).extend({
+        canBeChecked: z.boolean(),
+        passed: z.number().int(),
+      }),
+    )
+    .readonly(),
+});
+
+const entityScorecardsOutputSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        scorecard: z.string(),
+        title: z.string(),
+        filterCanBeChecked: z.boolean(),
+        level: z.string().nullable(),
+        levels: z.array(scorecardLevelSchema).readonly(),
+        rules: z
+          .array(
+            scorecardRuleSchema
+              .omit({ query: true })
+              .extend({ result: z.enum(['passed', 'notPassed', 'cannotBeChecked']) }),
+          )
+          .readonly(),
+      }),
+    )
+    .readonly(),
+});
+
+const entityLevelsOutputSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        entity: z.string(),
+        levels: z
+          .array(z.object({ scorecard: z.string(), level: z.string().nullable() }))
+          .readonly(),
+      }),
+    )
+    .readonly(),
+});
+
+const scorecardInputSchema = z.strictObject({ blueprint: z.string(), scorecard: z.string() });
+
+/**
+ * The definition, beside the blueprint, as in Port. Its keys stay unknown and any other is let
+ * through, because the parser of the service says where an error is.
+ */
+const createScorecardInputSchema = z.looseObject({
+  blueprint: z.string(),
+  identifier: z.unknown().optional(),
+  title: z.unknown().optional(),
+  filter: z.unknown().optional(),
+  levels: z.unknown().optional(),
+  rules: z.unknown().optional(),
+});
+
 const createTeamInputSchema = z.strictObject({
   identifier: z.string(),
   title: z.string(),
@@ -762,6 +890,51 @@ export const catalogContract = oc.router({
       .route({ method: 'PUT', path: '/v1/appearance' })
       .input(setAppearanceInputSchema)
       .output(appearanceOutputSchema),
+  },
+  scorecards: {
+    list: oc
+      .route({ method: 'GET', path: '/v1/scorecards' })
+      .input(
+        z.strictObject({
+          blueprint: z.string().optional(),
+          pageSize: queryIntegerSchema.optional(),
+          cursor: z.string().optional(),
+        }),
+      )
+      .output(scorecardListOutputSchema),
+    create: oc
+      .route({ method: 'POST', path: '/v1/blueprints/{blueprint}/scorecards' })
+      .input(createScorecardInputSchema)
+      .output(scorecardOutputSchema),
+    get: oc
+      .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/scorecards/{scorecard}' })
+      .input(scorecardInputSchema)
+      .output(scorecardOutputSchema),
+    update: oc
+      .route({ method: 'PUT', path: '/v1/blueprints/{blueprint}/scorecards/{scorecard}' })
+      .input(
+        createScorecardInputSchema.extend({
+          scorecard: z.string(),
+          expectedVersion: z.number().int(),
+        }),
+      )
+      .output(scorecardOutputSchema),
+    delete: oc
+      .route({ method: 'DELETE', path: '/v1/blueprints/{blueprint}/scorecards/{scorecard}' })
+      .input(scorecardInputSchema)
+      .output(z.void()),
+    summary: oc
+      .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/scorecards/{scorecard}/summary' })
+      .input(scorecardInputSchema)
+      .output(scorecardSummaryOutputSchema),
+    ofEntity: oc
+      .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/entities/{entity}/scorecards' })
+      .input(z.strictObject({ blueprint: z.string(), entity: z.string() }))
+      .output(entityScorecardsOutputSchema),
+    levels: oc
+      .route({ method: 'POST', path: '/v1/blueprints/{blueprint}/entities/scorecards' })
+      .input(z.strictObject({ blueprint: z.string(), entities: z.array(z.string()) }))
+      .output(entityLevelsOutputSchema),
   },
   teams: {
     create: oc

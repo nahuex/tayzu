@@ -11,19 +11,12 @@ import type { Pool } from 'pg';
 
 import type { CatalogContext } from '../domain/context.js';
 import { CatalogError, withIssuePaths } from '../domain/errors.js';
-import {
-  countFilterRules,
-  parseFilter,
-  resolveFilter,
-  type Filter,
-  type FilterPropertySchema,
-} from '../domain/filter.js';
+import { countFilterRules, parseFilter, resolveFilter, type Filter } from '../domain/filter.js';
 import type { CatalogLimits } from '../domain/limits.js';
 import { selectBlueprintRow } from '../persistence/blueprints-repository.js';
 import { pgErrorInfo, QUERY_CANCELED_SQLSTATE } from '../persistence/db-errors.js';
 import type { EntityRepositoryTx } from '../persistence/entities-repository.js';
 import { compileFilter } from '../persistence/filter-sql.js';
-import { queryRefusalsCounter } from '../telemetry/instruments.js';
 import type { ListEntitiesOutput } from './entities.js';
 import {
   parsePageRequest,
@@ -33,9 +26,11 @@ import {
   type PageRequest,
   type PageScope,
 } from './entity-page.js';
-import { loadFilterBlueprints } from './filter-blueprints.js';
+import { filterBlueprintOf, loadFilterBlueprints } from './filter-blueprints.js';
+import { loadFilterScorecards } from './filter-scorecards.js';
 import { defineCatalogOperation, PLAN_AUTHORIZED } from './pipeline.js';
-import { createQueryPlaces } from './query-places.js';
+import { createQueryPlaces, type TakePlace } from './query-places.js';
+import { refuseSearch as refuse } from './query-refusal.js';
 
 export interface QueryEntitiesInput extends PageInput {
   /** The filter, untrusted. Without it, the page is the one of the list. */
@@ -49,16 +44,11 @@ export interface EntityQueryOptions {
   /** Searches at once in this service instance. */
   readonly maxPerCaller?: number;
   readonly maxPerTenant?: number;
+  /** The places to share with another operation, in place of the two limits (012 design D4). */
+  readonly places?: TakePlace;
 }
 
 const TIME_ZONE_PATH = '/timeZone';
-
-function refuse(reason: 'duration' | 'concurrency', message: string): never {
-  queryRefusalsCounter.add(1, { 'tayzu.catalog.query.refusal.reason': reason });
-  throw new CatalogError('CATALOG_LIMIT_EXCEEDED', message, {
-    details: { limit: `filter.${reason}` },
-  });
-}
 
 /** The filter modules give paths from the filter; the caller needs them from the input. */
 function withInputPaths<T>(check: () => T): T {
@@ -82,8 +72,7 @@ function parseQueryInput(
 }
 
 async function filterToSql(
-  tx: EntityRepositoryTx,
-  ctx: CatalogContext,
+  { tx, authz, ctx }: { tx: EntityRepositoryTx; authz: CerbosClient; ctx: CatalogContext },
   { blueprint: identifier, timeZone }: QueryEntitiesInput,
   filter: Filter,
   { relationDefs, authorizationFilter }: PageScope,
@@ -91,17 +80,15 @@ async function filterToSql(
   const { tenantId, actor, principal } = ctx;
   const row = await selectBlueprintRow(tx, tenantId, identifier);
   if (row === undefined) throw new CatalogError('CATALOG_NOT_FOUND', 'Blueprint not found');
+  const blueprint = filterBlueprintOf(row, relationDefs);
   const blueprints = await loadFilterBlueprints(tx, tenantId, filter);
+  const scorecards = await loadFilterScorecards({ tx, authz, ctx }, blueprint, filter);
 
   const resolved = withInputPaths(() =>
     resolveFilter(filter, {
-      blueprint: {
-        identifier,
-        schema: row.schema as FilterPropertySchema,
-        statusSchema: (row.status_schema ?? undefined) as FilterPropertySchema | undefined,
-        relations: relationDefs.definitions,
-      },
+      blueprint,
       blueprints,
+      scorecards: scorecards.find,
       now: new Date(),
       timeZone,
     }),
@@ -109,6 +96,7 @@ async function filterToSql(
   return compileFilter(resolved, {
     tenantId,
     authorizationFilter,
+    scorecards: scorecards.resolved,
     caller: {
       actorId: actor.id,
       userIdentifier: principal?.userIdentifier,
@@ -125,8 +113,7 @@ export function defineEntityQuery(
   },
 ): (rawContext: unknown, input: QueryEntitiesInput) => Promise<ListEntitiesOutput> {
   const { pool, authz, limits } = options;
-  const { statementTimeoutMs = 3000, maxPerCaller = 3, maxPerTenant = 5 } = options;
-  const takePlace = createQueryPlaces({ maxPerCaller, maxPerTenant });
+  const { statementTimeoutMs = 3000, places: takePlace = createQueryPlaces(options) } = options;
 
   return defineCatalogOperation<QueryEntitiesInput, ListEntitiesOutput>({
     name: 'entity.query',
@@ -155,7 +142,7 @@ export function defineEntityQuery(
           ctx,
           blueprint: input.blueprint,
           request,
-          filter: filter && ((scope) => filterToSql(tx, ctx, input, filter, scope)),
+          filter: filter && ((scope) => filterToSql({ tx, authz, ctx }, input, filter, scope)),
         });
         return { output };
       } catch (error) {

@@ -91,7 +91,7 @@ import {
   type SpanContract,
 } from './contract.js';
 
-/** Design.md, "Observability contract" -> the 34 spans table (16 from 001, 003's catalog.entity.search, the 10 of 047, 005's catalog.entity.query, the 5 of 053 and 056's catalog.entity.compare), transcribed verbatim. */
+/** Design.md, "Observability contract" -> the 42 spans table (16 from 001, 003's catalog.entity.search, the 10 of 047, 005's catalog.entity.query, the 5 of 053, 056's catalog.entity.compare and the 8 of 012), transcribed verbatim. */
 const DESIGN_SPANS: readonly SpanContract[] = [
   {
     name: 'catalog.blueprint.create',
@@ -313,6 +313,44 @@ const DESIGN_SPANS: readonly SpanContract[] = [
     requiredAttributes: ['tayzu.catalog.team.identifier'],
     conditionalAttributes: [],
   },
+  // 012-scorecards-core design, Observability contract. An answer has the counts, a refusal has not.
+  {
+    name: 'catalog.scorecard.list',
+    kind: 'operation',
+    requiredAttributes: [],
+    // Absent in a list of every blueprint.
+    conditionalAttributes: ['tayzu.catalog.blueprint.identifier'],
+  },
+  ...['create', 'get', 'update', 'delete'].map((action): SpanContract => ({
+    name: `catalog.scorecard.${action}`,
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  })),
+  {
+    name: 'catalog.scorecard.summary',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: ['tayzu.catalog.scorecard.rule.count'],
+  },
+  {
+    name: 'catalog.scorecard.ofEntity',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.scorecard.rule.count'],
+  },
+  {
+    name: 'catalog.scorecard.levels',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.scorecard.rule.count', 'tayzu.catalog.result.count'],
+  },
   {
     name: 'catalog.schema.compile',
     kind: 'child',
@@ -528,7 +566,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Spans', () => {
-    it('declares exactly the 34 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare), no more and no fewer', () => {
+    it('declares exactly the 42 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 012 the eight of scorecards), no more and no fewer', () => {
       expect(SPANS.map((span) => span.name).sort()).toEqual(
         DESIGN_SPANS.map((span) => span.name).sort(),
       );

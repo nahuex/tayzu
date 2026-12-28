@@ -5,6 +5,8 @@
   "nav": {
     "catalog": "Catálogo",
     "automation": "Automatización",
+    "standards": "Estándares",
+    "scorecards": "Scorecards",
     "workflows": "Workflows",
     "waiting_one": "{{count}} espera tu respuesta",
     "waiting_many": "{{count}} esperan tu respuesta",

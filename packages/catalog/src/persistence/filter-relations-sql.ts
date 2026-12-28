@@ -15,6 +15,8 @@ export interface RelationScope {
   readonly tenantId: string;
   /** What the caller may list. Without it, everything in the tenant. */
   readonly authorizationFilter?: SQL;
+  /** Whether a relation is looked up from each entity. See `ofEntity`. */
+  readonly fromEntity?: boolean;
 }
 
 const DECLARING = sql`${catalogEntity.id}`;
@@ -111,6 +113,30 @@ export function relationSet(
   return names === undefined
     ? sql`select ${DECLARING} from ${visibleRelations(definition, scope)}`
     : hop(namedTargets(relation, names, scope), 'backward', definition, scope);
+}
+
+/**
+ * The same for the entity of the row, from its own relations. It is the better one for a few
+ * entities, and much worse for a whole blueprint (012 design D2).
+ */
+export function ofEntity(
+  relation: string,
+  names: string[] | undefined,
+  { tenantId }: RelationScope,
+): SQL {
+  const target =
+    names === undefined
+      ? sql``
+      : sql`join catalog_entity t on t.tenant_id = ${tenantId} and t.id = ${TARGET}
+          and t.identifier = any(${sql.param(names)}::text[])`;
+  return sql`exists (
+    select from catalog_entity_relation r
+    join catalog_relation_definition d
+      on d.tenant_id = ${tenantId} and d.id = r.relation_definition_id
+    ${target}
+    where r.tenant_id = ${tenantId} and r.source_entity_id = ${DECLARING} and r.scope = 'spec'
+      and ${definedAs(relation)}
+  )`;
 }
 
 export function relatedToSet(

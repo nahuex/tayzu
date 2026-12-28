@@ -124,6 +124,7 @@ describe('defaultCatalogLimits', () => {
       maxRules: 50,
       maxDepth: 5,
       maxRelationRules: 5,
+      maxScorecardRules: 2,
       maxPathSteps: 5,
       maxHops: 15,
       maxListValues: 100,

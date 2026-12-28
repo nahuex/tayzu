@@ -94,3 +94,6 @@ export function parseEntityIdentifier(value: unknown, path: string): string {
 
   return value;
 }
+
+/** 012 design D1. From a letter or a digit, so that it is never `.`, `..` or the `_` of a refused one. */
+export const SCORECARD_IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9@_.:=-]{0,99}$/;

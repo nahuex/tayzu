@@ -12,7 +12,10 @@ export interface PlaceLimits {
 /** Takes a place and returns the function that frees it, or `undefined` when there is none. */
 export type TakePlace = (ctx: CatalogContext) => (() => void) | undefined;
 
-export function createQueryPlaces({ maxPerCaller, maxPerTenant }: PlaceLimits): TakePlace {
+export function createQueryPlaces({
+  maxPerCaller = 3,
+  maxPerTenant = 5,
+}: Partial<PlaceLimits> = {}): TakePlace {
   const taken = new Map<string, number>();
   const count = (key: string): number => taken.get(key) ?? 0;
   const free = (key: string): void => {

@@ -477,6 +477,41 @@ export const catalogSavedView = pgTable(
   ],
 );
 
+/** The scorecards of a blueprint (012 design D7). The results are never stored (D2). */
+export const catalogScorecard = pgTable(
+  'catalog_scorecard',
+  {
+    id: uuid('id').notNull().primaryKey(),
+    tenantId: text('tenant_id').notNull(),
+    blueprintId: uuid('blueprint_id').notNull(),
+    identifier: text('identifier').notNull(),
+    definition: jsonb('definition').notNull(),
+    version: integer('version').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull(),
+    createdByType: text('created_by_type').notNull(),
+    createdById: text('created_by_id').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    updatedByType: text('updated_by_type').notNull(),
+    updatedById: text('updated_by_id').notNull(),
+  },
+  (t) => [
+    // Also the index of every read: tenant, blueprint, then the identifier.
+    unique('catalog_scorecard_identifier_uq').on(t.tenantId, t.blueprintId, t.identifier),
+    foreignKey({
+      name: 'catalog_scorecard_blueprint_fk',
+      columns: [t.tenantId, t.blueprintId],
+      foreignColumns: [catalogBlueprint.tenantId, catalogBlueprint.id],
+    }).onDelete('cascade'),
+    check(
+      'catalog_scorecard_identifier_check',
+      sql`char_length(${t.identifier}) BETWEEN 1 AND 100`,
+    ),
+    check('catalog_scorecard_created_by_type_check', actorTypeCheck(t.createdByType)),
+    check('catalog_scorecard_updated_by_type_check', actorTypeCheck(t.updatedByType)),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
 /** The display name, icon and banner of an organization, at most one row per tenant (047 design D6). */
 export const catalogOrganizationAppearance = pgTable(
   'catalog_organization_appearance',

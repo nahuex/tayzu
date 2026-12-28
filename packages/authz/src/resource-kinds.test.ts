@@ -45,6 +45,11 @@ describe('RESOURCE_KINDS', () => {
     expect(RESOURCE_KINDS).toHaveProperty('workflowInput', 'workflow_input');
   });
 
+  /** `012-scorecards-core` task 3.1 (design D6): the scorecards of a blueprint. */
+  it('has the scorecard kind', () => {
+    expect(RESOURCE_KINDS).toHaveProperty('scorecard', 'scorecard');
+  });
+
   it('keeps the four existing kinds', () => {
     expect(RESOURCE_KINDS.catalogBlueprint).toBe('catalog_blueprint');
     expect(RESOURCE_KINDS.catalogEntity).toBe('catalog_entity');

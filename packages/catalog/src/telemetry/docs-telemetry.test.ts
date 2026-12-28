@@ -41,7 +41,7 @@ const DOC_PATH = path.resolve(
 
 /** Matches a span (`catalog.*`), a metric (`tayzu.catalog.*`), or an attribute key (`tayzu.*`, `error.type`, `db.*`, `exception.*`). */
 const SIGNAL_TOKEN_PATTERN =
-  /^(?:catalog\.[a-z0-9_.]+|tayzu\.[a-z0-9_.]+|db\.[a-z0-9_.]+|exception\.[a-z0-9_.]+|error\.type)$/;
+  /^(?:catalog\.[A-Za-z0-9_.]+|tayzu\.[a-z0-9_.]+|db\.[a-z0-9_.]+|exception\.[a-z0-9_.]+|error\.type)$/;
 
 /** Removes fenced code blocks first, so a KQL example's triple backticks never confuse single-backtick extraction. */
 function stripFencedCodeBlocks(markdown: string): string {

@@ -60,3 +60,7 @@ rolePolicy:
     # workflow_input.yaml denies an admin that the node does not name.
     - resource: workflow_input
       allowActions: [list, respond]
+    # 012 task 3.2 (design D6): the five named actions. The allow lives in
+    # scorecard.yaml.
+    - resource: scorecard
+      allowActions: [list, view, create, update, delete]

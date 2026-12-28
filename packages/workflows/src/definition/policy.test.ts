@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 3.3 of openspec/changes/055-workflow-approvals-and-composition (design D5): the
+ * Unit tests for task 3.3 of openspec/changes/archive/2026-12-28-055-workflow-approvals-and-composition (design D5): the
  * rules of `permissions.policy`, as they are saved and as they are decided.
  *
  * Assumed API: `matchesPolicy(policy, values)` of `./policy.js`, where `policy` has the shape that is

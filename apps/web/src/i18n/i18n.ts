@@ -1,8 +1,8 @@
 /**
  * i18n (design D12 and Q10, Q66; spec "The app is localized and themed").
  *
- * i18next with the `common`, `auth`, `catalog`, `search` and `workflows` namespaces in
- * `en` and `es`. Each locale file is its own Vite chunk, loaded through a dynamic
+ * i18next with the `common`, `auth`, `catalog`, `search`, `workflows` and `scorecards`
+ * namespaces in `en` and `es`. Each locale file is its own Vite chunk, loaded through a dynamic
  * `import()` by a small in-bundle backend (same origin, no HTTP backend). Only
  * `common` loads at start; a page asks for the others.
  *
@@ -16,7 +16,14 @@ import type { BackendModule, i18n as I18n, LoggerModule, ReadCallback } from 'i1
 export const LOCALES = ['en', 'es'] as const;
 export type Locale = (typeof LOCALES)[number];
 
-export const NAMESPACES = ['common', 'auth', 'catalog', 'search', 'workflows'] as const;
+export const NAMESPACES = [
+  'common',
+  'auth',
+  'catalog',
+  'search',
+  'workflows',
+  'scorecards',
+] as const;
 export type Namespace = (typeof NAMESPACES)[number];
 
 export const LOCALE_STORAGE_KEY = 'tayzu.locale';

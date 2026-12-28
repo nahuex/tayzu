@@ -10,8 +10,8 @@ import {
   ownValue,
   type UnknownRecord,
 } from './filter-checks.js';
-import { isFilterOperator } from './filter-operators.js';
-import type { Filter } from './filter-types.js';
+import { isFilterOperator, LEVEL_OPERATORS } from './filter-operators.js';
+import type { Filter, ScorecardFilterRule } from './filter-types.js';
 import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
 import { UNSAFE_KEYS } from './safe-parse.js';
 
@@ -33,6 +33,8 @@ const KNOWN_KEYS: ReadonlySet<string> = new Set([
   'to',
   'preset',
   'context',
+  'scorecard',
+  'scorecardRule',
 ]);
 
 /** The bytes that `maxBytes` leaves for the rest of the filter. */
@@ -96,11 +98,16 @@ function isRelationRule(rule: unknown): rule is UnknownRecord {
   return (
     isRecord(rule) &&
     !isGroup(rule) &&
+    !isScorecardRule(rule) &&
     (rule['operator'] === 'relatedTo' ||
       'relation' in rule ||
       rule['property'] === '$team' ||
       isRecord(rule['property']))
   );
+}
+
+function isScorecardRule(rule: unknown): rule is UnknownRecord {
+  return isRecord(rule) && !isGroup(rule) && 'scorecard' in rule;
 }
 
 /** Every rule of every group, with the depth of its group. The shape may still be wrong. */
@@ -134,6 +141,10 @@ function checkLimits(filter: UnknownRecord, limits: CatalogLimits['filter']): vo
     exceeded('maxBytes');
   }
   if (items.length > limits.maxRules) exceeded('maxRules');
+
+  if (items.filter(({ rule }) => isScorecardRule(rule)).length > limits.maxScorecardRules) {
+    exceeded('maxScorecardRules');
+  }
 
   const relationRules = items.map(({ rule }) => rule).filter(isRelationRule);
   if (relationRules.length > limits.maxRelationRules) exceeded('maxRelationRules');
@@ -201,10 +212,23 @@ function checkPathRule(rule: UnknownRecord, property: UnknownRecord, path: strin
   }
 }
 
+function checkScorecardRule(rule: UnknownRecord, path: string): void {
+  allowKeys(rule, ['scorecard', 'scorecardRule', 'operator', 'value'], path);
+  checkText(rule, 'scorecard', path);
+  const isAboutRule = 'scorecardRule' in rule;
+  if (isAboutRule) checkText(rule, 'scorecardRule', path);
+  const operators: readonly unknown[] = isAboutRule ? ['='] : LEVEL_OPERATORS;
+  if (!operators.includes(rule['operator'])) {
+    invalid(`${path}/operator`, 'A scorecard does not accept this operator');
+  }
+}
+
 function checkRule(rule: unknown, path: string): void {
   if (!isRecord(rule)) invalid(path, 'Must be a condition or a group');
   if (isGroup(rule)) {
     checkGroup(rule, path);
+  } else if (isScorecardRule(rule)) {
+    checkScorecardRule(rule, path);
   } else if (rule['operator'] === 'relatedTo') {
     checkRelatedTo(rule, path);
   } else if ('relation' in rule) {
@@ -249,6 +273,14 @@ export function parseFilter(input: unknown, limits: CatalogLimits = defaultCatal
   checkLimits(filter, limits.filter);
   checkGroup(filter, '');
   return filter as unknown as Filter;
+}
+
+/** The scorecards that a filter names, each one once (012 design D5). */
+export function scorecardsOf(filter: Filter): string[] {
+  const names = [...rulesOf(filter)]
+    .filter(({ rule }) => isScorecardRule(rule))
+    .map(({ rule }) => (rule as ScorecardFilterRule).scorecard);
+  return [...new Set(names)];
 }
 
 /** The size of a filter, for telemetry. Groups are rules, the filter itself is not. */

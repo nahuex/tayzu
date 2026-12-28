@@ -2,7 +2,7 @@
  * Catalog table columns (design D13, Q18 and Q36).
  *
  * The columns come from the blueprint: identifier, title, each spec property in schema
- * order, each relation, then `updatedAt`. "Schema order" is the key order the API
+ * order, each relation, `updatedAt`, then the level in each scorecard (012 design D8). "Schema order" is the key order the API
  * returns; nothing is sorted. The status schema is not a column source (its properties
  * show on the Details tab). Column ids are namespaced (`property:<key>`,
  * `relation:<key>`), so a key never collides with a fixed column.
@@ -33,7 +33,11 @@ export type CatalogColumn =
       header: string;
       definition: RelationDefinition;
     }
-  | { id: 'updatedAt'; kind: 'updatedAt'; header: string };
+  | { id: 'updatedAt'; kind: 'updatedAt'; header: string }
+  | { id: `scorecard:${string}`; kind: 'scorecard'; key: string; header: string };
+
+/** Of the id of the column of a scorecard. */
+export const SCORECARD_PREFIX = 'scorecard:';
 
 /**
  * The table columns of `blueprint`. Pure: `t` is the `catalog` namespace's translate
@@ -43,6 +47,7 @@ export function columnsFor(
   blueprint: Blueprint,
   locale: Locale,
   t: (key: string) => string,
+  scorecards: readonly { readonly identifier: string; readonly title: string }[] = [],
 ): CatalogColumn[] {
   const properties = Object.entries(blueprint.schema.properties).map(
     ([key, definition]): CatalogColumn => ({
@@ -66,6 +71,12 @@ export function columnsFor(
     ...properties,
     ...relations,
     { id: 'updatedAt', kind: 'updatedAt', header: t('table.columns.updatedAt') },
+    ...scorecards.map(({ identifier, title }): CatalogColumn => ({
+      id: `${SCORECARD_PREFIX}${identifier}`,
+      kind: 'scorecard',
+      key: identifier,
+      header: title,
+    })),
   ];
 }
 

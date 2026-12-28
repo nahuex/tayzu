@@ -1,0 +1,80 @@
+{
+  "title": "Scorecards",
+  "description": "Rules that say how good each entity is, and the level that it has.",
+  "loading": "Loading...",
+  "cancel": "Cancel",
+  "noLevel": "No level",
+  "result": {
+    "passed": "Passed",
+    "notPassed": "Not passed",
+    "cannotBeChecked": "Cannot be checked",
+    "why": "The blueprint does not have what this rule asks for."
+  },
+  "filterCannotBeChecked": "The filter of this scorecard asks for something that the blueprint does not have, so nobody has a level.",
+  "entity": {
+    "empty": "This blueprint has no scorecards.",
+    "leftOut": "This scorecard is not about this entity.",
+    "missing": "Missing for {{level}}"
+  },
+  "list": {
+    "more": "Show more",
+    "new": "New scorecard",
+    "empty": "There are no scorecards yet.",
+    "rules_one": "{{count}} rule",
+    "rules_other": "{{count}} rules"
+  },
+  "summary": {
+    "levels": "Levels",
+    "rules": "Rules",
+    "counting": "Counting...",
+    "total_one": "{{count}} entity, of the ones that you can see",
+    "total_other": "{{count}} entities, of the ones that you can see",
+    "empty": "There are no entities for this scorecard yet.",
+    "passed": "{{passed}} of {{total}} pass",
+    "notPassed_one": "{{count}} does not pass",
+    "notPassed_other": "{{count}} do not pass",
+    "retry": "Try again",
+    "error": {
+      "slow": "There are too many entities to count them now.",
+      "busy": "Too many searches are running. Try again in a moment.",
+      "server": "The numbers could not be loaded. Try again later."
+    }
+  },
+  "definition": {
+    "title": "Definition",
+    "label": "Definition (JSON)",
+    "blueprint": "Blueprint",
+    "choose": "Choose a blueprint",
+    "save": "Save",
+    "create": "Create",
+    "saved": "Saved.",
+    "leave": "The changes in the definition are lost.",
+    "loadSaved": "Load the saved version",
+    "fault": {
+      "syntax": "Line {{line}}: this is not valid JSON.",
+      "refused": "Line {{line}}: this is not accepted.",
+      "whole": "The definition is not accepted."
+    },
+    "error": {
+      "save": "The definition could not be saved. Try again later.",
+      "conflict": "Someone else changed this scorecard while you were editing. Your changes were not saved. Loading the saved version replaces what you wrote.",
+      "limit": "This is over a limit: a blueprint can have 10 scorecards, and a scorecard 10 levels and 30 rules.",
+      "taken": "This blueprint already has a scorecard with this identifier."
+    }
+  },
+  "delete": {
+    "open": "Delete",
+    "title": "Delete {{title}}?",
+    "description": "Its levels disappear from the entities. The entities do not change.",
+    "error": "It could not be deleted. Try again later."
+  },
+  "error": {
+    "load": "The scorecards could not be loaded. Try again later.",
+    "loadOne": "The scorecard could not be loaded. Try again later.",
+    "loadBlueprint": "The blueprint could not be loaded. Try again later.",
+    "forbidden": "You do not have permission to do this.",
+    "rateLimited": "Too many requests. Wait a moment and try again.",
+    "busy": "Someone else changed this at the same time. Try again.",
+    "notFound": "This scorecard no longer exists."
+  }
+}
