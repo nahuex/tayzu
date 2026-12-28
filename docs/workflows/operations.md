@@ -181,6 +181,8 @@ To stop them all, stop `tayzu-workflows-worker`. Everything waits.
 `tayzu.workflows.webhook.requests` has the class of the status (`2xx`), or
 `refused_address`, `timeout`, `network` or `too_large`. A run keeps the trace of who
 launched it, and the receiver gets it in `traceparent`.
+A run that is tried again counts once for each time that it ends, and its duration is from
+when it was created.
 
 None of them has a line of a log, a link, an address, an input, an output, a title or an expression. The worker
 makes no automatic span of a request that goes out, because it would have its address.

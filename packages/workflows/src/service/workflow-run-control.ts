@@ -18,6 +18,7 @@ import {
 import { attributeKeys } from '../telemetry/contract.js';
 import { isPolicyMet } from './launch-policy.js';
 import { planRetry } from './run-retry.js';
+import { countRun } from '../telemetry/instruments.js';
 import { emitSecurityEvent } from './security-events.js';
 import {
   assertRoom,
@@ -88,7 +89,11 @@ export function defineRunControlOperations({ pool, authz }: WorkflowServiceOptio
       if (run === undefined) throw runNotFound();
       if (outcome === 'ended')
         throw new CatalogError('WORKFLOW_RUN_ENDED', 'The run ended already');
+      const { created_at: createdAt, trigger_type: triggerType } = run;
       if (outcome === 'cancelled') {
+        countRun({ id, tenantId, triggerType }, { state: 'cancelled', createdAt });
+      }
+      if (outcome !== 'asked') {
         emitSecurityEvent('catalog.security.workflow_run_cancelled', ctx, {
           [attributeKeys.runId]: id,
         });

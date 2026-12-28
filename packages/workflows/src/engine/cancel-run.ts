@@ -5,8 +5,11 @@ import type { RunRef } from '../queue/run-queue.js';
 import { type Cause, joinCause } from './cause.js';
 import { closeOpenNodes } from './run-store.js';
 
-/** `asked`: it was cancelled before, or its worker already knows. */
-export type CancelOutcome = 'cancelled' | 'asked' | 'ended';
+/**
+ * `cancelled`: it ended here, and no worker counts it. `told`: its worker ends it. `asked`: somebody
+ * did it before.
+ */
+export type CancelOutcome = 'cancelled' | 'told' | 'asked' | 'ended';
 
 export interface Cancellation {
   readonly by: ActorRef;
@@ -51,12 +54,17 @@ export async function cancelRun(
      where tenant_id = $1 and id = $2`,
     [tenantId, id, by.type, by.id, JSON.stringify(causedBy), causeUnknown, isUnderWay],
   );
-  if (!isUnderWay) await closeOpenNodes(client, { tenantId, id }, 'run_cancelled');
+  if (isUnderWay) return 'told';
+  await closeOpenNodes(client, { tenantId, id }, 'run_cancelled');
   return 'cancelled';
 }
 
-interface CalledRow {
+export interface CancelledCall {
   readonly id: string;
+  readonly createdAt: Date;
+}
+
+interface CalledRow extends CancelledCall {
   readonly byType: ActorRef['type'];
   readonly byId: string;
   readonly causedBy: readonly ActorRef[] | null;
@@ -64,11 +72,14 @@ interface CalledRow {
 
 /**
  * Those that the steps of a cancelled run called and wait for. What follows the end of each one
- * cancels its own. A called run has the id of the step.
+ * cancels its own. A called run has the id of the step. It gives the ones that ended here.
  */
-export async function cancelCalled(client: PoolClient, { tenantId, id }: RunRef): Promise<void> {
+export async function cancelCalled(
+  client: PoolClient,
+  { tenantId, id }: RunRef,
+): Promise<readonly CancelledCall[]> {
   const { rows } = await client.query<CalledRow>(
-    `select n.id, r.cancelled_by_type as "byType", r.cancelled_by_id as "byId",
+    `select n.id, c.created_at as "createdAt", r.cancelled_by_type as "byType", r.cancelled_by_id as "byId",
        r.caused_by as "causedBy"
      from workflow_run r
      join workflow_node_run n on n.tenant_id = r.tenant_id and n.run_id = r.id
@@ -83,8 +94,12 @@ export async function cancelCalled(client: PoolClient, { tenantId, id }: RunRef)
      order by n.id`,
     [tenantId, id],
   );
-  for (const { id: called, byType, byId, causedBy } of rows) {
+  const cancelled: CancelledCall[] = [];
+  for (const { id: called, createdAt, byType, byId, causedBy } of rows) {
     const by = { type: byType, id: byId };
-    await cancelRun(client, { tenantId, id: called }, { by, causes: causedBy ?? [by] });
+    const cancellation = { by, causes: causedBy ?? [by] };
+    const outcome = await cancelRun(client, { tenantId, id: called }, cancellation);
+    if (outcome === 'cancelled') cancelled.push({ id: called, createdAt });
   }
+  return cancelled;
 }

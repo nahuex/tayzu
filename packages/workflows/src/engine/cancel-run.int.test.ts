@@ -281,6 +281,8 @@ describe('at the same time as who cancels (3.2)', () => {
       expect(await report(), 'it is late').toBe(false);
       await expectCancelled(runId, 'a');
     }
+    // No worker ends them, and they count.
+    expect(await sumBy('tayzu.workflows.runs', 'tayzu.workflow.outcome')).toEqual({ cancelled: 5 });
   });
 
   it('One that waits for people: the answer that decides at the same time, and one after it', async () => {
@@ -404,6 +406,10 @@ describe('what follows it (3.3)', () => {
         caused_by: [ANA, CANCELLER],
       });
     }
+    // `middle` and `low`: the test itself cancelled the first one.
+    expect(await sumBy('tayzu.workflows.runs', 'tayzu.workflow.outcome')).toMatchObject({
+      cancelled: 2,
+    });
     const [low] = await named('low');
     expect(await world.db.nodesOf(low?.id ?? '')).toMatchObject({ job: CLOSED });
     const untouched = { state: 'waiting', cancelled_by_id: null, cancel_requested_at: null };

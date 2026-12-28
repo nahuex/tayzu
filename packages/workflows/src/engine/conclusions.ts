@@ -25,9 +25,9 @@ import {
 } from '../persistence/triggers-repository.js';
 import type { TriggerType } from '../persistence/workflows-repository.js';
 import type { RunRef } from '../queue/run-queue.js';
-import { emitChainTooLong, observeConclusion } from '../telemetry/instruments.js';
+import { countRun, emitChainTooLong, observeConclusion } from '../telemetry/instruments.js';
 import { forEachTenant, type RoundOptions } from '../triggers/triggers.js';
-import { cancelCalled } from './cancel-run.js';
+import { cancelCalled, type CancelledCall } from './cancel-run.js';
 import { closeOpenNodes, type EndState } from './run-store.js';
 
 const RUNS_AT_ONCE = 200;
@@ -66,6 +66,11 @@ interface Conclusion {
   readonly outcome: ConclusionOutcome;
   /** The runs that did not start because of those before them. */
   readonly tooLong: number;
+}
+
+interface ConcludedRun extends Conclusion {
+  /** Those that it called, and that no worker had. */
+  readonly cancelled: readonly CancelledCall[];
 }
 
 async function selectEndedRun(
@@ -172,13 +177,13 @@ async function concludeIn(
   client: PoolClient,
   ref: RunRef,
   now: Date | undefined,
-): Promise<Conclusion> {
+): Promise<ConcludedRun> {
   const { tenantId, id } = ref;
   await lockTenantWorkflows(client, tenantId);
   const run = await selectEndedRun(client, ref);
-  if (run === undefined) return { outcome: 'idle', tooLong: 0 };
+  if (run === undefined) return { outcome: 'idle', tooLong: 0, cancelled: [] };
   await closeOpenNodes(client, ref, closedAs(run));
-  if (run.state === 'cancelled') await cancelCalled(client, ref);
+  const cancelled = run.state === 'cancelled' ? await cancelCalled(client, ref) : [];
   if (run.triggerType === 'workflow') await tellCaller(client, tenantId, run, now);
   const conclusion = await startFollowers(client, tenantId, run);
   if (conclusion.outcome === 'concluded') {
@@ -187,7 +192,7 @@ async function concludeIn(
       [tenantId, id],
     );
   }
-  return conclusion;
+  return { ...conclusion, cancelled };
 }
 
 /** One for each process: it knows whose turn is next. */
@@ -197,9 +202,14 @@ export function createConclusions({ pool, workerPool, now }: ConclusionsOptions)
   function conclude(run: RunRef): Promise<ConclusionOutcome> {
     const { tenantId } = run;
     return observeConclusion(tenantId, async (tell) => {
-      const { outcome, tooLong } = await withTenantTransaction(pool, { tenantId }, (client) =>
-        concludeIn(client, run, now?.()),
+      const { outcome, tooLong, cancelled } = await withTenantTransaction(
+        pool,
+        { tenantId },
+        (client) => concludeIn(client, run, now?.()),
       );
+      for (const { id, createdAt } of cancelled) {
+        countRun({ id, tenantId, triggerType: 'workflow' }, { state: 'cancelled', createdAt });
+      }
       tell(outcome);
       if (tooLong > 0) emitChainTooLong(tenantId, tooLong);
       return outcome;
