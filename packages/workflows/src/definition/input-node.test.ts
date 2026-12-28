@@ -1,5 +1,5 @@
 /**
- * Unit tests for task 3.1 of openspec/changes/055-workflow-approvals-and-composition (design D1): the
+ * Unit tests for task 3.1 of openspec/changes/archive/2026-12-28-055-workflow-approvals-and-composition (design D1): the
  * node `INPUT`, that waits for people, and its connections. All through `parseDefinition`.
  *
  * Where the design does not say which of two parts is wrong, the test accepts the place of both.

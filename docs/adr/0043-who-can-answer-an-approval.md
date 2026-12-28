@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-28
-- **Change**: [`055-workflow-approvals-and-composition`](../../openspec/changes/055-workflow-approvals-and-composition/design.md)
+- **Change**: [`055-workflow-approvals-and-composition`](../../openspec/changes/archive/2026-12-28-055-workflow-approvals-and-composition/design.md)
   (design D1, D2, D5; tickets T1 to T3)
 
 ## Context
