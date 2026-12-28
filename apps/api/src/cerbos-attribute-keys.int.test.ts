@@ -323,7 +323,7 @@ function resourceIdHasShape(kind: string, id: string): boolean {
     // The placeholder stands for a view that has no id yet.
     return id === PLACEHOLDER || UUID_SHAPE.test(id);
   }
-  if (kind === RESOURCE_KINDS.scorecard) {
+  if (kind === RESOURCE_KINDS.scorecard || kind === RESOURCE_KINDS.scorecardGroup) {
     return id === PLACEHOLDER || SCORECARD_IDENTIFIER_SHAPE.test(id);
   }
   if (kind === RESOURCE_KINDS.organizationAppearance) {
@@ -649,7 +649,16 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
       await customize('POST', '/v1/blueprints/service/entities/scorecards', page);
       await customize('DELETE', `${cardsUrl}/readiness`);
 
-      // ...and with hostile identifiers of a blueprint, of a view and of a scorecard.
+      // ...the five of their groups (013 task 6.1)...
+      const groupsUrl = '/v1/scorecard-groups';
+      const group = { ...card, identifier: 'standard', blueprints: ['service'] };
+      await customize('POST', groupsUrl, group);
+      expect(await customize('GET', `${groupsUrl}/standard`), 'stored').toContain(marker);
+      await customize('GET', groupsUrl);
+      await customize('PUT', `${groupsUrl}/standard`, { ...group, expectedVersion: 1 });
+      await customize('DELETE', `${groupsUrl}/standard`);
+
+      // ...and with hostile identifiers of a blueprint, of a view, of a scorecard and of a group.
       const hostileView = { visibility: hostile, name: marker, config };
       const hostileCustomizations: [Method, string, Record<string, unknown> | undefined][] = [
         ['GET', `/v1/blueprints/${hostilePath}/layout`, undefined],
@@ -664,6 +673,10 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
         ['POST', cardsUrl, { ...card, identifier: hostile }],
         ['PUT', `${cardsUrl}/${hostilePath}`, { ...card, expectedVersion: 1 }],
         ['DELETE', `${cardsUrl}/${hostilePath}`, undefined],
+        ['GET', `${groupsUrl}/${hostilePath}`, undefined],
+        ['POST', groupsUrl, { ...group, identifier: hostile }],
+        ['PUT', `${groupsUrl}/${hostilePath}`, { ...group, expectedVersion: 1 }],
+        ['DELETE', `${groupsUrl}/${hostilePath}`, undefined],
       ];
       for (const [method, url, body] of hostileCustomizations) {
         const answer = await send(admin.cookie, method, url, body);
@@ -741,6 +754,8 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
     expect([...idsOf(RESOURCE_KINDS.organizationAppearance)]).toEqual(['appearance']);
     const checkedCards = [...idsOf(RESOURCE_KINDS.scorecard)];
     expect(checkedCards).toEqual(expect.arrayContaining([PLACEHOLDER, 'readiness']));
+    const checkedGroups = [...idsOf(RESOURCE_KINDS.scorecardGroup)];
+    expect(checkedGroups).toEqual(expect.arrayContaining([PLACEHOLDER, 'standard']));
     const checkedViews = idsOf(RESOURCE_KINDS.savedView);
     expect(viewIds).toHaveLength(2);
     for (const id of viewIds) expect(checkedViews.has(id), 'a check on each view').toBe(true);
