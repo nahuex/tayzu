@@ -1,4 +1,4 @@
-/** What the specs of the workflows pages share (006 task 12.1), and the tour of `a11y.spec.ts`. */
+/** What the specs of the workflows pages share (006 task 12.1, 055 task 7.5), and the tour of `a11y.spec.ts`. */
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 
 import type { Locator, Page } from '@playwright/test';
@@ -219,7 +219,7 @@ export async function launch(page: Page): Promise<string> {
 /** The state of the run, now or soon: its page asks again by itself. */
 export async function expectRunState(
   page: Page,
-  state: 'Waiting for a report' | 'Succeeded' | 'Failed',
+  state: 'Waiting' | 'Succeeded' | 'Failed',
 ): Promise<void> {
   await expect(page.getByRole('main').getByRole('status')).toHaveText(state, {
     timeout: RUN_TIMEOUT_MS,
@@ -241,6 +241,79 @@ export async function openDetails(page: Page): Promise<void> {
     await one.locator('summary').click();
     await expect(one).toHaveAttribute('open');
   }
+}
+
+// ---------------------------------------------------------------------------
+// What waits for a person
+// ---------------------------------------------------------------------------
+
+/** The buttons of `approvalNode`, which are its outlets too. */
+export const APPROVE = 'approve';
+export const REJECT = 'reject';
+
+/** An `INPUT` that asks for a comment, with "Approve" and a dangerous "Reject". */
+export function approvalNode(
+  title: string,
+  options: {
+    readonly description: string;
+    /** The email of who can answer. */
+    readonly responder: string;
+    readonly allowLauncher?: boolean;
+  },
+) {
+  return {
+    identifier: 'approval',
+    title,
+    config: {
+      type: 'INPUT',
+      description: options.description,
+      userInputs: {
+        properties: { comment: { type: 'string', title: 'Comment' } },
+        required: ['comment'],
+        buttons: [
+          { identifier: APPROVE, label: 'Approve', variant: 'primary' },
+          { identifier: REJECT, label: 'Reject', variant: 'danger' },
+        ],
+      },
+      outlets: [APPROVE, REJECT].map((identifier) => ({
+        evaluationMethod: 'button',
+        identifier,
+        numOfResponders: 1,
+      })),
+      responders: { users: [options.responder] },
+      timeoutMinutes: 60,
+      onTimeout: 'fail',
+      ...(options.allowLauncher === true && { allowLauncher: true }),
+    },
+  };
+}
+
+export function waitingSection(page: Page): Locator {
+  return page.getByRole('region', { name: 'Waiting for you', exact: true });
+}
+
+/** The link of the navigation when `count` steps wait for the person. */
+export function workflowsLink(page: Page, count: number): Locator {
+  const name = count === 0 ? 'Workflows' : `Workflows ${String(count)} waiting for you`;
+  return page
+    .getByRole('navigation', { name: 'Automation', exact: true })
+    .getByRole('link', { name, exact: true });
+}
+
+/** Presses "Reject" in `request` and gives the dialog that asks for a confirmation. */
+export async function openRejection(page: Page, request: Locator, title: string): Promise<Locator> {
+  await request.getByRole('button', { name: 'Reject', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: `Reject: ${title}?`, exact: true });
+  await expect(dialog.getByText('Your answer cannot be changed.', { exact: true })).toBeVisible();
+  return dialog;
+}
+
+export async function expectAnswerSaved(page: Page): Promise<void> {
+  const saved = page
+    .getByRole('main')
+    .getByRole('status')
+    .filter({ hasText: /^Your answer was saved\.$/ });
+  await expect(saved).toBeFocused();
 }
 
 // ---------------------------------------------------------------------------
@@ -320,6 +393,54 @@ function tourDefinition(blueprint: string, entities: string): Definition {
   };
 }
 
+const TOUR_APPROVAL = 'Approve the harbor';
+
+/** One that waits for who launched it. */
+function tourApproval(responder: string): Definition {
+  return inOrder(uniqueName('tour-approval'), uniqueName('Approve a harbor'), [
+    { identifier: 'form', config: { type: 'SELF_SERVE_TRIGGER', published: true } },
+    approvalNode(TOUR_APPROVAL, {
+      description: 'The harbor of the north opens.\nIt has 4 piers.',
+      responder,
+      allowLauncher: true,
+    }),
+  ]);
+}
+
+/** What waits, its confirmation, and the run while it waits and with its answer. */
+async function tourWaiting(
+  page: Page,
+  definition: Definition,
+  checkPage: (label: string, shown?: Locator) => Promise<void>,
+): Promise<void> {
+  await page.goto(workflowPath(definition));
+  await page.getByRole('main').getByRole('button', { name: 'Run', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Run', exact: true }).click();
+  await expectRunState(page, 'Waiting');
+  const runPath = new URL(page.url()).pathname;
+  await expect(stepOf(page, TOUR_APPROVAL)).toContainText('Waiting for an answer');
+  await checkPage('workflow run, waiting for an answer');
+
+  await page.goto(WORKFLOWS_PATH);
+  const request = waitingSection(page).getByRole('form', { name: TOUR_APPROVAL, exact: true });
+  await expect(request).toBeVisible();
+  await expect(workflowsLink(page, 1)).toBeVisible();
+  await request.getByRole('button', { name: 'Approve', exact: true }).click();
+  await expect(request.getByText('This is required.', { exact: true })).toBeVisible();
+  await checkPage('workflows, one that waits');
+  await request.getByLabel('Comment (required)', { exact: true }).fill('Not in winter');
+  const dialog = await openRejection(page, request, TOUR_APPROVAL);
+  await checkPage('confirmation of an answer', dialog);
+  await dialog.getByRole('button', { name: 'Reject', exact: true }).click();
+  await expectAnswerSaved(page);
+  await checkPage('workflows, an answer that was saved');
+
+  await page.goto(runPath);
+  await expect(page.getByRole('list', { name: 'Answers', exact: true })).toBeVisible();
+  await openDetails(page);
+  await checkPage('workflow run, with an answer');
+}
+
 /** Opens the dialog of a reference, by the title of its input. */
 async function openReference(page: Page, title: string): Promise<Locator> {
   await page.getByRole('button', { name: `${title} Choose…`, exact: true }).click();
@@ -330,7 +451,7 @@ async function openReference(page: Page, title: string): Promise<Locator> {
 
 /**
  * The pages of the workflows and their dialogs, also at the width of a phone, as the customization
- * tenant's admin (one sign-in). The workflow that it leaves only starts by hand.
+ * tenant's admin (one sign-in). The workflows that it leaves only start by hand, and nothing waits.
  */
 export async function tourWorkflows(page: Page, seed: E2eSeed, check: Checkpoint): Promise<void> {
   const { users, catalog } = seed.tenants.customization;
@@ -359,6 +480,10 @@ export async function tourWorkflows(page: Page, seed: E2eSeed, check: Checkpoint
   await checkPage('new workflow, an error');
   await submitDefinition(page, definitionText(definition));
   await expectWorkflowPage(page, definition);
+  // Now, for the same reason as the secrets.
+  const approval = tourApproval(users.admin.email);
+  await createWorkflow(page, approval);
+  await page.goto(workflowPath(definition));
 
   const choosing = await openReference(page, 'Library');
   await checkPage('reference dialog', choosing);
@@ -384,4 +509,6 @@ export async function tourWorkflows(page: Page, seed: E2eSeed, check: Checkpoint
   await expect(main.getByRole('link', { name: definition.title, exact: true })).toBeVisible();
   await expect(main.getByRole('list', { name: 'Recent runs', exact: true })).toBeVisible();
   await checkPage('workflows');
+
+  await tourWaiting(page, approval, checkPage);
 }
