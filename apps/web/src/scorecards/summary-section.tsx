@@ -42,6 +42,8 @@ function Bar({ part, total }: { readonly part: number; readonly total: number })
 function EntitiesLink(props: {
   readonly blueprint: string;
   readonly rule: FilterRule;
+  /** Its name, when the text alone does not say which rule it is about. */
+  readonly label?: string;
   readonly children: ReactNode;
 }): React.JSX.Element {
   return (
@@ -49,6 +51,7 @@ function EntitiesLink(props: {
       to="/catalog/$blueprint"
       params={{ blueprint: props.blueprint }}
       hash={filterHash({ combinator: 'and', rules: [props.rule] })}
+      aria-label={props.label}
       className="underline underline-offset-4"
     >
       {props.children}
@@ -105,6 +108,7 @@ function Rule(props: {
   const { identifier, title, passed, canBeChecked } = props.rule;
   const { t } = useTranslation('scorecards');
   const failed = total - passed;
+  const notPassed = t('summary.notPassed', { count: failed });
   return (
     <li className="flex flex-col gap-1">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -118,9 +122,9 @@ function Rule(props: {
           <EntitiesLink
             blueprint={blueprint}
             rule={{ scorecard, scorecardRule: identifier, operator: '=', value: false }}
+            label={`${notPassed}: ${title}`}
           >
-            {t('summary.notPassed', { count: failed })}
-            <span className="sr-only">{`: ${title}`}</span>
+            {notPassed}
           </EntitiesLink>
         )}
       </div>

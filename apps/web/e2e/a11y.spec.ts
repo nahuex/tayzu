@@ -30,6 +30,9 @@
  * (`fixtures/workflows.ts`). 055 task 7.5 adds a step that waits for an answer: its form, its
  * confirmation, and its run before and after the answer.
  *
+ * 012 task 5.6 adds the scorecards pages in the same way (`fixtures/scorecards.ts`), with the tab of
+ * an entity and a table that has a column of levels.
+ *
  * Operable by keyboard alone (the requirement's first clause): one test walks the main
  * flows with the keyboard only (no click, no `fill`): sign-in, the skip link, opening a
  * blueprint from the sidebar, sorting by title and paging forward, opening an entity,
@@ -56,6 +59,7 @@ import { tourCustomization } from './fixtures/customization.js';
 import { tourFilter } from './fixtures/filter.js';
 import { tourIntegrations } from './fixtures/integrations.js';
 import { tabTo } from './fixtures/keyboard.js';
+import { tourScorecards } from './fixtures/scorecards.js';
 import { tourTeams } from './fixtures/teams.js';
 import { expect, test, type SeedUser } from './fixtures/test.js';
 import { tourWorkflows } from './fixtures/workflows.js';
@@ -362,6 +366,30 @@ test.describe('workflows', () => {
     const watches = THEMES.map((theme) => ({ theme, axe: axeChecks(page, theme) }));
     try {
       await tourWorkflows(page, seed, async (stop) => {
+        for (const { theme, axe } of watches) {
+          await page.emulateMedia({ colorScheme: theme });
+          await expectTheme(page, theme);
+          await axe.checkpoint(stop);
+        }
+      });
+    } finally {
+      for (const { axe } of watches) await publishViolations(axe, testInfo);
+    }
+    expect(watches.flatMap(({ axe }) => axe.violations)).toEqual([]);
+  });
+});
+
+test.describe('scorecards', () => {
+  test.use({ locale: 'en-US', signInBudget: 1 });
+
+  test('No accessibility violation on any page: scorecards, both themes', async ({
+    page,
+    seed,
+  }, testInfo) => {
+    test.setTimeout(180_000);
+    const watches = THEMES.map((theme) => ({ theme, axe: axeChecks(page, theme) }));
+    try {
+      await tourScorecards(page, seed, async (stop) => {
         for (const { theme, axe } of watches) {
           await page.emulateMedia({ colorScheme: theme });
           await expectTheme(page, theme);

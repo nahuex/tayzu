@@ -43,7 +43,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
       failure of the levels.
 - [x] 5.5 The page (D8). Verify: the numbers, the links to the table, the errors of the JSON, and who does not see the
       editor.
-- [ ] 5.6 E2E. Verify: an administrator writes one, a member sees the level, somebody repairs the entity, and the level
+- [x] 5.6 E2E. Verify: an administrator writes one, a member sees the level, somebody repairs the entity, and the level
       goes up.
 
 ### 6. Close
