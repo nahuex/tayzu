@@ -1,0 +1,158 @@
+---
+name: ScorecardTest
+description: >-
+  012 task 3.2 (design D6). Every admin and member of the tenant reads the
+  scorecards. An admin, or a member who moderates that blueprint, creates,
+  changes or deletes them. A moderator of another blueprint is a plain member
+  here.
+tests:
+  - name: Admin has every scorecard action on any blueprint, and needs no blueprintId
+    input:
+      principals: [admin_t1]
+      resources: [scorecard_service_t1, scorecard_deployment_t1, scorecard_no_blueprint_t1]
+      actions: [list, view, create, update, delete]
+    expected:
+      - principal: admin_t1
+        resource: scorecard_service_t1
+        actions: &all_allowed
+          list: EFFECT_ALLOW
+          view: EFFECT_ALLOW
+          create: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_ALLOW
+      - principal: admin_t1
+        resource: scorecard_deployment_t1
+        actions: *all_allowed
+      - principal: admin_t1
+        resource: scorecard_no_blueprint_t1
+        actions: *all_allowed
+
+  # Scenario: A member. An agent with the same role gets the same answer.
+  - name: Plain member, person or agent, can only list and view scorecards
+    input:
+      principals: [member_t1, machine_member_t1]
+      resources: [scorecard_service_t1, scorecard_no_blueprint_t1]
+      actions: [list, view, create, update, delete]
+    expected:
+      - principal: member_t1
+        resource: scorecard_service_t1
+        actions: &read_only
+          list: EFFECT_ALLOW
+          view: EFFECT_ALLOW
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: member_t1
+        resource: scorecard_no_blueprint_t1
+        actions: *read_only
+      - principal: machine_member_t1
+        resource: scorecard_service_t1
+        actions: *read_only
+      - principal: machine_member_t1
+        resource: scorecard_no_blueprint_t1
+        actions: *read_only
+
+  - name: Moderator of service has every action on the scorecards of service
+    input:
+      principals: [member_moderator_service_t1]
+      resources: [scorecard_service_t1]
+      actions: [list, view, create, update, delete]
+    expected:
+      - principal: member_moderator_service_t1
+        resource: scorecard_service_t1
+        actions: *all_allowed
+
+  - name: Moderator of service only reads the scorecards of deployment, or with no blueprintId
+    input:
+      principals: [member_moderator_service_t1]
+      resources: [scorecard_deployment_t1, scorecard_no_blueprint_t1]
+      actions: [list, view, create, update, delete]
+    expected:
+      - principal: member_moderator_service_t1
+        resource: scorecard_deployment_t1
+        actions: *read_only
+      - principal: member_moderator_service_t1
+        resource: scorecard_no_blueprint_t1
+        actions: *read_only
+
+  # Scenario: Another organization
+  - name: Callers of another tenant, or with no tenant, are denied every scorecard action
+    input:
+      principals: [admin_t2, member_platform_t2, member_moderator_service_t2, admin_no_tenant]
+      resources: [scorecard_service_t1]
+      actions: [list, view, create, update, delete]
+    expected:
+      - principal: admin_t2
+        resource: scorecard_service_t1
+        actions: &all_denied
+          list: EFFECT_DENY
+          view: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+      - principal: member_platform_t2
+        resource: scorecard_service_t1
+        actions: *all_denied
+      - principal: member_moderator_service_t2
+        resource: scorecard_service_t1
+        actions: *all_denied
+      - principal: admin_no_tenant
+        resource: scorecard_service_t1
+        actions: *all_denied
+
+  - name: A scorecard with no tenantId is denied to everyone
+    input:
+      principals: [admin_t1, member_t1, member_moderator_service_t1, admin_no_tenant]
+      resources: [scorecard_no_tenant]
+      actions: [list, view, create, update, delete]
+    expected:
+      - principal: admin_t1
+        resource: scorecard_no_tenant
+        actions: *all_denied
+      - principal: member_t1
+        resource: scorecard_no_tenant
+        actions: *all_denied
+      - principal: member_moderator_service_t1
+        resource: scorecard_no_tenant
+        actions: *all_denied
+      - principal: admin_no_tenant
+        resource: scorecard_no_tenant
+        actions: *all_denied
+
+  - name: Caller with no known role is denied every scorecard action
+    input:
+      principals: [unknown_role_t1]
+      resources: [scorecard_service_t1]
+      actions: [list, view, create, update, delete]
+    expected:
+      - principal: unknown_role_t1
+        resource: scorecard_service_t1
+        actions: *all_denied
+
+  # The workers carry the blueprints they write as moderated, but no `member`.
+  - name: Integration and workflow workers are denied every scorecard action on a blueprint they moderate
+    input:
+      principals: [integration_service_t1, workflow_service_t1]
+      resources: [scorecard_service_t1]
+      actions: [list, view, create, update, delete]
+    expected:
+      - principal: integration_service_t1
+        resource: scorecard_service_t1
+        actions: *all_denied
+      - principal: workflow_service_t1
+        resource: scorecard_service_t1
+        actions: *all_denied
+
+  - name: A scorecard action the design does not name stays denied, even for the admin and the moderator
+    input:
+      principals: [admin_t1, member_moderator_service_t1]
+      resources: [scorecard_service_t1]
+      actions: [execute]
+    expected:
+      - principal: admin_t1
+        resource: scorecard_service_t1
+        actions: &unnamed_denied
+          execute: EFFECT_DENY
+      - principal: member_moderator_service_t1
+        resource: scorecard_service_t1
+        actions: *unnamed_denied
