@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-28
-- **Change**: [`007-workflow-runs-and-execution`](../../openspec/changes/007-workflow-runs-and-execution/design.md)
+- **Change**: [`007-workflow-runs-and-execution`](../../openspec/changes/archive/2026-12-28-007-workflow-runs-and-execution/design.md)
   (design D1, D2, D4)
 
 ## Context
