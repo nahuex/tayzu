@@ -14,7 +14,7 @@ export {
   type FilterOperator,
   type ValueType,
 } from './filter-operators.js';
-export { countFilterRules, parseFilter } from './filter-parse.js';
+export { countFilterRules, parseFilter, scorecardsOf } from './filter-parse.js';
 export { contextOfTarget, resolveFilter, type ResolveFilterOptions } from './filter-resolve.js';
 export type * from './filter-types.js';
 export { defaultCatalogLimits } from './limits.js';

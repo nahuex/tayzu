@@ -147,6 +147,8 @@ const DESIGN_RESOURCE_KEYS = [
  * (`packages/catalog/src/domain/identifiers.ts`; `@tayzu/catalog` exports only the entity one).
  */
 const BLUEPRINT_IDENTIFIER_SHAPE = /^_?[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+/** 012 design D1. */
+const SCORECARD_IDENTIFIER_SHAPE = /^[A-Za-z0-9][A-Za-z0-9@_.:=-]{0,99}$/;
 /** The guard's fixed placeholder (design D10, Q32). */
 const PLACEHOLDER = '_';
 /** The closed Cerbos principal roles (`toCerbosRole` of `@tayzu/auth`). */
@@ -320,6 +322,9 @@ function resourceIdHasShape(kind: string, id: string): boolean {
   if (kind === RESOURCE_KINDS.savedView) {
     // The placeholder stands for a view that has no id yet.
     return id === PLACEHOLDER || UUID_SHAPE.test(id);
+  }
+  if (kind === RESOURCE_KINDS.scorecard) {
+    return id === PLACEHOLDER || SCORECARD_IDENTIFIER_SHAPE.test(id);
   }
   if (kind === RESOURCE_KINDS.organizationAppearance) {
     return id === 'appearance';
@@ -611,7 +616,40 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
       });
       await customize('GET', '/v1/appearance');
 
-      // ...and with hostile identifiers of a blueprint and of a view.
+      // ...and the eight of scorecards (012 task 5.1), whose texts and values hold it too...
+      const cardsUrl = '/v1/blueprints/service/scorecards';
+      const card = {
+        title: `Card ${marker}`,
+        rules: [
+          {
+            identifier: 'marked',
+            title: `Rule ${marker}`,
+            description: `Text ${marker}`,
+            level: 'Gold',
+            query: {
+              combinator: 'and',
+              conditions: [{ property: '$title', operator: '!=', value: marker }],
+            },
+          },
+        ],
+      };
+      await customize('POST', cardsUrl, { ...card, identifier: 'readiness' });
+      expect(await customize('GET', `${cardsUrl}/readiness`), 'stored').toContain(marker);
+      await customize('GET', '/v1/scorecards');
+      await customize('PUT', `${cardsUrl}/readiness`, { ...card, expectedVersion: 1 });
+      await customize('GET', `${cardsUrl}/readiness/summary`);
+      // The entity of the first part is deleted by now.
+      await customize('POST', '/v1/blueprints/service/entities', {
+        identifier: 'payments',
+        title: marker,
+        spec: { properties: {}, relations: {} },
+      });
+      await customize('GET', '/v1/blueprints/service/entities/payments/scorecards');
+      const page = { entities: ['payments', hostile] };
+      await customize('POST', '/v1/blueprints/service/entities/scorecards', page);
+      await customize('DELETE', `${cardsUrl}/readiness`);
+
+      // ...and with hostile identifiers of a blueprint, of a view and of a scorecard.
       const hostileView = { visibility: hostile, name: marker, config };
       const hostileCustomizations: [Method, string, Record<string, unknown> | undefined][] = [
         ['GET', `/v1/blueprints/${hostilePath}/layout`, undefined],
@@ -622,6 +660,10 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
         ['POST', viewsUrl, hostileView],
         ['GET', `/v1/views/${hostilePath}`, undefined],
         ['DELETE', `/v1/views/${hostilePath}`, undefined],
+        ['GET', `/v1/blueprints/${hostilePath}/scorecards/${hostilePath}`, undefined],
+        ['POST', cardsUrl, { ...card, identifier: hostile }],
+        ['PUT', `${cardsUrl}/${hostilePath}`, { ...card, expectedVersion: 1 }],
+        ['DELETE', `${cardsUrl}/${hostilePath}`, undefined],
       ];
       for (const [method, url, body] of hostileCustomizations) {
         const answer = await send(admin.cookie, method, url, body);
@@ -697,6 +739,8 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
       new Set(resources.filter((resource) => resource.kind === kind).map(({ id }) => id));
     expect([...idsOf(RESOURCE_KINDS.blueprintLayout)].sort()).toEqual([PLACEHOLDER, 'service']);
     expect([...idsOf(RESOURCE_KINDS.organizationAppearance)]).toEqual(['appearance']);
+    const checkedCards = [...idsOf(RESOURCE_KINDS.scorecard)];
+    expect(checkedCards).toEqual(expect.arrayContaining([PLACEHOLDER, 'readiness']));
     const checkedViews = idsOf(RESOURCE_KINDS.savedView);
     expect(viewIds).toHaveLength(2);
     for (const id of viewIds) expect(checkedViews.has(id), 'a check on each view').toBe(true);

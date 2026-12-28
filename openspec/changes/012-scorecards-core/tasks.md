@@ -24,20 +24,20 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 4. The operations
 
-- [ ] 4.1 `create`, `get`, `list`, `update` and `delete` (D4). Verify: "Two people change it", the limit of each blueprint,
+- [x] 4.1 `create`, `get`, `list`, `update` and `delete` (D4). Verify: "Two people change it", the limit of each blueprint,
       each role, another tenant, and the same with an agent.
-- [ ] 4.2 The level (D2, D3) and `ofEntity`. Verify: the scenarios of "The level of an entity", each operator once, an
+- [x] 4.2 The level (D2, D3) and `ofEntity`. Verify: the scenarios of "The level of an entity", each operator once, an
       entity that the caller cannot view, and a caller who may view the entity and not the scorecard.
-- [ ] 4.3 `summary` and `levels` (D4). Verify: they agree with `ofEntity`, an entity that the caller cannot list, a caller
+- [x] 4.3 `summary` and `levels` (D4). Verify: they agree with `ofEntity`, an entity that the caller cannot list, a caller
       with a plan by team and one without `view` on the scorecard, the places
       and the time, and one read of each document.
-- [ ] 4.4 The filter by level (D5). Verify: the scenarios of `catalog-query`, a view, a scorecard at its
+- [x] 4.4 The filter by level (D5). Verify: the scenarios of `catalog-query`, a view, a scorecard at its
       limits, one that was deleted, and a caller without `view` on it.
 
 ### 5. The API and the web
 
-- [ ] 5.1 The routes and the contract (D4). Verify: the contract check, and a session, an agent and another tenant over HTTP.
-- [ ] 5.2 The telemetry. Verify: the smoke check.
+- [x] 5.1 The routes and the contract (D4). Verify: the contract check, and a session, an agent and another tenant over HTTP.
+- [x] 5.2 The telemetry. Verify: the smoke check.
 - [ ] 5.3 The tab of an entity (D8). Verify: its scenario, a rule that cannot be checked, and accessibility.
 - [ ] 5.4 The columns and the filter panel (D8). Verify: the rows do not wait, a layout and a view that hide one, and a
       failure of the levels.

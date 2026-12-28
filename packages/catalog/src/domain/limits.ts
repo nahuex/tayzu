@@ -40,6 +40,8 @@ export interface CatalogLimits {
     maxRules: number;
     maxDepth: number;
     maxRelationRules: number;
+    /** 012 design D5. */
+    maxScorecardRules: number;
     maxPathSteps: number;
     maxHops: number;
     maxListValues: number;
@@ -62,6 +64,10 @@ export interface CatalogLimits {
     /** `$team` included. */
     maxRelationConditions: number;
     maxBytes: number;
+    /** In a page of the list. */
+    maxPageSize: number;
+    /** In one question about the levels of many. */
+    maxEntities: number;
   };
   /** 053 design D4: the teams of one person, and of one organization. */
   team: { teamsPerUser: number; teamsPerTenant: number };
@@ -96,6 +102,7 @@ export const defaultCatalogLimits: CatalogLimits = {
     maxRules: 50,
     maxDepth: 5,
     maxRelationRules: 5,
+    maxScorecardRules: 2,
     maxPathSteps: 5,
     maxHops: 15,
     maxListValues: 100,
@@ -112,6 +119,8 @@ export const defaultCatalogLimits: CatalogLimits = {
     maxTotalConditions: 100,
     maxRelationConditions: 10,
     maxBytes: 32 * KIB,
+    maxPageSize: 100,
+    maxEntities: 100,
   },
   team: { teamsPerUser: 50, teamsPerTenant: 500 },
 };

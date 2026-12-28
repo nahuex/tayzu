@@ -57,6 +57,18 @@ const OPERATIONS = operationsOf(catalogContract);
 const VIEW = { name: 'View', config: { formatVersion: 1 } };
 const TEXTS = { title: { en: 'Title' }, schema: { properties: {}, required: [] } };
 
+const CARD = {
+  title: 'Card',
+  rules: [
+    {
+      identifier: 'titled',
+      title: 'Titled',
+      level: 'Gold',
+      query: { combinator: 'and', conditions: [{ property: '$title', operator: '=', value: 'x' }] },
+    },
+  ],
+};
+
 /** A valid body for each operation that takes one. */
 const BODIES: Readonly<Record<string, Fields>> = {
   'blueprints.update': TEXTS,
@@ -70,6 +82,9 @@ const BODIES: Readonly<Record<string, Fields>> = {
   'teams.update': { title: 'Changed', expectedVersion: 1 },
   'teams.addMember': { user: 'nobody@example.test' },
   'teams.removeMember': { user: 'nobody@example.test' },
+  'scorecards.create': { ...CARD, identifier: 'created' },
+  'scorecards.update': { ...CARD, expectedVersion: 1 },
+  'scorecards.levels': { entities: ['nobody'] },
 };
 
 /** The query of each operation that needs one. */
@@ -127,11 +142,13 @@ describe('A request names its target once (053 task 7.6)', () => {
     blueprint: `service-${suffix.slice(0, 8)}`,
     entity: `checkout-${suffix}`,
     team: `payments-${suffix}`,
+    scorecard: `readiness-${suffix}`,
   };
   const another: Record<string, string> = {
     blueprint: `database-${suffix.slice(0, 8)}`,
     entity: `orders-${suffix}`,
     team: `ledger-${suffix}`,
+    scorecard: `security-${suffix}`,
   };
   let app: App;
   let admin = '';
@@ -218,6 +235,9 @@ describe('A request names its target once (053 task 7.6)', () => {
       for (const entity of [address['entity'], another['entity']]) {
         await ok('POST', `${blueprint}/entities`, { identifier: entity, title: 'Entity' });
       }
+      for (const identifier of [address['scorecard'], another['scorecard']]) {
+        await ok('POST', `${blueprint}/scorecards`, { ...CARD, identifier });
+      }
       const view = await ok('POST', `${blueprint}/views`, { ...VIEW, visibility: 'shared' });
       values['view'] = String((JSON.parse(view) as Fields)['id']);
       await ok('POST', '/v1/teams', { identifier: values['team'], title: 'Team' });
@@ -254,6 +274,13 @@ describe('A request names its target once (053 task 7.6)', () => {
         'teams.delete',
         'teams.addMember',
         'teams.removeMember',
+        'scorecards.create',
+        'scorecards.get',
+        'scorecards.update',
+        'scorecards.delete',
+        'scorecards.summary',
+        'scorecards.ofEntity',
+        'scorecards.levels',
       ]),
     );
   });

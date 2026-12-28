@@ -174,6 +174,70 @@ export const SPANS: readonly SpanContract[] = [
     ],
     conditionalAttributes: ['tayzu.catalog.result.count'],
   },
+  // 012-scorecards-core design, Observability contract.
+  {
+    name: 'catalog.scorecard.list',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: ['tayzu.catalog.blueprint.identifier'],
+  },
+  {
+    name: 'catalog.scorecard.get',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.scorecard.create',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.scorecard.update',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.scorecard.delete',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.scorecard.summary',
+    kind: 'operation',
+    requiredAttributes: [
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.scorecard.identifier',
+    ],
+    conditionalAttributes: ['tayzu.catalog.scorecard.rule.count'],
+  },
+  {
+    name: 'catalog.scorecard.ofEntity',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.scorecard.rule.count'],
+  },
+  {
+    name: 'catalog.scorecard.levels',
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.scorecard.rule.count', 'tayzu.catalog.result.count'],
+  },
   {
     // 047-catalog-ui-customization design, Spans table.
     name: 'catalog.layout.get',

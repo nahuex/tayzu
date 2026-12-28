@@ -291,6 +291,17 @@ describe('parseScorecard (012 task 2.1; design D1)', () => {
       );
       expectInvalidWithin(parsing(scorecard({ filter: query(condition) })), '/filter/conditions/0');
     });
+
+    it.each([
+      { scorecard: 'other', operator: '=', value: 'Bronze' },
+      { scorecard: 'other', scorecardRule: 'one', operator: '=', value: true },
+    ])('a condition cannot be about a scorecard: $operator $value (4.4, D5)', (condition) => {
+      expectInvalid(
+        parsing(withQueries(query(tier), query(tier, condition))),
+        '/rules/1/query/conditions/1',
+      );
+      expectInvalid(parsing(scorecard({ filter: query(condition) })), '/filter/conditions/0');
+    });
   });
 
   /** Every object of a scorecard, and a scorecard with `extra` added to that object. */

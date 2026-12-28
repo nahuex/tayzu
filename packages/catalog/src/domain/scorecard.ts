@@ -22,8 +22,11 @@ import type {
   ResolvedGroup,
   ResolvedRule,
 } from './filter-types.js';
+import { SCORECARD_IDENTIFIER_PATTERN } from './identifiers.js';
 import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
 import { parseSafeInput } from './safe-parse.js';
+
+export { SCORECARD_IDENTIFIER_PATTERN };
 
 /** Port's. */
 export const LEVEL_COLORS = [
@@ -84,8 +87,6 @@ export interface ResolvedScorecard {
   rules: { identifier: string; level: number; query: ResolvedGroup | null }[];
 }
 
-/** From a letter or a digit, so that it is never `.`, `..` or the `_` of a refused one. */
-export const SCORECARD_IDENTIFIER_PATTERN = /^[A-Za-z0-9][A-Za-z0-9@_.:=-]{0,99}$/;
 const RULE_IDENTIFIER_PATTERN = /^[A-Za-z0-9@_=-]{1,100}$/;
 
 export const DEFAULT_LEVELS: readonly ScorecardLevel[] = [
@@ -142,7 +143,7 @@ function parseQuery(value: unknown, path: string, limits: CatalogLimits): Scorec
   for (const [index, condition] of (Array.isArray(conditions) ? conditions : []).entries()) {
     const isPlain =
       isRecord(condition) &&
-      !('rules' in condition || 'combinator' in condition || 'conditions' in condition) &&
+      !['rules', 'combinator', 'conditions', 'scorecard'].some((key) => key in condition) &&
       !isRecord(condition['property']) &&
       condition['operator'] !== 'relatedTo';
     if (!isPlain) {

@@ -121,6 +121,13 @@ import {
   rule,
 } from '../service/__fixtures__/entities-query-helpers.js';
 import { seedCatalog } from '../persistence/__fixtures__/filter-seed.js';
+import {
+  condition,
+  query,
+  refusal as scorecardRefusal,
+  ruleOf,
+  scorecardService,
+} from '../service/__fixtures__/scorecard-helpers.js';
 import { teamSeeds } from '../service/__fixtures__/team-test-helpers.js';
 import {
   finishedLogRecords,
@@ -277,6 +284,18 @@ const TEAM_OPERATIONS = [
   'team.member.add',
   'team.member.remove',
   'team.delete',
+] as const;
+
+/** 012 design, Observability contract: the values `tayzu.catalog.operation` gains. */
+const SCORECARD_OPERATIONS = [
+  'scorecard.create',
+  'scorecard.get',
+  'scorecard.list',
+  'scorecard.update',
+  'scorecard.summary',
+  'scorecard.ofEntity',
+  'scorecard.levels',
+  'scorecard.delete',
 ] as const;
 
 /**
@@ -968,6 +987,99 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     }
 
     // ---------------------------------------------------------------
+    // The eight operations on scorecards (012 task 5.2). The last span of each name is a
+    // success, as above. A summary that is refused as a search has its own test below.
+    // ---------------------------------------------------------------
+    const host = { context: hostContext };
+    const card = {
+      ...inWidget,
+      title: 'Readiness',
+      rules: [
+        {
+          identifier: 'tagged',
+          title: 'Tagged',
+          level: 'Gold',
+          query: {
+            combinator: 'and' as const,
+            conditions: [{ property: 'tag', operator: 'isNotEmpty' as const }],
+          },
+        },
+      ],
+    };
+    const readiness = { ...inWidget, scorecard: 'readiness' };
+    const change = { ...card, ...readiness, expectedVersion: 1 };
+    const tooMany = Array.from({ length: 101 }, (_, index) => `e${String(index)}`);
+    const refusedScorecardCalls: readonly (readonly [
+      string,
+      CatalogErrorCode,
+      () => Promise<unknown>,
+    ])[] = [
+      [
+        'scorecard.create',
+        'CATALOG_VALIDATION_FAILED',
+        () => client.scorecards.create({ ...card, identifier: 'readiness', rules: [] }, host),
+      ],
+      ['scorecard.get', 'CATALOG_NOT_FOUND', () => client.scorecards.get(readiness, host)],
+      [
+        'scorecard.list',
+        'CATALOG_NOT_FOUND',
+        () => client.scorecards.list({ blueprint: 'missing' }, host),
+      ],
+      ['scorecard.update', 'CATALOG_NOT_FOUND', () => client.scorecards.update(change, host)],
+      ['scorecard.delete', 'CATALOG_NOT_FOUND', () => client.scorecards.delete(readiness, host)],
+      ['scorecard.summary', 'CATALOG_NOT_FOUND', () => client.scorecards.summary(readiness, host)],
+      [
+        'scorecard.ofEntity',
+        'CATALOG_NOT_FOUND',
+        () => client.scorecards.ofEntity({ ...inWidget, entity: 'missing' }, host),
+      ],
+      [
+        'scorecard.levels',
+        'CATALOG_LIMIT_EXCEEDED',
+        () => client.scorecards.levels({ ...inWidget, entities: tooMany }, host),
+      ],
+    ];
+    for (const [operation, code, call] of refusedScorecardCalls) {
+      const captureRefused = spanTracker(harness.spanExporter, `catalog.${operation}`);
+      await expectCatalogErrorCode(call(), code);
+      expect(captureRefused().attributes['error.type'], `${operation} ${code}`).toBe(code);
+      expectOnlyDeclaredAttributes(captureRefused());
+    }
+
+    const captureScorecards = SCORECARD_OPERATIONS.map(
+      (operation) =>
+        [operation, spanTracker(harness.spanExporter, `catalog.${operation}`)] as const,
+    );
+    await client.scorecards.create({ ...card, identifier: 'readiness' }, host);
+    await client.scorecards.get(readiness, host);
+    await client.scorecards.list(inWidget, host);
+    await client.scorecards.update(change, host);
+    await client.scorecards.summary(readiness, host);
+    await client.scorecards.ofEntity({ ...inWidget, entity: 'widget-1' }, host);
+    await client.scorecards.levels({ ...inWidget, entities: ['widget-1', 'missing'] }, host);
+    await client.scorecards.delete(readiness, host);
+    for (const [operation, capture] of captureScorecards) {
+      const { attributes, status } = capture();
+      expect(status.code, operation).not.toBe(2 /* SpanStatusCode.ERROR */);
+      expect(attributes['tayzu.catalog.operation']).toBe(operation);
+      expect(attributes['tayzu.catalog.blueprint.identifier'], operation).toBe('widget');
+      expect(attributes['tayzu.catalog.scorecard.identifier'], operation).toBe(
+        ['scorecard.list', 'scorecard.ofEntity', 'scorecard.levels'].includes(operation)
+          ? undefined
+          : 'readiness',
+      );
+      expect(attributes['tayzu.catalog.scorecard.rule.count'], operation).toBe(
+        ['scorecard.summary', 'scorecard.ofEntity', 'scorecard.levels'].includes(operation)
+          ? 1
+          : undefined,
+      );
+      expect(attributes['tayzu.catalog.result.count'], operation).toBe(
+        operation === 'scorecard.levels' ? 1 : undefined,
+      );
+      expectOnlyDeclaredAttributes(capture());
+    }
+
+    // ---------------------------------------------------------------
     // The five operations on teams (053 task 7.3), in an organization that has the
     // system blueprints. The last span of each name is a success, as above. What the
     // two security events say is in `./security-events-of-teams.int.test.ts`.
@@ -1518,6 +1630,23 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       ).toBe(kindOf(record) === 'saved_view' ? 'shared' : undefined);
     }
 
+    // 012 design D4: every write of a scorecard, with no change event.
+    expect(
+      audits
+        .filter((record) => kindOf(record) === 'scorecard')
+        .map(({ attributes }) => [
+          attributes['tayzu.catalog.mutation'],
+          attributes['tayzu.catalog.resource.identifier'],
+          attributes['tayzu.catalog.blueprint.identifier'],
+          attributes['tayzu.catalog.version'],
+          attributes['tayzu.catalog.change_event.seq'],
+        ]),
+    ).toEqual([
+      ['created', 'readiness', 'widget', 1, undefined],
+      ['updated', 'readiness', 'widget', 2, undefined],
+      ['deleted', 'readiness', 'widget', 2, undefined],
+    ]);
+
     // Named anchor checks for the two counters this test's error scenarios
     // specifically drove (design.md, Metrics table: allowed error.type
     // values), in addition to the generic sweep above.
@@ -1640,12 +1769,12 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       ).toBe(true);
     }
 
-    // 047 design, Metrics table: `tayzu.catalog.operation` gains the ten values.
+    // 047 design, Metrics table: `tayzu.catalog.operation` gains the ten values. 012: and eight.
     const operationPoints = allMetricDataPointAttributes(
       harness.metricExporter,
       'tayzu.catalog.operation.duration',
     ).filter((attributes) => attributes['tayzu.tenant.id'] === tenantId);
-    for (const operation of CUSTOMIZATION_OPERATIONS) {
+    for (const operation of [...CUSTOMIZATION_OPERATIONS, ...SCORECARD_OPERATIONS]) {
       expect(
         operationPoints.some(
           (attributes) =>
@@ -2145,6 +2274,117 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     // THEN the marker appears in no span, metric, log or error response.
     expect(exportedTelemetry(harness)).not.toContain(MARKER);
     expect(JSON.stringify([refused, failed])).not.toContain(MARKER);
+  }, 60_000);
+
+  it('Nothing that a scorecard says reaches telemetry, and a refused summary counts as a search (012 task 5.2)', async () => {
+    const MARKER = 'Scorecard-marker-612';
+    const { tenantId } = await seedCatalog(db, {
+      markerBlueprint: { found: { title: MARKER, spec: { markerText: MARKER } } },
+    });
+    const admin = ctx(tenantId);
+    const member: CatalogContext = { ...admin, principal: { roles: ['member'] } };
+    const inBlueprint = { blueprint: 'markerBlueprint' };
+    const target = { ...inBlueprint, scorecard: 'readiness' };
+    const page = { ...inBlueprint, entities: ['found'] };
+    const isMarker = condition('markerText', '=', MARKER);
+    const definition = {
+      ...inBlueprint,
+      identifier: 'readiness',
+      title: `${MARKER} card`,
+      filter: query(isMarker),
+      levels: [
+        { title: `${MARKER} low`, color: 'red' },
+        { title: `${MARKER} high`, color: 'green' },
+      ],
+      rules: [{ ...ruleOf('one', `${MARKER} high`, isMarker), description: `${MARKER} text` }],
+    };
+    const change = { ...definition, scorecard: 'readiness', expectedVersion: 1 };
+    const scorecards = scorecardService({ pool });
+
+    // WHEN the operations succeed...
+    await scorecards.create(admin, definition);
+    await scorecards.get(admin, target);
+    await scorecards.list(admin, {});
+    await scorecards.update(admin, change);
+    const answers = [
+      await scorecards.summary(admin, target),
+      await scorecards.ofEntity(admin, { ...inBlueprint, entity: 'found' }),
+      await scorecards.levels(admin, page),
+    ];
+    for (const answer of answers) expect(JSON.stringify(answer)).toContain(`${MARKER} high`);
+
+    // ...are refused...
+    const unknown = { rules: [ruleOf('one', `${MARKER} high`, condition(MARKER, 'isEmpty'))] };
+    const refused = [
+      await scorecardRefusal(scorecards.create(admin, definition)),
+      await scorecardRefusal(scorecards.create(member, { ...definition, identifier: 'other' })),
+      await scorecardRefusal(
+        scorecards.update(admin, { ...change, ...unknown, expectedVersion: 2 }),
+      ),
+      await scorecardRefusal(scorecards.update(admin, change)),
+    ];
+    expect(refused.map(({ code }) => code)).toEqual([
+      'CATALOG_ALREADY_EXISTS',
+      'AUTH_FORBIDDEN',
+      'CATALOG_VALIDATION_FAILED',
+      'CATALOG_VERSION_CONFLICT',
+    ]);
+
+    // ...and fail in the database, in the statement that has the value of the conditions.
+    const failing = (statement: string, options: object = {}) =>
+      scorecardService({
+        pool: observedPool(pool, {
+          statement: ({ values }, connection) =>
+            JSON.stringify(values).includes(MARKER) ? connection.query(statement) : undefined,
+        }).pool,
+        ...options,
+      });
+    const broken = failing('select 1 / 0');
+    const failures = await Promise.allSettled([
+      broken.summary(admin, target),
+      broken.ofEntity(admin, { ...inBlueprint, entity: 'found' }),
+      broken.levels(admin, page),
+    ]);
+    for (const failure of failures) {
+      expect(failure.status).toBe('rejected');
+      if (failure.status === 'rejected') expect(isCatalogError(failure.reason)).toBe(false);
+    }
+
+    // A summary with no place, or over its time, is one more refused search.
+    const refusals = async (): Promise<number[]> => {
+      await harness.forceFlush();
+      const points = sumDataPoints(harness.metricExporter, 'tayzu.catalog.query.refusals');
+      return ['duration', 'concurrency'].map((reason) =>
+        // The harness gives what each collection adds.
+        points
+          .filter((point) => point.attributes['tayzu.catalog.query.refusal.reason'] === reason)
+          .reduce((total, { value }) => total + value, 0),
+      );
+    };
+    const [duration = 0, concurrency = 0] = await refusals();
+    const slow = failing('select pg_sleep(30)', { summaryTimeoutMs: 100, statementTimeoutMs: 100 });
+    const full = scorecardService({ pool, places: () => undefined });
+    expect((await scorecardRefusal(slow.summary(admin, target))).details).toEqual({
+      limit: 'filter.duration',
+    });
+    expect((await scorecardRefusal(full.summary(admin, target))).details).toEqual({
+      limit: 'filter.concurrency',
+    });
+    // It is not a search.
+    expect((await scorecardRefusal(slow.levels(admin, page))).details).toEqual({
+      limit: 'scorecard.duration',
+    });
+    expect(await refusals()).toEqual([duration + 1, concurrency + 1]);
+
+    // THEN the marker is in no span, metric, log or refusal.
+    await scorecards.delete(admin, target);
+    await harness.forceFlush();
+    const telemetry = exportedTelemetry(harness);
+    for (const operation of SCORECARD_OPERATIONS) {
+      expect(telemetry).toContain(`catalog.${operation}`);
+    }
+    expect(telemetry).not.toContain(MARKER);
+    expect(JSON.stringify(refused)).not.toContain(MARKER);
   }, 60_000);
 
   it('authz.check and authz.plan spans, the cerbos call id correlation and the tayzu.authz.check.duration histogram appear on a representative operation (design "Observability contract"; task 9.4)', async () => {

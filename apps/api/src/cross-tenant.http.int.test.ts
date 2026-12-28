@@ -677,6 +677,78 @@ describe('cross-tenant requests over HTTP, called by the admin of t1 (task 14.8)
     expect(await stateOfT2(), 'nothing of the other tenant changed').toEqual(before);
   }, 120_000);
 
+  // ---- Scorecards (012 task 5.1) -------------------------------------------------------------
+
+  it('Another organization: its scorecard looks as if it did not exist, and does not change', async () => {
+    const { t1, t2 } = await twoTenants();
+    const cards = (blueprint: string) => `/v1/blueprints/${blueprint}/scorecards`;
+    const card = {
+      title: 'Secret card',
+      rules: [
+        {
+          identifier: 'titled',
+          title: 'Titled',
+          level: 'Gold',
+          query: {
+            combinator: 'and',
+            conditions: [{ property: '$title', operator: '=', value: 'Api' }],
+          },
+        },
+      ],
+    };
+    const blueprint = {
+      identifier: 'service',
+      title: { en: 'Service' },
+      schema: { properties: {}, required: [] },
+    };
+    const entities = '/v1/blueprints/service/entities';
+    ok(await send(t2.cookie, 'POST', '/v1/blueprints', blueprint));
+    ok(await send(t2.cookie, 'POST', entities, { identifier: 'api', title: 'Api' }));
+    ok(await send(t2.cookie, 'POST', cards('service'), { ...card, identifier: 'secret' }));
+    const before = await send(t2.cookie, 'GET', `${cards('service')}/secret`);
+    ok(before);
+
+    const requests: [Method, string, Record<string, unknown>?][] = [
+      ['GET', ''],
+      ['GET', '/summary'],
+      ['PUT', '', { ...card, expectedVersion: 1 }],
+      ['PUT', '', { ...card, expectedVersion: 9 }],
+      ['DELETE', ''],
+    ];
+    const allLikeUnknown = async () => {
+      for (const [method, path, body] of requests) {
+        expectLikeUnknown(
+          await send(t1.cookie, method, `${cards('service')}/secret${path}`, body),
+          await send(t1.cookie, method, `${cards('service')}/missing${path}`, body),
+        );
+      }
+    };
+    // Without the blueprint, and with one that has the same identifier.
+    await allLikeUnknown();
+    for (const [method, path, body] of [
+      ['POST', '/scorecards', { ...card, identifier: 'mine' }],
+      ['GET', '/entities/api/scorecards', undefined],
+      ['POST', '/entities/scorecards', { entities: ['api'] }],
+    ] as const) {
+      expectLikeUnknown(
+        await send(t1.cookie, method, `/v1/blueprints/service${path}`, body),
+        await send(t1.cookie, method, `/v1/blueprints/missing${path}`, body),
+      );
+    }
+    ok(await send(t1.cookie, 'POST', '/v1/blueprints', blueprint));
+    await allLikeUnknown();
+    expectLikeUnknown(
+      await send(t1.cookie, 'GET', `${entities}/api/scorecards`),
+      await send(t1.cookie, 'GET', `${entities}/missing/scorecards`),
+    );
+    const levels = await send(t1.cookie, 'POST', `${entities}/scorecards`, { entities: ['api'] });
+    expect(levels.json).toEqual({ items: [] });
+    const listed = await send(t1.cookie, 'GET', '/v1/scorecards');
+    expect(listed.json).toEqual({ items: [], canCreate: true });
+
+    expect((await send(t2.cookie, 'GET', `${cards('service')}/secret`)).body).toBe(before.body);
+  }, 120_000);
+
   // ---- Teams and their members (053 task 7.1) ------------------------------------------------
 
   it("A team or a person of another tenant answers like one that does not exist, and the other tenant's team does not change", async () => {

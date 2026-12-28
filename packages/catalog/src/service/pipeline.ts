@@ -70,6 +70,7 @@ import {
 import {
   BLUEPRINT_IDENTIFIER_PATTERN,
   ENTITY_IDENTIFIER_PATTERN,
+  SCORECARD_IDENTIFIER_PATTERN,
   guardIdentifier,
 } from '../domain/identifiers.js';
 import { UUID_PATTERN } from '../domain/pagination.js';
@@ -137,6 +138,12 @@ interface LayoutMutationAudit extends MutationAuditBase {
   readonly blueprintIdentifier: string;
 }
 
+/** 012 design, observability contract: a scorecard, with no change event. */
+interface ScorecardMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'scorecard';
+  readonly blueprintIdentifier: string;
+}
+
 /** 047 design D9: a saved view, with no change event; the audit tells a shared one from a personal one. */
 interface SavedViewMutationAudit extends MutationAuditBase {
   readonly resourceKind: 'saved_view';
@@ -151,7 +158,11 @@ interface AppearanceMutationAudit extends MutationAuditBase {
 
 /** design.md, log events table ("catalog.audit.mutation"): what a successful mutation reports. */
 export type CatalogMutationAudit =
-  CatalogDataMutationAudit | LayoutMutationAudit | SavedViewMutationAudit | AppearanceMutationAudit;
+  | CatalogDataMutationAudit
+  | LayoutMutationAudit
+  | ScorecardMutationAudit
+  | SavedViewMutationAudit
+  | AppearanceMutationAudit;
 
 /**
  * `output` is what the operation returns to its caller. `audit`, present
@@ -464,6 +475,7 @@ const GUARDED_RESOURCE_ID_PATTERNS: Readonly<Partial<Record<ResourceKind, RegExp
   [RESOURCE_KINDS.team]: ENTITY_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.blueprintLayout]: BLUEPRINT_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.savedView]: UUID_PATTERN,
+  [RESOURCE_KINDS.scorecard]: SCORECARD_IDENTIFIER_PATTERN,
   [RESOURCE_KINDS.organizationAppearance]: /^appearance$/,
   [RESOURCE_KINDS.integration]: UUID_PATTERN,
   // The one of a workflow has no `_` before it, as a blueprint can.

@@ -10,6 +10,7 @@ import type {
   Filter,
   FilterBlueprint,
   FilterRule,
+  FilterScorecard,
   PathRule,
   PlainValue,
   PropertyRule,
@@ -21,13 +22,18 @@ import type {
   ResolvedRelatedTo,
   ResolvedRelation,
   ResolvedRule,
+  ResolvedScorecardLevel,
+  ResolvedScorecardRule,
+  ScorecardFilterRule,
 } from './filter-types.js';
-import { BLUEPRINT_IDENTIFIER_PATTERN } from './identifiers.js';
+import { BLUEPRINT_IDENTIFIER_PATTERN, SCORECARD_IDENTIFIER_PATTERN } from './identifiers.js';
 
 export interface ResolveFilterOptions {
   blueprint: FilterBlueprint;
   /** Finds another blueprint of the tenant. */
   blueprints: (identifier: string) => FilterBlueprint | undefined;
+  /** Finds a scorecard of `blueprint`. Without it, a filter cannot name one. */
+  scorecards?: (identifier: string) => FilterScorecard | undefined;
   now: Date;
   /** An IANA name. UTC without it. */
   timeZone?: string;
@@ -36,6 +42,7 @@ export interface ResolveFilterOptions {
 interface Scope {
   blueprint: FilterBlueprint;
   find: (identifier: string) => FilterBlueprint | undefined;
+  findScorecard: (identifier: string) => FilterScorecard | undefined;
   clock: Clock;
 }
 
@@ -219,8 +226,40 @@ function resolvePath(rule: PathRule, path: string, scope: Scope): ResolvedPath {
   };
 }
 
+function resolveScorecardRule(
+  rule: ScorecardFilterRule,
+  path: string,
+  scope: Scope,
+): ResolvedScorecardLevel | ResolvedScorecardRule {
+  const { scorecard, scorecardRule, operator, value } = rule;
+  const valuePath = `${path}/value`;
+  const found = scope.findScorecard(scorecard);
+  if (found === undefined) invalid(`${path}/scorecard`, 'Unknown scorecard');
+
+  if (scorecardRule !== undefined) {
+    if (found.rules?.every(({ identifier }) => identifier !== scorecardRule)) {
+      invalid(`${path}/scorecardRule`, 'Unknown rule');
+    }
+    if (typeof value !== 'boolean') invalid(valuePath, 'Must be true or false');
+    return { kind: 'scorecardRule', scorecard, rule: scorecardRule, passed: value };
+  }
+
+  const readLevel = (item: unknown, itemPath: string): number => {
+    const title = readText(item, itemPath);
+    const index = found.levels.findIndex((level) => level.title === title);
+    if (index === -1) invalid(itemPath, 'Unknown level');
+    return index;
+  };
+  const levels =
+    operandOf(operator) === 'many'
+      ? readList(value, valuePath, readLevel)
+      : [readLevel(value, valuePath)];
+  return { kind: 'scorecard', scorecard, operator, levels };
+}
+
 function resolveRule(rule: FilterRule, path: string, scope: Scope): ResolvedRule {
   if ('rules' in rule) return resolveGroup(rule, path, scope);
+  if ('scorecard' in rule) return resolveScorecardRule(rule, path, scope);
   if (rule.operator === 'relatedTo') return resolveRelatedTo(rule, path, scope);
   if (rule.operator === 'matchAny') return resolvePath(rule, path, scope);
   if ('relation' in rule) return resolveRelation(rule, path, scope);
@@ -239,7 +278,7 @@ function resolveGroup(group: Filter, path: string, scope: Scope): ResolvedGroup 
 
 /** Checks a parsed filter against `options.blueprint`. */
 export function resolveFilter(filter: Filter, options: ResolveFilterOptions): ResolvedGroup {
-  const { blueprint, blueprints, now, timeZone } = options;
+  const { blueprint, blueprints, scorecards, now, timeZone } = options;
   return resolveGroup(filter, '', {
     blueprint,
     // `blueprints` may read the database, so it only gets well-formed identifiers.
@@ -247,6 +286,8 @@ export function resolveFilter(filter: Filter, options: ResolveFilterOptions): Re
       if (identifier === blueprint.identifier) return blueprint;
       return BLUEPRINT_IDENTIFIER_PATTERN.test(identifier) ? blueprints(identifier) : undefined;
     },
+    findScorecard: (identifier) =>
+      SCORECARD_IDENTIFIER_PATTERN.test(identifier) ? scorecards?.(identifier) : undefined,
     clock: createClock(now, timeZone),
   });
 }

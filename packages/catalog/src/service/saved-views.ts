@@ -49,6 +49,7 @@ import {
 import { loadBlueprintDefinition } from './blueprints.js';
 import { callerMay } from './caller-may.js';
 import { loadFilterBlueprints } from './filter-blueprints.js';
+import { loadFilterScorecards } from './filter-scorecards.js';
 import {
   defineCatalogOperation,
   type AuthorizationDeclaration,
@@ -166,19 +167,29 @@ function assertConfigIds(config: SavedViewConfig, blueprint: LayoutBlueprint): v
 
 /** Refuses a config that names what the blueprint does not have (on write only). */
 async function assertConfigFits(
-  tx: BlueprintRepositoryTx,
-  tenantId: string,
+  scope: {
+    readonly tx: BlueprintRepositoryTx;
+    readonly authz: CerbosClient;
+    readonly ctx: CatalogContext;
+  },
   config: SavedViewConfig,
   blueprint: ParsedBlueprintDefinition,
 ): Promise<void> {
   assertConfigIds(config, blueprint);
   const { filter } = config;
   if (filter === undefined) return;
-  const blueprints = await loadFilterBlueprints(tx, tenantId, filter);
+  const blueprints = await loadFilterBlueprints(scope.tx, scope.ctx.tenantId, filter);
+  const scorecards = await loadFilterScorecards(scope, blueprint, filter);
   // Only for its errors: the periods and the caller are those of each search, not of the save.
   withIssuePaths(
     (path) => `/config/filter${path}`,
-    () => resolveFilter(filter, { blueprint, blueprints, now: new Date() }),
+    () =>
+      resolveFilter(filter, {
+        blueprint,
+        blueprints,
+        scorecards: scorecards.find,
+        now: new Date(),
+      }),
   );
 }
 
@@ -415,7 +426,7 @@ export function createSavedViewService({
       recordOnSpan(identifier, visibility);
       const blueprint = await requireBlueprint(tx, ctx.tenantId, identifier);
       const definition = await loadBlueprintDefinition(tx, ctx.tenantId, blueprint);
-      await assertConfigFits(tx, ctx.tenantId, config, definition);
+      await assertConfigFits({ tx, authz, ctx }, config, definition);
       const id = uuidv7();
       // Asked before the lock, so no other request waits for Cerbos.
       const canUpdate = await callerMay(
@@ -469,7 +480,7 @@ export function createSavedViewService({
         );
       }
       const definition = await definitionOf(tx, ctx.tenantId, current);
-      await assertConfigFits(tx, ctx.tenantId, config, definition);
+      await assertConfigFits({ tx, authz, ctx }, config, definition);
 
       const now = new Date();
       const change = { name, config, version: current.version + 1 };

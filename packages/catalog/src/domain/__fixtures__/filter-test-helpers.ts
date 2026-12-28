@@ -87,6 +87,10 @@ export interface ResolveOptions {
   blueprint?: FilterBlueprint;
   now?: Date;
   timeZone?: string;
+  /** The scorecards of the blueprint (012 design D5). */
+  scorecards?: (
+    identifier: string,
+  ) => { levels: { title: string }[]; rules?: { identifier: string }[] } | undefined;
 }
 
 export const and = (...rules: unknown[]) => ({ combinator: 'and', rules });

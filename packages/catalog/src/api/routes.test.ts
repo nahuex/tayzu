@@ -185,6 +185,52 @@ const OPERATIONS: readonly OperationExpectation[] = [
   { operationId: 'teams.delete', method: 'delete', path: '/v1/teams/{team}', queryParams: [] },
   { operationId: 'teams.addMember', method: 'post', path: '/v1/teams/{team}/members' },
   { operationId: 'teams.removeMember', method: 'post', path: '/v1/teams/{team}/members/remove' },
+  // 012-scorecards-core task 5.1 (design D4).
+  {
+    operationId: 'scorecards.list',
+    method: 'get',
+    path: '/v1/scorecards',
+    queryParams: [{ name: 'blueprint' }, { name: 'pageSize' }, { name: 'cursor' }],
+  },
+  {
+    operationId: 'scorecards.create',
+    method: 'post',
+    path: '/v1/blueprints/{blueprint}/scorecards',
+  },
+  {
+    operationId: 'scorecards.get',
+    method: 'get',
+    path: '/v1/blueprints/{blueprint}/scorecards/{scorecard}',
+    queryParams: [],
+  },
+  {
+    operationId: 'scorecards.update',
+    method: 'put',
+    path: '/v1/blueprints/{blueprint}/scorecards/{scorecard}',
+  },
+  {
+    operationId: 'scorecards.delete',
+    method: 'delete',
+    path: '/v1/blueprints/{blueprint}/scorecards/{scorecard}',
+    queryParams: [],
+  },
+  {
+    operationId: 'scorecards.summary',
+    method: 'get',
+    path: '/v1/blueprints/{blueprint}/scorecards/{scorecard}/summary',
+    queryParams: [],
+  },
+  {
+    operationId: 'scorecards.ofEntity',
+    method: 'get',
+    path: '/v1/blueprints/{blueprint}/entities/{entity}/scorecards',
+    queryParams: [],
+  },
+  {
+    operationId: 'scorecards.levels',
+    method: 'post',
+    path: '/v1/blueprints/{blueprint}/entities/scorecards',
+  },
 ];
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {

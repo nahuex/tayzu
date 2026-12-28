@@ -8,10 +8,34 @@ import type {
   FilterRule,
   ResolveFilterOptions,
 } from '../domain/filter.js';
+import type { FilterPropertySchema } from '../domain/filter.js';
 import {
   selectBlueprintRelationTargets,
   type BlueprintRepositoryTx,
+  type BlueprintRow,
 } from '../persistence/blueprints-repository.js';
+import { loadEntityRelationDefinitions, type LoadedRelationDefinitions } from './entity-page.js';
+
+/** The blueprint of `row` as a filter needs it. */
+export function filterBlueprintOf(
+  row: BlueprintRow,
+  { definitions }: Pick<LoadedRelationDefinitions, 'definitions'>,
+): FilterBlueprint {
+  return {
+    identifier: row.identifier,
+    schema: row.schema as FilterPropertySchema,
+    statusSchema: (row.status_schema ?? undefined) as FilterPropertySchema | undefined,
+    relations: definitions,
+  };
+}
+
+export async function loadFilterBlueprint(
+  tx: BlueprintRepositoryTx,
+  tenantId: string,
+  row: BlueprintRow,
+): Promise<FilterBlueprint> {
+  return filterBlueprintOf(row, await loadEntityRelationDefinitions(tx, tenantId, row.id));
+}
 
 /** Whether a rule names another blueprint, or leads to one. */
 function reachesOtherBlueprints(rule: FilterRule): boolean {

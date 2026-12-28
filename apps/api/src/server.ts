@@ -52,7 +52,9 @@ import {
   createCatalogRouter,
   createEntityService,
   createLayoutService,
+  createQueryPlaces,
   createSavedViewService,
+  createScorecardService,
   createTeamService,
   createUserSync,
 } from '@tayzu/catalog';
@@ -675,14 +677,18 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     keys: options.workflows?.keys,
   });
 
+  // The numbers of a scorecard are a search too (012 design D4).
+  const searchPlaces = createQueryPlaces();
+
   // D10: one router, one handler, one interceptor chain for every operation.
   const router = {
     ...createCatalogRouter({
       blueprints: createBlueprintService({ pool: appPool, authz }),
-      entities: createEntityService({ pool: appPool, authz }),
+      entities: createEntityService({ pool: appPool, authz, query: { places: searchPlaces } }),
       layouts: createLayoutService({ pool: appPool, authz }),
       views: createSavedViewService({ pool: appPool, authz }),
       appearance: createAppearanceService({ pool: appPool, authz }),
+      scorecards: createScorecardService({ pool: appPool, authz, places: searchPlaces }),
       teams: createTeamService({ pool: appPool, authz }),
     }),
     ...integrations.router,
