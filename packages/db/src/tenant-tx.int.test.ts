@@ -202,6 +202,32 @@ describe('withTenantTransaction (design D5, D3; SSA B1)', () => {
     }
   });
 
+  it('a snapshot sees one moment, and refuses to write (013 design D2)', async () => {
+    const other = new Pool({ connectionString: databaseUrl(), max: 1 });
+    const id = randomUUID();
+    const count = async (client: PoolClient): Promise<number | null> =>
+      (await client.query(`select 1 from ${MARKER_TABLE} where id = $1`, [id])).rowCount;
+    try {
+      const context = { tenantId: randomTenantId() };
+      const snapshot = { isSnapshot: true };
+      const work = async (client: PoolClient): Promise<void> => {
+        expect(await count(client)).toBe(0);
+        await other.query(`insert into ${MARKER_TABLE} (id) values ($1)`, [id]);
+        expect(await count(client)).toBe(0);
+      };
+      await withTenantTransaction(pool, context, work, snapshot);
+      expect(await withTenantTransaction(pool, context, count, snapshot)).toBe(1);
+
+      const write = (client: PoolClient) =>
+        client.query(`delete from ${MARKER_TABLE} where id = $1`, [id]);
+      await expect(withTenantTransaction(pool, context, write, snapshot)).rejects.toMatchObject({
+        code: '25006',
+      });
+    } finally {
+      await endQuietly(other);
+    }
+  });
+
   it('stores a quote-containing tenant value literally (bind parameter, no injection)', async () => {
     // This value would be rejected by `parseCatalogContext`'s tenantId
     // pattern, so it is fed straight to the low-level setter to prove the

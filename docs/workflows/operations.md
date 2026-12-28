@@ -91,7 +91,10 @@ the workflow and launch it again.
 1. Is the trigger published? The events before that moment do not count.
 2. Does the page of the workflow show a problem? A `condition` that fails counts as not
    met. It says too how many events were skipped for being older than 24 hours.
-3. Does the organization have 1,000 runs waiting to start, or 5,000 waiting for something?
+3. Is it about the [result of a rule](../catalog/scorecards.md#a-workflow-when-a-rule-breaks)? The first time, and after a
+   change of the scorecard or of the blueprint, it only stores how everything is. With many entities that takes some
+   minutes. `catalog.rule_result.first_done` says when it ended.
+4. Does the organization have 1,000 runs waiting to start, or 5,000 waiting for something?
    The events wait until there is room. A run that follows another one waits too, and the page
    of its workflow shows `queue_full`.
 

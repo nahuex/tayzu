@@ -12,7 +12,13 @@ import type { EventTriggerConfig, WorkflowNode } from '../definition/nodes.js';
 import { definitionsOf } from '../definition/parse.js';
 import { evaluateExpressions, OutputTooLargeError } from '../definition/template.js';
 import { lockTenantWorkflows, type Pool } from '../persistence/database.js';
-import { countRoom, insertRun, MAX_CHAIN, type NewRun } from '../persistence/runs-repository.js';
+import {
+  type ActorRef,
+  countRoom,
+  insertRun,
+  MAX_CHAIN,
+  type NewRun,
+} from '../persistence/runs-repository.js';
 import {
   type CatalogEventRow,
   type EventTriggerRow,
@@ -93,6 +99,7 @@ class Findings {
   }
 
   start({ workflowId, version, identifier }: Trigger, row: CatalogEventRow, output: unknown): void {
+    const chain = Math.max(0, ...row.causes.map((cause) => cause.chain));
     this.runs.push({
       id: randomUUID(),
       workflowId,
@@ -101,11 +108,25 @@ class Findings {
       triggerType: 'event',
       triggerOutput: output,
       eventSeq: row.seq,
-      chain: row.chain,
-      causedBy: row.causedBy,
-      ...(row.chain >= MAX_CHAIN && { failure: 'chain_too_long' }),
+      chain,
+      causedBy: causedBy(row),
+      ...(chain >= MAX_CHAIN && { failure: 'chain_too_long' }),
     });
   }
+}
+
+/** Nobody did what only time did. Without knowing one of them, nobody knows who it was (D3). */
+const TIME: ActorRef = { type: 'system', id: 'rule-results' };
+
+function causedBy(row: CatalogEventRow): readonly ActorRef[] | null {
+  if (row.kind === 'rule_result' && row.snapshot.moreCauses === true) return null;
+  if (row.causes.length === 0) return [TIME];
+  const actors = new Map<string, ActorRef>();
+  for (const { causedBy: own } of row.causes) {
+    if (own === null) return null;
+    for (const actor of own) actors.set(`${actor.type}:${actor.id}`, actor);
+  }
+  return [...actors.values()];
 }
 
 export async function readEvents(

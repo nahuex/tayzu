@@ -9,9 +9,6 @@ import { definitionToText, readDefinition } from '../workflows/definition-json.j
 
 import type { ScorecardDetail } from './scorecard-queries.js';
 
-/** What the API takes beside the definition, so a definition cannot have it. */
-const OTHER_KEYS = ['scorecard', 'expectedVersion'] as const;
-
 export function savedTextOf(scorecard: ScorecardDetail): SavedText {
   const { identifier, title, filter, levels, rules, version } = scorecard;
   return {
@@ -20,20 +17,33 @@ export function savedTextOf(scorecard: ScorecardDetail): SavedText {
   };
 }
 
-/** The definition in `text`, or a `TextFaultError`. */
-export function readScorecard(text: string, blueprint: string): Record<string, unknown> {
+/**
+ * The definition in `text`, or a `TextFaultError`. `others` is what the API takes beside it, so it
+ * cannot have them.
+ */
+export function readKeys(
+  text: string,
+  others: readonly string[],
+  isRefused: (definition: Readonly<Record<string, unknown>>) => string | undefined = () =>
+    undefined,
+): Record<string, unknown> {
   const value = readDefinition(text);
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TextFaultError({ kind: 'whole' });
   }
-  const { blueprint: written, ...definition } = value as Record<string, unknown>;
-  const refused =
-    written !== undefined && written !== blueprint
-      ? 'blueprint'
-      : OTHER_KEYS.find((key) => Object.hasOwn(definition, key));
+  const definition = value as Record<string, unknown>;
+  const refused = isRefused(definition) ?? others.find((key) => Object.hasOwn(definition, key));
   if (refused !== undefined) {
     const line = lineOf(text, `/${refused}`);
     throw new TextFaultError(line === undefined ? { kind: 'whole' } : { kind: 'refused', line });
   }
   return definition;
+}
+
+export function readScorecard(text: string, blueprint: string): Record<string, unknown> {
+  const definition = readKeys(text, ['scorecard', 'expectedVersion'], ({ blueprint: written }) =>
+    written !== undefined && written !== blueprint ? 'blueprint' : undefined,
+  );
+  // It is in the address.
+  return Object.fromEntries(Object.entries(definition).filter(([key]) => key !== 'blueprint'));
 }

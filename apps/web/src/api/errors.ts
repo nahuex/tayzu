@@ -210,6 +210,7 @@ const DISTINCT_CODES = [
   'CATALOG_ALREADY_EXISTS',
   'CATALOG_VERSION_CONFLICT',
   'CATALOG_LIMIT_EXCEEDED',
+  'CATALOG_VALIDATION_FAILED',
   'INTEGRATION_CONNECTION_REFUSED',
   'INTEGRATION_NOT_AVAILABLE',
   'WORKFLOW_QUEUE_FULL',
@@ -238,6 +239,17 @@ function detailOf(error: unknown, code: DistinctErrorCode, name: string): string
 /** The name of the limit that a call exceeded, such as `filter.duration` (005 design D5). */
 export function exceededLimit(error: unknown): string | undefined {
   return detailOf(error, 'CATALOG_LIMIT_EXCEEDED', 'limit');
+}
+
+/** The blueprint for which a group of scorecards was refused (013 design D4). */
+export function refusedBlueprint(error: unknown): string | undefined {
+  const code = distinctErrorCode(error);
+  return code && detailOf(error, code, 'blueprint');
+}
+
+/** The scorecard that has the name already, with its blueprint (013 design D4). */
+export function takenScorecard(error: unknown): string | undefined {
+  return detailOf(error, 'CATALOG_ALREADY_EXISTS', 'scorecard');
 }
 
 /** The identifier of the workflow that uses what a call would delete (006 design D11). */

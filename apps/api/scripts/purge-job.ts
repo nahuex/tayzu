@@ -39,6 +39,10 @@ export type CatalogPurgeTable =
   | 'catalog_blueprint_layout'
   | 'catalog_saved_view'
   | 'catalog_scorecard'
+  | 'catalog_scorecard_group'
+  | 'catalog_rule_result'
+  | 'catalog_rule_result_walk'
+  | 'catalog_rule_result_cursor'
   | 'catalog_organization_appearance'
   | 'catalog_blueprint'
   | 'catalog_change_event'
@@ -66,7 +70,7 @@ export interface CatalogPurgeResult {
  * relations reference entities and relation definitions, and entities and relation
  * definitions reference blueprints. Layouts and views would cascade from the blueprint;
  * they are named so that no row depends on a cascade, as are the runs and the entity records
- * of an integration. The other tables reference nothing.
+ * of an integration, and the results of the rules of a scorecard. The other tables reference nothing.
  * Every statement is a fixed literal; the policies of those migrations limit it to a
  * tenant with a due marker.
  */
@@ -87,6 +91,15 @@ const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sq
   { table: 'workflow', sql: 'delete from workflow where tenant_id = $1' },
   { table: 'workflow_event_cursor', sql: 'delete from workflow_event_cursor where tenant_id = $1' },
   { table: 'workflow_secret', sql: 'delete from workflow_secret where tenant_id = $1' },
+  { table: 'catalog_rule_result', sql: 'delete from catalog_rule_result where tenant_id = $1' },
+  {
+    table: 'catalog_rule_result_walk',
+    sql: 'delete from catalog_rule_result_walk where tenant_id = $1',
+  },
+  {
+    table: 'catalog_rule_result_cursor',
+    sql: 'delete from catalog_rule_result_cursor where tenant_id = $1',
+  },
   {
     table: 'catalog_entity_relation',
     sql: 'delete from catalog_entity_relation where tenant_id = $1',
@@ -102,6 +115,10 @@ const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sq
   },
   { table: 'catalog_saved_view', sql: 'delete from catalog_saved_view where tenant_id = $1' },
   { table: 'catalog_scorecard', sql: 'delete from catalog_scorecard where tenant_id = $1' },
+  {
+    table: 'catalog_scorecard_group',
+    sql: 'delete from catalog_scorecard_group where tenant_id = $1',
+  },
   {
     table: 'catalog_organization_appearance',
     sql: 'delete from catalog_organization_appearance where tenant_id = $1',

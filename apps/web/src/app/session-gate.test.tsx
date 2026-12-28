@@ -265,6 +265,8 @@ async function renderApp(
     scorecards: () => <Probe name="scorecards" />,
     scorecard: () => <Probe name="scorecard" />,
     newScorecard: () => <Probe name="newScorecard" />,
+    scorecardGroup: () => <Probe name="scorecardGroup" />,
+    newScorecardGroup: () => <Probe name="newScorecardGroup" />,
     passwordExpired: () => <Probe name="passwordExpired" withSignOut />,
     ...extraPages,
   };

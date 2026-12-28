@@ -13,6 +13,10 @@ export { createEntityService, type EntityService } from './service/entities.js';
 export { createLayoutService, type LayoutService } from './service/layouts.js';
 export { createQueryPlaces } from './service/query-places.js';
 export { createScorecardService, type ScorecardService } from './service/scorecards.js';
+export {
+  createScorecardGroupService,
+  type ScorecardGroupService,
+} from './service/scorecard-groups.js';
 export { createSavedViewService, type SavedViewService } from './service/saved-views.js';
 export { createAppearanceService, type AppearanceService } from './service/appearance.js';
 export { createTeamService, type TeamService } from './service/teams.js';

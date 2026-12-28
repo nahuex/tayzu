@@ -19,6 +19,18 @@ function rule(level: string, identifier: string, title: string, property: string
   };
 }
 
+/** One rule that every blueprint accepts, for the first two that are not of the system. */
+export function exampleGroupFor(blueprints: readonly { readonly identifier: string }[]) {
+  const own = blueprints.filter(({ identifier }) => !identifier.startsWith('_'));
+  return {
+    identifier: 'readiness',
+    title: 'Readiness',
+    levels: LEVELS,
+    blueprints: own.slice(0, 2).map(({ identifier }) => identifier),
+    rules: [rule('Bronze', 'has-team', 'Has a team', '$team')],
+  };
+}
+
 /** One rule for each of the first properties, each in its own level. */
 export function exampleFor(blueprint: Blueprint) {
   const properties = Object.entries(blueprint.schema.properties);

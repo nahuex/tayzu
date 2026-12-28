@@ -1,0 +1,35 @@
+# Resource kind `scorecard_group` (013 design D6, task 3.2). The only attribute
+# is `tenantId`; the resource id is the identifier of the group.
+#
+# The first rule is the explicit cross-tenant deny of 002 D8. Every admin and
+# member reads a group. Only an admin creates, changes or deletes it: a group
+# writes in several blueprints and a moderator moderates some of them, so
+# `moderates_blueprint` is not imported. An agent has no rule of its own: it gets
+# what its roles give. The workers (roles `integration` and `workflow`) are not
+# members, so they get nothing. Any other action stays denied by default.
+---
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  resource: scorecard_group
+  version: default
+  importDerivedRoles:
+    - same_tenant
+  rules:
+    - actions: ['*']
+      effect: EFFECT_DENY
+      roles: ['*']
+      condition:
+        match:
+          expr: R.attr.tenantId != P.attr.tenantId
+    - actions: [list, view]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"admin" in P.roles || "member" in P.roles'
+    - actions: [create, update, delete]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"admin" in P.roles'

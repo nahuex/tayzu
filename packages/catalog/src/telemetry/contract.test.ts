@@ -351,6 +351,26 @@ const DESIGN_SPANS: readonly SpanContract[] = [
     requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
     conditionalAttributes: ['tayzu.catalog.scorecard.rule.count', 'tayzu.catalog.result.count'],
   },
+  // 013-scorecards-integrations-and-groups design, Observability contract.
+  ...['list', 'get', 'create', 'update', 'delete'].map((action): SpanContract => ({
+    name: `catalog.scorecard_group.${action}`,
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: [],
+  })),
+  {
+    // Of a worker and of no operation, so it says its tenant itself.
+    name: 'catalog.rule_result.refresh',
+    kind: 'child',
+    requiredAttributes: ['tayzu.tenant.id'],
+    // A step that failed has only its code.
+    conditionalAttributes: [
+      'tayzu.catalog.rule_result.entities',
+      'tayzu.catalog.rule_result.changed',
+      'tayzu.catalog.rule_result.reason',
+      'error.type',
+    ],
+  },
   {
     name: 'catalog.schema.compile',
     kind: 'child',
@@ -442,6 +462,19 @@ const DESIGN_METRICS: readonly MetricContract[] = [
     unit: 's',
     attributes: [],
   },
+  // 013 design, Observability contract: `passed` or `not_passed`.
+  {
+    name: 'tayzu.catalog.rule_result.changes',
+    instrumentType: 'counter',
+    unit: '{change}',
+    attributes: ['tayzu.catalog.rule_result'],
+  },
+  {
+    name: 'tayzu.catalog.rule_result.lag',
+    instrumentType: 'histogram',
+    unit: 's',
+    attributes: [],
+  },
 ];
 
 /** Design.md, "Observability contract" -> Log events table, transcribed verbatim. */
@@ -505,6 +538,17 @@ const DESIGN_LOG_EVENTS: readonly LogEventContract[] = [
       'tayzu.catalog.team.members_removed',
     ],
   },
+  // 013 design, Observability contract.
+  {
+    name: 'catalog.rule_result.first_done',
+    severity: 'INFO',
+    attributes: ['tayzu.tenant.id', 'tayzu.catalog.rule_result.entities'],
+  },
+  {
+    name: 'catalog.rule_result.failed',
+    severity: 'ERROR',
+    attributes: ['tayzu.tenant.id', 'error.type'],
+  },
   {
     name: 'catalog.internal_error',
     severity: 'ERROR',
@@ -566,7 +610,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Spans', () => {
-    it('declares exactly the 42 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 012 the eight of scorecards), no more and no fewer', () => {
+    it('declares exactly the 48 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 012 the eight of scorecards, 013 the five of groups and catalog.rule_result.refresh), no more and no fewer', () => {
       expect(SPANS.map((span) => span.name).sort()).toEqual(
         DESIGN_SPANS.map((span) => span.name).sort(),
       );
@@ -589,7 +633,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Metrics', () => {
-    it('declares exactly the 8 metrics design.md names (005 adds tayzu.catalog.query.refusals), no more and no fewer', () => {
+    it('declares exactly the 10 metrics design.md names (005 adds tayzu.catalog.query.refusals, 013 the two of tayzu.catalog.rule_result), no more and no fewer', () => {
       expect(METRICS.map((metric) => metric.name).sort()).toEqual(
         DESIGN_METRICS.map((metric) => metric.name).sort(),
       );
@@ -617,7 +661,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Log events', () => {
-    it('declares exactly the 6 log events design.md names, no more and no fewer', () => {
+    it('declares exactly the 8 log events design.md names (013 adds the two of catalog.rule_result), no more and no fewer', () => {
       expect(LOG_EVENTS.map((event) => event.name).sort()).toEqual(
         DESIGN_LOG_EVENTS.map((event) => event.name).sort(),
       );

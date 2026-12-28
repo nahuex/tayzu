@@ -810,3 +810,14 @@ resources:
     id: no-tenant
     attr:
       blueprintId: service
+  # 013 task 3.2 (design D6). The resource id is the identifier of the group.
+  scorecard_group_t1:
+    kind: scorecard_group
+    id: readiness
+    attr:
+      tenantId: t1
+  # Malformed resource: no `tenantId`. Every rule must fail closed.
+  scorecard_group_no_tenant:
+    kind: scorecard_group
+    id: no-tenant
+    attr: {}

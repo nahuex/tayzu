@@ -3,6 +3,7 @@
  * The two first questions are across tenants, as `tayzu_workflows`; the rest, as `tayzu_app`.
  */
 import type { RunResult } from '../definition/composition.js';
+import { RULE_RESULT } from '../definition/nodes.js';
 import { NOW, notBeingDeleted } from '@tayzu/db/worker';
 
 import type { Pool, PoolClient } from './database.js';
@@ -112,19 +113,53 @@ export async function selectEventProgress(
   return rows[0] ?? { cursor: null, last: '0' };
 }
 
-export interface CatalogEventRow {
+/** Who made one of the changes behind an event, or who caused the run that made it. */
+export interface Cause {
+  /** How many runs came before one that this change starts. */
+  readonly chain: number;
+  /** Null when nobody knows. */
+  readonly causedBy: readonly ActorRef[] | null;
+}
+
+interface EventRow {
   readonly seq: Seq;
   readonly occurredAt: Date;
-  readonly action: 'created' | 'updated' | 'status_updated' | 'deleted';
   readonly blueprint: string;
   readonly identifier: string;
+  /** Of an entity, itself. Of a result, the changes of its entity: none when only time passed. */
+  readonly causes: readonly Cause[];
+}
+
+export interface EntityEventRow extends EventRow {
+  readonly kind: 'entity';
+  readonly action: 'created' | 'updated' | 'status_updated' | 'deleted';
   readonly snapshot: EntitySnapshot;
   /** Of the change before of the same name. */
   readonly previous: EntitySnapshot | null;
-  /** How many runs came before one that this change starts. */
-  readonly chain: number;
-  /** Who made the change, or who caused the run that made it. */
-  readonly causedBy: readonly ActorRef[] | null;
+}
+
+/** The result of a rule changed (013 design D1). */
+export interface ResultEventRow extends EventRow {
+  readonly kind: 'rule_result';
+  readonly snapshot: ResultSnapshot;
+  /** The entity as its last change left it, or null when it was deleted. */
+  readonly impacted: EntitySnapshot | null;
+}
+
+export type CatalogEventRow = EntityEventRow | ResultEventRow;
+
+/** As the catalog writes it. */
+export interface ResultSnapshot {
+  readonly title: string;
+  readonly blueprint: string;
+  readonly entity: string;
+  readonly scorecard: string;
+  readonly rule: string;
+  readonly level: string;
+  readonly before: Readonly<Record<string, unknown>>;
+  readonly after: Readonly<Record<string, unknown>>;
+  /** There were more changes than the ones of `causes`. */
+  readonly moreCauses?: boolean;
 }
 
 /** As the catalog writes it. */
@@ -142,24 +177,16 @@ export interface EventsPage {
   readonly limit: number;
 }
 
-/** The changes of the entities of `blueprints`, the oldest first. */
+/** The changes of the entities of `blueprints`, or of the results of rules, the oldest first. */
 export async function selectEvents(
   client: PoolClient,
   tenantId: string,
   { blueprints, after, until, limit }: EventsPage,
 ): Promise<readonly CatalogEventRow[]> {
   const { rows } = await client.query<CatalogEventRow>(
-    `select e.seq, e.occurred_at as "occurredAt", e.action, e.blueprint_identifier as blueprint,
-       e.resource_identifier as identifier, e.snapshot, p.snapshot as previous,
-       coalesce(r.chain + 1, 0) as chain,
-       -- Without its run, nobody knows who caused what a workflow wrote.
-       case when e.actor_type = 'workflow' and r.id is not null then r.caused_by
-         when e.on_behalf_of_id is null then jsonb_build_array(
-           jsonb_build_object('type', e.actor_type, 'id', e.actor_id))
-         else jsonb_build_array(
-           jsonb_build_object('type', e.actor_type, 'id', e.actor_id),
-           jsonb_build_object('type', e.on_behalf_of_type, 'id', e.on_behalf_of_id))
-       end as "causedBy"
+    `select e.seq, e.occurred_at as "occurredAt", e.action, e.resource_kind as kind,
+       e.blueprint_identifier as blueprint, e.resource_identifier as identifier, e.snapshot,
+       p.snapshot as previous, i.snapshot as impacted, c.causes
      from catalog_change_event e
      left join lateral (
        select b.snapshot from catalog_change_event b
@@ -167,17 +194,83 @@ export async function selectEvents(
          and b.resource_identifier = e.resource_identifier and b.resource_kind = 'entity'
          and b.seq < e.seq
        order by b.seq desc limit 1
-     ) p on e.action in ('updated', 'status_updated')
-     -- The id of a workflow's actor is '<workflow>:<run>'.
-     left join workflow_run r on r.tenant_id = e.tenant_id
-       and r.id = case when e.actor_type = 'workflow'
-         then split_part(e.actor_id, ':', 2)::uuid end
-     where e.tenant_id = $1 and e.seq > $2 and e.seq <= $3 and e.resource_kind = 'entity'
-       and e.blueprint_identifier = any($4::text[])
+     ) p on e.resource_kind = 'entity' and e.action in ('updated', 'status_updated')
+     left join lateral (
+       select b.action, b.snapshot from catalog_change_event b
+       where b.tenant_id = e.tenant_id and b.blueprint_identifier = e.snapshot ->> 'blueprint'
+         and b.resource_identifier = e.snapshot ->> 'entity' and b.resource_kind = 'entity'
+       order by b.seq desc limit 1
+     ) i on e.resource_kind = 'rule_result' and i.action <> 'deleted'
+     cross join lateral (
+       select coalesce(jsonb_agg(jsonb_build_object('chain', coalesce(r.chain + 1, 0), 'causedBy',
+         -- Without its run, nobody knows who caused what a workflow wrote.
+         case when m.actor_type = 'workflow' and r.id is not null then r.caused_by
+           when m.on_behalf_of_id is null then jsonb_build_array(
+             jsonb_build_object('type', m.actor_type, 'id', m.actor_id))
+           else jsonb_build_array(
+             jsonb_build_object('type', m.actor_type, 'id', m.actor_id),
+             jsonb_build_object('type', m.on_behalf_of_type, 'id', m.on_behalf_of_id))
+         end) order by m.seq), '[]') as causes
+       from catalog_change_event m
+       -- The id of a workflow's actor is '<workflow>:<run>'.
+       left join workflow_run r on r.tenant_id = m.tenant_id
+         and r.id = case when m.actor_type = 'workflow'
+           then split_part(m.actor_id, ':', 2)::uuid end
+       where m.tenant_id = e.tenant_id and m.seq = any(case e.resource_kind
+         when 'entity' then array[e.seq]
+         else array(select jsonb_array_elements_text(e.snapshot -> 'causes')::bigint) end)
+     ) c
+     where e.tenant_id = $1 and e.seq > $2 and e.seq <= $3
+       and e.resource_kind in ('entity', 'rule_result') and e.blueprint_identifier = any($4::text[])
      order by e.seq limit $5`,
     [tenantId, after, until, blueprints, limit],
   );
   return rows;
+}
+
+/** Those whose results of rules can have changed, as `selectTenantsWithEvents`. */
+export async function selectTenantsWithResults(
+  pool: Pool,
+  past: readonly string[],
+  now: Date | undefined,
+): Promise<readonly string[]> {
+  const { rows } = await pool.query<{ tenant_id: string }>(
+    `select c.tenant_id
+     from catalog_rule_result_cursor c
+     left join catalog_tenant_sequence s on s.tenant_id = c.tenant_id
+     where (s.last_seq > c.last_seq or c.next_at <= ${NOW})
+       and ${notBeingDeleted('c.tenant_id')}
+     order by array_position($2::text[], c.tenant_id) nulls first, c.tenant_id
+     limit ${String(MAX_TENANTS)}`,
+    [now, past],
+  );
+  return rows.map(({ tenant_id }) => tenant_id);
+}
+
+/** Whether something starts with the result of a rule. */
+export async function hasResultTrigger(client: PoolClient, tenantId: string): Promise<boolean> {
+  const { rows } = await client.query(
+    `select 1 from workflow_trigger
+     where tenant_id = $1 and type = 'event' and published and blueprint_identifier = $2 limit 1`,
+    [tenantId, RULE_RESULT],
+  );
+  return rows.length > 0;
+}
+
+/** Whether `count` changes of results wait to be read. */
+export async function hasUnreadResults(
+  client: PoolClient,
+  tenantId: string,
+  count: number,
+): Promise<boolean> {
+  const { rows } = await client.query(
+    `select 1 from catalog_change_event e
+     where e.tenant_id = $1 and e.resource_kind = 'rule_result' and e.seq > coalesce(
+       (select last_seq from workflow_event_cursor where tenant_id = $1), -1)
+     order by e.seq offset $2 limit 1`,
+    [tenantId, count - 1],
+  );
+  return rows.length > 0;
 }
 
 /** False when another worker moved it from `from`. */

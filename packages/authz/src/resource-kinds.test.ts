@@ -50,6 +50,11 @@ describe('RESOURCE_KINDS', () => {
     expect(RESOURCE_KINDS).toHaveProperty('scorecard', 'scorecard');
   });
 
+  /** `013-scorecards-integrations-and-groups` task 3.2 (design D6): the groups of scorecards. */
+  it('has the scorecard group kind', () => {
+    expect(RESOURCE_KINDS).toHaveProperty('scorecardGroup', 'scorecard_group');
+  });
+
   it('keeps the four existing kinds', () => {
     expect(RESOURCE_KINDS.catalogBlueprint).toBe('catalog_blueprint');
     expect(RESOURCE_KINDS.catalogEntity).toBe('catalog_entity');

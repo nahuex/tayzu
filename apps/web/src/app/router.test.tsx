@@ -108,6 +108,8 @@ const ROUTES: readonly (readonly [PageName, string])[] = [
   ['scorecards', '/scorecards'],
   ['scorecard', '/scorecards/service/production-readiness'],
   ['newScorecard', '/new-scorecard'],
+  ['scorecardGroup', '/scorecard-groups/readiness'],
+  ['newScorecardGroup', '/new-scorecard-group'],
 ];
 
 /**
@@ -152,6 +154,8 @@ const PROBES: AppPages = {
   scorecards: () => <Probe name="scorecards" />,
   scorecard: () => <Probe name="scorecard" />,
   newScorecard: () => <Probe name="newScorecard" />,
+  scorecardGroup: () => <Probe name="scorecardGroup" />,
+  newScorecardGroup: () => <Probe name="newScorecardGroup" />,
 };
 
 /** Renders the app router at `path` (memory history) inside the i18n provider. */
@@ -229,6 +233,28 @@ describe('the route tree', () => {
 
     expect((await pageProps('newScorecard')).search.blueprint).toBe('service');
   });
+
+  // 013 design D9.
+  it('passes the group to the page of a group', async () => {
+    await renderAt('/scorecard-groups/readiness');
+
+    expect((await pageProps('scorecardGroup')).params.group).toBe('readiness');
+  });
+
+  it('keeps the tab of the groups', async () => {
+    await renderAt('/scorecards?tab=groups');
+
+    expect((await pageProps('scorecards')).search.tab).toBe('groups');
+  });
+
+  it.each(['', '?tab=bogus', '?tab=Groups', '?tab=', '?tab=1'])(
+    'does not open the tab of the groups for "%s"',
+    async (query) => {
+      await renderAt(`/scorecards${query}`);
+
+      expect((await pageProps('scorecards')).search.tab).not.toBe('groups');
+    },
+  );
 });
 
 describe('An identifier with reserved characters opens', () => {

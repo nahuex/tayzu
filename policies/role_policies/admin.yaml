@@ -64,3 +64,7 @@ rolePolicy:
     # scorecard.yaml.
     - resource: scorecard
       allowActions: [list, view, create, update, delete]
+    # 013 task 3.2 (design D6): the five named actions. The allow lives in
+    # scorecard_group.yaml.
+    - resource: scorecard_group
+      allowActions: [list, view, create, update, delete]

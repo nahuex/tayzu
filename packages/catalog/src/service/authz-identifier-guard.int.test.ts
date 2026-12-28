@@ -859,6 +859,18 @@ describe('the guard covers the layout, the saved view and the appearance (047 ta
     }
   });
 
+  it('scorecard_group: its own identifier passes, anything else becomes `_` (013 design D4, D6)', () => {
+    const guardedId = (id: string): string =>
+      guardCheckResource(RESOURCE_KINDS.scorecardGroup, id, undefined).id;
+
+    for (const id of ['readiness', '7', 'A_b-c', 'x'.repeat(35), PLACEHOLDER]) {
+      expect(guardedId(id)).toBe(id);
+    }
+    for (const id of ['', '_a', '-a', 'a.b', 'a b', 'a/b', 'a\n', 'x'.repeat(36)]) {
+      expect(guardedId(id), JSON.stringify(id)).toBe(PLACEHOLDER);
+    }
+  });
+
   it('organization_appearance: only the literal `appearance` passes, anything else becomes `_`', () => {
     const guardedId = (id: string): string =>
       guardCheckResource(RESOURCE_KINDS.organizationAppearance, id, undefined).id;

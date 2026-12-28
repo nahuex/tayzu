@@ -329,8 +329,12 @@ const CATALOG_TABLES = [
   'catalog_entity_relation',
   'catalog_organization_appearance',
   'catalog_relation_definition',
+  'catalog_rule_result',
+  'catalog_rule_result_cursor',
+  'catalog_rule_result_walk',
   'catalog_saved_view',
   'catalog_scorecard',
+  'catalog_scorecard_group',
   'catalog_tenant_sequence',
 ] as const;
 
@@ -440,7 +444,9 @@ describe('0000_catalog_core migration (design D4)', () => {
     // `0023_workflow_approvals`) adds `workflow_response`, asserted in its
     // `workflow-approvals-schema.int.test.ts`. Change 012 (task 3.1, migration
     // `0024_scorecards`) adds `catalog_scorecard`, asserted in its
-    // `scorecards-migration.int.test.ts`.
+    // `scorecards-migration.int.test.ts`. Change 013 (task 3.1, migration
+    // `0025_scorecard_groups_and_results`) adds the groups and the three `catalog_rule_result*`
+    // tables, asserted in its `scorecard-groups-migration.int.test.ts`.
     expect(result.rows.map((row) => row.name)).toEqual([
       'catalog_blueprint',
       'catalog_blueprint_layout',
@@ -449,8 +455,12 @@ describe('0000_catalog_core migration (design D4)', () => {
       'catalog_entity_relation',
       'catalog_organization_appearance',
       'catalog_relation_definition',
+      'catalog_rule_result',
+      'catalog_rule_result_cursor',
+      'catalog_rule_result_walk',
       'catalog_saved_view',
       'catalog_scorecard',
+      'catalog_scorecard_group',
       'catalog_tenant_sequence',
       'integration',
       'integration_entity',

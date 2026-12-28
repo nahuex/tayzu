@@ -21,6 +21,8 @@ export interface TenantTransactionContext {
 export interface WithTenantTransactionOptions {
   /** Statement timeout for the transaction, in milliseconds. Defaults to 5 s (design D5). */
   readonly statementTimeoutMs?: number;
+  /** Every statement sees the same moment, and none writes. */
+  readonly isSnapshot?: boolean;
 }
 
 /** Design D5: "`$2` defaults to 5 s". */
@@ -59,7 +61,9 @@ export async function withTenantTransaction<T>(
 ): Promise<T> {
   const client = await pool.connect();
   try {
-    await client.query('BEGIN');
+    await client.query(
+      options.isSnapshot === true ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN',
+    );
     try {
       await setTenantContext(client, ctx.tenantId, options.statementTimeoutMs);
       const result = await fn(client);

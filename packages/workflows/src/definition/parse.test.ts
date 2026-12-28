@@ -517,6 +517,67 @@ describe('the blueprints (3.4)', () => {
   );
 });
 
+describe('the results of the rules (013 task 2.2; design D1)', () => {
+  const NAME = '_rule_result';
+  /** The full definition, with a trigger on `blueprintIdentifier`. */
+  const on = (type: string, blueprintIdentifier = NAME): Json =>
+    having(`${EVENT}/event`, { type, blueprintIdentifier });
+
+  it("A rule is broken: accepts Port's example, and keeps it as it is", () => {
+    const config = {
+      type: 'EVENT_TRIGGER',
+      event: { type: 'ENTITY_UPDATED', blueprintIdentifier: NAME },
+      condition: {
+        type: 'JQ',
+        expressions: [
+          '.diff.before.properties.result == "Passed"',
+          '.diff.after.properties.result == "Not passed"',
+          '.impactedEntity.properties.tier == "critical"',
+        ],
+        combinator: 'and',
+      },
+    };
+    const { condition } = config;
+    expect(parseDefinition(having(EVENT, config)).nodes[1]?.config).toMatchObject({
+      ...config,
+      condition: {
+        combinator: 'and',
+        expressions: condition.expressions.map((code) => ({ code })),
+      },
+    });
+  });
+
+  it('accepts any change', () => {
+    expectAccepted(on('ANY_ENTITY_CHANGE'));
+  });
+
+  it.each(['ENTITY_CREATED', 'ENTITY_DELETED'])('refuses %s, at its type', (type) => {
+    expectInvalid(() => parseDefinition(on(type)), `${EVENT}/event/type`);
+  });
+
+  it.each(['_user', '_team', '_rule_results', '_rule', '_RULE_RESULT'])(
+    'still refuses %s, with any type',
+    (name) => {
+      for (const type of ['ENTITY_CREATED', 'ENTITY_UPDATED', 'ANY_ENTITY_CHANGE']) {
+        expectInvalid(() => parseDefinition(on(type, name)), `${EVENT}/event/blueprintIdentifier`);
+      }
+    },
+  );
+
+  it('is refused in a node that writes an entity', () => {
+    expectRefused(`${RECORD}/blueprintIdentifier`, NAME);
+  });
+
+  it('is not a blueprint that must exist, and in an input it is one', () => {
+    const named = (document: Json) =>
+      namesOf(parseDefinition(document)).blueprints.filter(({ name }) => name === NAME);
+    expect(named(on('ENTITY_UPDATED'))).toEqual([]);
+    // So a save refuses it, because no blueprint has that name.
+    const path = `${INPUTS}/properties/service/blueprint`;
+    expect(named(having(path, NAME))).toEqual([{ name: NAME, path }]);
+  });
+});
+
 describe('Inside an expression (3.4)', () => {
   it.each([
     [`${DEPLOY}/body/count`, '{{ .secrets.KEY | @base64 }}'],

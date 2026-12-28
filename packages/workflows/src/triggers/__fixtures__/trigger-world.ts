@@ -1,11 +1,16 @@
 /**
  * What the tests of the triggers share (006 tasks 9.1 to 9.4): the private database of the engine,
  * a catalog that changes through the real services, workflows with published triggers, and pools and
- * jq that the test can stop or break at one point.
+ * jq that the test can stop or break at one point. 013 added the scorecards and what the turns over
+ * the results of their rules store.
  */
 import { randomUUID } from 'node:crypto';
 
-import { createBlueprintService, createEntityService } from '@tayzu/catalog';
+import {
+  createBlueprintService,
+  createEntityService,
+  createScorecardService,
+} from '@tayzu/catalog';
 import { createJqRunner, type JqRunner } from '@tayzu/expressions';
 
 import {
@@ -27,6 +32,8 @@ import {
 export const HOUR = 3_600_000;
 export const MAX_QUEUED = 1000;
 export const ENDLESS = 'last(repeat(1))';
+/** What a trigger names for the results of the rules. */
+export const RULE_RESULT = '_rule_result';
 
 export type EntityEvent =
   'ENTITY_CREATED' | 'ENTITY_UPDATED' | 'ENTITY_DELETED' | 'ANY_ENTITY_CHANGE';
@@ -56,9 +63,11 @@ export interface ChangeSeed {
   readonly count?: number;
   readonly occurredAt?: Date;
   readonly action?: 'created' | 'updated' | 'status_updated' | 'deleted';
-  readonly kind?: 'entity' | 'blueprint';
+  readonly kind?: 'entity' | 'blueprint' | 'rule_result';
   readonly blueprint?: string;
   readonly identifier?: string;
+  /** The same person for all, or another one for each. */
+  readonly actor?: 'one' | 'each';
 }
 
 interface ChangeOptions {
@@ -198,6 +207,26 @@ export function failingPool(pool: Pool, tenantId: string, error: Error): Pool {
   );
 }
 
+/** A pool whose transactions take `ms` to begin. */
+export function slowPool(pool: Pool, ms: number): Pool {
+  return watchedPool(pool, async ({ text }, run) => {
+    if (/^\s*begin/i.test(text)) await new Promise((resolve) => setTimeout(resolve, ms));
+    return run();
+  });
+}
+
+/** A pool that keeps the text of what is asked in its transactions. */
+export function recordingPool(pool: Pool) {
+  const statements: string[] = [];
+  return {
+    statements,
+    pool: watchedPool(pool, ({ text }, run) => {
+      statements.push(text);
+      return run();
+    }),
+  };
+}
+
 /** The real jq, that waits before its first evaluation until the test opens it. */
 export function heldJq() {
   const held = gate();
@@ -232,11 +261,26 @@ export function recordingJq() {
   return { programs, jqFactory };
 }
 
+/** What an organization has of the results of its rules (013 design D7). */
+export interface StoredResults {
+  /** Its place. Undefined when it has none. */
+  readonly place: string | undefined;
+  readonly walks: number;
+  readonly results: number;
+}
+
+/** A row of `catalog_change_event` about the result of a rule. */
+export interface ResultEvent {
+  readonly seq: string;
+  readonly resource_identifier: string;
+}
+
 export async function openTriggerWorld() {
   const db: EngineDatabase = await openEngineDatabase();
   const { app, owner } = db;
   const blueprints = createBlueprintService({ pool: app, authz });
   const entities = createEntityService({ pool: app, authz });
+  const scorecards = createScorecardService({ pool: app, authz });
 
   const admin = (tenantId: string, id = 'admin-1') => ({
     tenantId,
@@ -267,6 +311,7 @@ export async function openTriggerWorld() {
     authz,
     blueprints,
     entities,
+    scorecards,
     admin,
     lastSeq,
     change,
@@ -280,7 +325,15 @@ export async function openTriggerWorld() {
         await blueprints.create(admin(tenantId), {
           identifier,
           title: { en: identifier },
-          schema: { properties: { tier: text('Tier'), language: text('Language') }, required: [] },
+          schema: {
+            properties: {
+              tier: text('Tier'),
+              language: text('Language'),
+              owner: text('Owner'),
+              deployedAt: { ...text('Deployed at'), format: 'date-time' },
+            },
+            required: [],
+          },
           statusSchema: { properties: { health: text('Health') }, required: [] },
           relations: { dependsOn: { title: { en: 'Depends on' }, target: 'service', many: true } },
         });
@@ -338,6 +391,7 @@ export async function openTriggerWorld() {
         kind = 'entity',
         blueprint = 'service',
         identifier = 'api',
+        actor = 'one',
       }: ChangeSeed = {},
     ): Promise<void> {
       const snapshot = {
@@ -355,7 +409,8 @@ export async function openTriggerWorld() {
          insert into catalog_change_event (tenant_id, seq, occurred_at, actor_type, actor_id,
            action, resource_kind, blueprint_identifier, resource_identifier, version,
            changed_fields, snapshot)
-         select $1, last_seq - $2::integer + place, $3, 'user', 'u-seed', $4, $5, $6, $7, 1, '{}',
+         select $1, last_seq - $2::integer + place, $3, 'user',
+                case $9 when 'each' then 'u-seed-' || place else 'u-seed' end, $4, $5, $6, $7, 1, '{}',
                 $8::jsonb
            from last, generate_series(1, $2::integer) as place`,
         [
@@ -367,8 +422,65 @@ export async function openTriggerWorld() {
           blueprint,
           identifier,
           JSON.stringify(snapshot),
+          actor,
         ],
       );
+    },
+
+    /** Services with a tier and no owner, as if they had always been there: with no change. */
+    async seedServices(tenantId: string, count: number): Promise<void> {
+      await owner.query(
+        `insert into catalog_entity (id, tenant_id, blueprint_id, identifier, title,
+           spec_properties, generation, version, created_at, created_by_type, created_by_id,
+           updated_at, updated_by_type, updated_by_id)
+         select gen_random_uuid(), $1, b.id, 'seeded-' || place, 'Seeded', '{"tier": "gold"}',
+                1, 1, now(), 'user', 'u-seed', now(), 'user', 'u-seed'
+           from catalog_blueprint b, generate_series(1, $2::integer) as place
+          where b.tenant_id = $1 and b.identifier = 'service'`,
+        [tenantId, count],
+      );
+    },
+
+    /** A result of each scorecard for each service that has none. */
+    async seedResults(tenantId: string): Promise<void> {
+      await owner.query(
+        `insert into catalog_rule_result (tenant_id, scorecard_id, entity_id, failed, level, basis)
+         select $1, s.id, e.id, '{}', 0, 'seeded'
+           from catalog_scorecard s
+           join catalog_entity e on e.tenant_id = $1 and e.blueprint_id = s.blueprint_id
+          where s.tenant_id = $1
+         on conflict do nothing`,
+        [tenantId],
+      );
+    },
+
+    async storedResults(tenantId: string): Promise<StoredResults> {
+      const { rows } = await owner.query<{ place: string | null; walks: number; results: number }>(
+        `select (select last_seq from catalog_rule_result_cursor where tenant_id = $1) as place,
+           (select count(*)::int from catalog_rule_result_walk where tenant_id = $1) as walks,
+           (select count(*)::int from catalog_rule_result where tenant_id = $1) as results`,
+        [tenantId],
+      );
+      const [row] = rows;
+      if (row === undefined) throw new Error('nothing was counted');
+      return { ...row, place: row.place ?? undefined };
+    },
+
+    /** The changes of the results of its rules, the oldest first. */
+    async resultEvents(tenantId: string): Promise<readonly ResultEvent[]> {
+      const { rows } = await owner.query<ResultEvent>(
+        `select seq, resource_identifier from catalog_change_event
+          where tenant_id = $1 and resource_kind = 'rule_result' order by seq`,
+        [tenantId],
+      );
+      return rows;
+    },
+
+    /** No organization has a place, so none has a turn for its results. */
+    async forgetResults(): Promise<void> {
+      for (const table of ['result', 'result_walk', 'result_cursor']) {
+        await owner.query(`delete from catalog_rule_${table}`);
+      }
     },
 
     /** When each change of the catalog happened, by its number. */

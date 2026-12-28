@@ -16,6 +16,7 @@ export const RESOURCE_KINDS = {
   workflowSecret: 'workflow_secret',
   workflowInput: 'workflow_input',
   scorecard: 'scorecard',
+  scorecardGroup: 'scorecard_group',
 } as const;
 
 export type ResourceKind = (typeof RESOURCE_KINDS)[keyof typeof RESOURCE_KINDS];

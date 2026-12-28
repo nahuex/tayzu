@@ -11,7 +11,7 @@ import type { CatalogContext } from '../domain/context.js';
 import { defaultCatalogLimits } from '../domain/limits.js';
 import { tracer } from '../telemetry/instruments.js';
 import { deleteEntityHandler, upsertEntityHandler } from './entities.js';
-import type { CatalogMutationAudit, CatalogOperationResult } from './pipeline.js';
+import type { CatalogOperationResult } from './pipeline.js';
 
 const WRITER_ID = 'workflows';
 
@@ -33,7 +33,7 @@ interface ReservedEntityParams {
 
 /** For `emitAuditMutationLog`, once the transaction is committed. */
 export interface ReservedEntityResult {
-  readonly audit?: CatalogMutationAudit;
+  readonly audit?: CatalogOperationResult<unknown>['audit'];
 }
 
 function assertReserved(blueprint: string): void {

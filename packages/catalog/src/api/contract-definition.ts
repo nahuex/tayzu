@@ -647,6 +647,7 @@ const scorecardOutputSchema = z.object({
   filter: scorecardQuerySchema.optional(),
   levels: z.array(scorecardLevelSchema).readonly(),
   rules: z.array(scorecardRuleSchema).readonly(),
+  group: z.string().optional(),
   version: z.number().int(),
   createdAt: z.string(),
   createdBy: principalOutputSchema,
@@ -663,6 +664,7 @@ const scorecardListOutputSchema = z.object({
         identifier: z.string(),
         title: z.string(),
         levels: z.array(scorecardLevelSchema).readonly(),
+        group: z.string().optional(),
         ruleCount: z.number().int(),
         version: z.number().int(),
         updatedAt: z.string(),
@@ -670,6 +672,48 @@ const scorecardListOutputSchema = z.object({
     )
     .readonly(),
   cursor: z.string().optional(),
+  canCreate: z.boolean(),
+});
+
+/** `../service/scorecard-groups.ts`'s `ScorecardGroupOutput`. */
+const scorecardGroupOutputSchema = z.object({
+  identifier: z.string(),
+  title: z.string(),
+  levels: z.array(scorecardLevelSchema).readonly(),
+  blueprints: z.array(z.string()).readonly().optional(),
+  rules: z.array(scorecardRuleSchema).readonly().optional(),
+  filters: z.record(z.string(), scorecardQuerySchema).optional(),
+  scorecards: z
+    .record(
+      z.string(),
+      z.object({
+        filter: scorecardQuerySchema.optional(),
+        rules: z.array(scorecardRuleSchema).readonly(),
+      }),
+    )
+    .optional(),
+  members: z.array(z.object({ blueprint: z.string(), scorecard: z.string() })).readonly(),
+  version: z.number().int(),
+  createdAt: z.string(),
+  createdBy: principalOutputSchema,
+  updatedAt: z.string(),
+  updatedBy: principalOutputSchema,
+  canUpdate: z.boolean(),
+});
+
+const scorecardGroupListOutputSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        identifier: z.string(),
+        title: z.string(),
+        levels: z.array(scorecardLevelSchema).readonly(),
+        blueprints: z.array(z.string()).readonly(),
+        version: z.number().int(),
+        updatedAt: z.string(),
+      }),
+    )
+    .readonly(),
   canCreate: z.boolean(),
 });
 
@@ -737,6 +781,17 @@ const createScorecardInputSchema = z.looseObject({
   filter: z.unknown().optional(),
   levels: z.unknown().optional(),
   rules: z.unknown().optional(),
+});
+
+/** As `createScorecardInputSchema`: the parser of the service says where an error is. */
+const createScorecardGroupInputSchema = z.looseObject({
+  identifier: z.unknown().optional(),
+  title: z.unknown().optional(),
+  levels: z.unknown().optional(),
+  blueprints: z.unknown().optional(),
+  rules: z.unknown().optional(),
+  filters: z.unknown().optional(),
+  scorecards: z.unknown().optional(),
 });
 
 const createTeamInputSchema = z.strictObject({
@@ -935,6 +990,33 @@ export const catalogContract = oc.router({
       .route({ method: 'POST', path: '/v1/blueprints/{blueprint}/entities/scorecards' })
       .input(z.strictObject({ blueprint: z.string(), entities: z.array(z.string()) }))
       .output(entityLevelsOutputSchema),
+  },
+  scorecardGroups: {
+    list: oc
+      .route({ method: 'GET', path: '/v1/scorecard-groups' })
+      .input(z.strictObject({}))
+      .output(scorecardGroupListOutputSchema),
+    create: oc
+      .route({ method: 'POST', path: '/v1/scorecard-groups' })
+      .input(createScorecardGroupInputSchema)
+      .output(scorecardGroupOutputSchema),
+    get: oc
+      .route({ method: 'GET', path: '/v1/scorecard-groups/{group}' })
+      .input(z.strictObject({ group: z.string() }))
+      .output(scorecardGroupOutputSchema),
+    update: oc
+      .route({ method: 'PUT', path: '/v1/scorecard-groups/{group}' })
+      .input(
+        createScorecardGroupInputSchema.extend({
+          group: z.string(),
+          expectedVersion: z.number().int(),
+        }),
+      )
+      .output(scorecardGroupOutputSchema),
+    delete: oc
+      .route({ method: 'DELETE', path: '/v1/scorecard-groups/{group}' })
+      .input(z.strictObject({ group: z.string() }))
+      .output(z.void()),
   },
   teams: {
     create: oc

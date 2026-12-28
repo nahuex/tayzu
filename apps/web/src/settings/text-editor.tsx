@@ -34,9 +34,15 @@ export function TextEditor(props: {
     readonly saved: string;
     /** What is lost by leaving. */
     readonly leave: string;
-    readonly fault: (fault: TextFault) => string;
+    /** `error` can say more than where it is. */
+    readonly fault: (fault: TextFault, error: unknown) => string;
   };
-  readonly failure: { readonly texts: FailureTexts; readonly keys: FailureKeys };
+  readonly failure: {
+    readonly texts: FailureTexts;
+    readonly keys: FailureKeys | ((error: unknown) => FailureKeys);
+    /** What the text of a failure names. */
+    readonly values?: (error: unknown) => Readonly<Record<string, string>>;
+  };
   /** Where the API has the text, such as `/mapping`. */
   readonly root: string;
   /** Sends the text, and gives its new version. */
@@ -83,7 +89,7 @@ export function TextEditor(props: {
       <FormField
         label={texts.label}
         {...(texts.hint !== undefined && { hint: texts.hint })}
-        error={fault && texts.fault(fault)}
+        error={fault && texts.fault(fault, mutation.error)}
         announceError
       >
         {(control) => (
@@ -102,7 +108,14 @@ export function TextEditor(props: {
         )}
       </FormField>
       {mutation.isError && fault === undefined && (
-        <FailureAlert texts={failure.texts} messageKey={failureKey(mutation.error, failure.keys)}>
+        <FailureAlert
+          texts={failure.texts}
+          messageKey={failureKey(
+            mutation.error,
+            typeof failure.keys === 'function' ? failure.keys(mutation.error) : failure.keys,
+          )}
+          {...(failure.values !== undefined && { values: failure.values(mutation.error) })}
+        >
           {loadSaved !== undefined &&
             distinctErrorCode(mutation.error) === 'CATALOG_VERSION_CONFLICT' && (
               <Button

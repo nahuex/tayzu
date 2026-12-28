@@ -18,6 +18,8 @@ export type ScorecardRow = {
   readonly blueprint: string;
   readonly identifier: string;
   readonly definition: ScorecardDefinition;
+  /** The identifier of the group that writes it, or null. */
+  readonly group: string | null;
   readonly version: number;
   readonly created_at: string;
   readonly created_by_type: ActorType;
@@ -29,10 +31,11 @@ export type ScorecardRow = {
 
 const SELECT_SCORECARD = sql`
   select s.id, b.identifier as blueprint, s.identifier, s.definition, s.version,
-         s.created_at, s.created_by_type, s.created_by_id,
+         g.identifier as "group", s.created_at, s.created_by_type, s.created_by_id,
          s.updated_at, s.updated_by_type, s.updated_by_id
   from catalog_scorecard s
-  join catalog_blueprint b on b.tenant_id = s.tenant_id and b.id = s.blueprint_id`;
+  join catalog_blueprint b on b.tenant_id = s.tenant_id and b.id = s.blueprint_id
+  left join catalog_scorecard_group g on g.tenant_id = s.tenant_id and g.id = s.group_id`;
 
 export async function selectScorecardRow(
   tx: NodePgDatabase,
@@ -126,15 +129,16 @@ export interface WriteScorecardParams {
  */
 export async function insertScorecardRow(
   tx: NodePgDatabase,
-  row: WriteScorecardParams & { readonly blueprintId: string },
+  row: WriteScorecardParams & { readonly blueprintId: string; readonly groupId?: string },
 ): Promise<void> {
   const { definition, now, actor } = row;
   await tx.execute(sql`
     insert into catalog_scorecard
-      (id, tenant_id, blueprint_id, identifier, definition, version,
+      (id, tenant_id, blueprint_id, group_id, identifier, definition, version,
        created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
     values
-      (${row.id}, ${row.tenantId}, ${row.blueprintId}, ${definition.identifier},
+      (${row.id}, ${row.tenantId}, ${row.blueprintId}, ${row.groupId ?? null},
+       ${definition.identifier},
        ${JSON.stringify(definition)}::jsonb, ${row.version},
        ${now}, ${actor.type}, ${actor.id}, ${now}, ${actor.type}, ${actor.id})
   `);
@@ -187,14 +191,8 @@ function entitiesOf(
 /** Which rules an entity passes, in their order. `null` when it has no level. */
 export type RuleResults = readonly boolean[] | null;
 
-/** The results of each of `scorecards`, in their order, for the entities that are there. */
-export async function selectScorecardResults(
-  tx: NodePgDatabase,
-  scope: EntityScope,
-  identifiers: readonly string[],
-  scorecards: readonly ResolvedScorecard[],
-): Promise<ReadonlyMap<string, readonly RuleResults[]>> {
-  const { tenantId } = scope;
+/** A column for each of `scorecards`, `s0` and on, with its `RuleResults`. Each begins with a comma. */
+export function scorecardColumns(scorecards: readonly ResolvedScorecard[], tenantId: string): SQL {
   const columns = scorecards.map((scorecard, index) => {
     // From each entity, which are few: a set would be as large as the blueprint (D2).
     const { filter, rules } = compileScorecard(scorecard, { tenantId, fromEntity: true });
@@ -204,8 +202,18 @@ export async function selectScorecardResults(
     );
     return sql`, case when ${filter} then array[${results}] end as ${sql.identifier(`s${String(index)}`)}`;
   });
+  return sql.join(columns);
+}
+
+/** The results of each of `scorecards`, in their order, for the entities that are there. */
+export async function selectScorecardResults(
+  tx: NodePgDatabase,
+  scope: EntityScope,
+  identifiers: readonly string[],
+  scorecards: readonly ResolvedScorecard[],
+): Promise<ReadonlyMap<string, readonly RuleResults[]>> {
   const { rows } = await tx.execute<{ identifier: string } & Record<string, unknown>>(sql`
-    select ${catalogEntity.identifier}${sql.join(columns)}
+    select ${catalogEntity.identifier}${scorecardColumns(scorecards, scope.tenantId)}
     from ${entitiesOf(scope, sql`${catalogEntity.identifier} = any(${sql.param([...identifiers])}::text[])`)}
   `);
   return new Map(

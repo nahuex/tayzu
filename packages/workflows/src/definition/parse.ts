@@ -14,6 +14,7 @@ import {
   type NodeType,
   readEntityIdentifier,
   readNode,
+  RULE_RESULT,
   type SelfServeTriggerConfig,
   templatesOf,
   TRIGGER_TYPES,
@@ -246,6 +247,8 @@ export function expressionsOf({ nodes }: WorkflowDefinition): readonly Expressio
 function blueprintsOf({ config }: WorkflowNode, path: string): readonly NameAt[] {
   if (config.type === 'EVENT_TRIGGER') {
     const name = config.event.blueprintIdentifier;
+    // There is no such blueprint (013 design D1).
+    if (name === RULE_RESULT) return [];
     return [{ name, path: `${path}/event/blueprintIdentifier` }];
   }
   if (config.type === 'UPSERT_ENTITY') {

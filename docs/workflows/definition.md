@@ -103,9 +103,26 @@ seconds together: the ones that are left count as not met. It does not say who m
 change, because that can be the email of a person. An expression that fails counts as
 not met, and the page of the workflow shows it.
 
+### The result of a rule
+
+With `"blueprintIdentifier": "_rule_result"`, the trigger is about the rules of the
+[scorecards](../catalog/scorecards.md#a-workflow-when-a-rule-breaks): an entity stopped passing one, or passes it again.
+Its `type` is `ENTITY_UPDATED` or `ANY_ENTITY_CHANGE`.
+
+| In `.outputs.trigger`         | What it has                                                                                                                                                                                                           |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.diff.before`, `.diff.after` | `title`, of the rule, and `properties`: `result` (`Passed` or `Not passed`), `result_last_change`, `blueprint`, `entity`, `scorecard`, `rule`, `level` (of the rule) and `scorecard_level` (of the entity, or `null`) |
+| `.impactedEntity`             | The entity, when the trigger is read, with its `title`, `properties` and `relations`. `null` when it does not exist any more                                                                                          |
+
+Each rule is one event. `scorecard_level` is not of Port: with it, "it fell from Gold" is a condition.
+
+### By time
+
 **`SCHEDULE_TRIGGER`**: `cron` has five fields with numbers, in UTC, with 5 minutes or more
 between two times. After a stop of Tayzu it fires once, and not once for each time that
 it missed.
+
+### By another workflow
 
 **`WORKFLOW_TRIGGER`**: another workflow runs this one, with
 [`EXECUTE_WORKFLOW`](#nodes). It has `userInputs`, as above, and an `output`: what the other

@@ -26,6 +26,8 @@ export interface WorkerIntervals {
   /** To read the changes of the catalog, which tell nobody. */
   readonly eventsMs: number;
   readonly schedulesMs: number;
+  /** To find the results of rules that changed. */
+  readonly resultsMs: number;
   /** To look for the runs that ended and nobody concluded. */
   readonly conclusionsMs: number;
   readonly cleanMs: number;
@@ -38,6 +40,7 @@ const DEFAULT_INTERVALS: WorkerIntervals = {
   diedMs: 30_000,
   eventsMs: 2_000,
   schedulesMs: 10_000,
+  resultsMs: 5_000,
   conclusionsMs: 5_000,
   cleanMs: 3_600_000,
 };
@@ -146,6 +149,10 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
     return 'idle';
   }
 
+  async function refreshResults(beat: () => void): Promise<TurnResult> {
+    return (await triggers.refreshResults(round(beat))) ? 'worked' : 'idle';
+  }
+
   async function clean(): Promise<TurnResult> {
     const runs = await queue.clean();
     if (runs.length === 0) return 'idle';
@@ -162,6 +169,7 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
       start(intervals.diedMs, failDied),
       start(intervals.eventsMs, readEvents),
       start(intervals.schedulesMs, fireSchedules),
+      start(intervals.resultsMs, refreshResults),
       start(intervals.conclusionsMs, concludeOthers),
       start(intervals.cleanMs, clean),
     ];

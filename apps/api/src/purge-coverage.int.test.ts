@@ -140,6 +140,22 @@ const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
     coverage: 'deleted by step 1',
     reason: 'the scorecards (012 D7); named by the step, and cascading from the blueprint',
   },
+  'tenant table public.catalog_scorecard_group': {
+    coverage: 'deleted by step 1',
+    reason: 'the groups of scorecards (013 D7); after their scorecards',
+  },
+  'tenant table public.catalog_rule_result': {
+    coverage: 'deleted by step 1',
+    reason: 'the stored results of the rules (013 D7); named, never by the cascade',
+  },
+  'tenant table public.catalog_rule_result_cursor': {
+    coverage: 'deleted by step 1',
+    reason: 'the last change seen (013 D7); no foreign key, so nothing cascades to it',
+  },
+  'tenant table public.catalog_rule_result_walk': {
+    coverage: 'deleted by step 1',
+    reason: 'how far each pass is (013 D7); named, never by the cascade',
+  },
   'tenant table public.catalog_organization_appearance': {
     coverage: 'deleted by step 1',
     reason: 'the display name and the banner (047 D6); no foreign key, so nothing cascades to it',
@@ -684,12 +700,36 @@ async function seedCatalogRows(tenantId: string): Promise<void> {
         [randomUUID(), tenantId, serviceId, ownerType, ownerId, actorId],
       );
     }
+    const groupId = randomUUID();
+    await client.query(
+      `insert into catalog_scorecard_group
+         (id, tenant_id, identifier, definition, version,
+          created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+       values ($1, $2, 'readiness', '{}'::jsonb, 1, now(), 'user', $3, now(), 'user', $3)`,
+      [groupId, tenantId, actorId],
+    );
+    const scorecardId = randomUUID();
     await client.query(
       `insert into catalog_scorecard
-         (id, tenant_id, blueprint_id, identifier, definition, version,
+         (id, tenant_id, blueprint_id, identifier, definition, version, group_id,
           created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
-       values ($1, $2, $3, 'readiness', '{}'::jsonb, 1, now(), 'user', $4, now(), 'user', $4)`,
-      [randomUUID(), tenantId, serviceId, actorId],
+       values ($1, $2, $3, 'readiness', '{}'::jsonb, 1, $5, now(), 'user', $4, now(), 'user', $4)`,
+      [scorecardId, tenantId, serviceId, actorId, groupId],
+    );
+    await client.query(
+      `insert into catalog_rule_result (tenant_id, scorecard_id, entity_id, failed, level, basis)
+       values ($1, $2, $3, '{}'::jsonb, 1, 'basis-1')`,
+      [tenantId, scorecardId, apiId],
+    );
+    await client.query(
+      `insert into catalog_rule_result_walk
+         (tenant_id, scorecard_id, scorecard_version, blueprint_version, basis)
+       values ($1, $2, 1, 1, 'basis-1')`,
+      [tenantId, scorecardId],
+    );
+    await client.query(
+      `insert into catalog_rule_result_cursor (tenant_id, last_seq, next_at) values ($1, 1, now())`,
+      [tenantId],
     );
     await client.query(
       `insert into catalog_organization_appearance
@@ -840,6 +880,10 @@ const STEP_1_TABLES = [
   'catalog_blueprint_layout',
   'catalog_saved_view',
   'catalog_scorecard',
+  'catalog_scorecard_group',
+  'catalog_rule_result',
+  'catalog_rule_result_cursor',
+  'catalog_rule_result_walk',
   'catalog_organization_appearance',
   ...INTEGRATION_TENANT_TABLES,
   ...WORKFLOW_TABLES,

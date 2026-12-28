@@ -71,6 +71,35 @@
     "description": "Sus niveles desaparecen de las entidades. Las entidades no cambian.",
     "error": "No se pudo eliminar. Inténtalo de nuevo más tarde."
   },
+  "group": {
+    "title": "Grupos",
+    "description": "El mismo estándar para varios blueprints. Cada uno recibe su propio scorecard.",
+    "new": "Nuevo grupo",
+    "empty": "Todavía no hay grupos.",
+    "hint": "Crea un scorecard en cada blueprint de la lista. Usa \"scorecards\" en lugar de \"blueprints\" y \"rules\" para que cada uno tenga sus reglas.",
+    "blueprints": "Blueprints",
+    "entities": "Entidades",
+    "noBlueprints": "Este grupo no tiene blueprints.",
+    "noEntities": "Todavía no hay entidades para este grupo.",
+    "missing": "Falta en el total: {{blueprints}}.",
+    "writes": "Este scorecard se cambia solo desde su grupo:",
+    "delete_one": "También se elimina su scorecard en {{count}} blueprint. Las entidades no cambian.",
+    "delete_many": "También se eliminan sus scorecards en {{count}} blueprints. Las entidades no cambian.",
+    "delete_other": "También se eliminan sus scorecards en {{count}} blueprints. Las entidades no cambian.",
+    "fault": {
+      "refusedBy": "Línea {{line}}: el blueprint \"{{blueprint}}\" no acepta esto."
+    },
+    "error": {
+      "load": "No se pudieron cargar los grupos. Inténtalo de nuevo más tarde.",
+      "loadOne": "No se pudo cargar el grupo. Inténtalo de nuevo más tarde.",
+      "loadBlueprints": "No se pudieron cargar los blueprints. Inténtalo de nuevo más tarde.",
+      "conflict": "Otra persona cambió este grupo mientras lo editabas. Tus cambios no se guardaron. Cargar la versión guardada reemplaza lo que escribiste.",
+      "limit": "Esto supera un límite: una organización puede tener 50 grupos, un grupo 20 blueprints, y un scorecard 10 niveles y 30 reglas.",
+      "full": "El blueprint \"{{blueprint}}\" tendría más de 10 scorecards.",
+      "taken": "Ya existe un grupo con este identificador.",
+      "takenScorecard": "El blueprint \"{{blueprint}}\" ya tiene un scorecard \"{{scorecard}}\" que no es de este grupo."
+    }
+  },
   "error": {
     "load": "No se pudieron cargar los scorecards. Inténtalo de nuevo más tarde.",
     "loadOne": "No se pudo cargar el scorecard. Inténtalo de nuevo más tarde.",

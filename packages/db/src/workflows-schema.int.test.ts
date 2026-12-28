@@ -51,8 +51,8 @@ type Table = (typeof TABLES)[number];
 const ROLE = 'tayzu_workflows';
 const WORKER: Actor = { role: 'workflows' };
 const TAG = '0022_workflows';
-/** It goes down first: it depends on the tables of this one. */
-const NEXT_TAG = '0023_workflow_approvals';
+/** They go down first, in this order: they depend on the role or on the tables of this one. */
+const NEXT_TAGS = ['0025_scorecard_groups_and_results', '0023_workflow_approvals'];
 
 const ACTOR_TYPES = ['user', 'agent', 'integration', 'system'];
 const TRIGGER_TYPES = ['manual', 'event', 'schedule', 'workflow', 'run'];
@@ -683,6 +683,8 @@ const WORKER_REACH: Reach = {
   'public.workflow_event_cursor': { SELECT: ['last_seq', 'tenant_id'] },
   'public.workflow_secret': { SELECT: ['key_id', 'tenant_id'] },
   'public.catalog_tenant_sequence': { SELECT: ['last_seq', 'tenant_id'] },
+  // 013 design D7, migration `0025`.
+  'public.catalog_rule_result_cursor': { SELECT: ['last_seq', 'next_at', 'tenant_id'] },
   'public.tenant_deletion_marker': { SELECT: ['state', 'tenant_id'] },
 };
 
@@ -752,7 +754,8 @@ describe('What its database role can reach: tayzu_workflows (006 task 2.2; desig
       OWNER,
       `select format('%I.%I', n.nspname, c.relname) as name
          from pg_class c join pg_namespace n on n.oid = c.relnamespace
-        where c.relkind in ('r', 'p') and c.relname <> 'catalog_tenant_sequence'
+        where c.relkind in ('r', 'p')
+          and c.relname not in ('catalog_tenant_sequence', 'catalog_rule_result_cursor')
           and (n.nspname = 'auth' or (n.nspname = 'public' and c.relname like 'catalog\\_%'))`,
     );
     const names = rows.map(({ name }) => String(name));
@@ -1016,7 +1019,7 @@ describe(`the migration ${TAG} (006 task 2.1)`, () => {
 
     beforeAll(async () => {
       scratch = await createScratch('tayzu_workflows');
-      await scratch.pool.query(await downFile(NEXT_TAG));
+      for (const tag of NEXT_TAGS) await scratch.pool.query(await downFile(tag));
     }, 120_000);
 
     afterAll(async () => {

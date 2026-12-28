@@ -24,6 +24,7 @@ import type { BlueprintService } from '../service/blueprints.js';
 import type { EntityService } from '../service/entities.js';
 import type { LayoutService } from '../service/layouts.js';
 import type { SavedViewService } from '../service/saved-views.js';
+import type { ScorecardGroupService } from '../service/scorecard-groups.js';
 import type { ScorecardService } from '../service/scorecards.js';
 import type { TeamService } from '../service/teams.js';
 import { catalogContract } from './contract.js';
@@ -36,6 +37,7 @@ export interface CatalogRouterServices {
   readonly views: SavedViewService;
   readonly appearance: AppearanceService;
   readonly scorecards: ScorecardService;
+  readonly scorecardGroups: ScorecardGroupService;
   readonly teams: TeamService;
 }
 
@@ -206,6 +208,23 @@ export function createCatalogRouter(services: CatalogRouterServices) {
       ),
       levels: os.scorecards.levels.handler(({ context, input }) =>
         run(() => services.scorecards.levels(context, input)),
+      ),
+    },
+    scorecardGroups: {
+      list: os.scorecardGroups.list.handler(({ context, input }) =>
+        run(() => services.scorecardGroups.list(context, input)),
+      ),
+      create: os.scorecardGroups.create.handler(({ context, input }) =>
+        run(() => services.scorecardGroups.create(context, input)),
+      ),
+      get: os.scorecardGroups.get.handler(({ context, input }) =>
+        run(() => services.scorecardGroups.get(context, input)),
+      ),
+      update: os.scorecardGroups.update.handler(({ context, input }) =>
+        run(() => services.scorecardGroups.update(context, input)),
+      ),
+      delete: os.scorecardGroups.delete.handler(({ context, input }) =>
+        run(() => services.scorecardGroups.delete(context, input)),
       ),
     },
     teams: {

@@ -749,6 +749,75 @@ describe('cross-tenant requests over HTTP, called by the admin of t1 (task 14.8)
     expect((await send(t2.cookie, 'GET', `${cards('service')}/secret`)).body).toBe(before.body);
   }, 120_000);
 
+  // ---- Groups of scorecards (013 task 6.1) ---------------------------------------------------
+
+  it('Another organization: its group of scorecards looks as if it did not exist, and does not change', async () => {
+    const { t1, t2 } = await twoTenants();
+    const groups = '/v1/scorecard-groups';
+    const blueprint = {
+      identifier: 'service',
+      title: { en: 'Service' },
+      schema: { properties: {}, required: [] },
+    };
+    const query = {
+      combinator: 'and',
+      conditions: [{ property: '$title', operator: '=', value: 'Api' }],
+    };
+    const document = {
+      title: 'Secret group',
+      blueprints: ['service'],
+      rules: [{ identifier: 'titled', title: 'Titled', level: 'Gold', query }],
+    };
+    ok(await send(t2.cookie, 'POST', '/v1/blueprints', blueprint));
+    ok(await send(t2.cookie, 'POST', groups, { ...document, identifier: 'secret' }));
+    const theirs = async () =>
+      Promise.all(
+        [`${groups}/secret`, '/v1/blueprints/service/scorecards/service_secret'].map(
+          async (url) => {
+            const answer = await send(t2.cookie, 'GET', url);
+            ok(answer);
+            return answer.body;
+          },
+        ),
+      );
+    const before = await theirs();
+
+    const allLikeUnknown = async () => {
+      for (const [method, body] of [
+        ['GET', undefined],
+        ['PUT', { ...document, expectedVersion: 1 }],
+        ['PUT', { ...document, expectedVersion: 9 }],
+        ['DELETE', undefined],
+      ] as const) {
+        expectLikeUnknown(
+          await send(t1.cookie, method, `${groups}/secret`, body),
+          await send(t1.cookie, method, `${groups}/missing`, body),
+        );
+      }
+      const listed = await send(t1.cookie, 'GET', groups);
+      expect(listed.json).toEqual({ items: [], canCreate: true });
+    };
+    // Without the blueprint, which looks like one that nobody has, and with one of the same name.
+    await allLikeUnknown();
+    const [foreign, unknown] = [
+      await send(t1.cookie, 'POST', groups, { ...document, identifier: 'secret' }),
+      await send(t1.cookie, 'POST', groups, {
+        ...document,
+        identifier: 'secret',
+        blueprints: ['missing'],
+      }),
+    ];
+    expect(unknown).toMatchObject({ status: 400, code: 'CATALOG_VALIDATION_FAILED' });
+    expect([foreign.status, foreign.body]).toEqual([unknown.status, unknown.body]);
+    ok(await send(t1.cookie, 'POST', '/v1/blueprints', blueprint));
+    await allLikeUnknown();
+
+    // The same name is free, and deleting it deletes nothing of theirs.
+    ok(await send(t1.cookie, 'POST', groups, { ...document, identifier: 'secret', title: 'Own' }));
+    ok(await send(t1.cookie, 'DELETE', `${groups}/secret`));
+    expect(await theirs()).toEqual(before);
+  }, 120_000);
+
   // ---- Teams and their members (053 task 7.1) ------------------------------------------------
 
   it("A team or a person of another tenant answers like one that does not exist, and the other tenant's team does not change", async () => {

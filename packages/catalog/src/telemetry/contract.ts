@@ -238,6 +238,37 @@ export const SPANS: readonly SpanContract[] = [
     requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
     conditionalAttributes: ['tayzu.catalog.scorecard.rule.count', 'tayzu.catalog.result.count'],
   },
+  // 013 design, Observability contract.
+  {
+    name: 'catalog.scorecard_group.list',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.scorecard_group.get',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.scorecard_group.create',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.scorecard_group.update',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: [],
+  },
+  {
+    name: 'catalog.scorecard_group.delete',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: [],
+  },
   {
     // 047-catalog-ui-customization design, Spans table.
     name: 'catalog.layout.get',
@@ -357,6 +388,19 @@ export const SPANS: readonly SpanContract[] = [
     requiredAttributes: ['tayzu.catalog.relation.target.count'],
     conditionalAttributes: ['tayzu.catalog.relation.missing.count'],
   },
+  {
+    // 013 design D3: one step of the pass over the entities of a tenant. No operation calls it.
+    name: 'catalog.rule_result.refresh',
+    kind: 'child',
+    requiredAttributes: [sharedAttributeKeys.tenantId],
+    // A step that failed has only its code.
+    conditionalAttributes: [
+      'tayzu.catalog.rule_result.entities',
+      'tayzu.catalog.rule_result.changed',
+      'tayzu.catalog.rule_result.reason',
+      'error.type',
+    ],
+  },
 ];
 
 export type MetricInstrumentType = 'counter' | 'histogram';
@@ -431,6 +475,18 @@ export const METRICS: readonly MetricContract[] = [
   },
   {
     name: 'tayzu.catalog.schema.compile.duration',
+    instrumentType: 'histogram',
+    unit: 's',
+    attributes: [],
+  },
+  {
+    name: 'tayzu.catalog.rule_result.changes',
+    instrumentType: 'counter',
+    unit: '{change}',
+    attributes: ['tayzu.catalog.rule_result'],
+  },
+  {
+    name: 'tayzu.catalog.rule_result.lag',
     instrumentType: 'histogram',
     unit: 's',
     attributes: [],
@@ -515,6 +571,16 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
       'tayzu.db.constraint',
       'exception.stacktrace',
     ],
+  },
+  {
+    name: 'catalog.rule_result.first_done',
+    severity: 'INFO',
+    attributes: [sharedAttributeKeys.tenantId, 'tayzu.catalog.rule_result.entities'],
+  },
+  {
+    name: 'catalog.rule_result.failed',
+    severity: 'ERROR',
+    attributes: [sharedAttributeKeys.tenantId, 'error.type'],
   },
 ];
 

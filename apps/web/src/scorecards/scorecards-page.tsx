@@ -1,19 +1,19 @@
-/** `/scorecards` (012 design D8): the scorecards of each blueprint. */
-import { useQuery } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
+/** `/scorecards` (012 design D8, 013 D9): the scorecards of each blueprint, and the groups. */
+import { Link, useRouter, useSearch } from '@tanstack/react-router';
 import { useId } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 
-import { useApiClient } from '../api/api-client-context.js';
-import { sidebarBlueprintsQuery } from '../app/blueprint-sidebar.js';
-import { currentLocale, localizedText } from '../i18n/i18n.js';
+import { scorecardsSearchSchema } from '../app/search-params.js';
 import { FailureAlert } from '../settings/failure-alert.js';
 import { failureKey } from '../settings/failure-key.js';
 
+import { GroupsList } from './groups-list.js';
 import { LevelBadge } from './level-badge.js';
 import { useAllScorecards, type ScorecardItem } from './scorecard-queries.js';
+import { useBlueprintTitle } from './use-blueprint-title.js';
 
 /** The items of each blueprint, in the order of the API. */
 function byBlueprint(items: readonly ScorecardItem[]): ReadonlyMap<string, ScorecardItem[]> {
@@ -67,29 +67,18 @@ function BlueprintGroup(props: {
   );
 }
 
-export function ScorecardsPage(): React.JSX.Element {
-  const { t, i18n } = useTranslation('scorecards');
-  const locale = currentLocale(i18n);
+function ScorecardsList(): React.JSX.Element {
+  const { t } = useTranslation('scorecards');
   const query = useAllScorecards();
-  const blueprints = useQuery(sidebarBlueprintsQuery(useApiClient())).data?.items;
+  const titleOf = useBlueprintTitle();
   const items = query.data?.pages.flatMap((page) => page.items);
-  const titleOf = (blueprint: string): string => {
-    const found = blueprints?.find(({ identifier }) => identifier === blueprint);
-    return found === undefined ? blueprint : localizedText(found.title, locale);
-  };
   return (
-    <div className="flex w-full max-w-4xl flex-col gap-8 p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-2xl font-semibold">{t('title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('description')}</p>
-        </div>
-        {query.data?.pages[0]?.canCreate === true && (
-          <Button asChild>
-            <Link to="/new-scorecard">{t('list.new')}</Link>
-          </Button>
-        )}
-      </div>
+    <div className="flex flex-col gap-8 pt-4">
+      {query.data?.pages[0]?.canCreate === true && (
+        <Button asChild className="self-start">
+          <Link to="/new-scorecard">{t('list.new')}</Link>
+        </Button>
+      )}
       {query.isError && (
         <FailureAlert
           texts="scorecards"
@@ -118,6 +107,42 @@ export function ScorecardsPage(): React.JSX.Element {
           {t('list.more')}
         </Button>
       )}
+    </div>
+  );
+}
+
+export function ScorecardsPage(): React.JSX.Element {
+  const { t } = useTranslation('scorecards');
+  const router = useRouter();
+  // `unknown`: the hook is typed `any` inside the tree that the router type comes from.
+  const rawSearch: unknown = useSearch({ strict: false });
+  const { tab } = scorecardsSearchSchema.parse(rawSearch);
+  return (
+    <div className="flex w-full max-w-4xl flex-col gap-6 p-6">
+      <div className="flex min-w-0 flex-col gap-1">
+        <h1 className="text-2xl font-semibold">{t('title')}</h1>
+        <p className="text-sm text-muted-foreground">{t('description')}</p>
+      </div>
+      <Tabs
+        value={tab}
+        onValueChange={(value) => {
+          void router.navigate({
+            to: '/scorecards',
+            search: { tab: value === 'groups' ? 'groups' : 'scorecards' },
+          });
+        }}
+      >
+        <TabsList aria-label={t('title')}>
+          <TabsTrigger value="scorecards">{t('title')}</TabsTrigger>
+          <TabsTrigger value="groups">{t('group.title')}</TabsTrigger>
+        </TabsList>
+        <TabsContent value="scorecards">
+          <ScorecardsList />
+        </TabsContent>
+        <TabsContent value="groups">
+          <GroupsList />
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }
