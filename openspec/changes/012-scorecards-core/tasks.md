@@ -51,4 +51,4 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 - [x] 6.1 The documents: an ADR on calculating when it is read, the guide of scorecards, search and query, the diagram
       and the attack surfaces. Verify: markdownlint.
 - [x] 6.2 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
-- [ ] 6.3 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
+- [x] 6.3 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
