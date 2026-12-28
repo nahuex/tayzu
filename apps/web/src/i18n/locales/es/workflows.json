@@ -4,6 +4,7 @@
   "loading": "Cargando...",
   "cancel": "Cancelar",
   "someoneElse": "otra persona",
+  "unknownCause": "Esto lo inició un programa. Tayzu no sabe quién lo pidió.",
   "list": {
     "more": "Mostrar más",
     "new": "Nuevo workflow",
@@ -14,10 +15,30 @@
     "startsBy": {
       "manual": "Empieza a mano",
       "event": "Empieza cuando cambia una entidad",
-      "schedule": "Empieza con un horario"
+      "schedule": "Empieza con un horario",
+      "workflow": "Empieza desde otro workflow",
+      "run": "Empieza cuando termina otro workflow"
     },
     "notPublished": "Sin publicar",
     "lastProblem": "Último problema"
+  },
+  "waiting": {
+    "title": "Esperan tu respuesta",
+    "startedBy": "{{workflow}}. Lo inició {{name}}",
+    "byItself": "{{workflow}}. Empezó por sí solo",
+    "until": "Hasta",
+    "confirm": {
+      "title": "¿{{button}}: {{title}}?",
+      "description": "Tu respuesta no se puede cambiar."
+    },
+    "outcome": {
+      "decided": "Tu respuesta se guardó.",
+      "counted": "Tu respuesta se guardó. Faltan respuestas de otras personas.",
+      "closed": "Este paso terminó, o ya lo habías respondido."
+    },
+    "error": {
+      "server": "No se pudo guardar tu respuesta. Inténtalo de nuevo más tarde."
+    }
   },
   "runs": {
     "recent": "Ejecuciones recientes",
@@ -39,7 +60,8 @@
       "tooLarge": "Los valores son demasiado grandes.",
       "queueFull": "Hay demasiadas ejecuciones en espera. Vuelve a intentarlo en unos minutos.",
       "tooMany": "Se iniciaron demasiados workflows. Espera un minuto.",
-      "notAvailable": "Este workflow ya no está disponible."
+      "notAvailable": "Este workflow ya no está disponible.",
+      "notAllowed": "Una regla del workflow no te deja ejecutarlo con estos valores."
     }
   },
   "input": {
@@ -103,14 +125,16 @@
     "state": {
       "queued": "En la cola",
       "running": "En ejecución",
-      "waiting": "Esperando un informe",
+      "waiting": "En espera",
       "succeeded": "Completada",
       "failed": "Fallida"
     },
     "startedBy": {
       "person": "La inició {{name}}",
       "event": "La inició un cambio en el catálogo",
-      "schedule": "La inició un horario"
+      "schedule": "La inició un horario",
+      "workflow": "La inició otro workflow",
+      "run": "La inició el fin de otra ejecución"
     },
     "created": "Creada",
     "started": "Inicio",
@@ -121,7 +145,8 @@
     "noSteps": "Todavía no empezó ningún paso.",
     "inputs": "Entradas",
     "values": "Valores",
-    "output": "Salida"
+    "output": "Salida",
+    "calledBy": "La ejecución que la llamó"
   },
   "step": {
     "state": {
@@ -133,11 +158,26 @@
     "type": {
       "CONDITION": "Condición",
       "UPSERT_ENTITY": "Escribir una entidad",
-      "WEBHOOK": "Enviar una solicitud"
+      "WEBHOOK": "Enviar una solicitud",
+      "INPUT": "Preguntar a personas",
+      "EXECUTE_WORKFLOW": "Ejecutar otro workflow"
     },
     "request": "{{method}} {{host}}",
     "answered": "{{method}} {{host}}, estado {{status}}",
-    "outlet": "Siguió por: {{outlet}}"
+    "outlet": "Siguió por: {{outlet}}",
+    "waitsFor": {
+      "answer": "Esperando una respuesta",
+      "run": "Esperando la otra ejecución"
+    },
+    "calledRun": "La ejecución que inició",
+    "answers": "Respuestas",
+    "answer": "{{name}} eligió {{button}}",
+    "responders": {
+      "title": "Quién puede responder",
+      "role": "Rol {{role}}",
+      "team": "Equipo {{team}}",
+      "launcher": "También quien lo inició"
+    }
   },
   "secrets": {
     "title": "Secretos de workflows",
@@ -210,20 +250,25 @@
     "expression_failed": "Una expresión falló.",
     "expression_timeout": "Una expresión tardó demasiado.",
     "http_status": "El receptor respondió con un error.",
+    "input_invalid": "Los valores para el otro workflow no son válidos.",
     "internal_error": "Algo falló en Tayzu. Inténtalo de nuevo más tarde.",
     "interrupted": "Se interrumpió, y no se sabe si llegó a terminar.",
     "output_invalid": "La salida no es válida.",
     "output_too_large": "La salida es demasiado grande.",
+    "queue_full": "Hay demasiadas ejecuciones en espera.",
     "reported_failure": "El receptor informó que falló.",
     "request_failed": "No se pudo enviar la solicitud.",
     "request_invalid": "La solicitud no es válida.",
     "request_timeout": "El receptor tardó demasiado en responder.",
     "request_too_large": "La solicitud es demasiado grande.",
     "response_too_large": "La respuesta del receptor es demasiado grande.",
+    "run_ended": "La ejecución terminó antes que este paso.",
     "secret_not_found": "Un secreto que usa no existe.",
     "secret_not_opened": "No se pudo abrir un secreto que usa. Reemplázalo.",
     "target_not_found": "Una entidad relacionada no existe.",
-    "timeout": "Ningún informe llegó a tiempo.",
-    "worker_died": "La ejecución se interrumpió dos veces."
+    "timeout": "Se terminó el tiempo.",
+    "worker_died": "La ejecución se interrumpió dos veces.",
+    "workflow_failed": "El workflow al que llamó falló.",
+    "workflow_not_available": "El workflow al que llama no está disponible."
   }
 }

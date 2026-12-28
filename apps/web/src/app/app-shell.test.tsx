@@ -205,6 +205,9 @@ function createFakeServer(options: { me: MeBody; expireAfterFirstMe?: boolean })
       // A cursor says more pages exist; the shell must not follow it (one call).
       return Promise.resolve(jsonResponse(200, { items: BLUEPRINTS, cursor: 'more-blueprints' }));
     }
+    if (request.method === 'GET' && pathname === '/v1/workflow-inputs') {
+      return Promise.resolve(jsonResponse(200, { items: [] }));
+    }
     if (request.method === 'GET' && pathname.endsWith('/entities')) {
       return Promise.resolve(jsonResponse(200, { items: [] }));
     }

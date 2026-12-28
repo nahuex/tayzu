@@ -1,10 +1,10 @@
 /**
  * The fake API of `catalog-app.tsx` with workflows, their runs and their secrets, for the tests of
- * 006 tasks 11.1 to 11.5 (design D12 and D14).
+ * 006 tasks 11.1 to 11.5 (design D12 and D14) and of 055 tasks 7.3 and 7.4 (design D8).
  *
  * Every answer goes through the contract, so it cannot drift. It answers as the API does: to write a
  * workflow or a secret needs a verification, and a member gets no `management` and no definition. No
- * worker runs: a test moves a run with `setRun`.
+ * worker runs: a test moves a run with `setRun`, and what waits for the caller with `setWaiting`.
  */
 import { workflowsContract, type WorkflowsContractClient } from '@tayzu/workflows/contract';
 
@@ -21,6 +21,9 @@ export type TriggerFixture = Summary['triggers'][number];
 export type InputFixture = TriggerFixture['inputs'][number];
 export type RunFixture = Awaited<ReturnType<Workflows['getRun']>>;
 export type NodeFixture = RunFixture['nodes'][number];
+export type WaitingFixture = Awaited<
+  ReturnType<WorkflowsContractClient['workflowInputs']['list']>
+>['items'][number];
 
 export interface WorkflowFixture extends Omit<Summary, 'management'> {
   readonly triggerTypes: NonNullable<Summary['management']>['triggerTypes'];
@@ -46,6 +49,7 @@ export interface WorkflowCall {
 }
 
 export const TIME = '2026-11-01T10:00:00.000Z';
+export const DEADLINE = '2026-11-08T10:00:00.000Z';
 
 export const LIST_PATH = '/workflows';
 export const WORKFLOW_PATH = '/workflows/deploy';
@@ -64,6 +68,8 @@ export const ROUTES = {
   run: 'POST /v1/workflows/deploy/runs',
   listRuns: 'GET /v1/workflow-runs',
   getRun: 'GET /v1/workflow-runs/run-1',
+  listInputs: 'GET /v1/workflow-inputs',
+  respond: 'POST /v1/workflow-inputs/input-1/responses',
   listSecrets: 'GET /v1/workflow-secrets',
   rotateKey: 'POST /v1/workflow-signing-key',
 } as const;
@@ -134,6 +140,31 @@ export function nodeFixture(change: Partial<NodeFixture> = {}): NodeFixture {
     deadline: null,
     startedAt: TIME,
     finishedAt: TIME,
+    asks: null,
+    responses: [],
+    calledRun: null,
+    ...change,
+  };
+}
+
+/** A step that waits for the caller: a text to fill in, _Approve_ and _Reject_. */
+export function waitingFixture(change: Partial<WaitingFixture> = {}): WaitingFixture {
+  return {
+    id: 'input-1',
+    workflow: 'deploy',
+    workflowTitle: 'Deploy a service',
+    node: 'approval',
+    title: 'Approve the deploy',
+    description: 'It goes to production.',
+    inputs: [inputFixture('note', 'Note')],
+    buttons: [
+      { identifier: 'approve', label: 'Approve', variant: 'primary' },
+      { identifier: 'reject', label: 'Reject', variant: 'danger' },
+    ],
+    launchedBy: { type: 'user', id: 'u_2', name: 'Ana Alba' },
+    unknownCause: false,
+    waitingSince: TIME,
+    deadline: DEADLINE,
     ...change,
   };
 }
@@ -155,6 +186,8 @@ export function runFixture(change: Partial<RunFixture> = {}): RunFixture {
     startedAt: TIME,
     finishedAt: TIME,
     triggerOutput: {},
+    unknownCause: false,
+    calledBy: null,
     nodes: [],
     ...change,
   };
@@ -184,6 +217,9 @@ export const limited = (limit: string): Failure => ({
 export const NOT_FOUND: Failure = { status: 404, code: 'CATALOG_NOT_FOUND' };
 export const BROKEN: Failure = { status: 500, code: 'INTERNAL_SERVER_ERROR' };
 
+/** The step ended, or the caller answered it before. */
+export const CLOSED: Failure = { status: 409, code: 'WORKFLOW_INPUT_CLOSED' };
+
 const STEP_UP: Failure = { status: 403, code: 'AUTH_STEP_UP_REQUIRED' };
 
 function answer(status: number, body: unknown): Response {
@@ -204,6 +240,8 @@ const outputs = {
   run: workflowsContract.workflows.run['~orpc'].outputSchema,
   runs: workflowsContract.workflows.listRuns['~orpc'].outputSchema,
   runDetail: workflowsContract.workflows.getRun['~orpc'].outputSchema,
+  inputs: workflowsContract.workflowInputs.list['~orpc'].outputSchema,
+  response: workflowsContract.workflowInputs.respond['~orpc'].outputSchema,
   secrets: workflowsContract.workflowSecrets.list['~orpc'].outputSchema,
   secret: workflowsContract.workflowSecrets.set['~orpc'].outputSchema,
   key: workflowsContract.workflowSecrets.rotateSigningKey['~orpc'].outputSchema,
@@ -230,12 +268,19 @@ function page<Item>(items: readonly Item[], search: URLSearchParams, size: numbe
   return { items: items.slice(from, to), ...(to < items.length && { cursor: String(to) }) };
 }
 
+/** What only the detail of a run has. */
+const DETAIL_KEYS = new Set(['triggerOutput', 'unknownCause', 'calledBy', 'nodes']);
+
 export function createWorkflowsServer(
   options: {
     readonly role?: 'owner' | 'admin' | 'member';
     readonly workflows?: readonly WorkflowFixture[];
     /** The newest first. */
     readonly runs?: readonly RunFixture[];
+    /** What waits for the caller, the oldest first. */
+    readonly waiting?: readonly WaitingFixture[];
+    /** An answer of the caller is enough for the run to go on. */
+    readonly decides?: boolean;
     readonly secrets?: readonly string[];
     readonly signingKey?: Secrets['signingKey'];
     /** This environment can keep secrets. */
@@ -251,11 +296,13 @@ export function createWorkflowsServer(
   const pageCap = options.pageCap ?? 25;
   let workflows = [...(options.workflows ?? [workflowFixture()])];
   let runs = [...(options.runs ?? [])];
+  let waiting = [...(options.waiting ?? [])];
   let secrets = (options.secrets ?? []).map(secretFixture);
   let signingKey = options.signingKey ?? null;
   let verified = options.verified ?? true;
   const calls: WorkflowCall[] = [];
   const failures = new Map<string, Failure>();
+  const held = new Map<string, Promise<void>>();
   const entities = options.entities ?? [];
   const base = createCatalogServer({
     blueprints: [
@@ -294,9 +341,7 @@ export function createWorkflowsServer(
     return { identifier, title, definition, ...management(workflow) };
   };
   const runSummary = (run: RunFixture): Json =>
-    Object.fromEntries(
-      Object.entries(run).filter(([key]) => key !== 'triggerOutput' && key !== 'nodes'),
-    );
+    Object.fromEntries(Object.entries(run).filter(([key]) => !DETAIL_KEYS.has(key)));
 
   function list(search: URLSearchParams): Response {
     const only = search.get('workflow');
@@ -379,6 +424,16 @@ export function createWorkflowsServer(
     return answerAs('secret', saved);
   }
 
+  function answerInput(id: string, { button }: Json): Response {
+    const asked = waiting.find((item) => item.id === id);
+    if (asked === undefined) return failed(CLOSED);
+    if (!asked.buttons.some(({ identifier }) => identifier === button)) {
+      return failed(refusedAt('WORKFLOW_INPUT_INVALID', '/button'));
+    }
+    waiting = waiting.filter((item) => item !== asked);
+    return answerAs('response', { decided: options.decides ?? true });
+  }
+
   function searchEntities(blueprint: string, body: Json): Response {
     const wanted = wantedTexts(body['query']);
     const items = entities.filter((entity) => {
@@ -407,6 +462,8 @@ export function createWorkflowsServer(
         return verified ? create(body) : failed(STEP_UP);
       case ROUTES.listRuns:
         return listRuns(searchParams);
+      case ROUTES.listInputs:
+        return answerAs('inputs', { items: waiting });
       case ROUTES.listSecrets:
         return answerAs('secrets', {
           items: secrets,
@@ -425,6 +482,8 @@ export function createWorkflowsServer(
       const found = runs.find(({ id }) => id === run);
       return found === undefined ? failed(NOT_FOUND) : answerAs('runDetail', found);
     }
+    const asked = /^\/v1\/workflow-inputs\/([^/]+)\/responses$/.exec(pathname)?.[1];
+    if (asked !== undefined) return answerInput(asked, body);
     const secret = /^\/v1\/workflow-secrets\/([^/]+)$/.exec(pathname)?.[1];
     if (secret !== undefined) return secretRouteAnswer(request.method, secret);
     const searched = /^\/v1\/blueprints\/([^/]+)\/entities\/search$/.exec(pathname)?.[1];
@@ -439,6 +498,7 @@ export function createWorkflowsServer(
     const text = request.method === 'GET' ? '' : await request.clone().text();
     const body = text === '' ? undefined : (JSON.parse(text) as Json);
     calls.push({ call, search: searchParams, body, at: Date.now() });
+    await held.get(call);
     const failure = failures.get(call);
     if (failure !== undefined) return failed(failure);
     return respond(request, body ?? {}) ?? base.fetch(request);
@@ -455,6 +515,22 @@ export function createWorkflowsServer(
     fail(call: string, failure: Failure | undefined): void {
       if (failure === undefined) failures.delete(call);
       else failures.set(call, failure);
+    },
+    /** From now on `call` waits for its answer, until the test calls what this gives. */
+    hold(call: string): () => void {
+      let release = (): void => undefined;
+      const wait = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      held.set(call, wait);
+      return () => {
+        held.delete(call);
+        release();
+      };
+    },
+    /** What waits for the caller now: a step began to wait, ended, or somebody else answered it. */
+    setWaiting(next: readonly WaitingFixture[]): void {
+      waiting = [...next];
     },
     /** What the worker did with a run. */
     setRun(id: string, next: Partial<RunFixture>): void {

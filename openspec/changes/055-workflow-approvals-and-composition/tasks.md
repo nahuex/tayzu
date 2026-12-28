@@ -57,8 +57,8 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change. *
 - [ ] 7.1 The two operations in the API, and the contract. Verify: the contract check, the codes of D2 and D5, and a
       session, an agent and another tenant over HTTP.
 - [x] 7.2 The telemetry. Verify: the smoke check.
-- [ ] 7.3 "Waiting for you" (D8). Verify: the scenarios of `catalog-ui-core`, and the accessibility checks.
-- [ ] 7.4 The page of a run and the labels of the new types (D8). Verify: "The answers of a run".
+- [x] 7.3 "Waiting for you" (D8). Verify: the scenarios of `catalog-ui-core`, and the accessibility checks.
+- [x] 7.4 The page of a run and the labels of the new types (D8). Verify: "The answers of a run".
 - [ ] 7.5 E2E: launch, approve as another person, and a called workflow. Verify: it passes in Chromium.
 
 ### 8. Close

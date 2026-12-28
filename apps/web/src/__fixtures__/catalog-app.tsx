@@ -117,6 +117,8 @@ export function createCatalogServer(catalog: CatalogFixture) {
   const answer = (pathname: string): unknown => {
     if (pathname === '/v1/me') return ME;
     if (pathname === '/v1/blueprints') return { items: catalog.blueprints };
+    // The navigation asks for it on every page.
+    if (pathname === '/v1/workflow-inputs') return { items: [] };
     if (pathname === '/v1/search/entities') return { items: catalog.searchItems ?? [] };
     // Nothing is customized: `appearance.get`, `layouts.get` and `views.list`.
     if (pathname === '/v1/appearance') return { version: null, canUpdate: false };

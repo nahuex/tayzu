@@ -133,7 +133,7 @@ export function AppShell({
       />
       <div className="flex flex-1 flex-col md:flex-row">
         <aside className="max-h-44 shrink-0 overflow-y-auto border-b md:max-h-none md:w-60 md:border-r md:border-b-0">
-          <AutomationNav />
+          <AutomationNav apiClient={apiClient} queryClient={queryClient} />
           <BlueprintSidebar apiClient={apiClient} queryClient={queryClient} />
         </aside>
         <main id={MAIN_ID} ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 outline-none">

@@ -1,5 +1,5 @@
 /** `/workflows` (006 task 11.1, design D14; delta spec catalog-ui-core, "Nothing to launch"). */
-import { screen, waitFor } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -87,6 +87,18 @@ describe('the workflows', () => {
     expect(main().getByRole('link', { name: 'New workflow' })).toHaveAttribute('href', NEW_PATH);
   });
 
+  // 055 design D8.
+  it('shows an administrator the ones that another workflow starts', async () => {
+    await open({
+      workflows: [workflowFixture({ triggers: [], triggerTypes: ['workflow', 'run'] })],
+    });
+
+    const item = await card('Deploy a service');
+    expect(item).toHaveTextContent('Starts from another workflow');
+    expect(item).toHaveTextContent('Starts when another workflow ends');
+    expect(item).not.toHaveTextContent('Not published');
+  });
+
   it('Nothing to launch: it says so to a member, and does not name any workflow', async () => {
     await open({ role: 'member', workflows: [workflowFixture({ triggers: [] })] });
 
@@ -157,12 +169,26 @@ describe('the recent runs', () => {
       ]);
     });
     const [first, second] = runLinks().map(itemOf);
-    for (const text of ['Waiting for a report', 'Deploy a service', 'Mia Moreno']) {
+    for (const text of ['Deploy a service', 'Mia Moreno']) {
       expect(first).toHaveTextContent(text);
     }
+    expect(within(first as HTMLElement).getByText('Waiting')).toBeVisible();
     expect(first).toHaveTextContent(formatDate(TIME, 'en'));
     expect(second).toHaveTextContent('Failed');
     expect(second).toHaveTextContent(/schedule/i);
+  });
+
+  // 055 design D8.
+  it.each([
+    ['workflow', 'Started by another workflow'],
+    ['run', 'Started by the end of another run'],
+  ] as const)('says what started one of type %s', async (triggerType, text) => {
+    await open({ workflows: [], runs: [runFixture({ triggerType, launchedBy: null })] });
+
+    await waitFor(() => {
+      expect(runLinks()).toHaveLength(1);
+    });
+    expect(runLinks().map(itemOf)[0]).toHaveTextContent(text);
   });
 
   it('shows older ones', async () => {
