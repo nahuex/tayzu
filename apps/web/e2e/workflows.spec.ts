@@ -39,6 +39,7 @@ import {
   isSignedWith,
   launch,
   openDetails,
+  openJson,
   openRejection,
   stepOf,
   submitDefinition,
@@ -144,7 +145,7 @@ test.describe('a member and an administrator', () => {
     await expectRunState(page, 'Waiting');
     await expect(page.getByText(`Started by ${member.name}`, { exact: true })).toBeVisible();
     await expect(stepOf(page, 'Build it')).toContainText('Waiting for a report');
-    await expect(stepOf(page, 'Record it')).toHaveCount(0);
+    await expect(stepOf(page, 'Record it')).toContainText('Not started');
 
     // The receiver got it once, with the secret and a signature that covers each byte.
     const requests = await receivedAt(jobPath);
@@ -472,7 +473,7 @@ test.describe('two members and an administrator', () => {
     await page.goto(badRun);
     await expectRunState(page, 'Succeeded');
     await expect(answers).toContainText(`${otherMember.name} chose Reject`);
-    await expect(stepOf(page, 'Publish it')).toHaveCount(0);
+    await expect(stepOf(page, 'Publish it')).toContainText('Not done');
 
     await page.goto(goodRun);
     await expectRunState(page, 'Succeeded');
@@ -556,6 +557,7 @@ test('A definition with an error', async ({ page, seed, guard }) => {
   );
   const line = text.split('\n').findIndex((one) => one.includes('"KAFKA"')) + 1;
   await page.goto(NEW_WORKFLOW_PATH);
+  await openJson(page);
 
   // What is not JSON is not sent.
   const unreadable = text.replace('"KAFKA"', 'KAFKA');

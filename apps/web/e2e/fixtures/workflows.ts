@@ -185,7 +185,13 @@ export function definitionArea(page: Page): Locator {
   return page.getByRole('textbox', { name: 'Definition (JSON)', exact: true });
 }
 
-/** Writes `text` in the open `/new-workflow` and presses "Create". */
+/** Shows the definition of a workflow as JSON: the page begins with its steps (008 design D1). */
+export async function openJson(page: Page): Promise<void> {
+  await page.getByRole('tab', { name: 'JSON', exact: true }).click();
+  await expect(definitionArea(page)).toBeVisible();
+}
+
+/** Writes `text` in the open area and presses "Create". */
 export async function submitDefinition(page: Page, text: string): Promise<void> {
   await definitionArea(page).fill(text);
   await page.getByRole('button', { name: 'Create', exact: true }).click();
@@ -205,8 +211,41 @@ async function expectWorkflowPage(page: Page, definition: Definition): Promise<v
 /** Creates the workflow in `/new-workflow`, which goes to its page. */
 export async function createWorkflow(page: Page, definition: Definition): Promise<void> {
   await page.goto(NEW_WORKFLOW_PATH);
+  await openJson(page);
   await submitDefinition(page, definitionText(definition));
   await expectWorkflowPage(page, definition);
+}
+
+// ---------------------------------------------------------------------------
+// The steps of a definition (008 task 6.1)
+// ---------------------------------------------------------------------------
+
+/** What the drawing has. It is not in the accessibility tree: the list beside it says the same. */
+export function drawnSteps(page: Page): Locator {
+  return page.locator('.react-flow__node');
+}
+
+/** The drawing is a chunk of its own, and it is not there at the width of a phone. */
+export async function expectDrawn(page: Page, count: number): Promise<void> {
+  await expect(drawnSteps(page)).toHaveCount(count);
+}
+
+/** The button of a step in the list of the editor. */
+export function stepButton(page: Page, title: string): Locator {
+  return page
+    .getByRole('list', { name: 'Steps of the workflow', exact: true })
+    .getByRole('button', { name: title, exact: true });
+}
+
+export function stepPanel(page: Page, title: string): Locator {
+  return page.getByRole('region', { name: title, exact: true });
+}
+
+export async function openStep(page: Page, title: string): Promise<Locator> {
+  await stepButton(page, title).click();
+  const panel = stepPanel(page, title);
+  await expect(panel).toBeVisible();
+  return panel;
 }
 
 /** Presses "Run", and gives the path of the page of the run that starts. */
@@ -487,6 +526,10 @@ export async function tourWorkflows(page: Page, seed: E2eSeed, check: Checkpoint
   await checkPage('workflow secrets');
 
   await page.goto(NEW_WORKFLOW_PATH);
+  await openStep(page, 'Form');
+  await expectDrawn(page, 1);
+  await checkPage('new workflow, a step');
+  await openJson(page);
   await submitDefinition(page, '{\n  "identifier": oops\n}');
   await expect(main.getByRole('alert')).toHaveText('Line 2: this is not valid JSON.');
   await checkPage('new workflow, an error');
@@ -505,8 +548,10 @@ export async function tourWorkflows(page: Page, seed: E2eSeed, check: Checkpoint
   const choosingShelf = await openReference(page, 'Shelves');
   await choosingShelf.getByRole('option').first().click();
   await expect(page.getByRole('list', { name: 'Shelves', exact: true })).toBeVisible();
-  await expect(definitionArea(page)).toBeVisible();
+  await expect(stepButton(page, 'Record the harbor')).toBeVisible();
   await checkPage('workflow, every type of input');
+  await openStep(page, 'Check the name');
+  await checkPage('workflow, a step with ways');
 
   await main.getByLabel('Name (required)', { exact: true }).fill('Harbor of the north');
   await launch(page);
