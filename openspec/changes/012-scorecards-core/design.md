@@ -214,8 +214,10 @@ every table; the application role reads and writes it, and the purge role delete
 
 ## Risks and trade-offs
 
-- With more than about 100,000 entities in one blueprint and a scorecard at its limits, `summary` can pass the 3 seconds. Then
-  the page says that there are too many. Storing totals is for when somebody has them.
+- `summary`, as it was built, on the same 100,000 entities: 1.7 s with 20 rules about properties, and 3.7 s with 5 more
+  conditions about relations and a filter. At all the limits of D1 it takes 10 s, so it passes its 3 seconds from about 30,000
+  entities on. A filter by that scorecard takes 4 s. Then the page says that there are too many. Storing totals is for when
+  somebody has them. The levels of a page take 0.04 s, and 0.4 s with ten scorecards at their limits.
 - `levels` adds one request for each page of the table, only when the blueprint has scorecards.
 
 ## Tickets

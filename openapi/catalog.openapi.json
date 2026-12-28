@@ -5150,6 +5150,102 @@
         }
       }
     },
+    "/v1/blueprints/{blueprint}/entities/scorecards": {
+      "post": {
+        "operationId": "scorecards.levels",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "entities": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  }
+                },
+                "required": [
+                  "entities"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "entity": {
+                            "type": "string"
+                          },
+                          "levels": {
+                            "items": {
+                              "properties": {
+                                "level": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "scorecard": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "scorecard",
+                                "level"
+                              ],
+                              "type": "object"
+                            },
+                            "readOnly": true,
+                            "type": "array"
+                          }
+                        },
+                        "required": [
+                          "entity",
+                          "levels"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/v1/blueprints/{blueprint}/entities/search": {
       "post": {
         "operationId": "entities.query",
@@ -6242,6 +6338,155 @@
         }
       }
     },
+    "/v1/blueprints/{blueprint}/entities/{entity}/scorecards": {
+      "get": {
+        "operationId": "scorecards.ofEntity",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "filterCanBeChecked": {
+                            "type": "boolean"
+                          },
+                          "level": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "levels": {
+                            "items": {
+                              "properties": {
+                                "color": {
+                                  "enum": [
+                                    "blue",
+                                    "turquoise",
+                                    "orange",
+                                    "purple",
+                                    "pink",
+                                    "yellow",
+                                    "green",
+                                    "red",
+                                    "gold",
+                                    "silver",
+                                    "paleBlue",
+                                    "darkGray",
+                                    "lightGray",
+                                    "bronze",
+                                    "lime",
+                                    "olive",
+                                    "brown"
+                                  ],
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "title",
+                                "color"
+                              ],
+                              "type": "object"
+                            },
+                            "readOnly": true,
+                            "type": "array"
+                          },
+                          "rules": {
+                            "items": {
+                              "properties": {
+                                "description": {
+                                  "type": "string"
+                                },
+                                "identifier": {
+                                  "type": "string"
+                                },
+                                "level": {
+                                  "type": "string"
+                                },
+                                "result": {
+                                  "enum": [
+                                    "passed",
+                                    "notPassed",
+                                    "cannotBeChecked"
+                                  ],
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "identifier",
+                                "title",
+                                "level",
+                                "result"
+                              ],
+                              "type": "object"
+                            },
+                            "readOnly": true,
+                            "type": "array"
+                          },
+                          "scorecard": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "scorecard",
+                          "title",
+                          "filterCanBeChecked",
+                          "level",
+                          "levels",
+                          "rules"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/v1/blueprints/{blueprint}/entities/{entity}/status": {
       "put": {
         "operationId": "entities.writeStatus",
@@ -6947,6 +7192,988 @@
         }
       }
     },
+    "/v1/blueprints/{blueprint}/scorecards": {
+      "post": {
+        "operationId": "scorecards.create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {},
+                "properties": {
+                  "filter": {},
+                  "identifier": {},
+                  "levels": {},
+                  "rules": {},
+                  "title": {}
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "blueprint": {
+                      "type": "string"
+                    },
+                    "canUpdate": {
+                      "type": "boolean"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "createdBy": {
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "enum": [
+                            "user",
+                            "agent",
+                            "integration",
+                            "system",
+                            "workflow"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "id"
+                      ],
+                      "type": "object"
+                    },
+                    "filter": {
+                      "properties": {
+                        "combinator": {
+                          "enum": [
+                            "and",
+                            "or"
+                          ],
+                          "type": "string"
+                        },
+                        "conditions": {
+                          "items": {
+                            "properties": {
+                              "operator": {
+                                "type": "string"
+                              },
+                              "property": {
+                                "type": "string"
+                              },
+                              "relation": {
+                                "type": "string"
+                              },
+                              "value": {}
+                            },
+                            "required": [
+                              "operator"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "combinator",
+                        "conditions"
+                      ],
+                      "type": "object"
+                    },
+                    "identifier": {
+                      "type": "string"
+                    },
+                    "levels": {
+                      "items": {
+                        "properties": {
+                          "color": {
+                            "enum": [
+                              "blue",
+                              "turquoise",
+                              "orange",
+                              "purple",
+                              "pink",
+                              "yellow",
+                              "green",
+                              "red",
+                              "gold",
+                              "silver",
+                              "paleBlue",
+                              "darkGray",
+                              "lightGray",
+                              "bronze",
+                              "lime",
+                              "olive",
+                              "brown"
+                            ],
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "color"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    },
+                    "rules": {
+                      "items": {
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "identifier": {
+                            "type": "string"
+                          },
+                          "level": {
+                            "type": "string"
+                          },
+                          "query": {
+                            "properties": {
+                              "combinator": {
+                                "enum": [
+                                  "and",
+                                  "or"
+                                ],
+                                "type": "string"
+                              },
+                              "conditions": {
+                                "items": {
+                                  "properties": {
+                                    "operator": {
+                                      "type": "string"
+                                    },
+                                    "property": {
+                                      "type": "string"
+                                    },
+                                    "relation": {
+                                      "type": "string"
+                                    },
+                                    "value": {}
+                                  },
+                                  "required": [
+                                    "operator"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "combinator",
+                              "conditions"
+                            ],
+                            "type": "object"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "identifier",
+                          "title",
+                          "level",
+                          "query"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    },
+                    "updatedBy": {
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "enum": [
+                            "user",
+                            "agent",
+                            "integration",
+                            "system",
+                            "workflow"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "id"
+                      ],
+                      "type": "object"
+                    },
+                    "version": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "blueprint",
+                    "identifier",
+                    "title",
+                    "levels",
+                    "rules",
+                    "version",
+                    "createdAt",
+                    "createdBy",
+                    "updatedAt",
+                    "updatedBy",
+                    "canUpdate"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/blueprints/{blueprint}/scorecards/{scorecard}": {
+      "delete": {
+        "operationId": "scorecards.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scorecard",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "not": {}
+                    },
+                    {
+                      "not": {}
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      },
+      "get": {
+        "operationId": "scorecards.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scorecard",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "blueprint": {
+                      "type": "string"
+                    },
+                    "canUpdate": {
+                      "type": "boolean"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "createdBy": {
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "enum": [
+                            "user",
+                            "agent",
+                            "integration",
+                            "system",
+                            "workflow"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "id"
+                      ],
+                      "type": "object"
+                    },
+                    "filter": {
+                      "properties": {
+                        "combinator": {
+                          "enum": [
+                            "and",
+                            "or"
+                          ],
+                          "type": "string"
+                        },
+                        "conditions": {
+                          "items": {
+                            "properties": {
+                              "operator": {
+                                "type": "string"
+                              },
+                              "property": {
+                                "type": "string"
+                              },
+                              "relation": {
+                                "type": "string"
+                              },
+                              "value": {}
+                            },
+                            "required": [
+                              "operator"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "combinator",
+                        "conditions"
+                      ],
+                      "type": "object"
+                    },
+                    "identifier": {
+                      "type": "string"
+                    },
+                    "levels": {
+                      "items": {
+                        "properties": {
+                          "color": {
+                            "enum": [
+                              "blue",
+                              "turquoise",
+                              "orange",
+                              "purple",
+                              "pink",
+                              "yellow",
+                              "green",
+                              "red",
+                              "gold",
+                              "silver",
+                              "paleBlue",
+                              "darkGray",
+                              "lightGray",
+                              "bronze",
+                              "lime",
+                              "olive",
+                              "brown"
+                            ],
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "color"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    },
+                    "rules": {
+                      "items": {
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "identifier": {
+                            "type": "string"
+                          },
+                          "level": {
+                            "type": "string"
+                          },
+                          "query": {
+                            "properties": {
+                              "combinator": {
+                                "enum": [
+                                  "and",
+                                  "or"
+                                ],
+                                "type": "string"
+                              },
+                              "conditions": {
+                                "items": {
+                                  "properties": {
+                                    "operator": {
+                                      "type": "string"
+                                    },
+                                    "property": {
+                                      "type": "string"
+                                    },
+                                    "relation": {
+                                      "type": "string"
+                                    },
+                                    "value": {}
+                                  },
+                                  "required": [
+                                    "operator"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "combinator",
+                              "conditions"
+                            ],
+                            "type": "object"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "identifier",
+                          "title",
+                          "level",
+                          "query"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    },
+                    "updatedBy": {
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "enum": [
+                            "user",
+                            "agent",
+                            "integration",
+                            "system",
+                            "workflow"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "id"
+                      ],
+                      "type": "object"
+                    },
+                    "version": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "blueprint",
+                    "identifier",
+                    "title",
+                    "levels",
+                    "rules",
+                    "version",
+                    "createdAt",
+                    "createdBy",
+                    "updatedAt",
+                    "updatedBy",
+                    "canUpdate"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      },
+      "put": {
+        "operationId": "scorecards.update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scorecard",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": {},
+                "properties": {
+                  "expectedVersion": {
+                    "maximum": 9007199254740991,
+                    "minimum": -9007199254740991,
+                    "type": "integer"
+                  },
+                  "filter": {},
+                  "identifier": {},
+                  "levels": {},
+                  "rules": {},
+                  "title": {}
+                },
+                "required": [
+                  "expectedVersion"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "blueprint": {
+                      "type": "string"
+                    },
+                    "canUpdate": {
+                      "type": "boolean"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    },
+                    "createdBy": {
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "enum": [
+                            "user",
+                            "agent",
+                            "integration",
+                            "system",
+                            "workflow"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "id"
+                      ],
+                      "type": "object"
+                    },
+                    "filter": {
+                      "properties": {
+                        "combinator": {
+                          "enum": [
+                            "and",
+                            "or"
+                          ],
+                          "type": "string"
+                        },
+                        "conditions": {
+                          "items": {
+                            "properties": {
+                              "operator": {
+                                "type": "string"
+                              },
+                              "property": {
+                                "type": "string"
+                              },
+                              "relation": {
+                                "type": "string"
+                              },
+                              "value": {}
+                            },
+                            "required": [
+                              "operator"
+                            ],
+                            "type": "object"
+                          },
+                          "type": "array"
+                        }
+                      },
+                      "required": [
+                        "combinator",
+                        "conditions"
+                      ],
+                      "type": "object"
+                    },
+                    "identifier": {
+                      "type": "string"
+                    },
+                    "levels": {
+                      "items": {
+                        "properties": {
+                          "color": {
+                            "enum": [
+                              "blue",
+                              "turquoise",
+                              "orange",
+                              "purple",
+                              "pink",
+                              "yellow",
+                              "green",
+                              "red",
+                              "gold",
+                              "silver",
+                              "paleBlue",
+                              "darkGray",
+                              "lightGray",
+                              "bronze",
+                              "lime",
+                              "olive",
+                              "brown"
+                            ],
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "color"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    },
+                    "rules": {
+                      "items": {
+                        "properties": {
+                          "description": {
+                            "type": "string"
+                          },
+                          "identifier": {
+                            "type": "string"
+                          },
+                          "level": {
+                            "type": "string"
+                          },
+                          "query": {
+                            "properties": {
+                              "combinator": {
+                                "enum": [
+                                  "and",
+                                  "or"
+                                ],
+                                "type": "string"
+                              },
+                              "conditions": {
+                                "items": {
+                                  "properties": {
+                                    "operator": {
+                                      "type": "string"
+                                    },
+                                    "property": {
+                                      "type": "string"
+                                    },
+                                    "relation": {
+                                      "type": "string"
+                                    },
+                                    "value": {}
+                                  },
+                                  "required": [
+                                    "operator"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "combinator",
+                              "conditions"
+                            ],
+                            "type": "object"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "identifier",
+                          "title",
+                          "level",
+                          "query"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "string"
+                    },
+                    "updatedBy": {
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "enum": [
+                            "user",
+                            "agent",
+                            "integration",
+                            "system",
+                            "workflow"
+                          ],
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "type",
+                        "id"
+                      ],
+                      "type": "object"
+                    },
+                    "version": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "blueprint",
+                    "identifier",
+                    "title",
+                    "levels",
+                    "rules",
+                    "version",
+                    "createdAt",
+                    "createdBy",
+                    "updatedAt",
+                    "updatedBy",
+                    "canUpdate"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/blueprints/{blueprint}/scorecards/{scorecard}/summary": {
+      "get": {
+        "operationId": "scorecards.summary",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "scorecard",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "blueprint": {
+                      "type": "string"
+                    },
+                    "filterCanBeChecked": {
+                      "type": "boolean"
+                    },
+                    "identifier": {
+                      "type": "string"
+                    },
+                    "levels": {
+                      "items": {
+                        "properties": {
+                          "color": {
+                            "enum": [
+                              "blue",
+                              "turquoise",
+                              "orange",
+                              "purple",
+                              "pink",
+                              "yellow",
+                              "green",
+                              "red",
+                              "gold",
+                              "silver",
+                              "paleBlue",
+                              "darkGray",
+                              "lightGray",
+                              "bronze",
+                              "lime",
+                              "olive",
+                              "brown"
+                            ],
+                            "type": "string"
+                          },
+                          "count": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "color",
+                          "count"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    },
+                    "rules": {
+                      "items": {
+                        "properties": {
+                          "canBeChecked": {
+                            "type": "boolean"
+                          },
+                          "identifier": {
+                            "type": "string"
+                          },
+                          "level": {
+                            "type": "string"
+                          },
+                          "passed": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "identifier",
+                          "title",
+                          "level",
+                          "canBeChecked",
+                          "passed"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "total": {
+                      "maximum": 9007199254740991,
+                      "minimum": -9007199254740991,
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "blueprint",
+                    "identifier",
+                    "title",
+                    "filterCanBeChecked",
+                    "total",
+                    "levels",
+                    "rules"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/v1/blueprints/{blueprint}/views": {
       "get": {
         "operationId": "views.list",
@@ -7280,6 +8507,144 @@
                     "createdAt",
                     "updatedAt",
                     "canUpdate"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/scorecards": {
+      "get": {
+        "operationId": "scorecards.list",
+        "parameters": [
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "blueprint",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "pageSize",
+            "schema": {
+              "maximum": 9007199254740991,
+              "minimum": -9007199254740991,
+              "type": "integer"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "canCreate": {
+                      "type": "boolean"
+                    },
+                    "cursor": {
+                      "type": "string"
+                    },
+                    "items": {
+                      "items": {
+                        "properties": {
+                          "blueprint": {
+                            "type": "string"
+                          },
+                          "identifier": {
+                            "type": "string"
+                          },
+                          "levels": {
+                            "items": {
+                              "properties": {
+                                "color": {
+                                  "enum": [
+                                    "blue",
+                                    "turquoise",
+                                    "orange",
+                                    "purple",
+                                    "pink",
+                                    "yellow",
+                                    "green",
+                                    "red",
+                                    "gold",
+                                    "silver",
+                                    "paleBlue",
+                                    "darkGray",
+                                    "lightGray",
+                                    "bronze",
+                                    "lime",
+                                    "olive",
+                                    "brown"
+                                  ],
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "title",
+                                "color"
+                              ],
+                              "type": "object"
+                            },
+                            "readOnly": true,
+                            "type": "array"
+                          },
+                          "ruleCount": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "updatedAt": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "blueprint",
+                          "identifier",
+                          "title",
+                          "levels",
+                          "ruleCount",
+                          "version",
+                          "updatedAt"
+                        ],
+                        "type": "object"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "canCreate"
                   ],
                   "type": "object"
                 }
