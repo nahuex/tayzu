@@ -5,7 +5,11 @@
   "nav": {
     "catalog": "Catálogo",
     "automation": "Automatización",
-    "workflows": "Workflows"
+    "workflows": "Workflows",
+    "waiting_one": "{{count}} espera tu respuesta",
+    "waiting_many": "{{count}} esperan tu respuesta",
+    "waiting_other": "{{count}} esperan tu respuesta",
+    "waitingMore": "{{count}} o más esperan tu respuesta"
   },
   "search": {
     "open": "Buscar"

@@ -20,6 +20,7 @@ import {
   createWorkflowsServer,
   nodeFixture,
   runFixture,
+  waitingFixture,
 } from '../__fixtures__/workflows-server.js';
 
 const loaded = vi.hoisted(() => vi.fn());
@@ -106,10 +107,11 @@ it('launches with only the keyboard, and the focus goes back when a dialog close
 });
 
 it.each([
-  [LIST_PATH, ['Recent runs', 'New workflow', 'Failed']],
+  [LIST_PATH, ['Waiting for you', 'Recent runs', 'New workflow', 'Failed']],
   [WORKFLOW_PATH, ['Runs', 'Definition', 'Save', 'Run', 'Delete']],
   [NEW_PATH, ['Create']],
   [RUN_PATH, ['Steps', 'Inputs', 'Output', 'Send a request', 'Started by a schedule']],
+  [RUN_PATH, ['Ask people', 'Who can answer', 'The run that called it']],
   [SECRETS_PATH, ['Add a secret', 'Signature', 'Create the key']],
 ])('%s is in Spanish for a Spanish user', async (path, english) => {
   window.localStorage.setItem('tayzu.locale', 'es');
@@ -118,9 +120,23 @@ it.each([
     reason: 'timeout',
     triggerType: 'schedule',
     launchedBy: null,
-    nodes: [nodeFixture({ state: 'failed', reason: 'timeout' })],
+    calledBy: 'run-0',
+    nodes: [
+      nodeFixture({ state: 'failed', reason: 'timeout' }),
+      nodeFixture({
+        node: 'approval',
+        type: 'INPUT',
+        asks: {
+          description: 'It goes to production.',
+          buttons: [],
+          responders: { roles: ['admin'], users: [], teams: [] },
+          allowLauncher: false,
+        },
+      }),
+    ],
   });
-  await renderCatalogApp(path, createWorkflowsServer({ runs: [run] }));
+  const waiting = [waitingFixture()];
+  await renderCatalogApp(path, createWorkflowsServer({ runs: [run], waiting }));
   await screen.findByRole('main');
   await main().findByRole('heading', { level: 1 });
 
@@ -135,4 +151,24 @@ it.each([
       ).toBe(true);
     }
   });
+});
+
+// 055 task 7.3.
+it('Somebody approves in Spanish', async () => {
+  window.localStorage.setItem('tayzu.locale', 'es');
+  const user = userEvent.setup();
+  const waiting = [waitingFixture()];
+  await renderCatalogApp(LIST_PATH, createWorkflowsServer({ role: 'member', waiting }));
+
+  await user.click(await screen.findByRole('button', { name: 'Approve' }));
+
+  const [saved] = inSpanish('Your answer was saved.');
+  await waitFor(() => {
+    expect(
+      main()
+        .getAllByRole('status')
+        .map(({ textContent }) => textContent),
+    ).toContain(saved);
+  });
+  expect(main().queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
 });

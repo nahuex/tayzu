@@ -178,6 +178,10 @@ const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
     coverage: 'deleted by step 1',
     reason: 'the outputs and the reports of a run (006 D13); named, never by the cascade',
   },
+  'tenant table public.workflow_response': {
+    coverage: 'deleted by step 1',
+    reason: 'the answers of people (055 D6); named, never by the cascade',
+  },
   'tenant table public.workflow_event_cursor': {
     coverage: 'deleted by step 1',
     reason: 'the last event seen (006 D13); no foreign key, so nothing cascades to it',

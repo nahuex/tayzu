@@ -6,7 +6,7 @@ import type { PoolClient } from './database.js';
 
 type Actor = CatalogContext['actor'];
 
-export type TriggerType = 'manual' | 'event' | 'schedule';
+export type TriggerType = 'manual' | 'event' | 'schedule' | 'workflow' | 'run';
 
 /** A workflow with the definition of its current version. */
 export interface WorkflowRow {
@@ -26,6 +26,8 @@ export interface TriggerRow {
   readonly type: TriggerType;
   readonly published: boolean;
   readonly blueprint_identifier: string | null;
+  /** Whose end it waits for. */
+  readonly source_workflow: string | null;
   /** A `bigint`, as text. */
   readonly after_seq: string | null;
   readonly next_at: Date | null;
@@ -159,7 +161,7 @@ export async function selectTriggers(
   workflowId: string,
 ): Promise<TriggerRow[]> {
   const { rows } = await client.query<TriggerRow>(
-    `select identifier, type, published, blueprint_identifier, after_seq, next_at
+    `select identifier, type, published, blueprint_identifier, source_workflow, after_seq, next_at
      from workflow_trigger where tenant_id = $1 and workflow_id = $2`,
     [tenantId, workflowId],
   );
@@ -178,10 +180,11 @@ export async function replaceTriggers(
   ]);
   await client.query(
     `insert into workflow_trigger (tenant_id, workflow_id, identifier, type, published,
-       blueprint_identifier, after_seq, next_at)
-     select $1, $2, t.identifier, t.type, t.published, t.blueprint_identifier, t.after_seq, t.next_at
+       blueprint_identifier, source_workflow, after_seq, next_at)
+     select $1, $2, t.identifier, t.type, t.published, t.blueprint_identifier, t.source_workflow,
+       t.after_seq, t.next_at
      from jsonb_to_recordset($3::jsonb) as t(identifier text, type text, published boolean,
-       blueprint_identifier text, after_seq bigint, next_at timestamptz)`,
+       blueprint_identifier text, source_workflow text, after_seq bigint, next_at timestamptz)`,
     [tenantId, workflowId, JSON.stringify(triggers)],
   );
 }
@@ -202,6 +205,43 @@ export async function deleteWorkflow(
   id: string,
 ): Promise<void> {
   await client.query('delete from workflow where tenant_id = $1 and id = $2', [tenantId, id]);
+}
+
+/** The workflows of `names`, each with its triggers that another workflow can call. */
+export async function selectCallableTriggers(
+  client: PoolClient,
+  tenantId: string,
+  names: readonly string[],
+): Promise<ReadonlyMap<string, readonly string[]>> {
+  const { rows } = await client.query<{ identifier: string; triggers: string[] }>(
+    `select w.identifier, array(
+       select n ->> 'identifier' from jsonb_array_elements(v.definition -> 'nodes') n
+       where n #>> '{config,type}' = 'WORKFLOW_TRIGGER') as triggers
+     from workflow w
+     join workflow_version v
+       on v.tenant_id = w.tenant_id and v.workflow_id = w.id and v.version = w.version
+     where w.tenant_id = $1 and w.identifier = any($2::text[])`,
+    [tenantId, names],
+  );
+  return new Map(rows.map(({ identifier, triggers }) => [identifier, triggers]));
+}
+
+/** Whether the current version of another workflow calls `identifier`, or waits for its end. */
+export async function isNamedByWorkflow(
+  client: PoolClient,
+  tenantId: string,
+  identifier: string,
+): Promise<boolean> {
+  const { rows } = await client.query<{ found: boolean }>(
+    `select exists (select 1 from workflow w
+       join workflow_version v
+         on v.tenant_id = w.tenant_id and v.workflow_id = w.id and v.version = w.version
+       where w.tenant_id = $1 and jsonb_path_exists(v.definition,
+         '$.nodes[*].config ? (@.workflowIdentifier == $name)',
+         jsonb_build_object('name', $2::text))) as found`,
+    [tenantId, identifier],
+  );
+  return rows[0]?.found === true;
 }
 
 /** Which of `names` are secrets of the tenant. */

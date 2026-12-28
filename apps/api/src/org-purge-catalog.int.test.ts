@@ -24,7 +24,7 @@
  *   | 'machine_credential_revocation'
  *   | 'catalog_blueprint_layout' | 'catalog_saved_view' | 'catalog_organization_appearance'
  *   | 'integration_event' | 'integration_entity' | 'integration_run' | 'integration'
- *   | 'workflow_node_run' | 'workflow_run' | 'workflow_trigger' | 'workflow_version' | 'workflow'
+ *   | 'workflow_response' | 'workflow_node_run' | 'workflow_run' | 'workflow_trigger' | 'workflow_version' | 'workflow'
  *   | 'workflow_event_cursor' | 'workflow_secret';
  * export interface PurgeCatalogOptions {
  *   // Failure seam (design "Failure seams ... after step 1"): awaited after the
@@ -43,7 +43,7 @@
  * ```
  *
  * Step 1 deletes the tenant's rows of the ten catalog tables, of the four of
- * the integrations (004 task 2.3, design D10) and of the seven of the workflows (006 task 2.3) in an order that respects the
+ * the integrations (004 task 2.3, design D10) and of the eight of the workflows (006 task 2.3, 055 task 2.1) in an order that respects the
  * `RESTRICT` foreign keys and `0021`'s policies, records `catalog_purged_at` on the
  * pending marker (and nothing else: `auth_purged_at` and `state = 'purged'` are
  * step 2's, Q161), is a no-op once recorded, and resumes after an interruption.
@@ -126,6 +126,7 @@ const RESTRICT_EDGES: readonly (readonly [TenantTable, TenantTable])[] = [
   ['catalog_entity_relation', 'catalog_relation_definition'],
   ['catalog_entity', 'catalog_blueprint'],
   ['catalog_relation_definition', 'catalog_blueprint'],
+  ['workflow_response', 'workflow_node_run'],
   ['workflow_node_run', 'workflow_run'],
   ['workflow_run', 'workflow_version'],
   ['workflow_trigger', 'workflow'],

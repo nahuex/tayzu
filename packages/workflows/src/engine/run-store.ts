@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { CatalogContext } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 
+import type { Asks } from '../definition/nodes.js';
 import type { WorkflowDefinition } from '../definition/parse.js';
 import type { Pool, PoolClient } from '../persistence/database.js';
 import type { NodeState } from '../persistence/runs-repository.js';
@@ -62,12 +63,15 @@ export interface NodeChange {
   readonly reason?: string;
   readonly request?: unknown;
   readonly deadline?: Date;
+  readonly asks?: Asks;
 }
 
 export interface RunEnd {
   readonly state: 'succeeded' | 'failed';
   readonly reason?: string;
   readonly failedNode?: string;
+  /** For the run that called it. */
+  readonly output?: unknown;
 }
 
 export interface RunStore {
@@ -80,8 +84,6 @@ export interface RunStore {
   finish(run: TakenRun, end: RunEnd): Promise<void>;
   /** Until a report arrives, or that time. One that already arrived puts the run in the queue. */
   wait(run: TakenRun, until: Date): Promise<void>;
-  /** The nodes that did not end, of a run that did. */
-  closeNodes(run: RunRef, reason: string): Promise<void>;
 }
 
 /** Another worker has the run, or it is gone. */
@@ -109,7 +111,8 @@ interface StoredRow {
 /** Null in place of what is absent: `jsonb` has no undefined. */
 const json = (value: unknown) => (value === undefined ? null : JSON.stringify(value));
 
-async function closeOpenNodes(
+/** The nodes that did not end, of a run that did. */
+export async function closeOpenNodes(
   client: PoolClient,
   { tenantId, id }: RunRef,
   reason: string,
@@ -125,15 +128,16 @@ async function closeOpenNodes(
 async function endRun(
   client: PoolClient,
   run: TakenRun,
-  { state, reason, failedNode }: RunEnd,
+  { state, reason, failedNode, output }: RunEnd,
   time: Date | undefined,
 ): Promise<void> {
   await closeOpenNodes(client, run, 'run_ended');
   await client.query(
     `update workflow_run set state = $3, reason = $4, failed_node = $5,
+       output = $7,
        finished_at = coalesce($6::timestamptz, now()), lease_id = null, lease_until = null
      where tenant_id = $1 and id = $2`,
-    [run.tenantId, run.id, state, reason, failedNode, time],
+    [run.tenantId, run.id, state, reason, failedNode, time, json(output)],
   );
 }
 
@@ -235,6 +239,7 @@ export function createRunStore({ pool, now }: RunStoreOptions): RunStore {
         await client.query(
           `update workflow_node_run set state = $3, output = $4, outlet = $5, reason = $6,
              request = coalesce($7, request), deadline = coalesce($8, deadline),
+             asks = coalesce($9, asks),
              report = case when $3 = 'waiting' then report end,
              finished_at = case when $3 = 'waiting' then null else now() end
            where tenant_id = $1 and id = $2`,
@@ -247,6 +252,7 @@ export function createRunStore({ pool, now }: RunStoreOptions): RunStore {
             change.reason,
             json(change.request),
             change.deadline,
+            json(change.asks),
           ],
         );
         if (end !== undefined) await endRun(client, run, end, now?.());
@@ -267,7 +273,5 @@ export function createRunStore({ pool, now }: RunStoreOptions): RunStore {
           [run.tenantId, run.id, until, now?.()],
         );
       }),
-
-    closeNodes: (run, reason) => inTenant(run, (client) => closeOpenNodes(client, run, reason)),
   };
 }

@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest';
 
 import { checkContract, generateOpenApiDocument, OPENAPI_DOCUMENT_PATH } from './contract.js';
 
-/** The table of design D12: operation, method, path and high risk. */
+/** The table of design D12, and the answers of 055 (design D2): operation, method, path and high risk. */
 const OPERATIONS = [
   ['workflows.list', 'get', '/v1/workflows', false],
   ['workflows.get', 'get', '/v1/workflows/{workflow}', false],
@@ -26,6 +26,8 @@ const OPERATIONS = [
   ['workflowSecrets.set', 'put', '/v1/workflow-secrets/{name}', true],
   ['workflowSecrets.delete', 'delete', '/v1/workflow-secrets/{name}', true],
   ['workflowSecrets.rotateSigningKey', 'post', '/v1/workflow-signing-key', true],
+  ['workflowInputs.list', 'get', '/v1/workflow-inputs', false],
+  ['workflowInputs.respond', 'post', '/v1/workflow-inputs/{request}/responses', false],
 ] as const;
 
 interface Parameter {
@@ -66,7 +68,7 @@ function writeDocument(document: unknown): string {
 }
 
 describe('the contract of the workflows (tasks 4.7 and 7.2, design D12)', () => {
-  it('has exactly the twelve operations, with their routes, methods and risk', async () => {
+  it('has exactly the fourteen operations, with their routes, methods and risk', async () => {
     const found = operationsOf(await generate()).map(({ path, method, operation }) => [
       operation.operationId,
       method,
@@ -98,6 +100,8 @@ describe('the contract of the workflows (tasks 4.7 and 7.2, design D12)', () => 
       'workflowSecrets.set': ['name', 'value'],
       'workflowSecrets.delete': ['name'],
       'workflowSecrets.rotateSigningKey': [],
+      'workflowInputs.list': [],
+      'workflowInputs.respond': ['button', 'inputs', 'request'],
     });
   });
 

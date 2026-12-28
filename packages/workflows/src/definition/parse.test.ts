@@ -225,10 +225,13 @@ describe('a definition (3.1)', () => {
 });
 
 describe('A node that is not supported (3.1)', () => {
-  it.each(['INPUT', 'AI', 'toString', 1])('refuses the type %j, and says so', (type) => {
-    const run = () => parseDefinition(having(`${CHECK}/type`, type));
-    expect(expectInvalid(run, `${CHECK}/type`)).toMatch(/not supported/i);
-  });
+  it.each(['INTEGRATION_ACTION', 'AI', 'toString', 1])(
+    'refuses the type %j, and says so',
+    (type) => {
+      const run = () => parseDefinition(having(`${CHECK}/type`, type));
+      expect(expectInvalid(run, `${CHECK}/type`)).toMatch(/not supported/i);
+    },
+  );
 
   it.each([
     '/unknown',
@@ -236,7 +239,6 @@ describe('A node that is not supported (3.1)', () => {
     '/connections/0/description',
     `${FORM}/unknown`,
     `${INPUTS}/unknown`,
-    `${FORM}/permissions/policy`,
     `${EVENT}/event/unknown`,
     `${EVENT}/condition/unknown`,
     `${SCHEDULE}/timezone`,
@@ -408,7 +410,7 @@ describe('Over a limit (3.1)', () => {
   });
 
   it('looks at the size before anything, then at the keys, then at the counts', () => {
-    const wrong = (input: Json) => changed(input, '/nodes/0/config/type', 'INPUT');
+    const wrong = (input: Json) => changed(input, '/nodes/0/config/type', 'AI');
     const unsafe = (input: Json) => changed(input, '/nodes/0/__proto__', 'x');
     expectOverLimit(() => parseDefinition(unsafe(wrong(sized(256 * 1024 + 1)))));
     expectInvalid(() => parseDefinition(unsafe(wrong(manyNodes(51)))), '/nodes/0/__proto__');

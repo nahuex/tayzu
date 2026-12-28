@@ -5,7 +5,7 @@ import { useMe } from '../app/use-me.js';
 import { currentLocale } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
 
-import type { RunSummary, WorkflowSummary } from './workflow-queries.js';
+import type { NodeRun, RunSummary, WorkflowSummary } from './workflow-queries.js';
 
 /** The text of a code of `group`, or `undefined`: the API can know one that this page does not. */
 function useLabelOf(group: 'reason' | 'step.type'): (code: string) => string | undefined {
@@ -26,17 +26,36 @@ export function useStepType(): (type: string) => string | undefined {
   return useLabelOf('step.type');
 }
 
+const WAITS_FOR: Readonly<Partial<Record<NodeRun['type'], 'answer' | 'run'>>> = {
+  INPUT: 'answer',
+  EXECUTE_WORKFLOW: 'run',
+};
+
+export function useStepState(): (step: NodeRun) => string {
+  const { t } = useTranslation('workflows');
+  return ({ state, type }) => {
+    const waitsFor = WAITS_FOR[type];
+    return state === 'waiting' && waitsFor !== undefined
+      ? t(`step.waitsFor.${waitsFor}`)
+      : t(`step.state.${state}`);
+  };
+}
+
 export function useDateText(): (moment: string) => string {
   const { i18n } = useTranslation('workflows');
   return (moment) => formatDate(moment, currentLocale(i18n));
 }
 
-/** The API gives the id of a person, and the app only knows the name of who is signed in. */
-export function usePersonName(): (person: { readonly id: string } | null) => string {
+/** The API does not give every name, and the app only knows the one of who is signed in. */
+export function usePersonName(): (
+  person: { readonly id: string; readonly name?: string | null } | null,
+) => string {
   const { t } = useTranslation('workflows');
   const me = useMe();
   return (person) =>
-    me !== undefined && person?.id === me.user.id ? me.user.name : t('someoneElse');
+    me !== undefined && person?.id === me.user.id
+      ? me.user.name
+      : (person?.name ?? t('someoneElse'));
 }
 
 /** Who or what started a run. */

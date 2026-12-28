@@ -1,7 +1,8 @@
 /**
  * `otel-smoke-check` of `@tayzu/workflows` (task 10.3 of 006-workflow-engine-core): what the worker
  * emits is what `./contract.ts` declares, one trace has a run, and no value of a tenant is in any
- * signal (design, "Observability contract"). The span of a report is tested in `apps/api`.
+ * signal (design, "Observability contract"). The span of a report is tested in `apps/api`. The end of
+ * a run and the answers of the people are of 055.
  *
  * Everything goes through `createWorkflowProcess`, with the real queue, catalog, Cerbos and jq, and a
  * local receiver. Each test has its own tenants and starts with nothing exported.
@@ -38,6 +39,7 @@ import {
   type RequestFailure,
   type SendRequest,
 } from '../nodes/send-request.js';
+import { createWorkflowInputService } from '../service/workflow-inputs.js';
 import { failingPool, HOUR, onEvent, onSchedule } from '../triggers/__fixtures__/trigger-world.js';
 import {
   hookThenWrite,
@@ -49,13 +51,18 @@ import { LOG_EVENTS, METRICS, SPANS } from './contract.js';
 const RUN = 'workflows.run.execute';
 const NODE = 'workflows.node';
 const EVENTS = 'workflows.events';
+const CONCLUDE = 'workflows.conclude';
+const RESPOND = 'workflowInputs.respond';
 const RUNS = 'tayzu.workflows.runs';
 const DURATION = 'tayzu.workflows.run.duration';
 const NODES = 'tayzu.workflows.nodes';
 const REQUESTS = 'tayzu.workflows.webhook.requests';
+const RESPONSES = 'tayzu.workflows.responses';
+const ANSWERED = 'catalog.security.workflow_input_answered';
 const QUEUE_AGE = 'tayzu.workflows.queue.age';
 const TENANT = 'tayzu.tenant.id';
 const RUN_ID = 'tayzu.workflow.run.id';
+const NODE_RUN_ID = 'tayzu.workflow.node_run.id';
 const TRIGGER_TYPE = 'tayzu.workflow.trigger_type';
 const NODE_TYPE = 'tayzu.workflow.node_type';
 const OUTCOME = 'tayzu.workflow.outcome';
@@ -151,6 +158,54 @@ function brokenFor(tenantId: string): ProcessWorld['entities'] {
   };
 }
 
+/** `form` leads to `ask`, where two members have to press the button `yes`. */
+const asking = (): Json =>
+  graph(
+    [
+      trigger('form'),
+      {
+        identifier: 'ask',
+        config: {
+          type: 'INPUT',
+          description: `${MARKER}-question`,
+          userInputs: {
+            properties: { why: { type: 'string', title: `${MARKER}-label` } },
+            buttons: [{ identifier: `${MARKER}-yes`, label: `${MARKER}-button` }],
+          },
+          outlets: [
+            { evaluationMethod: 'button', identifier: `${MARKER}-yes`, numOfResponders: 2 },
+          ],
+          responders: { roles: ['member'] },
+        },
+      },
+    ],
+    [link('form', 'ask')],
+  );
+
+/** Two members answer the run, that waits for them. Returns the attributes of their log events. */
+async function answerTwice({ tenantId, runId }: Target): Promise<Json[]> {
+  const inputs = createWorkflowInputService({ pool: world.db.app, authz: world.authz });
+  const request = String((await world.db.nodesOf(runId))['ask']?.['id']);
+  const answered: Json[] = [];
+  for (const id of ['member-1', 'member-2']) {
+    const member = {
+      tenantId,
+      actor: { type: 'user', id } as const,
+      principal: { roles: ['member'], teams: [] },
+    };
+    const input = { request, button: `${MARKER}-yes`, inputs: { why: `${MARKER}-answer` } };
+    expect(await inputs.respond(member, input)).toEqual({ decided: id === 'member-2' });
+    answered.push({
+      [TENANT]: tenantId,
+      'tayzu.actor.type': 'user',
+      'tayzu.actor.id': id,
+      [RUN_ID]: runId,
+      [NODE_RUN_ID]: request,
+    });
+  }
+  return answered;
+}
+
 /** Changes that an old run of the workflow `graph` made, the last one of a chain. */
 async function changeAtTheEndOfAChain(tenantId: string): Promise<void> {
   const target = await world.db.workflow({ tenantId, identifier: 'writer' });
@@ -188,6 +243,7 @@ describe('what a run emits is what the contract declares (10.3)', () => {
     const seconds = waited + (performance.now() - since) / 1000 + 1;
 
     expect(spans(RUN)).toEqual([runSpan(run, 'succeeded')]);
+    expect(spans(CONCLUDE)).toEqual([{ [TENANT]: run.tenantId, [OUTCOME]: 'concluded' }]);
     const each = ['condition succeeded', 'webhook succeeded', 'upsert_entity succeeded'];
     expect(nodes()).toEqual(each);
     expect(await savedNodes()).toEqual(Object.fromEntries(each.map((node) => [node, 1])));
@@ -369,6 +425,24 @@ describe('the requests of the webhooks (10.3)', () => {
   });
 });
 
+describe('the answers of the people (055)', () => {
+  it('each one counts and says who answered what, and nothing of what they wrote', async () => {
+    const run = await world.queued(asking());
+    const { stop } = await world.start();
+    await reaches(run.runId, 'waiting');
+    const answered = await answerTwice(run);
+    await reaches(run.runId, 'succeeded');
+    await stop();
+
+    expect(spans(RESPOND)).toHaveLength(2);
+    expect(await sumBy(RESPONSES, OUTCOME)).toEqual({ counted: 1, decided: 1 });
+    expect(logs(ANSWERED)).toEqual(answered);
+    expect(nodes()).toEqual(['input waiting', 'input succeeded']);
+    expect(await exportedText()).not.toContain(MARKER);
+    await expectOnlyDeclared();
+  });
+});
+
 describe('one trace for a run (10.3)', () => {
   it('has the launch, each time that a worker takes it, and its nodes', async () => {
     const tenantId = await world.tenant();
@@ -514,24 +588,29 @@ describe('the age of the queues (10.3)', () => {
   });
 });
 
-it('all of it together: every signal of the worker, and no other', async () => {
+it('all of it together: every signal of the worker and of an answer, and no other', async () => {
   const [late, chained] = [await world.tenant(), await world.tenant()];
   for (const tenantId of [late, chained]) await world.publish(tenantId, [onEvent('changed')]);
   await world.seedChanges(late, { occurredAt: ago(48 * 60) });
   await changeAtTheEndOfAChain(chained);
   const refused = await world.queued(chain(webhook('hook')));
   const broken = await world.queued(chain(entity('write')));
+  const asked = await world.queued(asking());
   const { stop } = await world.start({
     entities: brokenFor(broken.tenantId),
     send: world.sendsTo(PRIVATE_ADDRESS),
   });
   await reaches(refused.runId, 'failed');
   await reaches(broken.runId, 'failed');
+  await reaches(asked.runId, 'waiting');
+  await answerTwice(asked);
+  await reaches(asked.runId, 'succeeded');
 
-  const ofApi = /^catalog\.security\.workflow_(?!address_refused)|^workflows\.callback_rejected$/;
+  const ofApi =
+    /^catalog\.security\.workflow_(?!address_refused|input_answered)|^workflows\.callback_rejected$/;
   await eventually(async () => {
     expect(await exportedNames()).toEqual({
-      spans: SPANS.filter(({ kind }) => kind === 'worker')
+      spans: SPANS.filter(({ name, kind }) => kind === 'worker' || name === RESPOND)
         .map(({ name }) => name)
         .sort(),
       metrics: METRICS.map(({ name }) => name).sort(),

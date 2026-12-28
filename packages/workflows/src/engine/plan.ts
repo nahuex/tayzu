@@ -1,11 +1,12 @@
 /** What a run executes next (006 design D3). It only looks at the graph and at what ended. */
 import type { Connection } from '../definition/graph.js';
+import type { NodeType } from '../definition/nodes.js';
 import type { WorkflowDefinition } from '../definition/parse.js';
 
 export type NodeProgress =
   /** It started, and it did not end or it waits. */
   | { readonly state: 'open' }
-  /** It ended and the run goes on. A condition with no `outlet` matched none. */
+  /** It ended and the run goes on. With no `outlet`, a condition matched none and nobody answered. */
   | { readonly state: 'done'; readonly outlet?: string };
 
 export interface RunPlan {
@@ -18,6 +19,8 @@ export interface RunPlan {
 /** `skipped`: every path to it was decided, and none was followed. */
 type Decision = 'followed' | 'not_followed' | 'undecided';
 type Fate = 'done' | 'open' | 'ready' | 'skipped' | 'pending';
+
+const WITH_OUTLETS: readonly (NodeType | undefined)[] = ['CONDITION', 'INPUT'];
 
 export function planRun(
   { nodes, connections }: WorkflowDefinition,
@@ -32,7 +35,7 @@ export function planRun(
     const fate = fateOf(source);
     if (fate === 'skipped') return 'not_followed';
     if (fate !== 'done') return 'undecided';
-    if (types.get(source) !== 'CONDITION') return 'followed';
+    if (!WITH_OUTLETS.includes(types.get(source))) return 'followed';
     const ended = progress.get(source);
     const chosen = ended?.state === 'done' ? ended.outlet : undefined;
     const isChosen = fallback ? chosen === undefined : chosen === outlet;

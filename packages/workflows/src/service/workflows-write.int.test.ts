@@ -135,7 +135,10 @@ describe('creating a workflow (task 4.1)', () => {
       schema: {
         properties: {
           description: { type: 'string' },
-          triggers: { type: 'array', items: { enum: ['manual', 'event', 'schedule'] } },
+          triggers: {
+            type: 'array',
+            items: { enum: ['manual', 'event', 'schedule', 'workflow', 'run'] },
+          },
         },
       },
       relations: { ownerTeam: { target: '_team', required: false } },
@@ -185,7 +188,7 @@ describe('creating a workflow (task 4.1)', () => {
     });
 
     it.each([
-      ['A node that is not supported', '/nodes/1/config/type', 'INPUT'],
+      ['A node that is not supported', '/nodes/1/config/type', 'INTEGRATION_ACTION'],
       ['An expression that does not compile', '/nodes/1/config/outlets/0/expression', '.a |'],
       ['the blueprint of an action', '/nodes/3/config/blueprintIdentifier', MARKER],
       ['the blueprint of an event', `${EVENT}/event/blueprintIdentifier`, MARKER],

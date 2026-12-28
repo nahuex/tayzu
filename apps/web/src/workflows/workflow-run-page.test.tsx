@@ -1,6 +1,7 @@
 /**
  * `/workflow-runs/$run` (006 task 11.2, design D14; delta spec catalog-ui-core, "Launch and follow"
- * and "A run that failed").
+ * and "A run that failed"). The people that a run asks and the runs that it calls are of 055 task
+ * 7.4 (design D8; delta spec catalog-ui-core, "The answers of a run").
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,6 +22,7 @@ import {
   runFixture,
   triggerFixture,
   workflowFixture,
+  type NodeFixture,
   type RunFixture,
 } from '../__fixtures__/workflows-server.js';
 import { formatDate } from '../lib/format.js';
@@ -103,7 +105,7 @@ describe('Launch and follow', () => {
       nodes: [check, nodeFixture({ state: 'waiting', finishedAt: null })],
     });
     await pass(6);
-    expect(live).toHaveTextContent('Waiting for a report');
+    expect(live).toHaveTextContent(/^Waiting$/);
     expect(step('Notify')).toHaveTextContent('Waiting for a report');
 
     const nodes = [check, nodeFixture()];
@@ -203,21 +205,26 @@ describe('A run that failed', () => {
       'expression_failed',
       'expression_timeout',
       'http_status',
+      'input_invalid',
       'internal_error',
       'interrupted',
       'output_invalid',
       'output_too_large',
+      'queue_full',
       'reported_failure',
       'request_failed',
       'request_invalid',
       'request_timeout',
       'request_too_large',
       'response_too_large',
+      'run_ended',
       'secret_not_found',
       'secret_not_opened',
       'target_not_found',
       'timeout',
       'worker_died',
+      'workflow_failed',
+      'workflow_not_available',
     ];
     const reasons = [...known, 'something_new'];
     await open({
@@ -242,6 +249,154 @@ describe('A run that failed', () => {
   });
 });
 
+// 055 design D8.
+describe('A run that asks people and calls other workflows', () => {
+  const ANA = { type: 'user', id: 'u_2', name: 'Ana Alba' };
+  const ANSWERED = '2026-11-02T09:30:00.000Z';
+  const UNKNOWN = 'A program started this. Tayzu does not know who asked for it.';
+
+  const asks = (change: Partial<NonNullable<NodeFixture['asks']>> = {}) => ({
+    description: 'It goes to production.',
+    buttons: [
+      { identifier: 'approve', label: 'Approve it', variant: 'primary' as const },
+      { identifier: 'reject', label: 'Reject it', variant: 'danger' as const },
+    ],
+    responders: { roles: ['admin'], users: ['ana@example.com'], teams: ['payments'] },
+    allowLauncher: false,
+    ...change,
+  });
+  const askNode = (change: Partial<NodeFixture> = {}): NodeFixture =>
+    nodeFixture({ node: 'approval', title: 'Approval', type: 'INPUT', asks: asks(), ...change });
+  const callNode = (change: Partial<NodeFixture> = {}): NodeFixture =>
+    nodeFixture({ node: 'call', title: 'Call', type: 'EXECUTE_WORKFLOW', ...change });
+
+  const answersOf = (item: HTMLElement): readonly HTMLElement[] =>
+    within(within(item).getByRole('list', { name: 'Answers' })).getAllByRole('listitem');
+
+  /** What `Who can answer` says. */
+  function respondersOf(item: HTMLElement): HTMLElement {
+    const term = within(item).getByText('Who can answer', { selector: 'dl dt' });
+    const said = term.parentElement?.querySelector('dd');
+    if (!(said instanceof HTMLElement)) throw new Error('Nothing says who can answer');
+    return said;
+  }
+
+  it('The answers of a run: who answered, with what and when, and the runs that it called', async () => {
+    await open({
+      calledBy: 'run-0',
+      nodes: [
+        askNode({
+          responses: [
+            {
+              button: 'approve',
+              inputs: { note: 'Looks good' },
+              responder: ANA,
+              respondedAt: ANSWERED,
+            },
+            {
+              button: 'reject',
+              inputs: {},
+              responder: { type: 'user', id: 'u_1', name: 'Mia Moreno' },
+              respondedAt: TIME,
+            },
+            {
+              button: 'approve',
+              inputs: null,
+              responder: { type: 'user', id: 'u_9', name: null },
+              respondedAt: TIME,
+            },
+          ],
+        }),
+        callNode({ calledRun: 'run-9' }),
+      ],
+    });
+
+    const answers = answersOf(step('Approval'));
+    expect(answers).toHaveLength(3);
+    const [ana, mia, gone] = answers as [HTMLElement, HTMLElement, HTMLElement];
+    expect(ana).toHaveTextContent('Ana Alba chose Approve it');
+    expect(ana).toHaveTextContent(formatDate(ANSWERED, 'en'));
+    expect(ana.querySelector('time')).toHaveAttribute('datetime', ANSWERED);
+    const values = detailsOf(ana, 'Values');
+    expect(values.open).toBe(false);
+    expect(values.textContent).toContain(JSON.stringify({ note: 'Looks good' }, null, 2));
+    expect(mia).toHaveTextContent('Mia Moreno chose Reject it');
+    expect(gone).toHaveTextContent('someone else chose Approve it');
+    for (const answer of [mia, gone]) {
+      expect(within(answer).queryByText('Values')).not.toBeInTheDocument();
+    }
+
+    const started = within(step('Call')).getByRole('link', { name: 'The run that it started' });
+    expect(started).toHaveAttribute('href', '/workflow-runs/run-9');
+    expect(main().getByRole('link', { name: 'The run that called it' })).toHaveAttribute(
+      'href',
+      '/workflow-runs/run-0',
+    );
+  });
+
+  it('says what each step is and what it waits for', async () => {
+    const waits = { state: 'waiting', finishedAt: null } as const;
+    await open({
+      state: 'waiting',
+      finishedAt: null,
+      nodes: [askNode(waits), callNode(waits), nodeFixture(waits)],
+    });
+
+    expect(liveRegion('Waiting')).toHaveTextContent(/^Waiting$/);
+    expect(step('Approval')).toHaveTextContent('Ask people');
+    expect(step('Approval')).toHaveTextContent('Waiting for an answer');
+    expect(step('Call')).toHaveTextContent('Run another workflow');
+    expect(step('Call')).toHaveTextContent('Waiting for the other run');
+    expect(step('Notify')).toHaveTextContent('Waiting for a report');
+    // Nobody answered, and no run was called.
+    expect(main().queryByRole('list', { name: 'Answers' })).not.toBeInTheDocument();
+    expect(main().queryByRole('link', { name: /^The run that/ })).not.toBeInTheDocument();
+  });
+
+  it('says what it asks, as text, and who can answer', async () => {
+    const description = '<img src="x" alt="note"> [here](https://evil.example/)';
+    await open({
+      nodes: [
+        askNode({ asks: asks({ description }) }),
+        askNode({ node: 'second', title: 'Second', asks: asks({ allowLauncher: true }) }),
+      ],
+    });
+
+    const item = step('Approval');
+    expect(item).toHaveTextContent(description);
+    expect(item.querySelector('a, img')).toBeNull();
+    const responders = respondersOf(item);
+    const names = within(responders)
+      .getAllByRole('listitem')
+      .map((entry) => entry.textContent);
+    expect(names).toHaveLength(3);
+    expect(names).toEqual(
+      expect.arrayContaining(['Role admin', 'Team payments', 'ana@example.com']),
+    );
+    expect(responders).not.toHaveTextContent('Also who started it');
+    expect(respondersOf(step('Second'))).toHaveTextContent('Also who started it');
+  });
+
+  it('says that nobody knows who asked for it', async () => {
+    await open({ triggerType: 'event', launchedBy: null, unknownCause: true });
+
+    expect(screen.getByRole('main')).toHaveTextContent(UNKNOWN);
+  });
+
+  it.each([
+    ['workflow_not_available', 'The workflow that it calls is not available.'],
+    ['input_invalid', 'The values for the other workflow are not valid.'],
+    ['queue_full', 'Too many runs are waiting.'],
+    ['workflow_failed', 'The workflow that it called failed.'],
+    ['run_ended', 'The run ended before this step.'],
+    ['timeout', 'The time ended.'],
+  ])('says why for %s', async (reason, text) => {
+    await open({ nodes: [callNode({ state: 'failed', reason })] });
+
+    expect(step('Call')).toHaveTextContent(text);
+  });
+});
+
 describe('a run', () => {
   it('shows what it is, who started it and when', async () => {
     await open();
@@ -262,6 +417,8 @@ describe('a run', () => {
   it.each([
     ['event', 'Started by a change in the catalog'],
     ['schedule', 'Started by a schedule'],
+    ['workflow', 'Started by another workflow'],
+    ['run', 'Started by the end of another run'],
   ] as const)('says what started one of type %s', async (triggerType, text) => {
     await open({ triggerType, launchedBy: null });
 

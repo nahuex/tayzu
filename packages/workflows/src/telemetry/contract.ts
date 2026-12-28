@@ -1,5 +1,5 @@
 /**
- * Every span, metric and log event of this package (006 design, "Observability contract").
+ * Every span, metric and log event of this package (006 and 055 designs, "Observability contract").
  * `otel-smoke-check` compares it with what the worker emits. It is data only: the instruments are in
  * `./instruments.ts`.
  */
@@ -11,6 +11,7 @@ export const INSTRUMENTATION_SCOPE_NAME = '@tayzu/workflows';
 /** The attributes that this package adds. */
 export const attributeKeys = {
   runId: 'tayzu.workflow.run.id',
+  nodeRunId: 'tayzu.workflow.node_run.id',
   triggerType: 'tayzu.workflow.trigger_type',
   nodeType: 'tayzu.workflow.node_type',
   outcome: 'tayzu.workflow.outcome',
@@ -20,7 +21,7 @@ export const attributeKeys = {
 } as const;
 
 const { tenantId, actorType, actorId } = sharedAttributeKeys;
-const { runId, triggerType, nodeType, outcome, reason, queue, count } = attributeKeys;
+const { runId, nodeRunId, triggerType, nodeType, outcome, reason, queue, count } = attributeKeys;
 
 export interface SpanContract {
   readonly name: string;
@@ -42,6 +43,7 @@ export const SPANS: readonly SpanContract[] = [
   ...['list', 'set', 'delete', 'rotateSigningKey'].map((name) =>
     operation(`workflowSecrets.${name}`),
   ),
+  ...['list', 'respond'].map((name) => operation(`workflowInputs.${name}`)),
   {
     name: 'workflows.run.execute',
     kind: 'worker',
@@ -49,6 +51,7 @@ export const SPANS: readonly SpanContract[] = [
   },
   { name: 'workflows.node', kind: 'worker', requiredAttributes: [nodeType, outcome] },
   { name: 'workflows.events', kind: 'worker', requiredAttributes: [tenantId, outcome] },
+  { name: 'workflows.conclude', kind: 'worker', requiredAttributes: [tenantId, outcome] },
   { name: 'workflows.callback', kind: 'callback', requiredAttributes: [outcome] },
 ];
 
@@ -91,6 +94,12 @@ export const METRICS: readonly MetricContract[] = [
     unit: '{request}',
     attributes: [outcome],
   },
+  {
+    name: 'tayzu.workflows.responses',
+    instrumentType: 'counter',
+    unit: '{response}',
+    attributes: [outcome],
+  },
 ];
 
 export interface LogEventContract {
@@ -99,16 +108,17 @@ export interface LogEventContract {
   readonly attributes: readonly string[];
 }
 
-const securityEvent = (name: string): LogEventContract => ({
+const securityEvent = (name: string, ...others: readonly string[]): LogEventContract => ({
   name: `catalog.security.workflow_${name}`,
   severity: 'INFO',
-  attributes: [tenantId, actorType, actorId],
+  attributes: [tenantId, actorType, actorId, ...others],
 });
 
 export const LOG_EVENTS: readonly LogEventContract[] = [
   ...['changed', 'deleted', 'launched', 'secret_set', 'secret_deleted', 'signing_key_rotated'].map(
-    securityEvent,
+    (name) => securityEvent(name),
   ),
+  securityEvent('input_answered', runId, nodeRunId),
   {
     name: 'catalog.security.workflow_address_refused',
     severity: 'WARN',

@@ -145,6 +145,9 @@ const EXPECTED_STATUS_BY_CODE: Record<CatalogErrorCode, number> = {
   WORKFLOW_IN_USE: 409,
   WORKFLOW_CALLBACK_REFUSED: 409,
   WORKFLOW_NOT_AVAILABLE: 409,
+  // 055 design D2, D5.
+  WORKFLOW_INPUT_CLOSED: 409,
+  WORKFLOW_NOT_ALLOWED: 403,
 };
 
 describe('catalog API error mapping (design D3, D11; task 9.2)', () => {

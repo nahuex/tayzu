@@ -28,6 +28,7 @@ import {
   type NameAt,
   namesOf,
   parseDefinition,
+  type WorkflowAt,
   type WorkflowDefinition,
 } from '../definition/parse.js';
 import { refuse } from '../definition/read.js';
@@ -40,8 +41,10 @@ import {
   deleteWorkflow,
   insertVersion,
   insertWorkflow,
+  isNamedByWorkflow,
   replaceTriggers,
   type SavedWorkflow,
+  selectCallableTriggers,
   selectLastSeq,
   selectSecretNames,
   selectTriggers,
@@ -103,22 +106,37 @@ function missing(names: readonly NameAt[], existing: ReadonlySet<string>): Catal
     .map(({ path }) => ({ path: `/definition${path}`, message: 'Does not exist' }));
 }
 
+/** At the workflow, or at its trigger when only that is missing. */
+function missingWorkflows(
+  names: readonly WorkflowAt[],
+  existing: ReadonlyMap<string, readonly string[]>,
+): readonly NameAt[] {
+  return names.flatMap(({ name, trigger, path }) => {
+    const triggers = existing.get(name);
+    if (triggers === undefined) return [{ name, path }];
+    if (trigger === undefined || triggers.includes(trigger)) return [];
+    return [{ name: trigger, path: path.replace(/workflowIdentifier$/, 'triggerIdentifier') }];
+  });
+}
+
 async function assertNamesExist(
   client: PoolClient,
   tenantId: string,
   definition: WorkflowDefinition,
 ): Promise<void> {
-  const { blueprints, secrets, teams } = namesOf(definition);
+  const { blueprints, secrets, teams, workflows } = namesOf(definition);
   const textsOf = (names: readonly NameAt[]) => [...new Set(names.map(({ name }) => name))];
   const teamIds = await readEntityIds(client, {
     tenantId,
     blueprint: TEAM_BLUEPRINT_IDENTIFIER,
     identifiers: textsOf(teams),
   });
+  const callable = await selectCallableTriggers(client, tenantId, textsOf(workflows));
   const issues = [
     ...missing(blueprints, await readBlueprintIdentifiers(client, tenantId, textsOf(blueprints))),
     ...missing(secrets, await selectSecretNames(client, tenantId, textsOf(secrets))),
     ...missing(teams, new Set(teamIds.keys())),
+    ...missing(missingWorkflows(workflows, callable), new Set()),
   ];
   if (issues.length > 0) {
     throw new CatalogError('CATALOG_VALIDATION_FAILED', 'The definition is invalid', { issues });
@@ -139,7 +157,13 @@ function toTriggerRows(
   { lastSeq, now, previous }: { lastSeq: string; now: Date; previous: PreviousVersion },
 ): TriggerRow[] {
   return nodes.flatMap(({ identifier, config }): TriggerRow[] => {
-    const row = { identifier, blueprint_identifier: null, after_seq: null, next_at: null };
+    const row = {
+      identifier,
+      blueprint_identifier: null,
+      source_workflow: null,
+      after_seq: null,
+      next_at: null,
+    };
     // One that did not fire has nothing to keep.
     const stored = previous.triggers.get(identifier);
     const kept = stored?.published === true ? stored : undefined;
@@ -171,6 +195,17 @@ function toTriggerRows(
           },
         ];
       }
+      case 'WORKFLOW_TRIGGER':
+        return [{ ...row, type: 'workflow', published: config.published }];
+      case 'WORKFLOW_RUN_CONCLUDED_TRIGGER':
+        return [
+          {
+            ...row,
+            type: 'run',
+            published: config.published,
+            source_workflow: config.workflowIdentifier,
+          },
+        ];
       default:
         return [];
     }
@@ -362,6 +397,11 @@ export function defineWriteOperations(options: WorkflowServiceOptions) {
           if (await hasRunInProgress(client, tenantId, row.id)) {
             throw new CatalogError('WORKFLOW_IN_USE', 'The workflow has runs that have not ended', {
               details: { reason: 'runs_in_progress' },
+            });
+          }
+          if (await isNamedByWorkflow(client, tenantId, row.identifier)) {
+            throw new CatalogError('WORKFLOW_IN_USE', 'Other workflows use the workflow', {
+              details: { reason: 'used_by_workflows' },
             });
           }
           const deleted = await deleteReservedEntity({

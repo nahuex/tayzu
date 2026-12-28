@@ -1,24 +1,32 @@
-/** The types of node of a workflow and their options (006 design D2, D5, D6, D9). */
-import { ENTITY_IDENTIFIER_PATTERN } from '@tayzu/catalog';
-import {
-  parseBlueprintIdentifier,
-  parseLabel,
-  parsePropertyIdentifier,
-} from '@tayzu/catalog/pipeline';
+/** The types of node of a workflow and their options (006 design D2, D5, D6, D9; 055 design). */
+import { parseBlueprintIdentifier, parsePropertyIdentifier } from '@tayzu/catalog/pipeline';
 
+import {
+  type ExecuteWorkflowConfig,
+  readExecuteWorkflow,
+  readRunConcludedTrigger,
+  readWorkflowTrigger,
+  type RunConcludedTriggerConfig,
+  type WorkflowTriggerConfig,
+} from './composition.js';
 import { isTooFrequent, nextTime, parseCron } from './cron.js';
+import { type InputConfig, MAX_WAIT_MINUTES, readInputNode } from './input-node.js';
 import { readUserInputs, type UserInputs } from './inputs.js';
-import { WORKFLOW_LIMITS } from './limits.js';
+import { type People, readPeople } from './people.js';
+import { type Policy, readPolicy } from './policy.js';
 import {
   childPath,
+  IDENTIFIER_PATTERN,
   mapNamed,
   readBoolean,
   readChoice,
+  readInteger,
   readList,
   readMatch,
   readObject,
   readStructure,
   readText,
+  readTitle,
   refuse,
 } from './read.js';
 import type { ExpressionAt, Template } from './template.js';
@@ -30,10 +38,18 @@ import {
   type TemplateValue,
 } from './values.js';
 
-/** Of a workflow, a node and an outlet. */
-export const IDENTIFIER_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
+export type * from './composition.js';
+export type * from './input-node.js';
+export { readEntityIdentifier } from './people.js';
+export { IDENTIFIER_PATTERN } from './read.js';
 
-export const TRIGGER_TYPES = ['SELF_SERVE_TRIGGER', 'EVENT_TRIGGER', 'SCHEDULE_TRIGGER'] as const;
+export const TRIGGER_TYPES = [
+  'SELF_SERVE_TRIGGER',
+  'EVENT_TRIGGER',
+  'SCHEDULE_TRIGGER',
+  'WORKFLOW_TRIGGER',
+  'WORKFLOW_RUN_CONCLUDED_TRIGGER',
+] as const;
 export const ENTITY_EVENTS = [
   'ENTITY_CREATED',
   'ENTITY_UPDATED',
@@ -42,11 +58,9 @@ export const ENTITY_EVENTS = [
 ] as const;
 export const WEBHOOK_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 
-const ROLES = ['admin', 'member'] as const;
 const ON_FAILURE = ['terminate', 'continue'] as const;
 const ON_TIMEOUT = ['fail', 'continue'] as const;
 
-const MAX_WAIT_MINUTES = 30 * 24 * 60;
 const DEFAULT_WAIT_MINUTES = 24 * 60;
 const MAX_HEADERS = 50;
 
@@ -59,10 +73,9 @@ const REFUSED_HEADER =
 
 type OnFailure = (typeof ON_FAILURE)[number];
 
-export interface Permissions {
-  readonly roles: readonly (typeof ROLES)[number][];
-  readonly users: readonly string[];
-  readonly teams: readonly string[];
+export interface Permissions extends People {
+  /** It takes away from what the lists give (055 design D5). */
+  readonly policy?: Policy;
 }
 
 export interface SelfServeTriggerConfig {
@@ -136,9 +149,13 @@ export type NodeConfig =
   | SelfServeTriggerConfig
   | EventTriggerConfig
   | ScheduleTriggerConfig
+  | WorkflowTriggerConfig
+  | RunConcludedTriggerConfig
   | ConditionConfig
   | WebhookConfig
-  | UpsertEntityConfig;
+  | UpsertEntityConfig
+  | InputConfig
+  | ExecuteWorkflowConfig;
 
 export type NodeType = NodeConfig['type'];
 
@@ -159,28 +176,19 @@ function readOwnBlueprint(value: unknown, path: string): string {
   return blueprint;
 }
 
-export function readEntityIdentifier(value: unknown, path: string): string {
-  return readMatch(value, path, ENTITY_IDENTIFIER_PATTERN);
-}
-
-function readItems<Item>(
+function readPermissions(
   value: unknown,
   path: string,
-  read: (item: unknown, path: string) => Item,
-): readonly Item[] {
-  if (value === undefined) return [];
-  return readList(value, path).map((item, index) => read(item, childPath(path, index)));
-}
-
-function readPermissions(value: unknown, path: string): Permissions {
-  const { roles, users, teams } = readStructure(value ?? {}, path, ['roles', 'users', 'teams']);
-  return {
-    roles: readItems(roles, `${path}/roles`, (role, at) =>
-      readChoice(readText(role, at).toLowerCase(), at, ROLES),
-    ),
-    users: readItems(users, `${path}/users`, readEntityIdentifier),
-    teams: readItems(teams, `${path}/teams`, readEntityIdentifier),
-  };
+  inputs: UserInputs | undefined,
+): Permissions {
+  const { policy, ...lists } = readObject(value ?? {}, path);
+  const people = readPeople(lists, path);
+  if (policy === undefined) return people;
+  const at = `${path}/policy`;
+  if (people.roles.length + people.users.length + people.teams.length === 0) {
+    refuse(at, 'Only takes away from what roles, users or teams give, and there are none');
+  }
+  return { ...people, policy: readPolicy(policy, at, inputs) };
 }
 
 function readSelfServeTrigger(value: unknown, path: string): SelfServeTriggerConfig {
@@ -190,13 +198,13 @@ function readSelfServeTrigger(value: unknown, path: string): SelfServeTriggerCon
     'userInputs',
     'permissions',
   ]);
+  const inputs =
+    userInputs === undefined ? undefined : readUserInputs(userInputs, `${path}/userInputs`);
   return {
     type: 'SELF_SERVE_TRIGGER',
     published: readBoolean(published, `${path}/published`, true),
-    ...(userInputs !== undefined && {
-      userInputs: readUserInputs(userInputs, `${path}/userInputs`),
-    }),
-    permissions: readPermissions(permissions, `${path}/permissions`),
+    ...(inputs !== undefined && { userInputs: inputs }),
+    permissions: readPermissions(permissions, `${path}/permissions`, inputs),
   };
 }
 
@@ -276,7 +284,7 @@ function readCondition(value: unknown, path: string): ConditionConfig {
       seen.add(identifier);
       return {
         identifier,
-        ...readTitle(outlet.title, `${place}/title`),
+        ...(outlet.title !== undefined && { title: readTitle(outlet.title, `${place}/title`) }),
         expression: readExpression(outlet.expression, `${place}/expression`),
       };
     }),
@@ -320,12 +328,11 @@ function readWait(value: unknown, path: string, synchronized: boolean): number |
     if (value !== undefined) refuse(path, 'Is only for a webhook that is not synchronized');
     return undefined;
   }
-  if (value === undefined) return DEFAULT_WAIT_MINUTES;
-  if (typeof value !== 'number' || !Number.isInteger(value)) refuse(path, 'Must be a whole number');
-  if (value < 1 || value > MAX_WAIT_MINUTES) {
-    refuse(path, `Must be from 1 to ${String(MAX_WAIT_MINUTES)}`);
-  }
-  return value;
+  return readInteger(value, path, {
+    from: 1,
+    to: MAX_WAIT_MINUTES,
+    byDefault: DEFAULT_WAIT_MINUTES,
+  });
 }
 
 function readWebhook(value: unknown, path: string): WebhookConfig {
@@ -417,12 +424,14 @@ const READERS: { readonly [Type in NodeType]: (value: unknown, path: string) => 
   CONDITION: readCondition,
   WEBHOOK: readWebhook,
   UPSERT_ENTITY: readUpsertEntity,
+  INPUT: readInputNode,
+  EXECUTE_WORKFLOW: readExecuteWorkflow,
+  WORKFLOW_TRIGGER: readWorkflowTrigger,
+  WORKFLOW_RUN_CONCLUDED_TRIGGER: readRunConcludedTrigger,
 };
 
-function readTitle(value: unknown, path: string): { title?: string } {
-  if (value === undefined) return {};
-  return { title: parseLabel(readText(value, path), path, WORKFLOW_LIMITS.titleLength) };
-}
+/** The types with an output that `variables` can shape. */
+const SHAPED: readonly NodeType[] = ['WEBHOOK', 'UPSERT_ENTITY', 'EXECUTE_WORKFLOW'];
 
 export function isTrigger(config: NodeConfig): boolean {
   return (TRIGGER_TYPES as readonly NodeType[]).includes(config.type);
@@ -443,13 +452,12 @@ export function readNode(value: unknown, path: string): WorkflowNode {
     refuse(`${at}/type`, 'Is not supported');
   }
   const config = READERS[type as NodeType](node.config, at);
-  const hasOutput = config.type === 'WEBHOOK' || config.type === 'UPSERT_ENTITY';
-  if (node.variables !== undefined && !hasOutput) {
+  if (node.variables !== undefined && !SHAPED.includes(config.type)) {
     refuse(`${path}/variables`, 'Is not supported in a node of this type');
   }
   return {
     identifier,
-    ...readTitle(node.title, `${path}/title`),
+    ...(node.title !== undefined && { title: readTitle(node.title, `${path}/title`) }),
     config,
     ...(node.variables !== undefined && {
       variables: mapNamed(node.variables, `${path}/variables`, (item, place) =>
@@ -459,22 +467,41 @@ export function readNode(value: unknown, path: string): WorkflowNode {
   };
 }
 
-/** Every template of a node. */
+/** Every template of a node, but the output that a trigger gives at the end of the run. */
 export function templatesOf({ config, variables = {} }: WorkflowNode): readonly Template[] {
   const shaped = Object.values(variables).flatMap(templatesIn);
-  if (config.type === 'WEBHOOK') {
-    const body = config.body === undefined ? [] : templatesIn(config.body);
-    return [config.url, ...Object.values(config.headers), ...body, ...shaped];
+  switch (config.type) {
+    case 'WEBHOOK': {
+      const body = config.body === undefined ? [] : templatesIn(config.body);
+      return [config.url, ...Object.values(config.headers), ...body, ...shaped];
+    }
+    case 'UPSERT_ENTITY': {
+      const { identifier, title, icon, team, properties, relations } = config.mapping;
+      return [
+        ...[identifier, title, icon, team].filter((template) => template !== undefined),
+        ...[...Object.values(properties), ...Object.values(relations)].flatMap(templatesIn),
+        ...shaped,
+      ];
+    }
+    case 'INPUT':
+      return [config.description];
+    case 'EXECUTE_WORKFLOW':
+      return [...Object.values(config.input).flatMap(templatesIn), ...shaped];
+    default:
+      return [];
   }
-  if (config.type === 'UPSERT_ENTITY') {
-    const { identifier, title, icon, team, properties, relations } = config.mapping;
-    return [
-      ...[identifier, title, icon, team].filter((template) => template !== undefined),
-      ...[...Object.values(properties), ...Object.values(relations)].flatMap(templatesIn),
-      ...shaped,
-    ];
-  }
-  return [];
+}
+
+/** What a trigger gives to the run that called it, once every node ended. */
+export function finalExpressionsOf({ config }: WorkflowNode): readonly ExpressionAt[] {
+  if (config.type !== 'WORKFLOW_TRIGGER') return [];
+  return expressionsInTemplates(Object.values(config.output).flatMap(templatesIn));
+}
+
+function expressionsInTemplates(templates: readonly Template[]): readonly ExpressionAt[] {
+  return templates.flatMap(({ path, parts }) =>
+    parts.flatMap((part) => (part.type === 'expression' ? [{ path, code: part.code }] : [])),
+  );
 }
 
 /** Every jq of a node, those of its templates included. */
@@ -482,7 +509,5 @@ export function expressionsOfNode(node: WorkflowNode): readonly ExpressionAt[] {
   const { config } = node;
   if (config.type === 'EVENT_TRIGGER') return config.condition?.expressions ?? [];
   if (config.type === 'CONDITION') return config.outlets.map(({ expression }) => expression);
-  return templatesOf(node).flatMap(({ path, parts }) =>
-    parts.flatMap((part) => (part.type === 'expression' ? [{ path, code: part.code }] : [])),
-  );
+  return expressionsInTemplates(templatesOf(node));
 }

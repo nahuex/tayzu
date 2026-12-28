@@ -3,6 +3,9 @@
  * Checkpoint 3 in Q11; design D13): the seven tables, their isolation, the role `tayzu_workflows`,
  * the type of actor `workflow` in the catalog, and up, down and up again.
  *
+ * The columns, checks and privileges are those after `0023_workflow_approvals` (055 task 2.1, design
+ * D6), whose own test is `workflow-approvals-schema.int.test.ts`.
+ *
  * What `tayzu_purge` may do is in `tenant-deletion-grants.int.test.ts`. Every id is random.
  */
 import { randomUUID } from 'node:crypto';
@@ -48,9 +51,11 @@ type Table = (typeof TABLES)[number];
 const ROLE = 'tayzu_workflows';
 const WORKER: Actor = { role: 'workflows' };
 const TAG = '0022_workflows';
+/** It goes down first: it depends on the tables of this one. */
+const NEXT_TAG = '0023_workflow_approvals';
 
 const ACTOR_TYPES = ['user', 'agent', 'integration', 'system'];
-const TRIGGER_TYPES = ['manual', 'event', 'schedule'];
+const TRIGGER_TYPES = ['manual', 'event', 'schedule', 'workflow', 'run'];
 const ENDED_STATES = ['succeeded', 'failed'];
 const ACTIVE_STATES = ['queued', 'running', 'waiting'];
 
@@ -88,6 +93,7 @@ const COLUMNS: Readonly<Record<Table, Readonly<Record<string, string>>>> = {
     blueprint_identifier: 'text?',
     after_seq: 'bigint?',
     next_at: `${TIME}?`,
+    source_workflow: 'text?',
   },
   [RUN]: {
     id: 'uuid',
@@ -114,6 +120,9 @@ const COLUMNS: Readonly<Record<Table, Readonly<Record<string, string>>>> = {
     created_at: TIME,
     started_at: `${TIME}?`,
     finished_at: `${TIME}?`,
+    caused_by: 'jsonb?',
+    output: 'jsonb?',
+    concluded: 'boolean',
   },
   [NODE_RUN]: {
     id: 'uuid',
@@ -131,6 +140,7 @@ const COLUMNS: Readonly<Record<Table, Readonly<Record<string, string>>>> = {
     deadline: `${TIME}?`,
     started_at: TIME,
     finished_at: `${TIME}?`,
+    asks: 'jsonb?',
   },
   [CURSOR]: { tenant_id: 'text', last_seq: 'bigint', updated_at: TIME },
   [SECRET]: {
@@ -286,7 +296,7 @@ describe('the workflow tables (006 task 2.1; design D13)', () => {
     const [run] = await tenantRows(RUN, parent.tenantId);
     const [node] = await tenantRows(NODE_RUN, parent.tenantId);
     expect(workflow).toMatchObject({ skipped_events: 0 });
-    expect(run).toMatchObject({ chain: 0, attempts: 0 });
+    expect(run).toMatchObject({ chain: 0, attempts: 0, concluded: false });
     expect(Math.abs(Date.parse(String(run?.not_before)) - Date.now())).toBeLessThan(DAY_MS / 24);
     expect(node).toMatchObject({ attempt: 1 });
   });
@@ -365,10 +375,13 @@ describe('the workflow tables (006 task 2.1; design D13)', () => {
     const blueprint = { blueprint_identifier: 'service' };
     const seq = { after_seq: 0 };
     const next = { next_at: new Date() };
+    const source = { source_workflow: 'deploy' };
     const accepted: Row[] = [
       { type: 'manual' },
       { type: 'event', ...blueprint, ...seq },
       { type: 'schedule', ...next },
+      { type: 'workflow' },
+      { type: 'run', ...source },
     ];
     const refused: Row[] = [
       { type: 'manual', ...blueprint },
@@ -381,6 +394,12 @@ describe('the workflow tables (006 task 2.1; design D13)', () => {
       { type: 'schedule' },
       { type: 'schedule', ...next, ...blueprint },
       { type: 'schedule', ...next, ...seq },
+      { type: 'manual', ...source },
+      { type: 'event', ...blueprint, ...seq, ...source },
+      { type: 'schedule', ...next, ...source },
+      { type: 'workflow', ...source },
+      { type: 'run' },
+      { type: 'run', ...source, ...next },
     ];
     for (const shape of accepted) {
       const row = rowOf(TRIGGER, parent, { identifier: String(shape.type), ...shape });
@@ -524,6 +543,12 @@ describe('the workflow tables (006 task 2.1; design D13)', () => {
         predicate: predicate('event'),
       },
       {
+        name: 'workflow_trigger_run_idx',
+        first: 'tenant_id',
+        columns: 2,
+        predicate: predicate('run'),
+      },
+      {
         name: 'workflow_trigger_schedule_idx',
         first: 'next_at',
         columns: 1,
@@ -646,8 +671,8 @@ const WORKER_REACH: Reach = {
   'public.workflow_trigger': { SELECT: ['next_at', 'published', 'tenant_id', 'type'] },
   'public.workflow_run': {
     SELECT: [
-      ...['attempts', 'created_at', 'finished_at', 'id', 'lease_id', 'lease_until', 'not_before'],
-      ...['state', 'tenant_id', 'trigger_type', 'wait_until', 'workflow_id'],
+      ...['attempts', 'concluded', 'created_at', 'finished_at', 'id', 'lease_id', 'lease_until'],
+      ...['not_before', 'state', 'tenant_id', 'trigger_type', 'wait_until', 'workflow_id'],
     ],
     UPDATE: [
       ...['attempts', 'finished_at', 'lease_id', 'lease_until', 'not_before', 'reason'],
@@ -703,10 +728,18 @@ describe('What its database role can reach: tayzu_workflows (006 task 2.2; desig
   it.each([
     ['a definition', VERSION, ['definition']],
     ['a workflow', WORKFLOW, ['title', 'last_problem']],
-    ['an output', NODE_RUN, ['output', 'request', 'report']],
-    ['the output of a trigger', RUN, ['trigger_output', 'launched_by_id', 'reason']],
+    ['an output', NODE_RUN, ['output', 'request', 'report', 'asks']],
+    [
+      'the output of a trigger',
+      RUN,
+      ['trigger_output', 'launched_by_id', 'reason', 'caused_by', 'output'],
+    ],
     ['the value of a secret', SECRET, ['ciphertext', 'wrapped_key', 'nonce', 'name']],
-    ['the blueprint of a trigger', TRIGGER, ['blueprint_identifier', 'workflow_id']],
+    [
+      'the blueprint of a trigger',
+      TRIGGER,
+      ['blueprint_identifier', 'workflow_id', 'source_workflow'],
+    ],
   ])('PostgreSQL refuses it %s', async (_, table, columns) => {
     for (const column of [...columns, '*']) {
       const read = await attempt(WORKER, `select ${column} from ${table}`);
@@ -782,6 +815,9 @@ describe('What its database role can reach: tayzu_workflows (006 task 2.2; desig
       "failed_node = 'x'",
       "launched_by_id = 'x'",
       'chain = 0',
+      'concluded = true',
+      "output = '{}'",
+      "caused_by = '[]'",
     ]) {
       const refused = await attempt(WORKER, `update ${RUN} set ${change} where id = $1`, [runId]);
       expectCode(refused, INSUFFICIENT_PRIVILEGE, change);
@@ -947,7 +983,7 @@ const MIGRATIONS_DIR = fileURLToPath(new URL('../migrations/', import.meta.url))
 const read = (...path: string[]): Promise<string> =>
   readFile(join(MIGRATIONS_DIR, ...path), 'utf8');
 const upFile = (): Promise<string> => read(`${TAG}.sql`);
-const downFile = (): Promise<string> => read('down', `${TAG}.down.sql`);
+const downFile = (tag = TAG): Promise<string> => read('down', `${tag}.down.sql`);
 
 describe(`the migration ${TAG} (006 task 2.1)`, () => {
   it('follows 0021 in the journal and in the snapshots', async () => {
@@ -980,6 +1016,7 @@ describe(`the migration ${TAG} (006 task 2.1)`, () => {
 
     beforeAll(async () => {
       scratch = await createScratch('tayzu_workflows');
+      await scratch.pool.query(await downFile(NEXT_TAG));
     }, 120_000);
 
     afterAll(async () => {

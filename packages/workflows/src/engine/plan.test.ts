@@ -123,6 +123,43 @@ describe('No outlet matches', () => {
   });
 });
 
+describe('A node that asks people (055 task 4.2, design D1)', () => {
+  const button = (identifier: string): Json => ({ identifier, label: identifier });
+  const outlet = (identifier: string): Json => ({
+    evaluationMethod: 'button',
+    identifier,
+    numOfResponders: 1,
+  });
+  const ask: Json = {
+    identifier: 'ask',
+    config: {
+      type: 'INPUT',
+      description: 'Deploy?',
+      userInputs: { properties: {}, buttons: [button('yes'), button('no')] },
+      outlets: [outlet('yes'), outlet('no')],
+      responders: { roles: ['admin'] },
+      onTimeout: 'continue',
+    },
+  };
+  const nodes = [trigger('form'), ask, webhook('a'), webhook('b'), webhook('late')];
+  const connections = [link('form', 'ask'), link('ask', 'a', YES), link('ask', 'b', NO)];
+
+  describe('with a fallback', () => {
+    follows(graph(nodes, [...connections, link('ask', 'late', FALLBACK)]), [
+      ['nothing after it starts while it waits', { ask: OPEN }, []],
+      ['only the outlet of the button is followed', { ask: chose('yes') }, ['a']],
+      ['and the run ends after it', { ask: chose('yes'), a: DONE }, [], true],
+      ['or the other outlet', { ask: chose('no') }, ['b']],
+      ['the fallback when nobody answered', { ask: DONE }, ['late']],
+    ]);
+  });
+  describe('without a fallback', () => {
+    follows(graph([...nodes.slice(0, 4)], connections), [
+      ['nobody answered: the path ends', { ask: DONE }, [], true],
+    ]);
+  });
+});
+
 describe('A failure that does not matter', () => {
   const definition = graph(
     [trigger('form'), webhook('hook', { onFailure: 'continue' }), webhook('next')],

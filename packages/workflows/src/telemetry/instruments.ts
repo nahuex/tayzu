@@ -31,6 +31,7 @@ const runs = meter.createCounter('tayzu.workflows.runs', { unit: '{run}' });
 const runDuration = meter.createHistogram('tayzu.workflows.run.duration', { unit: 's' });
 const nodes = meter.createCounter('tayzu.workflows.nodes', { unit: '{node}' });
 const requests = meter.createCounter('tayzu.workflows.webhook.requests', { unit: '{request}' });
+const responses = meter.createCounter('tayzu.workflows.responses', { unit: '{response}' });
 const queueAge = meter.createObservableGauge('tayzu.workflows.queue.age', { unit: 's' });
 
 /** An error stopped the work, or another worker has it. */
@@ -146,6 +147,19 @@ export function observeEvents<Result>(
   work: (tell: Tell<'read' | 'full' | 'idle'>) => Promise<Result>,
 ): Promise<Result> {
   return withOutcome({ name: 'workflows.events', attributes: { [TENANT]: tenantId } }, work);
+}
+
+/** What follows the end of one run. */
+export function observeConclusion<Result>(
+  tenantId: string,
+  work: (tell: Tell<'concluded' | 'full' | 'idle'>) => Promise<Result>,
+): Promise<Result> {
+  return withOutcome({ name: 'workflows.conclude', attributes: { [TENANT]: tenantId } }, work);
+}
+
+/** `decided`: the run goes on with it. */
+export function countResponse(outcome: 'counted' | 'decided'): void {
+  responses.add(1, { [KEYS.outcome]: outcome });
 }
 
 function warn(eventName: string, attributes: Readonly<Record<string, string | number>>): void {

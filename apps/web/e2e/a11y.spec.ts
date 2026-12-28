@@ -27,7 +27,8 @@
  * each stop in both themes, because each connection costs a new sign-in with a code.
  *
  * 006 task 12.1 adds the workflows pages in the same way, and also at the width of a phone
- * (`fixtures/workflows.ts`).
+ * (`fixtures/workflows.ts`). 055 task 7.5 adds a step that waits for an answer: its form, its
+ * confirmation, and its run before and after the answer.
  *
  * Operable by keyboard alone (the requirement's first clause): one test walks the main
  * flows with the keyboard only (no click, no `fill`): sign-in, the skip link, opening a

@@ -368,6 +368,11 @@ describe('An input with an error', () => {
     ['Too many workflows were started. Wait a minute.', limited('workflows.launchesPerMinute')],
     ['This workflow is not available any more.', { status: 409, code: 'WORKFLOW_NOT_AVAILABLE' }],
     ['This workflow is not available any more.', NOT_FOUND],
+    // 055 design D8.
+    [
+      'A rule of the workflow does not let you run it with these values.',
+      { status: 403, code: 'WORKFLOW_NOT_ALLOWED' },
+    ],
   ])('says "%s" and keeps the values', async (text, failure) => {
     const user = userEvent.setup();
     await openForm(...inputs);

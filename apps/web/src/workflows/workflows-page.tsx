@@ -10,6 +10,7 @@ import { FailureAlert } from '../settings/failure-alert.js';
 import { failureKey } from '../settings/failure-key.js';
 
 import { RunsSection } from './runs-section.js';
+import { WaitingInputs } from './waiting-inputs.js';
 import { isUnpublished } from './workflow-labels.js';
 import { useRuns, useWorkflows, type WorkflowSummary } from './workflow-queries.js';
 
@@ -61,18 +62,19 @@ export function WorkflowsPage(): React.JSX.Element {
   const workflows = query.data?.pages.flatMap(({ items }) => items);
   return (
     <div className="flex w-full max-w-4xl flex-col gap-8 p-6">
-      <div className="flex flex-col gap-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex min-w-0 flex-col gap-1">
-            <h1 className="text-2xl font-semibold">{t('title')}</h1>
-            <p className="text-sm text-muted-foreground">{t('description')}</p>
-          </div>
-          {canWrite && (
-            <Button asChild>
-              <Link to="/new-workflow">{t('list.new')}</Link>
-            </Button>
-          )}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h1 className="text-2xl font-semibold">{t('title')}</h1>
+          <p className="text-sm text-muted-foreground">{t('description')}</p>
         </div>
+        {canWrite && (
+          <Button asChild>
+            <Link to="/new-workflow">{t('list.new')}</Link>
+          </Button>
+        )}
+      </div>
+      <WaitingInputs />
+      <div className="flex flex-col gap-6">
         {query.isError && (
           <FailureAlert
             texts="workflows"

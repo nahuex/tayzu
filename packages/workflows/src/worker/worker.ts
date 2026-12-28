@@ -1,9 +1,10 @@
 /** The worker of the workflows: some places that execute runs at once (006 design D4). */
 import { type Listener, type Loop, startLoop, type TurnResult } from '@tayzu/db/worker';
 
+import type { Conclusions } from '../engine/conclusions.js';
 import { type ExecuteOptions, executeRun } from '../engine/execute-run.js';
 import type { QueueAges } from '../queue/age.js';
-import type { CleanedRun, RunQueue } from '../queue/run-queue.js';
+import type { CleanedRun, RunQueue, RunRef } from '../queue/run-queue.js';
 import {
   countRun,
   emitChainTooLong,
@@ -25,6 +26,8 @@ export interface WorkerIntervals {
   /** To read the changes of the catalog, which tell nobody. */
   readonly eventsMs: number;
   readonly schedulesMs: number;
+  /** To look for the runs that ended and nobody concluded. */
+  readonly conclusionsMs: number;
   readonly cleanMs: number;
 }
 
@@ -35,6 +38,7 @@ const DEFAULT_INTERVALS: WorkerIntervals = {
   diedMs: 30_000,
   eventsMs: 2_000,
   schedulesMs: 10_000,
+  conclusionsMs: 5_000,
   cleanMs: 3_600_000,
 };
 
@@ -44,6 +48,7 @@ export interface WorkflowWorkerOptions extends Pick<
 > {
   readonly queue: RunQueue;
   readonly triggers: Triggers;
+  readonly conclusions: Conclusions;
   /** Deletes the versions that only the runs that were cleaned had. */
   readonly cleanVersions: (runs: readonly CleanedRun[]) => Promise<void>;
   readonly readAges: () => Promise<QueueAges>;
@@ -66,7 +71,7 @@ export interface WorkflowWorker {
 }
 
 export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWorker {
-  const { queue, store, triggers, places = 8, perTenant = 2 } = options;
+  const { queue, triggers, conclusions, places = 8, perTenant = 2 } = options;
   const { onError = emitInternalError } = options;
   const intervals = { ...DEFAULT_INTERVALS, ...options.intervals };
   const { leaseMs } = intervals;
@@ -84,6 +89,15 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
     for (const loop of runLoops) loop.wake();
   };
 
+  /** One that fails is for the next round. */
+  async function conclude(run: RunRef): Promise<void> {
+    try {
+      await conclusions.conclude(run);
+    } catch (error: unknown) {
+      onError(error);
+    }
+  }
+
   async function takeRun(beat: () => void): Promise<TurnResult> {
     const run = await queue.take({ leaseMs, perTenant });
     if (run === null) return 'idle';
@@ -93,7 +107,8 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
         await queue.release(run);
         return 'idle';
       }
-      await executeRun(run, { ...options, leaseMs, signal, beat, onUnexpected: onError });
+      const runOptions = { ...options, leaseMs, signal, beat, onUnexpected: onError };
+      if (await executeRun(run, runOptions)) await conclude(run);
     } finally {
       queue.leave(run);
       // The tenant has a place again, and those that found it full wait.
@@ -103,11 +118,15 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
   }
 
   async function failDied(): Promise<TurnResult> {
-    const reason = 'worker_died';
     for (const run of await queue.failDied()) {
-      countRun(run, { state: 'failed', reason });
-      await store.closeNodes(run, reason);
+      countRun(run, { state: 'failed', reason: 'worker_died' });
+      await conclude(run);
     }
+    return 'idle';
+  }
+
+  async function concludeOthers(beat: () => void): Promise<TurnResult> {
+    await conclusions.round(round(beat));
     return 'idle';
   }
 
@@ -143,6 +162,7 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
       start(intervals.diedMs, failDied),
       start(intervals.eventsMs, readEvents),
       start(intervals.schedulesMs, fireSchedules),
+      start(intervals.conclusionsMs, concludeOthers),
       start(intervals.cleanMs, clean),
     ];
     stopAges = observeQueueAge(options.readAges, onError);

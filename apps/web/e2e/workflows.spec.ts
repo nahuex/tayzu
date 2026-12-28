@@ -4,6 +4,8 @@
  * fails on a CSP violation, a console error, an undeclared error answer or a request to another
  * origin). The API and the worker are the real ones, and a webhook reaches a receiver of the stack.
  *
+ * 055 task 7.5 (design D8) adds what waits for a person, and a workflow that calls another one.
+ *
  * The accessibility of the pages is in `a11y.spec.ts`. Here the administrator has just signed in
  * with a code, which is the verification that a secret, the signing key and a definition need.
  */
@@ -17,26 +19,32 @@ import { continueAs, continueAsJustVerified } from './fixtures/customization.js'
 import { RECEIVER_HOST, receivedAt, sendReport } from './fixtures/receiver-control.js';
 import { expect, test } from './fixtures/test.js';
 import {
+  APPROVE,
   NEW_WORKFLOW_PATH,
   RUN_TIMEOUT_MS,
   SECRETS_PATH,
   WORKFLOWS_PATH,
   addSecret,
+  approvalNode,
   createBlueprint,
   createEntity,
   createSigningKey,
   createWorkflow,
   definitionArea,
   definitionText,
+  expectAnswerSaved,
   expectRunState,
   inOrder,
   isSignedWith,
   launch,
   openDetails,
+  openRejection,
   stepOf,
   submitDefinition,
   uniqueName,
+  waitingSection,
   workflowPath,
+  workflowsLink,
 } from './fixtures/workflows.js';
 
 test.use({ locale: 'en-US' });
@@ -132,7 +140,7 @@ test.describe('a member and an administrator', () => {
     await page.evaluate('window.__sameDocument = true');
 
     // THEN they see the run and each node as it advances
-    await expectRunState(page, 'Waiting for a report');
+    await expectRunState(page, 'Waiting');
     await expect(page.getByText(`Started by ${member.name}`, { exact: true })).toBeVisible();
     await expect(stepOf(page, 'Build it')).toContainText('Waiting for a report');
     await expect(stepOf(page, 'Record it')).toHaveCount(0);
@@ -178,6 +186,163 @@ test.describe('a member and an administrator', () => {
     await expectEntity(page, blueprint, name, `Service ${name}`);
     await expect(page.getByRole('main').getByText(address, { exact: true })).toBeVisible();
     await expect(page.getByRole('main').getByText('gold', { exact: true })).toBeVisible();
+  });
+});
+
+test.describe('two members and an administrator', () => {
+  test.use({ signInBudget: 3 });
+
+  test('Somebody approves, and the run calls another workflow', async ({ page, seed }) => {
+    test.setTimeout(240_000);
+    const { admin, member, otherMember } = seed.tenants.customization.users;
+
+    // GIVEN a workflow that asks `otherMember`, and then calls another one that writes an entity
+    await continueAsJustVerified(page, admin);
+    const blueprint = await createBlueprint(page, 'released');
+    const called = inOrder(uniqueName('publish'), uniqueName('Publish a release'), [
+      {
+        identifier: 'called',
+        config: {
+          type: 'WORKFLOW_TRIGGER',
+          userInputs: { properties: { name: { type: 'string' } }, required: ['name'] },
+          output: { written: 'written-{{ .outputs.record.identifier }}' },
+        },
+      },
+      {
+        identifier: 'record',
+        title: 'Record the release',
+        config: {
+          type: 'UPSERT_ENTITY',
+          blueprintIdentifier: blueprint,
+          mapping: {
+            identifier: '{{ .outputs.trigger.name }}',
+            title: 'Release {{ .outputs.trigger.name }}',
+          },
+        },
+      },
+    ]);
+    await createWorkflow(page, called);
+    const question = 'Approve the release';
+    const definition = {
+      identifier: uniqueName('release'),
+      title: uniqueName('Release a service'),
+      nodes: [
+        {
+          identifier: 'form',
+          title: 'New release',
+          config: {
+            type: 'SELF_SERVE_TRIGGER',
+            published: true,
+            userInputs: {
+              properties: { name: { type: 'string', title: 'Release name' } },
+              required: ['name'],
+            },
+            permissions: { roles: ['member'] },
+          },
+        },
+        approvalNode(question, {
+          description: 'Publish {{ .outputs.trigger.name }}?',
+          responder: otherMember.email,
+        }),
+        {
+          identifier: 'publish',
+          title: 'Publish it',
+          config: {
+            type: 'EXECUTE_WORKFLOW',
+            workflowIdentifier: called.identifier,
+            triggerIdentifier: 'called',
+            input: { name: '{{ .outputs.trigger.name }}' },
+          },
+        },
+      ],
+      connections: [
+        { sourceIdentifier: 'form', targetIdentifier: 'approval' },
+        {
+          sourceIdentifier: 'approval',
+          targetIdentifier: 'publish',
+          sourceOutletIdentifier: APPROVE,
+        },
+      ],
+    };
+    await createWorkflow(page, definition);
+
+    // WHEN a member launches it twice
+    await continueAs(page, member);
+    const launchOne = async (name: string): Promise<string> => {
+      await page.goto(workflowPath(definition));
+      await page.getByLabel('Release name (required)', { exact: true }).fill(name);
+      const path = await launch(page);
+      await expectRunState(page, 'Waiting');
+      await expect(stepOf(page, question)).toContainText('Waiting for an answer');
+      await expect(stepOf(page, question)).toContainText(otherMember.email);
+      return path;
+    };
+    const [good, bad] = [uniqueName('good'), uniqueName('bad')];
+    const goodRun = await launchOne(good);
+    const badRun = await launchOne(bad);
+
+    // THEN nothing waits for who launched it
+    const read = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === '/v1/workflow-inputs',
+    );
+    await page.goto(WORKFLOWS_PATH);
+    expect((await read).status()).toBe(200);
+    await expect(page.getByRole('heading', { level: 2, name: 'Recent runs' })).toBeVisible();
+    await expect(workflowsLink(page, 0)).toBeVisible();
+    await expect(waitingSection(page)).toHaveCount(0);
+
+    // The other person sees how many wait, approves one and rejects the other.
+    await continueAs(page, otherMember);
+    await page.goto('/');
+    await workflowsLink(page, 2).click();
+    const requestOf = (name: string) =>
+      waitingSection(page)
+        .getByRole('form', { name: question, exact: true })
+        .filter({ hasText: `Publish ${name}?` });
+    const commentOf = (name: string) =>
+      requestOf(name).getByLabel('Comment (required)', { exact: true });
+    await expect(requestOf(good)).toContainText(`${definition.title}. Started by ${member.name}`);
+    await commentOf(good).fill('Tested on Monday');
+    await requestOf(good).getByRole('button', { name: 'Approve', exact: true }).click();
+    await expectAnswerSaved(page);
+    await expect(requestOf(good)).toHaveCount(0);
+    await expect(workflowsLink(page, 1)).toBeVisible();
+
+    await commentOf(bad).fill('Not tested');
+    const dialog = await openRejection(page, requestOf(bad), question);
+    await dialog.getByRole('button', { name: 'Reject', exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expectAnswerSaved(page);
+    await expect(waitingSection(page)).toHaveCount(0);
+    await expect(workflowsLink(page, 0)).toBeVisible();
+
+    // THEN the member sees who answered and what
+    await continueAs(page, member);
+    const answers = page.getByRole('list', { name: 'Answers', exact: true });
+    await page.goto(badRun);
+    await expectRunState(page, 'Succeeded');
+    await expect(answers).toContainText(`${otherMember.name} chose Reject`);
+    await expect(stepOf(page, 'Publish it')).toHaveCount(0);
+
+    await page.goto(goodRun);
+    await expectRunState(page, 'Succeeded');
+    await expect(answers.getByRole('listitem')).toHaveCount(1);
+    await expect(answers).toContainText(`${otherMember.name} chose Approve`);
+    await openDetails(page);
+    await expect(answers).toContainText('Tested on Monday');
+    await expect(stepOf(page, 'Publish it')).toContainText(`written-${good}`);
+
+    // and the run that it called, with its entity
+    await page.getByRole('link', { name: 'The run that it started', exact: true }).click();
+    await expect(
+      page.getByRole('heading', { level: 1, name: called.title, exact: true }),
+    ).toBeVisible();
+    await expectRunState(page, 'Succeeded');
+    await expect(page.getByText('Started by another workflow', { exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('link', { name: 'The run that called it', exact: true }),
+    ).toHaveAttribute('href', goodRun);
+    await expectEntity(page, blueprint, good, `Release ${good}`);
   });
 });
 

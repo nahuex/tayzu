@@ -367,8 +367,18 @@ describe('the runs', () => {
       failedNode: 'deploy',
       launchedBy: admin.actor,
       triggerOutput: { replicas: 3 },
+      unknownCause: false,
+      calledBy: null,
     });
-    const node = { title: null, attempt: 1, deadline: null, finishedAt: null };
+    const node = {
+      title: null,
+      attempt: 1,
+      deadline: null,
+      finishedAt: null,
+      asks: null,
+      responses: [],
+      calledRun: null,
+    };
     const startedAt = expect.any(String) as string;
     expect(detail.nodes).toEqual([
       {

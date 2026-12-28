@@ -3,7 +3,10 @@
 # - `executeRoles`: list of role names, `admin` or `member`;
 # - `executeTeams`: list of team identifiers, compared with the caller's `teams`;
 # - `namedUser`: boolean. The identifier of a person is an email and never
-#   reaches Cerbos, so the service compares it and sends only the answer.
+#   reaches Cerbos, so the service compares it and sends only the answer;
+# - `policyMatched`: boolean of the service, the result of `permissions.policy`
+#   (055 design D5, task 2.2). The lists give and the policy takes away: unless
+#   it is present and true, an explicit deny stops everybody but an admin.
 #
 # The first rule is the explicit cross-tenant deny of 002 D8. Only an admin sees
 # the definition (`view`) and writes. A member lists, and launches when one of
@@ -24,6 +27,17 @@ resourcePolicy:
       condition:
         match:
           expr: R.attr.tenantId != P.attr.tenantId
+
+    # The policy of the trigger did not match, or nobody said that it did.
+    - actions: [execute]
+      effect: EFFECT_DENY
+      roles: ['*']
+      condition:
+        match:
+          none:
+            of:
+              - expr: '"admin" in P.roles'
+              - expr: has(R.attr.policyMatched) && R.attr.policyMatched == true
 
     - actions: [list, view, create, update, delete, execute]
       effect: EFFECT_ALLOW

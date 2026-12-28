@@ -1,4 +1,4 @@
-/** The inputs of a manual trigger, checked before there is a run (006 design D5, D12). */
+/** The inputs of a form, checked before they are stored (006 design D5, D12; 055 design D2, D3). */
 import { CatalogError, parseSafeInput } from '@tayzu/catalog';
 import {
   type CatalogErrorIssue,
@@ -6,14 +6,19 @@ import {
   isCatalogError,
   limitExceeded,
   type PropertyDefinition,
+  readEntityIds,
+  TEAM_BLUEPRINT_IDENTIFIER,
 } from '@tayzu/catalog/pipeline';
 
 import type { InputReference, UserInputs } from '../definition/inputs.js';
 import { childPath, isStorable } from '../definition/read.js';
+import type { PoolClient } from '../persistence/database.js';
 
 const PATH = '/inputs';
 /** It is the output of the trigger, so it has the limit of an output (design D8). */
 const MAX_BYTES = 256 * 1024;
+
+const USER_BLUEPRINT_IDENTIFIER = '_user';
 
 export interface ReferenceAt {
   readonly path: string;
@@ -84,4 +89,32 @@ function referencesIn(value: unknown, path: string, reference: InputReference): 
   if (typeof value === 'string') return [{ path, reference, identifier: value }];
   if (!Array.isArray(value)) return [];
   return value.flatMap((item, index) => referencesIn(item, childPath(path, index), reference));
+}
+
+function blueprintOf(reference: InputReference): string {
+  switch (reference.type) {
+    case 'entity':
+      return reference.blueprint;
+    case 'user':
+      return USER_BLUEPRINT_IDENTIFIER;
+    case 'team':
+      return TEAM_BLUEPRINT_IDENTIFIER;
+  }
+}
+
+export async function assertReferencesExist(
+  client: PoolClient,
+  tenantId: string,
+  references: readonly ReferenceAt[],
+): Promise<void> {
+  const paths: string[] = [];
+  for (const blueprint of new Set(references.map(({ reference }) => blueprintOf(reference)))) {
+    const group = references.filter(({ reference }) => blueprintOf(reference) === blueprint);
+    const identifiers = group.map(({ identifier }) => identifier);
+    const ids = await readEntityIds(client, { tenantId, blueprint, identifiers });
+    paths.push(...group.filter((item) => !ids.has(item.identifier)).map(({ path }) => path));
+  }
+  if (paths.length > 0) {
+    throw inputInvalid(paths.map((path) => ({ path, message: 'Does not exist' })));
+  }
 }

@@ -64,3 +64,7 @@ rolePolicy:
       allowActions: [list, execute]
     - resource: workflow_run
       allowActions: [list, view]
+    # 055 task 2.2 (design D1, D2). workflow_input.yaml narrows `respond` to a
+    # person that the node names and that did not cause the run.
+    - resource: workflow_input
+      allowActions: [list, respond]

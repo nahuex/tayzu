@@ -65,7 +65,7 @@ import {
   MFA_REENROL_MARKER_VALUE,
   mfaReenrolMarkerIdentifier,
 } from '@tayzu/auth';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import type { Pool } from 'pg';
 
 import { harnessPools } from '../__fixtures__/pools.js';
@@ -240,6 +240,38 @@ describe('auth-repository', () => {
     expect((await repo.memberOf(tenantA, shared))?.id).toBe(sharedA);
     expect((await repo.memberOf(tenantB, shared))?.id).toBe(sharedB);
     expect(await repo.memberOf(tenantA, onlyB)).toBeUndefined();
+  });
+
+  it('memberNames gives the names of the members of the tenant it is given, and of nobody else', async () => {
+    const tenantA = await seedTenant();
+    const tenantB = await seedTenant();
+    const [inA, inBoth, onlyB, inNone] = [
+      await seedUser(),
+      await seedUser(),
+      await seedUser(),
+      await seedUser(),
+    ];
+    for (const id of [inA, inBoth, onlyB, inNone]) {
+      await authPool.query('update auth."user" set name = $2 where id = $1', [id, `Name of ${id}`]);
+    }
+    await seedMember(tenantA, inA);
+    await seedMember(tenantA, inBoth);
+    await seedMember(tenantB, inBoth);
+    await seedMember(tenantB, onlyB);
+
+    const asked = [inBoth, onlyB, inNone, 'usr-unknown'];
+    // `inA` is a member too, and nobody asked for it.
+    expect([...(await repo.memberNames(tenantA, asked))]).toEqual([[inBoth, `Name of ${inBoth}`]]);
+    expect(await repo.memberNames(tenantB, asked)).toEqual(
+      new Map([inBoth, onlyB].map((id) => [id, `Name of ${id}`])),
+    );
+  });
+
+  it('memberNames asks nothing for an empty list', async () => {
+    const query = vi.fn();
+    const names = await createAuthRepository({ query } as unknown as Pool).memberNames('org-1', []);
+    expect(names.size).toBe(0);
+    expect(query).not.toHaveBeenCalled();
   });
 
   it('userInTenant reads through a membership check', async () => {

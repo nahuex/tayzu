@@ -11,6 +11,7 @@ import { useTranslation } from 'react-i18next';
 import type { ApiClient } from '../api/client.js';
 import { currentLocale, localizedText } from '../i18n/i18n.js';
 import { IconText } from '../lib/icons/icon-text.js';
+import { MAX_WAITING, waitingQuery } from '../workflows/waiting-queries.js';
 
 const LINK_CLASS =
   'block rounded-md px-2 py-1 text-sm hover:bg-muted data-[status=active]:bg-muted data-[status=active]:font-medium';
@@ -48,14 +49,36 @@ export function systemLast<T extends { identifier: string }>(blueprints: readonl
 }
 
 /** What is automated, before the catalog (006 design D14). */
-export function AutomationNav(): React.JSX.Element {
+export function AutomationNav({
+  apiClient,
+  queryClient,
+}: {
+  apiClient: Pick<ApiClient, 'workflowInputs'>;
+  queryClient: QueryClient;
+}): React.JSX.Element {
   const { t } = useTranslation('common');
+  const count = useQuery(waitingQuery(apiClient), queryClient).data?.items.length ?? 0;
+  const isMore = count >= MAX_WAITING;
   return (
     <nav aria-label={t('nav.automation')} className="px-3 pt-3">
       <ul>
         <li>
           <Link to="/workflows" className={LINK_CLASS}>
             {t('nav.workflows')}
+            {count > 0 && (
+              <>
+                {/* The screen reader joins the texts. */}{' '}
+                <span
+                  aria-hidden="true"
+                  className="ml-1 rounded-full bg-primary px-1.5 py-0.5 text-xs text-primary-foreground"
+                >
+                  {isMore ? `${String(count)}+` : count}
+                </span>
+                <span className="sr-only">
+                  {isMore ? t('nav.waitingMore', { count }) : t('nav.waiting', { count })}
+                </span>
+              </>
+            )}
           </Link>
         </li>
       </ul>

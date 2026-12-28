@@ -162,6 +162,13 @@
       "when": 1798293847870,
       "tag": "0022_workflows",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798320145670,
+      "tag": "0023_workflow_approvals",
+      "breakpoints": true
     }
   ]
 }

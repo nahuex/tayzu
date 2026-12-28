@@ -1,7 +1,8 @@
 /**
  * Drizzle table definitions of the workflows (006 design D13). `drizzle.config.ts` of
- * `@tayzu/db` globs this file. What Drizzle cannot express is only in migration `0022`: the
- * grants, `FORCE ROW LEVEL SECURITY` and the policies of the worker and the purge.
+ * `@tayzu/db` globs this file. What Drizzle cannot express is only in the migrations
+ * `0022` and `0023`: the grants, `FORCE ROW LEVEL SECURITY` and the policies of the worker and the
+ * purge.
  */
 import { sql, type SQL } from 'drizzle-orm';
 import {
@@ -49,7 +50,7 @@ function actorTypeCheck(column: AnyPgColumn): SQL {
 }
 
 function triggerTypeCheck(column: AnyPgColumn): SQL {
-  return sql`${column} in ('manual', 'event', 'schedule')`;
+  return sql`${column} in ('manual', 'event', 'schedule', 'workflow', 'run')`;
 }
 
 export const workflow = pgTable(
@@ -122,6 +123,8 @@ export const workflowTrigger = pgTable(
     /** It sees the events after this one. */
     afterSeq: bigint('after_seq', { mode: 'bigint' }),
     nextAt: moment('next_at'),
+    /** The identifier of the workflow whose runs it waits for (055 design D4). */
+    sourceWorkflow: text('source_workflow'),
   },
   (t) => [
     primaryKey({ name: 'workflow_trigger_pk', columns: [t.tenantId, t.workflowId, t.identifier] }),
@@ -133,7 +136,7 @@ export const workflowTrigger = pgTable(
     check('workflow_trigger_type_check', triggerTypeCheck(t.type)),
     check(
       'workflow_trigger_shape_check',
-      sql`(${t.type} = 'event') = (${t.blueprintIdentifier} is not null) and (${t.type} = 'event') = (${t.afterSeq} is not null) and (${t.type} = 'schedule') = (${t.nextAt} is not null)`,
+      sql`(${t.type} = 'event') = (${t.blueprintIdentifier} is not null) and (${t.type} = 'event') = (${t.afterSeq} is not null) and (${t.type} = 'schedule') = (${t.nextAt} is not null) and (${t.type} = 'run') = (${t.sourceWorkflow} is not null)`,
     ),
     index('workflow_trigger_event_idx')
       .on(t.tenantId)
@@ -141,6 +144,9 @@ export const workflowTrigger = pgTable(
     index('workflow_trigger_schedule_idx')
       .on(t.nextAt)
       .where(sql`${t.type} = 'schedule' and ${t.published}`),
+    index('workflow_trigger_run_idx')
+      .on(t.tenantId, t.sourceWorkflow)
+      .where(sql`${t.type} = 'run' and ${t.published}`),
     tenantIsolationPolicy(t.tenantId),
   ],
 );
@@ -162,6 +168,8 @@ export const workflowRun = pgTable(
     triggerOutput: jsonb('trigger_output').notNull(),
     launchedByType: text('launched_by_type'),
     launchedById: text('launched_by_id'),
+    /** Who cannot answer what it asks: one or two actors. No operation gives it (055 design D1). */
+    causedBy: jsonb('caused_by'),
     /** How many runs came before it, each one started by what the last one wrote. */
     chain: integer('chain').notNull().default(0),
     traceParent: text('trace_parent'),
@@ -175,6 +183,10 @@ export const workflowRun = pgTable(
     createdAt: moment('created_at').notNull(),
     startedAt: moment('started_at'),
     finishedAt: moment('finished_at'),
+    /** Of one that another run called, for that one (055 design D3). */
+    output: jsonb('output'),
+    /** What depends on its end was done (055 design D4). */
+    concluded: boolean('concluded').notNull().default(false),
   },
   (t) => [
     // FK target of `workflow_node_run`.
@@ -222,12 +234,18 @@ export const workflowRun = pgTable(
     index('workflow_run_queued_idx')
       .on(t.tenantId)
       .where(sql`${t.state} = 'queued'`),
+    index('workflow_run_waiting_idx')
+      .on(t.tenantId)
+      .where(sql`${t.state} = 'waiting'`),
     index('workflow_run_history_idx').on(t.tenantId, t.workflowId, t.createdAt, t.id),
     index('workflow_run_recent_idx').on(t.tenantId, t.createdAt, t.id),
     index('workflow_run_launcher_idx').on(t.tenantId, t.launchedById, t.createdAt, t.id),
     index('workflow_run_finished_idx')
       .on(t.finishedAt)
       .where(sql`${t.finishedAt} is not null`),
+    index('workflow_run_conclude_idx')
+      .on(t.tenantId, t.finishedAt)
+      .where(sql`${t.finishedAt} is not null and not ${t.concluded}`),
     tenantIsolationPolicy(t.tenantId),
   ],
 );
@@ -253,8 +271,12 @@ export const workflowNodeRun = pgTable(
     deadline: moment('deadline'),
     startedAt: moment('started_at').notNull(),
     finishedAt: moment('finished_at'),
+    /** What it asks to people, and to whom (055 design D1). */
+    asks: jsonb('asks'),
   },
   (t) => [
+    // FK target of `workflow_response`.
+    unique('workflow_node_run_tenant_id_uq').on(t.tenantId, t.id),
     unique('workflow_node_run_attempt_uq').on(t.tenantId, t.runId, t.node, t.attempt),
     foreignKey({
       name: 'workflow_node_run_run_fk',
@@ -266,6 +288,36 @@ export const workflowNodeRun = pgTable(
       'workflow_node_run_state_check',
       sql`${t.state} in ('started', 'waiting', 'succeeded', 'failed')`,
     ),
+    index('workflow_node_run_asks_idx')
+      .on(t.tenantId, t.startedAt)
+      .where(sql`${t.state} = 'waiting' and ${t.asks} is not null`),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
+/** An answer never changes, and a person has one (055 design D1). `tayzu_app` cannot update it. */
+export const workflowResponse = pgTable(
+  'workflow_response',
+  {
+    tenantId: text('tenant_id').notNull(),
+    nodeRunId: uuid('node_run_id').notNull(),
+    responderType: text('responder_type').notNull(),
+    responderId: text('responder_id').notNull(),
+    button: text('button').notNull(),
+    inputs: jsonb('inputs').notNull(),
+    respondedAt: moment('responded_at').notNull(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'workflow_response_pk',
+      columns: [t.tenantId, t.nodeRunId, t.responderType, t.responderId],
+    }),
+    foreignKey({
+      name: 'workflow_response_node_run_fk',
+      columns: [t.tenantId, t.nodeRunId],
+      foreignColumns: [workflowNodeRun.tenantId, workflowNodeRun.id],
+    }).onDelete('cascade'),
+    check('workflow_response_responder_type_check', actorTypeCheck(t.responderType)),
     tenantIsolationPolicy(t.tenantId),
   ],
 );

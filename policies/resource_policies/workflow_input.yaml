@@ -1,0 +1,56 @@
+# Resource kind `workflow_input` (055 design D1, D2, task 2.2): a run that waits
+# for people. Attributes: `tenantId` and, for `respond` only:
+# - `respondRoles`: list of role names, `admin` or `member`;
+# - `respondTeams`: list of team identifiers, compared with the caller's `teams`;
+# - `namedUser`: boolean of the service, as in workflow.yaml: no email gets here;
+# - `causedByCaller`: boolean, always false when the node has `allowLauncher`;
+# - `responderType`: the type of the actor. Only `user`, a person, answers.
+#
+# The first rule is the explicit cross-tenant deny of 002 D8. Members and admins
+# list (the service returns only what waits for them). To answer, the node has to
+# name the caller: being an admin is not enough. Every attribute is guarded, so
+# an absent or malformed one allows nothing. Any other action stays denied by
+# default.
+---
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  resource: workflow_input
+  version: default
+  importDerivedRoles:
+    - same_tenant
+  rules:
+    - actions: ['*']
+      effect: EFFECT_DENY
+      roles: ['*']
+      condition:
+        match:
+          expr: R.attr.tenantId != P.attr.tenantId
+
+    - actions: [list]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"admin" in P.roles || "member" in P.roles'
+
+    # A person, that did not cause the run, and that the node names by role, by
+    # team or by identity.
+    - actions: [respond]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"admin" in P.roles || "member" in P.roles'
+              - expr: has(R.attr.responderType) && R.attr.responderType == "user"
+              - expr: has(R.attr.causedByCaller) && R.attr.causedByCaller == false
+              - any:
+                  of:
+                    - expr: >-
+                        has(R.attr.respondRoles) && type(R.attr.respondRoles) == list &&
+                        ["admin", "member"].exists(role, role in P.roles && role in R.attr.respondRoles)
+                    - expr: >-
+                        has(R.attr.respondTeams) && type(R.attr.respondTeams) == list && has(P.attr.teams) &&
+                        P.attr.teams.exists(team, team in R.attr.respondTeams)
+                    - expr: has(R.attr.namedUser) && R.attr.namedUser == true

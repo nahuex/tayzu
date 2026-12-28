@@ -2,9 +2,11 @@
  * What starts a run without a person: the changes of the catalog and the schedules (006 design D5).
  * The two first questions are across tenants, as `tayzu_workflows`; the rest, as `tayzu_app`.
  */
+import type { RunResult } from '../definition/composition.js';
 import { NOW, notBeingDeleted } from '@tayzu/db/worker';
 
 import type { Pool, PoolClient } from './database.js';
+import type { ActorRef } from './runs-repository.js';
 
 /** A bigint, as text. */
 export type Seq = string;
@@ -121,6 +123,8 @@ export interface CatalogEventRow {
   readonly previous: EntitySnapshot | null;
   /** How many runs came before one that this change starts. */
   readonly chain: number;
+  /** Who made the change, or who caused the run that made it. */
+  readonly causedBy: readonly ActorRef[] | null;
 }
 
 /** As the catalog writes it. */
@@ -147,7 +151,15 @@ export async function selectEvents(
   const { rows } = await client.query<CatalogEventRow>(
     `select e.seq, e.occurred_at as "occurredAt", e.action, e.blueprint_identifier as blueprint,
        e.resource_identifier as identifier, e.snapshot, p.snapshot as previous,
-       coalesce(r.chain + 1, 0) as chain
+       coalesce(r.chain + 1, 0) as chain,
+       -- Without its run, nobody knows who caused what a workflow wrote.
+       case when e.actor_type = 'workflow' and r.id is not null then r.caused_by
+         when e.on_behalf_of_id is null then jsonb_build_array(
+           jsonb_build_object('type', e.actor_type, 'id', e.actor_id))
+         else jsonb_build_array(
+           jsonb_build_object('type', e.actor_type, 'id', e.actor_id),
+           jsonb_build_object('type', e.on_behalf_of_type, 'id', e.on_behalf_of_id))
+       end as "causedBy"
      from catalog_change_event e
      left join lateral (
        select b.snapshot from catalog_change_event b
@@ -191,8 +203,8 @@ export async function moveCursor(
 
 export interface TriggerProblem {
   readonly trigger: string;
-  readonly reason: 'condition_failed' | 'condition_timeout';
-  /** When the change was made. */
+  readonly reason: 'condition_failed' | 'condition_timeout' | 'queue_full';
+  /** When the change was made, or the run before ended. */
   readonly at: string;
 }
 
@@ -248,4 +260,47 @@ export async function setNextTime(
      where tenant_id = $1 and workflow_id = $2 and identifier = $3`,
     [tenantId, workflowId, identifier, nextAt],
   );
+}
+
+/** Those with a run that ended and was not concluded, as `selectTenantsWithEvents`. */
+export async function selectTenantsWithEndedRuns(
+  pool: Pool,
+  past: readonly string[],
+): Promise<readonly string[]> {
+  const { rows } = await pool.query<{ tenant_id: string }>(
+    `select r.tenant_id from workflow_run r
+     where r.finished_at is not null and not r.concluded and ${notBeingDeleted('r.tenant_id')}
+     group by r.tenant_id
+     order by array_position($1::text[], r.tenant_id) nulls first, r.tenant_id
+     limit ${String(MAX_TENANTS)}`,
+    [past],
+  );
+  return rows.map(({ tenant_id }) => tenant_id);
+}
+
+/**
+ * The published triggers that wait for that end of a workflow. The database looks for it, and once
+ * in each definition: together they can be tens of megabytes.
+ */
+export async function selectRunTriggers(
+  client: PoolClient,
+  tenantId: string,
+  { sourceWorkflow, result }: { readonly sourceWorkflow: string; readonly result: RunResult },
+): Promise<readonly PublishedTrigger[]> {
+  const { rows } = await client.query<PublishedTrigger>(
+    `select w.id as "workflowId", w.version, t.identifier
+     from (select distinct workflow_id from workflow_trigger
+       where tenant_id = $1 and source_workflow = $2 and type = 'run' and published) as f
+     join workflow w on w.tenant_id = $1 and w.id = f.workflow_id
+     join workflow_version v on v.tenant_id = $1 and v.workflow_id = w.id and v.version = w.version
+     cross join lateral jsonb_array_elements(v.definition -> 'nodes') as node
+     join workflow_trigger t on t.tenant_id = $1 and t.workflow_id = w.id
+       and t.identifier = node ->> 'identifier'
+     where t.source_workflow = $2 and t.type = 'run' and t.published
+       -- Without results, all of them.
+       and coalesce(node #> '{config,results}' ? $3, true)
+     order by w.id, t.identifier`,
+    [tenantId, sourceWorkflow, result],
+  );
+  return rows;
 }

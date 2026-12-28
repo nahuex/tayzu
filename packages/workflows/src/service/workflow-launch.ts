@@ -6,25 +6,28 @@ import { isSpanContextValid, trace } from '@opentelemetry/api';
 import { CatalogError } from '@tayzu/catalog';
 import {
   type AuthorizationDeclaration,
+  callerMay,
   type CatalogContext,
   defineCatalogOperation,
   limitExceeded,
   parseObject,
-  readEntityIds,
-  TEAM_BLUEPRINT_IDENTIFIER,
 } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 
-import type { InputReference } from '../definition/inputs.js';
+import { causeOf } from '../engine/cause.js';
 import { lockTenantWorkflows, type PoolClient } from '../persistence/database.js';
 import {
+  countLaunches,
+  countRoom,
+  countWaitingOf,
   insertRun,
-  MAX_QUEUED_RUNS,
+  MAX_WAITING_OF_LAUNCHER,
+  type RunWithVersionRow,
   selectRun,
-  selectRunLoad,
 } from '../persistence/runs-repository.js';
 import { selectWorkflow, type WorkflowRow } from '../persistence/workflows-repository.js';
-import { inputInvalid, readLaunchInputs, type ReferenceAt } from './launch-inputs.js';
+import { assertReferencesExist, readLaunchInputs } from './launch-inputs.js';
+import { isPolicyMet } from './launch-policy.js';
 import { emitSecurityEvent } from './security-events.js';
 import {
   deniedAs,
@@ -39,8 +42,7 @@ import {
 } from './workflow-operation.js';
 import { type RunSummary, toRunSummary } from './workflow-output.js';
 
-const LIMITS = { launched: 60, queued: MAX_QUEUED_RUNS };
-const USER_BLUEPRINT_IDENTIFIER = '_user';
+const MAX_LAUNCHES = 60;
 
 export interface RunWorkflowInput extends WorkflowInput {
   /** The identifier of a manual trigger. */
@@ -73,41 +75,16 @@ async function find(
   return { workflow, trigger, attributes: launchAttributes(ctx, trigger.config.permissions) };
 }
 
-function blueprintOf(reference: InputReference): string {
-  switch (reference.type) {
-    case 'entity':
-      return reference.blueprint;
-    case 'user':
-      return USER_BLUEPRINT_IDENTIFIER;
-    case 'team':
-      return TEAM_BLUEPRINT_IDENTIFIER;
-  }
-}
-
-async function assertReferencesExist(
-  client: PoolClient,
-  tenantId: string,
-  references: readonly ReferenceAt[],
-): Promise<void> {
-  const paths: string[] = [];
-  for (const blueprint of new Set(references.map(({ reference }) => blueprintOf(reference)))) {
-    const group = references.filter(({ reference }) => blueprintOf(reference) === blueprint);
-    const identifiers = group.map(({ identifier }) => identifier);
-    const ids = await readEntityIds(client, { tenantId, blueprint, identifiers });
-    paths.push(...group.filter((item) => !ids.has(item.identifier)).map(({ path }) => path));
-  }
-  if (paths.length > 0) {
-    throw inputInvalid(paths.map((path) => ({ path, message: 'Does not exist' })));
-  }
-}
-
-async function assertRoom(client: PoolClient, tenantId: string): Promise<void> {
-  const { launched, queued } = await selectRunLoad(client, tenantId, LIMITS);
-  if (launched >= LIMITS.launched) {
+async function assertRoom(client: PoolClient, { tenantId, actor }: CatalogContext): Promise<void> {
+  if ((await countLaunches(client, tenantId, MAX_LAUNCHES)) >= MAX_LAUNCHES) {
     limitExceeded('workflows.launchesPerMinute', 'Too many workflows were launched in a minute');
   }
-  if (queued >= LIMITS.queued) {
+  if ((await countRoom(client, tenantId)) <= 0) {
     throw new CatalogError('WORKFLOW_QUEUE_FULL', 'Too many runs wait in the organization');
+  }
+  const own = await countWaitingOf(client, tenantId, actor, MAX_WAITING_OF_LAUNCHER);
+  if (own >= MAX_WAITING_OF_LAUNCHER) {
+    throw new CatalogError('WORKFLOW_QUEUE_FULL', 'Too many runs of the caller wait');
   }
 }
 
@@ -120,7 +97,7 @@ function activeTraceParent(): string | undefined {
 }
 
 export function defineLaunchOperation({ pool, authz }: WorkflowServiceOptions) {
-  return defineCatalogOperation<RunWorkflowInput, RunSummary>({
+  const operation = defineCatalogOperation<RunWorkflowInput, RunSummary>({
     name: 'run',
     spanPrefix: 'workflows',
     pool,
@@ -130,40 +107,73 @@ export function defineLaunchOperation({ pool, authz }: WorkflowServiceOptions) {
     loadAttributes: async ({ ctx, client, input }) => (await find(client, ctx, input))?.attributes,
     mapError: deniedAs(workflowNotFound),
     compose: async ({ ctx, input, authorizedAttributes }) => {
-      const { tenantId, actor } = ctx;
-      const run = await withTenantTransaction(pool, ctx, async (client) => {
-        await lockTenantWorkflows(client, tenantId);
-        const found = await find(client, ctx, input);
-        // Also when a save changed who may launch it after the check.
-        if (found === undefined || !isDeepStrictEqual(found.attributes, authorizedAttributes)) {
-          throw workflowNotFound();
+      const launch = (options: LaunchOptions) => create(ctx, input, authorizedAttributes, options);
+      let run = await launch({ ignoresPolicy: false });
+      // Nothing was created. Cerbos says who may do it anyway, with no connection held (055 design D5).
+      if (run === 'policy_not_met') {
+        const unmatched = { ...authorizedAttributes, policyMatched: false };
+        if (await callerMay(authz, ctx, workflowCheck('execute', input.workflow, unmatched))) {
+          run = await launch({ ignoresPolicy: true });
         }
-        const { workflow, trigger } = found;
-        if (!trigger.config.published) {
-          throw new CatalogError('WORKFLOW_NOT_AVAILABLE', 'The trigger is not published', {
-            details: { reason: 'not_published' },
-          });
-        }
-        const { values, references } = readLaunchInputs(trigger.config.userInputs, input.inputs);
-        await assertReferencesExist(client, tenantId, references);
-        await assertRoom(client, tenantId);
-
-        const id = randomUUID();
-        await insertRun(client, tenantId, {
-          id,
-          workflowId: workflow.id,
-          version: workflow.version,
-          trigger: trigger.identifier,
-          triggerType: 'manual',
-          triggerOutput: values,
-          launchedBy: actor,
-          traceParent: activeTraceParent(),
-        });
-        return selectRun(client, tenantId, id);
-      });
-      if (run === undefined) throw new Error('The run that was created is not there');
+      }
+      if (run === 'policy_not_met') {
+        throw new CatalogError('WORKFLOW_NOT_ALLOWED', 'The rules of the workflow do not allow it');
+      }
       emitSecurityEvent('catalog.security.workflow_launched', ctx);
       return toRunSummary(run);
     },
   });
+  return operation;
+
+  function create(
+    ctx: CatalogContext,
+    input: RunWorkflowInput,
+    authorizedAttributes: unknown,
+    { ignoresPolicy }: LaunchOptions,
+  ): Promise<RunWithVersionRow | 'policy_not_met'> {
+    const { tenantId, actor } = ctx;
+    return withTenantTransaction(pool, ctx, async (client) => {
+      await lockTenantWorkflows(client, tenantId);
+      const found = await find(client, ctx, input);
+      // Also when a save changed who may launch it after the check.
+      if (found === undefined || !isDeepStrictEqual(found.attributes, authorizedAttributes)) {
+        throw workflowNotFound();
+      }
+      const { workflow, trigger } = found;
+      const { published, userInputs, permissions } = trigger.config;
+      if (!published) {
+        throw new CatalogError('WORKFLOW_NOT_AVAILABLE', 'The trigger is not published', {
+          details: { reason: 'not_published' },
+        });
+      }
+      const { values, references } = readLaunchInputs(userInputs, input.inputs);
+      await assertReferencesExist(client, tenantId, references);
+      const { policy } = permissions;
+      if (policy !== undefined && !ignoresPolicy) {
+        const form = { inputs: userInputs, values };
+        if (!(await isPolicyMet(client, ctx, policy, form))) return 'policy_not_met';
+      }
+      await assertRoom(client, ctx);
+
+      const id = randomUUID();
+      await insertRun(client, tenantId, {
+        id,
+        workflowId: workflow.id,
+        version: workflow.version,
+        trigger: trigger.identifier,
+        triggerType: 'manual',
+        triggerOutput: values,
+        launchedBy: actor,
+        causedBy: causeOf(actor),
+        traceParent: activeTraceParent(),
+      });
+      const run = await selectRun(client, tenantId, id);
+      if (run === undefined) throw new Error('The run that was created is not there');
+      return run;
+    });
+  }
+}
+
+interface LaunchOptions {
+  readonly ignoresPolicy: boolean;
 }

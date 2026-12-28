@@ -26,7 +26,7 @@ const WORKFLOW_BLUEPRINT: CreateBlueprintInput = {
       triggers: {
         type: 'array',
         title: { en: 'Triggers' },
-        items: { type: 'string', enum: ['manual', 'event', 'schedule'] },
+        items: { type: 'string', enum: ['manual', 'event', 'schedule', 'workflow', 'run'] },
         uniqueItems: true,
       },
     },
@@ -45,6 +45,8 @@ const TRIGGER_TYPES: Readonly<Partial<Record<NodeType, TriggerType>>> = {
   SELF_SERVE_TRIGGER: 'manual',
   EVENT_TRIGGER: 'event',
   SCHEDULE_TRIGGER: 'schedule',
+  WORKFLOW_TRIGGER: 'workflow',
+  WORKFLOW_RUN_CONCLUDED_TRIGGER: 'run',
 };
 
 export function triggerTypesOf(nodes: readonly NodeType[]): TriggerType[] {

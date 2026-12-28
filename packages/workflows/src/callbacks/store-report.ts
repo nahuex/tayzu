@@ -6,7 +6,7 @@ import { z } from 'zod';
 
 import { isStorable } from '../definition/read.js';
 import type { Pool } from '../persistence/database.js';
-import { WAKE_CHANNEL } from '../queue/channel.js';
+import { storeNodeReport } from '../persistence/node-reports.js';
 import type { CallbackClaims } from './token.js';
 
 export const WORKFLOW_CALLBACK_PATH = '/v1/workflow-callbacks';
@@ -52,19 +52,6 @@ export function storeReport(
       [tenantId, runId],
     );
     if (found !== 1) return false;
-    const { rowCount: stored } = await client.query(
-      `update workflow_node_run set report = $4, reported_at = now()
-       where tenant_id = $1 and run_id = $2 and id = $3 and state in ('started', 'waiting')
-         and reported_at is null and (deadline is null or deadline > now())`,
-      [tenantId, runId, nodeRunId, JSON.stringify(report)],
-    );
-    if (stored !== 1) return false;
-    await client.query(
-      `update workflow_run set state = 'queued', wait_until = null, not_before = now()
-       where tenant_id = $1 and id = $2 and state = 'waiting'`,
-      [tenantId, runId],
-    );
-    await client.query(`select pg_notify($1, '')`, [WAKE_CHANNEL]);
-    return true;
+    return storeNodeReport(client, { tenantId, runId, nodeRunId, report });
   });
 }

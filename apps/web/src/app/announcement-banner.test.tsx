@@ -176,6 +176,14 @@ describe('A banner past its end time', () => {
       await vi.advanceTimersByTimeAsync(ms);
     });
 
+  /** The same with the page hidden, where the navigation does not ask every 30 seconds. */
+  const passHidden = async (ms: number) => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    await pass(ms);
+    visibility.mockRestore();
+    expect(document.visibilityState).toBe('visible');
+  };
+
   beforeEach(() => {
     vi.useFakeTimers({ now: NOW, shouldAdvanceTime: true });
   });
@@ -204,10 +212,10 @@ describe('A banner past its end time', () => {
 
     await pass(60 * 1000);
     expect(screen.getByText(TEXT)).toBeVisible();
-    await pass(58 * DAY);
+    await passHidden(58 * DAY);
     expect(screen.getByText(TEXT)).toBeVisible();
 
-    await pass(3 * DAY);
+    await passHidden(3 * DAY);
     await expectNoBanner();
   });
 });

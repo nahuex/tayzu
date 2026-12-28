@@ -25,6 +25,7 @@ import {
   openEngineDatabase,
   outputOf,
 } from '../engine/__fixtures__/engine-world.js';
+import { createConclusions } from '../engine/conclusions.js';
 import type { NodeResult } from '../engine/node-executor.js';
 import { createRunStore } from '../engine/run-store.js';
 import { WAKE_CHANNEL } from '../queue/channel.js';
@@ -41,12 +42,18 @@ const INTERVALS = {
   diedMs: NEVER_MS,
   eventsMs: NEVER_MS,
   schedulesMs: NEVER_MS,
+  conclusionsMs: NEVER_MS,
   cleanMs: NEVER_MS,
 };
 /** Nothing starts a run, and nothing is old. */
 const NO_TRIGGERS: WorkerOptions['triggers'] = {
   readEvents: () => Promise.resolve(false),
   fireSchedules: () => Promise.resolve(),
+};
+/** Nothing follows the end of a run. */
+const NO_CONCLUSIONS: WorkerOptions['conclusions'] = {
+  conclude: () => Promise.resolve('idle'),
+  round: () => Promise.resolve(),
 };
 const WAIT = { timeout: 15_000, interval: 20 };
 
@@ -84,6 +91,7 @@ async function startWorker(
     jqFactory: createJqRunner,
     listen: (onWake) => listen({ pool, channel: WAKE_CHANNEL, onWake }),
     triggers: NO_TRIGGERS,
+    conclusions: NO_CONCLUSIONS,
     cleanVersions: () => Promise.resolve(),
     readAges: () => Promise.resolve({ runs: 0, events: 0, schedules: 0 }),
     intervals: { ...INTERVALS, ...intervals },
@@ -215,7 +223,8 @@ describe('5.5 a run that ends the worker', () => {
     const other = await db.run(await db.workflow(), { createdAt: aMinuteAgo() });
     const fakes = fakeExecutors();
 
-    await startWorker(fakes, { intervals: { diedMs: 40 } });
+    const conclusions = createConclusions({ pool: db.app, workerPool: db.workers[0] });
+    await startWorker(fakes, { conclusions, intervals: { diedMs: 40 } });
 
     await succeeded([other]);
     await eventually(async () => {
@@ -287,9 +296,14 @@ describe('5.2 stopping the worker', () => {
 });
 
 describe('10.1, 10.2 the triggers and the cleaning', () => {
-  type Loops = 'events' | 'schedules' | 'clean';
-  const LOOPS: readonly Loops[] = ['events', 'schedules', 'clean'];
-  const INTERVAL_OF = { events: 'eventsMs', schedules: 'schedulesMs', clean: 'cleanMs' } as const;
+  type Loops = 'events' | 'schedules' | 'conclusions' | 'clean';
+  const LOOPS: readonly Loops[] = ['events', 'schedules', 'conclusions', 'clean'];
+  const INTERVAL_OF = {
+    events: 'eventsMs',
+    schedules: 'schedulesMs',
+    conclusions: 'conclusionsMs',
+    clean: 'cleanMs',
+  } as const;
 
   /** What each loop does in its turn. The runs are those of the real queue. */
   function doing(turns: Partial<Record<Loops, () => Promise<void>>>): Partial<WorkerOptions> {
@@ -302,6 +316,7 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
         },
         fireSchedules: async () => turns.schedules?.(),
       },
+      conclusions: { ...NO_CONCLUSIONS, round: async () => turns.conclusions?.() },
       queue: {
         ...createRunQueue({ pool }),
         clean: async () => {
@@ -326,6 +341,7 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
       doing({
         events: turnOf('events'),
         schedules: turnOf('schedules'),
+        conclusions: turnOf('conclusions'),
         clean: turnOf('clean'),
       }),
     );
@@ -384,10 +400,17 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
         return Promise.resolve();
       },
     };
-    await startWorker(fakeExecutors(), { triggers, onError });
+    const conclusions: WorkerOptions['conclusions'] = {
+      ...NO_CONCLUSIONS,
+      round: ({ onError: report }) => {
+        report(error);
+        return Promise.resolve();
+      },
+    };
+    await startWorker(fakeExecutors(), { triggers, conclusions, onError });
 
     await eventually(() => {
-      expect(onError.mock.calls).toEqual([[error], [error]]);
+      expect(onError.mock.calls).toEqual([[error], [error], [error]]);
     });
   });
 
@@ -459,7 +482,7 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
     expect(order).toEqual(['turn', 'stopped']);
   });
 
-  it('tells the triggers that it stops', async () => {
+  it('tells the triggers and the conclusions that it stops', async () => {
     const signals: AbortSignal[] = [];
     const untilStopped = ({ signal }: { readonly signal: AbortSignal }): Promise<void> => {
       signals.push(signal);
@@ -477,14 +500,15 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
         },
         fireSchedules: untilStopped,
       },
+      conclusions: { ...NO_CONCLUSIONS, round: untilStopped },
     });
     await eventually(() => {
-      expect(signals).toHaveLength(2);
+      expect(signals).toHaveLength(3);
     });
 
     // It would never end without them.
     await stop();
 
-    expect(signals.map(({ aborted }) => aborted)).toEqual([true, true]);
+    expect(signals.map(({ aborted }) => aborted)).toEqual([true, true, true]);
   });
 });

@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import {
   ANA,
   answer,
+  codeOf,
   codesOf,
   definitionOf,
   openWorkflowWorld,
@@ -233,7 +234,13 @@ describe('launching a workflow', () => {
       for (const check of checks) {
         expect(check).toEqual({
           id: WORKFLOW,
-          attr: { tenantId, executeRoles: ['admin'], executeTeams: ['payments'], namedUser },
+          attr: {
+            tenantId,
+            executeRoles: ['admin'],
+            executeTeams: ['payments'],
+            namedUser,
+            policyMatched: true,
+          },
         });
       }
       expect(JSON.stringify(world.seen.cerbos)).not.toContain('@');
@@ -273,5 +280,23 @@ describe('the limits of the launches', () => {
     expect(await answer(launch(person(tenantId), { inputs: { unknown: 1 } }))).toMatchObject({
       code: 'WORKFLOW_INPUT_INVALID',
     });
+  });
+
+  it('500 of the same launcher that wait: they launch no more, and the others do', async () => {
+    const tenantId = await tenantWith({});
+    const [ana, eva] = [person(tenantId), person(tenantId)];
+    const seed = { state: 'waiting', launchedBy: ana.actor } as const;
+    await world.seedRuns(tenantId, WORKFLOW, { ...seed, count: 499 });
+    // What does not count: those that ended, and those of nobody.
+    await world.seedRuns(tenantId, WORKFLOW, { count: 5, launchedBy: ana.actor });
+    await world.seedRuns(tenantId, WORKFLOW, { count: 5, state: 'waiting', triggerType: 'event' });
+    expect(await codeOf(launch(ana))).toBe('ok');
+
+    // One that theirs called is of the same launcher.
+    await world.seedRuns(tenantId, WORKFLOW, { ...seed, triggerType: 'workflow' });
+    const { runs } = await world.stored(tenantId);
+    expect(await codeOf(launch(ana))).toBe('WORKFLOW_QUEUE_FULL');
+    expect((await world.stored(tenantId)).runs).toHaveLength(runs.length);
+    expect(await codeOf(launch(eva))).toBe('ok');
   });
 });

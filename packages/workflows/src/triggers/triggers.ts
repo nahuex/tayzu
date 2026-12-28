@@ -30,31 +30,31 @@ export interface Triggers {
   fireSchedules(options: RoundOptions): Promise<void>;
 }
 
+export async function forEachTenant(
+  tenants: readonly string[],
+  { beat, signal, onError }: RoundOptions,
+  work: (tenantId: string) => Promise<void>,
+): Promise<void> {
+  for (const tenantId of tenants) {
+    if (signal.aborted) return;
+    beat?.();
+    try {
+      await work(tenantId);
+    } catch (error: unknown) {
+      onError(error);
+    }
+  }
+}
+
 /** One for each process: it knows whose turn is next. */
 export function createTriggers({ workerPool, ...options }: TriggersOptions): Triggers {
   const turns = createTurns();
-
-  async function forEach(
-    tenants: readonly string[],
-    { beat, signal, onError }: RoundOptions,
-    work: (tenantId: string) => Promise<void>,
-  ): Promise<void> {
-    for (const tenantId of tenants) {
-      if (signal.aborted) return;
-      beat?.();
-      try {
-        await work(tenantId);
-      } catch (error: unknown) {
-        onError(error);
-      }
-    }
-  }
 
   return {
     async readEvents(round) {
       let hasMore = false;
       const tenants = await selectTenantsWithEvents(workerPool, turns.past());
-      await forEach(tenants, round, async (tenantId) => {
+      await forEachTenant(tenants, round, async (tenantId) => {
         turns.took(tenantId);
         const result = await observeEvents(tenantId, async (tell) => {
           const read = await readEvents(tenantId, options);
@@ -69,7 +69,7 @@ export function createTriggers({ workerPool, ...options }: TriggersOptions): Tri
 
     async fireSchedules(round) {
       const tenants = await selectTenantsWithSchedules(workerPool, options.now?.());
-      await forEach(tenants, round, async (tenantId) => {
+      await forEachTenant(tenants, round, async (tenantId) => {
         await fireSchedules(tenantId, options);
       });
     },

@@ -76,7 +76,7 @@ after the one that fired. With `"published": false` it does not fire.
 | Option        | What it is                                                                                                                                                                                                   |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `userInputs`  | `properties`, `required` and `order`. An input is a property of the [catalog](../adr/0008-catalog-property-schema-subset.md), and its `format` can also be `entity` (with its `blueprint`), `user` or `team` |
-| `permissions` | `roles`, `users` and `teams`. One that matches is enough. Without it, only administrators                                                                                                                    |
+| `permissions` | `roles`, `users` and `teams`. One that matches is enough. Without it, only administrators. It can have a [policy](#a-policy-over-data) too                                                                   |
 
 **`EVENT_TRIGGER`**: an entity changed. `event` has `blueprintIdentifier` and a `type`:
 `ENTITY_CREATED`, `ENTITY_UPDATED`, `ENTITY_DELETED` or `ANY_ENTITY_CHANGE`. A `condition`
@@ -106,6 +106,58 @@ not met, and the page of the workflow shows it.
 **`SCHEDULE_TRIGGER`**: `cron` has five fields with numbers, in UTC, with 5 minutes or more
 between two times. After a stop of Tayzu it fires once, and not once for each time that
 it missed.
+
+**`WORKFLOW_TRIGGER`**: another workflow runs this one, with
+[`EXECUTE_WORKFLOW`](#nodes). It has `userInputs`, as above, and an `output`: what the other
+one gets, with templates over the nodes of this one.
+
+```json
+{
+  "type": "WORKFLOW_TRIGGER",
+  "userInputs": { "properties": { "service": { "type": "string" } }, "required": ["service"] },
+  "output": { "url": "{{ .outputs.repository.report.url }}" }
+}
+```
+
+**`WORKFLOW_RUN_CONCLUDED_TRIGGER`**: a run of another workflow ended. It has the
+`workflowIdentifier`, and `results`, with `SUCCESS`, `FAILED` or both. It gives `workflowRun`,
+with `identifier`, `workflowIdentifier`, `status` and `result`. It starts some seconds after
+the end, once for each run. A run that is refused for its [chain](#limits) starts nothing.
+
+### A policy over data
+
+The lists of `permissions` say who can launch. A `policy` takes away from them: whoever
+launches needs one of the lists **and** the policy. An administrator does not need it.
+
+```json
+{
+  "roles": ["member"],
+  "policy": {
+    "combinator": "and",
+    "rules": [
+      {
+        "property": { "context": "form", "property": "service.$team" },
+        "operator": "in",
+        "value": { "context": "userTeams", "property": "$identifier" }
+      }
+    ]
+  }
+}
+```
+
+This one lets only the team of a service launch it. A `property`, and a `value` too, is one
+of these:
+
+| `context`   | `property`                                                                                            |
+| ----------- | ----------------------------------------------------------------------------------------------------- |
+| `form`      | An input, or something of the entity that it names: `.$identifier`, `.$title`, `.$team` or a property |
+| `user`      | `$identifier`, the email of who launches                                                              |
+| `userTeams` | `$identifier`, all of their teams                                                                     |
+
+The operators are `=`, `!=`, `>`, `<`, `>=`, `<=`, `in`, `notIn`, `contains`, `notContains`,
+`containsAny`, `empty` and `notEmpty`. **A value that is missing does not match, also with
+the ones that deny**: `!=` over an empty property is a refusal. Whoever is refused gets
+`WORKFLOW_NOT_ALLOWED`, and not which rule it was.
 
 ## Nodes
 
@@ -143,6 +195,23 @@ the first that gives `true` wins:
 A connection that leaves it has `"sourceOutletIdentifier": "yes"`, or `"fallback": true` for
 when none is true. Without a fallback that path ends, and it is not a failure.
 
+**`INPUT`** asks people, and waits. See [Approvals](approvals.md).
+
+**`EXECUTE_WORKFLOW`** runs another workflow.
+
+| Option                                    | What it is                                                                                                            |
+| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `workflowIdentifier`, `triggerIdentifier` | The other workflow and its `WORKFLOW_TRIGGER`. They are written, never a template                                     |
+| `input`                                   | The values of its inputs, with templates. An expression that gives `null` leaves the input out                        |
+| `wait`                                    | `true` when it is not there: it waits for the end. With `false` it goes on at once                                    |
+| `timeoutMinutes`                          | How long it waits: 1,440 (a day) when it is not there, and up to 43,200 (30 days). The other one goes on when it ends |
+| `onFailure`                               | As in a webhook. It also counts when the other one fails                                                              |
+
+The other run belongs to who launched the first one, who can see it, and it executes the
+version of that moment. **Whoever launches the first one can run the second one through it,
+with no permission of their own there.** While a workflow is named by another one, it cannot
+be deleted.
+
 **Several paths.** All the connections that leave another node are followed. A node with
 several connections into it waits until each path ends or is not chosen, and executes once.
 
@@ -152,17 +221,19 @@ A text with `{{ … }}` has [jq](https://jqlang.org/manual/) between the braces.
 the text, the value keeps its type: `"{{ .outputs.trigger.production }}"` gives `true`, and
 not `"true"`.
 
-| Name               | What it has                                                                                                                                           |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.outputs.trigger` | The inputs. For an event, `.event` (`type`, `blueprint`, `identifier`, `occurredAt`) and `.diff` (`before`, `after`). For a schedule, `.scheduledFor` |
-| `.outputs.<node>`  | What a node before gave. If its name has a hyphen, `.outputs["my-node"]`                                                                              |
-| `.workflow`        | `identifier`, `title` and `version`                                                                                                                   |
-| `.workflowRun`     | `id`, `createdAt`, `trigger` and `launchedBy` (`type` and `id`, or `null`)                                                                            |
-| `.workflowNodeRun` | `id` and `identifier`, and `callbackUrl` and `callbackToken` in a webhook that waits for a report                                                     |
-| `.secrets.<name>`  | Only in a webhook, and with nothing else between its braces                                                                                           |
+| Name               | What it has                                                                                                                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.outputs.trigger` | The inputs. For an event, `.event` (`type`, `blueprint`, `identifier`, `occurredAt`) and `.diff` (`before`, `after`). For a schedule, `.scheduledFor`. For the end of a run, `.workflowRun` |
+| `.outputs.<node>`  | What a node before gave. If its name has a hyphen, `.outputs["my-node"]`                                                                                                                    |
+| `.workflow`        | `identifier`, `title` and `version`                                                                                                                                                         |
+| `.workflowRun`     | `id`, `createdAt`, `trigger` and `launchedBy` (`type` and `id`, or `null`)                                                                                                                  |
+| `.workflowNodeRun` | `id` and `identifier`, and `callbackUrl` and `callbackToken` in a webhook that waits for a report                                                                                           |
+| `.secrets.<name>`  | Only in a webhook, and with nothing else between its braces                                                                                                                                 |
 
 A webhook gives `status`, `body` and, when it waited, `report`. An entity gives
-`blueprint`, `identifier` and `outcome`. A condition gives `outlet`. A webhook and an entity
+`blueprint`, `identifier` and `outcome`. A condition gives `outlet`. An `INPUT` gives `selectedOutlet.identifier` and
+`responses`. An `EXECUTE_WORKFLOW` gives `workflowRunIdentifier`, and when it waited, `status`
+and what the `output` of the trigger says. A webhook and an entity
 can have `variables`, with the shape that you want for their output, and `.result` there is
 what the node gave:
 
@@ -172,12 +243,14 @@ what the node gave:
 
 ## Limits
 
-| Of              | Limit                                                                                                            |
-| --------------- | ---------------------------------------------------------------------------------------------------------------- |
-| An organization | 100 workflows, 100 secrets, 60 launches a minute, 1,000 runs that wait to start, and 2 runs that execute at once |
-| A workflow      | 256 KiB, 50 nodes, 100 connections, 10 triggers, 30 inputs in each one, and 300 expressions of 4,096 characters  |
-| A node          | 5 seconds for its expressions, and 256 KiB of output                                                             |
-| A request       | 1 MiB. Its answer and its report, 256 KiB                                                                        |
-| A run           | 4 MiB for all of its outputs                                                                                     |
-| A chain         | 5 workflows that start one another. The sixth is stored as failed, and does nothing                              |
-| Events          | One that waited for more than 24 hours is skipped, and the page of the workflow says how many                    |
+| Of              | Limit                                                                                                                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An organization | 100 workflows, 100 secrets, 60 launches a minute, 1,000 runs that wait to start, 5,000 that wait for people, a report or another run (500 of one launcher), and 2 runs that execute at once |
+| A workflow      | 256 KiB, 50 nodes, 100 connections, 10 triggers, 30 inputs in each one, and 300 expressions of 4,096 characters                                                                             |
+| A node          | 5 seconds for its expressions, and 256 KiB of output                                                                                                                                        |
+| A policy        | 20 rules                                                                                                                                                                                    |
+| An approval     | 4 KiB of text, 5 buttons, 20 answers for a button, and 200 KiB for all the answers                                                                                                          |
+| A request       | 1 MiB. Its answer and its report, 256 KiB                                                                                                                                                   |
+| A run           | 4 MiB for all of its outputs                                                                                                                                                                |
+| A chain         | 5 workflows that start or run one another. The sixth does nothing: it is stored as failed, or the node that runs it fails with `chain_too_long`                                             |
+| Events          | One that waited for more than 24 hours is skipped, and the page of the workflow says how many                                                                                               |

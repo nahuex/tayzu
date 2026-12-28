@@ -1,0 +1,175 @@
+---
+name: WorkflowInputTest
+description: >-
+  055 task 2.2 (design D1, D2). Members and admins list. Only a person that the
+  node names, by role, team or identity, and that did not cause the run,
+  answers. Everybody else, and every other action, is denied.
+tests:
+  - name: Members and admins of the tenant list, and without the attributes nobody answers
+    input:
+      principals: &tenant_callers
+        - admin_t1
+        - admin_platform_t1
+        - member_t1
+        - member_platform_t1
+        - member_no_teams_attr_t1
+      resources: [input_any_t1]
+      actions: [list, respond]
+    expected:
+      - principals: *tenant_callers
+        resources: [input_any_t1]
+        actions:
+          list: EFFECT_ALLOW
+          respond: EFFECT_DENY
+
+  # Scenario: Two approvals
+  - name: The role member in the node lets members answer, and not an admin
+    input:
+      principals: *tenant_callers
+      resources: [input_role_member_t1]
+      actions: [respond]
+    expected:
+      - principals: [member_t1, member_platform_t1, member_no_teams_attr_t1]
+        resources: [input_role_member_t1]
+        actions:
+          respond: EFFECT_ALLOW
+      - principals: [admin_t1, admin_platform_t1]
+        resources: [input_role_member_t1]
+        actions:
+          respond: EFFECT_DENY
+
+  - name: The role admin in the node lets admins answer, and not a member
+    input:
+      principals: *tenant_callers
+      resources: [input_role_admin_t1]
+      actions: [respond]
+    expected:
+      - principals: [admin_t1, admin_platform_t1]
+        resources: [input_role_admin_t1]
+        actions:
+          respond: EFFECT_ALLOW
+      - principals: [member_t1, member_platform_t1, member_no_teams_attr_t1]
+        resources: [input_role_admin_t1]
+        actions:
+          respond: EFFECT_DENY
+
+  - name: A team in the node lets only its members answer, admin or not
+    input:
+      principals: *tenant_callers
+      resources: [input_team_platform_t1]
+      actions: [respond]
+    expected:
+      - principals: [admin_platform_t1, member_platform_t1]
+        resources: [input_team_platform_t1]
+        actions:
+          respond: EFFECT_ALLOW
+      - principals: [admin_t1, member_t1, member_no_teams_attr_t1]
+        resources: [input_team_platform_t1]
+        actions:
+          respond: EFFECT_DENY
+
+  - name: A person that the node names answers, admin or member
+    input:
+      principals: *tenant_callers
+      resources: [input_named_t1]
+      actions: [respond]
+    expected:
+      - principals: *tenant_callers
+        resources: [input_named_t1]
+        actions:
+          respond: EFFECT_ALLOW
+
+  # Scenario: Somebody that the node does not name
+  - name: Somebody that the node does not name cannot answer, also an admin
+    input:
+      principals: *tenant_callers
+      resources: [input_nobody_t1]
+      actions: [respond]
+    expected:
+      - principals: *tenant_callers
+        resources: [input_nobody_t1]
+        actions:
+          respond: EFFECT_DENY
+
+  # Scenarios: Their own request. Their own change. Their own request, one
+  # workflow later.
+  - name: Who caused the run cannot answer, also an admin, nor when the cause is missing or malformed
+    input:
+      principals: *tenant_callers
+      resources: [input_caused_t1, input_cause_absent_t1, input_cause_malformed_t1]
+      actions: [respond]
+    expected:
+      - principals: *tenant_callers
+        resources: [input_caused_t1, input_cause_absent_t1, input_cause_malformed_t1]
+        actions:
+          respond: EFFECT_DENY
+
+  # Scenario: An agent
+  - name: An actor that is not a person cannot answer, nor one whose type is missing or malformed
+    input:
+      principals: &any_actor
+        - admin_t1
+        - member_platform_t1
+        - agent_platform_t1
+        - machine_member_t1
+      resources: [input_type_agent_t1, input_type_absent_t1, input_type_malformed_t1]
+      actions: [respond]
+    expected:
+      - principals: *any_actor
+        resources: [input_type_agent_t1, input_type_absent_t1, input_type_malformed_t1]
+        actions:
+          respond: EFFECT_DENY
+
+  - name: Missing or malformed permissions let nobody answer
+    input:
+      principals: *tenant_callers
+      resources: [input_lists_absent_t1, input_lists_text_t1, input_lists_map_t1]
+      actions: [respond]
+    expected:
+      - principals: *tenant_callers
+        resources: [input_lists_absent_t1, input_lists_text_t1, input_lists_map_t1]
+        actions:
+          respond: EFFECT_DENY
+
+  - name: An unknown role, and the roles of a workflow and of an integration, are denied every action
+    input:
+      principals: [unknown_role_t1, workflow_service_t1, integration_service_t1]
+      resources: [input_any_t1, input_open_t1]
+      actions: [list, respond]
+    expected:
+      - principals: [unknown_role_t1, workflow_service_t1, integration_service_t1]
+        resources: [input_any_t1, input_open_t1]
+        actions: &all_denied
+          list: EFFECT_DENY
+          respond: EFFECT_DENY
+
+  - name: Callers of another tenant, or with no tenant, are denied every action
+    input:
+      principals: [admin_t2, member_platform_t2, workflow_service_t2, admin_no_tenant]
+      resources: [input_any_t1, input_open_t1]
+      actions: [list, respond]
+    expected:
+      - principals: [admin_t2, member_platform_t2, workflow_service_t2, admin_no_tenant]
+        resources: [input_any_t1, input_open_t1]
+        actions: *all_denied
+
+  - name: An input with no tenant is denied to everybody
+    input:
+      principals: [admin_t1, member_platform_t1, admin_no_tenant]
+      resources: [input_no_tenant]
+      actions: [list, respond]
+    expected:
+      - principals: [admin_t1, member_platform_t1, admin_no_tenant]
+        resources: [input_no_tenant]
+        actions: *all_denied
+
+  - name: An action that does not exist is denied, even for an admin that the node names
+    input:
+      principals: [admin_t1, member_platform_t1]
+      resources: [input_open_t1]
+      actions: [delete]
+    expected:
+      - principals: [admin_t1, member_platform_t1]
+        resources: [input_open_t1]
+        actions:
+          delete: EFFECT_DENY

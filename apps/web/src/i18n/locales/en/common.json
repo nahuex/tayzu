@@ -5,7 +5,10 @@
   "nav": {
     "catalog": "Catalog",
     "automation": "Automation",
-    "workflows": "Workflows"
+    "workflows": "Workflows",
+    "waiting_one": "{{count}} waiting for you",
+    "waiting_other": "{{count}} waiting for you",
+    "waitingMore": "{{count}} or more waiting for you"
   },
   "search": {
     "open": "Search"

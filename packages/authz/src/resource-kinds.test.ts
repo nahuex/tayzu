@@ -40,6 +40,11 @@ describe('RESOURCE_KINDS', () => {
     expect(RESOURCE_KINDS).toHaveProperty(key, kind);
   });
 
+  /** `055-workflow-approvals-and-composition` task 4.3 (design D2): what a run asks to people. */
+  it('has the workflowInput kind, workflow_input', () => {
+    expect(RESOURCE_KINDS).toHaveProperty('workflowInput', 'workflow_input');
+  });
+
   it('keeps the four existing kinds', () => {
     expect(RESOURCE_KINDS.catalogBlueprint).toBe('catalog_blueprint');
     expect(RESOURCE_KINDS.catalogEntity).toBe('catalog_entity');

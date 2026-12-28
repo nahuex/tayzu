@@ -10,6 +10,14 @@ principals:
       tenantId: t1
       teams: []
       moderatedBlueprints: []
+  # 055 task 2.2. An admin in a team.
+  admin_platform_t1:
+    id: admin_platform_t1
+    roles: [admin]
+    attr:
+      tenantId: t1
+      teams: [platform]
+      moderatedBlueprints: []
   # Holds the admin role but belongs to another tenant.
   admin_t2:
     id: admin_t2

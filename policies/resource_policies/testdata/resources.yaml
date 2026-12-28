@@ -396,7 +396,8 @@ resources:
     attr:
       tenantId: t1
   # 006 task 2.4 (design D6, D12). Only `execute` reads `executeRoles`,
-  # `executeTeams` and `namedUser`; the other actions carry `tenantId` alone.
+  # `executeTeams`, `namedUser` and `policyMatched` (055 design D5); the other
+  # actions carry `tenantId` alone.
   workflow_t1:
     kind: workflow
     id: deploy
@@ -411,6 +412,7 @@ resources:
       executeRoles: []
       executeTeams: []
       namedUser: false
+      policyMatched: true
   workflow_role_member_t1:
     kind: workflow
     id: deploy
@@ -419,6 +421,7 @@ resources:
       executeRoles: [member]
       executeTeams: []
       namedUser: false
+      policyMatched: true
   workflow_role_admin_t1:
     kind: workflow
     id: deploy
@@ -427,6 +430,7 @@ resources:
       executeRoles: [admin]
       executeTeams: []
       namedUser: false
+      policyMatched: true
   workflow_team_platform_t1:
     kind: workflow
     id: deploy
@@ -435,6 +439,7 @@ resources:
       executeRoles: []
       executeTeams: [payments, platform]
       namedUser: false
+      policyMatched: true
   workflow_named_t1:
     kind: workflow
     id: deploy
@@ -443,6 +448,7 @@ resources:
       executeRoles: []
       executeTeams: []
       namedUser: true
+      policyMatched: true
   # Every permission matches: only the role or the tenant can deny.
   workflow_open_t1:
     kind: workflow
@@ -452,6 +458,7 @@ resources:
       executeRoles: [admin, member]
       executeTeams: [platform]
       namedUser: true
+      policyMatched: true
   # Malformed: one text where a list goes, and a text where a boolean goes.
   workflow_malformed_t1:
     kind: workflow
@@ -461,6 +468,7 @@ resources:
       executeRoles: member
       executeTeams: platform
       namedUser: 'true'
+      policyMatched: true
   # Malformed: everything matches, but there is no `tenantId`.
   workflow_no_tenant:
     kind: workflow
@@ -469,6 +477,199 @@ resources:
       executeRoles: [admin, member]
       executeTeams: [platform]
       namedUser: true
+      policyMatched: true
+  # 055 task 2.2 (design D5). Every list matches, and `policyMatched` is false,
+  # absent, or a text where a boolean goes.
+  workflow_policy_false_t1:
+    kind: workflow
+    id: deploy
+    attr:
+      tenantId: t1
+      executeRoles: [admin, member]
+      executeTeams: [platform]
+      namedUser: true
+      policyMatched: false
+  workflow_policy_absent_t1:
+    kind: workflow
+    id: deploy
+    attr:
+      tenantId: t1
+      executeRoles: [admin, member]
+      executeTeams: [platform]
+      namedUser: true
+  workflow_policy_malformed_t1:
+    kind: workflow
+    id: deploy
+    attr:
+      tenantId: t1
+      executeRoles: [admin, member]
+      executeTeams: [platform]
+      namedUser: true
+      policyMatched: 'true'
+  # 055 task 2.2 (design D1, D2). Only `respond` reads more than `tenantId`.
+  input_any_t1:
+    kind: workflow_input
+    id: _
+    attr:
+      tenantId: t1
+  # Everything matches: only the role or the tenant can deny.
+  input_open_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: [admin, member]
+      respondTeams: [platform]
+      namedUser: true
+      causedByCaller: false
+      responderType: user
+  input_nobody_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: []
+      respondTeams: []
+      namedUser: false
+      causedByCaller: false
+      responderType: user
+  input_role_member_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: [member]
+      respondTeams: []
+      namedUser: false
+      causedByCaller: false
+      responderType: user
+  input_role_admin_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: [admin]
+      respondTeams: []
+      namedUser: false
+      causedByCaller: false
+      responderType: user
+  input_team_platform_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: []
+      respondTeams: [payments, platform]
+      namedUser: false
+      causedByCaller: false
+      responderType: user
+  input_named_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: []
+      respondTeams: []
+      namedUser: true
+      causedByCaller: false
+      responderType: user
+  # Everything matches, except who caused the run or the type of the actor.
+  input_caused_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: [admin, member]
+      respondTeams: [platform]
+      namedUser: true
+      causedByCaller: true
+      responderType: user
+  input_cause_absent_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: [admin, member]
+      respondTeams: [platform]
+      namedUser: true
+      responderType: user
+  input_cause_malformed_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: [admin, member]
+      respondTeams: [platform]
+      namedUser: true
+      causedByCaller: 'false'
+      responderType: user
+  input_type_agent_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: [admin, member]
+      respondTeams: [platform]
+      namedUser: true
+      causedByCaller: false
+      responderType: agent
+  input_type_absent_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: [admin, member]
+      respondTeams: [platform]
+      namedUser: true
+      causedByCaller: false
+  input_type_malformed_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: [admin, member]
+      respondTeams: [platform]
+      namedUser: true
+      causedByCaller: false
+      responderType: [user]
+  # The three permissions are absent, texts, or maps with the right keys.
+  input_lists_absent_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      causedByCaller: false
+      responderType: user
+  input_lists_text_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: admin member
+      respondTeams: platform
+      namedUser: 'true'
+      causedByCaller: false
+      responderType: user
+  input_lists_map_t1:
+    kind: workflow_input
+    id: input-1
+    attr:
+      tenantId: t1
+      respondRoles: { admin: true, member: true }
+      respondTeams: { platform: true }
+      namedUser: 1
+      causedByCaller: false
+      responderType: user
+  # Everything matches, but there is no `tenantId`.
+  input_no_tenant:
+    kind: workflow_input
+    id: input-1
+    attr:
+      respondRoles: [admin, member]
+      respondTeams: [platform]
+      namedUser: true
+      causedByCaller: false
+      responderType: user
   # `launchedByCaller` is absent for `list`.
   workflow_run_any_t1:
     kind: workflow_run

@@ -4,6 +4,7 @@
   "loading": "Loading...",
   "cancel": "Cancel",
   "someoneElse": "someone else",
+  "unknownCause": "A program started this. Tayzu does not know who asked for it.",
   "list": {
     "more": "Show more",
     "new": "New workflow",
@@ -14,10 +15,30 @@
     "startsBy": {
       "manual": "Starts by hand",
       "event": "Starts when an entity changes",
-      "schedule": "Starts on a schedule"
+      "schedule": "Starts on a schedule",
+      "workflow": "Starts from another workflow",
+      "run": "Starts when another workflow ends"
     },
     "notPublished": "Not published",
     "lastProblem": "Last problem"
+  },
+  "waiting": {
+    "title": "Waiting for you",
+    "startedBy": "{{workflow}}. Started by {{name}}",
+    "byItself": "{{workflow}}. It started by itself",
+    "until": "Until",
+    "confirm": {
+      "title": "{{button}}: {{title}}?",
+      "description": "Your answer cannot be changed."
+    },
+    "outcome": {
+      "decided": "Your answer was saved.",
+      "counted": "Your answer was saved. More people have to answer.",
+      "closed": "This step ended, or you answered it before."
+    },
+    "error": {
+      "server": "Your answer could not be saved. Try again later."
+    }
   },
   "runs": {
     "recent": "Recent runs",
@@ -39,7 +60,8 @@
       "tooLarge": "The values are too large.",
       "queueFull": "Too many runs are waiting. Try again in some minutes.",
       "tooMany": "Too many workflows were started. Wait a minute.",
-      "notAvailable": "This workflow is not available any more."
+      "notAvailable": "This workflow is not available any more.",
+      "notAllowed": "A rule of the workflow does not let you run it with these values."
     }
   },
   "input": {
@@ -102,14 +124,16 @@
     "state": {
       "queued": "In the queue",
       "running": "Running",
-      "waiting": "Waiting for a report",
+      "waiting": "Waiting",
       "succeeded": "Succeeded",
       "failed": "Failed"
     },
     "startedBy": {
       "person": "Started by {{name}}",
       "event": "Started by a change in the catalog",
-      "schedule": "Started by a schedule"
+      "schedule": "Started by a schedule",
+      "workflow": "Started by another workflow",
+      "run": "Started by the end of another run"
     },
     "created": "Created",
     "started": "Started",
@@ -120,7 +144,8 @@
     "noSteps": "No step has started yet.",
     "inputs": "Inputs",
     "values": "Values",
-    "output": "Output"
+    "output": "Output",
+    "calledBy": "The run that called it"
   },
   "step": {
     "state": {
@@ -132,11 +157,26 @@
     "type": {
       "CONDITION": "Condition",
       "UPSERT_ENTITY": "Write an entity",
-      "WEBHOOK": "Send a request"
+      "WEBHOOK": "Send a request",
+      "INPUT": "Ask people",
+      "EXECUTE_WORKFLOW": "Run another workflow"
     },
     "request": "{{method}} {{host}}",
     "answered": "{{method}} {{host}}, status {{status}}",
-    "outlet": "It went on by: {{outlet}}"
+    "outlet": "It went on by: {{outlet}}",
+    "waitsFor": {
+      "answer": "Waiting for an answer",
+      "run": "Waiting for the other run"
+    },
+    "calledRun": "The run that it started",
+    "answers": "Answers",
+    "answer": "{{name}} chose {{button}}",
+    "responders": {
+      "title": "Who can answer",
+      "role": "Role {{role}}",
+      "team": "Team {{team}}",
+      "launcher": "Also who started it"
+    }
   },
   "secrets": {
     "title": "Workflow secrets",
@@ -209,20 +249,25 @@
     "expression_failed": "An expression failed.",
     "expression_timeout": "An expression took too long.",
     "http_status": "The receiver answered with an error.",
+    "input_invalid": "The values for the other workflow are not valid.",
     "internal_error": "Something failed in Tayzu. Try again later.",
     "interrupted": "It was interrupted, and it is not known whether it finished.",
     "output_invalid": "The output is not valid.",
     "output_too_large": "The output is too large.",
+    "queue_full": "Too many runs are waiting.",
     "reported_failure": "The receiver reported that it failed.",
     "request_failed": "The request could not be sent.",
     "request_invalid": "The request is not valid.",
     "request_timeout": "The receiver took too long to answer.",
     "request_too_large": "The request is too large.",
     "response_too_large": "The answer of the receiver is too large.",
+    "run_ended": "The run ended before this step.",
     "secret_not_found": "A secret that it uses does not exist.",
     "secret_not_opened": "A secret that it uses could not be opened. Replace it.",
     "target_not_found": "A related entity does not exist.",
-    "timeout": "No report arrived in time.",
-    "worker_died": "The run was interrupted twice."
+    "timeout": "The time ended.",
+    "worker_died": "The run was interrupted twice.",
+    "workflow_failed": "The workflow that it called failed.",
+    "workflow_not_available": "The workflow that it calls is not available."
   }
 }

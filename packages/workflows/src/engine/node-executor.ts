@@ -1,6 +1,9 @@
 /** What a type of node does for the engine (006 design D3, D4). */
 import type {
+  Asks,
   ConditionConfig,
+  ExecuteWorkflowConfig,
+  InputConfig,
   NodeConfig,
   UpsertEntityConfig,
   WebhookConfig,
@@ -14,7 +17,7 @@ export type EndedNode =
   | {
       readonly state: 'succeeded';
       readonly output: unknown;
-      /** Only of a condition. Without it, none matched. */
+      /** Only of a condition, without it none matched, and of an input. */
       readonly outlet?: string;
       readonly request?: unknown;
     }
@@ -33,6 +36,8 @@ export interface WaitingNode {
   readonly deadline: Date;
   readonly output?: unknown;
   readonly request?: unknown;
+  /** Only of an input. */
+  readonly asks?: Asks;
 }
 
 export type NodeResult = EndedNode | WaitingNode;
@@ -77,6 +82,8 @@ export interface NodeExecutors {
   readonly CONDITION: NodeExecutor<ConditionConfig>;
   readonly WEBHOOK: NodeExecutor<WebhookConfig>;
   readonly UPSERT_ENTITY: NodeExecutor<UpsertEntityConfig>;
+  readonly INPUT: NodeExecutor<InputConfig>;
+  readonly EXECUTE_WORKFLOW: NodeExecutor<ExecuteWorkflowConfig>;
 }
 
 /** A failure of the node that a person can understand. Any other error is an internal one. */

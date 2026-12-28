@@ -1,5 +1,11 @@
 /** Reads parts of a definition. An error has the place of a problem, and never what is there. */
 import { CatalogError } from '@tayzu/catalog';
+import { parseLabel } from '@tayzu/catalog/pipeline';
+
+import { WORKFLOW_LIMITS } from './limits.js';
+
+/** Of a workflow, a node, an outlet and a button. */
+export const IDENTIFIER_PATTERN = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
 /** In JSON, a null character or half of a pair: PostgreSQL stores neither. An escaped `\` is not one. */
 const NOT_STORED = /(?:^|[^\\])(?:\\\\)*\\u(?:0000|d[89a-f])/;
@@ -56,6 +62,25 @@ export function readMatch(value: unknown, path: string, pattern: RegExp): string
 export function readBoolean(value: unknown, path: string, byDefault: boolean): boolean {
   if (value === undefined) return byDefault;
   if (typeof value !== 'boolean') refuse(path, 'Must be true or false');
+  return value;
+}
+
+export function readTitle(value: unknown, path: string): string {
+  return parseLabel(readText(value, path), path, WORKFLOW_LIMITS.titleLength);
+}
+
+export function readInteger(
+  value: unknown,
+  path: string,
+  {
+    from,
+    to,
+    byDefault,
+  }: { readonly from: number; readonly to: number; readonly byDefault?: number },
+): number {
+  if (value === undefined && byDefault !== undefined) return byDefault;
+  if (typeof value !== 'number' || !Number.isInteger(value)) refuse(path, 'Must be a whole number');
+  if (value < from || value > to) refuse(path, `Must be from ${String(from)} to ${String(to)}`);
   return value;
 }
 

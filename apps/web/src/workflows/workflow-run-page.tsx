@@ -65,7 +65,17 @@ function RunHeader({ run }: { readonly run: RunDetail }): React.JSX.Element {
         </p>
         <p>{t('definition.version', { version: run.version })}</p>
         <p className="min-w-0 wrap-anywhere">{starterText(run)}</p>
+        {run.calledBy !== null && (
+          <Link
+            to="/workflow-runs/$run"
+            params={{ run: run.calledBy }}
+            className="underline underline-offset-4"
+          >
+            {t('run.calledBy')}
+          </Link>
+        )}
       </div>
+      {run.unknownCause && <p className="text-sm text-muted-foreground">{t('unknownCause')}</p>}
       <dl className="flex flex-wrap gap-x-8 gap-y-3 text-sm">
         {dates.map(
           ([label, moment]) =>

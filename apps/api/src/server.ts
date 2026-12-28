@@ -667,9 +667,11 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     github: options.github,
   });
 
+  const { memberNames } = createAuthRepository(options.authPool);
   const workflows = createWorkflowsHost({
     pool: appPool,
     authz,
+    readNames: ({ tenantId }, ids) => memberNames(tenantId, ids),
     keys: options.workflows?.keys,
   });
 

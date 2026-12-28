@@ -142,6 +142,7 @@ function passwordIssue(path: string, rule: unknown): ApiError {
 function fromCode(code: unknown, data: unknown, body?: unknown): ApiError {
   switch (code) {
     case 'AUTH_FORBIDDEN':
+    case 'WORKFLOW_NOT_ALLOWED':
     case 'CATALOG_RESERVED_IDENTIFIER':
     case 'INTEGRATION_CONNECTION_REFUSED':
       return { kind: 'forbidden' };
@@ -174,6 +175,7 @@ function fromCode(code: unknown, data: unknown, body?: unknown): ApiError {
     case 'WORKFLOW_QUEUE_FULL':
     case 'WORKFLOW_IN_USE':
     case 'WORKFLOW_NOT_AVAILABLE':
+    case 'WORKFLOW_INPUT_CLOSED':
       return { kind: 'conflict' };
     default:
       return SERVER;
@@ -202,7 +204,7 @@ export function toApiError(error: unknown): ApiError {
  * The error codes that a kind merges with others and a page must tell apart: a taken name
  * from a version conflict, and a limit from an invalid value (047 design D8); a refused
  * connection from a missing role, and a source that is not available (004 design D9); and why a
- * workflow does not start or is not deleted (006 design D12).
+ * workflow does not start or is not deleted (006 design D12), or takes no answer (055 design D2).
  */
 const DISTINCT_CODES = [
   'CATALOG_ALREADY_EXISTS',
@@ -213,6 +215,8 @@ const DISTINCT_CODES = [
   'WORKFLOW_QUEUE_FULL',
   'WORKFLOW_IN_USE',
   'WORKFLOW_NOT_AVAILABLE',
+  'WORKFLOW_NOT_ALLOWED',
+  'WORKFLOW_INPUT_CLOSED',
 ] as const;
 
 export type DistinctErrorCode = (typeof DISTINCT_CODES)[number];

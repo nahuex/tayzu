@@ -909,6 +909,12 @@ describe('the guard covers the workflows, their runs and their secrets (006 task
       valid: ['secrets', PLACEHOLDER],
       invalid: ['deploy-token', 'URL_KEY', 'Secrets', 'secrets2', 'secrets\n', ''],
     },
+    // 055 design D2: the id of the node that waits, and `_` for `list`.
+    {
+      kind: 'workflow_input',
+      valid: [RUN_ID, PLACEHOLDER],
+      invalid: ['approve', `${RUN_ID}\n`, `approve:${RUN_ID}`, RUN_ID.slice(0, -1), ''],
+    },
   ] as const)('$kind: any other id becomes `_`', ({ kind, valid, invalid }) => {
     const guardedId = (id: string): string => guardCheckResource(kind, id, undefined).id;
 
@@ -932,7 +938,8 @@ describe('the guard covers the workflows, their runs and their secrets (006 task
   });
 
   describe('Cerbos receives the lists and decides with them', () => {
-    const NOBODY = { executeRoles: [], executeTeams: [], namedUser: false };
+    // Without `policyMatched` Cerbos lets only an administrator launch (055 design D5).
+    const NOBODY = { executeRoles: [], executeTeams: [], namedUser: false, policyMatched: true };
     const recorded: RecordedRequest[] = [];
     const real = createCerbosClient({ address: CERBOS_ADDRESS, tls: false });
     const pool = connect(databaseUrl()).$client;
