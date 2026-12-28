@@ -11,6 +11,9 @@
  * output key is present (`undefined` when absent), so a raw value the schema refused never
  * shows through the router's merge of the location search with the validated one.
  */
+// First: a page that is loaded later also has this file, so it can run before `main.tsx` (D10).
+import '../lib/zod-config.js';
+
 import type { SearchMiddleware } from '@tanstack/react-router';
 import { z } from 'zod';
 

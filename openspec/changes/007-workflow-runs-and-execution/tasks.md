@@ -57,12 +57,12 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 - [x] 7.3 The lines, the links and the tries. Verify: the search, more lines while it goes on, and an address that is not
       `https`.
 - [x] 7.4 The filters, and the tab of an entity. Verify: the address, the empty lists, and accessibility.
-- [ ] 7.5 E2E. Verify: a job sends lines and fails, the launcher tries again and it ends well; and one that waits is
+- [x] 7.5 E2E. Verify: a job sends lines and fails, the launcher tries again and it ends well; and one that waits is
       cancelled.
 
 ### 8. Close
 
-- [ ] 8.1 The documents: an ADR on trying again, the guide of the operations, the webhooks with the lines and
+- [x] 8.1 The documents: an ADR on trying again, the guide of the operations, the webhooks with the lines and
       `webhook-id`, the attack surfaces and the diagram. Verify: markdownlint.
 - [ ] 8.2 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
 - [ ] 8.3 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
