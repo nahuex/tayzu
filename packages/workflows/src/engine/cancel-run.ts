@@ -1,4 +1,6 @@
 /** Cancels a run: at once when no worker has it, or by telling its worker (007 design D1). */
+import { UUID_PATTERN } from '@tayzu/catalog/pipeline';
+
 import type { ActorRef, RunState } from '../persistence/runs-repository.js';
 import type { PoolClient } from '../persistence/database.js';
 import type { RunRef } from '../queue/run-queue.js';
@@ -28,6 +30,7 @@ export async function cancelRun(
   { tenantId, id }: RunRef,
   { by, causes }: Cancellation,
 ): Promise<CancelOutcome | undefined> {
+  if (!UUID_PATTERN.test(id)) return undefined;
   const { rows } = await client.query<CancellableRow>(
     `select state, cancel_requested_at is not null as "isAsked", caused_by as "causedBy",
        cause_unknown as "causeUnknown"

@@ -360,6 +360,7 @@ describe('who tries it again', () => {
       [person(tenantId, MEMBER), run],
       [person(await newTenant()), run],
       [launcher, 'not-a-run'],
+      [person(tenantId), 'not-a-run'],
       ...ofNobody.map((one) => [launcher, one] as const),
     ] as const) {
       expect(await answer(retry(caller, id))).toEqual(missing);

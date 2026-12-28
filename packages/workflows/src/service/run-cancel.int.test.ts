@@ -285,6 +285,8 @@ describe('who cancels', () => {
       [launcher, ofNobody.run],
       [person(await newTenant()), run],
       [launcher, 'not-a-run'],
+      // Cerbos lets an administrator, so the id gets to the database.
+      [person(tenantId), 'not-a-run'],
     ] as const) {
       expect(await answer(cancel(caller, id))).toEqual(missing);
     }
