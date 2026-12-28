@@ -11,8 +11,8 @@
  * - `index.html` references an `http:` or `https:` origin (same origin only);
  * - the initial JavaScript, every `<script src>` and `<link rel="modulepreload">` of
  *   `index.html`, exceeds the gzip budget. Lazy chunks do not count;
- * - the icon library (047 design D2) is not a chunk of its own, `index.html` loads or
- *   preloads it, or it exceeds its gzip budget.
+ * - the icon library (047 design D2) or the canvas of the workflows (008 design D7) is not a
+ *   chunk of its own, `index.html` loads or preloads it, or it exceeds its gzip budget.
  *
  * Violations carry a rule and a file path only, never file contents. Run directly
  * (`pnpm --filter @tayzu/web check:bundle`), it checks `apps/web/dist` and exits 1 on
@@ -24,6 +24,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { gzip } from 'node:zlib';
 
+type LazyChunkRule = 'icon-chunk' | 'canvas-chunk';
+
 export type BundleRule =
   | 'inline-script'
   | 'inline-style'
@@ -31,8 +33,8 @@ export type BundleRule =
   | 'vite-env'
   | 'external-origin'
   | 'initial-js-size'
-  | 'icon-chunk'
-  | 'icon-chunk-size';
+  | LazyChunkRule
+  | `${LazyChunkRule}-size`;
 
 export interface BundleViolation {
   rule: BundleRule;
@@ -63,13 +65,20 @@ const BYTES_PER_KB = 1000;
 export const INITIAL_JS_BUDGET_KB = 350;
 const INITIAL_JS_BUDGET_BYTES = INITIAL_JS_BUDGET_KB * BYTES_PER_KB;
 
-/** The icon chunk budget, gzip (047 design D2): about 150 icons of `lucide-react`. */
-const ICON_CHUNK_BUDGET_BYTES = 20 * BYTES_PER_KB;
-
 const INDEX_HTML = 'index.html';
 const ASSETS_DIR = 'assets';
-/** The name Vite gives the dynamic import of `src/lib/icons/icon-map.ts`. */
-const ICON_CHUNK = /^assets\/icon-map-[^/]+\.js$/;
+/** The libraries that only load with a page that needs them, with the names that Vite gives them. */
+const LAZY_CHUNKS: readonly {
+  readonly rule: LazyChunkRule;
+  readonly file: RegExp;
+  /** Of its gzip. */
+  readonly budgetKb: number;
+}[] = [
+  // `src/lib/icons/icon-map.ts` (047 design D2): about 150 icons of `lucide-react`.
+  { rule: 'icon-chunk', file: /^assets\/icon-map-[^/]+\.js$/, budgetKb: 20 },
+  // `src/workflow-graph/canvas.tsx` (008 design D7): React Flow and dagre.
+  { rule: 'canvas-chunk', file: /^assets\/canvas-[^/]+\.js$/, budgetKb: 120 },
+];
 const SECRET_CLASS = 'Secret';
 const CLASS_HEADER = 'Class';
 
@@ -320,23 +329,25 @@ async function checkInitialJavaScript(
     : [];
 }
 
-/** The icon library: a chunk of its own, only loaded on demand, within its budget. */
-async function checkIconChunk(
+/** Each library is a chunk of its own, only loaded on demand, within its budget. */
+async function checkLazyChunks(
   distDir: string,
   elements: readonly HtmlElement[],
 ): Promise<BundleViolation[]> {
-  const chunks = (await listFiles(distDir)).filter((file) => ICON_CHUNK.test(file));
-  if (chunks.length === 0) return [{ rule: 'icon-chunk', file: ASSETS_DIR }];
-
+  const files = await listFiles(distDir);
   const initial = new Set(
     initialScriptReferences(elements).map((reference) => referencedFile(distDir, reference)),
   );
   const violations: BundleViolation[] = [];
-  for (const file of chunks) {
-    const path = resolve(distDir, file);
-    if (initial.has(path)) violations.push({ rule: 'icon-chunk', file: INDEX_HTML });
-    if ((await gzipSize(path)) > ICON_CHUNK_BUDGET_BYTES) {
-      violations.push({ rule: 'icon-chunk-size', file });
+  for (const { rule, file: name, budgetKb } of LAZY_CHUNKS) {
+    const chunks = files.filter((file) => name.test(file));
+    if (chunks.length === 0) violations.push({ rule, file: ASSETS_DIR });
+    for (const file of chunks) {
+      const path = resolve(distDir, file);
+      if (initial.has(path)) violations.push({ rule, file: INDEX_HTML });
+      if ((await gzipSize(path)) > budgetKb * BYTES_PER_KB) {
+        violations.push({ rule: `${rule}-size`, file });
+      }
     }
   }
   return violations;
@@ -357,7 +368,7 @@ async function checkIndexHtml(distDir: string): Promise<BundleViolation[]> {
   if (EXTERNAL_SCHEME.test(html)) violations.push({ rule: 'external-origin', file: INDEX_HTML });
 
   violations.push(...(await checkInitialJavaScript(distDir, elements)));
-  violations.push(...(await checkIconChunk(distDir, elements)));
+  violations.push(...(await checkLazyChunks(distDir, elements)));
   return violations;
 }
 
