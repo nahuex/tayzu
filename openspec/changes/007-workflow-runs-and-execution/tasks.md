@@ -8,12 +8,12 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 2. The base
 
-- [ ] 2.1 The migration `0026` and its way down (D8). Verify: the isolation, the roles, the cascade, the rule of the old
+- [x] 2.1 The migration `0026` and its way down (D8). Verify: the isolation, the roles, the cascade, the rule of the old
       runs, a cancelled run on the way down with `FORCE`, what `tayzu_workflows` cannot read, and an organization that is
       deleted.
 - [x] 2.2 The actions `cancel` and `retry` (D7), by the `policy-writer`. Verify: `pnpm policy:compile`, each role, an
       agent, the workers, and another tenant.
-- [ ] 2.3 _(setup)_ Checkpoint 3: the migration and the policy. Verify: the approval is a Resolved decision.
+- [x] 2.3 _(setup)_ Checkpoint 3: the migration and the policy. Verify: the approval is a Resolved decision.
 
 ### 3. Cancelling
 

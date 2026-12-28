@@ -52,7 +52,11 @@ const ROLE = 'tayzu_workflows';
 const WORKER: Actor = { role: 'workflows' };
 const TAG = '0022_workflows';
 /** They go down first, in this order: they depend on the role or on the tables of this one. */
-const NEXT_TAGS = ['0025_scorecard_groups_and_results', '0023_workflow_approvals'];
+const NEXT_TAGS = [
+  '0026_workflow_run_management',
+  '0025_scorecard_groups_and_results',
+  '0023_workflow_approvals',
+];
 
 const ACTOR_TYPES = ['user', 'agent', 'integration', 'system'];
 const TRIGGER_TYPES = ['manual', 'event', 'schedule', 'workflow', 'run'];
@@ -123,6 +127,13 @@ const COLUMNS: Readonly<Record<Table, Readonly<Record<string, string>>>> = {
     caused_by: 'jsonb?',
     output: 'jsonb?',
     concluded: 'boolean',
+    cancelled_by_type: 'text?',
+    cancelled_by_id: 'text?',
+    cancel_requested_at: `${TIME}?`,
+    retries: 'integer',
+    last_retry_at: `${TIME}?`,
+    first_finished_at: `${TIME}?`,
+    cause_unknown: 'boolean',
   },
   [NODE_RUN]: {
     id: 'uuid',
@@ -141,6 +152,8 @@ const COLUMNS: Readonly<Record<Table, Readonly<Record<string, string>>>> = {
     started_at: TIME,
     finished_at: `${TIME}?`,
     asks: 'jsonb?',
+    links: 'jsonb?',
+    webhook_id: 'uuid?',
   },
   [CURSOR]: { tenant_id: 'text', last_seq: 'bigint', updated_at: TIME },
   [SECRET]: {
@@ -296,7 +309,13 @@ describe('the workflow tables (006 task 2.1; design D13)', () => {
     const [run] = await tenantRows(RUN, parent.tenantId);
     const [node] = await tenantRows(NODE_RUN, parent.tenantId);
     expect(workflow).toMatchObject({ skipped_events: 0 });
-    expect(run).toMatchObject({ chain: 0, attempts: 0, concluded: false });
+    expect(run).toMatchObject({
+      chain: 0,
+      attempts: 0,
+      concluded: false,
+      retries: 0,
+      cause_unknown: false,
+    });
     expect(Math.abs(Date.parse(String(run?.not_before)) - Date.now())).toBeLessThan(DAY_MS / 24);
     expect(node).toMatchObject({ attempt: 1 });
   });
@@ -335,7 +354,8 @@ describe('the workflow tables (006 task 2.1; design D13)', () => {
       table: RUN,
       column: 'state',
       accepted: [...ACTIVE_STATES, ...ENDED_STATES],
-      refused: ['cancelled'],
+      // `cancelled` has more rules: `workflow-run-management-migration.int.test.ts`.
+      refused: ['ended'],
     },
     { table: RUN, column: 'chain', accepted: [0, 1], refused: [-1] },
     {
@@ -671,8 +691,17 @@ const WORKER_REACH: Reach = {
   'public.workflow_trigger': { SELECT: ['next_at', 'published', 'tenant_id', 'type'] },
   'public.workflow_run': {
     SELECT: [
-      ...['attempts', 'concluded', 'created_at', 'finished_at', 'id', 'lease_id', 'lease_until'],
-      ...['not_before', 'state', 'tenant_id', 'trigger_type', 'wait_until', 'workflow_id'],
+      ...['attempts', 'cancel_requested_at', 'concluded', 'created_at', 'finished_at', 'id'],
+      ...[
+        'lease_id',
+        'lease_until',
+        'not_before',
+        'state',
+        'tenant_id',
+        'trigger_type',
+        'wait_until',
+        'workflow_id',
+      ],
     ],
     UPDATE: [
       ...['attempts', 'finished_at', 'lease_id', 'lease_until', 'not_before', 'reason'],
@@ -680,6 +709,8 @@ const WORKER_REACH: Reach = {
     ],
     DELETE: ['*'],
   },
+  // 007 design D8, migration `0026`.
+  'public.workflow_node_log': { SELECT: ['shown', 'tenant_id'] },
   'public.workflow_event_cursor': { SELECT: ['last_seq', 'tenant_id'] },
   'public.workflow_secret': { SELECT: ['key_id', 'tenant_id'] },
   'public.catalog_tenant_sequence': { SELECT: ['last_seq', 'tenant_id'] },

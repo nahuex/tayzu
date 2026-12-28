@@ -19,13 +19,14 @@ const ORG_DELETIONS_METRIC = 'tayzu.identity.org_deletions';
 const PURGE_SPAN = 'identity.organization.purge';
 const ENTITIES_REMOVED = 'tayzu.identity.org_deletion.entities_removed';
 
-/** The tables that step 1 empties. The migrations `0013` and `0020` to `0023` name them one by one. */
+/** The tables that step 1 empties. The migrations `0013`, `0020` to `0023` and `0026` name them one by one. */
 export type CatalogPurgeTable =
   | 'integration_event'
   | 'integration_entity'
   | 'integration_run'
   | 'integration'
   | 'workflow_response'
+  | 'workflow_node_log'
   | 'workflow_node_run'
   | 'workflow_run'
   | 'workflow_trigger'
@@ -84,6 +85,7 @@ const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sq
   { table: 'integration_run', sql: 'delete from integration_run where tenant_id = $1' },
   { table: 'integration', sql: 'delete from integration where tenant_id = $1' },
   { table: 'workflow_response', sql: 'delete from workflow_response where tenant_id = $1' },
+  { table: 'workflow_node_log', sql: 'delete from workflow_node_log where tenant_id = $1' },
   { table: 'workflow_node_run', sql: 'delete from workflow_node_run where tenant_id = $1' },
   { table: 'workflow_run', sql: 'delete from workflow_run where tenant_id = $1' },
   { table: 'workflow_trigger', sql: 'delete from workflow_trigger where tenant_id = $1' },

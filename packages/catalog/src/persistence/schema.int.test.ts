@@ -446,7 +446,9 @@ describe('0000_catalog_core migration (design D4)', () => {
     // `0024_scorecards`) adds `catalog_scorecard`, asserted in its
     // `scorecards-migration.int.test.ts`. Change 013 (task 3.1, migration
     // `0025_scorecard_groups_and_results`) adds the groups and the three `catalog_rule_result*`
-    // tables, asserted in its `scorecard-groups-migration.int.test.ts`.
+    // tables, asserted in its `scorecard-groups-migration.int.test.ts`. Change 007 (task 2.1,
+    // migration `0026_workflow_run_management`) adds `workflow_node_log`, asserted in its
+    // `workflow-run-management-migration.int.test.ts`.
     expect(result.rows.map((row) => row.name)).toEqual([
       'catalog_blueprint',
       'catalog_blueprint_layout',
@@ -470,6 +472,7 @@ describe('0000_catalog_core migration (design D4)', () => {
       'tenant_deletion_marker',
       'workflow',
       'workflow_event_cursor',
+      'workflow_node_log',
       'workflow_node_run',
       'workflow_response',
       'workflow_run',
