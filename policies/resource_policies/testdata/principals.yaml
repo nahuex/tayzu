@@ -85,6 +85,14 @@ principals:
       tenantId: t1
       teams: []
       moderatedBlueprints: []
+  # 013 task 3.2. An agent whose role is `admin`.
+  machine_admin_t1:
+    id: machine_admin_t1
+    roles: [admin]
+    attr:
+      tenantId: t1
+      teams: []
+      moderatedBlueprints: []
   # 004 design D8. The principal the worker builds for an integration: the role
   # `integration`, no teams, and the blueprints of its mapping as moderated.
   integration_service_t1:
