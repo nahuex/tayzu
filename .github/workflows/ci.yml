@@ -324,7 +324,8 @@ jobs:
         with:
           target: http://localhost:3000
           docker_name: ghcr.io/zaproxy/zaproxy@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef
-          cmd_options: -c .zap/rules.tsv
+          # A fixed port for ZAP: see ZAP_PORT in scripts/ci/dast.sh.
+          cmd_options: -P 18090 -c .zap/rules.tsv
           fail_action: true
           allow_issue_writing: false
       - name: ZAP API scan

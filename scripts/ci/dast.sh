@@ -45,6 +45,11 @@ ZAP_IMAGE="${DAST_ZAP_IMAGE:-$(pinned_image zap)}"
 PG_CONTAINER="tayzu-dast-postgres"
 PG_PORT="${DAST_PG_PORT:-5433}"
 API_PORT="${DAST_API_PORT:-3000}"
+# The port of ZAP itself. Without one, ZAP takes a random port of the range that
+# outgoing connections use. It shares the network of the machine, so something
+# else can have that port when ZAP starts, and then the scan waits 10 minutes
+# and fails. This one is below that range (also in .github/workflows/ci.yml).
+ZAP_PORT="${DAST_ZAP_PORT:-18090}"
 CERBOS_ADDRESS="${CERBOS_ADDRESS:-localhost:3593}"
 CERBOS_HEALTH_URL="${DAST_CERBOS_HEALTH_URL:-http://localhost:3592/_cerbos/health}"
 STATE_DIR="${DAST_STATE_DIR:-${RUNNER_TEMP:-/tmp}/tayzu-dast}"
@@ -316,7 +321,7 @@ run_zap() {
   local code=0
   docker run --rm -v "$ZAP_WORK:/zap/wrk/:rw" --network=host \
     -e ZAP_AUTH_HEADER -e ZAP_AUTH_HEADER_VALUE -e ZAP_AUTH_HEADER_SITE -e ZAP_TARGET_URL \
-    "$ZAP_IMAGE" "$@" -c "$RULES_FILE" || code=$?
+    "$ZAP_IMAGE" "$@" -P "$ZAP_PORT" -c "$RULES_FILE" || code=$?
   case "$code" in
     0) log "ZAP $name passed (reports in $ZAP_WORK)" ;;
     1 | 2) fail "ZAP $name found alerts (exit $code, reports in $ZAP_WORK)" ;;
