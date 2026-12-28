@@ -1,8 +1,9 @@
 ---
 name: WorkflowRunTest
 description: >-
-  006 task 2.4 (design D12). A run is seen by the admins of the tenant and by
-  who launched it. Everybody else, and every other action, is denied.
+  006 task 2.4 (design D12) and 007 task 2.2 (design D7). A run is seen,
+  cancelled and retried by the admins of the tenant and by who launched it.
+  Everybody else, and every other action, is denied.
 tests:
   - name: Admin lists and sees every run of its tenant
     input:
@@ -71,6 +72,82 @@ tests:
       - principals: [admin_t1, member_t1, admin_no_tenant]
         resources: [workflow_run_no_tenant]
         actions: *all_denied
+
+  # 007 task 2.2 (design D7).
+  # Scenario: During a step
+  - name: Admins, and a machine with the admin role, cancel and retry every run of their tenant
+    input:
+      principals: [admin_t1, machine_admin_t1]
+      resources: [workflow_run_any_t1, workflow_run_own_t1, workflow_run_not_own_t1]
+      actions: [cancel, retry]
+    expected:
+      - principals: [admin_t1, machine_admin_t1]
+        resources: [workflow_run_any_t1, workflow_run_own_t1, workflow_run_not_own_t1]
+        actions: &control_allowed
+          cancel: EFFECT_ALLOW
+          retry: EFFECT_ALLOW
+
+  # Scenario: One that waits for people
+  - name: Members, moderators, agents and machines cancel and retry a run they launched
+    input:
+      principals: [member_t1, member_moderator_service_t1, agent_platform_t1, machine_member_t1]
+      resources: [workflow_run_own_t1]
+      actions: [cancel, retry]
+    expected:
+      - principals: [member_t1, member_moderator_service_t1, agent_platform_t1, machine_member_t1]
+        resources: [workflow_run_own_t1]
+        actions: *control_allowed
+
+  # Scenario: Somebody else
+  - name: They do not cancel or retry a run they did not launch, or one with a missing or malformed attribute
+    input:
+      principals: [member_t1, member_moderator_service_t1, agent_platform_t1, machine_member_t1]
+      resources: [workflow_run_not_own_t1, workflow_run_any_t1, workflow_run_malformed_t1]
+      actions: [cancel, retry]
+    expected:
+      - principals: [member_t1, member_moderator_service_t1, agent_platform_t1, machine_member_t1]
+        resources: [workflow_run_not_own_t1, workflow_run_any_t1, workflow_run_malformed_t1]
+        actions: &control_denied
+          cancel: EFFECT_DENY
+          retry: EFFECT_DENY
+
+  - name: An unknown role, and the roles of a workflow and of an integration, do not cancel or retry
+    input:
+      principals: [unknown_role_t1, workflow_service_t1, integration_service_t1]
+      resources: [workflow_run_any_t1, workflow_run_own_t1]
+      actions: [cancel, retry]
+    expected:
+      - principals: [unknown_role_t1, workflow_service_t1, integration_service_t1]
+        resources: [workflow_run_any_t1, workflow_run_own_t1]
+        actions: *control_denied
+
+  - name: Callers of another tenant, or with no tenant, do not cancel or retry
+    input:
+      principals:
+        [admin_t2, member_platform_t2, workflow_service_t2, integration_service_t2, admin_no_tenant]
+      resources: [workflow_run_any_t1, workflow_run_own_t1]
+      actions: [cancel, retry]
+    expected:
+      - principals:
+          [
+            admin_t2,
+            member_platform_t2,
+            workflow_service_t2,
+            integration_service_t2,
+            admin_no_tenant,
+          ]
+        resources: [workflow_run_any_t1, workflow_run_own_t1]
+        actions: *control_denied
+
+  - name: Nobody cancels or retries a run with no tenant
+    input:
+      principals: [admin_t1, member_t1, admin_no_tenant]
+      resources: [workflow_run_no_tenant]
+      actions: [cancel, retry]
+    expected:
+      - principals: [admin_t1, member_t1, admin_no_tenant]
+        resources: [workflow_run_no_tenant]
+        actions: *control_denied
 
   - name: An action that does not exist is denied, even for the admin and for who launched the run
     input:

@@ -50,10 +50,11 @@ rolePolicy:
       allowActions: [list, view, create, update, sync, delete]
     # 006 task 2.4 (design D12, Q3): each kind with its named actions. The allows
     # live in workflow.yaml, workflow_run.yaml and workflow_secret.yaml.
+    # `cancel` and `retry` of a run: 007 task 2.2 (design D7).
     - resource: workflow
       allowActions: [list, view, create, update, delete, execute]
     - resource: workflow_run
-      allowActions: [list, view]
+      allowActions: [list, view, cancel, retry]
     - resource: workflow_secret
       allowActions: [list, set, delete]
     # 055 task 2.2 (design D1, D2). `respond` is only the ceiling:
