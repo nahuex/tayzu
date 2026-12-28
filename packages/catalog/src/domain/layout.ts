@@ -11,6 +11,7 @@ import {
   parseDocument,
   parseObject,
 } from './customization-document.js';
+import { SCORECARD_IDENTIFIER_PATTERN } from './identifiers.js';
 import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
 import type { EntitySortField, EntitySortOrder } from './pagination.js';
 
@@ -148,14 +149,26 @@ function detailIds(blueprint: LayoutBlueprint): string[] {
   ];
 }
 
+const SCORECARD_PREFIX = 'scorecard:';
+
+/**
+ * The column of the levels of a scorecard (012 design D8). A scorecard is not a part of the
+ * blueprint, so whether it exists is not known here: the app leaves out the ones that do not.
+ */
+function isScorecardColumn(id: string): boolean {
+  return (
+    id.startsWith(SCORECARD_PREFIX) &&
+    SCORECARD_IDENTIFIER_PATTERN.test(id.slice(SCORECARD_PREFIX.length))
+  );
+}
+
 function assertKnownIds(
   items: readonly LayoutItem[] | undefined,
-  known: readonly string[],
+  isKnown: (id: string) => boolean,
   path: string,
 ): void {
-  const ids = new Set(known);
   for (const [index, { id }] of (items ?? []).entries()) {
-    if (!ids.has(id)) {
+    if (!isKnown(id)) {
       invalidField(`${path}/${String(index)}/id`, 'Id is not in the blueprint');
     }
   }
@@ -164,32 +177,39 @@ function assertKnownIds(
 /** Refuses an id or a sort field the blueprint does not have (on write only). */
 export function assertLayoutIds(layout: CatalogLayout, blueprint: LayoutBlueprint): void {
   const { table, details } = layout;
-  assertKnownIds(table?.columns, columnIds(blueprint), '/table/columns');
+  const columns = new Set(columnIds(blueprint));
+  assertKnownIds(
+    table?.columns,
+    (id) => columns.has(id) || isScorecardColumn(id),
+    '/table/columns',
+  );
   if (table?.sort !== undefined && !SORT_FIELDS.includes(table.sort.field)) {
     invalidField('/table/sort/field', 'Entities cannot be sorted by this field');
   }
-  assertKnownIds(details?.properties, detailIds(blueprint), '/details/properties');
+  const properties = new Set(detailIds(blueprint));
+  assertKnownIds(details?.properties, (id) => properties.has(id), '/details/properties');
 }
 
 /**
- * The stored items the blueprint still has, in their order. Anything malformed
+ * The stored items that `isKnown` accepts, in their order. Anything malformed
  * is left out, and the first of two items with the same id wins.
  */
-function knownItems(stored: unknown, known: readonly string[]): LayoutItem[] {
-  const pending = new Set(known);
+function knownItems(stored: unknown, isKnown: (id: string) => boolean): LayoutItem[] {
+  const seen = new Set<string>();
   const items: LayoutItem[] = [];
   for (const item of Array.isArray(stored) ? (stored as unknown[]) : []) {
     if (!isRecord(item)) continue;
     const { id, hidden } = item;
-    if (typeof id !== 'string' || typeof hidden !== 'boolean' || !pending.delete(id)) continue;
+    if (typeof id !== 'string' || typeof hidden !== 'boolean') continue;
+    if (seen.has(id) || !isKnown(id)) continue;
+    seen.add(id);
     items.push({ id, hidden: hidden && id !== IDENTIFIER_COLUMN });
   }
   return items;
 }
 
 /** The known items, then the ones the layout does not name, shown. */
-function resolveItems(stored: unknown, known: readonly string[]): LayoutItem[] {
-  const items = knownItems(stored, known);
+function withMissing(items: readonly LayoutItem[], known: readonly string[]): LayoutItem[] {
   const named = new Set(items.map(({ id }) => id));
   const missing = known.filter((id) => !named.has(id));
   return [...items, ...missing.map((id) => ({ id, hidden: false }))];
@@ -197,7 +217,8 @@ function resolveItems(stored: unknown, known: readonly string[]): LayoutItem[] {
 
 /** The stored columns the blueprint still has, without adding the others (D5). */
 export function knownColumns(stored: unknown, blueprint: LayoutBlueprint): LayoutItem[] {
-  return knownItems(stored, columnIds(blueprint));
+  const columns = new Set(columnIds(blueprint));
+  return knownItems(stored, (id) => columns.has(id) || isScorecardColumn(id));
 }
 
 /** The stored sort, or `undefined` when it is malformed. */
@@ -226,13 +247,18 @@ export function resolveLayout(
   const details = isRecord(document['details']) ? document['details'] : {};
 
   const sort = resolveSort(table['sort']);
+  const propertyIds = detailIds(blueprint);
+  const properties = new Set(propertyIds);
   return {
     table: {
-      columns: resolveItems(table['columns'], columnIds(blueprint)),
+      columns: withMissing(knownColumns(table['columns'], blueprint), columnIds(blueprint)),
       ...(sort && { sort }),
     },
     details: {
-      properties: resolveItems(details['properties'], detailIds(blueprint)),
+      properties: withMissing(
+        knownItems(details['properties'], (id) => properties.has(id)),
+        propertyIds,
+      ),
       hideEmpty: details['hideEmpty'] === true,
     },
   };

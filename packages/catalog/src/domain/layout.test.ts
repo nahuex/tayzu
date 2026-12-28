@@ -35,7 +35,13 @@
 import { describe, expect, it } from 'vitest';
 import { parseBlueprintDefinition } from './blueprint-definition.js';
 import { isCatalogError, type CatalogError } from './errors.js';
-import { assertLayoutIds, parseLayout, resolveLayout, type CatalogLayout } from './layout.js';
+import {
+  assertLayoutIds,
+  knownColumns,
+  parseLayout,
+  resolveLayout,
+  type CatalogLayout,
+} from './layout.js';
 
 /** Tenant text that no error may repeat. */
 const MARKER = 'tenant-marker-7f3a';
@@ -469,5 +475,41 @@ describe('resolveLayout (6.2)', () => {
     resolveLayout(layout, service);
 
     expect(layout).toEqual(before);
+  });
+});
+
+/** The columns of the levels (012 design D8). Which scorecards exist is for the app to know. */
+describe('the columns of the scorecards (012 5.4)', () => {
+  it('accepts one in the table, and gives it back at its place without adding any', () => {
+    const columns = [
+      shown('scorecard:a.b:c@d'),
+      ...ALL_COLUMNS.map(shown),
+      hidden('scorecard:old'),
+    ];
+
+    expect(() => {
+      assertLayoutIds({ table: { columns } }, service);
+    }).not.toThrow();
+    expect(resolveLayout({ table: { columns } }, service).table.columns).toEqual(columns);
+    expect(knownColumns([hidden('scorecard:old')], service)).toEqual([hidden('scorecard:old')]);
+  });
+
+  it.each(['scorecard:', 'scorecard:-a', 'scorecard:a b', `scorecard:${'a'.repeat(101)}`])(
+    'refuses %s, which no scorecard can be named, and leaves it out of what was stored',
+    (id) => {
+      expectInvalid(() => {
+        assertLayoutIds({ table: { columns: [shown(id)] } }, service);
+      }, '/table/columns/0/id');
+      expect(knownColumns([shown(id)], service)).toEqual([]);
+    },
+  );
+
+  it('refuses one in the details, and leaves it out of the stored ones', () => {
+    const details = { properties: [shown('scorecard:ready')] };
+
+    expectInvalid(() => {
+      assertLayoutIds({ details }, service);
+    }, '/details/properties/0/id');
+    expect(resolveLayout({ details }, service).details.properties).toEqual(ALL_DETAILS.map(shown));
   });
 });
