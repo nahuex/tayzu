@@ -187,14 +187,8 @@ function entitiesOf(
 /** Which rules an entity passes, in their order. `null` when it has no level. */
 export type RuleResults = readonly boolean[] | null;
 
-/** The results of each of `scorecards`, in their order, for the entities that are there. */
-export async function selectScorecardResults(
-  tx: NodePgDatabase,
-  scope: EntityScope,
-  identifiers: readonly string[],
-  scorecards: readonly ResolvedScorecard[],
-): Promise<ReadonlyMap<string, readonly RuleResults[]>> {
-  const { tenantId } = scope;
+/** A column for each of `scorecards`, `s0` and on, with its `RuleResults`. Each begins with a comma. */
+export function scorecardColumns(scorecards: readonly ResolvedScorecard[], tenantId: string): SQL {
   const columns = scorecards.map((scorecard, index) => {
     // From each entity, which are few: a set would be as large as the blueprint (D2).
     const { filter, rules } = compileScorecard(scorecard, { tenantId, fromEntity: true });
@@ -204,8 +198,18 @@ export async function selectScorecardResults(
     );
     return sql`, case when ${filter} then array[${results}] end as ${sql.identifier(`s${String(index)}`)}`;
   });
+  return sql.join(columns);
+}
+
+/** The results of each of `scorecards`, in their order, for the entities that are there. */
+export async function selectScorecardResults(
+  tx: NodePgDatabase,
+  scope: EntityScope,
+  identifiers: readonly string[],
+  scorecards: readonly ResolvedScorecard[],
+): Promise<ReadonlyMap<string, readonly RuleResults[]>> {
   const { rows } = await tx.execute<{ identifier: string } & Record<string, unknown>>(sql`
-    select ${catalogEntity.identifier}${sql.join(columns)}
+    select ${catalogEntity.identifier}${scorecardColumns(scorecards, scope.tenantId)}
     from ${entitiesOf(scope, sql`${catalogEntity.identifier} = any(${sql.param([...identifiers])}::text[])`)}
   `);
   return new Map(

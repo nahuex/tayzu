@@ -10,6 +10,7 @@ import {
   emitAuditMutationLog,
   invalidField,
   limitExceeded,
+  openRuleResults,
   parseObject,
   readBlueprintIdentifiers,
   readEntityIds,
@@ -22,7 +23,7 @@ import { withTenantTransaction } from '@tayzu/db';
 import { ExpressionError } from '@tayzu/expressions';
 
 import { nextTime, parseCron } from '../definition/cron.js';
-import type { NodeConfig } from '../definition/nodes.js';
+import { type NodeConfig, RULE_RESULT } from '../definition/nodes.js';
 import {
   expressionsOf,
   type NameAt,
@@ -35,6 +36,7 @@ import { refuse } from '../definition/read.js';
 import { compileExpressions } from '../definition/template.js';
 import { lockTenantWorkflows, type PoolClient } from '../persistence/database.js';
 import { hasRunInProgress } from '../persistence/runs-repository.js';
+import { hasResultTrigger } from '../persistence/triggers-repository.js';
 import {
   countWorkflows,
   deleteUnusedVersions,
@@ -220,6 +222,15 @@ function firstTime(text: string, now: Date): Date {
   return time;
 }
 
+/** With a published trigger on the result of a rule (013 design D1). */
+const startsWithResults = ({ nodes }: WorkflowDefinition): boolean =>
+  nodes.some(
+    ({ config }) =>
+      config.type === 'EVENT_TRIGGER' &&
+      config.published &&
+      config.event.blueprintIdentifier === RULE_RESULT,
+  );
+
 export function defineWriteOperations(options: WorkflowServiceOptions) {
   const { pool, authz, jq, now = () => new Date() } = options;
   const common = { spanPrefix: 'workflows', pool, authz } as const;
@@ -275,6 +286,11 @@ export function defineWriteOperations(options: WorkflowServiceOptions) {
     const { tenantId, actor } = ctx;
     await assertNamesExist(client, tenantId, definition);
     await insertVersion(client, tenantId, workflow, actor);
+    if (startsWithResults(definition) && !(await hasResultTrigger(client, tenantId))) {
+      // Before the entity: a worker locks the place of the results first, and the catalog after.
+      const last = await selectLastSeq(client, tenantId);
+      await openRuleResults(client, tenantId, { lastSeq: last, now: now() });
+    }
     const entity = await upsertReservedEntity({ client, ctx, entity: entityOf(definition) });
     // After the entity, whose change is not for any trigger.
     const lastSeq = await selectLastSeq(client, tenantId);

@@ -1,7 +1,8 @@
 /**
  * Integration tests for tasks 5.2, 5.4, 5.5, 10.1 and 10.2 of 006-workflow-engine-core (design D4): the
  * worker, from the queue to the end of a run, and its other loops. The nodes, the triggers and the
- * cleaning of the versions are fakes. The scenarios are of `specs/workflows/spec.md`.
+ * cleaning of the versions are fakes. The scenarios are of `specs/workflows/spec.md`. The loop of the
+ * results of the rules is of task 5.4 of 013-scorecards-integrations-and-groups (design D2).
  *
  * It runs on the real time of the database, with short intervals. A wait is for something to happen;
  * what must not happen is checked after something later happened.
@@ -42,6 +43,7 @@ const INTERVALS = {
   diedMs: NEVER_MS,
   eventsMs: NEVER_MS,
   schedulesMs: NEVER_MS,
+  resultsMs: NEVER_MS,
   conclusionsMs: NEVER_MS,
   cleanMs: NEVER_MS,
 };
@@ -49,6 +51,7 @@ const INTERVALS = {
 const NO_TRIGGERS: WorkerOptions['triggers'] = {
   readEvents: () => Promise.resolve(false),
   fireSchedules: () => Promise.resolve(),
+  refreshResults: () => Promise.resolve(false),
 };
 /** Nothing follows the end of a run. */
 const NO_CONCLUSIONS: WorkerOptions['conclusions'] = {
@@ -296,11 +299,12 @@ describe('5.2 stopping the worker', () => {
 });
 
 describe('10.1, 10.2 the triggers and the cleaning', () => {
-  type Loops = 'events' | 'schedules' | 'conclusions' | 'clean';
-  const LOOPS: readonly Loops[] = ['events', 'schedules', 'conclusions', 'clean'];
+  type Loops = 'events' | 'schedules' | 'results' | 'conclusions' | 'clean';
+  const LOOPS: readonly Loops[] = ['events', 'schedules', 'results', 'conclusions', 'clean'];
   const INTERVAL_OF = {
     events: 'eventsMs',
     schedules: 'schedulesMs',
+    results: 'resultsMs',
     conclusions: 'conclusionsMs',
     clean: 'cleanMs',
   } as const;
@@ -315,6 +319,10 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
           return false;
         },
         fireSchedules: async () => turns.schedules?.(),
+        refreshResults: async () => {
+          await turns.results?.();
+          return false;
+        },
       },
       conclusions: { ...NO_CONCLUSIONS, round: async () => turns.conclusions?.() },
       queue: {
@@ -341,6 +349,7 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
       doing({
         events: turnOf('events'),
         schedules: turnOf('schedules'),
+        results: turnOf('results'),
         conclusions: turnOf('conclusions'),
         clean: turnOf('clean'),
       }),
@@ -387,6 +396,39 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
     });
   });
 
+  it('looks again at once while there can be more results of rules', async () => {
+    const answers = [true, true, false];
+    const refreshResults = vi.fn(() => Promise.resolve(answers.shift() ?? false));
+    await startWorker(fakeExecutors(), { triggers: { ...NO_TRIGGERS, refreshResults } });
+
+    await eventually(() => {
+      expect(refreshResults).toHaveBeenCalledTimes(3);
+    });
+  });
+
+  it('results of rules that take long do not hold back the changes of the catalog', async () => {
+    const slow = gate();
+    stops.push(() => {
+      slow.open();
+      return Promise.resolve();
+    });
+    const readEvents = vi.fn(() => Promise.resolve(false));
+    const refreshResults = async (): Promise<boolean> => {
+      await slow.pass();
+      return false;
+    };
+    await startWorker(fakeExecutors(), {
+      triggers: { ...NO_TRIGGERS, readEvents, refreshResults },
+      intervals: { eventsMs: 20 },
+    });
+    await slow.reached;
+    const earlier = readEvents.mock.calls.length;
+
+    await eventually(() => {
+      expect(readEvents.mock.calls.length).toBeGreaterThan(earlier + 2);
+    });
+  });
+
   it('an error of one organization is reported', async () => {
     const error = new Error('of one organization');
     const onError = vi.fn();
@@ -399,6 +441,10 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
         report(error);
         return Promise.resolve();
       },
+      refreshResults: ({ onError: report }) => {
+        report(error);
+        return Promise.resolve(false);
+      },
     };
     const conclusions: WorkerOptions['conclusions'] = {
       ...NO_CONCLUSIONS,
@@ -410,7 +456,7 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
     await startWorker(fakeExecutors(), { triggers, conclusions, onError });
 
     await eventually(() => {
-      expect(onError.mock.calls).toEqual([[error], [error], [error]]);
+      expect(onError.mock.calls).toEqual([[error], [error], [error], [error]]);
     });
   });
 
@@ -499,16 +545,20 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
           return false;
         },
         fireSchedules: untilStopped,
+        refreshResults: async (round) => {
+          await untilStopped(round);
+          return false;
+        },
       },
       conclusions: { ...NO_CONCLUSIONS, round: untilStopped },
     });
     await eventually(() => {
-      expect(signals).toHaveLength(3);
+      expect(signals).toHaveLength(4);
     });
 
     // It would never end without them.
     await stop();
 
-    expect(signals.map(({ aborted }) => aborted)).toEqual([true, true, true]);
+    expect(signals.map(({ aborted }) => aborted)).toEqual([true, true, true, true]);
   });
 });

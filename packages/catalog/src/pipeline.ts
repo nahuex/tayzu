@@ -35,6 +35,13 @@ export {
   type WriteProblem,
   type WriteResult,
 } from './service/write-entity.js';
+export {
+  closeRuleResults,
+  createRuleResults,
+  openRuleResults,
+  type RefreshStep,
+  type RuleResults,
+} from './service/rule-results.js';
 export { teamsForAuthz } from '@tayzu/authz';
 export { withApiErrors } from './api/errors.js';
 export type { CatalogContext } from './domain/context.js';

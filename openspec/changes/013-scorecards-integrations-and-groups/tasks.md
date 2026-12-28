@@ -30,16 +30,16 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 5. The results
 
-- [ ] 5.1 The first time, and an entity that changes (D2). Verify: it breaks and repairs, nothing the first time, a new
+- [x] 5.1 The first time, and an entity that changes (D2). Verify: it breaks and repairs, nothing the first time, a new
       entity, one that leaves the filter, a definition and a blueprint that change, a system blueprint, a write between the
       two transactions, and two workers at once.
-- [ ] 5.2 Who caused it (D3). Verify: two people, a sync after a workflow, more than 50, and time.
-- [ ] 5.3 Time (D2). Verify: a rule of the last 30 days with nobody changing anything, and only the scorecards with dates.
-- [ ] 5.4 The loop (D2). Verify: with no trigger nothing is stored, the last one that is unpublished deletes it, a quiet
+- [x] 5.2 Who caused it (D3). Verify: two people, a sync after a workflow, more than 50, and time.
+- [x] 5.3 Time (D2). Verify: a rule of the last 30 days with nobody changing anything, and only the scorecards with dates.
+- [x] 5.4 The loop (D2). Verify: with no trigger nothing is stored, the last one that is unpublished deletes it, a quiet
       organization, each limit, the wait, one organization that fails, and the other triggers that go on.
-- [ ] 5.5 The run (D1). Verify: Port's example starts one, `impactedEntity`, one that does not exist, and a circle of two
+- [x] 5.5 The run (D1). Verify: Port's example starts one, `impactedEntity`, one that does not exist, and a circle of two
       workflows that stops.
-- [ ] 5.6 _(setup)_ The time with 100,000 entities, measured. Verify: the first time in under 15 minutes, a change in under
+- [x] 5.6 _(setup)_ The time with 100,000 entities, measured. Verify: the first time in under 15 minutes, a change in under
       a minute, and the numbers in D2.
 
 ### 6. The API and the web

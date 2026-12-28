@@ -53,6 +53,7 @@ triggers of today. Publishing the first trigger on `_rule_result` gives the orga
    out.
 3. Every hour it does the same with every entity, only for the scorecards with a condition about dates.
 
+- A scorecard that changes, or a last trigger that goes, is seen within a minute, because neither is a change of an entity.
 - **The first time nothing starts.** Publishing the first trigger stores how everything is. The same when the filter, the
   rules or the levels of a scorecard change, when its blueprint changes, when an entity is new, and when it enters or leaves
   the filter: it is stored, and it is not an event. Without this, correcting a rule or removing a property could start
@@ -65,7 +66,8 @@ triggers of today. Publishing the first trigger on `_rule_result` gives the orga
   of the scorecard and of the blueprint. A page never reads it: it still calculates.
 - **Limits**: 200 entities and 1,000 events in each step, 5 seconds in each turn, a time for each statement, and one step at
   a time for each organization. It waits while 1,000 of its events are still unread, so that they do not fill the queue of
-  the other triggers. The first time, with 100,000 entities, takes some minutes.
+  the other triggers. The first time, with 100,000 entities, takes less than a minute with 3 scorecards of 10 rules, and 11
+  minutes with 10 scorecards at the limits: a step took 1.9 seconds at most.
 - When the last trigger is unpublished, the loop deletes the results and the place. The events stay, as every change of the
   catalog, until the organization is deleted.
 - It asks Cerbos nothing: it is not an answer to anybody. Only an administrator publishes a trigger and sees its runs.

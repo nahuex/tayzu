@@ -1,0 +1,209 @@
+/**
+ * Task 5.2 of 013-scorecards-integrations-and-groups (design D3): the changes that the event of a rule
+ * names. Who caused each of them is of `@tayzu/workflows`.
+ */
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+import {
+  GOOD,
+  HAS_OWNER,
+  HOUR,
+  NO_OWNER,
+  openResultsWorld,
+  PROPERTIES,
+  RECENT,
+  type ResultsTenant,
+  type ResultsWorld,
+} from './__fixtures__/rule-results-helpers.js';
+import { scorecardOf } from './__fixtures__/scorecard-helpers.js';
+
+let world: ResultsWorld;
+
+beforeAll(async () => {
+  world = await openResultsWorld();
+}, 60_000);
+
+afterAll(async () => {
+  await world.end();
+}, 60_000);
+
+async function started(...input: Parameters<ResultsWorld['tenant']>): Promise<ResultsTenant> {
+  const tenant = await world.tenant(...input);
+  await tenant.start();
+  return tenant;
+}
+
+describe('The changes that caused it (5.2)', () => {
+  it('Who broke it cannot approve: two people, and nothing of anybody else', async () => {
+    const tenant = await started({ api: GOOD, web: GOOD });
+    // Already evaluated.
+    await tenant.put('api', { ...GOOD, note: 'before' }, tenant.as('user', 'eva'));
+    await tenant.drain();
+
+    const broken = await tenant.put('api', NO_OWNER, tenant.as('user', 'ana'));
+    await tenant.put('web', { ...GOOD, note: 'other' }, tenant.as('user', 'eva'));
+    await tenant.setProperties({ ...PROPERTIES, another: PROPERTIES['note'] });
+    const edited = await tenant.put('api', { ...NO_OWNER, note: 'x' }, tenant.as('user', 'bea'));
+    await tenant.drain();
+
+    expect(await tenant.causes()).toEqual({ 'has-owner:api': [broken, edited] });
+  });
+
+  it('a sync after a workflow: both, also when the sync writes only the status', async () => {
+    const tenant = await started({ api: GOOD });
+    const run = tenant.as('workflow', 'break:00000000-0000-7000-8000-000000000001');
+    const sync = tenant.as('integration', 'github');
+
+    const byRun = await tenant.put('api', NO_OWNER, run);
+    const bySync = await tenant.put('api', { ...NO_OWNER, note: 'x' }, sync);
+    const { generation } = await world.entities.get(tenant.admin, {
+      blueprint: 'service',
+      identifier: 'api',
+    });
+    await world.entities.writeStatus(sync, {
+      blueprint: 'service',
+      identifier: 'api',
+      properties: { health: 'ok' },
+      observedGeneration: generation,
+      source: 'github',
+    });
+    const byStatus = await tenant.seqOf('api');
+    await tenant.drain();
+
+    expect(new Set([byRun, bySync, byStatus]).size).toBe(3);
+    expect(await tenant.causes()).toEqual({ 'has-owner:api': [byRun, bySync, byStatus] });
+  });
+
+  it('every rule of one change has it', async () => {
+    const tenant = await started({ api: GOOD });
+
+    const cause = await tenant.put('api', {});
+    await tenant.drain();
+
+    expect(await tenant.causes()).toEqual({
+      'has-owner:api': [cause],
+      'has-language:api': [cause],
+    });
+  });
+
+  it.each([
+    [50, false],
+    [51, true],
+  ])('with %i changes, the last 50', async (count, hasMore) => {
+    const tenant = await started({ api: GOOD });
+    const seqs = [await tenant.put('api', NO_OWNER)];
+    while (seqs.length < count) {
+      seqs.push(await tenant.put('api', { ...NO_OWNER, note: String(seqs.length) }));
+    }
+    await tenant.drain();
+
+    const [event, ...others] = await tenant.events();
+    expect(others).toEqual([]);
+    expect(event?.snapshot.causes).toEqual(seqs.slice(-50));
+    expect(event?.snapshot.moreCauses).toBe(hasMore ? true : undefined);
+  });
+
+  it('what waits for the next step keeps its causes, and nobody has those of before', async () => {
+    const tenant = await started({ a: GOOD, b: GOOD, c: GOOD });
+    const entities = ['a', 'b', 'c'];
+    const broken: Record<string, string> = {};
+    for (const entity of entities) broken[entity] = await tenant.put(entity, NO_OWNER);
+    const slow = tenant.resultsWith({ events: 1 });
+
+    expect(await slow.refresh(tenant.tenantId)).toMatchObject({ outcome: 'moved', changed: 1 });
+    const done = (await tenant.events())[0]?.snapshot.entity;
+    const later: Record<string, string> = {};
+    for (const entity of entities) later[entity] = await tenant.put(entity, { tier: 'low' });
+    await tenant.drain(slow);
+
+    const expected = entities.flatMap((entity) => {
+      const [first, second] = [String(broken[entity]), String(later[entity])];
+      return [
+        [`has-owner:${entity}`, entity === done ? [first] : [first, second]],
+        [`has-language:${entity}`, entity === done ? [second] : [first, second]],
+      ];
+    });
+    expect(await tenant.causes()).toEqual(Object.fromEntries(expected));
+  });
+
+  it('an entity that changed before and after another one keeps both changes', async () => {
+    const tenant = await started({ a: GOOD, b: GOOD });
+    const first = await tenant.put('b', NO_OWNER, tenant.as('user', 'ana'));
+    const between = await tenant.put('a', NO_OWNER, tenant.as('user', 'eva'));
+    const last = await tenant.put('b', { ...NO_OWNER, note: 'x' }, tenant.as('user', 'bea'));
+
+    await tenant.drain(tenant.resultsWith({ entities: 1 }));
+
+    expect(await tenant.causes()).toEqual({
+      'has-owner:a': [between],
+      'has-owner:b': [first, last],
+    });
+  });
+});
+
+describe('The state is never evaluated with a change that is not in the causes (5.2)', () => {
+  it('at any moment of a step that somebody else changes the entity', async () => {
+    const tenant = await started({});
+    let hasActed = true;
+    let moment = 1;
+
+    // One more statement of the reading each time, until the change comes after all of them.
+    for (; hasActed; moment += 1) {
+      expect(moment, 'the reading ends').toBeLessThan(100);
+      const entity = `s${String(moment)}`;
+      await tenant.put(entity, GOOD);
+      await tenant.drain();
+      const first = await tenant.put(entity, NO_OWNER, tenant.as('user', 'ana'));
+      let second = '';
+      const { pool, state } = world.actingAt(moment, async () => {
+        second = await tenant.put(entity, {}, tenant.as('user', 'bea'));
+      });
+      await tenant.resultsWith(undefined, pool).refresh(tenant.tenantId);
+      await tenant.drain();
+      hasActed = state.hasActed;
+
+      const causes = await tenant.causes();
+      const owner = causes[`has-owner:${entity}`];
+      const language = causes[`has-language:${entity}`];
+      if (hasActed) {
+        const both = [first, second];
+        const isOneReading = owner?.length === 2;
+        expect([owner, language], `statement ${String(moment)}`).toEqual(
+          isOneReading ? [both, both] : [[first], [second]],
+        );
+      } else {
+        expect([owner, language]).toEqual([[first], undefined]);
+      }
+    }
+    expect(moment, 'there was a reading').toBeGreaterThan(4);
+  });
+
+  const CARD = scorecardOf('dated', [RECENT, HAS_OWNER]);
+  const DEPLOYED = { deployedAt: '2026-03-01T00:00:00.000Z' };
+  const OWNED = { ...DEPLOYED, owner: 'ana' };
+
+  it('a change that waits when the hour of a pass comes', async () => {
+    const tenant = await started({ api: OWNED }, [CARD]);
+
+    tenant.advance(HOUR);
+    const cause = await tenant.put('api', DEPLOYED);
+    await tenant.drain();
+
+    expect(await tenant.causes()).toEqual({ 'has-owner:api': [cause] });
+  });
+
+  it('a change while a pass is going on', async () => {
+    const tenant = await started({ a: OWNED, b: OWNED, c: OWNED }, [CARD]);
+    const slow = tenant.resultsWith({ entities: 1 });
+
+    tenant.advance(HOUR);
+    expect(await slow.refresh(tenant.tenantId)).toMatchObject({ outcome: 'moved', reason: 'time' });
+    const expected: Record<string, string[]> = {};
+    for (const entity of ['a', 'b', 'c']) {
+      expected[`has-owner:${entity}`] = [await tenant.put(entity, DEPLOYED)];
+    }
+    await tenant.drain(slow);
+
+    expect(await tenant.causes()).toEqual(expected);
+  });
+});
