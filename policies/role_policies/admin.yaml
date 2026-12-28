@@ -56,3 +56,7 @@ rolePolicy:
       allowActions: [list, view]
     - resource: workflow_secret
       allowActions: [list, set, delete]
+    # 055 task 2.2 (design D1, D2). `respond` is only the ceiling:
+    # workflow_input.yaml denies an admin that the node does not name.
+    - resource: workflow_input
+      allowActions: [list, respond]

@@ -132,7 +132,7 @@ export interface RunSeed {
   readonly ageSeconds?: number;
   readonly version?: number;
   readonly trigger?: string;
-  readonly triggerType?: 'manual' | 'event' | 'schedule';
+  readonly triggerType?: 'manual' | 'event' | 'schedule' | 'workflow' | 'run';
   readonly launchedBy?: { readonly type: string; readonly id: string };
   readonly reason?: string;
   readonly failedNode?: string;
@@ -400,6 +400,7 @@ export function openWorkflowWorld() {
 
   return {
     pool,
+    authz,
     seen,
     blueprints,
     service,

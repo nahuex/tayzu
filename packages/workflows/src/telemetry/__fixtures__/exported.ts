@@ -48,7 +48,9 @@ const POINT_TYPES = { histogram: 0, gauge: 2, counter: 3 } as const;
 /** Of this package: by its scope, or by its name when another scope uses it. */
 const isOwn = (scope: string, name = ''): boolean =>
   scope === INSTRUMENTATION_SCOPE_NAME ||
-  /^(?:tayzu\.workflows|workflows|workflowSecrets|catalog\.security\.workflow_\w+$)/.test(name);
+  /^(?:tayzu\.workflows|workflows|workflowSecrets|workflowInputs|catalog\.security\.workflow_\w+$)/.test(
+    name,
+  );
 
 const ownSpans = (): Span[] =>
   harness()

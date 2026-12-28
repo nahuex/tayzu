@@ -187,7 +187,7 @@ export function formPropertiesOf({ rules }: Policy): readonly string[] {
   return [...new Set(names)];
 }
 
-function isProperty(value: PolicyRule['value']): value is PolicyProperty {
+function isProperty(value: PolicyRule['value'] | undefined): value is PolicyProperty {
   return typeof value === 'object' && !Array.isArray(value);
 }
 
@@ -249,10 +249,22 @@ function matches(operator: PolicyOperator, a: unknown, b: unknown): boolean {
   }
 }
 
+/** An email is the same in any case, as in the lists. */
+function fold(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(fold);
+  return typeof value === 'string' ? value.toLowerCase() : value;
+}
+
+const isOfPerson = (value: PolicyRule['value'] | undefined): boolean =>
+  isProperty(value) && value.context === 'user';
+
 export function matchesPolicy({ combinator, rules }: Policy, values: PolicyValues): boolean {
   const valueOf = ({ context, property }: PolicyProperty): unknown =>
     Object.hasOwn(values[context], property) ? values[context][property] : undefined;
-  const isMatch = ({ property, operator, value }: PolicyRule): boolean =>
-    matches(operator, valueOf(property), isProperty(value) ? valueOf(value) : value);
+  const isMatch = ({ property, operator, value }: PolicyRule): boolean => {
+    const read = isOfPerson(property) || isOfPerson(value) ? fold : (given: unknown) => given;
+    const other = isProperty(value) ? valueOf(value) : value;
+    return matches(operator, read(valueOf(property)), read(other));
+  };
   return combinator === 'and' ? rules.every(isMatch) : rules.some(isMatch);
 }

@@ -4,6 +4,9 @@
  * cover "Without a recent verification" and "Another organization" of `specs/auth-and-
  * rbac/spec.md`, and the errors that only these operations have. The rest of each operation is
  * tested in `packages/workflows/src/service`.
+ *
+ * Task 7.1 of 055-workflow-approvals-and-composition adds the answers of people (design D1, D2) and the
+ * rules of a launch (D5). The API has no worker, so the run that waits is seeded.
  */
 // Import order is load-bearing: it registers the telemetry before the instruments are created.
 import {
@@ -22,6 +25,13 @@ import { createMachineCredential } from '@tayzu/auth/machine-credentials';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { simple } from '../../../packages/workflows/src/service/__fixtures__/workflow-world.js';
+import {
+  APPROVAL,
+  approval,
+  openAsks,
+  type Ask,
+  type Asks,
+} from '../../../packages/workflows/src/service/__fixtures__/asks.js';
 import { csrfHeaders } from './__fixtures__/csrf.js';
 import { testEmailOptions } from './__fixtures__/email-options.js';
 import { harnessPools } from './__fixtures__/pools.js';
@@ -35,8 +45,10 @@ const FORM = {
 const FORBIDDEN = { status: 403, code: 'AUTH_FORBIDDEN' };
 
 let api: IntegrationsApp;
+let asks: Asks;
 
 beforeAll(async () => {
+  asks = openAsks();
   api = await openIntegrationsApp({
     withGithub: false,
     mountIdentityRoutes: true,
@@ -46,6 +58,7 @@ beforeAll(async () => {
   });
 }, 120_000);
 afterAll(async () => {
+  await asks.close();
   await api.close();
 }, 60_000);
 
@@ -84,6 +97,18 @@ function secretRequestsFor(name: string) {
   } satisfies Record<string, Request>;
 }
 
+/** One valid request for each operation of the answers. */
+function inputRequestsFor(request: string) {
+  return {
+    list: { method: 'GET', url: '/v1/workflow-inputs' },
+    respond: {
+      method: 'POST',
+      url: `/v1/workflow-inputs/${request}/responses`,
+      body: { button: 'reject', inputs: { note: 'Not today' } },
+    },
+  } satisfies Record<string, Request>;
+}
+
 const newName = () => `w-${randomUUID()}`;
 const outcome = ({ status, json }: Answer) => ({ status, code: json['code'] });
 
@@ -99,6 +124,29 @@ async function saved(admin: Admin, form: object = FORM): Promise<string> {
   const definition = simple(name, { ...form });
   expectOk(await api.send(admin, { ...requestsFor(name).create, body: { definition } }));
   return name;
+}
+
+/** A machine of the organization, with its token. */
+async function newAgent({ userId, tenantId }: Admin): Promise<{ readonly token: string }> {
+  const { id, secret } = await createMachineCredential(api.app.auth, {
+    userId,
+    organizationId: tenantId,
+    name: 'Workflows',
+    actorKind: 'agent',
+  });
+  const response = await api.app.app.inject({
+    method: 'POST',
+    url: '/v1/auth/token',
+    headers: {
+      'content-type': 'application/json',
+      origin: ORIGIN,
+      'x-forwarded-for': randomIp(),
+      ...csrfHeaders('POST'),
+    },
+    payload: JSON.stringify({ clientId: id, clientSecret: secret }),
+  });
+  expect(response.statusCode).toBe(200);
+  return { token: response.json<{ accessToken: string }>().accessToken };
 }
 
 async function rowsOf(table: 'workflow' | 'workflow_run', { tenantId }: Person) {
@@ -159,7 +207,13 @@ describe('the workflows over HTTP (task 4.7)', () => {
     const { getRun, listRuns } = requestsFor(name, String(launched.json['id']));
     for (const reader of [member, admin]) {
       const run = expectOk(await api.send(reader, getRun));
-      expect(run.json).toEqual({ ...launched.json, triggerOutput: { count: 3 }, nodes: [] });
+      expect(run.json).toEqual({
+        ...launched.json,
+        triggerOutput: { count: 3 },
+        unknownCause: false,
+        calledBy: null,
+        nodes: [],
+      });
       const runs = expectOk(await api.send(reader, listRuns));
       expect(runs.json).toEqual({ items: [launched.json] });
     }
@@ -216,6 +270,7 @@ describe('the workflows over HTTP (task 4.7)', () => {
     const requests = [
       ...Object.entries(requestsFor(newName())),
       ...Object.entries(secretRequestsFor('DEPLOY')),
+      ...Object.entries(inputRequestsFor(randomUUID())),
     ];
     for (const [name, request] of requests) {
       const answer = await api.send({ cookie: '' }, request);
@@ -432,38 +487,20 @@ describe('the errors of the workflows (task 4.7)', () => {
 });
 
 describe('the token of a machine (task 4.7)', () => {
-  async function tokenOf(clientId: unknown, clientSecret: unknown): Promise<string> {
-    const response = await api.app.app.inject({
-      method: 'POST',
-      url: '/v1/auth/token',
-      headers: {
-        'content-type': 'application/json',
-        origin: ORIGIN,
-        'x-forwarded-for': randomIp(),
-        ...csrfHeaders('POST'),
-      },
-      payload: JSON.stringify({ clientId, clientSecret }),
-    });
-    expect(response.statusCode).toBe(200);
-    return response.json<{ accessToken: string }>().accessToken;
-  }
-
   it('launches and reads its run as a member does, and writes nothing', async () => {
     const admin = await api.newAdmin();
     const name = await saved(admin);
-    const { id, secret } = await createMachineCredential(api.app.auth, {
-      userId: admin.userId,
-      organizationId: admin.tenantId,
-      name: 'Workflows',
-      actorKind: 'agent',
-    });
-    const machine = { token: await tokenOf(id, secret) };
+    const machine = await newAgent(admin);
     const requests = requestsFor(name);
 
     const launched = expectOk(await api.send(machine, requests.run));
     expect(launched.json).toMatchObject({ state: 'queued', launchedBy: { type: 'agent' } });
     const { getRun } = requestsFor(name, String(launched.json['id']));
-    expect(expectOk(await api.send(machine, getRun)).json).toMatchObject(launched.json);
+    expect(expectOk(await api.send(machine, getRun)).json).toMatchObject({
+      ...launched.json,
+      // A program did it, and nothing says for which person (055 design D1).
+      unknownCause: true,
+    });
 
     // Never a step-up: that is only for people.
     for (const request of [
@@ -477,3 +514,161 @@ describe('the token of a machine (task 4.7)', () => {
     expect(await rowsOf('workflow', admin)).toMatchObject([{ identifier: name, version: 1 }]);
   }, 60_000);
 });
+
+describe('the answers of people over HTTP (055 task 7.1)', () => {
+  const NOT_FOUND = { status: 404, code: 'CATALOG_NOT_FOUND' };
+
+  interface Waiting {
+    readonly admin: Admin;
+    readonly member: Person;
+    readonly launcherName: string;
+    readonly ask: Ask;
+  }
+
+  /** A run that the administrator launched, and that waits for one member or administrator. */
+  async function waiting(): Promise<Waiting> {
+    const admin = await api.newAdmin();
+    const member = await api.newMember(admin);
+    const launcherName = `Launcher ${randomUUID()}`;
+    const { authPool: owner } = await harnessPools();
+    await owner.query('update auth."user" set name = $2 where id = $1', [
+      admin.userId,
+      launcherName,
+    ]);
+    const config = { responders: { roles: ['admin', 'member'] } };
+    const whole = approval(config);
+    // Without the workflow that it calls, which is not there.
+    const definition = {
+      ...whole,
+      nodes: (whole['nodes'] as unknown[]).slice(0, 2),
+      connections: (whole['connections'] as unknown[]).slice(0, 1),
+    };
+    expectOk(await api.send(admin, { ...requestsFor(APPROVAL).create, body: { definition } }));
+    const launcher = { type: 'user', id: admin.userId };
+    const seed = { config, launchedBy: launcher, causedBy: [launcher] };
+    return { admin, member, launcherName, ask: await asks.wait(admin.tenantId, seed) };
+  }
+
+  /** It is as one that does not exist, and nothing is stored. */
+  async function expectMissing(
+    credential: Parameters<IntegrationsApp['send']>[0],
+    ask: Ask,
+  ): Promise<void> {
+    const before = await asks.stored(ask);
+    const { list, respond } = inputRequestsFor(ask.request);
+    expect(expectOk(await api.send(credential, list)).json).toEqual({ items: [] });
+    const answer = await api.send(credential, respond);
+    expect(outcome(answer)).toEqual(NOT_FOUND);
+    const missing = await api.send(credential, inputRequestsFor(randomUUID()).respond);
+    expect({ status: answer.status, body: answer.body }).toEqual({
+      status: missing.status,
+      body: missing.body,
+    });
+    expect(await asks.stored(ask)).toEqual(before);
+  }
+
+  it('who the step names lists it, with who launched it, and answers it once', async () => {
+    const { admin, member, launcherName, ask } = await waiting();
+    const { list, respond } = inputRequestsFor(ask.request);
+
+    const listed = expectOk(await api.send(member, list));
+    expect(listed.json).toMatchObject({
+      items: [
+        {
+          id: ask.request,
+          workflow: APPROVAL,
+          launchedBy: { type: 'user', id: admin.userId, name: launcherName },
+        },
+      ],
+    });
+    expect(expectOk(await api.send(member, respond)).json).toEqual({ decided: true });
+
+    expect(expectOk(await api.send(member, list)).json).toEqual({ items: [] });
+    expect(outcome(await api.send(member, respond))).toEqual({
+      status: 409,
+      code: 'WORKFLOW_INPUT_CLOSED',
+    });
+    const { run, responses } = await asks.stored(ask);
+    expect(run).toMatchObject({ state: 'queued' });
+    expect(responses).toMatchObject([
+      { responder_type: 'user', responder_id: member.userId, button: 'reject' },
+    ]);
+    const { getRun } = requestsFor(APPROVAL, ask.run);
+    const { json } = expectOk(await api.send(admin, getRun));
+    const node = (json['nodes'] as Record<string, unknown>[]).find(
+      (one) => one['node'] === 'approve',
+    );
+    expect(node).toMatchObject({
+      responses: [
+        {
+          button: 'reject',
+          responder: { type: 'user', id: member.userId, name: 'Integrations Member' },
+        },
+      ],
+    });
+  }, 60_000);
+
+  it('who caused it, a machine and another organization do not see it', async () => {
+    const { admin, ask } = await waiting();
+
+    await expectMissing(admin, ask);
+    await expectMissing(await newAgent(admin), ask);
+    await expectMissing(await api.newAdmin(), ask);
+  }, 60_000);
+
+  it('WORKFLOW_INPUT_INVALID is a 400 with the place of its issue, and it still waits', async () => {
+    const { member, ask } = await waiting();
+    const before = await asks.stored(ask);
+    const { respond } = inputRequestsFor(ask.request);
+    for (const [body, path] of [
+      [{ button: 'reject', inputs: { note: 'Fine', tickets: 'tenant-text' } }, '/inputs/tickets'],
+      [{ button: 'tenant-text', inputs: { note: 'Fine' } }, '/button'],
+    ] as const) {
+      const answer = await api.send(member, { ...respond, body });
+      expect(outcome(answer), path).toEqual({ status: 400, code: 'WORKFLOW_INPUT_INVALID' });
+      expect(answer.json).toMatchObject({ data: { issues: [{ path }] } });
+      expect(answer.body).not.toContain('tenant-text');
+    }
+    expect(await asks.stored(ask)).toEqual(before);
+  }, 60_000);
+
+  it('an answer without the CSRF header is refused, and stores nothing', async () => {
+    const { member, ask } = await waiting();
+    const before = await asks.stored(ask);
+    const { method, url, body } = inputRequestsFor(ask.request).respond;
+    const send = (headers: Record<string, string>) =>
+      api.app.app.inject({
+        method,
+        url,
+        headers: {
+          'content-type': 'application/json',
+          origin: ORIGIN,
+          cookie: member.cookie,
+          'x-forwarded-for': randomIp(),
+          ...headers,
+        },
+        payload: JSON.stringify(body),
+      });
+
+    expect((await send({})).statusCode).toBe(403);
+    expect(await asks.stored(ask)).toEqual(before);
+    // The same request with it.
+    expect((await send(csrfHeaders(method))).statusCode).toBe(200);
+  }, 60_000);
+});
+
+it('WORKFLOW_NOT_ALLOWED is a 403: the rules of the workflow refuse the launch (055 task 7.1)', async () => {
+  const admin = await api.newAdmin();
+  const member = await api.newMember(admin);
+  const rule = { property: { context: 'form', property: 'count' }, operator: '=', value: 1 };
+  const policy = { combinator: 'and', rules: [rule] };
+  const { run } = requestsFor(
+    await saved(admin, { ...FORM, permissions: { ...FORM.permissions, policy } }),
+  );
+  const launch = (count: number) =>
+    api.send(member, { ...run, body: { trigger: 'form', inputs: { count } } });
+
+  expect(outcome(await launch(3))).toEqual({ status: 403, code: 'WORKFLOW_NOT_ALLOWED' });
+  expect(await rowsOf('workflow_run', admin)).toEqual([]);
+  expectOk(await launch(1));
+}, 60_000);

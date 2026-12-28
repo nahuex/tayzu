@@ -12,8 +12,15 @@ import type { JqRunner } from '@tayzu/expressions';
 import type { Permissions, SelfServeTriggerConfig, WorkflowNode } from '../definition/nodes.js';
 import { parseDefinition } from '../definition/parse.js';
 import type { Pool } from '../persistence/database.js';
+import type { Names } from './workflow-output.js';
+
+/** Of the members of the tenant of `ctx`, by id. Only the host knows them. */
+export type ReadNames = (ctx: CatalogContext, ids: readonly string[]) => Promise<Names>;
+
+export const readNoNames: ReadNames = () => Promise.resolve(new Map());
 
 export interface WorkflowServiceOptions {
+  readonly readNames?: ReadNames;
   readonly pool: Pool;
   readonly authz: DefineCatalogOperationOptions<unknown, unknown>['authz'];
   readonly blueprints: BlueprintService;
@@ -48,16 +55,22 @@ export function runCheck(
   return { kind: 'workflow_run', action, resourceId: run, ...(attributes && { attributes }) };
 }
 
-/** The email of the caller stays here: Cerbos only gets whether they are named (design D6). */
+/** Whether the caller is one of `users`. Their email stays here (design D6). */
+export function isNamed({ principal }: CatalogContext, users: readonly string[]): boolean {
+  const caller = principal?.userIdentifier?.toLowerCase();
+  return users.some((user) => user.toLowerCase() === caller);
+}
+
+/** Its policy counts as met until the inputs say something else (055 design D5). */
 export function launchAttributes(
-  { principal }: CatalogContext,
+  ctx: CatalogContext,
   { roles, teams, users }: Permissions,
 ): Attributes {
-  const caller = principal?.userIdentifier?.toLowerCase();
   return {
     executeRoles: roles,
     executeTeams: teams,
-    namedUser: users.some((user) => user.toLowerCase() === caller),
+    namedUser: isNamed(ctx, users),
+    policyMatched: true,
   };
 }
 

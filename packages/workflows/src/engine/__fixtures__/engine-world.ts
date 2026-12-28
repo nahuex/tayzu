@@ -448,6 +448,8 @@ export function fakeExecutors(answers: Readonly<Record<string, Answer>> = {}): F
       CONDITION: { repeatable: true, start },
       WEBHOOK: { repeatable: false, start, resume },
       UPSERT_ENTITY: { repeatable: true, start },
+      INPUT: { repeatable: true, start, resume },
+      EXECUTE_WORKFLOW: { repeatable: true, start, resume },
     },
     calls,
     names: () => calls.map(({ node, step }) => (step === 'start' ? node : `${node} (resumed)`)),

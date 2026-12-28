@@ -105,6 +105,37 @@ tests:
         actions:
           execute: EFFECT_DENY
 
+  # 055 task 2.2 (design D5). Scenarios: The owner of the service. A service
+  # with no team. The lists match everybody here: only the policy denies.
+  - name: A policy that does not match, or is missing or malformed, denies whom the lists allow, and not the admin
+    input:
+      principals: [admin_t1, member_t1, member_platform_t1, agent_platform_t1, machine_member_t1]
+      resources: &policy_not_matched
+        - workflow_policy_false_t1
+        - workflow_policy_absent_t1
+        - workflow_policy_malformed_t1
+      actions: [execute]
+    expected:
+      - principals: [admin_t1]
+        resources: *policy_not_matched
+        actions:
+          execute: EFFECT_ALLOW
+      - principals: [member_t1, member_platform_t1, agent_platform_t1, machine_member_t1]
+        resources: *policy_not_matched
+        actions:
+          execute: EFFECT_DENY
+
+  - name: A policy that matches lets whom the lists allow launch
+    input:
+      principals: [admin_t1, member_t1, member_platform_t1, agent_platform_t1, machine_member_t1]
+      resources: [workflow_open_t1]
+      actions: [execute]
+    expected:
+      - principals: [admin_t1, member_t1, member_platform_t1, agent_platform_t1, machine_member_t1]
+        resources: [workflow_open_t1]
+        actions:
+          execute: EFFECT_ALLOW
+
   - name: An unknown role, and the roles of a workflow and of an integration, are denied every action
     input:
       principals: [unknown_role_t1, workflow_service_t1, integration_service_t1]

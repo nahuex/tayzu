@@ -1,11 +1,15 @@
 /** The runs, as the operations create and read them (006 design D4, D12, D13). */
 import { type CatalogContext, UUID_PATTERN } from '@tayzu/catalog/pipeline';
 
+import type { Asks } from '../definition/input-node.js';
 import { WAKE_CHANNEL } from '../queue/channel.js';
 import type { PoolClient } from './database.js';
 import type { TriggerType } from './workflows-repository.js';
 
 type Actor = CatalogContext['actor'];
+
+/** A person or a program. */
+export type ActorRef = Pick<Actor, 'type' | 'id'>;
 
 export type RunState = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed';
 export type NodeState = 'started' | 'waiting' | 'succeeded' | 'failed';
@@ -29,11 +33,15 @@ export interface RunRow {
 
 export interface RunWithVersionRow extends RunRow {
   readonly trigger_output: unknown;
+  readonly caused_by: readonly ActorRef[] | null;
+  /** The run whose node called this one. */
+  readonly called_by: string | null;
   /** Of the version that it runs. */
   readonly definition: unknown;
 }
 
 export interface NodeRunRow {
+  readonly id: string;
   readonly node: string;
   readonly attempt: number;
   readonly state: NodeState;
@@ -44,6 +52,9 @@ export interface NodeRunRow {
   readonly deadline: Date | null;
   readonly started_at: Date;
   readonly finished_at: Date | null;
+  readonly asks: Asks | null;
+  /** It called the run with its own id. */
+  readonly is_caller: boolean;
 }
 
 export interface NewRun {
@@ -54,7 +65,9 @@ export interface NewRun {
   readonly triggerType: TriggerType;
   readonly triggerOutput: unknown;
   /** Nobody, for an event or a schedule. */
-  readonly launchedBy?: Pick<Actor, 'type' | 'id'>;
+  readonly launchedBy?: ActorRef;
+  /** Who cannot answer what it asks (055 design D1). Absent when nobody did it, as in a schedule. */
+  readonly causedBy?: readonly ActorRef[] | null;
   readonly traceParent?: string;
   /** Of the change that started it. */
   readonly eventSeq?: string;
@@ -66,8 +79,13 @@ export interface NewRun {
   readonly failure?: string;
 }
 
-/** With this many, a tenant starts no other. */
+/** With this many of one of the two, a tenant starts no other. */
 export const MAX_QUEUED_RUNS = 1_000;
+export const MAX_WAITING_RUNS = 5_000;
+/** Of one launcher, so that nobody fills the ones of all. It does not count what starts by itself. */
+export const MAX_WAITING_OF_LAUNCHER = 500;
+/** A run with this many before it does not start. */
+export const MAX_CHAIN = 5;
 
 const RUN_COLUMNS = `r.id, w.identifier as workflow, w.title as workflow_title, r.version, r.trigger,
   r.trigger_type, r.state, r.reason, r.failed_node, r.launched_by_type, r.launched_by_id,
@@ -75,38 +93,60 @@ const RUN_COLUMNS = `r.id, w.identifier as workflow, w.title as workflow_title, 
 const FROM_RUN = `from workflow_run r
   join workflow w on w.tenant_id = r.tenant_id and w.id = r.workflow_id`;
 
-export interface RunLoad {
-  /** Of the last minute, by hand. */
-  readonly launched: number;
-  readonly queued: number;
-}
-
-/** Each number stops at its limit. */
-export async function selectRunLoad(
+/** The runs launched by hand in the last minute. It stops at the limit. */
+export async function countLaunches(
   client: PoolClient,
   tenantId: string,
-  limits: RunLoad,
-): Promise<RunLoad> {
-  const { rows } = await client.query<RunLoad>(
-    `select
-       (select count(*)::int from (select 1 from workflow_run
-         where tenant_id = $1 and trigger_type = 'manual'
-           and created_at > now() - interval '1 minute' limit $2) as a) as launched,
-       (select count(*)::int from (select 1 from workflow_run
-         where tenant_id = $1 and state = 'queued' limit $3) as b) as queued`,
-    [tenantId, limits.launched, limits.queued],
-  );
-  return rows[0] ?? limits;
-}
-
-/** It stops at the limit. */
-export async function selectQueuedCount(client: PoolClient, tenantId: string): Promise<number> {
+  limit: number,
+): Promise<number> {
   const { rows } = await client.query<{ count: number }>(
     `select count(*)::int as count from (select 1 from workflow_run
-       where tenant_id = $1 and state = 'queued' limit $2) as queued`,
-    [tenantId, MAX_QUEUED_RUNS],
+       where tenant_id = $1 and trigger_type = 'manual'
+         and created_at > now() - interval '1 minute' limit $2) as launched`,
+    [tenantId, limit],
   );
-  return rows[0]?.count ?? MAX_QUEUED_RUNS;
+  return rows[0]?.count ?? limit;
+}
+
+/** How many runs can start before each limit. */
+export interface RunRoom {
+  readonly queued: number;
+  /** For people, a report or another run. */
+  readonly waiting: number;
+}
+
+export async function selectRoom(client: PoolClient, tenantId: string): Promise<RunRoom> {
+  const { rows } = await client.query<RunRoom>(
+    `select
+       $2::integer - (select count(*)::int from (select 1 from workflow_run
+         where tenant_id = $1 and state = 'queued' limit $2::integer) as q) as queued,
+       $3::integer - (select count(*)::int from (select 1 from workflow_run
+         where tenant_id = $1 and state = 'waiting' limit $3::integer) as w) as waiting`,
+    [tenantId, MAX_QUEUED_RUNS, MAX_WAITING_RUNS],
+  );
+  return rows[0] ?? { queued: 0, waiting: 0 };
+}
+
+/** Those of one launcher that wait, also the ones that theirs called. It stops at the limit. */
+export async function countWaitingOf(
+  client: PoolClient,
+  tenantId: string,
+  { type, id }: ActorRef,
+  limit: number,
+): Promise<number> {
+  const { rows } = await client.query<{ count: number }>(
+    `select count(*)::int as count from (select 1 from workflow_run
+       where tenant_id = $1 and state = 'waiting' and launched_by_type = $2 and launched_by_id = $3
+       limit $4) as own`,
+    [tenantId, type, id, limit],
+  );
+  return rows[0]?.count ?? limit;
+}
+
+/** For who waits with both limits. */
+export async function countRoom(client: PoolClient, tenantId: string): Promise<number> {
+  const { queued, waiting } = await selectRoom(client, tenantId);
+  return Math.min(queued, waiting);
 }
 
 /** Call `lockTenantWorkflows` first. */
@@ -114,9 +154,10 @@ export async function insertRun(client: PoolClient, tenantId: string, run: NewRu
   await client.query(
     `insert into workflow_run (id, tenant_id, workflow_id, version, trigger, trigger_type, state,
        trigger_output, launched_by_type, launched_by_id, trace_parent, event_seq, scheduled_for,
-       chain, reason, created_at, finished_at)
+       chain, reason, created_at, finished_at, caused_by)
      values ($1, $2, $3, $4, $5, $6, case when $14::text is null then 'queued' else 'failed' end,
-       $7, $8, $9, $10, $11, $12, $13, $14, now(), case when $14::text is not null then now() end)`,
+       $7, $8, $9, $10, $11, $12, $13, $14, now(), case when $14::text is not null then now() end,
+       $15)`,
     [
       run.id,
       tenantId,
@@ -132,6 +173,7 @@ export async function insertRun(client: PoolClient, tenantId: string, run: NewRu
       run.scheduledFor,
       run.chain ?? 0,
       run.failure,
+      run.causedBy && JSON.stringify(run.causedBy),
     ],
   );
   // At the commit, once for all the runs of the transaction.
@@ -155,7 +197,7 @@ export async function hasRunInProgress(
 export interface RunsPage {
   /** The identifier of a workflow. */
   readonly workflow?: string;
-  readonly launchedBy?: Pick<Actor, 'type' | 'id'>;
+  readonly launchedBy?: ActorRef;
   /** The last run of the page before. When it expired, the older ones did too. */
   readonly after?: string;
   readonly limit: number;
@@ -187,7 +229,10 @@ export async function selectRun(
 ): Promise<RunWithVersionRow | undefined> {
   if (!UUID_PATTERN.test(id)) return undefined;
   const { rows } = await client.query<RunWithVersionRow>(
-    `select ${RUN_COLUMNS}, r.trigger_output, v.definition ${FROM_RUN}
+    `select ${RUN_COLUMNS}, r.trigger_output, r.caused_by, v.definition,
+       (select c.run_id from workflow_node_run c
+         where c.tenant_id = r.tenant_id and c.id = r.id) as called_by
+     ${FROM_RUN}
      join workflow_version v
        on v.tenant_id = r.tenant_id and v.workflow_id = r.workflow_id and v.version = r.version
      where r.tenant_id = $1 and r.id = $2`,
@@ -201,7 +246,7 @@ export async function wasLaunchedBy(
   client: PoolClient,
   tenantId: string,
   id: string,
-  { type, id: actorId }: Pick<Actor, 'type' | 'id'>,
+  { type, id: actorId }: ActorRef,
 ): Promise<boolean | undefined> {
   if (!UUID_PATTERN.test(id)) return undefined;
   const { rows } = await client.query<{ is_own: boolean }>(
@@ -219,9 +264,11 @@ export async function selectNodeRuns(
   runId: string,
 ): Promise<NodeRunRow[]> {
   const { rows } = await client.query<NodeRunRow>(
-    `select node, attempt, state, output, outlet, request, reason, deadline, started_at, finished_at
-     from workflow_node_run where tenant_id = $1 and run_id = $2
-     order by started_at, id`,
+    `select n.id, n.node, n.attempt, n.state, n.output, n.outlet, n.request, n.reason, n.deadline,
+       n.started_at, n.finished_at, n.asks, exists (select 1 from workflow_run r
+         where r.tenant_id = n.tenant_id and r.id = n.id) as is_caller
+     from workflow_node_run n where n.tenant_id = $1 and n.run_id = $2
+     order by n.started_at, n.id`,
     [tenantId, runId],
   );
   return rows;

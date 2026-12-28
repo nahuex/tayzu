@@ -46,8 +46,9 @@ How it decides:
   with the role can give is not the one that was asked for.
 - **Only a person answers.** A rule of Cerbos refuses any other type of actor (Q5). Nothing says who operates an agent, so
   somebody could launch a run and have their own agent approve it. Launching stays the same for both.
-- A change that an integration writes has no known author: the list and the page of the run say so, and the guide says not to
-  count on this rule there.
+- **What a program does has no known author.** A token of an agent does not say who holds it, and neither does an
+  integration. Without a person in the cause, the list and the page of the run say that nobody knows who asked for it, and the
+  guide says not to count on this rule there.
 
 _Rejected:_ `ANY` and `ALL`. `numOfResponders` says both, and "all" of a team changes while it waits.
 
@@ -101,6 +102,8 @@ _Rejected:_ `ANY` and `ALL`. `numOfResponders` says both, and "all" of a team ch
 - **An organization has at most 5,000 runs that wait** for people, a report or another run, beside the 1,000 of the queue.
   Without it, 5 levels of 50 calls would be millions. Whoever creates a run checks both: a launch gets
   `WORKFLOW_QUEUE_FULL`, a call fails with `queue_full`, and a trigger waits or shows it as its last problem.
+- One launcher has at most 500 of those 5,000, or one person could stop the workflows of everybody for 30 days: nothing
+  cancels a run yet (`007`).
 
 ### D5. Permissions over data
 
@@ -171,7 +174,7 @@ token of the organization saved as a secret.
 | Name | Kind | Attributes |
 | --- | --- | --- |
 | `workflowInputs.list`, `workflowInputs.respond` | Spans of the shared pipeline | Those of an operation |
-| `workflows.conclude` | Span | `tayzu.tenant.id`, `tayzu.workflow.outcome` |
+| `workflows.conclude` | Span | `tayzu.tenant.id`, `tayzu.workflow.outcome`: `concluded`, `full`, `idle` or `interrupted` |
 | `tayzu.workflows.responses` | Counter, `{response}` | `tayzu.workflow.outcome`: `counted` or `decided` |
 | `catalog.security.workflow_input_answered` | Log, info | Those of the other security events, `tayzu.workflow.run.id` and `tayzu.workflow.node_run.id` |
 
@@ -205,6 +208,7 @@ deleted at 90 days.
 | --- | --- |
 | T1: tell people what waits for them, by email and by chat | The worker sends no email. It needs preferences, or it becomes noise |
 | T2: `usersQuery`, and policies over the properties of a person or a team | Nobody writes those properties yet |
+| T3: who holds the credential of an agent, as part of the cause | The token does not carry it: the exchange of ADR-0016 has to give it |
 
 ## Open questions
 
@@ -220,3 +224,7 @@ None.
 | Q4 | The policy and the lists | The lists give and the policy takes away (D5), the recommended option. |
 | Q5 | Programs cannot answer | D1, the recommended option of the Mode A review. An option for each node can come when somebody needs it. |
 | Q6 | Checkpoint 3: the migration `0023`, and the Cerbos policies of `workflow_input`, of `execute` of a workflow and of the two roles | Approved as written, with only named people answering. **The human, 2026-12-28.** |
+| Q7 | The names in an answer | D8 asks for them, and a run stores only ids. The host of the API gives the names of the members of the organization, for who answered and for who launched what waits. Somebody who left has none. |
+| Q8 | The size of the answers | 200 KiB for all of a node. They are in its output, that has a limit of 256 KiB, and an answer cannot be taken and then lost. |
+| Q9 | Enter in the form of an answer | It sends nothing: each button says something else, so one has to be chosen. |
+| Q10 | The security review of the code | One finding was high: somebody could launch with an agent of theirs and approve it, with no warning. Now it says that nobody knows who asked for it. Also: 500 runs that wait for each launcher, a conclusion that fails does not hold back the others, emails in any case in a policy, and an owner that is not one team matches no rule. |

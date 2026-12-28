@@ -17,6 +17,7 @@ import {
 } from '../telemetry/instruments.js';
 import {
   type EndedNode,
+  type Evaluate,
   type NodeContext,
   type NodeExecutor,
   type NodeExecutors,
@@ -63,26 +64,35 @@ type Step =
 /** Its signal never ends: the one of the process does not stop a node. */
 const NEVER = new AbortController().signal;
 
-export async function executeRun(run: TakenRun, options: ExecuteOptions): Promise<void> {
+/** True when it ended, and this worker saved it. */
+export async function executeRun(run: TakenRun, options: ExecuteOptions): Promise<boolean> {
   const { queue, store, leaseMs, beat } = options;
   const renew = async (): Promise<boolean> => {
     const isRenewed = await queue.renew(run, { leaseMs });
     if (isRenewed) beat?.();
     return isRenewed;
   };
+  let hasEnded = false;
   await withLease({ leaseMs, renew, signal: NEVER }, async (lease) => {
     try {
       const stored = await store.load(run);
       if (stored === undefined) return;
       const { traceParent } = stored;
       await observeRun({ ...run, ...(traceParent !== undefined && { traceParent }) }, (tell) =>
-        executeStored(run, stored, lease, { ...options, tell }),
+        executeStored(run, stored, lease, {
+          ...options,
+          tell: (outcome) => {
+            hasEnded = outcome === 'succeeded' || outcome === 'failed';
+            tell(outcome);
+          },
+        }),
       );
     } catch (error: unknown) {
       // The other worker goes on with it.
       if (!(error instanceof RunLostError)) throw error;
     }
   });
+  return hasEnded;
 }
 
 async function executeStored(
@@ -158,8 +168,10 @@ class Execution {
       if (next !== undefined) {
         if (!(await this.#execute(next, { type: 'start' }))) return;
       } else if (finished) {
-        await this.options.store.finish(this.taken, { state: 'succeeded' });
-        this.#ended({ state: 'succeeded' });
+        const end = await this.#lastEnd();
+        if (this.lease.lost() !== undefined) return;
+        await this.options.store.finish(this.taken, end);
+        this.#ended(end);
         return;
       } else {
         const nearest = Math.min(...[...this.#deadlines.values()].map((date) => date.getTime()));
@@ -167,6 +179,20 @@ class Execution {
         this.options.tell('waiting');
         return;
       }
+    }
+  }
+
+  /** With what its trigger gives to the run that called it, which can fail. */
+  async #lastEnd(): Promise<RunEnd> {
+    const { config } = this.#nodeOf(this.run.trigger);
+    if (config.type !== 'WORKFLOW_TRIGGER') return { state: 'succeeded' };
+    try {
+      const output = await shapeOutput(config.output, null, this.#evaluateWith());
+      assertOutput(output, 0);
+      return { state: 'succeeded', output };
+    } catch (error: unknown) {
+      if (!(error instanceof NodeFailure)) this.options.onUnexpected(error);
+      return { state: 'failed', reason: failureOf(error).reason };
     }
   }
 
@@ -213,6 +239,7 @@ class Execution {
       result = await this.#resultOf(node, step, this.#contextOf(identifier, nodeRunId));
     } catch (error: unknown) {
       if (this.lease.lost() !== undefined) return false;
+      if (error instanceof RunLostError) throw error;
       if (!(error instanceof NodeFailure)) onUnexpected(error);
       result = failureOf(error);
     }
@@ -275,8 +302,13 @@ class Execution {
   }
 
   #contextOf(identifier: string, nodeRunId: string): NodeContext {
+    const evaluate = this.#evaluateWith({ id: nodeRunId, identifier });
+    return { run: this.run, nodeRunId, evaluate, signal: this.lease.signal };
+  }
+
+  #evaluateWith(workflowNodeRun?: object): Evaluate {
     const { id, workflow, createdAt, trigger, triggerType, launchedBy } = this.run;
-    const evaluate = createEvaluate(this.jq, {
+    return createEvaluate(this.jq, {
       outputs: this.#outputs,
       workflow,
       workflowRun: {
@@ -285,9 +317,8 @@ class Execution {
         trigger: { identifier: trigger, type: triggerType },
         launchedBy: launchedBy ?? null,
       },
-      workflowNodeRun: { id: nodeRunId, identifier },
+      ...(workflowNodeRun && { workflowNodeRun }),
     });
-    return { run: this.run, nodeRunId, evaluate, signal: this.lease.signal };
   }
 
   /** What the nodes after it see. */
@@ -312,14 +343,14 @@ class Execution {
   }
 }
 
-function failureOf(error: unknown): EndedNode {
+function failureOf(error: unknown): Extract<EndedNode, { state: 'failed' }> {
   if (!(error instanceof NodeFailure)) return { state: 'failed', reason: 'internal_error' };
   const { reason, output } = error;
   return { state: 'failed', reason, ...(output !== undefined && { output }) };
 }
 
-/** `timeout`: its report did not arrive. */
+/** `timeout`: its report did not arrive, or nobody answered. */
 function continuesAfter(config: NodeConfig, reason: string): boolean {
-  if (config.type === 'WEBHOOK' && reason === 'timeout') return config.onTimeout === 'continue';
+  if ('onTimeout' in config && reason === 'timeout') return config.onTimeout === 'continue';
   return 'onFailure' in config && config.onFailure === 'continue';
 }

@@ -18,7 +18,9 @@
  *   | 'WORKFLOW_QUEUE_FULL'
  *   | 'WORKFLOW_IN_USE'
  *   | 'WORKFLOW_CALLBACK_REFUSED'
- *   | 'WORKFLOW_NOT_AVAILABLE';
+ *   | 'WORKFLOW_NOT_AVAILABLE'
+ *   | 'WORKFLOW_INPUT_CLOSED' // 055 design D2, D5
+ *   | 'WORKFLOW_NOT_ALLOWED';
  *
  * const CATALOG_ERROR_CODES: readonly CatalogErrorCode[]; // exact list above, in this order
  *
@@ -69,6 +71,8 @@ const EXPECTED_CODES: readonly CatalogErrorCode[] = [
   'WORKFLOW_IN_USE',
   'WORKFLOW_CALLBACK_REFUSED',
   'WORKFLOW_NOT_AVAILABLE',
+  'WORKFLOW_INPUT_CLOSED',
+  'WORKFLOW_NOT_ALLOWED',
 ];
 
 describe('CATALOG_ERROR_CODES', () => {

@@ -36,6 +36,7 @@ import {
   type SeededWorkflow,
   waitsUntil,
 } from './__fixtures__/engine-world.js';
+import { createConclusions } from './conclusions.js';
 import { executeRun } from './execute-run.js';
 import { type NodeContext, NodeFailure } from './node-executor.js';
 import { createRunStore } from './run-store.js';
@@ -877,10 +878,12 @@ describe('5.5 runs that must not go on', () => {
     const queue = createRunQueue({ pool: db.workers[0], now: clock.now });
 
     expect(await queue.failDied()).toMatchObject([{ id: runId }]);
-    await createRunStore({ pool: db.app, now: clock.now }).closeNodes(
-      { id: runId, tenantId: target.tenantId },
-      'worker_died',
-    );
+    const conclusions = createConclusions({
+      pool: db.app,
+      workerPool: db.workers[0],
+      now: clock.now,
+    });
+    expect(await conclusions.conclude({ id: runId, tenantId: target.tenantId })).toBe('concluded');
 
     const { run, nodes } = await stored(runId);
     expect(run).toMatchObject({ state: 'failed', reason: 'worker_died' });

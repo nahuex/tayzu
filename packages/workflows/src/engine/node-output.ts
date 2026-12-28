@@ -35,10 +35,10 @@ export function assertOutput(output: unknown, usedBytes: number): void {
   if (!isStorable(text)) throw new NodeFailure('output_invalid');
 }
 
-/** For one node: its calls share its time. */
+/** For one node, or for the end of a run: its calls share its time. */
 export function createEvaluate(
   jq: JqRunner,
-  scope: Readonly<Record<string, unknown>> & { readonly workflowNodeRun: object },
+  scope: Readonly<Record<string, unknown>> & { readonly workflowNodeRun?: object },
 ): Evaluate {
   let left = EXPRESSIONS_MS;
   return async (codes, { own, result } = {}) => {
@@ -46,7 +46,7 @@ export function createEvaluate(
     if (left <= 0) throw new NodeFailure('expression_timeout');
     const context = {
       ...scope,
-      workflowNodeRun: { ...scope.workflowNodeRun, ...own },
+      ...(scope.workflowNodeRun && { workflowNodeRun: { ...scope.workflowNodeRun, ...own } }),
       ...(result !== undefined && { result }),
     };
     // Not while it waits for the evaluations of others.

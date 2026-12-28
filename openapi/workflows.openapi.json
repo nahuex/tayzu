@@ -5,6 +5,287 @@
   },
   "openapi": "3.1.1",
   "paths": {
+    "/v1/workflow-inputs": {
+      "get": {
+        "operationId": "workflowInputs.list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "buttons": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "identifier": {
+                                  "type": "string"
+                                },
+                                "label": {
+                                  "type": "string"
+                                },
+                                "variant": {
+                                  "enum": [
+                                    "primary",
+                                    "secondary",
+                                    "danger"
+                                  ],
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "identifier",
+                                "label",
+                                "variant"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "deadline": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "inputs": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "definition": {
+                                  "additionalProperties": {},
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "type": "object"
+                                },
+                                "description": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "identifier": {
+                                  "type": "string"
+                                },
+                                "reference": {
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "blueprint": {
+                                              "type": "string"
+                                            },
+                                            "type": {
+                                              "const": "entity"
+                                            }
+                                          },
+                                          "required": [
+                                            "type",
+                                            "blueprint"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "type": {
+                                              "enum": [
+                                                "user",
+                                                "team"
+                                              ],
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "type"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "required": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "identifier",
+                                "definition",
+                                "description",
+                                "required",
+                                "reference"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "launchedBy": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "type": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "id",
+                                  "name"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "node": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "unknownCause": {
+                            "type": "boolean"
+                          },
+                          "waitingSince": {
+                            "type": "string"
+                          },
+                          "workflow": {
+                            "type": "string"
+                          },
+                          "workflowTitle": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "workflow",
+                          "workflowTitle",
+                          "node",
+                          "title",
+                          "description",
+                          "inputs",
+                          "buttons",
+                          "launchedBy",
+                          "unknownCause",
+                          "waitingSince",
+                          "deadline"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/workflow-inputs/{request}/responses": {
+      "post": {
+        "operationId": "workflowInputs.respond",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "button": {
+                    "type": "string"
+                  },
+                  "inputs": {}
+                },
+                "required": [
+                  "button"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "decided": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "decided"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/v1/workflow-runs": {
       "get": {
         "operationId": "workflows.listRuns",
@@ -139,7 +420,9 @@
                             "enum": [
                               "manual",
                               "event",
-                              "schedule"
+                              "schedule",
+                              "workflow",
+                              "run"
                             ],
                             "type": "string"
                           },
@@ -207,6 +490,16 @@
                 "schema": {
                   "additionalProperties": false,
                   "properties": {
+                    "calledBy": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
                     "createdAt": {
                       "type": "string"
                     },
@@ -260,10 +553,102 @@
                       "items": {
                         "additionalProperties": false,
                         "properties": {
+                          "asks": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "allowLauncher": {
+                                    "type": "boolean"
+                                  },
+                                  "buttons": {
+                                    "items": {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "identifier": {
+                                          "type": "string"
+                                        },
+                                        "label": {
+                                          "type": "string"
+                                        },
+                                        "variant": {
+                                          "enum": [
+                                            "primary",
+                                            "secondary",
+                                            "danger"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "identifier",
+                                        "label",
+                                        "variant"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    "type": "array"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "responders": {
+                                    "additionalProperties": false,
+                                    "properties": {
+                                      "roles": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "teams": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      },
+                                      "users": {
+                                        "items": {
+                                          "type": "string"
+                                        },
+                                        "type": "array"
+                                      }
+                                    },
+                                    "required": [
+                                      "roles",
+                                      "users",
+                                      "teams"
+                                    ],
+                                    "type": "object"
+                                  }
+                                },
+                                "required": [
+                                  "description",
+                                  "buttons",
+                                  "responders",
+                                  "allowLauncher"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "attempt": {
                             "maximum": 9007199254740991,
                             "minimum": -9007199254740991,
                             "type": "integer"
+                          },
+                          "calledRun": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
                           "deadline": {
                             "anyOf": [
@@ -310,6 +695,54 @@
                             ]
                           },
                           "request": {},
+                          "responses": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "button": {
+                                  "type": "string"
+                                },
+                                "inputs": {},
+                                "respondedAt": {
+                                  "type": "string"
+                                },
+                                "responder": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "type": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "id",
+                                    "name"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "button",
+                                "responder",
+                                "respondedAt"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
                           "startedAt": {
                             "type": "string"
                           },
@@ -346,7 +779,10 @@
                           "reason",
                           "deadline",
                           "startedAt",
-                          "finishedAt"
+                          "finishedAt",
+                          "asks",
+                          "responses",
+                          "calledRun"
                         ],
                         "type": "object"
                       },
@@ -390,9 +826,14 @@
                       "enum": [
                         "manual",
                         "event",
-                        "schedule"
+                        "schedule",
+                        "workflow",
+                        "run"
                       ],
                       "type": "string"
+                    },
+                    "unknownCause": {
+                      "type": "boolean"
                     },
                     "version": {
                       "maximum": 9007199254740991,
@@ -420,6 +861,8 @@
                     "createdAt",
                     "startedAt",
                     "finishedAt",
+                    "unknownCause",
+                    "calledBy",
                     "nodes"
                   ],
                   "type": "object"
@@ -822,7 +1265,9 @@
                                       "enum": [
                                         "manual",
                                         "event",
-                                        "schedule"
+                                        "schedule",
+                                        "workflow",
+                                        "run"
                                       ],
                                       "type": "string"
                                     },
@@ -1379,7 +1824,9 @@
                       "enum": [
                         "manual",
                         "event",
-                        "schedule"
+                        "schedule",
+                        "workflow",
+                        "run"
                       ],
                       "type": "string"
                     },

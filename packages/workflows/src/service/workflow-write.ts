@@ -157,7 +157,13 @@ function toTriggerRows(
   { lastSeq, now, previous }: { lastSeq: string; now: Date; previous: PreviousVersion },
 ): TriggerRow[] {
   return nodes.flatMap(({ identifier, config }): TriggerRow[] => {
-    const row = { identifier, blueprint_identifier: null, after_seq: null, next_at: null };
+    const row = {
+      identifier,
+      blueprint_identifier: null,
+      source_workflow: null,
+      after_seq: null,
+      next_at: null,
+    };
     // One that did not fire has nothing to keep.
     const stored = previous.triggers.get(identifier);
     const kept = stored?.published === true ? stored : undefined;
@@ -189,6 +195,17 @@ function toTriggerRows(
           },
         ];
       }
+      case 'WORKFLOW_TRIGGER':
+        return [{ ...row, type: 'workflow', published: config.published }];
+      case 'WORKFLOW_RUN_CONCLUDED_TRIGGER':
+        return [
+          {
+            ...row,
+            type: 'run',
+            published: config.published,
+            source_workflow: config.workflowIdentifier,
+          },
+        ];
       default:
         return [];
     }

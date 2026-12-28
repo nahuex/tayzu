@@ -219,7 +219,8 @@ interface CommonOperationOptions<Input> {
   /** For example `'entity.upsert'`: span `catalog.entity.upsert`, attribute value `'entity.upsert'`. */
   readonly name: string;
   /** The first part of the name of the span (004 design D9). `'catalog'` by default. */
-  readonly spanPrefix?: 'catalog' | 'integrations' | 'workflows' | 'workflowSecrets';
+  readonly spanPrefix?:
+    'catalog' | 'integrations' | 'workflows' | 'workflowSecrets' | 'workflowInputs';
   /** The production connection pool this operation runs against. */
   readonly pool: Pool;
   /** The Cerbos client the authorization stage calls (design Q27). */
@@ -470,6 +471,7 @@ const GUARDED_RESOURCE_ID_PATTERNS: Readonly<Partial<Record<ResourceKind, RegExp
   [RESOURCE_KINDS.workflowRun]: UUID_PATTERN,
   // The name of a secret stays here (006 design D11).
   [RESOURCE_KINDS.workflowSecret]: /^secrets$/,
+  [RESOURCE_KINDS.workflowInput]: UUID_PATTERN,
 };
 const GUARDED_ATTRIBUTE_PATTERNS: Readonly<Record<string, RegExp>> = {
   blueprintId: BLUEPRINT_IDENTIFIER_PATTERN,

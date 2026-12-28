@@ -15,48 +15,48 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change. *
 
 - [x] 2.1 The migration `0023` and its way down (D6). Verify: each check, the isolation of `workflow_response`, what each role
       can and cannot do, and an organization that is deleted with answers in it.
-- [ ] 2.2 The policies (D2, D5), by the `policy-writer`. Verify: `pnpm policy:compile`, with each list, an administrator that
+- [x] 2.2 The policies (D2, D5), by the `policy-writer`. Verify: `pnpm policy:compile`, with each list, an administrator that
       is not named, who caused the run, a missing attribute, and another tenant.
 
 ### 3. The definition
 
 - [x] 3.1 `INPUT` (D1). Verify: its limits, a button with no outlet, an outlet with no button, no responders, `usersQuery`,
       and a connection of each outlet and of the fallback.
-- [ ] 3.2 `EXECUTE_WORKFLOW`, `WORKFLOW_TRIGGER` and `WORKFLOW_RUN_CONCLUDED_TRIGGER` (D3, D4). Verify: every field that is
+- [x] 3.2 `EXECUTE_WORKFLOW`, `WORKFLOW_TRIGGER` and `WORKFLOW_RUN_CONCLUDED_TRIGGER` (D3, D4). Verify: every field that is
       refused with its place, itself, "A name that does not exist", and "Deleting one that is called".
 - [x] 3.3 `permissions.policy` (D5). Verify: each operator with each type, a missing value, "Rules with no list", and an input
       that does not exist.
 
 ### 4. Waiting for people
 
-- [ ] 4.1 The cause of a run (D1). Verify: a launch, one on behalf of somebody, a change of a person, a change of another run,
+- [x] 4.1 The cause of a run (D1). Verify: a launch, one on behalf of somebody, a change of a person, a change of another run,
       a call, a run that starts at the end of another, and a schedule.
-- [ ] 4.2 The node waits and goes on (D1). Verify: "Nobody answers" both ways, the outlet, the output, a worker that dies
+- [x] 4.2 The node waits and goes on (D1). Verify: "Nobody answers" both ways, the outlet, the output, a worker that dies
       before and after it waits, and a later version that changes the responders.
-- [ ] 4.3 `workflowInputs.respond` (D2). Verify: "Two approvals", "Somebody rejects", "Their own request", "Their own change",
+- [x] 4.3 `workflowInputs.respond` (D2). Verify: "Two approvals", "Somebody rejects", "Their own request", "Their own change",
       "Somebody that the node does not name", "Twice", "Two at once", inputs that are wrong, `allowLauncher`,
       an agent, an answer that waits for the row past the deadline, a run that ended, and another tenant.
-- [ ] 4.4 `workflowInputs.list` (D2). Verify: only what they may answer and did not, the order, many requests
+- [x] 4.4 `workflowInputs.list` (D2). Verify: only what they may answer and did not, the order, many requests
       for others before theirs, and nothing of the inputs of the run.
 
 ### 5. Calling and following
 
-- [ ] 5.1 A run is concluded (D4). Verify: "Only the failures", "A worker that dies at the end", "Two that start
+- [x] 5.1 A run is concluded (D4). Verify: "Only the failures", "A worker that dies at the end", "Two that start
       each other", a
       full queue, and a run that ended before the migration.
-- [ ] 5.2 The node calls (D3). Verify: the scenarios of "A workflow calls another", with `wait` and without it, the time that
+- [x] 5.2 The node calls (D3). Verify: the scenarios of "A workflow calls another", with `wait` and without it, the time that
       ends, and who can see the called run.
 
 ### 6. Permissions over data
 
-- [ ] 6.1 The launch with a policy (D5). Verify: "The owner of the service", "A service with no team", a rule over two
+- [x] 6.1 The launch with a policy (D5). Verify: "The owner of the service", "A service with no team", a rule over two
       contexts, and that no value reaches Cerbos.
 
 ### 7. The API and the web
 
 - [ ] 7.1 The two operations in the API, and the contract. Verify: the contract check, the codes of D2 and D5, and a
       session, an agent and another tenant over HTTP.
-- [ ] 7.2 The telemetry. Verify: the smoke check.
+- [x] 7.2 The telemetry. Verify: the smoke check.
 - [ ] 7.3 "Waiting for you" (D8). Verify: the scenarios of `catalog-ui-core`, and the accessibility checks.
 - [ ] 7.4 The page of a run and the labels of the new types (D8). Verify: "The answers of a run".
 - [ ] 7.5 E2E: launch, approve as another person, and a called workflow. Verify: it passes in Chromium.

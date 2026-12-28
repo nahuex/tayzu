@@ -51,6 +51,14 @@ export interface InputConfig {
   readonly allowLauncher: boolean;
 }
 
+/** What a run stores when it begins to wait, so that a later version changes nothing of it. */
+export interface Asks extends Pick<InputConfig, 'outlets' | 'responders' | 'allowLauncher'> {
+  /** As people see it. */
+  readonly description: string;
+  readonly userInputs: UserInputs;
+  readonly buttons: readonly Button[];
+}
+
 /** Each item has an `identifier` that no other one has. */
 function readNamed<Item extends { readonly identifier: string }>(
   value: unknown,

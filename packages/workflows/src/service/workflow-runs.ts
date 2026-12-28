@@ -12,6 +12,7 @@ import {
 } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 
+import { selectResponses } from '../persistence/inputs-repository.js';
 import {
   selectNodeRuns,
   selectRun,
@@ -21,6 +22,7 @@ import {
 import {
   deniedAs,
   readName,
+  readNoNames,
   runCheck,
   runNotFound,
   type WorkflowServiceOptions,
@@ -75,7 +77,11 @@ function parseListInput(input: unknown) {
   };
 }
 
-export function defineRunOperations({ pool, authz }: WorkflowServiceOptions) {
+export function defineRunOperations({
+  pool,
+  authz,
+  readNames = readNoNames,
+}: WorkflowServiceOptions) {
   const common = { spanPrefix: 'workflows', pool, authz } as const;
 
   const listRuns = defineCatalogOperation<ListRunsInput, ListRunsOutput>({
@@ -111,10 +117,15 @@ export function defineRunOperations({ pool, authz }: WorkflowServiceOptions) {
       return launchedByCaller === undefined ? undefined : { launchedByCaller };
     },
     mapError: deniedAs(runNotFound),
-    handler: async ({ ctx: { tenantId }, client, input }) => {
+    handler: async ({ ctx, client, input }) => {
+      const { tenantId } = ctx;
       const run = await selectRun(client, tenantId, input.run);
       if (run === undefined) throw runNotFound();
-      return { output: toRunDetail(run, await selectNodeRuns(client, tenantId, run.id)) };
+      const nodes = await selectNodeRuns(client, tenantId, run.id);
+      const responses = await selectResponses(client, tenantId, { run: run.id });
+      const responders = responses.map(({ responder_id: id }) => id);
+      const names = await readNames(ctx, responders);
+      return { output: toRunDetail(run, nodes, responses, names) };
     },
   });
 

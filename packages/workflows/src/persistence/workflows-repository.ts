@@ -6,7 +6,7 @@ import type { PoolClient } from './database.js';
 
 type Actor = CatalogContext['actor'];
 
-export type TriggerType = 'manual' | 'event' | 'schedule';
+export type TriggerType = 'manual' | 'event' | 'schedule' | 'workflow' | 'run';
 
 /** A workflow with the definition of its current version. */
 export interface WorkflowRow {
@@ -26,6 +26,8 @@ export interface TriggerRow {
   readonly type: TriggerType;
   readonly published: boolean;
   readonly blueprint_identifier: string | null;
+  /** Whose end it waits for. */
+  readonly source_workflow: string | null;
   /** A `bigint`, as text. */
   readonly after_seq: string | null;
   readonly next_at: Date | null;
@@ -159,7 +161,7 @@ export async function selectTriggers(
   workflowId: string,
 ): Promise<TriggerRow[]> {
   const { rows } = await client.query<TriggerRow>(
-    `select identifier, type, published, blueprint_identifier, after_seq, next_at
+    `select identifier, type, published, blueprint_identifier, source_workflow, after_seq, next_at
      from workflow_trigger where tenant_id = $1 and workflow_id = $2`,
     [tenantId, workflowId],
   );
@@ -178,10 +180,11 @@ export async function replaceTriggers(
   ]);
   await client.query(
     `insert into workflow_trigger (tenant_id, workflow_id, identifier, type, published,
-       blueprint_identifier, after_seq, next_at)
-     select $1, $2, t.identifier, t.type, t.published, t.blueprint_identifier, t.after_seq, t.next_at
+       blueprint_identifier, source_workflow, after_seq, next_at)
+     select $1, $2, t.identifier, t.type, t.published, t.blueprint_identifier, t.source_workflow,
+       t.after_seq, t.next_at
      from jsonb_to_recordset($3::jsonb) as t(identifier text, type text, published boolean,
-       blueprint_identifier text, after_seq bigint, next_at timestamptz)`,
+       blueprint_identifier text, source_workflow text, after_seq bigint, next_at timestamptz)`,
     [tenantId, workflowId, JSON.stringify(triggers)],
   );
 }

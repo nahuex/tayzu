@@ -1,6 +1,6 @@
 /**
  * Unit tests for task 10.3 of 006-workflow-engine-core: `./contract.ts` says exactly what
- * "Observability contract" of `design.md` declares. `otel-smoke-check` compares it with what the worker
+ * "Observability contract" of the designs of 006 and 055 declares. `otel-smoke-check` compares it with what the worker
  * emits. Its form is that of `packages/integrations/src/telemetry/contract.ts`.
  */
 import { readFileSync } from 'node:fs';
@@ -17,6 +17,7 @@ import {
 
 const TENANT = 'tayzu.tenant.id';
 const RUN_ID = 'tayzu.workflow.run.id';
+const NODE_RUN_ID = 'tayzu.workflow.node_run.id';
 const TRIGGER_TYPE = 'tayzu.workflow.trigger_type';
 const NODE_TYPE = 'tayzu.workflow.node_type';
 const OUTCOME = 'tayzu.workflow.outcome';
@@ -39,6 +40,8 @@ const DESIGN_SPANS = [
     'workflowSecrets.set',
     'workflowSecrets.delete',
     'workflowSecrets.rotateSigningKey',
+    'workflowInputs.list',
+    'workflowInputs.respond',
   ].map((name) => ({
     name,
     kind: 'operation',
@@ -51,6 +54,7 @@ const DESIGN_SPANS = [
   },
   { name: 'workflows.node', kind: 'worker', requiredAttributes: [NODE_TYPE, OUTCOME] },
   { name: 'workflows.events', kind: 'worker', requiredAttributes: [TENANT, OUTCOME] },
+  { name: 'workflows.conclude', kind: 'worker', requiredAttributes: [TENANT, OUTCOME] },
   { name: 'workflows.callback', kind: 'callback', requiredAttributes: [OUTCOME] },
 ];
 
@@ -85,6 +89,12 @@ const DESIGN_METRICS = [
     unit: '{request}',
     attributes: [OUTCOME],
   },
+  {
+    name: 'tayzu.workflows.responses',
+    instrumentType: 'counter',
+    unit: '{response}',
+    attributes: [OUTCOME],
+  },
 ];
 
 const DESIGN_LOG_EVENTS = [
@@ -96,6 +106,11 @@ const DESIGN_LOG_EVENTS = [
     'workflow_secret_deleted',
     'workflow_signing_key_rotated',
   ].map((name) => ({ name: `catalog.security.${name}`, severity: 'INFO', attributes: ACTOR })),
+  {
+    name: 'catalog.security.workflow_input_answered',
+    severity: 'INFO',
+    attributes: [...ACTOR, RUN_ID, NODE_RUN_ID],
+  },
   {
     name: 'catalog.security.workflow_address_refused',
     severity: 'WARN',
@@ -136,7 +151,7 @@ describe('the telemetry contract is the one of the design (10.3)', () => {
 
   it('adds only these attributes', () => {
     expect(Object.values(attributeKeys).sort()).toEqual(
-      [RUN_ID, TRIGGER_TYPE, NODE_TYPE, OUTCOME, REASON, QUEUE, COUNT].sort(),
+      [RUN_ID, NODE_RUN_ID, TRIGGER_TYPE, NODE_TYPE, OUTCOME, REASON, QUEUE, COUNT].sort(),
     );
   });
 

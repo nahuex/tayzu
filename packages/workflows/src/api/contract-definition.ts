@@ -9,7 +9,7 @@ import { oc, type ContractRouterClient } from '@orpc/contract';
 import { markHighRisk, queryIntegerSchema } from '@tayzu/catalog/contract';
 import { z } from 'zod';
 
-const triggerTypeSchema = z.enum(['manual', 'event', 'schedule']);
+const triggerTypeSchema = z.enum(['manual', 'event', 'schedule', 'workflow', 'run']);
 
 const launchInputSchema = z.strictObject({
   identifier: z.string(),
@@ -56,6 +56,11 @@ const workflowDetailSchema = managementSchema.extend({
   definition: z.record(z.string(), z.unknown()),
 });
 
+const personSchema = z.strictObject({ type: z.string(), id: z.string() });
+
+/** `name` is `null` for who is not a member now, and for a program. */
+const namedPersonSchema = personSchema.extend({ name: z.string().nullable() });
+
 const runSummarySchema = z.strictObject({
   id: z.string(),
   workflow: z.string(),
@@ -66,10 +71,16 @@ const runSummarySchema = z.strictObject({
   state: z.enum(['queued', 'running', 'waiting', 'succeeded', 'failed']),
   reason: z.string().nullable(),
   failedNode: z.string().nullable(),
-  launchedBy: z.strictObject({ type: z.string(), id: z.string() }).nullable(),
+  launchedBy: personSchema.nullable(),
   createdAt: z.string(),
   startedAt: z.string().nullable(),
   finishedAt: z.string().nullable(),
+});
+
+const buttonSchema = z.strictObject({
+  identifier: z.string(),
+  label: z.string(),
+  variant: z.enum(['primary', 'secondary', 'danger']),
 });
 
 const nodeRunSchema = z.strictObject({
@@ -85,14 +96,56 @@ const nodeRunSchema = z.strictObject({
   deadline: z.string().nullable(),
   startedAt: z.string(),
   finishedAt: z.string().nullable(),
+  /** What it asks to people, and to whom. */
+  asks: z
+    .strictObject({
+      description: z.string(),
+      buttons: z.array(buttonSchema),
+      responders: z.strictObject({
+        roles: z.array(z.string()),
+        users: z.array(z.string()),
+        teams: z.array(z.string()),
+      }),
+      allowLauncher: z.boolean(),
+    })
+    .nullable(),
+  /** The oldest first. */
+  responses: z.array(
+    z.strictObject({
+      button: z.string(),
+      inputs: z.unknown(),
+      responder: namedPersonSchema,
+      respondedAt: z.string(),
+    }),
+  ),
+  /** The run that it called. */
+  calledRun: z.string().nullable(),
 });
 
 const runDetailSchema = runSummarySchema.extend({
   triggerOutput: z.unknown(),
+  /** A program started it, or made the change that did, and nothing says for whom. */
+  unknownCause: z.boolean(),
+  /** The run that called it. */
+  calledBy: z.string().nullable(),
   nodes: z.array(nodeRunSchema),
 });
 
-const personSchema = z.strictObject({ type: z.string(), id: z.string() });
+const waitingInputSchema = z.strictObject({
+  id: z.string(),
+  workflow: z.string(),
+  workflowTitle: z.string(),
+  node: z.string(),
+  title: z.string().nullable(),
+  /** A plain text: never HTML. */
+  description: z.string(),
+  inputs: z.array(launchInputSchema),
+  buttons: z.array(buttonSchema),
+  launchedBy: namedPersonSchema.nullable(),
+  unknownCause: z.boolean(),
+  waitingSince: z.string(),
+  deadline: z.string(),
+});
 
 const secretDatesSchema = z.strictObject({
   createdAt: z.string(),
@@ -152,6 +205,24 @@ export const workflowsContract = oc.router({
       .route({ method: 'GET', path: '/v1/workflow-runs/{run}' })
       .input(z.strictObject({ run: z.string() }))
       .output(runDetailSchema),
+  },
+  workflowInputs: {
+    /** What waits for the caller, the oldest first. */
+    list: oc
+      .route({ method: 'GET', path: '/v1/workflow-inputs' })
+      .input(z.strictObject({}))
+      .output(z.strictObject({ items: z.array(waitingInputSchema) })),
+    respond: oc
+      .route({ method: 'POST', path: '/v1/workflow-inputs/{request}/responses' })
+      .input(
+        z.strictObject({
+          request: z.string(),
+          button: z.string(),
+          inputs: z.unknown().optional(),
+        }),
+      )
+      /** Whether the run goes on with it. */
+      .output(z.strictObject({ decided: z.boolean() })),
   },
   workflowSecrets: {
     list: oc

@@ -1,6 +1,8 @@
 /** What the operations of the workflows answer (006 design D12). */
 import type { InputReference, UserInputs } from '../definition/inputs.js';
-import type { NodeType } from '../definition/nodes.js';
+import type { Button, NodeType } from '../definition/nodes.js';
+import { isCauseUnknown } from '../engine/cause.js';
+import type { ResponseRow } from '../persistence/inputs-repository.js';
 import type {
   NodeRunRow,
   NodeState,
@@ -87,10 +89,34 @@ export type NodeRunOutput = {
   readonly deadline: string | null;
   readonly startedAt: string;
   readonly finishedAt: string | null;
+  /** Of an input: what it asks, and to whom. */
+  readonly asks: {
+    readonly description: string;
+    readonly buttons: Button[];
+    readonly responders: {
+      readonly roles: string[];
+      readonly users: string[];
+      readonly teams: string[];
+    };
+    readonly allowLauncher: boolean;
+  } | null;
+  /** The oldest first. */
+  readonly responses: {
+    readonly button: string;
+    readonly inputs: unknown;
+    readonly responder: NamedPerson;
+    readonly respondedAt: string;
+  }[];
+  /** The run that it called. */
+  readonly calledRun: string | null;
 };
 
 export interface RunDetail extends RunSummary {
   readonly triggerOutput: unknown;
+  /** A program started it, or made the change that did, and nothing says for whom. */
+  readonly unknownCause: boolean;
+  /** The run that called it. */
+  readonly calledBy: string | null;
   /** In the order in which they started. */
   readonly nodes: NodeRunOutput[];
 }
@@ -104,9 +130,27 @@ interface StoredNodes {
   }[];
 }
 
+export interface NamedPerson {
+  readonly type: string;
+  readonly id: string;
+  /** `null` for who is not a member now, and for a program. */
+  readonly name: string | null;
+}
+
+/** By id. */
+export type Names = ReadonlyMap<string, string>;
+
+export function toNamed(person: { type: string; id: string }, names: Names): NamedPerson {
+  return { ...person, name: names.get(person.id) ?? null };
+}
+
+export function toActor(type: string | null, id: string | null) {
+  return type === null || id === null ? null : { type, id };
+}
+
 const textOf = (moment: Date | null) => moment?.toISOString() ?? null;
 
-function toInputs(inputs: UserInputs | undefined): LaunchInputOutput[] {
+export function toInputs(inputs: UserInputs | undefined): LaunchInputOutput[] {
   if (inputs === undefined) return [];
   return inputs.order.flatMap((identifier) => {
     const input = inputs.properties[identifier];
@@ -146,7 +190,6 @@ export function toWorkflowDetail(row: WorkflowRow): WorkflowDetail {
 }
 
 export function toRunSummary(row: RunRow): RunSummary {
-  const { launched_by_type: type, launched_by_id: id } = row;
   return {
     id: row.id,
     workflow: row.workflow,
@@ -157,19 +200,50 @@ export function toRunSummary(row: RunRow): RunSummary {
     state: row.state,
     reason: row.reason,
     failedNode: row.failed_node,
-    launchedBy: type === null || id === null ? null : { type, id },
+    launchedBy: toActor(row.launched_by_type, row.launched_by_id),
     createdAt: row.created_at.toISOString(),
     startedAt: textOf(row.started_at),
     finishedAt: textOf(row.finished_at),
   };
 }
 
-export function toRunDetail(run: RunWithVersionRow, nodeRuns: readonly NodeRunRow[]): RunDetail {
+function toAsked({ asks }: NodeRunRow): NodeRunOutput['asks'] {
+  if (asks === null) return null;
+  const { description, buttons, responders, allowLauncher } = asks;
+  return {
+    description,
+    buttons: buttons.map(({ identifier, label, variant }) => ({ identifier, label, variant })),
+    responders: {
+      roles: [...responders.roles],
+      users: [...responders.users],
+      teams: [...responders.teams],
+    },
+    allowLauncher,
+  };
+}
+
+function toResponse(row: ResponseRow, names: Names): NodeRunOutput['responses'][number] {
+  return {
+    button: row.button,
+    inputs: row.inputs,
+    responder: toNamed({ type: row.responder_type, id: row.responder_id }, names),
+    respondedAt: row.responded_at.toISOString(),
+  };
+}
+
+export function toRunDetail(
+  run: RunWithVersionRow,
+  nodeRuns: readonly NodeRunRow[],
+  responses: readonly ResponseRow[],
+  names: Names,
+): RunDetail {
   const { nodes } = run.definition as StoredNodes;
   const nodeOf = new Map(nodes.map((node) => [node.identifier, node]));
   return {
     ...toRunSummary(run),
     triggerOutput: run.trigger_output,
+    unknownCause: isCauseUnknown(run.caused_by),
+    calledBy: run.called_by,
     nodes: nodeRuns.flatMap((row) => {
       const node = nodeOf.get(row.node);
       if (node === undefined) return [];
@@ -186,6 +260,11 @@ export function toRunDetail(run: RunWithVersionRow, nodeRuns: readonly NodeRunRo
         deadline: textOf(row.deadline),
         startedAt: row.started_at.toISOString(),
         finishedAt: textOf(row.finished_at),
+        asks: toAsked(row),
+        responses: responses
+          .filter((one) => one.node_run_id === row.id)
+          .map((one) => toResponse(one, names)),
+        calledRun: row.is_caller ? row.id : null,
       };
     }),
   };

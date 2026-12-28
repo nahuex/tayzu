@@ -346,6 +346,48 @@ describe('Who launches a workflow can depend on data: what is decided (3.3)', ()
     expect(matchesPolicy(policy, values('ana'))).toBe(false);
   });
 
+  /** `ana@example.com` launches, and each side is written in another case. */
+  const EMAIL = 'Ana@Example.com';
+  const OTHER = 'EVA@example.com';
+  it.each<[Operator, string | readonly string[], boolean]>([
+    ['=', EMAIL, true],
+    ['=', OTHER, false],
+    ['!=', EMAIL, false],
+    ['!=', OTHER, true],
+    ['in', [OTHER, EMAIL], true],
+    ['in', [OTHER], false],
+    ['notIn', [OTHER, EMAIL], false],
+    ['notIn', [OTHER], true],
+    ['contains', '@EXAMPLE.com', true],
+    ['notContains', '@EXAMPLE.com', false],
+  ])('an email is the same in any case: the person %s %j is %s', (operator, value, expected) => {
+    for (const $identifier of ['ana@example.com', 'ANA@example.COM']) {
+      const values = { ...NOTHING, user: { $identifier } };
+      const rule = { property: USER, operator, value };
+      expect(matchesPolicy({ combinator: 'and', rules: [rule] }, values)).toBe(expected);
+    }
+  });
+
+  it('an email of the form is the same in any case too, on the other side of the person', () => {
+    const decide = (operator: Operator, given: unknown, property = form('given')) =>
+      matchesPolicy(
+        { combinator: 'and', rules: [{ property, operator, value: USER }] },
+        { ...NOTHING, form: { given }, user: { $identifier: 'ana@example.com' } },
+      );
+    expect(decide('=', EMAIL)).toBe(true);
+    expect(decide('!=', EMAIL)).toBe(false);
+    expect(decide('contains', [OTHER, EMAIL])).toBe(true);
+    expect(decide('notContains', [OTHER, EMAIL])).toBe(false);
+    expect(decide('contains', [OTHER])).toBe(false);
+  });
+
+  it('what is not of the person keeps its case', () => {
+    expect(decides('Production', '=', 'production')).toBe(false);
+    expect(decides('Production', '!=', 'production')).toBe(true);
+    expect(decides('Production', 'in', ['production'])).toBe(false);
+    expect(decides(['Production'], 'contains', 'production')).toBe(false);
+  });
+
   it.each([
     [true, true, true, true],
     [true, false, false, true],

@@ -5,18 +5,27 @@
 import { implement } from '@orpc/server';
 import { withApiErrors } from '@tayzu/catalog/pipeline';
 
+import type { WorkflowInputService } from '../service/workflow-inputs.js';
 import type { WorkflowSecretService } from '../service/workflow-secrets.js';
 import type { WorkflowService } from '../service/workflows.js';
 import { workflowsContract } from './contract-definition.js';
 
 export interface WorkflowRouterServices {
   readonly workflows: WorkflowService;
+  readonly inputs: WorkflowInputService;
   readonly secrets: WorkflowSecretService;
 }
 
-export function createWorkflowRouter({ workflows: service, secrets }: WorkflowRouterServices) {
-  const { workflows: os, workflowSecrets: osSecrets } =
-    implement(workflowsContract).$context<Record<string, unknown>>();
+export function createWorkflowRouter({
+  workflows: service,
+  inputs,
+  secrets,
+}: WorkflowRouterServices) {
+  const {
+    workflows: os,
+    workflowInputs: osInputs,
+    workflowSecrets: osSecrets,
+  } = implement(workflowsContract).$context<Record<string, unknown>>();
 
   return {
     workflows: {
@@ -39,6 +48,14 @@ export function createWorkflowRouter({ workflows: service, secrets }: WorkflowRo
       ),
       getRun: os.getRun.handler(({ context, input }) =>
         withApiErrors(() => service.getRun(context, input)),
+      ),
+    },
+    workflowInputs: {
+      list: osInputs.list.handler(({ context, input }) =>
+        withApiErrors(() => inputs.list(context, input)),
+      ),
+      respond: osInputs.respond.handler(({ context, input }) =>
+        withApiErrors(() => inputs.respond(context, input)),
       ),
     },
     workflowSecrets: {

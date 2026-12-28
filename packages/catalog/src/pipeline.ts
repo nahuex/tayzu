@@ -35,6 +35,7 @@ export {
   type WriteProblem,
   type WriteResult,
 } from './service/write-entity.js';
+export { teamsForAuthz } from '@tayzu/authz';
 export { withApiErrors } from './api/errors.js';
 export type { CatalogContext } from './domain/context.js';
 export {
@@ -59,6 +60,7 @@ export {
   isCatalogError,
   withIssuePaths,
 } from './domain/errors.js';
+export { type EntityValues, readEntityValues } from './service/entity-values.js';
 export { decodeCursor, encodeCursor, invalidCursor, UUID_PATTERN } from './domain/pagination.js';
 export { readBlueprintIdentifiers } from './persistence/blueprints-repository.js';
 export { pgErrorInfo, UNIQUE_VIOLATION_SQLSTATE } from './persistence/db-errors.js';

@@ -6,7 +6,7 @@ import { withTenantTransaction } from '@tayzu/db';
 import { nextTime, parseCron } from '../definition/cron.js';
 import { parseDefinition } from '../definition/parse.js';
 import { lockTenantWorkflows, type Pool } from '../persistence/database.js';
-import { insertRun, MAX_QUEUED_RUNS, selectQueuedCount } from '../persistence/runs-repository.js';
+import { countRoom, insertRun } from '../persistence/runs-repository.js';
 import {
   selectDefinitions,
   selectDueSchedules,
@@ -30,7 +30,7 @@ export function fireSchedules(
   return withTenantTransaction(pool, { tenantId }, async (client) => {
     // Two workers take turns, and the second one finds the next times.
     await lockTenantWorkflows(client, tenantId);
-    const limit = MAX_QUEUED_RUNS - (await selectQueuedCount(client, tenantId));
+    const limit = await countRoom(client, tenantId);
     if (limit <= 0) return 0;
     const { now: moment, due } = await selectDueSchedules(client, tenantId, {
       now: now?.(),

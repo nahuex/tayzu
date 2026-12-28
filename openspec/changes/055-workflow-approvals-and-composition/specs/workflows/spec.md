@@ -7,7 +7,8 @@
 The system MUST let a node ask people for an answer, and MUST NOT go on until enough of the ones that it names chose the same
 button, or its time ends. A person MUST count once. Who caused the run MUST NOT answer, unless the definition allows it.
 Only people MAY
-answer. The run MUST keep who answered, with what and when.
+answer. The run MUST keep who answered, with what and when. When a program caused the run and nothing says for whom, whoever is
+asked MUST be told.
 
 #### Scenario: Two approvals
 
@@ -42,6 +43,12 @@ answer. The run MUST keep who answered, with what and when.
 
 - **WHEN** a service account answers, with a role that the node names
 - **THEN** it looks as if it did not exist
+
+#### Scenario: Launched by an agent
+
+- **GIVEN** a run that a service account launched, or that started because it changed an entity
+- **WHEN** a person that the node names lists what waits for them
+- **THEN** it says that nobody knows who asked for it
 
 #### Scenario: Somebody that the node does not name
 

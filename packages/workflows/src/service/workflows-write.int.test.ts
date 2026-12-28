@@ -135,7 +135,10 @@ describe('creating a workflow (task 4.1)', () => {
       schema: {
         properties: {
           description: { type: 'string' },
-          triggers: { type: 'array', items: { enum: ['manual', 'event', 'schedule'] } },
+          triggers: {
+            type: 'array',
+            items: { enum: ['manual', 'event', 'schedule', 'workflow', 'run'] },
+          },
         },
       },
       relations: { ownerTeam: { target: '_team', required: false } },

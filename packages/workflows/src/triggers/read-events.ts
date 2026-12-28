@@ -12,12 +12,7 @@ import type { EventTriggerConfig, WorkflowNode } from '../definition/nodes.js';
 import { definitionsOf } from '../definition/parse.js';
 import { evaluateExpressions, OutputTooLargeError } from '../definition/template.js';
 import { lockTenantWorkflows, type Pool } from '../persistence/database.js';
-import {
-  insertRun,
-  MAX_QUEUED_RUNS,
-  type NewRun,
-  selectQueuedCount,
-} from '../persistence/runs-repository.js';
+import { countRoom, insertRun, MAX_CHAIN, type NewRun } from '../persistence/runs-repository.js';
 import {
   type CatalogEventRow,
   type EventTriggerRow,
@@ -34,8 +29,6 @@ import { type EntityEvent, isOfType, toEntityEvent } from './entity-event.js';
 
 const EVENTS_AT_ONCE = 50;
 const MAX_AGE_MS = 24 * 3_600_000;
-/** A run with this many before it does not start. */
-const MAX_CHAIN = 5;
 /** Of the conditions of one trigger for one change. */
 const CONDITION_MS = 1_000;
 /**
@@ -109,6 +102,7 @@ class Findings {
       triggerOutput: output,
       eventSeq: row.seq,
       chain: row.chain,
+      causedBy: row.causedBy,
       ...(row.chain >= MAX_CHAIN && { failure: 'chain_too_long' }),
     });
   }
@@ -134,7 +128,7 @@ export async function readEvents(
     const ids = [...new Set(rows.map(({ workflowId }) => workflowId))];
     const definitions =
       events.length === 0 ? new Map() : await selectDefinitions(client, tenantId, ids);
-    const room = MAX_QUEUED_RUNS - (await selectQueuedCount(client, tenantId));
+    const room = await countRoom(client, tenantId);
     return { rows, cursor, last, after, events, definitions, room };
   });
   if (found === undefined) return { outcome: 'idle', ...NOTHING };

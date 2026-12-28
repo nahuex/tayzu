@@ -5,8 +5,11 @@ import { listen } from '@tayzu/db/worker';
 import { createJqRunner } from '@tayzu/expressions';
 
 import type { WorkflowWorkerKeys } from '../config.js';
+import { createConclusions } from '../engine/conclusions.js';
 import { createRunStore } from '../engine/run-store.js';
 import { conditionExecutor } from '../nodes/condition.js';
+import { createExecuteWorkflowExecutor } from '../nodes/execute-workflow.js';
+import { createInputExecutor } from '../nodes/input.js';
 import { createSendRequest, type SendRequest } from '../nodes/send-request.js';
 import { createUpsertEntityExecutor } from '../nodes/upsert-entity.js';
 import { createWebhookExecutor } from '../nodes/webhook.js';
@@ -54,8 +57,11 @@ export function createWorkflowProcess({
       jqFactory: createJqRunner,
       ...clock,
     }),
+    conclusions: createConclusions({ pool: appPool, workerPool: workflowsPool, ...clock }),
     executors: {
       CONDITION: conditionExecutor,
+      INPUT: createInputExecutor({ ...clock }),
+      EXECUTE_WORKFLOW: createExecuteWorkflowExecutor({ pool: appPool, ...clock }),
       UPSERT_ENTITY: createUpsertEntityExecutor({ entities }),
       WEBHOOK: createWebhookExecutor({
         send,

@@ -14,6 +14,13 @@ import {
   type WorkflowSecrets,
   type WorkflowWorld,
 } from '../../../packages/workflows/src/service/__fixtures__/workflow-world.js';
+import {
+  APPROVAL,
+  approval,
+  openAsks,
+  type Asks,
+  type WorkflowInputs,
+} from '../../../packages/workflows/src/service/__fixtures__/asks.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -22,6 +29,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { authz } from '../../../packages/catalog/src/service/__fixtures__/authz-test-helpers.js';
 import { createWorkflowRouter } from '../../../packages/workflows/src/api/router.js';
+import { createWorkflowInputService } from '../../../packages/workflows/src/service/workflow-inputs.js';
 import { createWorkflowSecretService } from '../../../packages/workflows/src/service/workflow-secrets.js';
 import type { WorkflowService } from '../../../packages/workflows/src/service/workflows.js';
 import { workflowKeys } from './__fixtures__/workflow-keys.js';
@@ -33,6 +41,7 @@ type Called<Service extends Record<keyof Service, (context: unknown, input: unkn
 interface Operations {
   readonly workflows: Called<Workflows>;
   readonly workflowSecrets: Called<WorkflowSecrets>;
+  readonly workflowInputs: Called<WorkflowInputs>;
 }
 type Kind = 'user' | 'agent' | 'integration';
 type Role = 'admin' | 'member';
@@ -48,12 +57,15 @@ const { secrets: secretsKey } = workflowKeys();
 const VALUE = 'a value only for this test';
 
 let world: WorkflowWorld;
+let asks: Asks;
 
 beforeAll(async () => {
   world = openWorkflowWorld();
+  asks = openAsks();
   await world.prepare();
 }, 60_000);
 afterAll(async () => {
+  await asks.close();
   await world.close();
 }, 60_000);
 
@@ -61,6 +73,7 @@ function operationsAs(caller: object): Operations {
   const router = createWorkflowRouter({
     workflows: world.service() as unknown as WorkflowService,
     secrets: createWorkflowSecretService({ pool: world.pool, authz, secretsKey }),
+    inputs: createWorkflowInputService({ pool: world.pool, authz }),
   });
   const client = createRouterClient(router, { context: { ...caller } });
   return client as unknown as Operations;
@@ -70,7 +83,11 @@ function operationsAs(caller: object): Operations {
 async function resultsFor(kind: Kind, role: Role): Promise<Record<string, unknown>> {
   const { tenantId } = await world.openTenant();
   const actor = { type: kind, id: `${kind}-${randomUUID()}` };
-  const { workflows: operations, workflowSecrets: secrets } = operationsAs({
+  const {
+    workflows: operations,
+    workflowSecrets: secrets,
+    workflowInputs: inputs,
+  } = operationsAs({
     tenantId,
     actor,
     principal: { roles: [role], teams: [] },
@@ -134,6 +151,8 @@ async function resultsFor(kind: Kind, role: Role): Promise<Record<string, unknow
     listSecrets: await resultOf(secrets.list({})),
     deleteSecret: await resultOf(secrets.delete({ name: 'made' })),
     deleteSecretMissing: await resultOf(secrets.delete({ name: 'missing' })),
+    listInputs: await resultOf(inputs.list({})),
+    respondMissing: await resultOf(inputs.respond({ request: randomUUID(), button: 'approve' })),
   };
   expect(JSON.stringify(results)).not.toContain(VALUE);
   const { workflows, runs } = await world.stored(tenantId);
@@ -145,6 +164,12 @@ async function resultsFor(kind: Kind, role: Role): Promise<Record<string, unknow
     storedCallerIsActor: own?.['launched_by_type'] === kind,
     storedSecrets: (await world.secretRows(tenantId)).map((row) => [row.kind, row.name]),
   };
+}
+
+/** The same results, and its run says that nothing tells for which person it was (055 design D1). */
+function launchedByProgram(results: Record<string, unknown>): Record<string, unknown> {
+  const { value } = results['getRun'] as { readonly value: object };
+  return { ...results, getRun: { value: { ...value, unknownCause: true } } };
 }
 
 const NOT_FOUND = { code: 'CATALOG_NOT_FOUND', status: 404 };
@@ -186,7 +211,7 @@ describe('every actor gets the same results (tasks 4.7 and 7.2)', () => {
           },
         },
         listRunsBadPage: { code: 'CATALOG_VALIDATION_FAILED', status: 400 },
-        getRun: { value: { launchedBy: '<caller>', nodes: [] } },
+        getRun: { value: { launchedBy: '<caller>', unknownCause: false, nodes: [] } },
         getRunOfOthers: { value: { launchedBy: { id: 'u-other' }, nodes: [] } },
         getRunMissing: NOT_FOUND,
         deleteInUse: { code: 'WORKFLOW_IN_USE', status: 409 },
@@ -212,6 +237,8 @@ describe('every actor gets the same results (tasks 4.7 and 7.2)', () => {
           },
         },
         deleteSecretMissing: NOT_FOUND,
+        listInputs: { value: { items: [] } },
+        respondMissing: NOT_FOUND,
         storedSecrets: [
           ['secret', 'DEPLOY'],
           ['signing_key', 'default'],
@@ -219,7 +246,7 @@ describe('every actor gets the same results (tasks 4.7 and 7.2)', () => {
       });
       expect(person['delete']).toEqual({});
       expect(person['deleteSecret']).toEqual({});
-      expect(await resultsFor(kind, 'admin')).toEqual(person);
+      expect(await resultsFor(kind, 'admin')).toEqual(launchedByProgram(person));
     },
     60_000,
   );
@@ -241,7 +268,9 @@ describe('every actor gets the same results (tasks 4.7 and 7.2)', () => {
         runClosed: NOT_FOUND,
         runMissing: NOT_FOUND,
         listRuns: { value: { items: [{ workflow: 'open', launchedBy: '<caller>' }] } },
-        getRun: { value: { launchedBy: '<caller>', triggerOutput: { count: 3 } } },
+        getRun: {
+          value: { launchedBy: '<caller>', unknownCause: false, triggerOutput: { count: 3 } },
+        },
         getRunOfOthers: NOT_FOUND,
         getRunMissing: NOT_FOUND,
         deleteInUse: FORBIDDEN,
@@ -257,10 +286,45 @@ describe('every actor gets the same results (tasks 4.7 and 7.2)', () => {
         listSecrets: FORBIDDEN,
         deleteSecret: FORBIDDEN,
         deleteSecretMissing: FORBIDDEN,
+        listInputs: { value: { items: [] } },
+        respondMissing: NOT_FOUND,
         storedSecrets: [['secret', 'DEPLOY']],
       });
-      expect(await resultsFor(kind, 'member')).toEqual(person);
+      expect(await resultsFor(kind, 'member')).toEqual(launchedByProgram(person));
     },
     60_000,
   );
+});
+
+/** The one difference, and the policy makes it: a program never answers for people (055 design D1). */
+describe('only a person answers what a run asks (055 design D1)', () => {
+  it.each(['admin', 'member'] as const)('as %s, that the node names', async (role) => {
+    const { tenantId } = await world.openTenant();
+    await world.seedWorkflows(tenantId, approval());
+    const { request } = await asks.wait(tenantId, { config: { responders: { roles: [role] } } });
+    const inputsAs = (type: Kind) =>
+      operationsAs({
+        tenantId,
+        actor: { type, id: `${type}-${randomUUID()}` },
+        principal: { roles: [role], teams: [] },
+      }).workflowInputs;
+    const respond = (type: Kind, id: string) =>
+      inputsAs(type)
+        .respond({ request: id, button: 'reject', inputs: { note: 'No' } })
+        .catch((error: unknown) => {
+          const { code, status, message, data } = error as Record<string, unknown>;
+          return { code, status, message, data };
+        });
+
+    for (const machine of MACHINES) {
+      expect(await inputsAs(machine).list({})).toEqual({ items: [] });
+      const refused = await respond(machine, request);
+      expect(refused).toMatchObject(NOT_FOUND);
+      expect(refused).toEqual(await respond(machine, randomUUID()));
+    }
+    expect(await inputsAs('user').list({})).toMatchObject({
+      items: [{ id: request, workflow: APPROVAL }],
+    });
+    expect(await respond('user', request)).toEqual({ decided: true });
+  });
 });

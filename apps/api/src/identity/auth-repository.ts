@@ -104,6 +104,8 @@ export interface AuthRepository {
   /** Every `pending` invitation of the tenant (045 D1, phase 1 of org deletion). */
   pendingInvitationsOf: (tenantId: string) => Promise<InvitationRead[]>;
   listMembers: (tenantId: string) => Promise<MemberRead[]>;
+  /** By id, of those that are members of the tenant. */
+  memberNames: (tenantId: string, ids: readonly string[]) => Promise<ReadonlyMap<string, string>>;
   /** The owners and admins of the tenant other than `excludeUserId`, with their membership dates. */
   adminRecipients: (tenantId: string, excludeUserId: string) => Promise<AdminRecipientRead[]>;
   /** Every owner and admin of the tenant, with their membership dates (045 D5, the deletion notice). */
@@ -416,6 +418,18 @@ export function createAuthRepository(authPool: Pool): AuthRepository {
         [tenantId],
       );
       return result.rows.map(toMember);
+    },
+
+    async memberNames(tenantId, ids) {
+      requireTenant(tenantId);
+      if (ids.length === 0) return new Map();
+      const { rows } = await authPool.query<{ id: string; name: string }>(
+        `select u.id, u.name from auth.member m
+         join auth."user" u on u.id = m.user_id
+         where m.organization_id = $1 and m.user_id = any($2::text[])`,
+        [tenantId, ids],
+      );
+      return new Map(rows.map(({ id, name }) => [id, name]));
     },
 
     async adminRecipients(tenantId, excludeUserId) {

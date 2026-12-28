@@ -5,17 +5,19 @@ import { expect } from 'vitest';
 import type { Json } from '../../definition/__fixtures__/definition.js';
 import {
   after,
+  type Answer,
   type Clock,
   clockAt,
   type EngineDatabase,
   fakeExecutors,
+  gate,
   minutes,
   openEngineDatabase,
   type RunSeed,
   type SeededWorkflow,
 } from '../../engine/__fixtures__/engine-world.js';
 import { executeRun } from '../../engine/execute-run.js';
-import type { NodeExecutors } from '../../engine/node-executor.js';
+import type { NodeContext, NodeExecutors, NodeResult } from '../../engine/node-executor.js';
 import { createRunStore } from '../../engine/run-store.js';
 import { createRunQueue } from '../../queue/run-queue.js';
 
@@ -90,4 +92,28 @@ export async function openNodeWorld(): Promise<NodeWorld> {
       return { run: await db.runRow(runId), nodes: await db.nodesOf(runId) };
     },
   };
+}
+
+/** A node that is not real, whose output is what this jq gives in it. */
+export function reads(code: string): Answer {
+  return async ({ context }) => {
+    const result = (await context.evaluate([code])).get(code);
+    if (result?.ok !== true) throw new Error('the expression of the test failed');
+    return { state: 'succeeded', output: result.value };
+  };
+}
+
+interface Starts<Node> {
+  start(node: Node, context: NodeContext): Promise<NodeResult>;
+}
+
+/** The same executor, that did its work and waits for the test before it says so. */
+export function heldAtTheEnd<Node, Executor extends Starts<Node>>(executor: Executor) {
+  const { reached, open, pass } = gate();
+  const start = async (node: Node, context: NodeContext): Promise<NodeResult> => {
+    const result = await executor.start(node, context);
+    await pass();
+    return result;
+  };
+  return { reached, open, executor: { ...executor, start } };
 }

@@ -8,7 +8,8 @@ export {
   type WorkflowApiKeys,
   type WorkflowWorkerKeys,
 } from './config.js';
-export type { WorkflowServiceOptions } from './service/workflow-operation.js';
+export { createWorkflowInputService } from './service/workflow-inputs.js';
+export type { ReadNames, WorkflowServiceOptions } from './service/workflow-operation.js';
 export { createWorkflowSecretService } from './service/workflow-secrets.js';
 export { createWorkflowService } from './service/workflows.js';
 export { emitCallbackRejected } from './telemetry/instruments.js';
