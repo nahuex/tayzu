@@ -33,7 +33,7 @@ Its filter is not a search parameter: it goes after the `#`, see
 | `/mfa/enrol`                              | Session, gate page    | TOTP enrolment: password, QR code and secret, backup codes, then a code check (gate `mfa_enrolment_required`, or from the user menu when not enrolled)                     | `returnTo`                                                                                                                                |
 | `/`                                       | Session, in the shell | The shell with an empty main region: the blueprint list is the sidebar                                                                                                     | None                                                                                                                                      |
 | `/catalog/$blueprint`                     | Session, in the shell | The entity table of one blueprint: columns from the blueprint schema, sortable identifier, title and updated columns, keyset paging                                        | `sort` (`identifier`, `title`, `updatedAt`), `order` (`asc`, `desc`), `pageSize` (25, 50, 100), `view` (the id of a saved view), `cursor` |
-| `/catalog/$blueprint/$entity`             | Session, in the shell | The entity page: header, Details tab (spec and status), Related tab (`entities.listRelated`), delete                                                                       | `tab` (`details`, `related`)                                                                                                              |
+| `/catalog/$blueprint/$entity`             | Session, in the shell | The entity page: header, Details tab (spec and status), Related tab (`entities.listRelated`), Scorecards tab, delete                                                       | `tab` (`details`, `related`, `scorecards`)                                                                                                |
 | `/search`                                 | Session, in the shell | Up to 50 results of `GET /v1/search/entities` for the query in the URL                                                                                                     | `q` (at most 100 characters)                                                                                                              |
 | `/settings/appearance`                    | Session, in the shell | The name, icon and announcement of the organization, for who may change them ([details](organization-appearance.md)); the not-found page for anyone else                   | None                                                                                                                                      |
 | `/settings/teams`                         | Session, in the shell | The teams of the organization, and "Create team", for administrators ([details](teams.md)); the not-found page for anyone else                                             | None                                                                                                                                      |
@@ -46,6 +46,9 @@ Its filter is not a search parameter: it goes after the `#`, see
 | `/workflows/$workflow`                    | Session, in the shell | One workflow: "Run" with its form, its runs, and for administrators its JSON and "Delete"                                                                                  | None                                                                                                                                      |
 | `/workflow-runs/$run`                     | Session, in the shell | One run: its state, who or what started it, each node, who answered, and the runs that it called. It asks again every 5 seconds until it ends                              | None                                                                                                                                      |
 | `/settings/workflow-secrets`              | Session, in the shell | The names of the secrets and the key that signs the webhooks, for administrators                                                                                           | None                                                                                                                                      |
+| `/scorecards`                             | Session, in the shell | The [scorecards](scorecards.md) of each blueprint, and "New scorecard" for who may create one                                                                              | None                                                                                                                                      |
+| `/scorecards/$blueprint/$scorecard`       | Session, in the shell | One scorecard: how many entities have each level and pass each rule, with links to the table, and its JSON and "Delete" for who may change it                              | None                                                                                                                                      |
+| `/new-scorecard`                          | Session, in the shell | The JSON of a new scorecard, from an example of the chosen blueprint                                                                                                       | `blueprint`                                                                                                                               |
 | Any other path                            | Public                | The not-found page. Another tenant's blueprint or entity shows the same not-found page inside the shell                                                                    | None                                                                                                                                      |
 
 - **The session gate** (`src/app/session-gate.ts`). The protected routes read
@@ -77,8 +80,8 @@ Its filter is not a search parameter: it goes after the `#`, see
 ## Internationalization
 
 i18next with react-i18next, in `src/i18n/i18n.ts`. The locales are `en` and
-`es`, and the namespaces are `common`, `auth`, `catalog` and `search`, one JSON
-file each under `src/i18n/locales/<locale>/<namespace>.json`. Each file is its
+`es`, and the namespaces are `common`, `auth`, `catalog`, `search`, `workflows` and
+`scorecards`, one JSON file each under `src/i18n/locales/<locale>/<namespace>.json`. Each file is its
 own Vite chunk on the same origin: `common` loads at start, the others when a
 page asks for them. There is no HTTP backend and no i18next log output.
 
@@ -229,6 +232,14 @@ it calls `entities.list`.
 says why, and offers "Edit filter" and "Remove filter". This happens when the
 link is damaged, when a property no longer exists, or when the search is too
 slow. When too many searches are running, it also offers "Try again".
+
+### The columns of the scorecards
+
+The table has one more column for each [scorecard](scorecards.md) of the blueprint, after
+the others, with the level of each entity. The panel hides and moves them like any column, but
+the table cannot be sorted by them. The rows never wait for the levels. When the levels cannot
+be read, only those columns say so. A layout keeps the column of a scorecard that
+was deleted until somebody saves it again, and the app leaves it out.
 
 ### Saved views
 

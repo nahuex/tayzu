@@ -348,14 +348,14 @@ and in the browser by `apps/web/e2e/links.spec.ts`, `sign-in.spec.ts`,
 
 ## Resource kinds
 
-Cerbos knows fourteen fixed resource kinds (constants in
+Cerbos knows sixteen fixed resource kinds (constants in
 `packages/authz/src/resource-kinds.ts`). Blueprints do not get a kind each:
 the blueprint is an attribute of the entity resource. Change
 [`043-identity-lifecycle-and-org-admin`](../../openspec/changes/archive/2026-10-14-043-identity-lifecycle-and-org-admin/design.md)
 (D3) added `service_account` and `credential`, change `045` (D6) added
 `organization`, and change `047` (D7) added `blueprint_layout`, `saved_view` and
 `organization_appearance`. Change `004` (D9) added `integration`, and change
-`006` (D6, D12) `workflow`, `workflow_run` and `workflow_secret`, and `055` (D1) `workflow_input`.
+`006` (D6, D12) `workflow`, `workflow_run` and `workflow_secret`, `055` (D1) `workflow_input`, and `012` (D6) `scorecard`.
 
 | Kind                      | What it stands for                                               | Attributes sent to Cerbos                                                                                                                              |
 | ------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -369,6 +369,7 @@ the blueprint is an attribute of the entity resource. Change
 | `blueprint_layout`        | The page layout of one blueprint                                 | `tenantId`, `blueprintId`                                                                                                                              |
 | `saved_view`              | A saved view of one blueprint                                    | `tenantId`, `blueprintId`, `visibility` (`personal` or `shared`), `viewOwnerId` (personal views only). `views.list` sends no view attribute.           |
 | `organization_appearance` | The name, icon and announcement of the organization              | `tenantId`                                                                                                                                             |
+| `scorecard`               | A [scorecard](scorecards.md) of one blueprint                    | `tenantId`, `blueprintId`. The list of every blueprint sends no `blueprintId`.                                                                         |
 | `integration`             | The connection of the organization with an external service      | `tenantId`                                                                                                                                             |
 | `workflow`                | A workflow, and for `execute` one of its manual triggers         | `tenantId`. `execute` also sends `executeRoles`, `executeTeams` and `namedUser` (whether the trigger names the caller), and `policyMatched` (`055` D5) |
 | `workflow_run`            | A run of a workflow                                              | `tenantId`. `view` also sends `launchedByCaller`                                                                                                       |
@@ -445,6 +446,7 @@ scope ([ADR-0015](../adr/0015-cerbos-dynamic-context-not-scoped-policies.md)).
 | `blueprint_layout`        | All                                                         | `view`. `update` and `delete` on a blueprint they moderate.                                                                                                                                      |
 | `saved_view`              | `list`. All on shared views and on their own personal ones. | `list`. `view` on shared views, and all on their own personal ones. All on the shared views of a blueprint they moderate.                                                                        |
 | `organization_appearance` | `view`, `update`                                            | `view`                                                                                                                                                                                           |
+| `scorecard`               | All                                                         | `list`, `view`. `create`, `update` and `delete` on a blueprint they moderate. Not for the workers, which have no role `member`.                                                                  |
 | `integration`             | `list`, `view`, `create`, `update`, `sync`, `delete`        | None                                                                                                                                                                                             |
 | `workflow`                | All                                                         | `list`. `execute` when the trigger names their role, one of their teams or them, and its policy matches                                                                                          |
 | `workflow_run`            | All                                                         | `list`. `view` when they launched it                                                                                                                                                             |
@@ -517,6 +519,11 @@ with `pnpm policy:compile`, and every policy change is a Checkpoint 3 review.
 | `views.get`                                                          | `saved_view`              | `view`                                                    |
 | `views.update`                                                       | `saved_view`              | `update`                                                  |
 | `views.delete`                                                       | `saved_view`              | `delete`                                                  |
+| `scorecards.list`                                                    | `scorecard`               | `list`                                                    |
+| `scorecards.get`                                                     | `scorecard`               | `view`                                                    |
+| `scorecards.create`, `scorecards.update`, `scorecards.delete`        | `scorecard`               | `create`, `update`, `delete`                              |
+| `scorecards.summary`, `scorecards.levels`                            | `catalog_entity`          | `list` (a query plan), and `view` on each `scorecard`     |
+| `scorecards.ofEntity`                                                | `catalog_entity`          | `view`, and `view` on each `scorecard`                    |
 | `appearance.get`                                                     | `organization_appearance` | `view`                                                    |
 | `appearance.set`                                                     | `organization_appearance` | `update`                                                  |
 | `teams.create`                                                       | `team`                    | `create`                                                  |

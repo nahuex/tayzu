@@ -78,6 +78,16 @@ not work on the other `$` properties, which always have a value.
 A relation counts only when the caller may list the entity that declares it. Only the
 relations that people declare count, not the ones of the observed status.
 
+## Scorecards
+
+- **The level** in a [scorecard](scorecards.md) of the blueprint, with `=`, `!=`, `in` or `notIn`:
+  `{ "scorecard": "production-readiness", "operator": "in", "value": ["Basic", "Bronze"] }`.
+- **Whether it passes a rule**:
+  `{ "scorecard": "production-readiness", "scorecardRule": "has-owner", "operator": "=", "value": false }`.
+
+An entity that the scorecard leaves out has no level. `!=` and `notIn` match it. For a rule, neither
+`true` nor `false` does. A trigger or a `usersQuery` of a workflow cannot use these rules.
+
 ## "Me" and "my teams"
 
 ```json
@@ -117,18 +127,19 @@ Only `$identifier` of the person and of their teams can be used as a value.
 
 ## Limits
 
-| Limit                          | Value                            | In the error              |
-| ------------------------------ | -------------------------------- | ------------------------- |
-| Size of the filter             | 16 KiB                           | `filter.maxBytes`         |
-| Rules, groups included         | 50                               | `filter.maxRules`         |
-| Depth of groups                | 5                                | `filter.maxDepth`         |
-| Rules on relations and `$team` | 5                                | `filter.maxRelationRules` |
-| Steps in a path                | 5                                | `filter.maxPathSteps`     |
-| Hops, over the whole filter    | 15                               | `filter.maxHops`          |
-| Values in a list               | 100                              | `filter.maxListValues`    |
-| Length of a text               | 256                              | `filter.maxTextLength`    |
-| Time of a search               | 3 seconds                        | `filter.duration`         |
-| Searches at once, per replica  | 3 per caller, 5 per organization | `filter.concurrency`      |
+| Limit                          | Value                            | In the error               |
+| ------------------------------ | -------------------------------- | -------------------------- |
+| Size of the filter             | 16 KiB                           | `filter.maxBytes`          |
+| Rules, groups included         | 50                               | `filter.maxRules`          |
+| Depth of groups                | 5                                | `filter.maxDepth`          |
+| Rules on relations and `$team` | 5                                | `filter.maxRelationRules`  |
+| Rules on scorecards            | 2                                | `filter.maxScorecardRules` |
+| Steps in a path                | 5                                | `filter.maxPathSteps`      |
+| Hops, over the whole filter    | 15                               | `filter.maxHops`           |
+| Values in a list               | 100                              | `filter.maxListValues`     |
+| Length of a text               | 256                              | `filter.maxTextLength`     |
+| Time of a search               | 3 seconds                        | `filter.duration`          |
+| Searches at once, per replica  | 3 per caller, 5 per organization | `filter.concurrency`       |
 
 They all answer `CATALOG_LIMIT_EXCEEDED`, with the name in `details.limit`. After
 `filter.concurrency`, ask again. After `filter.duration`, add a rule that narrows the
