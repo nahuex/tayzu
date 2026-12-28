@@ -326,10 +326,11 @@ event can be joined. The durable audit record is the append-only
 for centralized logging.
 
 `tayzu.catalog.resource.kind` is `blueprint`, `entity`, `layout`, `saved_view`,
-`appearance`, `scorecard` or `scorecard_group`. Layouts, saved views, the appearance and scorecards write no
+`appearance`, `scorecard` or `scorecard_group`. Layouts, saved views, the appearance, scorecards and their groups write no
 `catalog_change_event` row, so for them `catalog.audit.mutation` is the only
-record and has no `tayzu.catalog.change_event.seq`. The appearance belongs to
-no blueprint, so it has no `tayzu.catalog.blueprint.identifier` either. The
+record and has no `tayzu.catalog.change_event.seq`. The appearance and a
+group belong to no blueprint, so they have no `tayzu.catalog.blueprint.identifier` either. A group has one record more
+for each scorecard that it writes or deletes. The
 resource identifier is the blueprint's for a layout, the UUID for a saved view
 and `appearance` for the appearance. A layout that is reset is a `deleted`.
 Only a saved view has `tayzu.catalog.view.visibility` (`personal` or `shared`),

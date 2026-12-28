@@ -180,7 +180,8 @@ leaves what they need: since when each rule is not passed. `057` depends on `011
 
 - Spans: `catalog.scorecard_group.{list,get,create,update,delete}`, through the pipeline, and `catalog.rule_result.refresh`,
   with `tayzu.catalog.rule_result.entities`, `.changed` and `.reason` (`change`, `time` or `first`).
-- Metrics: `tayzu.catalog.rule_result.changes`, with `result`; and `tayzu.catalog.rule_result.lag`, in seconds.
+- Metrics: `tayzu.catalog.rule_result.changes`, with `tayzu.catalog.rule_result` (`passed` or `not_passed`); and
+  `tayzu.catalog.rule_result.lag`, in seconds.
 - Logs: `catalog.rule_result.first_done`, with the number of entities, and `catalog.rule_result.failed`, with its code.
 - Audit: the kind `scorecard_group`. No title, value or identifier of an entity in any of them.
 
