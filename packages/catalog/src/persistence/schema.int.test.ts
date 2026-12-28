@@ -330,6 +330,7 @@ const CATALOG_TABLES = [
   'catalog_organization_appearance',
   'catalog_relation_definition',
   'catalog_saved_view',
+  'catalog_scorecard',
   'catalog_tenant_sequence',
 ] as const;
 
@@ -437,7 +438,9 @@ describe('0000_catalog_core migration (design D4)', () => {
     // `0022_workflows`) adds the seven `workflow*` tables, asserted in its
     // `workflows-schema.int.test.ts`. Change 055 (task 2.1, migration
     // `0023_workflow_approvals`) adds `workflow_response`, asserted in its
-    // `workflow-approvals-schema.int.test.ts`.
+    // `workflow-approvals-schema.int.test.ts`. Change 012 (task 3.1, migration
+    // `0024_scorecards`) adds `catalog_scorecard`, asserted in its
+    // `scorecards-migration.int.test.ts`.
     expect(result.rows.map((row) => row.name)).toEqual([
       'catalog_blueprint',
       'catalog_blueprint_layout',
@@ -447,6 +450,7 @@ describe('0000_catalog_core migration (design D4)', () => {
       'catalog_organization_appearance',
       'catalog_relation_definition',
       'catalog_saved_view',
+      'catalog_scorecard',
       'catalog_tenant_sequence',
       'integration',
       'integration_entity',

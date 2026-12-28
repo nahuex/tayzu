@@ -8,17 +8,17 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 2. The definition
 
-- [ ] 2.1 The parser (D1). Verify: the example of D1, each limit before the rest, an unknown key, the levels by default, two
+- [x] 2.1 The parser (D1). Verify: the example of D1, each limit before the rest, an unknown key, the levels by default, two
       with the same title, a rule of the first level, a level that does not exist, two rules with the same identifier,
       and the unsafe keys.
-- [ ] 2.2 The conditions against the blueprint (D1, D3). Verify: each refusal of D1 with its path, and a property that is not
+- [x] 2.2 The conditions against the blueprint (D1, D3). Verify: each refusal of D1 with its path, and a property that is not
       there any more or has another type.
 
 ### 3. The base
 
-- [ ] 3.1 The migration `0024` and its way down (D7). Verify: the isolation, the roles, the identifier, and a blueprint
+- [x] 3.1 The migration `0024` and its way down (D7). Verify: the isolation, the roles, the identifier, and a blueprint
       and an organization that are deleted.
-- [ ] 3.2 The policy `scorecard` (D6), by the `policy-writer`. Verify: `pnpm policy:compile`, each role, a moderator of
+- [x] 3.2 The policy `scorecard` (D6), by the `policy-writer`. Verify: `pnpm policy:compile`, each role, a moderator of
       another blueprint, a missing attribute, and another tenant.
 - [ ] 3.3 _(setup)_ Checkpoint 3: the migration and the policy. Verify: the approval is a Resolved decision.
 

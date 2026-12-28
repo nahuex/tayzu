@@ -23,6 +23,7 @@
  *   | 'catalog_blueprint' | 'catalog_change_event' | 'catalog_tenant_sequence'
  *   | 'machine_credential_revocation'
  *   | 'catalog_blueprint_layout' | 'catalog_saved_view' | 'catalog_organization_appearance'
+ *   | 'catalog_scorecard'
  *   | 'integration_event' | 'integration_entity' | 'integration_run' | 'integration'
  *   | 'workflow_response' | 'workflow_node_run' | 'workflow_run' | 'workflow_trigger' | 'workflow_version' | 'workflow'
  *   | 'workflow_event_cursor' | 'workflow_secret';
@@ -42,7 +43,7 @@
  * ): Promise<CatalogPurgeResult>;
  * ```
  *
- * Step 1 deletes the tenant's rows of the ten catalog tables, of the four of
+ * Step 1 deletes the tenant's rows of the eleven catalog tables, of the four of
  * the integrations (004 task 2.3, design D10) and of the eight of the workflows (006 task 2.3, 055 task 2.1) in an order that respects the
  * `RESTRICT` foreign keys and `0021`'s policies, records `catalog_purged_at` on the
  * pending marker (and nothing else: `auth_purged_at` and `state = 'purged'` are
@@ -79,7 +80,7 @@ import {
 } from './__fixtures__/workflow-rows.js';
 
 /**
- * The seven tenant tables of `0013`, the three of `0020` (047), the four of `0021` (004), whose
+ * The seven tenant tables of `0013`, the three of `0020` (047), the one of `0024` (012), the four of `0021` (004), whose
  * events belong to a tenant through its installation, and the seven of `0022` (006).
  */
 const TENANT_TABLES = [
@@ -92,6 +93,7 @@ const TENANT_TABLES = [
   'machine_credential_revocation',
   'catalog_blueprint_layout',
   'catalog_saved_view',
+  'catalog_scorecard',
   'catalog_organization_appearance',
   ...INTEGRATION_TABLES,
   ...WORKFLOW_TABLES,
@@ -110,6 +112,7 @@ const SEEDED: Record<TenantTable, number> = {
   machine_credential_revocation: 2,
   catalog_blueprint_layout: 1,
   catalog_saved_view: 2,
+  catalog_scorecard: 1,
   catalog_organization_appearance: 1,
   ...SEEDED_INTEGRATION_ROWS,
   integration_entity: 3,
@@ -248,6 +251,13 @@ async function seedTenantData(tenantId: string): Promise<void> {
         [randomUUID(), tenantId, serviceId, ownerType, ownerId, actorId],
       );
     }
+    await client.query(
+      `insert into catalog_scorecard
+         (id, tenant_id, blueprint_id, identifier, definition, version,
+          created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+       values ($1, $2, $3, 'readiness', '{}'::jsonb, 1, now(), 'user', $4, now(), 'user', $4)`,
+      [randomUUID(), tenantId, serviceId, actorId],
+    );
     await client.query(
       `insert into catalog_organization_appearance
          (tenant_id, display_name, version, updated_at, updated_by_type, updated_by_id)

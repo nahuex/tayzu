@@ -66,8 +66,8 @@ const NON_PURGE_ROLES = [
 
 /**
  * The tenant's tables `tayzu_purge` deletes from, named one by one (task 2.2;
- * the last fourteen are 047's, migration `0020`, 004's, migration `0021`,
- * 006's, migration `0022`, and 055's, migration `0023`).
+ * the last fifteen are 047's, migration `0020`, 012's, migration `0024`, 004's,
+ * migration `0021`, 006's, migration `0022`, and 055's, migration `0023`).
  */
 const TENANT_TABLES = [
   'catalog_blueprint',
@@ -79,6 +79,7 @@ const TENANT_TABLES = [
   'machine_credential_revocation',
   'catalog_blueprint_layout',
   'catalog_saved_view',
+  'catalog_scorecard',
   'catalog_organization_appearance',
   'integration',
   'integration_run',
@@ -116,6 +117,7 @@ const DELETE_ORDER: readonly TenantTable[] = [
   'catalog_relation_definition',
   'catalog_blueprint_layout',
   'catalog_saved_view',
+  'catalog_scorecard',
   'catalog_blueprint',
   'catalog_organization_appearance',
   'catalog_change_event',
@@ -134,6 +136,7 @@ const SEEDED: Record<TenantTable, number> = {
   machine_credential_revocation: 2,
   catalog_blueprint_layout: 1,
   catalog_saved_view: 2,
+  catalog_scorecard: 1,
   catalog_organization_appearance: 1,
   integration: 1,
   integration_run: 2,
@@ -365,6 +368,13 @@ async function seedTenantData(tenantId: string): Promise<void> {
         [randomUUID(), tenantId, blueprintId, ownerType, ownerId, actorId],
       );
     }
+    await client.query(
+      `insert into catalog_scorecard
+         (id, tenant_id, blueprint_id, identifier, definition, version,
+          created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+       values ($1, $2, $3, 'readiness', '{}'::jsonb, 1, now(), 'user', $4, now(), 'user', $4)`,
+      [randomUUID(), tenantId, blueprintId, actorId],
+    );
     await client.query(
       `insert into catalog_organization_appearance
          (tenant_id, display_name, version, updated_at, updated_by_type, updated_by_id)

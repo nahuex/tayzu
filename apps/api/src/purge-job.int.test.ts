@@ -276,10 +276,11 @@ async function readMarker(tenantId: string): Promise<Marker | undefined> {
   return rows[0];
 }
 
-/** The tables of 047 (migration `0020`), fixed literals. */
+/** The tables of 047 (migration `0020`) and 012 (migration `0024`), fixed literals. */
 const CUSTOMIZATION_TABLES = [
   'catalog_blueprint_layout',
   'catalog_saved_view',
+  'catalog_scorecard',
   'catalog_organization_appearance',
 ] as const;
 
@@ -291,6 +292,7 @@ async function customizationRows(tenantId: string): Promise<CustomizationRows> {
   const found: CustomizationRows = {
     catalog_blueprint_layout: [],
     catalog_saved_view: [],
+    catalog_scorecard: [],
     catalog_organization_appearance: [],
   };
   for (const table of CUSTOMIZATION_TABLES) {
@@ -313,7 +315,7 @@ async function seedAppearance(tenantId: string): Promise<void> {
   );
 }
 
-/** A layout, a shared view and a personal view of the tenant's blueprint, and its appearance. */
+/** A layout, two views and a scorecard of the tenant's blueprint, and its appearance. */
 async function seedCustomization(tenantId: string): Promise<void> {
   const actorId = `actor-${randomUUID()}`;
   await ownerQuery(
@@ -336,6 +338,14 @@ async function seedCustomization(tenantId: string): Promise<void> {
       [tenantId, randomUUID(), ownerType, ownerId, actorId],
     );
   }
+  await ownerQuery(
+    `insert into catalog_scorecard
+       (id, tenant_id, blueprint_id, identifier, definition, version,
+        created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+     select $2, tenant_id, id, 'readiness', '{}'::jsonb, 1, now(), 'user', $3, now(), 'user', $3
+       from catalog_blueprint where tenant_id = $1`,
+    [tenantId, randomUUID(), actorId],
+  );
   await seedAppearance(tenantId);
 }
 
@@ -630,6 +640,7 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
   const NOTHING: CustomizationRows = {
     catalog_blueprint_layout: [],
     catalog_saved_view: [],
+    catalog_scorecard: [],
     catalog_organization_appearance: [],
   };
 
@@ -645,6 +656,7 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
     const before = await customizationRows(tenantId);
     expect(before.catalog_blueprint_layout).toHaveLength(1);
     expect(before.catalog_saved_view, 'a shared and a personal view').toHaveLength(2);
+    expect(before.catalog_scorecard).toHaveLength(1);
     expect(before.catalog_organization_appearance).toHaveLength(1);
 
     await purge(tenantId);

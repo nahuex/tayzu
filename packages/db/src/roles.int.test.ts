@@ -68,6 +68,7 @@ const CATALOG_TABLES = [
   'catalog_organization_appearance',
   'catalog_relation_definition',
   'catalog_saved_view',
+  'catalog_scorecard',
   'catalog_tenant_sequence',
 ] as const;
 

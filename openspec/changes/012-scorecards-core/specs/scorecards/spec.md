@@ -36,6 +36,12 @@ entity.
 - **WHEN** somebody looks at it
 - **THEN** it is at Basic, and the rule of Bronze that is missing is named
 
+#### Scenario: A level with no rules
+
+- **GIVEN** the levels Basic, Bronze, Silver and Gold, and rules only for Bronze and Gold
+- **WHEN** an entity passes the ones of Bronze and not the ones of Gold
+- **THEN** it is at Bronze, and with all of them it is at Gold
+
 #### Scenario: Nothing passes
 
 - **WHEN** an entity passes no rule

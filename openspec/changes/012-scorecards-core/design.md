@@ -46,14 +46,16 @@ Port's JSON, so that a scorecard written for Port works here (decision D8 of the
 - **Conditions** are those of `005`: the same operators, presets and refusals. Port writes `conditions` here and `rules` in a
   search; the meaning is the same. As in Port, they are not nested. Port's old `not` in a
   condition is refused.
-- **A condition looks only at the entity itself**: its properties, those of its `status`, its relations, `$team` (its own team,
-  as `005` reads it) and what the catalog knows of it, such as `$updatedAt`. These are refused: paths, `relatedTo`, "me" and
-  "my teams". With one of them, two people could see two levels for one entity, or learn something of an entity that they
-  cannot see.
+- **A condition looks only at the entity itself**: its properties, those of its `status`, its relations, `$team` (its own
+  team, as `005` reads it) and what the catalog knows of it, such as `$updatedAt`. These are refused: paths, `relatedTo`,
+  "me" and "my teams". With one of them, two people could see two levels for one entity, or learn something of an entity that
+  they cannot see.
 - **Dates** use UTC, for the same reason.
-- **The first level has no rules.** Who fails everything is there. Port does not say what a rule of it would do, so it is
-  refused.
+- **There is at least one rule, and the first level has none.** Who fails everything is there. Port does not say what a rule
+  of it would do, so it is refused.
 - `properties` and `relations`, which in Port extend a scorecard and its rules, are refused: nothing here would show them.
+- **Identifiers** are Port's without what cannot go in an address or could be anything but a name: letters without accents,
+  digits and `@ _ . : = -`, up to 100, from a letter or a digit. One of a rule has no `.` and no `:`, as in Port.
 - **Limits**: 10 scorecards for each blueprint, 10 levels, 30 rules, 10 conditions in a rule or in the filter, 100 in all, of
   which 10 about relations or `$team`, and 32 KiB. They are checked before anything else.
 
@@ -94,8 +96,8 @@ the catalog already carry, and store only the level.
 ### D3. What an entity gets
 
 - An entity that the filter leaves out has no level in that scorecard: it is not at the first level.
-- Its level is the last one, from the first, such that it passes every rule of it and of the ones before. A level with no
-  rules does not stop anybody.
+- Its level is the last one that has rules, such that it passes every rule of it and of the ones before. Without one, it is at
+  the first level. A level with no rules is skipped, as in Port: nobody gets it, and it stops nobody.
 - **When a condition cannot be checked** because the blueprint does not have the property or the relation any more, or has it
   with another type, its rule is not passed, for any entity, and says so. If it is in the filter, the scorecard gives no
   level to anybody, and says so. Nobody gets a better level by deleting a property. Changing the blueprint is not
@@ -161,6 +163,8 @@ A new kind in Cerbos, `scorecard`, with `tenantId` and `blueprintId`:
 | --- | --- | --- | --- | --- |
 | `list`, `view` | Yes | Yes | Yes | With the roles that it has |
 | `create`, `update`, `delete` | Yes | Yes | No | With the roles that it has |
+
+The workers of the integrations and of the workflows have none of these: a moderator is also a member (Q4).
 
 A definition is not a secret: whoever sees a level can see why. Every member can read it, with the values of its conditions,
 such as the name of a team. The guide tells who writes one.
@@ -228,3 +232,5 @@ every table; the application role reads and writes it, and the purge role delete
 | --- | --- | --- |
 | Q1 | Checkpoint 1 | Approved by the human on 2026-12-28, with the level calculated when it is read (D2), conditions only about the entity itself (D1), administrators and moderators as writers (D6), and the JSON of Port without a form (T1) |
 | Q2 | The security review of the design | One blocking finding: a level could be read without `view` on the scorecard (D4). Also the limits of a filter, the cost of the relations, measured, and the places of a search |
+| Q3 | Small points of D1 and D3, after Checkpoint 1 | A level without rules is skipped, as in Port, so nobody stays at one that asks nothing. A scorecard has at least one rule, and the first level has none. The exact characters of the identifiers |
+| Q4 | The workers of the integrations and of the workflows carry `moderatedBlueprints` without the role `member` | The rule for moderators also asks for `member`, so neither worker reads or writes a scorecard (D6) |
