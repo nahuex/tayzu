@@ -253,7 +253,8 @@
       "label": "Entity sections",
       "details": "Details",
       "related": "Related",
-      "scorecards": "Scorecards"
+      "scorecards": "Scorecards",
+      "runs": "Runs"
     },
     "details": {
       "spec": {

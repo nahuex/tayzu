@@ -9,7 +9,7 @@ import { toApiError } from '../api/errors.js';
 
 import { focusFirstInvalid } from './focus-first-invalid.js';
 import { InputField } from './input-field.js';
-import { readInput, startOf, type Draft, type InputProblem } from './input-values.js';
+import { readInput, startFrom, type Draft, type InputProblem } from './input-values.js';
 import type { LaunchInput } from './workflow-queries.js';
 
 export type Inputs = Readonly<Record<string, unknown>>;
@@ -44,10 +44,11 @@ export interface InputsForm {
   readonly isSaid: (error: unknown) => boolean;
 }
 
-export function useInputsForm(inputs: readonly LaunchInput[]): InputsForm {
+/** `values`, which are not trusted, are the ones that it starts with. */
+export function useInputsForm(inputs: readonly LaunchInput[], values?: unknown): InputsForm {
   const formRef = useRef<HTMLFormElement>(null);
   const [drafts, setDrafts] = useState<ReadonlyMap<string, Draft>>(
-    () => new Map(inputs.map((input) => [input.identifier, startOf(input)])),
+    () => new Map(inputs.map((input) => [input.identifier, startFrom(input, values)])),
   );
   const [problems, setProblems] = useState(NO_PROBLEMS);
 

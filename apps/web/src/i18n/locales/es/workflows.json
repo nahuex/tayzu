@@ -44,7 +44,8 @@
     "recent": "Ejecuciones recientes",
     "title": "Ejecuciones",
     "empty": "Todavía no se ejecutó nada.",
-    "more": "Mostrar ejecuciones anteriores"
+    "more": "Mostrar ejecuciones anteriores",
+    "noMatch": "Ninguna ejecución coincide."
   },
   "launch": {
     "title": "Ejecutar",
@@ -127,7 +128,8 @@
       "running": "En ejecución",
       "waiting": "En espera",
       "succeeded": "Completada",
-      "failed": "Fallida"
+      "failed": "Fallida",
+      "cancelled": "Cancelada"
     },
     "startedBy": {
       "person": "La inició {{name}}",
@@ -146,7 +148,12 @@
     "inputs": "Entradas",
     "values": "Valores",
     "output": "Salida",
-    "calledBy": "La ejecución que la llamó"
+    "calledBy": "La ejecución que la llamó",
+    "cancelling": "Cancelando",
+    "cancelledBy": "Cancelada por {{name}}",
+    "retries_one": "Reintentada una vez",
+    "retries_many": "Reintentada {{count}} veces",
+    "retries_other": "Reintentada {{count}} veces"
   },
   "step": {
     "state": {
@@ -177,7 +184,13 @@
       "role": "Rol {{role}}",
       "team": "Equipo {{team}}",
       "launcher": "También quien lo inició"
-    }
+    },
+    "links": "Enlaces",
+    "entity": "Escribió:",
+    "attempt": "Intento {{attempt}}",
+    "earlier_one": "{{count}} intento anterior",
+    "earlier_many": "{{count}} intentos anteriores",
+    "earlier_other": "{{count}} intentos anteriores"
   },
   "secrets": {
     "title": "Secretos de workflows",
@@ -233,7 +246,8 @@
     "forbidden": "No tienes permiso para hacer esto.",
     "notFound": "Esto ya no existe.",
     "busy": "Otra persona cambió esto al mismo tiempo. Vuelve a intentarlo.",
-    "rateLimited": "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo."
+    "rateLimited": "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo.",
+    "loadLogs": "No se pudo cargar el registro. Vuelve a intentarlo más tarde."
   },
   "unknownReason": "Algo salió mal.",
   "reason": {
@@ -262,13 +276,85 @@
     "request_timeout": "El receptor tardó demasiado en responder.",
     "request_too_large": "La solicitud es demasiado grande.",
     "response_too_large": "La respuesta del receptor es demasiado grande.",
+    "run_cancelled": "La ejecución se canceló.",
     "run_ended": "La ejecución terminó antes que este paso.",
+    "secret_changed": "Un secreto que usa cambió mientras esperaba.",
     "secret_not_found": "Un secreto que usa no existe.",
     "secret_not_opened": "No se pudo abrir un secreto que usa. Reemplázalo.",
     "target_not_found": "Una entidad relacionada no existe.",
     "timeout": "Se terminó el tiempo.",
     "worker_died": "La ejecución se interrumpió dos veces.",
+    "workflow_cancelled": "El workflow al que llamó se canceló.",
     "workflow_failed": "El workflow al que llamó falló.",
     "workflow_not_available": "El workflow al que llama no está disponible."
+  },
+  "close": "Cerrar",
+  "filter": {
+    "title": "Filtrar las ejecuciones",
+    "any": "Cualquiera",
+    "state": "Estado",
+    "trigger": "Iniciada por",
+    "mine": "Solo las mías",
+    "from": "Desde",
+    "to": "Hasta",
+    "clear": "Quitar los filtros",
+    "startedBy": {
+      "manual": "Una persona",
+      "event": "Un cambio en el catálogo",
+      "schedule": "Un horario",
+      "workflow": "Otro workflow",
+      "run": "El final de otra ejecución"
+    }
+  },
+  "again": {
+    "open": "Ejecutar de nuevo",
+    "values": "Tiene los valores de la ejecución del {{date}}. Un valor que ya no sirve queda vacío."
+  },
+  "cancelRun": {
+    "open": "Cancelar la ejecución",
+    "title": "¿Cancelar la ejecución de {{title}}?",
+    "description": "No empieza ningún otro paso. Lo que se envió o se escribió queda, y otro sistema puede seguir con eso.",
+    "error": {
+      "server": "No se pudo cancelar. Vuelve a intentarlo más tarde.",
+      "ended": "Terminó antes."
+    }
+  },
+  "retry": {
+    "open": "Reintentar",
+    "title": "¿Reintentar {{title}}?",
+    "description": "Es la misma ejecución. Lo que terminó bien no se repite.",
+    "repeats": "Se repiten estos pasos:",
+    "twice": "Su petición puede haber llegado. El receptor puede recibirla dos veces.",
+    "error": {
+      "changed": "Ya no se puede reintentar."
+    },
+    "refusal": {
+      "called_by_another": "La llamó otra ejecución. Reintenta esa.",
+      "not_possible": "No se puede reintentar.",
+      "old_version": "No se puede reintentar: el workflow tiene una versión más nueva.",
+      "not_published": "No se puede reintentar: lo que la inició no está publicado ahora.",
+      "too_many": "No se puede reintentar: se intentó demasiadas veces.",
+      "too_late": "No se puede reintentar: terminó hace más de 7 días.",
+      "not_concluded": "Todavía no se puede reintentar. Espera un momento.",
+      "called_run_open": "Todavía no se puede reintentar: una ejecución que inició no ha terminado."
+    }
+  },
+  "logs": {
+    "title": "Registro",
+    "search": "Buscar en el registro",
+    "empty": "No hay nada en el registro.",
+    "found_one": "{{count}} línea",
+    "found_many": "{{count}} líneas",
+    "found_other": "{{count}} líneas",
+    "level": {
+      "DEBUG": "Depuración",
+      "INFO": "Información",
+      "WARN": "Aviso",
+      "ERROR": "Error"
+    }
+  },
+  "entityRuns": {
+    "title": "Ejecuciones que cambiaron esta entidad",
+    "empty": "Ningún workflow cambió esta entidad."
   }
 }

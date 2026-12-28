@@ -176,6 +176,8 @@ function fromCode(code: unknown, data: unknown, body?: unknown): ApiError {
     case 'WORKFLOW_IN_USE':
     case 'WORKFLOW_NOT_AVAILABLE':
     case 'WORKFLOW_INPUT_CLOSED':
+    case 'WORKFLOW_RUN_ENDED':
+    case 'WORKFLOW_RUN_NOT_RETRYABLE':
       return { kind: 'conflict' };
     default:
       return SERVER;
@@ -218,6 +220,8 @@ const DISTINCT_CODES = [
   'WORKFLOW_NOT_AVAILABLE',
   'WORKFLOW_NOT_ALLOWED',
   'WORKFLOW_INPUT_CLOSED',
+  'WORKFLOW_RUN_ENDED',
+  'WORKFLOW_RUN_NOT_RETRYABLE',
 ] as const;
 
 export type DistinctErrorCode = (typeof DISTINCT_CODES)[number];

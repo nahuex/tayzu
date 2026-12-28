@@ -56,7 +56,16 @@ export function stringifySearch(search: Record<string, unknown>): string {
 export const SORT_FIELDS = ['identifier', 'title', 'updatedAt'] as const;
 export const SORT_ORDERS = ['asc', 'desc'] as const;
 export const PAGE_SIZES = [25, 50, 100] as const;
-export const ENTITY_TABS = ['details', 'related', 'scorecards'] as const;
+export const ENTITY_TABS = ['details', 'related', 'scorecards', 'runs'] as const;
+export const RUN_STATES = [
+  'queued',
+  'running',
+  'waiting',
+  'succeeded',
+  'failed',
+  'cancelled',
+] as const;
+export const TRIGGER_TYPES = ['manual', 'event', 'schedule', 'workflow', 'run'] as const;
 
 /** `CatalogLimits`: the longest cursor and search query the API accepts. */
 export const MAX_CURSOR_LENGTH = 512;
@@ -130,6 +139,39 @@ export const tableSearchSchema = z
 export const entitySearchSchema = z
   .object({ tab: oneOf(ENTITY_TABS, ENTITY_SEARCH_DEFAULTS.tab) })
   .transform(({ tab }) => ({ tab }));
+
+const day = z.iso.date().optional().catch(undefined);
+
+const runsFilter = {
+  state: z.enum(RUN_STATES).optional().catch(undefined),
+  trigger: z.enum(TRIGGER_TYPES).optional().catch(undefined),
+  /** Only `true` says something. */
+  mine: z
+    .union([z.literal(true), z.literal('true')])
+    .transform(() => true as const)
+    .optional()
+    .catch(undefined),
+  from: day,
+  /** Included. */
+  to: day,
+};
+
+/** `/workflows`: which runs are listed. */
+export const runsSearchSchema = z
+  .object(runsFilter)
+  .transform(({ state, trigger, mine, from, to }) => ({ state, trigger, mine, from, to }));
+
+/** `/workflows/$workflow`: the same, and the run whose values its form starts with. */
+export const workflowSearchSchema = z
+  .object({ ...runsFilter, again: boundedText(MAX_QUERY_LENGTH) })
+  .transform(({ state, trigger, mine, from, to, again }) => ({
+    state,
+    trigger,
+    mine,
+    from,
+    to,
+    again,
+  }));
 
 /** `/scorecards`: the open tab. */
 export const SCORECARDS_SEARCH_DEFAULTS = { tab: 'scorecards' } as const;
@@ -236,6 +278,7 @@ export const omitDefaultReturnTo: SearchMiddleware<SignInSearch> = ({ search, ne
 
 export type TableSearch = z.output<typeof tableSearchSchema>;
 export type EntitySearch = z.output<typeof entitySearchSchema>;
+export type RunsSearch = z.output<typeof runsSearchSchema>;
 export type SearchPageSearch = z.output<typeof searchPageSearchSchema>;
 export type SignInSearch = z.output<typeof signInSearchSchema>;
 export type GatePageSearch = z.output<typeof gatePageSearchSchema>;

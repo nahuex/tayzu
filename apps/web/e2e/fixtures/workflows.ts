@@ -219,7 +219,7 @@ export async function launch(page: Page): Promise<string> {
 /** The state of the run, now or soon: its page asks again by itself. */
 export async function expectRunState(
   page: Page,
-  state: 'Waiting' | 'Succeeded' | 'Failed',
+  state: 'Waiting' | 'Succeeded' | 'Failed' | 'Cancelled',
 ): Promise<void> {
   await expect(page.getByRole('main').getByRole('status')).toHaveText(state, {
     timeout: RUN_TIMEOUT_MS,

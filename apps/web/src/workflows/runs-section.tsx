@@ -8,9 +8,10 @@ import { Button } from '@/components/ui/button';
 import { FailureAlert } from '../settings/failure-alert.js';
 import { failureKey } from '../settings/failure-key.js';
 
+import { RunsFilterFields, useRunsFilter } from './runs-filter.js';
 import { StateBadge } from './state-badge.js';
 import { useDateText, useStarterText } from './workflow-labels.js';
-import type { RunSummary, useRuns } from './workflow-queries.js';
+import { useRuns, type RunSummary } from './workflow-queries.js';
 
 function RunRow({ run }: { readonly run: RunSummary }): React.JSX.Element {
   const { t } = useTranslation('workflows');
@@ -39,10 +40,13 @@ function RunRow({ run }: { readonly run: RunSummary }): React.JSX.Element {
 
 export function RunsSection(props: {
   readonly title: string;
-  readonly query: ReturnType<typeof useRuns>;
+  /** Of one workflow, or all. */
+  readonly workflow?: string;
 }): React.JSX.Element {
-  const { title, query } = props;
+  const { title, workflow } = props;
   const { t } = useTranslation('workflows');
+  const filter = useRunsFilter();
+  const query = useRuns(filter.filter, workflow);
   const headingId = useId();
   const runs = query.data?.pages.flatMap(({ items }) => items);
   return (
@@ -50,13 +54,17 @@ export function RunsSection(props: {
       <h2 id={headingId} className="text-lg font-semibold">
         {title}
       </h2>
+      <RunsFilterFields filter={filter} />
       {query.isError && (
         <FailureAlert
           texts="workflows"
           messageKey={failureKey(query.error, { server: 'error.loadRuns' })}
         />
       )}
-      {runs?.length === 0 && <p className="text-sm text-muted-foreground">{t('runs.empty')}</p>}
+      {/* It stays on the page, so a screen reader says it when a filter leaves none. */}
+      <p role="status" className="text-sm text-muted-foreground empty:hidden">
+        {runs?.length === 0 && t(filter.isActive ? 'runs.noMatch' : 'runs.empty')}
+      </p>
       {runs !== undefined && runs.length > 0 && (
         <ul aria-labelledby={headingId} className="flex flex-col divide-y rounded-lg border">
           {runs.map((run) => (

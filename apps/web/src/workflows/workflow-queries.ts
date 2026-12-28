@@ -1,5 +1,11 @@
 /** The reads of the workflows pages, and what a write does to the cache (006 design D12, D14). */
-import { queryOptions, useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  keepPreviousData,
+  queryOptions,
+  useInfiniteQuery,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useCallback } from 'react';
 
 import { useApiClient } from '../api/api-client-context.js';
@@ -15,6 +21,16 @@ export type LaunchInput = LaunchTrigger['inputs'][number];
 export type RunDetail = Awaited<ReturnType<ApiClient['workflows']['getRun']>>;
 export type RunSummary = Awaited<ReturnType<ApiClient['workflows']['run']>>;
 export type NodeRun = RunDetail['nodes'][number];
+export type RunsFilter = Omit<
+  Parameters<ApiClient['workflows']['listRuns']>[0],
+  'workflow' | 'pageSize' | 'cursor'
+>;
+export type RunLogLine = Awaited<
+  ReturnType<ApiClient['workflows']['listRunLogs']>
+>['items'][number];
+export type EntityRun = Awaited<
+  ReturnType<ApiClient['workflows']['listEntityRuns']>
+>['items'][number];
 export type Secrets = Awaited<ReturnType<ApiClient['workflowSecrets']['list']>>;
 
 const ALL = ['workflows'] as const;
@@ -50,21 +66,27 @@ export function definitionQuery(apiClient: Workflows, workflow: string) {
 }
 
 /** The runs, the newest first, of one workflow or of all. */
-export function useRuns(workflow?: string) {
+export function useRuns(filter: RunsFilter, workflow?: string) {
   const apiClient = useApiClient();
   return useInfiniteQuery({
-    queryKey: [...ALL, 'runs', { workflow }],
+    queryKey: [...ALL, 'runs', { workflow, filter }],
     queryFn: ({ pageParam }) =>
       apiClient.workflows.listRuns({
+        ...filter,
         ...(workflow !== undefined && { workflow }),
         ...(pageParam !== undefined && { cursor: pageParam }),
       }),
     initialPageParam: FIRST_PAGE,
     getNextPageParam: ({ cursor }) => cursor,
+    // The list stays while the one of another filter comes.
+    placeholderData: keepPreviousData,
   });
 }
 
-const hasEnded = ({ state }: RunSummary): boolean => state === 'succeeded' || state === 'failed';
+const END_STATES: readonly RunSummary['state'][] = ['succeeded', 'failed', 'cancelled'];
+
+export const hasEnded = ({ state }: Pick<RunSummary, 'state'>): boolean =>
+  END_STATES.includes(state);
 
 export function runQuery(apiClient: Workflows, run: string) {
   return queryOptions({
@@ -72,6 +94,52 @@ export function runQuery(apiClient: Workflows, run: string) {
     queryFn: () => apiClient.workflows.getRun({ run }),
     refetchInterval: ({ state }) =>
       pollInterval(state.data !== undefined && !hasEnded(state.data), state.error),
+  });
+}
+
+interface RunLogs {
+  readonly lines: readonly RunLogLine[];
+  readonly cursor: string | null;
+  /** How many times it was read since the run ended. */
+  readonly lastReads: number;
+}
+
+/** The last lines are seen some seconds after they arrive, so also after the run ended. */
+const LAST_READS = 2;
+
+/** All the lines of a run. Each read only asks for what came after the one before. */
+export function useRunLogs(run: string, isActive: boolean) {
+  const apiClient = useApiClient();
+  const queryClient = useQueryClient();
+  const queryKey = [...ALL, 'logs', { run }];
+  return useQuery({
+    queryKey,
+    queryFn: async ({ signal }): Promise<RunLogs> => {
+      const before = queryClient.getQueryData<RunLogs>(queryKey);
+      const lines = [...(before?.lines ?? [])];
+      let cursor = before?.cursor ?? null;
+      for (let hasMore = true; hasMore;) {
+        const page = await apiClient.workflows.listRunLogs(
+          { run, ...(cursor !== null && { cursor }) },
+          { signal },
+        );
+        lines.push(...page.items);
+        ({ cursor, hasMore } = page);
+      }
+      return { lines, cursor, lastReads: isActive ? 0 : (before?.lastReads ?? 0) + 1 };
+    },
+    refetchInterval: ({ state: { data, error } }) =>
+      pollInterval(data !== undefined && (isActive || data.lastReads < LAST_READS), error),
+  });
+}
+
+export function entityRunsQuery(
+  apiClient: Workflows,
+  { blueprint, entity }: { readonly blueprint: string; readonly entity: string },
+) {
+  return queryOptions({
+    queryKey: [...ALL, 'of-entity', { blueprint, entity }],
+    queryFn: () => apiClient.workflows.listEntityRuns({ blueprint, entity }),
   });
 }
 

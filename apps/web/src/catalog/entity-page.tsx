@@ -11,8 +11,8 @@
  *
  * The selected tab is the URL's `tab`; choosing one writes it there, and the route strips
  * the default `details` (Q68). Only the selected tab's panel is rendered. The Details
- * panel is `EntityDetails` (Q86), the Related panel `EntityRelated` (Q87) and the Scorecards
- * panel `EntityScorecards` (012 design D8). The
+ * panel is `EntityDetails` (Q86), the Related panel `EntityRelated` (Q87), the Scorecards
+ * panel `EntityScorecards` (012 design D8) and the Runs panel `EntityRuns` (007 design D9). The
  * "Delete entity" button next to the title is `EntityDelete` (Q88).
  *
  * The blueprint's layout (`layouts.get`, 047 design D8) is for the Details panel only,
@@ -41,6 +41,7 @@ import { currentLocale, localizedText } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
 import { IconText } from '../lib/icons/icon-text.js';
 import { EntityScorecards } from '../scorecards/entity-scorecards.js';
+import { EntityRuns } from '../workflows/lazy-workflows-pages.js';
 
 import { useLayoutQuery } from './customization-queries.js';
 import { EntityDelete } from './entity-delete.js';
@@ -79,6 +80,7 @@ const TAB_KEYS = {
   details: 'entity.tabs.details',
   related: 'entity.tabs.related',
   scorecards: 'entity.tabs.scorecards',
+  runs: 'entity.tabs.runs',
 } as const satisfies Record<EntityTab, string>;
 
 function isEntityTab(value: string): value is EntityTab {
@@ -211,6 +213,9 @@ function EntityPageContent(): React.JSX.Element | null {
         </TabsContent>
         <TabsContent value="scorecards">
           <EntityScorecards blueprint={blueprint} entity={entity} />
+        </TabsContent>
+        <TabsContent value="runs">
+          <EntityRuns />
         </TabsContent>
       </Tabs>
     </div>

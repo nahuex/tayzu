@@ -253,7 +253,8 @@
       "label": "Secciones de la entidad",
       "details": "Detalles",
       "related": "Relacionadas",
-      "scorecards": "Scorecards"
+      "scorecards": "Scorecards",
+      "runs": "Ejecuciones"
     },
     "details": {
       "spec": {
