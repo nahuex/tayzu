@@ -220,6 +220,16 @@ describe('the workflows over HTTP (task 4.7)', () => {
         cancelledBy: null,
         canCancel: true,
         retry: null,
+        // What people read of its version, and not the address of the webhook.
+        graph: {
+          steps: [
+            { node: 'form', title: null, type: 'SELF_SERVE_TRIGGER' },
+            { node: 'hook', title: null, type: 'WEBHOOK' },
+          ],
+          connections: [
+            { source: 'form', target: 'hook', outlet: null, outletTitle: null, fallback: false },
+          ],
+        },
         nodes: [],
       });
       const runs = expectOk(await api.send(reader, listRuns));
