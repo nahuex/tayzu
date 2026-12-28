@@ -9,6 +9,7 @@ import {
   decodeCursor,
   defineCatalogOperation,
   encodeCursor,
+  type EntityInput,
   invalidCursor,
   parseObject,
 } from '@tayzu/catalog/pipeline';
@@ -42,7 +43,14 @@ import {
   type WorkflowDetail,
   type WorkflowSummary,
 } from './workflow-output.js';
-import { defineRunOperations, type ListRunsInput, type ListRunsOutput } from './workflow-runs.js';
+import {
+  defineRunOperations,
+  type ListRunsInput,
+  type ListRunsOutput,
+  type ListEntityRunsOutput,
+  type ListRunLogsInput,
+  type ListRunLogsOutput,
+} from './workflow-runs.js';
 import {
   type CreateWorkflowInput,
   defineWriteOperations,
@@ -75,6 +83,10 @@ export interface WorkflowService {
   readonly run: Operation<RunWorkflowInput, RunSummary>;
   readonly listRuns: Operation<ListRunsInput, ListRunsOutput>;
   readonly getRun: Operation<RunInput, RunDetail>;
+  /** What its steps and their receivers said. */
+  readonly listRunLogs: Operation<ListRunLogsInput, ListRunLogsOutput>;
+  /** Those that changed an entity, for who can see it. */
+  readonly listEntityRuns: Operation<EntityInput, ListEntityRunsOutput>;
   /** At once, or after the step under way (007 design D1). */
   readonly cancelRun: Operation<RunInput, RunSummary>;
   /** The same run, again from what failed (007 design D2). */

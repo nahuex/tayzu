@@ -114,6 +114,10 @@ export type NodeRunOutput = {
   }[];
   /** The run that it called. */
   readonly calledRun: string | null;
+  /** Of the step and of its receiver: only `https`. */
+  readonly links: string[];
+  /** The one that it wrote. */
+  readonly entity: { readonly blueprint: string; readonly identifier: string } | null;
 };
 
 export interface RunDetail extends RunSummary {
@@ -136,7 +140,7 @@ interface StoredNodes {
   readonly nodes: readonly {
     readonly identifier: string;
     readonly title?: string;
-    readonly config: { readonly type: NodeType };
+    readonly config: { readonly type: NodeType; readonly blueprintIdentifier?: string };
   }[];
 }
 
@@ -243,6 +247,16 @@ function toResponse(row: ResponseRow, names: Names): NodeRunOutput['responses'][
   };
 }
 
+/** Its `variables` can give another shape to what it wrote, and then nobody knows which one it is. */
+function toWritten(
+  { type, blueprintIdentifier: blueprint }: StoredNodes['nodes'][number]['config'],
+  { state, output }: NodeRunRow,
+): NodeRunOutput['entity'] {
+  if (type !== 'UPSERT_ENTITY' || state !== 'succeeded' || blueprint === undefined) return null;
+  const { identifier } = (output ?? {}) as { readonly identifier?: unknown };
+  return typeof identifier === 'string' ? { blueprint, identifier } : null;
+}
+
 export function toRunDetail(
   run: RunWithVersionRow,
   {
@@ -291,6 +305,8 @@ export function toRunDetail(
           .filter((one) => one.node_run_id === row.id)
           .map((one) => toResponse(one, names)),
         calledRun: row.is_caller ? row.id : null,
+        links: [...new Set([...(row.links?.own ?? []), ...(row.links?.received ?? [])])],
+        entity: toWritten(node.config, row),
       };
     }),
   };

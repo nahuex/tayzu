@@ -18,8 +18,11 @@
  *   | 'WORKFLOW_QUEUE_FULL'
  *   | 'WORKFLOW_IN_USE'
  *   | 'WORKFLOW_CALLBACK_REFUSED'
+ *   | 'WORKFLOW_LOG_FULL' // 007 design D4
  *   | 'WORKFLOW_NOT_AVAILABLE'
  *   | 'WORKFLOW_INPUT_CLOSED' // 055 design D2, D5
+ *   | 'WORKFLOW_RUN_ENDED' // 007 design D1
+ *   | 'WORKFLOW_RUN_NOT_RETRYABLE' // 007 design D2
  *   | 'WORKFLOW_NOT_ALLOWED';
  *
  * const CATALOG_ERROR_CODES: readonly CatalogErrorCode[]; // exact list above, in this order
@@ -70,9 +73,12 @@ const EXPECTED_CODES: readonly CatalogErrorCode[] = [
   'WORKFLOW_QUEUE_FULL',
   'WORKFLOW_IN_USE',
   'WORKFLOW_CALLBACK_REFUSED',
+  'WORKFLOW_LOG_FULL',
   'WORKFLOW_NOT_AVAILABLE',
   'WORKFLOW_INPUT_CLOSED',
   'WORKFLOW_NOT_ALLOWED',
+  'WORKFLOW_RUN_ENDED',
+  'WORKFLOW_RUN_NOT_RETRYABLE',
 ];
 
 describe('CATALOG_ERROR_CODES', () => {

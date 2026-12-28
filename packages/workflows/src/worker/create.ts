@@ -1,4 +1,5 @@
 /** Everything that a process needs to run the workflows (006 design D1). */
+import { createShowLogs } from '../logs/show-logs.js';
 import type { EntityWriter } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 import { listen } from '@tayzu/db/worker';
@@ -48,6 +49,7 @@ export function createWorkflowProcess({
   intervals = {},
 }: WorkflowProcessOptions): WorkflowWorker {
   const clock = now && { now };
+  const secrets = createSecretReader({ pool: appPool, keys: keys.secrets });
   return createWorkflowWorker({
     queue: createRunQueue({ pool: workflowsPool, ...clock }),
     store: createRunStore({ pool: appPool, ...clock }),
@@ -58,6 +60,7 @@ export function createWorkflowProcess({
       ...clock,
     }),
     conclusions: createConclusions({ pool: appPool, workerPool: workflowsPool, ...clock }),
+    showLogs: createShowLogs({ pool: appPool, workerPool: workflowsPool, secrets }),
     executors: {
       CONDITION: conditionExecutor,
       INPUT: createInputExecutor({ ...clock }),
@@ -65,7 +68,7 @@ export function createWorkflowProcess({
       UPSERT_ENTITY: createUpsertEntityExecutor({ entities }),
       WEBHOOK: createWebhookExecutor({
         send,
-        secrets: createSecretReader({ pool: appPool, keys: keys.secrets }),
+        secrets,
         callbacks: { url: callbackUrl, keys: keys.callbacks },
         onAnswer: countRequest,
         onAddressRefused: ({ run }) => {

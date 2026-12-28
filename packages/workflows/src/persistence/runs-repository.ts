@@ -4,6 +4,7 @@ import { type CatalogContext, UUID_PATTERN } from '@tayzu/catalog/pipeline';
 import type { Asks } from '../definition/input-node.js';
 import { WAKE_CHANNEL } from '../queue/channel.js';
 import type { PoolClient } from './database.js';
+import type { StoredLinks } from './logs-repository.js';
 import type { TriggerType } from './workflows-repository.js';
 
 type Actor = CatalogContext['actor'];
@@ -11,7 +12,15 @@ type Actor = CatalogContext['actor'];
 /** A person or a program. */
 export type ActorRef = Pick<Actor, 'type' | 'id'>;
 
-export type RunState = 'queued' | 'running' | 'waiting' | 'succeeded' | 'failed' | 'cancelled';
+export const RUN_STATES = [
+  'queued',
+  'running',
+  'waiting',
+  'succeeded',
+  'failed',
+  'cancelled',
+] as const;
+export type RunState = (typeof RUN_STATES)[number];
 export type NodeState = 'started' | 'waiting' | 'succeeded' | 'failed';
 
 export interface RunRow {
@@ -66,6 +75,7 @@ export interface NodeRunRow {
   readonly asks: Asks | null;
   /** It called the run with its own id. */
   readonly is_caller: boolean;
+  readonly links: StoredLinks | null;
   /** And that one did not end. */
   readonly calls_open_run: boolean;
 }
@@ -224,6 +234,12 @@ export interface RunsPage {
   /** The identifier of a workflow. */
   readonly workflow?: string;
   readonly launchedBy?: ActorRef;
+  readonly state?: RunState;
+  readonly triggerType?: TriggerType;
+  /** When it was created. */
+  readonly from?: Date;
+  /** Not included. */
+  readonly to?: Date;
   /** The last run of the page before. When it expired, the older ones did too. */
   readonly after?: string;
   readonly limit: number;
@@ -233,7 +249,7 @@ export interface RunsPage {
 export async function selectRuns(
   client: PoolClient,
   tenantId: string,
-  { workflow, launchedBy, after, limit }: RunsPage,
+  { workflow, launchedBy, state, triggerType, from, to, after, limit }: RunsPage,
 ): Promise<RunRow[]> {
   const { rows } = await client.query<RunRow>(
     `select ${RUN_COLUMNS} ${FROM_RUN}
@@ -242,8 +258,23 @@ export async function selectRuns(
        and ($3::text is null or (r.launched_by_type = $3 and r.launched_by_id = $4))
        and ($5::uuid is null or (r.created_at, r.id) <
          (select l.created_at, l.id from workflow_run l where l.tenant_id = $1 and l.id = $5))
+       and ($7::text is null or r.state = $7)
+       and ($8::text is null or r.trigger_type = $8)
+       and ($9::timestamptz is null or r.created_at >= $9)
+       and ($10::timestamptz is null or r.created_at < $10)
      order by r.created_at desc, r.id desc limit $6`,
-    [tenantId, workflow, launchedBy?.type, launchedBy?.id, after, limit],
+    [
+      tenantId,
+      workflow,
+      launchedBy?.type,
+      launchedBy?.id,
+      after,
+      limit,
+      state,
+      triggerType,
+      from,
+      to,
+    ],
   );
   return rows;
 }
@@ -294,7 +325,7 @@ export async function selectNodeRuns(
 ): Promise<NodeRunRow[]> {
   const { rows } = await client.query<NodeRunRow>(
     `select n.id, n.node, n.attempt, n.state, n.output, n.outlet, n.request, n.reason, n.deadline,
-       n.started_at, n.finished_at, n.asks, c.id is not null as is_caller,
+       n.started_at, n.finished_at, n.asks, n.links, c.id is not null as is_caller,
        c.id is not null and c.finished_at is null as calls_open_run
      from workflow_node_run n
      left join workflow_run c on c.tenant_id = n.tenant_id and c.id = n.id
@@ -328,4 +359,49 @@ export async function requeueRun(
     [tenantId, id, JSON.stringify(causedBy), causeUnknown],
   );
   await client.query(`select pg_notify($1, '')`, [WAKE_CHANNEL]);
+}
+
+/** Of the last changes of an entity, those that a run made. */
+const CHANGES_OF_ENTITY = 1_000;
+
+export interface EntityRunRow {
+  readonly id: string;
+  readonly workflow_title: string;
+  readonly state: RunState;
+  readonly is_own: boolean;
+  /** Its last change of the entity. */
+  readonly changed_at: Date;
+}
+
+/** The last one first. A run that is gone is not in it. */
+export async function selectRunsOfEntity(
+  client: PoolClient,
+  tenantId: string,
+  {
+    blueprint,
+    entity,
+    caller,
+  }: { readonly blueprint: string; readonly entity: string; readonly caller: ActorRef },
+  limit: number,
+): Promise<readonly EntityRunRow[]> {
+  const { rows } = await client.query<EntityRunRow>(
+    `select r.id, w.title as workflow_title, r.state, c.changed_at,
+       coalesce(r.launched_by_type = $6 and r.launched_by_id = $7, false) as is_own
+     from (
+       select run_id, max(occurred_at) as changed_at, max(seq) as last from (
+         -- The id of a workflow's actor is '<workflow>:<run>'.
+         select case when actor_type = 'workflow' then split_part(actor_id, ':', 2)::uuid end
+           as run_id, occurred_at, seq
+         from catalog_change_event
+         where tenant_id = $1 and blueprint_identifier = $2 and resource_identifier = $3
+           and resource_kind = 'entity'
+         order by seq desc limit $4
+       ) as changes where run_id is not null group by run_id
+     ) as c
+     join workflow_run r on r.tenant_id = $1 and r.id = c.run_id
+     join workflow w on w.tenant_id = r.tenant_id and w.id = r.workflow_id
+     order by c.last desc limit $5`,
+    [tenantId, blueprint, entity, CHANGES_OF_ENTITY, limit, caller.type, caller.id],
+  );
+  return rows;
 }

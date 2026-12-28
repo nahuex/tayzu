@@ -7,15 +7,15 @@ For who receives the requests of a workflow.
 An `https` request to port 443, with the method, the headers and the body of the
 [definition](definition.md#nodes). Tayzu adds these:
 
-| Header              | What it is                                          |
-| ------------------- | --------------------------------------------------- |
-| `webhook-id`        | The id of this step of the run                      |
-| `webhook-timestamp` | When it was sent, in seconds since 1970             |
-| `webhook-signature` | The signature. Only when the organization has a key |
-| `traceparent`       | The trace of the run, with the format of W3C        |
-| `user-agent`        | `Tayzu`                                             |
+| Header              | What it is                                                |
+| ------------------- | --------------------------------------------------------- |
+| `webhook-id`        | The id of this step. See [below](#the-same-request-twice) |
+| `webhook-timestamp` | When it was sent, in seconds since 1970                   |
+| `webhook-signature` | The signature. Only when the organization has a key       |
+| `traceparent`       | The trace of the run, with the format of W3C              |
+| `user-agent`        | `Tayzu`                                                   |
 
-It is sent at most once, and Tayzu follows no redirect. The receiver needs a public
+Tayzu sends it once, and again only if somebody tries the run again. It follows no redirect. The receiver needs a public
 address and a certificate that a browser would accept.
 
 ## Check the signature
@@ -126,6 +126,45 @@ ended. It is good for one step and one report.
 | `415`  | It is not `application/json`                            |
 | `429`  | Too many reports from that address in a minute          |
 
+`links`, which is optional, is a list of up to three addresses that the page of the run shows.
+They are `https`, up to 2,048 characters, with no user or password.
+
+## Say what it does
+
+While it works, a job can send lines, with the same token:
+
+```sh
+curl --request POST "$CALLBACK_URL/logs" \
+  --header "authorization: Bearer $CALLBACK_TOKEN" \
+  --header 'content-type: application/json' \
+  --data '{"logs": [{"level": "INFO", "message": "Cloning the template"}], "links": ["https://ci.example.com/runs/42"]}'
+```
+
+- `level` is `DEBUG`, `INFO`, `WARN` or `ERROR`. Without it, `INFO`.
+- From 1 to 100 lines in each request, or only `links`. Each line has up to 4,096 characters.
+- A step keeps 2,000 lines or 1 MiB of what it gets. After that the answer is `409` with
+  `WORKFLOW_LOG_FULL`, and the step goes on: a job can ignore it.
+- The other answers are the ones of the report. The limit of requests is another one, so the
+  lines never take the place of the report.
+
+**Send whole lines, and together the ones that go together.** Tayzu hides the secrets of the step
+in all the lines of a request at once, and does not find one that is cut between two requests.
+A secret that was deleted or changed after the step started cannot be hidden, so the lines are
+deleted, and the page says so.
+
+The page shows the lines some seconds after they arrive.
+
+## The same request twice
+
+When somebody tries a run again and nobody knows if the last request arrived, or its job was
+still working, the new one has **the same `webhook-id`**. A receiver that remembers the ids can
+answer `200` and do nothing: the token that it already has is still good for the report.
+
+After an answer that was an error, or a report with `FAILED`, the id is another one and the old
+token is not good any more. The work has to be done again.
+
+`.workflowNodeRun.attempt` says which try it is, from 1.
+
 ## Secrets
 
 "Settings", "Workflow secrets", only for administrators. A secret has from 8 characters to 8
@@ -135,8 +174,9 @@ KiB. A webhook uses it with `{{ .secrets.NAME }}` in its path, its headers or it
 - One that a workflow uses cannot be deleted.
 - If the answer or the report has the value, Tayzu stores `***` in its place. It looks for the
   value as it is, as JSON writes it, in an address and in base64. A receiver that changes it
-  in another way can still show it. If you replace a secret while a run waits for a report,
-  the old value is not hidden in that report.
+  in another way can still show it.
+- If you replace or delete a secret while a step waits, Tayzu cannot hide the old value. The
+  step fails with `secret_changed` or `secret_not_found`, and its lines are deleted.
 - Prefer a secret that can do only what the workflow needs, and that expires.
 
 ## Where a request can go

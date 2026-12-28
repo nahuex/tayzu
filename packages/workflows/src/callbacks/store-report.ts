@@ -5,7 +5,8 @@ import { notBeingDeleted } from '@tayzu/db/worker';
 import { z } from 'zod';
 
 import { isStorable } from '../definition/read.js';
-import type { Pool } from '../persistence/database.js';
+import { linksSchema } from '../logs/lines.js';
+import type { Pool, PoolClient } from '../persistence/database.js';
 import { selectOpenTry, storeNodeReport } from '../persistence/node-reports.js';
 import type { CallbackClaims } from './token.js';
 
@@ -17,6 +18,7 @@ const MAX_DEPTH = 32;
 const reportSchema = z.strictObject({
   status: z.enum(['SUCCESS', 'FAILED']),
   output: z.unknown().optional(),
+  links: linksSchema.optional(),
 });
 
 export type CallbackReport = z.infer<typeof reportSchema>;
@@ -36,6 +38,23 @@ export function readReport(text: string): CallbackReport | undefined {
 }
 
 /**
+ * First the run, as the worker does, so that one of the two always sees the other. False when it is
+ * gone, or its organization is being deleted.
+ */
+export async function lockLiveRun(
+  client: PoolClient,
+  tenantId: string,
+  runId: string,
+): Promise<boolean> {
+  const { rowCount } = await client.query(
+    `select 1 from workflow_run r
+     where r.tenant_id = $1 and r.id = $2 and ${notBeingDeleted('r.tenant_id')} for update`,
+    [tenantId, runId],
+  );
+  return rowCount === 1;
+}
+
+/**
  * As `tayzu_app`, in the tenant of the token. False when it is late: the node ended, somebody
  * reported before, or the organization is being deleted.
  */
@@ -45,13 +64,7 @@ export function storeReport(
   report: CallbackReport,
 ): Promise<boolean> {
   return withTenantTransaction(pool, { tenantId }, async (client) => {
-    // First the run, as the worker does, so that one of the two always sees the other.
-    const { rowCount: found } = await client.query(
-      `select 1 from workflow_run r
-       where r.tenant_id = $1 and r.id = $2 and ${notBeingDeleted('r.tenant_id')} for update`,
-      [tenantId, runId],
-    );
-    if (found !== 1) return false;
+    if (!(await lockLiveRun(client, tenantId, runId))) return false;
     const open = await selectOpenTry(client, tenantId, runId, nodeRunId);
     if (open === undefined) return false;
     return storeNodeReport(client, { tenantId, runId, nodeRunId: open, report });

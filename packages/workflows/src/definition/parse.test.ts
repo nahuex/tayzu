@@ -244,11 +244,11 @@ describe('A node that is not supported (3.1)', () => {
     `${SCHEDULE}/timezone`,
     `${CHECK}/outlets/0/unknown`,
     `${DEPLOY}/agent`,
-    `${DEPLOY}/verbose`,
-    `${DEPLOY}/links`,
     `${DEPLOY}/signatureTimestampFormat`,
     `${DEPLOY}/notifications`,
+    `${CHECK}/links`,
     `${RECORD}/links`,
+    `${RECORD}/verbose`,
     `${RECORD}/mapping/unknown`,
   ])('refuses the option %s, and says so', (pointer) => {
     const run = () => parseDefinition(having(pointer, 'x'));
@@ -257,6 +257,56 @@ describe('A node that is not supported (3.1)', () => {
 
   it.each([0, 1, 2, 3])('refuses variables in node %i, which has no output to shape', (index) => {
     expectRefused(`/nodes/${String(index)}/variables`, { a: 'b' });
+  });
+});
+
+describe('the links and the lines of a webhook (007 task 5.1, design D4)', () => {
+  const LINKS = `${DEPLOY}/links`;
+  const LINK = 'https://ci.example.com/runs/{{ .result.body.id }}';
+
+  it("accepts Port's example, and its expressions are among those of the definition", () => {
+    const definition = parseDefinition(changed(having(LINKS, [LINK]), `${DEPLOY}/verbose`, true));
+    expect(definition.nodes[4]?.config).toMatchObject({
+      verbose: true,
+      links: [{ path: `${LINKS}/0` }],
+    });
+    expect(expressionsOf(definition)).toContainEqual({
+      path: `${LINKS}/0`,
+      code: '.result.body.id',
+    });
+  });
+
+  it('without them has no link and says nothing', () => {
+    expect(parseDefinition(oneWebhook()).nodes[1]?.config).toMatchObject({
+      links: [],
+      verbose: false,
+    });
+  });
+
+  it('accepts three links and refuses four', () => {
+    expectAccepted(having(LINKS, [LINK, LINK, LINK]));
+    expectRefused(LINKS, [LINK, LINK, LINK, LINK], /\/links(\/3)?$/);
+  });
+
+  it.each([
+    '{{ .workflowNodeRun.callbackToken }}',
+    '{{ .workflowNodeRun["callbackToken"] }}',
+    '{{ .workflowNodeRun | .callbackToken | @uri }}',
+  ])('refuses the token in a link: %s', (code) => {
+    const run = () => parseDefinition(having(LINKS, [LINK, `https://ci.example.com/${code}`]));
+    expect(expectInvalid(run, `${LINKS}/1`)).toBe('Cannot have the token of the callback');
+  });
+
+  it.each<[string, unknown, string]>([
+    ['a secret', [LINK, `https://ci.example.com/${SECRET}`], `${LINKS}/1`],
+    ['a link that is not a text', [1], `${LINKS}/0`],
+    ['links that are not a list', LINK, LINKS],
+  ])('refuses %s', (_what, value, path) => {
+    expectRefused(LINKS, value, path);
+  });
+
+  it('refuses a `verbose` that is not yes or no', () => {
+    expectRefused(`${DEPLOY}/verbose`, 'true');
   });
 });
 

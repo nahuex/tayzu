@@ -1,4 +1,5 @@
 /** The worker of the workflows: some places that execute runs at once (006 design D4). */
+import type { ShowLogs } from '../logs/show-logs.js';
 import { type Listener, type Loop, startLoop, type TurnResult } from '@tayzu/db/worker';
 
 import type { Conclusions } from '../engine/conclusions.js';
@@ -30,6 +31,8 @@ export interface WorkerIntervals {
   readonly resultsMs: number;
   /** To look for the runs that ended and nobody concluded. */
   readonly conclusionsMs: number;
+  /** To hide the secrets of what the receivers say, so that it can be seen. */
+  readonly logsMs: number;
   readonly cleanMs: number;
 }
 
@@ -42,6 +45,7 @@ const DEFAULT_INTERVALS: WorkerIntervals = {
   schedulesMs: 10_000,
   resultsMs: 5_000,
   conclusionsMs: 5_000,
+  logsMs: 2_000,
   cleanMs: 3_600_000,
 };
 
@@ -52,6 +56,7 @@ export interface WorkflowWorkerOptions extends Pick<
   readonly queue: RunQueue;
   readonly triggers: Triggers;
   readonly conclusions: Conclusions;
+  readonly showLogs: ShowLogs;
   /** Deletes the versions that only the runs that were cleaned had. */
   readonly cleanVersions: (runs: readonly CleanedRun[]) => Promise<void>;
   readonly readAges: () => Promise<QueueAges>;
@@ -153,6 +158,10 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
     return (await triggers.refreshResults(round(beat))) ? 'worked' : 'idle';
   }
 
+  async function showLogs(beat: () => void): Promise<TurnResult> {
+    return (await options.showLogs(round(beat))) ? 'worked' : 'idle';
+  }
+
   async function clean(): Promise<TurnResult> {
     const runs = await queue.clean();
     if (runs.length === 0) return 'idle';
@@ -171,6 +180,7 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
       start(intervals.schedulesMs, fireSchedules),
       start(intervals.resultsMs, refreshResults),
       start(intervals.conclusionsMs, concludeOthers),
+      start(intervals.logsMs, showLogs),
       start(intervals.cleanMs, clean),
     ];
     stopAges = observeQueueAge(options.readAges, onError);

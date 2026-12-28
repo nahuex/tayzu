@@ -18,18 +18,19 @@ The code is in `packages/workflows`. The routes are in
 is `openapi/workflows.openapi.json`. The decisions are in
 [ADR-0039](../adr/0039-workflow-engine-in-postgresql.md),
 [ADR-0040](../adr/0040-secrets-that-only-the-worker-opens.md),
-[ADR-0041](../adr/0041-requests-to-addresses-of-a-tenant.md) and
-[ADR-0043](../adr/0043-who-can-answer-an-approval.md).
+[ADR-0041](../adr/0041-requests-to-addresses-of-a-tenant.md),
+[ADR-0043](../adr/0043-who-can-answer-an-approval.md) and
+[ADR-0046](../adr/0046-a-run-is-tried-again-as-itself.md).
 
 ## Who can do what
 
-| Who              | What                                                                                                                                           |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Administrator    | Writes and deletes workflows, manages the secrets, launches everything, and sees every run. Writing and deleting ask for a fresh second factor |
-| Member           | Launches what the `permissions` of a trigger allow, and sees the runs that they launched                                                       |
-| Everybody        | Sees in the catalog that a workflow exists: its title, description, owner team and kinds of trigger. Never its definition                      |
-| Who a step names | Answers it, except when they caused the run, see [Approvals](approvals.md)                                                                     |
-| An agent         | The same as a person with its role, except that `users` never matches a machine, and that it cannot answer an [approval](approvals.md)         |
+| Who              | What                                                                                                                                                                    |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Administrator    | Writes and deletes workflows, manages the secrets, launches everything, and sees, cancels and tries again every run. Writing and deleting ask for a fresh second factor |
+| Member           | Launches what the `permissions` of a trigger allow, and sees, cancels and tries again the runs that they launched                                                       |
+| Everybody        | Sees in the catalog that a workflow exists: its title, description, owner team and kinds of trigger. Never its definition                                               |
+| Who a step names | Answers it, except when they caused the run, see [Approvals](approvals.md)                                                                                              |
+| An agent         | The same as a person with its role, except that `users` never matches a machine, and that it cannot answer an [approval](approvals.md)                                  |
 
 ## As whom it writes
 
@@ -51,6 +52,10 @@ with who can launch it. The same is true for a workflow that another one runs. R
   the run can read it.
 - A request shows only its method, its host and the status of its answer. Never its
   path, its headers or its body.
+- What a job says while it works is seen by who can see the run, after Tayzu hides the
+  secrets in it. See [Say what it does](webhooks.md#say-what-it-does).
+- Who can see an entity sees which workflows changed it and when. The run is only for who can
+  see it.
 - A secret never comes out of Tayzu again, see [Secrets](webhooks.md#secrets). **Who can
   write a workflow can send a secret to another address**, so only administrators can.
 
@@ -59,8 +64,9 @@ with who can launch it. The same is true for a workflow that another one runs. R
 - The nodes of one run take turns. Two webhooks that wait for a report wait at the same
   time.
 - A webhook is sent at most once. If the worker stops while one is going out, nobody
-  knows if it arrived, and its node ends with `interrupted`.
-- A run that failed cannot be started again from where it failed. Launch it again.
+  knows if it arrived, and its node ends with `interrupted`. Trying the run again can send
+  it twice, and the page says so.
+- Cancelling a run does not stop a job that already started in another system.
 - Nobody is told by email or chat that something waits for them. The page says it.
 - Times are in UTC.
 - An input that changes what the form shows (`visible`, `dependsOn` and the like of Port)

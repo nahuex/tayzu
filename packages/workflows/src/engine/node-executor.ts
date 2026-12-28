@@ -1,4 +1,5 @@
 /** What a type of node does for the engine (006 design D3, D4). */
+import type { LogLine } from '../logs/lines.js';
 import type {
   Asks,
   ConditionConfig,
@@ -12,26 +13,37 @@ import type {
 import type { EvaluatedExpression } from '../definition/template.js';
 import type { LoadedRun } from './run-store.js';
 
+interface Said {
+  /** For the page of the run, already checked. */
+  readonly links?: readonly string[];
+  /** Those that its receiver sent. */
+  readonly receivedLinks?: readonly string[];
+  /** Of Tayzu, with no text of a tenant but the host. */
+  readonly lines?: readonly LogLine[];
+}
+
 /** How a node ended. `request` is what a person sees of what went out: never a header, a body or a full address. */
-export type EndedNode =
-  | {
-      readonly state: 'succeeded';
-      readonly output: unknown;
-      /** Only of a condition, without it none matched, and of an input. */
-      readonly outlet?: string;
-      readonly request?: unknown;
-    }
-  | {
-      readonly state: 'failed';
-      /** A code, never a text of a tenant or of a receiver. */
-      readonly reason: string;
-      /** Beside `error`, in the output of the node. */
-      readonly output?: Readonly<Record<string, unknown>>;
-      readonly request?: unknown;
-    };
+export type EndedNode = Said &
+  (
+    | {
+        readonly state: 'succeeded';
+        readonly output: unknown;
+        /** Only of a condition, without it none matched, and of an input. */
+        readonly outlet?: string;
+        readonly request?: unknown;
+      }
+    | {
+        readonly state: 'failed';
+        /** A code, never a text of a tenant or of a receiver. */
+        readonly reason: string;
+        /** Beside `error`, in the output of the node. */
+        readonly output?: Readonly<Record<string, unknown>>;
+        readonly request?: unknown;
+      }
+  );
 
 /** It ends when a report arrives, or at its deadline. */
-export interface WaitingNode {
+export interface WaitingNode extends Said {
   readonly state: 'waiting';
   readonly deadline: Date;
   readonly output?: unknown;

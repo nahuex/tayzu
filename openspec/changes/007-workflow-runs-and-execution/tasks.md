@@ -34,23 +34,23 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 5. What a job says
 
-- [ ] 5.1 The definition: `links` and `verbose` (D4). Verify: Port's example, a secret in a link, and the limits.
-- [ ] 5.2 The route of the lines. Verify: Port's body, each limit, the token, after the end, and the limits first.
-- [ ] 5.3 Hiding the secrets. Verify: no operation gives a line before, a key of several lines, a token, a secret that is
+- [x] 5.1 The definition: `links` and `verbose` (D4). Verify: Port's example, a secret in a link, and the limits.
+- [x] 5.2 The route of the lines. Verify: Port's body, each limit, the token, after the end, and the limits first.
+- [x] 5.3 Hiding the secrets. Verify: no operation gives a line before, a key of several lines, a token, a secret that is
       gone or changed, also in a report, two workers at once, and one organization that fails.
-- [ ] 5.4 The links, and the lines of Tayzu. Verify: each address that is refused, and `verbose` with no path or header.
-- [ ] 5.5 Reading them. Verify: the order, the pages while more arrive, who may, and another tenant.
+- [x] 5.4 The links, and the lines of Tayzu. Verify: each address that is refused, and `verbose` with no path or header.
+- [x] 5.5 Reading them. Verify: the order, the pages while more arrive, who may, and another tenant.
 
 ### 6. Finding them
 
-- [ ] 6.1 The filters (D5). Verify: each one and all together, the pages, a member, and the plan of the query with 100,000
+- [x] 6.1 The filters (D5). Verify: each one and all together, the pages, a member, and the plan of the query with 100,000
       runs.
-- [ ] 6.2 The runs of an entity, and the entity of a step (D6). Verify: the link only for who may, a system blueprint, an
+- [x] 6.2 The runs of an entity, and the entity of a step (D6). Verify: the link only for who may, a system blueprint, an
       entity that is deleted, and more than 1,000 changes.
 
 ### 7. The API and the web
 
-- [ ] 7.1 The routes and the contract, and the telemetry. Verify: the contract check, the smoke check, and a session, an
+- [x] 7.1 The routes and the contract, and the telemetry. Verify: the contract check, the smoke check, and a session, an
       agent and another tenant over HTTP.
 - [ ] 7.2 The page of a run: cancel, try again and run again (D9). Verify: each state, the two questions, the values that
       do not fit, a conflict, and the focus.

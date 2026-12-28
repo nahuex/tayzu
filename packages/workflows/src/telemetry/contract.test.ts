@@ -1,6 +1,6 @@
 /**
  * Unit tests for task 10.3 of 006-workflow-engine-core: `./contract.ts` says exactly what
- * "Observability contract" of the designs of 006 and 055 declares. `otel-smoke-check` compares it with what the worker
+ * "Observability contract" of the designs of 006, 007 and 055 declares. `otel-smoke-check` compares it with what the worker
  * emits. Its form is that of `packages/integrations/src/telemetry/contract.ts`.
  */
 import { readFileSync } from 'node:fs';
@@ -24,6 +24,7 @@ const OUTCOME = 'tayzu.workflow.outcome';
 const REASON = 'tayzu.workflow.reason';
 const QUEUE = 'tayzu.workflow.queue';
 const COUNT = 'tayzu.workflow.count';
+const LOG_OUTCOME = 'tayzu.workflows.log.outcome';
 const ACTOR = [TENANT, 'tayzu.actor.type', 'tayzu.actor.id'];
 
 const DESIGN_SPANS = [
@@ -38,6 +39,8 @@ const DESIGN_SPANS = [
     'workflows.getRun',
     'workflows.cancelRun',
     'workflows.retryRun',
+    'workflows.listRunLogs',
+    'workflows.listEntityRuns',
     'workflowSecrets.list',
     'workflowSecrets.set',
     'workflowSecrets.delete',
@@ -57,6 +60,7 @@ const DESIGN_SPANS = [
   { name: 'workflows.node', kind: 'worker', requiredAttributes: [NODE_TYPE, OUTCOME] },
   { name: 'workflows.events', kind: 'worker', requiredAttributes: [TENANT, OUTCOME] },
   { name: 'workflows.conclude', kind: 'worker', requiredAttributes: [TENANT, OUTCOME] },
+  { name: 'workflows.logs', kind: 'worker', requiredAttributes: [TENANT, OUTCOME] },
   { name: 'workflows.callback', kind: 'callback', requiredAttributes: [OUTCOME] },
 ];
 
@@ -97,6 +101,12 @@ const DESIGN_METRICS = [
     unit: '{response}',
     attributes: [OUTCOME],
   },
+  {
+    name: 'tayzu.workflows.log.lines',
+    instrumentType: 'counter',
+    unit: '{line}',
+    attributes: [LOG_OUTCOME],
+  },
 ];
 
 const DESIGN_LOG_EVENTS = [
@@ -131,6 +141,7 @@ const DESIGN_LOG_EVENTS = [
   },
   { name: 'workflows.events_skipped', severity: 'WARN', attributes: [TENANT, COUNT] },
   { name: 'workflows.chain_too_long', severity: 'WARN', attributes: [TENANT, COUNT] },
+  { name: 'workflows.logs_dropped', severity: 'WARN', attributes: [TENANT, REASON, COUNT] },
   { name: 'workflows.internal_error', severity: 'ERROR', attributes: ['exception.type'] },
 ];
 
@@ -158,7 +169,17 @@ describe('the telemetry contract is the one of the design (10.3)', () => {
 
   it('adds only these attributes', () => {
     expect(Object.values(attributeKeys).sort()).toEqual(
-      [RUN_ID, NODE_RUN_ID, TRIGGER_TYPE, NODE_TYPE, OUTCOME, REASON, QUEUE, COUNT].sort(),
+      [
+        RUN_ID,
+        NODE_RUN_ID,
+        TRIGGER_TYPE,
+        NODE_TYPE,
+        OUTCOME,
+        REASON,
+        QUEUE,
+        COUNT,
+        LOG_OUTCOME,
+      ].sort(),
     );
   });
 

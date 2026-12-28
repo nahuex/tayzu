@@ -150,6 +150,41 @@ describe('the secrets of a node', () => {
   });
 });
 
+describe('a secret that changed since the request had it (007 task 5.3, design D4)', () => {
+  const updatedAt = async (place: SecretPlace): Promise<Date> => {
+    const row = (await rowAt(place)) as { readonly updated_at?: Date } | undefined;
+    if (row?.updated_at === undefined) throw new Error('the row does not exist');
+    return row.updated_at;
+  };
+
+  it('is secret_changed when it was written at that time or later, and only if it is named', async () => {
+    const tenantId = randomTenantId();
+    await store(secret(tenantId, 'OTHER'), VALUE, newPublic);
+    await store(secret(tenantId), VALUE, newPublic);
+    const written = await updatedAt(secret(tenantId));
+    const after = new Date(written.getTime() + 1);
+    const before = await updatedAt(secret(tenantId, 'OTHER'));
+
+    expect(await reasonOf(reader.open(tenantId, ['DEPLOY'], written))).toBe('secret_changed');
+    expect(await reasonOf(reader.open(tenantId, ['OTHER', 'DEPLOY'], before))).toBe(
+      'secret_changed',
+    );
+    expect([...(await reader.open(tenantId, ['DEPLOY'], after))]).toEqual([['DEPLOY', VALUE]]);
+    expect(await reasonOf(reader.open(tenantId, ['MISSING'], after))).toBe('secret_not_found');
+  });
+
+  it('a rotation of the key of Tayzu is not a change', async () => {
+    const tenantId = randomTenantId();
+    await store(secret(tenantId), VALUE, oldPublic);
+    const since = new Date((await updatedAt(secret(tenantId))).getTime() + 1);
+
+    for (let time = 0; time < 2; time += 1) {
+      expect([...(await reader.open(tenantId, ['DEPLOY'], since))]).toEqual([['DEPLOY', VALUE]]);
+    }
+    expect((await rowAt(secret(tenantId)))?.key_id).toBe(newPublic.keyId);
+  });
+});
+
 describe('the signing key', () => {
   it('is the one of the organization, and undefined when nobody asked for it', async () => {
     const [tenantId, other] = [randomTenantId(), randomTenantId()];

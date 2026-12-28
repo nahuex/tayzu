@@ -8,9 +8,16 @@ import { createCallbackToken } from '../callbacks/token.js';
 import type { WebhookConfig } from '../definition/nodes.js';
 import { renderText } from '../definition/template.js';
 import { expressionsIn, renderValue, secretsIn, type TemplateValue } from '../definition/values.js';
-import { type NodeContext, type NodeExecutor, type NodeResult } from '../engine/node-executor.js';
+import {
+  type EndedNode,
+  type NodeContext,
+  type NodeExecutor,
+  NodeFailure,
+  type NodeResult,
+} from '../engine/node-executor.js';
 import { valuesOf } from '../engine/node-output.js';
-import { maskSecrets } from '../secrets/mask.js';
+import { isLink, type LogLine } from '../logs/lines.js';
+import { maskSecrets, unmasked } from '../secrets/mask.js';
 import {
   type ReceivedAnswer,
   RequestError,
@@ -27,8 +34,15 @@ const TOKEN_MARGIN_MS = 60 * MINUTE_MS;
 
 /** The secrets of a tenant, open. Only the worker can. */
 export interface SecretReader {
-  /** Rejects with a `NodeFailure` when one is not there, or does not open. */
-  open(tenantId: string, names: readonly string[]): Promise<ReadonlyMap<string, string>>;
+  /**
+   * Rejects with a `NodeFailure` when one is not there, does not open, or has another value than at
+   * `since`.
+   */
+  open(
+    tenantId: string,
+    names: readonly string[],
+    since?: Date,
+  ): Promise<ReadonlyMap<string, string>>;
   /** Undefined when the organization has none. */
   signingKey(tenantId: string): Promise<string | undefined>;
 }
@@ -46,10 +60,11 @@ export interface WebhookExecutorOptions {
 interface Report {
   readonly status: 'SUCCESS' | 'FAILED';
   readonly output?: unknown;
+  readonly links?: readonly string[];
 }
 
 /** One value for the whole request, so that jq is asked once. */
-function shapeOf({ url, headers, body }: WebhookConfig): TemplateValue {
+export function shapeOf({ url, headers, body }: WebhookConfig): TemplateValue {
   return {
     type: 'list',
     items: [
@@ -83,6 +98,54 @@ export function createWebhookExecutor({
   onAnswer,
 }: WebhookExecutorOptions): NodeExecutor<WebhookConfig> {
   async function start(config: WebhookConfig, context: NodeContext): Promise<NodeResult> {
+    const { method, host } = config;
+    const sentAt = performance.now();
+    const result = await request(config, context);
+    const { status } = (result.request ?? {}) as { readonly status?: number };
+    const ms = String(Math.round(performance.now() - sentAt));
+    const outcome = status === undefined ? 'had no answer' : `was answered with ${String(status)}`;
+    const lines: LogLine[] = [
+      {
+        level: result.state === 'failed' ? 'ERROR' : 'INFO',
+        message: `The request ${method} to ${host} ${outcome}, in ${ms} ms`,
+      },
+    ];
+    if (result.state === 'waiting') {
+      const until = result.deadline.toISOString();
+      lines.push({ level: 'INFO', message: `Waits for the report until ${until}` });
+    }
+    return withLinks(config, context, { ...result, lines: config.verbose ? lines : [] });
+  }
+
+  /** With its links filled in. One that is not good is only left out. */
+  async function withLinks<Result extends NodeResult>(
+    { links }: WebhookConfig,
+    { evaluate }: NodeContext,
+    result: Result,
+  ): Promise<Result> {
+    const filled: string[] = [];
+    let isWrong = false;
+    for (const link of links) {
+      try {
+        const codes = expressionsIn({ type: 'template', template: link });
+        const values = valuesOf(await evaluate(codes, { result: result.output ?? null }));
+        const address = renderText(link, values);
+        if (isLink(address)) filled.push(address);
+        else isWrong = true;
+      } catch (error: unknown) {
+        if (!(error instanceof NodeFailure)) throw error;
+        isWrong = true;
+      }
+    }
+    const wrong: LogLine = { level: 'WARN', message: 'A link of the step was not valid' };
+    return {
+      ...result,
+      ...(links.length > 0 && { links: filled }),
+      lines: [...(result.lines ?? []), ...(isWrong ? [wrong] : [])],
+    };
+  }
+
+  async function request(config: WebhookConfig, context: NodeContext): Promise<NodeResult> {
     const { run, nodeRunId, webhookId, evaluate, signal } = context;
     const { tenantId } = run;
     const { method, host, synchronized, timeoutMinutes = 0 } = config;
@@ -126,7 +189,7 @@ export function createWebhookExecutor({
     };
     propagation.inject(activeContext.active(), headers);
 
-    const request = { method, host };
+    const sentTo = { method, host };
     let answer: ReceivedAnswer;
     try {
       answer = await send({
@@ -143,7 +206,7 @@ export function createWebhookExecutor({
       const { reason, status } = error;
       onAnswer?.(reason);
       if (reason === 'address_refused') onAddressRefused?.(context);
-      return { state: 'failed', reason, request: { ...request, ...(status && { status }) } };
+      return { state: 'failed', reason, request: { ...sentTo, ...(status && { status }) } };
     }
 
     const { status } = answer;
@@ -153,7 +216,7 @@ export function createWebhookExecutor({
       status,
       body: maskSecrets(readBody(answer), hidden),
     };
-    const sent = { output, request: { ...request, status } };
+    const sent = { output, request: { ...sentTo, status } };
     if (status < 200 || status > 299) return { state: 'failed', reason: 'http_status', ...sent };
     return synchronized ? { state: 'succeeded', ...sent } : { state: 'waiting', deadline, ...sent };
   }
@@ -163,18 +226,33 @@ export function createWebhookExecutor({
     repeatable: false,
     start: ({ config }, context) => start(config, context),
 
-    async resume({ config }, { run }, waited) {
+    async resume({ config }, context, waited) {
+      const { run, since } = context;
       const answered = waited.output as Readonly<Record<string, unknown>> | null;
       if (waited.report === undefined) {
-        return { state: 'failed', reason: 'timeout', output: { ...answered } };
+        const line = { level: 'WARN', message: 'The report did not arrive in time' } as const;
+        const output = { ...answered };
+        return withLinks(config, context, {
+          state: 'failed',
+          reason: 'timeout',
+          output,
+          lines: [line],
+        });
       }
       // Again, because this can be another worker. Without them the report cannot be shown.
-      const secrets = await reader.open(run.tenantId, secretsIn(shapeOf(config)));
-      const { status, output } = waited.report as Report;
-      const report = maskSecrets(output ?? null, [...secrets.values()]);
-      return status === 'SUCCESS'
-        ? { state: 'succeeded', output: { ...answered, report } }
-        : { state: 'failed', reason: 'reported_failure', output: { ...answered, report } };
+      const secrets = await reader.open(run.tenantId, secretsIn(shapeOf(config)), since);
+      const { status, output, links = [] } = waited.report as Report;
+      const hidden = [...secrets.values()];
+      const report = maskSecrets(output ?? null, hidden);
+      const received = { receivedLinks: unmasked(links, hidden) };
+      const end = { output: { ...answered, report }, ...received };
+      return withLinks<EndedNode>(
+        config,
+        context,
+        status === 'SUCCESS'
+          ? { state: 'succeeded', ...end }
+          : { state: 'failed', reason: 'reported_failure', ...end },
+      );
     },
   };
 }

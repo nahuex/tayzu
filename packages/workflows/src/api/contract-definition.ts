@@ -9,6 +9,12 @@ import { oc, type ContractRouterClient } from '@orpc/contract';
 import { markHighRisk, queryIntegerSchema } from '@tayzu/catalog/contract';
 import { z } from 'zod';
 
+/** In a query everything is a text. */
+const queryBooleanSchema = z.preprocess(
+  (raw) => (raw === 'true' ? true : raw === 'false' ? false : raw),
+  z.boolean(),
+);
+
 const triggerTypeSchema = z.enum(['manual', 'event', 'schedule', 'workflow', 'run']);
 
 const launchInputSchema = z.strictObject({
@@ -61,6 +67,8 @@ const personSchema = z.strictObject({ type: z.string(), id: z.string() });
 /** `name` is `null` for who is not a member now, and for a program. */
 const namedPersonSchema = personSchema.extend({ name: z.string().nullable() });
 
+const runStateSchema = z.enum(['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled']);
+
 const runSummarySchema = z.strictObject({
   id: z.string(),
   workflow: z.string(),
@@ -68,7 +76,7 @@ const runSummarySchema = z.strictObject({
   version: z.number().int(),
   trigger: z.string(),
   triggerType: triggerTypeSchema,
-  state: z.enum(['queued', 'running', 'waiting', 'succeeded', 'failed', 'cancelled']),
+  state: runStateSchema,
   reason: z.string().nullable(),
   failedNode: z.string().nullable(),
   launchedBy: personSchema.nullable(),
@@ -124,6 +132,10 @@ const nodeRunSchema = z.strictObject({
   ),
   /** The run that it called. */
   calledRun: z.string().nullable(),
+  /** Only `https`. A person sees the whole address. */
+  links: z.array(z.string()),
+  /** The one that it wrote. */
+  entity: z.strictObject({ blueprint: z.string(), identifier: z.string() }).nullable(),
 });
 
 const runDetailSchema = runSummarySchema.extend({
@@ -227,6 +239,13 @@ export const workflowsContract = oc.router({
       .input(
         z.strictObject({
           workflow: z.string().optional(),
+          state: runStateSchema.optional(),
+          triggerType: triggerTypeSchema.optional(),
+          /** Only those that the caller launched. */
+          mine: queryBooleanSchema.optional(),
+          /** ISO 8601, of when they were created. `to` is not included. */
+          from: z.string().optional(),
+          to: z.string().optional(),
           pageSize: queryIntegerSchema.optional(),
           cursor: z.string().optional(),
         }),
@@ -236,6 +255,46 @@ export const workflowsContract = oc.router({
       .route({ method: 'GET', path: '/v1/workflow-runs/{run}' })
       .input(runInputSchema)
       .output(runDetailSchema),
+    /** The oldest first. A cursor also gives what came after the last page. */
+    listRunLogs: oc
+      .route({ method: 'GET', path: '/v1/workflow-runs/{run}/logs' })
+      .input(runInputSchema.extend({ cursor: z.string().optional() }))
+      .output(
+        z.strictObject({
+          items: z.array(
+            z.strictObject({
+              node: z.string(),
+              attempt: z.number().int(),
+              at: z.string(),
+              level: z.enum(['DEBUG', 'INFO', 'WARN', 'ERROR']),
+              source: z.enum(['receiver', 'tayzu']),
+              /** A plain text: never HTML. */
+              message: z.string(),
+            }),
+          ),
+          cursor: z.string().nullable(),
+          hasMore: z.boolean(),
+        }),
+      ),
+    /** The runs that changed an entity, for who can see it. */
+    listEntityRuns: oc
+      .route({
+        method: 'GET',
+        path: '/v1/blueprints/{blueprint}/entities/{entity}/workflow-runs',
+      })
+      .input(z.strictObject({ blueprint: z.string(), entity: z.string() }))
+      .output(
+        z.strictObject({
+          items: z.array(
+            z.strictObject({
+              workflowTitle: z.string(),
+              changedAt: z.string(),
+              /** Null for who may not see the run. */
+              run: z.strictObject({ id: z.string(), state: runStateSchema }).nullable(),
+            }),
+          ),
+        }),
+      ),
     /** At once, or after the step under way. */
     cancelRun: oc
       .route({ method: 'POST', path: '/v1/workflow-runs/{run}/cancellation' })

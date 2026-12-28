@@ -101,6 +101,8 @@ export async function selectPublishedWith(
 
 export interface LockedRow extends LockedSecret {
   readonly name: string;
+  /** When somebody wrote its value. */
+  readonly updatedAt: Date;
 }
 
 export async function selectLocked(
@@ -108,7 +110,8 @@ export async function selectLocked(
   { tenantId, kind, names }: Omit<SecretPlace, 'name'> & { readonly names: readonly string[] },
 ): Promise<readonly LockedRow[]> {
   const { rows } = await client.query<LockedRow>(
-    `select name, key_id as "keyId", wrapped_key as "wrappedKey", nonce, ciphertext
+    `select name, key_id as "keyId", wrapped_key as "wrappedKey", nonce, ciphertext,
+       updated_at as "updatedAt"
      from workflow_secret where tenant_id = $1 and kind = $2 and name = any($3::text[])`,
     [tenantId, kind, names],
   );

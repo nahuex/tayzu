@@ -84,6 +84,11 @@ export const PUBLIC_ROUTE_ALLOWLIST: readonly PublicRoute[] = [
     path: '/v1/workflow-callbacks',
     reason: 'report of a webhook: authenticated by the token of one node of one run (006 D10).',
   },
+  {
+    method: 'POST',
+    path: '/v1/workflow-callbacks/logs',
+    reason: 'lines of the receiver of a webhook: the same token as its report (007 D4).',
+  },
   // 003 D9 (Q39): the web build's routes, registered only with `WEB_DIST_DIR`.
   {
     method: 'GET',

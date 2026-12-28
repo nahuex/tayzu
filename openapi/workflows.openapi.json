@@ -5,6 +5,98 @@
   },
   "openapi": "3.1.1",
   "paths": {
+    "/v1/blueprints/{blueprint}/entities/{entity}/workflow-runs": {
+      "get": {
+        "operationId": "workflows.listEntityRuns",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "blueprint",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "changedAt": {
+                            "type": "string"
+                          },
+                          "run": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "state": {
+                                    "enum": [
+                                      "queued",
+                                      "running",
+                                      "waiting",
+                                      "succeeded",
+                                      "failed",
+                                      "cancelled"
+                                    ],
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "state"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "workflowTitle": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "workflowTitle",
+                          "changedAt",
+                          "run"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/v1/workflow-inputs": {
       "get": {
         "operationId": "workflowInputs.list",
@@ -295,6 +387,66 @@
             "allowReserved": true,
             "in": "query",
             "name": "workflow",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "state",
+            "schema": {
+              "enum": [
+                "queued",
+                "running",
+                "waiting",
+                "succeeded",
+                "failed",
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "triggerType",
+            "schema": {
+              "enum": [
+                "manual",
+                "event",
+                "schedule",
+                "workflow",
+                "run"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "mine",
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "to",
             "schema": {
               "type": "string"
             }
@@ -725,6 +877,29 @@
                               }
                             ]
                           },
+                          "entity": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": false,
+                                "properties": {
+                                  "blueprint": {
+                                    "type": "string"
+                                  },
+                                  "identifier": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "blueprint",
+                                  "identifier"
+                                ],
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "finishedAt": {
                             "anyOf": [
                               {
@@ -734,6 +909,12 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "links": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
                           },
                           "node": {
                             "type": "string"
@@ -847,7 +1028,9 @@
                           "finishedAt",
                           "asks",
                           "responses",
-                          "calledRun"
+                          "calledRun",
+                          "links",
+                          "entity"
                         ],
                         "type": "object"
                       },
@@ -1329,6 +1512,110 @@
                     "finishedAt",
                     "cancelRequestedAt",
                     "retries"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/workflow-runs/{run}/logs": {
+      "get": {
+        "operationId": "workflows.listRunLogs",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
+            "name": "cursor",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "cursor": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "items": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "at": {
+                            "type": "string"
+                          },
+                          "attempt": {
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
+                          "level": {
+                            "enum": [
+                              "DEBUG",
+                              "INFO",
+                              "WARN",
+                              "ERROR"
+                            ],
+                            "type": "string"
+                          },
+                          "message": {
+                            "type": "string"
+                          },
+                          "node": {
+                            "type": "string"
+                          },
+                          "source": {
+                            "enum": [
+                              "receiver",
+                              "tayzu"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "node",
+                          "attempt",
+                          "at",
+                          "level",
+                          "source",
+                          "message"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "cursor",
+                    "hasMore"
                   ],
                   "type": "object"
                 }

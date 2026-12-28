@@ -88,6 +88,32 @@ export interface Workflows {
   getRun(context: unknown, input: unknown): Promise<Run & { readonly nodes: readonly Json[] }>;
   cancelRun(context: unknown, input: unknown): Promise<Run>;
   retryRun(context: unknown, input: unknown): Promise<Run>;
+  listRunLogs(context: unknown, input: unknown): Promise<LogPage>;
+  listEntityRuns(
+    context: unknown,
+    input: unknown,
+  ): Promise<{ readonly items: readonly EntityRun[] }>;
+}
+
+export interface LogLine {
+  readonly node: string;
+  readonly attempt: number;
+  readonly at: string;
+  readonly level: string;
+  readonly source: string;
+  readonly message: string;
+}
+
+export interface LogPage {
+  readonly items: readonly LogLine[];
+  readonly cursor: string | null;
+  readonly hasMore: boolean;
+}
+
+export interface EntityRun {
+  readonly workflowTitle: string;
+  readonly changedAt: string;
+  readonly run: { readonly id: string; readonly state: string } | null;
 }
 
 interface Changed {

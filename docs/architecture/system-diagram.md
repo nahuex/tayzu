@@ -95,14 +95,14 @@ flowchart TB
                 integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
                 githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
                 workflowsApi["Workflow routes (006)<br/>14 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-inputs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
-                workflowCallbackApi["Workflow report route (006)<br/>POST /v1/workflow-callbacks<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
+                workflowCallbackApi["Workflow report routes (006, 007)<br/>POST /v1/workflow-callbacks and /logs<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
                 webRoutesApi["Web app routes (003)<br/>mounted only when WEB_DIST_DIR is set<br/>GET /assets/* (hashed, immutable) · root build files<br/>SPA fallback: index.html for / and every app page"]
             end
             authn["Better Auth (002)<br/>in-process library"]
             cerbos["Cerbos PDP sidecar (002)<br/>same ACA revision, loopback only<br/>no external arrow<br/>gRPC uses TLS on any other address"]
             integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
             cerbosIntegrations["Cerbos sidecar of the integrations worker<br/>own container, loopback only"]
-            workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>stores the results of the scorecards for a trigger (013)"]
+            workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)"]
             cerbosWorkflows["Cerbos sidecar of the workflows worker<br/>own container, loopback only"]
             mcp["MCP server (013)<br/>MCP endpoint"]
             intg["More integration adapters (021/022)<br/>Integration webhook endpoints<br/>in the framework of 004, jq mapping"]
@@ -572,7 +572,7 @@ flowchart TB
     actionGroup -->|"SMTP (alert email to the owner)"| owner
 
     integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
-    workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>stores the results of the scorecards for a trigger (013)"]
+    workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)"]
     deployWorkflow -->|"HTTPS (Azure Resource Manager, OIDC): az containerapp update of the integrations worker by @sha256 digest"| integrationsWorker
     deployWorkflow -->|"HTTPS (Azure Resource Manager, OIDC): az containerapp update of the workflows worker by @sha256 digest"| workflowsWorker
 
@@ -629,10 +629,10 @@ flowchart TB
         integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
         githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
         workflowsApi["Workflow routes (006)<br/>14 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-inputs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
-        workflowCallbackApi["Workflow report route (006)<br/>POST /v1/workflow-callbacks<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
+        workflowCallbackApi["Workflow report routes (006, 007)<br/>POST /v1/workflow-callbacks and /logs<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
         integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
         cerbosIntegrations["Cerbos sidecar of the integrations worker<br/>own container, loopback only"]
-        workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>stores the results of the scorecards for a trigger (013)"]
+        workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)"]
         cerbosWorkflows["Cerbos sidecar of the workflows worker<br/>own container, loopback only"]
         api ~~~ catalogApi
         catalogApi ~~~ healthApi
@@ -857,11 +857,11 @@ flowchart TB
     cloudShell -->|"PostgreSQL wire protocol over TLS (operator path: creates the database, tayzu_migrator and the runtime roles, sets the role passwords)"| pg
 
     integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
-    workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>stores the results of the scorecards for a trigger (013)"]
+    workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)"]
     integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
     githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
     workflowsApi["Workflow routes (006)<br/>14 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-inputs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
-    workflowCallbackApi["Workflow report route (006)<br/>POST /v1/workflow-callbacks<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
+    workflowCallbackApi["Workflow report routes (006, 007)<br/>POST /v1/workflow-callbacks and /logs<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
     integrationsApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): integrations and runs of one tenant"| pg
     githubWebhookApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): inserts into integration_event, reads nothing"| pg
     integrationsWorker -->|"PostgreSQL wire protocol over TLS (sslmode=verify-full, role tayzu_integrations): takes runs and events across tenants, LISTEN"| pg
@@ -1065,10 +1065,10 @@ flowchart TB
     actionGroup -->|"SMTP (alert email to the Visma GSOC channel)"| gsoc
 
     integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
-    workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>stores the results of the scorecards for a trigger (013)"]
+    workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)"]
     integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
     githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
-    workflowCallbackApi["Workflow report route (006)<br/>POST /v1/workflow-callbacks<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
+    workflowCallbackApi["Workflow report routes (006, 007)<br/>POST /v1/workflow-callbacks and /logs<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
     admin(["Administrator (human)<br/>organization administrator role"])
     admin -->|"HTTPS (browser redirect): installs the App and comes back with state, code and installation_id"| githubApp
     integrationsApi -->|"outbound HTTPS: exchanges the code, reads the installations and the membership of the person"| githubApp

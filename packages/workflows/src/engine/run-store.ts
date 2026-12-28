@@ -10,6 +10,8 @@ import { withTenantTransaction } from '@tayzu/db';
 import type { Asks } from '../definition/nodes.js';
 import type { WorkflowDefinition } from '../definition/parse.js';
 import type { Pool, PoolClient } from '../persistence/database.js';
+import type { LogLine } from '../logs/lines.js';
+import { insertLog, saveLinks } from '../persistence/logs-repository.js';
 import type { NodeState } from '../persistence/runs-repository.js';
 import type { TriggerType } from '../persistence/workflows-repository.js';
 import type { RunRef, TakenRun } from '../queue/run-queue.js';
@@ -67,6 +69,10 @@ export interface NodeChange {
   readonly request?: unknown;
   readonly deadline?: Date;
   readonly asks?: Asks;
+  readonly links?: readonly string[];
+  readonly receivedLinks?: readonly string[];
+  /** Of Tayzu. */
+  readonly lines?: readonly LogLine[];
 }
 
 /** One try of a node (007 design D2). */
@@ -294,6 +300,12 @@ export function createRunStore({ pool, now }: RunStoreOptions): RunStore {
         json(change.asks),
       ],
     );
+    const { links: own, receivedLinks: received = [], lines = [] } = change;
+    await saveLinks(client, tenantId, change.nodeRunId, { ...(own && { own }), received });
+    if (lines.length > 0) {
+      const content = { source: 'tayzu', lines } as const;
+      await insertLog(client, tenantId, change.nodeRunId, { content, shown: true });
+    }
   }
 
   return {

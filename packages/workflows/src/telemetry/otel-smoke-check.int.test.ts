@@ -31,7 +31,9 @@ import {
   webhook,
   type Json,
 } from '../definition/__fixtures__/definition.js';
+import { storeLogs } from '../callbacks/store-logs.js';
 import { before, chain, entity, gate, minutes } from '../engine/__fixtures__/engine-world.js';
+import { logsOf, waitingStep } from '../logs/__fixtures__/stored-logs.js';
 import { answer, HOST } from '../nodes/__fixtures__/receiver.js';
 import {
   type ReceivedAnswer,
@@ -596,7 +598,18 @@ it('all of it together: every signal of the worker and of an answer, and no othe
   const refused = await world.queued(chain(webhook('hook')));
   const broken = await world.queued(chain(entity('write')));
   const asked = await world.queued(asking());
+  // The lines of a job (007 task 5.3): some are shown, and those of a secret that is gone are not.
+  const missing = { headers: { Authorization: '{{ .secrets.GONE }}' } };
+  const jobs = [
+    { step: await waitingStep(world.db), source: 'receiver' },
+    { step: await waitingStep(world.db, { config: missing }), source: 'tayzu' },
+  ];
+  for (const { step } of jobs) {
+    const logs = [{ level: 'INFO' as const, message: MARKER }];
+    await storeLogs(world.db.app, step.claims, { logs, links: [`https://${HOST}/${MARKER}`] });
+  }
   const { stop } = await world.start({
+    intervals: { logsMs: 40 },
     entities: brokenFor(broken.tenantId),
     send: world.sendsTo(PRIVATE_ADDRESS),
   });
@@ -605,6 +618,13 @@ it('all of it together: every signal of the worker and of an answer, and no othe
   await reaches(asked.runId, 'waiting');
   await answerTwice(asked);
   await reaches(asked.runId, 'succeeded');
+  for (const { step, source } of jobs) {
+    await eventually(async () => {
+      expect(await logsOf(world.db, step.nodeRunId)).toMatchObject([
+        { shown: true, content: { source } },
+      ]);
+    });
+  }
 
   const ofApi =
     /^catalog\.security\.workflow_(?!address_refused|input_answered)|^workflows\.callback_rejected$/;
@@ -621,6 +641,7 @@ it('all of it together: every signal of the worker and of an answer, and no othe
   });
   await stop();
   await expectOnlyDeclared();
+  expect(await exportedText()).not.toContain(MARKER);
 });
 
 describe('no value of a tenant reaches a signal (10.3)', () => {

@@ -15,13 +15,15 @@ export const attributeKeys = {
   triggerType: 'tayzu.workflow.trigger_type',
   nodeType: 'tayzu.workflow.node_type',
   outcome: 'tayzu.workflow.outcome',
+  logOutcome: 'tayzu.workflows.log.outcome',
   reason: 'tayzu.workflow.reason',
   queue: 'tayzu.workflow.queue',
   count: 'tayzu.workflow.count',
 } as const;
 
 const { tenantId, actorType, actorId } = sharedAttributeKeys;
-const { runId, nodeRunId, triggerType, nodeType, outcome, reason, queue, count } = attributeKeys;
+const { runId, nodeRunId, triggerType, nodeType, outcome, logOutcome, reason, queue, count } =
+  attributeKeys;
 
 export interface SpanContract {
   readonly name: string;
@@ -48,6 +50,8 @@ export const SPANS: readonly SpanContract[] = [
     'getRun',
     'cancelRun',
     'retryRun',
+    'listRunLogs',
+    'listEntityRuns',
   ].map((name) => operation(`workflows.${name}`)),
   ...['list', 'set', 'delete', 'rotateSigningKey'].map((name) =>
     operation(`workflowSecrets.${name}`),
@@ -61,6 +65,7 @@ export const SPANS: readonly SpanContract[] = [
   { name: 'workflows.node', kind: 'worker', requiredAttributes: [nodeType, outcome] },
   { name: 'workflows.events', kind: 'worker', requiredAttributes: [tenantId, outcome] },
   { name: 'workflows.conclude', kind: 'worker', requiredAttributes: [tenantId, outcome] },
+  { name: 'workflows.logs', kind: 'worker', requiredAttributes: [tenantId, outcome] },
   { name: 'workflows.callback', kind: 'callback', requiredAttributes: [outcome] },
 ];
 
@@ -104,6 +109,12 @@ export const METRICS: readonly MetricContract[] = [
     attributes: [outcome],
   },
   {
+    name: 'tayzu.workflows.log.lines',
+    instrumentType: 'counter',
+    unit: '{line}',
+    attributes: [logOutcome],
+  },
+  {
     name: 'tayzu.workflows.responses',
     instrumentType: 'counter',
     unit: '{response}',
@@ -143,5 +154,6 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
   },
   { name: 'workflows.events_skipped', severity: 'WARN', attributes: [tenantId, count] },
   { name: 'workflows.chain_too_long', severity: 'WARN', attributes: [tenantId, count] },
+  { name: 'workflows.logs_dropped', severity: 'WARN', attributes: [tenantId, reason, count] },
   { name: 'workflows.internal_error', severity: 'ERROR', attributes: ['exception.type'] },
 ];
