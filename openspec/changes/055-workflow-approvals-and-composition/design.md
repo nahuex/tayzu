@@ -228,3 +228,4 @@ None.
 | Q8 | The size of the answers | 200 KiB for all of a node. They are in its output, that has a limit of 256 KiB, and an answer cannot be taken and then lost. |
 | Q9 | Enter in the form of an answer | It sends nothing: each button says something else, so one has to be chosen. |
 | Q10 | The security review of the code | One finding was high: somebody could launch with an agent of theirs and approve it, with no warning. Now it says that nobody knows who asked for it. Also: 500 runs that wait for each launcher, a conclusion that fails does not hold back the others, emails in any case in a policy, and an owner that is not one team matches no rule. |
+| Q11 | Checkpoint 2 | Approved by the human on 2026-12-28, with the risk of T3 mitigated and not closed |
