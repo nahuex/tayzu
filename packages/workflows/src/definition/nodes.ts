@@ -56,6 +56,12 @@ export const ENTITY_EVENTS = [
   'ENTITY_DELETED',
   'ANY_ENTITY_CHANGE',
 ] as const;
+/**
+ * The results of the rules of the scorecards, as Port names them (013 design D1). It is not a blueprint:
+ * only this trigger knows it.
+ */
+export const RULE_RESULT = '_rule_result';
+const RULE_RESULT_EVENTS: readonly string[] = ['ENTITY_UPDATED', 'ANY_ENTITY_CHANGE'];
 export const WEBHOOK_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 
 const ON_FAILURE = ['terminate', 'continue'] as const;
@@ -219,15 +225,19 @@ function readEventTrigger(value: unknown, path: string): EventTriggerConfig {
     'type',
     'blueprintIdentifier',
   ]);
+  const eventType = readChoice(type, `${path}/event/type`, ENTITY_EVENTS);
+  const isAboutRules = blueprintIdentifier === RULE_RESULT;
+  if (isAboutRules && !RULE_RESULT_EVENTS.includes(eventType)) {
+    refuse(`${path}/event/type`, 'The result of a rule only changes: use ENTITY_UPDATED');
+  }
   return {
     type: 'EVENT_TRIGGER',
     published: readBoolean(published, `${path}/published`, true),
     event: {
-      type: readChoice(type, `${path}/event/type`, ENTITY_EVENTS),
-      blueprintIdentifier: readOwnBlueprint(
-        blueprintIdentifier,
-        `${path}/event/blueprintIdentifier`,
-      ),
+      type: eventType,
+      blueprintIdentifier: isAboutRules
+        ? RULE_RESULT
+        : readOwnBlueprint(blueprintIdentifier, `${path}/event/blueprintIdentifier`),
     },
     ...(condition !== undefined && {
       condition: readEventCondition(condition, `${path}/condition`),

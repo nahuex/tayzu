@@ -115,7 +115,7 @@ const isAboutRelation = (condition: unknown): boolean =>
   isRecord(condition) && ('relation' in condition || condition['property'] === '$team');
 
 /** Before the shape, which can still be wrong. */
-function checkLimits(document: unknown, limits: Limits): void {
+export function checkScorecardLimits(document: unknown, limits: Limits): void {
   const json = JSON.stringify(document) as string | undefined;
   if (json !== undefined && Buffer.byteLength(json) > limits.maxBytes) exceeded('maxBytes');
   if (listAt(document, 'levels').length > limits.maxLevels) exceeded('maxLevels');
@@ -252,7 +252,7 @@ export function parseScorecard(
 ): ScorecardDefinition {
   // The depth comes first: `JSON.stringify` exhausts the stack on deep nesting.
   const document = parseSafeInput(input, { maxDepth: limits.object.maxNestingDepth });
-  checkLimits(document, limits.scorecard);
+  checkScorecardLimits(document, limits.scorecard);
   const { identifier, title, filter, levels, rules } = parseObject(document, '', [
     'identifier',
     'title',

@@ -8,9 +8,9 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 2. The definitions
 
-- [ ] 2.1 The parser of a group (D4). Verify: the two shapes, both at once, the limits first, each refusal, the identifiers
+- [x] 2.1 The parser of a group (D4). Verify: the two shapes, both at once, the limits first, each refusal, the identifiers
       of its scorecards, a system blueprint, and the unsafe keys.
-- [ ] 2.2 The trigger on `_rule_result` (D1). Verify: Port's example, the two types that are refused, and another name with
+- [x] 2.2 The trigger on `_rule_result` (D1). Verify: Port's example, the two types that are refused, and another name with
       `_`.
 
 ### 3. The base

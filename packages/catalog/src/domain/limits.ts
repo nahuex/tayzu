@@ -69,6 +69,7 @@ export interface CatalogLimits {
     /** In one question about the levels of many. */
     maxEntities: number;
   };
+  scorecardGroup: { maxPerTenant: number; maxBlueprints: number; maxBytes: number };
   /** 053 design D4: the teams of one person, and of one organization. */
   team: { teamsPerUser: number; teamsPerTenant: number };
 }
@@ -122,6 +123,7 @@ export const defaultCatalogLimits: CatalogLimits = {
     maxPageSize: 100,
     maxEntities: 100,
   },
+  scorecardGroup: { maxPerTenant: 50, maxBlueprints: 20, maxBytes: 256 * KIB },
   team: { teamsPerUser: 50, teamsPerTenant: 500 },
 };
 
