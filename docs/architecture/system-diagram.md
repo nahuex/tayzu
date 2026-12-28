@@ -94,7 +94,7 @@ flowchart TB
                 meApi["Session state route (003)<br/>GET /v1/me<br/>session cookie only, uniform 401, per-principal rate limit"]
                 integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
                 githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
-                workflowsApi["Workflow routes (006)<br/>12 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
+                workflowsApi["Workflow routes (006)<br/>14 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-inputs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
                 workflowCallbackApi["Workflow report route (006)<br/>POST /v1/workflow-callbacks<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
                 webRoutesApi["Web app routes (003)<br/>mounted only when WEB_DIST_DIR is set<br/>GET /assets/* (hashed, immutable) · root build files<br/>SPA fallback: index.html for / and every app page"]
             end
@@ -276,7 +276,7 @@ flowchart TB
     integrationsWorker -->|"OTLP/HTTP over HTTPS (traces, metrics, logs), OTEL_EXPORTER_OTLP_ENDPOINT set by 046"| otelCollector
     deployWorkflow -->|"HTTPS (Azure Resource Manager, OIDC): az containerapp update of the integrations worker by @sha256 digest"| integrationsWorker
     admin -->|"HTTPS (browser, session cookie, step-up): writes workflows and their secrets, reads every run"| workflowsApi
-    user -->|"HTTPS (browser, session cookie): launches a workflow and reads their runs"| workflowsApi
+    user -->|"HTTPS (browser, session cookie): launches a workflow, answers the steps that ask them, and reads their runs"| workflowsApi
     agent -->|"HTTPS (Bearer machine access token): launches a workflow and reads its runs"| workflowsApi
     workflowsApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): workflows, runs and locked secrets of one tenant"| pg
     workflowCallbackApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): stores one report of one run"| pg
@@ -466,12 +466,12 @@ flowchart TB
     user -->|"DNS protocol (public resolution of the custom domain to the Front Door endpoint)"| azureDns
 
     integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
-    workflowsApi["Workflow routes (006)<br/>12 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
+    workflowsApi["Workflow routes (006)<br/>14 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-inputs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
     githubApp(["GitHub (004)<br/>api.github.com and github.com<br/>one read-only GitHub App of Tayzu per environment"])
     admin -->|"HTTPS (browser, session cookie, step-up): connects GitHub, changes the mapping, asks for a sync, disconnects"| integrationsApi
     admin -->|"HTTPS (browser redirect): installs the App and comes back with state, code and installation_id"| githubApp
     admin -->|"HTTPS (browser, session cookie, step-up): writes workflows and their secrets, reads every run"| workflowsApi
-    user -->|"HTTPS (browser, session cookie): launches a workflow and reads their runs"| workflowsApi
+    user -->|"HTTPS (browser, session cookie): launches a workflow, answers the steps that ask them, and reads their runs"| workflowsApi
     agent -->|"HTTPS (Bearer machine access token): launches a workflow and reads its runs"| workflowsApi
 
     classDef current fill:#e8f1fb,stroke:#1f5f99,stroke-width:2px,color:#0b2540
@@ -628,7 +628,7 @@ flowchart TB
         webRoutesApi["Web app routes (003)<br/>mounted only when WEB_DIST_DIR is set<br/>GET /assets/* (hashed, immutable) · root build files<br/>SPA fallback: index.html for / and every app page"]
         integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
         githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
-        workflowsApi["Workflow routes (006)<br/>12 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
+        workflowsApi["Workflow routes (006)<br/>14 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-inputs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
         workflowCallbackApi["Workflow report route (006)<br/>POST /v1/workflow-callbacks<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
         integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
         cerbosIntegrations["Cerbos sidecar of the integrations worker<br/>own container, loopback only"]
@@ -768,7 +768,7 @@ flowchart TB
     integrationsWorker -->|"outbound HTTPS (api.github.com, token of the installation): reads repositories, pull requests and teams"| githubApp
     deployWorkflow -->|"HTTPS (Azure Resource Manager, OIDC): az containerapp update of the integrations worker by @sha256 digest"| integrationsWorker
     admin -->|"HTTPS (browser, session cookie, step-up): writes workflows and their secrets, reads every run"| workflowsApi
-    user -->|"HTTPS (browser, session cookie): launches a workflow and reads their runs"| workflowsApi
+    user -->|"HTTPS (browser, session cookie): launches a workflow, answers the steps that ask them, and reads their runs"| workflowsApi
     agent -->|"HTTPS (Bearer machine access token): launches a workflow and reads its runs"| workflowsApi
     workflowsApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): workflows, runs and locked secrets of one tenant"| pg
     workflowCallbackApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): stores one report of one run"| pg
@@ -860,7 +860,7 @@ flowchart TB
     workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations"]
     integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
     githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
-    workflowsApi["Workflow routes (006)<br/>12 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
+    workflowsApi["Workflow routes (006)<br/>14 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-inputs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
     workflowCallbackApi["Workflow report route (006)<br/>POST /v1/workflow-callbacks<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
     integrationsApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): integrations and runs of one tenant"| pg
     githubWebhookApi -->|"PostgreSQL wire protocol over TLS (role tayzu_app): inserts into integration_event, reads nothing"| pg
@@ -1270,7 +1270,7 @@ category, authentication, authorization) is in
 | `Session state route` (003)          | End user (browser session)             | Session cookie only: a bearer token is no session, and every rejection is the `/v1/*` catch-all's uniform `401`. No Cerbos check: it returns the caller's own session state, read from the session, never from the path, query or body. Per-principal rate limit.                                                                            |
 | `Integration routes` (004)           | Administrator (browser session)        | As the `/v1 catalog API`, then Cerbos on the kind `integration`, for administrators only. Connecting, changing a mapping and disconnecting need a fresh step-up.                                                                                                                                                                             |
 | `GitHub webhook` (004)               | GitHub (no session)                    | The HMAC-SHA256 signature over the raw body, checked in constant time before the body is parsed. Budgets for each address and installation. `404` without the GitHub App. It stores ids, never the body.                                                                                                                                     |
-| `Workflow routes` (006)              | End user, Administrator, AI agent      | As the `/v1 catalog API`, then Cerbos on the kinds `workflow`, `workflow_run` and `workflow_secret`. Only administrators write a workflow or a secret, with a fresh step-up. A member launches what its permissions allow.                                                                                                                   |
+| `Workflow routes` (006)              | End user, Administrator, AI agent      | As the `/v1 catalog API`, then Cerbos on the kinds `workflow`, `workflow_run`, `workflow_input` and `workflow_secret`. Only a person that a step names answers it, and never who caused the run (055). Only administrators write a workflow or a secret, with a fresh step-up. A member launches what its permissions allow.                 |
 | `Workflow report route` (006)        | System of a customer (no session)      | A token for one node of one run, signed with HMAC-SHA256 and checked in constant time before the body is parsed. The tenant comes from the token. Budget for each address, 256 KiB, one report.                                                                                                                                              |
 | `Public reset request route` (044)   | End user (unauthenticated)             | None, by design. Mounted only when `MOUNT_IDENTITY_ROUTES=true`. CSRF header and `Origin` allowlist, recipient, IP and global caps, one uniform `200` with a minimum response time.                                                                                                                                                          |
 | `Public reset confirm route` (044)   | End user (unauthenticated)             | The reset token in the body is the credential, plus the second factor when the user has one. Mounted only when `MOUNT_IDENTITY_ROUTES=true`. CSRF header and `Origin` allowlist, one uniform `404` for every token or account refusal.                                                                                                       |

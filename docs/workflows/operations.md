@@ -8,7 +8,7 @@ What each state means, what to do, and what alerts.
 | ---------------- | ----------- | ------------------------------------------------------------------------ |
 | Waiting to start | `queued`    | No worker took it yet, or it goes on after a report                      |
 | Running          | `running`   | A worker is doing it                                                     |
-| Waiting          | `waiting`   | Only reports from other systems are missing. It holds no worker          |
+| Waiting          | `waiting`   | Only people, reports or other runs are missing. It holds no worker       |
 | Completed        | `succeeded` | Nothing is left to do. A node with `onFailure: continue` can have failed |
 | Not completed    | `failed`    | A node ended it. `reason` and `failedNode` say why                       |
 
@@ -42,6 +42,17 @@ Of an entity:
 | `entity_conflict`     | Somebody kept changing it at the same time. Launch it again        |
 | `entity_forbidden`    | The policies do not let the workflow write it                      |
 
+Of an approval, or of another workflow:
+
+| Code                     | What to do                                                                                         |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| `timeout`                | Nobody answered, no report came, or the other run did not end in time. That one goes on            |
+| `workflow_not_available` | The other workflow was unpublished, or its trigger has another name                                |
+| `input_invalid`          | The values do not fit the inputs of the other workflow, or an entity that they name does not exist |
+| `workflow_failed`        | The other run failed. Its page says why                                                            |
+| `queue_full`             | 1,000 runs waited to start, or 5,000 waited for something                                          |
+| `run_ended`              | Another node ended the run while this one waited                                                   |
+
 Of the workflow:
 
 | Code                                      | What to do                                                                                               |
@@ -64,12 +75,25 @@ each of another organization, and the rest wait with their time intact. With eig
 asked for all of it, the process reached about 500 MB (measured in the change `006`), and the
 container has 1 GiB. Give it more memory before you raise `EVALUATIONS_AT_ONCE`.
 
+## When an approval does not arrive
+
+1. Does the page of the run name them, by a role, a team or their email? It keeps who could
+   answer when the wait started, and not what the workflow says now.
+2. Did they cause the run? Then they do not see it, also as an administrator. The page of the
+   run says when nobody knows who caused it.
+3. Are they somebody with a session? An agent cannot answer.
+
+Nobody can answer for somebody else. If nobody is left who can, wait for its time, or correct
+the workflow and launch it again.
+
 ## When an event starts nothing
 
 1. Is the trigger published? The events before that moment do not count.
 2. Does the page of the workflow show a problem? A `condition` that fails counts as not
    met. It says too how many events were skipped for being older than 24 hours.
-3. Does the organization have 1,000 runs waiting? The events wait until there is room.
+3. Does the organization have 1,000 runs waiting to start, or 5,000 waiting for something?
+   The events wait until there is room. A run that follows another one waits too, and the page
+   of its workflow shows `queue_full`.
 
 ## Alerts
 
@@ -92,18 +116,19 @@ restarts it.
 ## To stop a workflow
 
 Set `"published": false` in its triggers and save. What already started goes on. A
-workflow with a run that has not ended cannot be deleted.
+workflow with a run that has not ended cannot be deleted, and one that another one runs or
+follows cannot either.
 
 To stop them all, stop `tayzu-workflows-worker`. Everything waits.
 
 ## Telemetry
 
-| Kind          | Names                                                                                                                                       |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Spans         | `workflows.<operation>`, `workflowSecrets.<operation>`, `workflows.run.execute`, `workflows.node`, `workflows.events`, `workflows.callback` |
-| Metrics       | `tayzu.workflows.runs`, `.run.duration`, `.nodes`, `.queue.age`, `.webhook.requests`                                                        |
-| Logs          | `workflows.run_failed`, `workflows.events_skipped`, `workflows.chain_too_long`, `workflows.callback_rejected`, `workflows.internal_error`   |
-| Security logs | `catalog.security.workflow_changed`, `_deleted`, `_launched`, `_secret_set`, `_secret_deleted`, `_signing_key_rotated`, `_address_refused`  |
+| Kind          | Names                                                                                                                                                                                           |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Spans         | `workflows.<operation>`, `workflowInputs.<operation>`, `workflowSecrets.<operation>`, `workflows.run.execute`, `workflows.conclude`, `workflows.node`, `workflows.events`, `workflows.callback` |
+| Metrics       | `tayzu.workflows.runs`, `.run.duration`, `.nodes`, `.queue.age`, `.webhook.requests`, `.responses`                                                                                              |
+| Logs          | `workflows.run_failed`, `workflows.events_skipped`, `workflows.chain_too_long`, `workflows.callback_rejected`, `workflows.internal_error`                                                       |
+| Security logs | `catalog.security.workflow_changed`, `_deleted`, `_launched`, `_input_answered`, `_secret_set`, `_secret_deleted`, `_signing_key_rotated`, `_address_refused`                                   |
 
 `tayzu.workflows.webhook.requests` has the class of the status (`2xx`), or
 `refused_address`, `timeout`, `network` or `too_large`. A run keeps the trace of who

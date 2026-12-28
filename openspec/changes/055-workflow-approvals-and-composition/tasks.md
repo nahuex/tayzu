@@ -63,7 +63,7 @@ Scenario names in quotes refer to `specs/<capability>/spec.md` of this change. *
 
 ### 8. Close
 
-- [ ] 8.1 _(setup)_ The documents: an ADR on who can answer, the guide of the workflows, the runbook, the diagram and the
+- [x] 8.1 _(setup)_ The documents: an ADR on who can answer, the guide of the workflows, the runbook, the diagram and the
       `CLAUDE.md` of the package. Verify: markdownlint.
 - [ ] 8.2 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
 - [ ] 8.3 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.

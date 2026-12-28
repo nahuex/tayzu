@@ -10,7 +10,7 @@ and goes on. The interface is `NodeExecutor`, in
 | Part         | What it does                                                                                                                 |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------- |
 | `repeatable` | Whether it can execute again when its worker died in the middle. With `false`, it ends with `interrupted`                    |
-| `start`      | Does the work. It gives `succeeded` or `failed` with an output, or `waiting` with a `deadline`                               |
+| `start`      | Does the work. It gives `succeeded` or `failed` with an output, or `waiting` with a `deadline` and what it `asks`            |
 | `resume`     | Only when it can wait. The engine calls it when a report arrived or the time ended, perhaps in another worker and days later |
 
 `NodeContext` has the run, the id of this node's run, `evaluate` for its expressions, and
