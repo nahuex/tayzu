@@ -141,7 +141,7 @@ curl --request POST "$CALLBACK_URL/logs" \
 ```
 
 - `level` is `DEBUG`, `INFO`, `WARN` or `ERROR`. Without it, `INFO`.
-- From 1 to 100 lines in each request, or only `links`. Each line has up to 4,096 characters.
+- From 1 to 100 lines in each request, or only `links`, which are addresses with `https`. Each line has up to 4,096 characters.
 - A step keeps 2,000 lines or 1 MiB of what it gets. After that the answer is `409` with
   `WORKFLOW_LOG_FULL`, and the step goes on: a job can ignore it.
 - The other answers are the ones of the report. The limit of requests is another one, so the
@@ -160,7 +160,8 @@ When somebody tries a run again and nobody knows if the last request arrived, or
 still working, the new one has **the same `webhook-id`**. A receiver that remembers the ids can
 answer `200` and do nothing: the token that it already has is still good for the report.
 
-After an answer that was an error, or a report with `FAILED`, the id is another one and the old
+After an answer that was an error, a report with `FAILED`, or a secret that was changed while
+the step waited, the id is another one and the old
 token is not good any more. The work has to be done again.
 
 `.workflowNodeRun.attempt` says which try it is, from 1.
@@ -176,7 +177,10 @@ KiB. A webhook uses it with `{{ .secrets.NAME }}` in its path, its headers or it
   value as it is, as JSON writes it, in an address and in base64. A receiver that changes it
   in another way can still show it.
 - If you replace or delete a secret while a step waits, Tayzu cannot hide the old value. The
-  step fails with `secret_changed` or `secret_not_found`, and its lines are deleted.
+  step fails with `secret_changed` or `secret_not_found`, and its lines are deleted. Change a
+  secret when nothing that uses it is running.
+- The secrets of a step can have up to 500 lines in total, such as those of a private key. With
+  more, Tayzu stores `***` in the place of the whole answer, report and lines.
 - Prefer a secret that can do only what the workflow needs, and that expires.
 
 ## Where a request can go

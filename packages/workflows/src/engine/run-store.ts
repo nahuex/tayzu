@@ -206,15 +206,8 @@ async function openTry(client: PoolClient, { tenantId, id }: RunRef, node: strin
     [tenantId, id, node],
   );
   const [last] = tries;
-  if (last?.state === 'started' || last?.state === 'waiting') {
-    // One that sent its request started then: its secrets can be others now.
-    await client.query(
-      `update workflow_node_run set started_at = now()
-       where tenant_id = $1 and id = $2 and state = 'started' and reported_at is null`,
-      [tenantId, last.id],
-    );
-    return last;
-  }
+  // It keeps its start: its request went out after it, with the secrets of that moment.
+  if (last?.state === 'started' || last?.state === 'waiting') return last;
   const webhookId = last && repeatsRequest(last.reason) ? (last.webhook_id ?? last.id) : null;
   const { rows } = await client.query<Try>(
     `insert into workflow_node_run (id, tenant_id, run_id, node, attempt, state, webhook_id,

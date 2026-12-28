@@ -64,7 +64,7 @@ Of a request:
 | `reported_failure`   | The receiver reported `FAILED`. Its output says why                                                                                       |
 | `interrupted`        | The worker stopped while the request was going out. Look in the other system if it arrived before you try it again                        |
 | `secret_not_found`   | The secret was deleted after the save                                                                                                     |
-| `secret_changed`     | The secret was changed while the step waited, so it could not be hidden in the report. Try it again                                       |
+| `secret_changed`     | The secret was changed while the step waited, so it could not be hidden in the report. Try it again: the job gets a new request           |
 | `secret_not_opened`  | The secret was locked with a key that the worker does not have. See [Keys of the workflows](../security/secrets.md#keys-of-the-workflows) |
 
 Of an entity:

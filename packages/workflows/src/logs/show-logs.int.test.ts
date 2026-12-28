@@ -240,6 +240,20 @@ it('one organization that fails: the others go on, and its lines wait for the ne
   expect(await logsOf(db, broken.nodeRunId)).toEqual(shown);
 });
 
+it('leaves the rest of an organization for later when its turn is long', async () => {
+  const { claims, nodeRunId } = await waitingStep(db);
+  for (const line of ['1', '2', '3']) await storeLogs(db.app, claims, says(line));
+  const secrets = realSecrets();
+  const round = createShowLogs({ pool: db.app, workerPool: db.workers[0], secrets, turnMs: 0 });
+  const options = { signal: new AbortController().signal, onError: () => expect.unreachable() };
+
+  expect(await round(options)).toBe(true);
+  expect((await logsOf(db, nodeRunId)).map(({ shown }) => shown)).toEqual([true, false, false]);
+
+  while (await round(options));
+  expect((await logsOf(db, nodeRunId)).map(({ shown }) => shown)).toEqual([true, true, true]);
+});
+
 it('two workers at once show each row once', async () => {
   const steps = [await stepWithSecret(), await stepWithSecret()];
   for (const { claims } of steps) {

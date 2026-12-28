@@ -28,7 +28,7 @@ export function joinCause({ causedBy, causeUnknown }: Cause, others: readonly Ac
   const before = causedBy ?? [];
   return {
     causedBy: [...before, ...others.filter((other) => !before.some((one) => isSame(one, other)))],
-    causeUnknown: causeUnknown || isCauseUnknown(causedBy),
+    causeUnknown: causeUnknown || isCauseUnknown(causedBy) || isCauseUnknown(others),
   };
 }
 

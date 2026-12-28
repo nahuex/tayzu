@@ -135,7 +135,8 @@ export interface ShownLogRow extends LogPosition {
 
 /**
  * In the order in which they arrived. It stops at the first one that waits for the worker: a page
- * that went past it would never have it.
+ * that went past it would never have it. The limit is in lines, and there is one row more when there
+ * is another page. One with only links counts as a line.
  */
 export async function selectShownLogs(
   client: PoolClient,
@@ -150,13 +151,20 @@ export async function selectShownLogs(
        from workflow_node_run n
        join workflow_node_log l on l.tenant_id = n.tenant_id and l.node_run_id = n.id
        where n.tenant_id = $1 and n.run_id = $2
+     ), page as (
+       select * from logs
+       where shown and micros < coalesce((select min(micros) from logs where not shown), 'infinity'::float8)
+         and ($3::bigint is null or (micros, node_run_id, seq) > ($3, $4::uuid, $5::int))
+       order by micros, node_run_id, seq limit $6 + 1
+     ), counted as (
+       select *, sum(greatest(jsonb_array_length(content -> 'lines'), 1))
+         over (order by micros, node_run_id, seq rows unbounded preceding exclude current row) as before
+       from page
      )
      select node, attempt, received_at, content, node_run_id as "nodeRunId", seq,
        micros::text as micros
-     from logs
-     where shown and micros < coalesce((select min(micros) from logs where not shown), 'infinity'::float8)
-       and ($3::bigint is null or (micros, node_run_id, seq) > ($3, $4::uuid, $5::int))
-     order by logs.micros, node_run_id, seq limit $6`,
+     from counted where coalesce(before, 0) <= $6
+     order by counted.micros, node_run_id, seq`,
     [tenantId, runId, after?.micros, after?.nodeRunId, after?.seq, limit],
   );
   return rows;

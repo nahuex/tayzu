@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { maskLines, maskSecrets } from './mask.js';
+import { maskLines, maskSecrets, unmasked } from './mask.js';
 
 /** Each form of it is another text: quotes, a line, a space, and `+`, `/` and `=` in its base64. */
 const SECRET = 'k"y\\ ñ+/?>~? \n9 a&b';
@@ -145,5 +145,25 @@ describe('the lines of a receiver (007 task 5.3, design D4)', () => {
 
   it('does not look for the pieces of a short one', () => {
     expect(maskLines(['a pin', 'k is', 'pink'], ['pink'])).toEqual(['a pin', 'k is', '***']);
+  });
+});
+
+describe('a secret of many lines (007 design D4)', () => {
+  const lines = (count: number) =>
+    Array.from({ length: count }, (_, index) => `q${index.toString(36).padStart(3, '0')}`);
+
+  it('does not stop the worker with an answer of many values', () => {
+    const values = Array.from({ length: 125_000 }, () => 1);
+    const startedAt = performance.now();
+    expect(maskSecrets([...values, 'q007'], [lines(450).join('\n')])).toEqual([...values, '***']);
+    expect(performance.now() - startedAt).toBeLessThan(1_500);
+  });
+
+  it('with more than 500 lines hides everything', () => {
+    const secret = lines(501).join('\n');
+    expect(maskSecrets({ a: [1, 'text'] }, [secret])).toBe('***');
+    expect(maskLines(['one', 'two'], [secret])).toEqual(['***', '***']);
+    expect(unmasked(['https://ci.example.com/'], [secret])).toEqual([]);
+    expect(maskLines(['one'], [lines(500).join('\n')])).toEqual(['one']);
   });
 });

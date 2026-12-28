@@ -382,6 +382,7 @@ describe('6.4 the synchronous webhook', () => {
     const started = await start(chain(webhook('hook'), webhook('next')));
     const dying = started.work(0);
     await Promise.race([held.reached, dying]);
+    const sent = (await started.stored()).nodes['hook']?.started_at;
 
     world.loseTheLease();
     await started.work(1);
@@ -389,6 +390,9 @@ describe('6.4 the synchronous webhook', () => {
     held.open();
     await dying;
 
+    // A secret that is changed in between was not the one of the request (007 design D4).
+    expect(sent).toBeInstanceOf(Date);
+    expect(ended.nodes['hook']?.started_at).toEqual(sent);
     const reason = 'interrupted';
     expect(ended.run).toMatchObject({ state: 'failed', reason, failed_node: 'hook' });
     expect(ended.nodes['hook']).toMatchObject({ state: 'failed', reason });

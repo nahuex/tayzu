@@ -455,6 +455,7 @@ describe('the `webhook-id` and the number of the try (4.3)', () => {
     ['timeout', true],
     ['http_status', false],
     ['reported_failure', false],
+    ['secret_changed', false],
   ])('after %s the new request has the same id: %s', async (reason, isSame) => {
     const { runId, tenantId, ...target } = await world.queued(
       chain(webhook('hook', { ...HOOK, ...ASYNC })),

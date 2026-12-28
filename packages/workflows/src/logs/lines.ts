@@ -25,8 +25,8 @@ export interface LogContent {
 /** Only `https`, and nobody's user or password. */
 export function isLink(value: unknown): value is string {
   if (typeof value !== 'string' || value.length > MAX_LINK_LENGTH) return false;
-  // The browser takes away these characters, so the address would be another one.
-  if (/[\s\p{Cc}]/u.test(value) || !URL.canParse(value)) return false;
+  // The browser takes away some of these characters, and others hide or turn round what is there.
+  if (/[\s\p{Cc}\p{Cf}]/u.test(value) || !URL.canParse(value)) return false;
   const { protocol, username, password } = new URL(value);
   return protocol === 'https:' && username === '' && password === '';
 }

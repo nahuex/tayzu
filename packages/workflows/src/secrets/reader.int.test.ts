@@ -18,6 +18,7 @@ import {
 } from '../../../catalog/src/service/__fixtures__/blueprint-test-helpers.js';
 import { NodeFailure } from '../engine/node-executor.js';
 import type { PoolClient } from '../persistence/database.js';
+import { saveSecret } from '../persistence/secrets-repository.js';
 import type { SecretRow } from '../service/__fixtures__/workflow-world.js';
 import { vaultPair } from './__fixtures__/keys.js';
 import { createSecretReader } from './reader.js';
@@ -314,5 +315,37 @@ describe('Another key of the environment', () => {
       );
       expect(await rowAt(secret(tenantId))).toBeUndefined();
     });
+  });
+});
+
+describe('a secret that is replaced while a step starts (007 design D4)', () => {
+  it('waits for the new value, and says that a request before it had another one', async () => {
+    const tenantId = randomTenantId();
+    const place = secret(tenantId);
+    await store(place, 'the old value of it', newPublic);
+    const client = await owner.connect();
+    try {
+      await client.query('begin');
+      // The transaction has its time here, and somebody makes it wait.
+      await client.query('select now()');
+      const { rows } = await owner.query<{ since: Date }>('select clock_timestamp() as since');
+      const [{ since } = { since: new Date() }] = rows;
+      await saveSecret(client, place, lockSecret(place, VALUE, newPublic), {
+        type: 'user',
+        id: 'u-admin',
+      });
+      const opening = reader.open(tenantId, ['DEPLOY']);
+      const first = await Promise.race([
+        opening.then(() => 'opened'),
+        new Promise((resolve) => setTimeout(resolve, 300, 'waits')),
+      ]);
+      await client.query('commit');
+
+      expect(first).toBe('waits');
+      expect(await opening).toEqual(new Map([['DEPLOY', VALUE]]));
+      expect(await reasonOf(reader.open(tenantId, ['DEPLOY'], since))).toBe('secret_changed');
+    } finally {
+      client.release();
+    }
   });
 });

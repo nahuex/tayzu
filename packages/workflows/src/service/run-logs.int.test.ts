@@ -4,6 +4,7 @@
  */
 import { randomUUID } from 'node:crypto';
 
+import { withTenantTransaction } from '@tayzu/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 // Import order is load-bearing: it registers the telemetry before the instruments are created.
@@ -15,10 +16,17 @@ import {
   type LogLine,
   type WorkflowWorld,
 } from './__fixtures__/workflow-world.js';
+import {
+  connect,
+  databaseUrl,
+  endQuietly,
+} from '../../../catalog/src/service/__fixtures__/blueprint-test-helpers.js';
 import { ago, FLOW, flow, openManagedRuns, type ManagedRuns } from './__fixtures__/managed-runs.js';
 import type { Json } from '../definition/__fixtures__/definition.js';
+import { selectShownLogs } from '../persistence/logs-repository.js';
 
 const MAX_PAGE_LINES = 500;
+const pool = connect(databaseUrl()).$client;
 
 let world: WorkflowWorld;
 let managed: ManagedRuns;
@@ -29,6 +37,7 @@ beforeAll(async () => {
   await world.prepare();
 });
 afterAll(async () => {
+  await endQuietly(pool);
   await managed.close();
   await world.close();
 });
@@ -138,6 +147,28 @@ describe('reading the lines of a run (task 5.5)', () => {
     const later = await read(launcher, run, last.cursor);
     expect(messages(later.items)).toEqual(['later']);
     expect(await read(launcher, run, later.cursor)).toEqual({ ...later, items: [] });
+  });
+
+  it('requests with only links count too, and a page reads no more rows than it gives', async () => {
+    const { tenantId, launcher, run, hook } = await openRun();
+    for (let count = 0; count < 12; count += 1) {
+      const lines = numbered(`row-${String(count)}`, 100);
+      await managed.log(tenantId, hook, { at: ago(60_000 - count), lines });
+    }
+    const read500 = await withTenantTransaction(pool, { tenantId }, (client) =>
+      selectShownLogs(client, tenantId, run, { limit: MAX_PAGE_LINES }),
+    );
+    // One more, that says that there is another page.
+    expect(read500).toHaveLength(6);
+
+    for (let count = 0; count < MAX_PAGE_LINES + 1; count += 1) {
+      await managed.log(tenantId, hook, { at: ago(1_000), lines: [] });
+    }
+    let last = await read(launcher, run);
+    for (let count = 0; count < 2; count += 1) last = await read(launcher, run, last.cursor);
+    expect(last).toMatchObject({ items: { length: 200 }, hasMore: true });
+    last = await read(launcher, run, last.cursor);
+    expect(last).toMatchObject({ items: [], hasMore: false });
   });
 
   it('A line with a secret: nothing from the first hidden row on, until the worker shows it', async () => {

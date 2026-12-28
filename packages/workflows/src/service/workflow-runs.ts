@@ -301,12 +301,13 @@ export function defineRunOperations({
       const after = parseLogCursor(cursor);
       // The check of who may found none, or it is one of somebody else.
       if ((await selectRun(client, tenantId, run)) === undefined) throw runNotFound();
-      const page = { ...(after && { after }), limit: LOG_LINES + 1 };
+      const page = { ...(after && { after }), limit: LOG_LINES };
       const rows = await selectShownLogs(client, tenantId, run, page);
       const shown: ShownLogRow[] = [];
       let count = 0;
       for (const row of rows) {
-        count += row.content.lines.length;
+        // One with only links is something to read too.
+        count += Math.max(row.content.lines.length, 1);
         // Always one row, or the page would never go on.
         if (shown.length > 0 && count > LOG_LINES) break;
         shown.push(row);

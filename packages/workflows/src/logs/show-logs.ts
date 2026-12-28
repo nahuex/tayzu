@@ -24,6 +24,8 @@ import type { LogContent } from './lines.js';
 
 /** The rows of one organization in its turn. */
 const ROWS_AT_ONCE = 20;
+/** The others wait for it. */
+const TURN_MS = 5_000;
 
 export interface ShowLogsOptions {
   /** As `tayzu_app`. */
@@ -31,6 +33,7 @@ export interface ShowLogsOptions {
   /** As `tayzu_workflows`: which organizations have some. */
   readonly workerPool: Pool;
   readonly secrets: Pick<SecretReader, 'open'>;
+  readonly turnMs?: number;
 }
 
 /** True when there can be more. */
@@ -42,7 +45,12 @@ type Shown =
   | { readonly content: LogContent; readonly links: readonly []; readonly reason: string };
 
 /** One for each process: it knows whose turn is next. */
-export function createShowLogs({ pool, workerPool, secrets }: ShowLogsOptions): ShowLogs {
+export function createShowLogs({
+  pool,
+  workerPool,
+  secrets,
+  turnMs = TURN_MS,
+}: ShowLogsOptions): ShowLogs {
   const turns = createTurns();
 
   async function hide(tenantId: string, row: HiddenLogRow): Promise<Shown> {
@@ -74,16 +82,21 @@ export function createShowLogs({ pool, workerPool, secrets }: ShowLogsOptions): 
     return [...(await secrets.open(tenantId, names, since)).values()];
   }
 
-  /** How many rows it found. */
-  async function showSome(tenantId: string): Promise<number> {
+  /** True when it left some, or there can be more. */
+  async function showSome(tenantId: string): Promise<boolean> {
+    const startedAt = performance.now();
     const inTenant = { tenantId };
     const rows = await withTenantTransaction(pool, inTenant, (client) =>
       selectHiddenLogs(client, tenantId, ROWS_AT_ONCE),
     );
-    if (rows.length === 0) return 0;
+    if (rows.length === 0) return false;
+    let done = 0;
     await observeLogs(tenantId, async (tell) => {
       let outcome: 'shown' | 'dropped' = 'shown';
       for (const row of rows) {
+        // Always one, or it would never go on.
+        if (done > 0 && performance.now() - startedAt >= turnMs) break;
+        done += 1;
         const shown = await hide(tenantId, row);
         const isMine = await withTenantTransaction(pool, inTenant, async (client) => {
           if (!(await showLog(client, tenantId, row, shown.content))) return false;
@@ -100,7 +113,7 @@ export function createShowLogs({ pool, workerPool, secrets }: ShowLogsOptions): 
       }
       tell(outcome);
     });
-    return rows.length;
+    return done < rows.length || rows.length === ROWS_AT_ONCE;
   }
 
   return async (options) => {
@@ -108,7 +121,7 @@ export function createShowLogs({ pool, workerPool, secrets }: ShowLogsOptions): 
     const tenants = await selectTenantsWithHiddenLogs(workerPool, turns.past());
     await forEachTenant(tenants, options, async (tenantId) => {
       turns.took(tenantId);
-      if ((await showSome(tenantId)) === ROWS_AT_ONCE) hasMore = true;
+      if (await showSome(tenantId)) hasMore = true;
     });
     return hasMore;
   };

@@ -52,11 +52,11 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 - [x] 7.1 The routes and the contract, and the telemetry. Verify: the contract check, the smoke check, and a session, an
       agent and another tenant over HTTP.
-- [ ] 7.2 The page of a run: cancel, try again and run again (D9). Verify: each state, the two questions, the values that
+- [x] 7.2 The page of a run: cancel, try again and run again (D9). Verify: each state, the two questions, the values that
       do not fit, a conflict, and the focus.
-- [ ] 7.3 The lines, the links and the tries. Verify: the search, more lines while it goes on, and an address that is not
+- [x] 7.3 The lines, the links and the tries. Verify: the search, more lines while it goes on, and an address that is not
       `https`.
-- [ ] 7.4 The filters, and the tab of an entity. Verify: the address, the empty lists, and accessibility.
+- [x] 7.4 The filters, and the tab of an entity. Verify: the address, the empty lists, and accessibility.
 - [ ] 7.5 E2E. Verify: a job sends lines and fails, the launcher tries again and it ends well; and one that waits is
       cancelled.
 

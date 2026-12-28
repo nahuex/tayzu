@@ -65,6 +65,8 @@ export async function storeSecret(
        ciphertext = excluded.ciphertext, updated_at = now()`,
     [tenantId, name, locked.keyId, locked.wrappedKey, locked.nonce, locked.ciphertext],
   );
+  // What starts after it does not start in the same millisecond.
+  await owner.query('select pg_sleep(0.002)');
 }
 
 export interface WaitingStep extends SeededWorkflow {

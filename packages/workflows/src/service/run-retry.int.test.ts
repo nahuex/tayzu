@@ -232,6 +232,8 @@ describe('trying a run again', () => {
       ['timeout', true],
       ['http_status', false],
       ['reported_failure', false],
+      // It has another id, and what the receiver did is not known.
+      ['secret_changed', true],
     ] as const) {
       const run = await runs.run(tenantId, FLOW);
       await runs.node(tenantId, run, 'hook', { state: 'failed', reason });
