@@ -69,7 +69,7 @@ function largest(): Graph {
 
 describe('placeSteps', () => {
   it('has the size of a step', () => {
-    expect([STEP_WIDTH, STEP_HEIGHT]).toEqual([240, 72]);
+    expect([STEP_WIDTH, STEP_HEIGHT]).toEqual([208, 64]);
   });
 
   it('gives an empty map for a graph with nothing', () => {
