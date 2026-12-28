@@ -5,13 +5,14 @@ it writes in the catalog, sends requests to other systems, asks people, runs oth
 workflows, waits for all of them, and leaves a record. A person launches it from a form. A
 change in the catalog, a schedule or the end of another workflow can start it too.
 
-| Page                                | What it is for                                       |
-| ----------------------------------- | ---------------------------------------------------- |
-| [Definition](definition.md)         | To write a workflow: its triggers, nodes and limits  |
-| [Approvals](approvals.md)           | To ask people, and to know who can answer            |
-| [Webhooks](webhooks.md)             | To receive a request, check its signature and report |
-| [Operations](operations.md)         | To know why a run did not do what was expected       |
-| [Writing a node](writing-a-node.md) | To add another type of node                          |
+| Page                                | What it is for                                           |
+| ----------------------------------- | -------------------------------------------------------- |
+| [Definition](definition.md)         | To write a workflow: its triggers, nodes and limits      |
+| [Editor](editor.md)                 | To write it with steps, and to read the drawing of a run |
+| [Approvals](approvals.md)           | To ask people, and to know who can answer                |
+| [Webhooks](webhooks.md)             | To receive a request, check its signature and report     |
+| [Operations](operations.md)         | To know why a run did not do what was expected           |
+| [Writing a node](writing-a-node.md) | To add another type of node                              |
 
 The code is in `packages/workflows`. The routes are in
 [Attack surfaces](../security/attack-surfaces.md#catalog-routes-v1), and their document
@@ -19,8 +20,9 @@ is `openapi/workflows.openapi.json`. The decisions are in
 [ADR-0039](../adr/0039-workflow-engine-in-postgresql.md),
 [ADR-0040](../adr/0040-secrets-that-only-the-worker-opens.md),
 [ADR-0041](../adr/0041-requests-to-addresses-of-a-tenant.md),
-[ADR-0043](../adr/0043-who-can-answer-an-approval.md) and
-[ADR-0046](../adr/0046-a-run-is-tried-again-as-itself.md).
+[ADR-0043](../adr/0043-who-can-answer-an-approval.md),
+[ADR-0046](../adr/0046-a-run-is-tried-again-as-itself.md) and
+[ADR-0047](../adr/0047-one-definition-and-no-stored-positions.md).
 
 ## Who can do what
 
@@ -54,6 +56,8 @@ with who can launch it. The same is true for a workflow that another one runs. R
   path, its headers or its body.
 - What a job says while it works is seen by who can see the run, after Tayzu hides the
   secrets in it. See [Say what it does](webhooks.md#say-what-it-does).
+- Who can see a run sees the title of every step that its start leads to, also of those that
+  did not begin. See [the drawing of a run](editor.md#the-drawing-of-a-run).
 - Who can see an entity sees which workflows changed it and when. The run is only for who can
   see it.
 - A secret never comes out of Tayzu again, see [Secrets](webhooks.md#secrets). **Who can
