@@ -1,0 +1,42 @@
+{
+  "untitled": "API sin título",
+  "version": "Versión {{version}}",
+  "servers": "Servidores",
+  "cut": "Esta descripción es demasiado larga: solo se muestra una parte.",
+  "notRead": "Esto no es una descripción OpenAPI 3.0 o 3.1 que Tayzu pueda leer. Este es su texto.",
+  "noOperations": "Esta descripción no tiene operaciones.",
+  "otherOperations": "Otras operaciones",
+  "deprecated": "En desuso",
+  "required": "Obligatorio",
+  "optional": "Opcional",
+  "elsewhere": "Está en otro lugar y no se muestra: {{ref}}",
+  "operation": {
+    "nothing": "La descripción no dice nada más de esta operación.",
+    "parameters": "Parámetros",
+    "request": "Cuerpo de la petición",
+    "responses": "Respuestas"
+  },
+  "parameter": {
+    "name": "Nombre",
+    "in": "Lugar",
+    "need": "Uso",
+    "type": "Tipo",
+    "description": "Descripción"
+  },
+  "place": {
+    "path": "Ruta",
+    "query": "Consulta",
+    "header": "Cabecera",
+    "cookie": "Cookie"
+  },
+  "shape": {
+    "nullable": "puede ser null",
+    "values": "Uno de: {{values}}",
+    "items": "Cada elemento:",
+    "choices": "Uno de estos:",
+    "more": "Mostrar lo que hay dentro",
+    "circle": "Se contiene a sí mismo, así que termina aquí.",
+    "missing": "Esta descripción no lo tiene: {{ref}}",
+    "depth": "Tiene más niveles, que no se muestran."
+  }
+}

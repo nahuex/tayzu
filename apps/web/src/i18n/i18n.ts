@@ -1,8 +1,8 @@
 /**
  * i18n (design D12 and Q10, Q66; spec "The app is localized and themed").
  *
- * i18next with the `common`, `auth`, `catalog`, `search`, `workflows`, `scorecards` and
- * `blueprints` namespaces in `en` and `es`. Each locale file is its own Vite chunk, loaded through a dynamic
+ * i18next with the `common`, `auth`, `catalog`, `search`, `workflows`, `scorecards`,
+ * `blueprints` and `api` namespaces in `en` and `es`. Each locale file is its own Vite chunk, loaded through a dynamic
  * `import()` by a small in-bundle backend (same origin, no HTTP backend). Only
  * `common` loads at start; a page asks for the others.
  *
@@ -24,6 +24,7 @@ export const NAMESPACES = [
   'workflows',
   'scorecards',
   'blueprints',
+  'api',
 ] as const;
 export type Namespace = (typeof NAMESPACES)[number];
 

@@ -5931,6 +5931,13 @@
                           "identifier": {
                             "type": "string"
                           },
+                          "ignoredTimers": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "readOnly": true,
+                            "type": "array"
+                          },
                           "spec": {
                             "properties": {
                               "properties": {
@@ -6230,6 +6237,13 @@
                     },
                     "identifier": {
                       "type": "string"
+                    },
+                    "ignoredTimers": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "readOnly": true,
+                      "type": "array"
                     },
                     "spec": {
                       "properties": {
@@ -6745,6 +6759,13 @@
                           "identifier": {
                             "type": "string"
                           },
+                          "ignoredTimers": {
+                            "items": {
+                              "type": "string"
+                            },
+                            "readOnly": true,
+                            "type": "array"
+                          },
                           "spec": {
                             "properties": {
                               "properties": {
@@ -7061,6 +7082,13 @@
                     "identifier": {
                       "type": "string"
                     },
+                    "ignoredTimers": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    },
                     "spec": {
                       "properties": {
                         "properties": {
@@ -7368,6 +7396,13 @@
                     },
                     "identifier": {
                       "type": "string"
+                    },
+                    "ignoredTimers": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "readOnly": true,
+                      "type": "array"
                     },
                     "outcome": {
                       "enum": [
@@ -7962,6 +7997,13 @@
                     },
                     "identifier": {
                       "type": "string"
+                    },
+                    "ignoredTimers": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "readOnly": true,
+                      "type": "array"
                     },
                     "spec": {
                       "properties": {
@@ -11532,6 +11574,13 @@
                     "identifier": {
                       "type": "string"
                     },
+                    "ignoredTimers": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "readOnly": true,
+                      "type": "array"
+                    },
                     "spec": {
                       "properties": {
                         "properties": {
@@ -11841,6 +11890,13 @@
                     },
                     "identifier": {
                       "type": "string"
+                    },
+                    "ignoredTimers": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "readOnly": true,
+                      "type": "array"
                     },
                     "spec": {
                       "properties": {

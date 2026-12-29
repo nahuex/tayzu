@@ -1,0 +1,42 @@
+{
+  "untitled": "API with no title",
+  "version": "Version {{version}}",
+  "servers": "Servers",
+  "cut": "This description is too long: only a part is shown.",
+  "notRead": "This is not an OpenAPI 3.0 or 3.1 description that Tayzu can read. This is its text.",
+  "noOperations": "This description has no operations.",
+  "otherOperations": "Other operations",
+  "deprecated": "Deprecated",
+  "required": "Required",
+  "optional": "Optional",
+  "elsewhere": "It is in another place, and is not shown: {{ref}}",
+  "operation": {
+    "nothing": "The description says nothing more about this operation.",
+    "parameters": "Parameters",
+    "request": "Request body",
+    "responses": "Responses"
+  },
+  "parameter": {
+    "name": "Name",
+    "in": "Place",
+    "need": "Use",
+    "type": "Type",
+    "description": "Description"
+  },
+  "place": {
+    "path": "Path",
+    "query": "Query",
+    "header": "Header",
+    "cookie": "Cookie"
+  },
+  "shape": {
+    "nullable": "can be null",
+    "values": "One of: {{values}}",
+    "items": "Each item:",
+    "choices": "One of these:",
+    "more": "Show what is inside",
+    "circle": "It contains itself, so it stops here.",
+    "missing": "This description does not have it: {{ref}}",
+    "depth": "It has more levels, which are not shown."
+  }
+}
