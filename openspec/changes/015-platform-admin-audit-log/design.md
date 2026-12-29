@@ -124,3 +124,5 @@ guide of retention says so.
 | Q6 | Security review of 1.1 | Five high findings, all in this design: the emails of `_user`, literals in a webhook, a cursor by date, the cause of a run, and the operations with more than one transaction. D1 to D5 changed |
 | Q7 | The measurement of T2 | Over a million changes, to add one goes from 13 to 15 µs with the two indexes, and an entity takes milliseconds to write. The worst search, an action that nobody did in 260,000 changes, takes 105 ms. A BRIN of the date is not needed (D5) |
 | Q8 | The actions of `audit_event` | `created`, `updated` and `deleted`, as in Port. A step of its own (approved, cancelled, rotated) is in the state of `after` |
+| Q9 | Checkpoint 3 (2026-12-29) | Approved: migration `0031` (the table `audit_event` and the two indexes of `catalog_change_event`) and the Cerbos policy `audit_log` |
+| Q10 | The code of Tayzu that acts as `system` | The policy allows it, because it has the role of an administrator. It asks for nothing here, and no route builds that context |

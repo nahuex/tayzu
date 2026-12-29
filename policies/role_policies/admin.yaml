@@ -73,3 +73,7 @@ rolePolicy:
     # a decision to an admin that asked for it, or that is not a person.
     - resource: scorecard_exception
       allowActions: [list, approve, reject, revoke, withdraw]
+    # 015 task 3.1 (design D4): the only action. The allow lives in
+    # audit_log.yaml.
+    - resource: audit_log
+      allowActions: [view]

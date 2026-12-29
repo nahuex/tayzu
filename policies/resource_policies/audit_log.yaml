@@ -1,0 +1,27 @@
+# Resource kind `audit_log` (015 design D4, task 3.1): the audit log of an
+# organization, one per tenant. Attribute: `tenantId` only; the resource id is a
+# literal, never text of the tenant.
+#
+# The first rule is the explicit cross-tenant deny of 002 D8. Only an admin reads
+# the log. It has no blueprint, so the Moderator grant does not apply. No rule
+# allows any other action: nobody changes or deletes the log.
+---
+apiVersion: api.cerbos.dev/v1
+resourcePolicy:
+  resource: audit_log
+  version: default
+  importDerivedRoles:
+    - same_tenant
+  rules:
+    - actions: ['*']
+      effect: EFFECT_DENY
+      roles: ['*']
+      condition:
+        match:
+          expr: R.attr.tenantId != P.attr.tenantId
+    - actions: [view]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          expr: '"admin" in P.roles'

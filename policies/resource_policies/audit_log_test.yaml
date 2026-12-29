@@ -1,0 +1,89 @@
+---
+name: AuditLogTest
+description: >-
+  015 task 3.1 (design D4). Only an admin of the tenant reads the audit log of
+  the organization. Everybody else, and every other action, is denied.
+tests:
+  # Requirement: Administrators read the log of the organization
+  - name: Admin can view the audit log of its tenant
+    input:
+      principals: [admin_t1, admin_platform_t1]
+      resources: [audit_log_t1]
+      actions: [view]
+    expected:
+      - principals: [admin_t1, admin_platform_t1]
+        resources: [audit_log_t1]
+        actions:
+          view: EFFECT_ALLOW
+
+  # Scenario: A member. The log has no blueprint, so a moderator of any blueprint
+  # is a plain member here. A service account and an agent have the role `member`.
+  - name: Members, moderators, service accounts, agents and machines cannot view the audit log
+    input:
+      principals: &members
+        - member_t1
+        - member_platform_t1
+        - member_moderator_service_t1
+        - service_account_platform_t1
+        - agent_platform_t1
+        - machine_member_t1
+      resources: [audit_log_t1]
+      actions: [view]
+    expected:
+      - principals: *members
+        resources: [audit_log_t1]
+        actions: &denied
+          view: EFFECT_DENY
+
+  - name: An unknown role, and the roles of a workflow and of an integration, cannot view the audit log
+    input:
+      principals: &other_roles [unknown_role_t1, workflow_service_t1, integration_service_t1]
+      resources: [audit_log_t1]
+      actions: [view]
+    expected:
+      - principals: *other_roles
+        resources: [audit_log_t1]
+        actions: *denied
+
+  # "A record of another organization MUST never be in it."
+  - name: Callers of another tenant, or with no tenant, cannot view the audit log
+    input:
+      principals: &outsiders
+        - admin_t2
+        - member_platform_t2
+        - member_moderator_service_t2
+        - workflow_service_t2
+        - integration_service_t2
+        - admin_no_tenant
+      resources: [audit_log_t1]
+      actions: [view]
+    expected:
+      - principals: *outsiders
+        resources: [audit_log_t1]
+        actions: *denied
+
+  - name: An audit log with no tenant is denied to everybody
+    input:
+      principals: &any_admin [admin_t1, admin_no_tenant]
+      resources: [audit_log_no_tenant]
+      actions: [view]
+    expected:
+      - principals: *any_admin
+        resources: [audit_log_no_tenant]
+        actions: *denied
+
+  # Nobody changes or deletes the log: `view` is the only action.
+  - name: An action that does not exist is denied, even for the admin
+    input:
+      principals: [admin_t1]
+      resources: [audit_log_t1]
+      actions: [list, create, update, delete, export]
+    expected:
+      - principals: [admin_t1]
+        resources: [audit_log_t1]
+        actions:
+          list: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+          export: EFFECT_DENY

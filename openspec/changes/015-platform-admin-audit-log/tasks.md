@@ -9,7 +9,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 2. What is recorded
 
-- [ ] 2.1 _(setup)_ Migration `0031`: `audit_event`, and the indexes of `catalog_change_event` after the measurement of T2. Verify: up, down
+- [x] 2.1 _(setup)_ Migration `0031`: `audit_event`, and the indexes of `catalog_change_event` after the measurement of T2. Verify: up, down
       and up again, append-only, the isolation, the purge, the measurement in Resolved decisions, and **Checkpoint 3**.
 - [ ] 2.2 The records of the catalog (D1, D2, D3). Verify: each kind, one that is refused, one that fails, one that changes nothing, a
       personal view, over 256 KiB, on behalf of somebody, a blueprint with what goes with it, and `seq` in both tables with writes at the same time.
@@ -20,7 +20,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 3. To read it
 
-- [ ] 3.1 _(setup)_ The policy `audit_log`. Verify: `pnpm policy:compile`, and **Checkpoint 3**.
+- [x] 3.1 _(setup)_ The policy `audit_log`. Verify: `pnpm policy:compile`, and **Checkpoint 3**.
 - [ ] 3.2 The log (D4, D5). Verify: each filter and all of them, the order over both tables, the cursor with new records and a slow transaction, 90 days with nothing, no cause, a
       member, a moderator, a service account, another organization, and the limit of time.
 - [ ] 3.3 The history of an entity (D3, D4). Verify: the first record, one deleted and created again, a name that nobody has any more, no email, a

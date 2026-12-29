@@ -383,6 +383,18 @@ resources:
     id: appearance
     attr:
       tenantId: t1
+  # 015 task 3.1 (design D4): one per organization. `tenantId` is the only
+  # attribute and the id is a literal.
+  audit_log_t1:
+    kind: audit_log
+    id: audit_log
+    attr:
+      tenantId: t1
+  # Malformed resource: no `tenantId`. Every rule must fail closed.
+  audit_log_no_tenant:
+    kind: audit_log
+    id: audit_log
+    attr: {}
   # 004 task 2.4 (design D9): `tenantId` is the only attribute. The id is opaque,
   # and `_` for `list` and `create`.
   integration_t1:
