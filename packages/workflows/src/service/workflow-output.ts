@@ -63,6 +63,8 @@ export interface WorkflowSummary {
   readonly management: {
     readonly version: number;
     readonly triggerTypes: TriggerType[];
+    /** The blueprints whose entities it writes. */
+    readonly writesTo: readonly string[];
     readonly createdAt: string;
     readonly updatedAt: string;
     readonly lastProblem: unknown;

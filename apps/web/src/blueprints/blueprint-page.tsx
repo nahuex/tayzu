@@ -26,6 +26,7 @@ import { blueprintQuery, useFindScorecards, useRefreshBlueprints } from './bluep
 import { isSystem } from './catalog.js';
 import { definitionOf } from './definition.js';
 import { DeleteBlueprint } from './delete-blueprint.js';
+import { PermissionsTab } from './permissions-tab.js';
 
 const savedOf = (blueprint: Blueprint): Saved => ({
   definition: definitionOf(blueprint),
@@ -44,6 +45,8 @@ function Editor(props: {
   const findScorecards = useFindScorecards(identifier);
   const owner = { organization: me.organization.id, person: me.user.id, blueprint: identifier };
   const [kept] = useState(() => readBlueprintDraft(owner));
+  const permissionsOwner = { ...owner, blueprint: `${identifier}/permissions` };
+  const [keptPermissions] = useState(() => readBlueprintDraft(permissionsOwner));
   // Only when it is on the page, because React can start a first render again. Whatever it was, it
   // is of no use later: a reload starts with what is saved.
   useEffect(clearBlueprintDraft, []);
@@ -77,6 +80,17 @@ function Editor(props: {
       loadSaved={async () => {
         const saved = await props.loadSaved();
         return saved && savedOf(saved);
+      }}
+      permissions={{
+        startsOpen: keptPermissions !== undefined,
+        content: (saved) => (
+          <PermissionsTab
+            blueprint={identifier}
+            definition={saved}
+            kept={keptPermissions}
+            keep={(draft) => keepBlueprintDraft({ ...permissionsOwner, ...draft })}
+          />
+        ),
       }}
     />
   );

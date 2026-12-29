@@ -32,6 +32,8 @@ export type WaitingFixture = Awaited<
 
 export interface WorkflowFixture extends Omit<Summary, 'management'> {
   readonly triggerTypes: NonNullable<Summary['management']>['triggerTypes'];
+  /** The blueprints of its `UPSERT_ENTITY` nodes. Without it, none. */
+  readonly writesTo?: readonly string[];
   readonly version: number;
   readonly lastProblem: unknown;
   readonly skippedEvents: number;
@@ -335,7 +337,7 @@ function fieldOf({ identifier, title, spec }: EntityFixture, property: unknown):
 }
 
 /** The meaning of the operators in 005 design D1: `contains` ignores case. */
-function passes(entity: EntityFixture, rule: Json): boolean {
+export function passes(entity: EntityFixture, rule: Json): boolean {
   const { combinator, rules } = rule;
   if (Array.isArray(rules)) {
     const passesOne = (item: Json): boolean => passes(entity, item);
@@ -458,10 +460,18 @@ export function createWorkflowsServer(
     skippedEvents,
   });
   const summary = (workflow: WorkflowFixture) => {
-    const { identifier, title, description, icon, triggers, triggerTypes } = workflow;
+    const {
+      identifier,
+      title,
+      description,
+      icon,
+      triggers,
+      triggerTypes,
+      writesTo = [],
+    } = workflow;
     return {
       ...{ identifier, title, description, icon, triggers },
-      management: isAdministrator ? { ...management(workflow), triggerTypes } : null,
+      management: isAdministrator ? { ...management(workflow), triggerTypes, writesTo } : null,
     };
   };
   const detail = (workflow: WorkflowFixture) => {

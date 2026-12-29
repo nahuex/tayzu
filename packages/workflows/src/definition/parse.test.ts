@@ -784,6 +784,7 @@ describe('what a list shows of a stored definition', () => {
       ...(description !== undefined && { description }),
       ...(icon !== undefined && { icon }),
       triggerTypes: ['SELF_SERVE_TRIGGER', 'EVENT_TRIGGER', 'SCHEDULE_TRIGGER'],
+      writesTo: ['deployment'],
       manualTriggers: nodes.filter(({ config }) => config.type === 'SELF_SERVE_TRIGGER'),
     });
   });

@@ -89,6 +89,10 @@ export function createBlueprintsServer(
     readonly scorecards?: readonly ScorecardFixture[];
     readonly signInMethod?: 'password' | 'visma-connect';
     readonly version?: number;
+    /** What `service` has besides `SERVICE`, or in its place. */
+    readonly service?: object;
+    /** Answers before the API of the blueprints does. `undefined` leaves the call to it. */
+    readonly respond?: (call: string, body: Json, url: URL) => Response | undefined;
   } = {},
 ) {
   const signInMethod = options.signInMethod ?? 'password';
@@ -96,7 +100,12 @@ export function createBlueprintsServer(
   let blueprints: readonly Blueprint[] = [
     blueprintFixture('_team', 'Team'),
     LIBRARY,
-    { ...blueprintFixture('service', 'Service'), ...SERVICE, version: options.version ?? 1 },
+    {
+      ...blueprintFixture('service', 'Service'),
+      ...SERVICE,
+      ...options.service,
+      version: options.version ?? 1,
+    },
   ];
   const calls: { readonly call: string; readonly url: URL; readonly body: Json | undefined }[] = [];
   const failures = new Map<string, Failure>();
@@ -169,7 +178,9 @@ export function createBlueprintsServer(
     const failure = failures.get(call);
     if (failure !== undefined) return failed(failure);
     return (
-      respond(call, body ?? {}) ?? createCatalogServer({ blueprints, entities: [] }).fetch(request)
+      options.respond?.(call, body ?? {}, url) ??
+      respond(call, body ?? {}) ??
+      createCatalogServer({ blueprints, entities: [] }).fetch(request)
     );
   };
 

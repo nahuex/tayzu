@@ -40,6 +40,7 @@
     "relations": "Relaciones",
     "computed": "Las que calcula Tayzu",
     "status": "Estado",
+    "permissions": "Permisos",
     "json": "JSON"
   },
   "json": {
@@ -296,5 +297,112 @@
     "seeEntities": "Ver sus entidades",
     "pointed": "Otro blueprint lo usa, así que no se eliminó.",
     "pointedLabel": "Blueprints que apuntan a él"
+  },
+  "permissions": {
+    "hint": "Quién puede escribir las entidades de este blueprint. Los administradores y sus moderadores siempre pueden, así que no están en las listas.",
+    "loadError": "No se pudieron cargar los permisos. Inténtalo de nuevo más tarde.",
+    "general": "La regla general",
+    "listed": "Solo quien está en esta lista",
+    "who": "Quién puede",
+    "action": {
+      "register": {
+        "title": "Registrar una entidad",
+        "general": "Cualquier miembro, para un equipo suyo o sin dueño."
+      },
+      "update": {
+        "title": "Cambiar una entidad",
+        "general": "Cualquier miembro del equipo dueño. Si no tiene dueño, cualquier miembro."
+      },
+      "unregister": {
+        "title": "Eliminar una entidad",
+        "general": "Solo el miembro que la creó."
+      }
+    },
+    "list": {
+      "member": "Cualquier miembro",
+      "owner": "Quien pertenece al equipo dueño de la entidad",
+      "newOwner": "Quien pertenece al equipo que será dueño de la entidad",
+      "teams": "Equipos",
+      "people": "Personas",
+      "addTeam": "Agregar equipo",
+      "addPerson": "Agregar persona",
+      "remove": "Sacar {{name}}",
+      "gone": "ya no existe: no le da nada a nadie",
+      "nobody": "Sin nadie en la lista, solo pueden los administradores y los moderadores."
+    },
+    "fields": {
+      "title": "Propiedades y relaciones con su propia lista",
+      "hint": "Solo quien está en la lista cambia el valor, sin importar quién pueda cambiar la entidad. Y quien solo está aquí no puede cambiar nada más.",
+      "empty": "Ninguna: quien puede cambiar la entidad puede cambiarlas todas.",
+      "add": "Propiedad o relación",
+      "addButton": "Agregar lista",
+      "remove": "Sacar la lista de {{title}}",
+      "gone": "Ya no está en el blueprint. Si vuelve, esta lista la protege otra vez."
+    },
+    "choose": {
+      "team": "Agregar un equipo",
+      "person": "Agregar una persona",
+      "checked": "Elegir una persona",
+      "entity": "Elegir una entidad",
+      "text": "Busca por nombre o identificador.",
+      "search": "Nombre o identificador",
+      "results": "Encontrados",
+      "loading": "Buscando…",
+      "empty": "No se encontró nada.",
+      "more": "Hay más. Escribe más para encontrar el que quieres.",
+      "error": "La búsqueda no funcionó. Inténtalo de nuevo más tarde.",
+      "cancel": "Cancelar"
+    },
+    "workflows": {
+      "title": "Workflows que escriben aquí",
+      "hint": "Escriben como moderadores, así que estas listas no los detienen, ni a las integraciones. Quién puede iniciar cada uno está en el workflow.",
+      "empty": "Ningún workflow escribe aquí.",
+      "error": "No se pudieron cargar los workflows."
+    },
+    "save": "Guardar permisos",
+    "saved": "Permisos guardados.",
+    "unsaved": "Estos permisos todavía no están guardados.",
+    "leave": "Se pierde lo que cambiaste en los permisos.",
+    "returned": "Esto es lo que habías elegido. Todavía no está guardado: presiona “Guardar permisos”.",
+    "error": {
+      "save": "No se pudieron guardar los permisos. Inténtalo de nuevo más tarde.",
+      "limit": "Hay más de lo que Tayzu permite: 20 equipos y 50 personas en cada lista, y 50 listas de propiedades y relaciones.",
+      "conflict": "Otra persona guardó otros permisos. No se sobrescribió nada.",
+      "load": "Cargar los permisos nuevos",
+      "validation": "Tayzu no acepta estos permisos: puede que un equipo, una persona o una propiedad ya no esté."
+    },
+    "check": {
+      "title": "Consultar a una persona",
+      "hint": "Qué podría hacer con lo que hay en esta página, aunque no esté guardado.",
+      "person": "Persona",
+      "entity": "Entidad",
+      "noPerson": "Nadie elegido",
+      "noEntity": "Cualquiera que no tenga dueño",
+      "choosePerson": "Elegir persona",
+      "chooseEntity": "Elegir entidad",
+      "clearEntity": "Sin entidad",
+      "run": "Consultar",
+      "running": "Consultando…",
+      "result": "Qué puede hacer {{name}}",
+      "yes": "Sí",
+      "no": "No",
+      "disabled": "Esta persona está deshabilitada, así que no puede hacer nada.",
+      "notFound": "La persona o la entidad ya no está.",
+      "error": "La consulta no funcionó. Inténtalo de nuevo más tarde.",
+      "field": "Cambiar {{title}}",
+      "why": {
+        "admin": "administra la organización",
+        "moderator": "modera este blueprint",
+        "member_role": "cualquier miembro está en la lista",
+        "team": "un equipo suyo está en la lista",
+        "person": "está en la lista",
+        "owning_team": "pertenece al equipo dueño",
+        "general": "por la regla general",
+        "creator": "la creó",
+        "locked": "la entidad está bloqueada",
+        "not_listed": "no está en la lista",
+        "disabled": "está deshabilitada"
+      }
+    }
   }
 }
