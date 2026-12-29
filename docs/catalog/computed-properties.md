@@ -9,8 +9,8 @@ stored and what is not is in [ADR-0049](../adr/0049-values-of-others-worked-out-
 | [Aggregation](#aggregations) (`aggregation...`) | A count, a sum or an average of others | At once                                    |
 | [Calculation](#calculations) (`calculation...`) | What a jq expression gives             | Some seconds later, or [in an hour](#when) |
 
-Who can change the blueprint writes them, with `blueprints.create` and `blueprints.update`. The JSON is
-Port's:
+Administrators write them in [the editor of blueprints](blueprint-editor.md), or with `blueprints.create`
+and `blueprints.update`. The JSON is Port's:
 
 ```json
 {
