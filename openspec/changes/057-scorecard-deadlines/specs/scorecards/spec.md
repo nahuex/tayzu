@@ -53,9 +53,15 @@ administrator or a moderator of the blueprint, MUST approve it before it has any
 
 #### Scenario: Their own
 
-- **GIVEN** an administrator that asked for an exception, or an agent that asked for them
+- **GIVEN** an administrator that asked for an exception, or for whom an agent says that it asked
 - **WHEN** they try to approve it
 - **THEN** they cannot
+
+#### Scenario: Another request
+
+- **GIVEN** a request of 7 days that a moderator is reading
+- **WHEN** who asked takes it back and asks for 365, and then the moderator approves
+- **THEN** nothing is approved, and the moderator sees that there is another one
 
 #### Scenario: It ends
 

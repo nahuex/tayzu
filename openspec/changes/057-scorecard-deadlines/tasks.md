@@ -4,7 +4,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 1. Approval
 
-- [ ] 1.1 _(setup)_ Checkpoint 1, and a security review of the design. Verify: the approval is a Resolved decision, and zero
+- [x] 1.1 _(setup)_ Checkpoint 1, and a security review of the design. Verify: the approval is a Resolved decision, and zero
       blocking findings.
 
 ### 2. The definition and what is stored
@@ -13,9 +13,9 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
       unknown key, and a scorecard without it.
 - [ ] 2.2 _(setup)_ Migration `0029` (D8). Verify: up, down and up again, the isolation, the purge, and **Checkpoint 3**.
 - [ ] 2.3 The loop keeps the dates (D1, D2). Verify: breaks, is repaired, breaks again, is new, enters and leaves the filter,
-      other days, another `query`, a change of another rule, and one that cannot be checked.
-- [ ] 2.4 It runs without a workflow (D2). Verify: with a deadline and no trigger there are dates and no event, and it stops when
-      the last deadline is taken out.
+      other days, another `query`, a change of another rule, one that cannot be checked, and two workers.
+- [ ] 2.4 It opens and closes (D2). Verify: with a deadline and no trigger there are dates and no event, it stops when the last
+      deadline is taken out, and a scorecard that is saved at that moment.
 - [ ] 2.5 _(setup)_ The measurement of T1. Verify: it is in Resolved decisions.
 
 ### 3. The notices
@@ -23,7 +23,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 - [ ] 3.1 The turn, with its telemetry (D3). Verify: once with two workers, after a stop of 3 days with two reminders, one
       that is repaired in between, another organization, and one that is being deleted.
 - [ ] 3.2 The trigger (D3). Verify: each `propertyIdentifier` and none, what the output has, and `ANY_ENTITY_CHANGE`.
-- [ ] 3.3 The cause (D3). Verify: who broke the rule cannot approve the run, and after a deadline is added nobody is the cause.
+- [ ] 3.3 The cause (D3). Verify: who broke the rule cannot approve the run, more than 50 of them, and after a deadline is added nobody is the cause.
 
 ### 4. The exceptions
 
@@ -31,7 +31,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 - [ ] 4.2 Ask and take back (D4, D5). Verify: a rule that is passed, one with no deadline, a second one, a date in the past, a locked
       entity, another organization, and an agent.
 - [ ] 4.3 Decide (D4, D5). Verify: who asked, the person of an agent that asked, an agent, a moderator of another blueprint, and two
-      people at the same time.
+      people at the same time, and one that was taken back and asked again.
 - [ ] 4.4 What it does to the date (D4). Verify: before and after it is late, one that ends, one that is taken back, and that no
       level, filter or number changes.
 - [ ] 4.5 To list them, and what is late (D6). Verify: the order, the pages, what the person cannot see, their teams, and the plans

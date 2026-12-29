@@ -28,7 +28,7 @@ Not in this change (`design.md` D7):
 
 ## Impact
 
-- **One migration, `0029`** (Checkpoint 3): two tables, and what `tayzu_workflows` can read of one of them.
+- **One migration, `0029`** (Checkpoint 3): four tables, and what `tayzu_workflows` can read of two of them.
 - **One Cerbos policy**, `scorecard_exception` (Checkpoint 3).
 - `packages/catalog`, `packages/authz`, `packages/workflows` and `apps/web`.
 - An organization with no deadline pays nothing, as today. No new dependency.

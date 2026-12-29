@@ -22,8 +22,8 @@ whoever has a permission approves or takes them back. OpsLevel has campaigns, wi
 { "identifier": "has-owner", "level": "Bronze", "query": {}, "deadline": { "days": 30, "remindDays": [7, 1] } }
 ```
 
-- `days` is a whole number from 1 to 365. `remindDays` is optional: up to 3 whole numbers, each one less than `days`. A rule
-  without `deadline` is as today. The rules of a group (`013`) have it too.
+- `days` is a whole number from 1 to 365. `remindDays` is optional: up to 3 different whole numbers from 1, each one less than
+  `days`. A rule without `deadline` is as today. The rules of a group (`013`) have it too.
 - **It counts from when the entity stopped passing the rule.** The date is that moment and `days` more, in UTC.
 - **What was already broken when the deadline is added gets all its days**, from then. Nobody is late on the first day for a
   rule that did not exist yesterday. The same for a new entity and for one that enters the filter.
@@ -36,50 +36,70 @@ whoever has a permission approves or takes them back. OpsLevel has campaigns, wi
 
 - `catalog_rule_deadline` has a row for each entity and each rule with a deadline that is not passed: since when, its date, the
   next notice, and the changes that broke it.
-- **The loop of `013` writes it.** It runs also for an organization that has a deadline and no workflow, and then only for those
-  scorecards and with no event. It is an amendment to ADR-0045. The pages still calculate if a rule is passed: they take
-  only the date from the table, and never show one of a rule that is passed.
-- The date appears some seconds after the change, or within an hour when it is only time that breaks the rule.
+- **A loop of its own in the worker writes it**, with the reading of the changes and the evaluation of `013`, and nothing of its
+  tables. The results of `013` are for a trigger and are deleted without one; these are for a deadline. To share the loop
+  would mix when each one opens, starts again and waits.
+- It opens in the transaction that saves the first scorecard with a deadline, and closes in its own turn when there is none,
+  after it holds its place and looks again. It goes over every entity when the deadlines of a scorecard, or a rule with
+  one, change, and each hour when a rule is about dates or about something that Tayzu works out.
+- `basis` is of one rule: its `query`, and what decides its result. The same one keeps `since`.
+- The pages still calculate if a rule is passed: they take only the date from the table, and never show one of a rule that is
+  passed. The date appears some seconds after the change, or within an hour when it is only time that breaks the rule.
 
 ### D3. The notices
 
 - `EVENT_TRIGGER` with `TIMER_PROPERTY_EXPIRED` on `_rule_result`, the names of Port, and `propertyIdentifier`:
   `reminder_date` or `due_date`. Without it, both. `.diff.after` has the result with `result_last_change`, `due_date` and
-  `days_left`, and `.impactedEntity` the entity, as in `013`.
-- **Each one happens once**, with the turn of `060`: also with two workers and after a stop. Reminders that passed
-  together are one. A rule with less time left than a reminder has does not get that one.
+  `days_left`, and `.impactedEntity` the entity, as in `013`. An exception and its reason are not in it.
+- **Once for each date.** `notice_at` is the first moment after now among the reminders and the end, and only the turn or
+  another date changes it. `told_due_at` is the last end that was told, so a date that goes and comes back is not told twice.
+  Reminders that passed together are one. A date that is already in the past is told at once.
+- The turn takes 25, and leaves out a rule that has no deadline any more or another `basis`: the loop is on its way to it.
+- **They wait in the table and not in the queue.** With 1,000 results or notices that no workflow read, the turn stops, as the
+  one of `013`. Its event has the time of the turn, so nothing gets old while it waits.
+- Without a workflow for them, the turn moves on and writes no event. The first one that is published gets nothing of before.
 - A rule that is repaired before does not send anything, except in the seconds between both.
-- **Whoever broke the rule is the cause of the run**, as in `013`, so they cannot approve what it asks. With no change, as when
-  a deadline is added, nobody is.
-- Up to 25 in each step, and thousands of them wait as any event.
+- **Whoever broke the rule is the cause of the run**, as in `013`, also when they are more than 50, so they cannot approve what it
+  asks. With no change, as when a deadline is added, nobody is.
 
 ### D4. An exception
 
-Somebody asks for it for one rule of one entity: why (up to 1,000 characters), and until when, up to 365 days. Only for a rule
-with a deadline that is not passed.
+Somebody asks for it for one rule of one entity: why (up to 1,000 characters), and until when, a moment up to 365 days from now
+and after the date that the rule has. Only for a rule that has a date in the table.
 
 - **It gives more time.** The date of the rule becomes the later of its own and the end of the exception. Until then it is
-  not late and nobody is told, and the reminders are of the new date. When it ends, the rule is late if nobody repaired it.
+  not late, and the reminders are of the new date. When it ends, the rule is late if nobody repaired it.
 - **The level does not change.** The rule is still not passed, and it says "With an exception until …" next to it. A level
   says how the service is, and a permission does not repair it. The filters, the columns and the numbers stay as they are.
+- **What is approved is what was seen.** A request does not change: another end or another reason is another request, with its own
+  id, and an approval names that id. It is of the rule as it was: with another `basis` it ends.
+- An approved one stays until its end, also when the rule is passed and breaks again: somebody approved that date. One that
+  waits ends when the rule is passed.
 - It always has an end. After it, somebody can ask again.
-- It is waiting, approved, refused, taken back or ended. The ones that are over stay, for an audit, and go with the entity.
-- One waiting or approved at a time for each rule and entity. Up to 1,000 waiting in an organization.
+- It is waiting, approved, refused, withdrawn, taken back or ended. One whose end passed is ended for everybody who reads it, and
+  is written so when somebody asks again. The ones that are over stay, and go with the entity or the scorecard: the audit log
+  has the ids, the end, who asked and who decided.
+- One waiting or approved at a time for each rule and entity. Up to 100 waiting for each person or machine, and 1,000 in an
+  organization, counted under a lock.
 
 ### D5. Who can do what
-
-A new resource of Cerbos, `scorecard_exception`:
 
 | Action | Who |
 | --- | --- |
 | See those of an entity | Who can see the entity |
-| Ask | Who can edit the entity: an administrator, a moderator of the blueprint, or the team that owns it |
+| See those of a scorecard | An administrator or a moderator of the blueprint, and only of the entities that they can see |
+| Ask | Who can edit that entity (`catalog_entity`, `update`) |
 | Take back one that waits | Who asked for it |
 | Approve, refuse, and take back an approved one | An administrator or a moderator of the blueprint, that is a person and **not who asked** |
 
-- An agent can ask, for somebody or on its own, and never decides, as in `055`. Then neither the agent nor that person decides it.
+- The last three rows and the list are a new resource of Cerbos, `scorecard_exception`. It is asked when somebody decides, so a role
+  that somebody lost does not count.
+- An agent or an integration can ask, and never decides, as in `055`. If it says for whom, that person does not decide it either.
+  **If it does not say it, nobody knows who is behind**: the page says so, and it is the limit that ADR-0043 accepts (T3).
+- An id of another organization, or of an entity that the person cannot see, is one that does not exist.
+- The pages show names, and never an email. Who was deleted is "somebody that is not here any more".
 - An organization with only one administrator and no moderator cannot approve what they ask for themselves. The page says it.
-- Each action is in the audit log, without the reason.
+- Each action is in the audit log. The reason is not there, nor in an error, an event, a workflow or the telemetry.
 
 ### D6. The screens
 
@@ -101,13 +121,19 @@ A new resource of Cerbos, `scorecard_exception`:
 
 Migration `0029`, with the isolation, the grants and the purge of `0028`:
 
-- `catalog_rule_deadline`: `tenant_id`, `scorecard_id`, `entity_id` and `rule` (its key), `basis` (a hash of its `query` and of
-  what gives its result), `since`, `due_at`, `notice_at` (null when there are no more) and `causes`. Indexes by `scorecard_id`
-  and `due_at`, and by `notice_at`. It goes with its entity and with its scorecard.
-- `catalog_rule_exception`: what D4 says, with who asked, who decided and when. One index does not let two be open for the
-  same rule and entity.
+- `catalog_rule_deadline`: `tenant_id`, `scorecard_id`, `entity_id` and `rule` (its key), `basis`, `since`, `due_at`, `notice_at`
+  (null when there are no more), `told_due_at`, `causes` and `more_causes`. Indexes by `scorecard_id` and `due_at`, and by
+  `notice_at` and `tenant_id`. It goes with its entity and with its scorecard.
+- `catalog_rule_deadline_cursor` and `catalog_rule_deadline_walk`: the place of an organization, and of each scorecard.
+- `catalog_rule_exception`: what D4 says, with its `basis`, who asked and for whom, who decided, and when. One index does not
+  let two be open for the same rule and entity. It goes with its entity and with its scorecard.
 
-`tayzu_workflows` gets `SELECT` on `tenant_id` and `notice_at` of the first one, to know whose turn it is.
+`tayzu_workflows` gets `SELECT` on `tenant_id`, `last_seq` and `next_at` of the cursor, and on `tenant_id` and `notice_at` of the
+first one, to know whose turn it is.
+
+**The order of the locks**: the row of the cursor, the scorecard, the entity, the deadline, the exception, and last the sequence of
+the changes. The loop, the notices, and who asks or decides take the cursor first, so there is only one of them at a time in
+an organization, and each one reads the exceptions after it. The loop and the notices give way after 500 ms.
 
 ## Observability contract
 
@@ -126,7 +152,7 @@ Never a reason, the name of a rule or the one of an entity.
 | --- | --- | --- |
 | T1 | A deadline in 10 rules of a blueprint of 100,000 entities is up to a million rows | It is measured before the web: the first pass and the page of the scorecard. If the page takes over a second, the limit is how many rules can have a deadline |
 | T2 | Somebody breaks and repairs a rule to start its days again | They can, and it is in the log of changes. To stop it, the days would have to go on for something that is already repaired |
-| T3 | Somebody approves their own exception with an agent | Neither the agent nor who it acts for can decide it (D5) |
+| T3 | Somebody asks with an agent, and approves it themselves | Accepted, as in ADR-0043: the token of an agent does not say who holds it. The page says that nobody knows who is behind, and the audit log has both |
 | T4 | A change of a rule makes everything late at once | Another `query` starts it again, and less days are told as any other end: once, and in turns |
 
 ## Resolved decisions
@@ -134,3 +160,6 @@ Never a reason, the name of a rule or the one of an entity.
 | Id | Question | Decision |
 | --- | --- | --- |
 | Q1 | Checkpoint 1 | **Approved by the human in chat** (2026-12-29), with the pull request to `master` and its merge when CI is green: an exception gives time and does not change the level (D4), an administrator or a moderator decides and never who asked (D5), what was already broken gets all its days (D1), and the notices are of the workflows (D3). Checkpoint 3 of the migration and of the policy are apart |
+| Q2 | The security review of the design: 8 blocking findings and 8 more | All of them are in the text (D1 to D5, D8, T3). The deadlines have a loop of their own, and not the one of `013`, so half of them are gone. **Orchestrator choice.** |
+| Q3 | An exception that an agent asks for, when nobody knows for whom | It can ask, and the page says it (T3). **Orchestrator choice**, the option that the review recommended: it is what ADR-0043 already accepts |
+| Q4 | A rule that is passed and breaks again before the end of an exception | An approved one still counts until its end, and one that waits ends. **Orchestrator choice**, the option that the review recommended |
