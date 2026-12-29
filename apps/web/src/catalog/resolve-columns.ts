@@ -6,7 +6,8 @@
  *
  * A view or a layout may be older than the blueprint, so stale ids are handled here: an id
  * the blueprint does not have is left out, a repeated one counts once, and a column that
- * the stored list does not name comes last, shown, in the authored order. The identifier
+ * the stored list does not name comes last, shown, in the authored order, and hidden when
+ * Tayzu works it out. The identifier
  * is the link to the entity, so it is never hidden. A filter is never corrected: without a
  * part of it, the table would show more than was asked for.
  */
@@ -22,6 +23,7 @@ import {
 } from '../app/search-params.js';
 
 import { SCORECARD_PREFIX } from './columns.js';
+import { COMPUTED_PREFIX, computedIds, type WithComputed } from './computed-properties.js';
 
 type Blueprint = Awaited<ReturnType<CatalogContractClient['blueprints']['get']>>;
 export type LayoutAnswer = Awaited<ReturnType<CatalogContractClient['layouts']['get']>>;
@@ -80,14 +82,15 @@ function isSortField(field: string | undefined): field is SortField {
 
 /** The ids of `columnsFor`, in the same authored order. */
 function authoredIds(
-  { schema, relations }: Pick<Blueprint, 'schema' | 'relations'>,
+  blueprint: Pick<Blueprint, 'schema' | 'relations'> & WithComputed,
   scorecards: readonly string[],
 ): string[] {
   return [
     'identifier',
     'title',
-    ...Object.keys(schema.properties).map((key) => `property:${key}`),
-    ...Object.keys(relations).map((key) => `relation:${key}`),
+    ...Object.keys(blueprint.schema.properties).map((key) => `property:${key}`),
+    ...Object.keys(blueprint.relations).map((key) => `relation:${key}`),
+    ...computedIds(blueprint),
     'updatedAt',
     ...scorecards.map((identifier) => `${SCORECARD_PREFIX}${identifier}`),
   ];
@@ -100,17 +103,18 @@ function storedScorecards(stored: readonly ShownItem[]): string[] {
   );
 }
 
-/** The stored items that are still known, each once, then the ones they do not name, shown. */
+/** The stored items that are still known, each once, then the ones they do not name. */
 export function mergeStored(
   authored: readonly string[],
   stored: readonly ShownItem[],
+  isHidden: (id: string) => boolean = () => false,
 ): ShownItem[] {
   const missing = new Set(authored);
   // `delete` answers false for an unknown id and for one already placed.
   const known = stored.filter(({ id }) => missing.delete(id));
   return [
     ...known.map(({ id, hidden }) => ({ id, hidden })),
-    ...Array.from(missing, (id) => ({ id, hidden: false })),
+    ...Array.from(missing, (id) => ({ id, hidden: isHidden(id) })),
   ];
 }
 
@@ -155,7 +159,7 @@ export function resolvePaging(sources: PagingSources): ResolvedPaging {
 
 export function resolveColumns(
   input: PagingSources & {
-    readonly blueprint: Pick<Blueprint, 'schema' | 'relations'>;
+    readonly blueprint: Pick<Blueprint, 'schema' | 'relations'> & WithComputed;
     /** The identifiers of its scorecards. Without them, the stored ones are kept. */
     readonly scorecards?: readonly string[] | undefined;
     /** The unsaved columns of the column panel; they come before the view's. */
@@ -166,10 +170,13 @@ export function resolveColumns(
     input.unsaved ?? input.view?.config.columns ?? input.layout?.layout?.table.columns ?? [];
   const authored = authoredIds(input.blueprint, input.scorecards ?? storedScorecards(stored));
   return {
-    columns: mergeStored(authored, stored).map(({ id, hidden }) => ({
-      id,
-      hidden: hidden && id !== 'identifier',
-    })),
+    // Each one costs a query, so they are shown only where somebody wants them (011 design D6).
+    columns: mergeStored(authored, stored, (id) => id.startsWith(COMPUTED_PREFIX)).map(
+      ({ id, hidden }) => ({
+        id,
+        hidden: hidden && id !== 'identifier',
+      }),
+    ),
     ...resolvePaging(input),
   };
 }

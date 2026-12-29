@@ -58,6 +58,7 @@
 import type { CatalogContractClient } from '@tayzu/catalog/contract';
 import { describe, expect, it } from 'vitest';
 
+import { COMPUTED, COMPUTED_IDS, COMPUTED_TITLES } from '../__fixtures__/computed-server.js';
 import type { Locale } from '../i18n/i18n.js';
 
 import { columnsFor, isAddressableIdentifier } from './columns.js';
@@ -288,6 +289,32 @@ describe('columnsFor: localized and fallback titles', () => {
     for (const id of ['identifier', 'title', 'updatedAt']) {
       expect(es[id], id).not.toBe(en[id]);
     }
+  });
+});
+
+// 011 design D6.
+describe('columnsFor: the properties that Tayzu works out', () => {
+  const WITH_COMPUTED = blueprint({ schema: SPEC_SCHEMA, relations: RELATIONS, ...COMPUTED });
+
+  it('lists mirrors, calculations and aggregations between the relations and updatedAt', () => {
+    const columns = columnsFor(WITH_COMPUTED, 'en', tFor('en'));
+    const ids = columns.map((column) => column.id);
+    expect(ids.slice(ids.indexOf('relation:dependsOn'))).toEqual([
+      'relation:dependsOn',
+      ...COMPUTED_IDS,
+      'updatedAt',
+    ]);
+    const computed = columns.filter((column) => column.id.startsWith('computed:'));
+    expect(computed.map((column) => column.kind)).toEqual(COMPUTED_IDS.map(() => 'computed'));
+    expect(computed.map((column) => column.header)).toEqual(COMPUTED_TITLES);
+    expect(computed[0]).toMatchObject({ key: 'contacts' });
+  });
+
+  it('uses the Spanish title, and the English one where there is none', () => {
+    const columns = columnsFor(WITH_COMPUTED, 'es', tFor('es'));
+    const headerOf = (id: string) => columns.find((column) => column.id === id)?.header;
+    expect(headerOf('computed:deploys')).toBe('Despliegues');
+    expect(headerOf('computed:risk')).toBe('Risk');
   });
 });
 

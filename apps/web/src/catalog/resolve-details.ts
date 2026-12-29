@@ -6,12 +6,13 @@
  */
 import type { CatalogContractClient } from '@tayzu/catalog/contract';
 
+import { computedIds, type WithComputed } from './computed-properties.js';
 import { mergeStored, type LayoutAnswer, type ShownItem } from './resolve-columns.js';
 
 type Blueprint = Awaited<ReturnType<CatalogContractClient['blueprints']['get']>>;
 
 export interface ResolvedDetails {
-  /** Every spec property, hidden ones included, as `property:<name>`. */
+  /** Every spec property, hidden ones included, as `property:<name>`, and `computed:<name>`. */
   readonly spec: ShownItem[];
   /** Every status property, hidden ones included, as `status:<name>`. */
   readonly status: ShownItem[];
@@ -24,7 +25,7 @@ export function propertyName(id: string): string {
 }
 
 export function resolveDetails(input: {
-  readonly blueprint: Pick<Blueprint, 'schema' | 'statusSchema'>;
+  readonly blueprint: Pick<Blueprint, 'schema' | 'statusSchema'> & WithComputed;
   readonly layout: LayoutAnswer | undefined;
 }): ResolvedDetails {
   const { schema, statusSchema } = input.blueprint;
@@ -34,7 +35,10 @@ export function resolveDetails(input: {
     Object.keys(properties).map((name) => `${prefix}:${name}`);
   return {
     // The ids of the other region are unknown here, so they are left out.
-    spec: mergeStored(idsOf('property', schema.properties), stored),
+    spec: mergeStored(
+      [...idsOf('property', schema.properties), ...computedIds(input.blueprint)],
+      stored,
+    ),
     status: mergeStored(idsOf('status', statusSchema?.properties ?? {}), stored),
     hideEmpty: details?.hideEmpty ?? false,
   };

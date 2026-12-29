@@ -81,6 +81,7 @@
         "spec": "Propiedades",
         "status": "Estado",
         "relations": "Relaciones",
+        "computed": "Lo calcula Tayzu",
         "scorecards": "Scorecards",
         "meta": "Entidad"
       },
@@ -229,6 +230,18 @@
     "yes": "Sí",
     "no": "No",
     "more": "+{{count}}"
+  },
+  "computed": {
+    "mark": "Lo calcula Tayzu",
+    "loading": "Cargando valor",
+    "unavailable": "No se pudo cargar",
+    "stale": "Actualizando…",
+    "problem": {
+      "not_ready": "Calculando…",
+      "failed": "No se pudo calcular",
+      "too_large": "Demasiado grande para mostrarlo",
+      "not_allowed": "No puedes ver este valor"
+    }
   },
   "entity": {
     "loading": "Cargando entidad...",
