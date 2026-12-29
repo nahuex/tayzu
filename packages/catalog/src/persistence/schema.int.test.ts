@@ -322,6 +322,7 @@ async function readIndexDefs(db: Db, table: string): Promise<string[]> {
  * asserted there, not here.
  */
 const CATALOG_TABLES = [
+  'audit_event',
   'catalog_blueprint',
   'catalog_blueprint_layout',
   'catalog_blueprint_permissions',
@@ -463,8 +464,11 @@ describe('0000_catalog_core migration (design D4)', () => {
     // Change 057 (task 2.2, migration `0029_rule_deadlines`) adds the deadlines of the rules, their
     // cursor and walk, and the exceptions, asserted in its `rule-deadlines-migration.int.test.ts`.
     // Change 014 (task 2.2, migration `0030_blueprint_permissions`) adds the permissions of a
-    // blueprint, asserted in its `blueprint-permissions-migration.int.test.ts`.
+    // blueprint, asserted in its `blueprint-permissions-migration.int.test.ts`. Change 015 (task 2.1,
+    // migration `0031_audit_event`) adds the audit log, asserted in its
+    // `audit-event-migration.int.test.ts`.
     expect(result.rows.map((row) => row.name)).toEqual([
+      'audit_event',
       'catalog_blueprint',
       'catalog_blueprint_layout',
       'catalog_blueprint_permissions',

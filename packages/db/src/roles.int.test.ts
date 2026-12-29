@@ -58,8 +58,9 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { runMigrations } from './index.js';
 
-/** Every catalog table `packages/catalog/src/persistence/schema.ts` defines. */
+/** Every catalog table `packages/catalog/src/persistence/schema.ts` defines, and the audit log (015). */
 const CATALOG_TABLES = [
+  'audit_event',
   'catalog_blueprint',
   'catalog_blueprint_layout',
   'catalog_blueprint_permissions',
@@ -85,6 +86,8 @@ const CATALOG_TABLES = [
 ] as const;
 
 const CHANGE_EVENT_TABLE = 'catalog_change_event';
+/** Append-only too (015 design D1; migration `0031`). */
+const AUDIT_TABLE = 'audit_event';
 /** No operation deletes an appearance (047 design D6, SEC14; migration `0020`). */
 const APPEARANCE_TABLE = 'catalog_organization_appearance';
 
@@ -102,10 +105,10 @@ const ALL_TABLE_PRIVILEGES = [
   'TRIGGER',
 ] as const;
 
-/** `tayzu_app`'s exact privileges on every catalog table but the two named below. */
+/** `tayzu_app`'s exact privileges on every catalog table but the three named below. */
 const CRUD_PRIVILEGES = ['SELECT', 'INSERT', 'UPDATE', 'DELETE'] as const;
 
-/** `tayzu_app`'s exact privileges on `catalog_change_event` (append-only). */
+/** `tayzu_app`'s exact privileges on `catalog_change_event` and `audit_event` (append-only). */
 const APPEND_ONLY_PRIVILEGES = ['SELECT', 'INSERT'] as const;
 
 /** `tayzu_app`'s exact privileges on `catalog_organization_appearance`. */
@@ -248,9 +251,9 @@ describe('Postgres roles and grants for catalog tables (task 6.2, design D6)', (
     ).toEqual([{ rolname: APP_ROLE }]);
   });
 
-  it(`\`${APP_ROLE}\` has exactly SELECT, INSERT, UPDATE, DELETE on every catalog table except \`${CHANGE_EVENT_TABLE}\` and \`${APPEARANCE_TABLE}\``, async () => {
+  it(`\`${APP_ROLE}\` has exactly SELECT, INSERT, UPDATE, DELETE on every catalog table except \`${CHANGE_EVENT_TABLE}\`, \`${AUDIT_TABLE}\` and \`${APPEARANCE_TABLE}\``, async () => {
     for (const table of CATALOG_TABLES) {
-      if (table === CHANGE_EVENT_TABLE || table === APPEARANCE_TABLE) {
+      if (table === CHANGE_EVENT_TABLE || table === AUDIT_TABLE || table === APPEARANCE_TABLE) {
         continue;
       }
       const granted = await grantedPrivileges(pool, APP_ROLE, table);
@@ -264,6 +267,14 @@ describe('Postgres roles and grants for catalog tables (task 6.2, design D6)', (
     const granted = await grantedPrivileges(pool, APP_ROLE, CHANGE_EVENT_TABLE);
 
     expect(granted, `exact privileges of "${APP_ROLE}" on "${CHANGE_EVENT_TABLE}"`).toEqual(
+      [...APPEND_ONLY_PRIVILEGES].sort(),
+    );
+  });
+
+  it(`\`${APP_ROLE}\` has exactly SELECT, INSERT on \`${AUDIT_TABLE}\` (015 task 2.1)`, async () => {
+    const granted = await grantedPrivileges(pool, APP_ROLE, AUDIT_TABLE);
+
+    expect(granted, `exact privileges of "${APP_ROLE}" on "${AUDIT_TABLE}"`).toEqual(
       [...APPEND_ONLY_PRIVILEGES].sort(),
     );
   });

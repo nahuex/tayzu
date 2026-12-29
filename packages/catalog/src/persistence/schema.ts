@@ -325,11 +325,67 @@ export const catalogChangeEvent = pgTable(
       t.resourceIdentifier,
       t.seq,
     ),
+    // The audit log by person (015 design D5): a sync has none, so it does not pay for it.
+    index('catalog_change_event_person_idx')
+      .on(t.tenantId, sql`coalesce(${t.onBehalfOfId}, ${t.actorId})`, t.seq)
+      .where(sql`${t.actorType} = 'user' or ${t.onBehalfOfId} is not null`),
+    index('catalog_change_event_blueprints_idx')
+      .on(t.tenantId, t.seq)
+      .where(sql`${t.resourceKind} = 'blueprint'`),
     tenantIsolationPolicy(t.tenantId),
   ],
 );
 
-/** Per-tenant gap-free counter that assigns `catalog_change_event.seq` (design D9). */
+/**
+ * What an organization configures and is no blueprint nor entity (015 design D1): who changed it, and
+ * what was there before. Its `seq` is of the same counter as `catalog_change_event`. Append-only, by a
+ * trigger of `0031`. The kinds are a closed type of the code, so a new one needs no migration.
+ */
+export const auditEvent = pgTable(
+  'audit_event',
+  {
+    tenantId: text('tenant_id').notNull(),
+    seq: bigint('seq', { mode: 'bigint' }).notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+    actorType: text('actor_type').notNull(),
+    actorId: text('actor_id').notNull(),
+    onBehalfOfType: text('on_behalf_of_type'),
+    onBehalfOfId: text('on_behalf_of_id'),
+    action: text('action').notNull(),
+    resourceKind: text('resource_kind').notNull(),
+    resourceId: text('resource_id').notNull(),
+    resourceName: text('resource_name'),
+    blueprintIdentifier: text('blueprint_identifier'),
+    changedFields: text('changed_fields').array().notNull(),
+    before: jsonb('before'),
+    after: jsonb('after'),
+    traceId: text('trace_id'),
+  },
+  (t) => [
+    primaryKey({ name: 'audit_event_pk', columns: [t.tenantId, t.seq] }),
+    check('audit_event_actor_type_check', entityWriterTypeCheck(t.actorType)),
+    check(
+      'audit_event_on_behalf_of_type_check',
+      sql`${t.onBehalfOfType} is null or ${actorTypeCheck(t.onBehalfOfType)}`,
+    ),
+    check(
+      'audit_event_on_behalf_of_pair_check',
+      sql`(${t.onBehalfOfType} is null) = (${t.onBehalfOfId} is null)`,
+    ),
+    check('audit_event_action_check', sql`${t.action} in ('created', 'updated', 'deleted')`),
+    index('audit_event_person_idx').on(
+      t.tenantId,
+      sql`coalesce(${t.onBehalfOfId}, ${t.actorId})`,
+      t.seq,
+    ),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
+/**
+ * Per-tenant counter that assigns `catalog_change_event.seq` (design D9) and `audit_event.seq`
+ * (015 design D1), so neither table alone is without gaps.
+ */
 export const catalogTenantSequence = pgTable(
   'catalog_tenant_sequence',
   {

@@ -218,6 +218,13 @@
       "when": 1798573140778,
       "tag": "0030_blueprint_permissions",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798579349251,
+      "tag": "0031_audit_event",
+      "breakpoints": true
     }
   ]
 }

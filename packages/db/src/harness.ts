@@ -135,8 +135,9 @@ async function withBootstrapLock(client: Client, fn: () => Promise<void>): Promi
   }
 }
 
-/** Every `catalog_*` table, all under `tenant_isolation` RLS (002 tasks 6.1 and 6.2; 047 task 4.4). */
+/** Every `catalog_*` table, and `audit_event`, all under `tenant_isolation` RLS (002 tasks 6.1 and 6.2; 047 task 4.4). */
 const CATALOG_TABLES = [
+  'audit_event',
   'catalog_blueprint',
   'catalog_blueprint_layout',
   'catalog_blueprint_permissions',

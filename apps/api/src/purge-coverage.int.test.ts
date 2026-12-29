@@ -188,6 +188,10 @@ const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
     coverage: 'deleted by step 1',
     reason: 'who writes in each blueprint, with emails (014 D8); named, never by the cascade',
   },
+  'tenant table public.audit_event': {
+    coverage: 'deleted by step 1',
+    reason: 'the audit log, append-only (015 D7); the trigger and 0031 admit tayzu_purge',
+  },
   'tenant table public.catalog_organization_appearance': {
     coverage: 'deleted by step 1',
     reason: 'the display name and the banner (047 D6); no foreign key, so nothing cascades to it',
@@ -709,7 +713,14 @@ async function seedCatalogRows(tenantId: string): Promise<void> {
                '{}'::text[], '{}'::jsonb)`,
       [tenantId, actorId],
     );
-    await client.query('insert into catalog_tenant_sequence (tenant_id, last_seq) values ($1, 1)', [
+    await client.query(
+      `insert into audit_event
+         (tenant_id, seq, occurred_at, actor_type, actor_id, action, resource_kind, resource_id,
+          changed_fields)
+       values ($1, 2, now(), 'user', $2, 'updated', 'workflow', 'deploy', '{}'::text[])`,
+      [tenantId, actorId],
+    );
+    await client.query('insert into catalog_tenant_sequence (tenant_id, last_seq) values ($1, 2)', [
       tenantId,
     ]);
     await client.query(
@@ -976,6 +987,7 @@ const STEP_1_TABLES = [
   'catalog_rule_deadline_cursor',
   'catalog_rule_exception',
   'catalog_blueprint_permissions',
+  'audit_event',
   'catalog_organization_appearance',
   ...INTEGRATION_TENANT_TABLES,
   ...WORKFLOW_TABLES,
