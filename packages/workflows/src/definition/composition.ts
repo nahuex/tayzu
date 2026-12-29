@@ -110,7 +110,7 @@ export function readWorkflowTrigger(value: unknown, path: string): WorkflowTrigg
     type: 'WORKFLOW_TRIGGER',
     published: readBoolean(published, `${path}/published`, true),
     ...(userInputs !== undefined && {
-      userInputs: readUserInputs(userInputs, `${path}/userInputs`),
+      userInputs: readUserInputs(userInputs, `${path}/userInputs`, { isLive: true }),
     }),
     output: values,
   };

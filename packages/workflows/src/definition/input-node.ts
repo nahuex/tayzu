@@ -143,7 +143,10 @@ export function readInputNode(value: unknown, path: string): InputConfig {
   return {
     type: 'INPUT',
     description: readTemplate(config.description, `${path}/description`, { secrets: false }),
-    userInputs: { ...readUserInputs({ properties: {}, ...form }, inputsPath), buttons },
+    userInputs: {
+      ...readUserInputs({ properties: {}, ...form }, inputsPath),
+      buttons,
+    },
     outlets,
     responders,
     timeoutMinutes: readInteger(config.timeoutMinutes, `${path}/timeoutMinutes`, {

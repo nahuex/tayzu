@@ -5,6 +5,7 @@ import { CatalogError } from '@tayzu/catalog';
 import {
   type CatalogContext,
   type CatalogErrorIssue,
+  checkEntityFilter,
   defineCatalogOperation,
   deleteReservedEntity,
   emitAuditMutationLog,
@@ -25,6 +26,7 @@ import { ExpressionError } from '@tayzu/expressions';
 import { nextTime, parseCron } from '../definition/cron.js';
 import { type NodeConfig, RULE_RESULT } from '../definition/nodes.js';
 import {
+  datasetsOf,
   expressionsOf,
   type NameAt,
   namesOf,
@@ -142,6 +144,28 @@ async function assertNamesExist(
   ];
   if (issues.length > 0) {
     throw new CatalogError('CATALOG_VALIDATION_FAILED', 'The definition is invalid', { issues });
+  }
+}
+
+/** Of each list of entities, at the place of what does not fit. Its blueprint exists. */
+async function assertDatasetsFit(
+  client: PoolClient,
+  tenantId: string,
+  definition: WorkflowDefinition,
+): Promise<void> {
+  for (const { blueprint, dataset, path } of datasetsOf(definition)) {
+    const { filter, computed } = dataset;
+    const keys = computed.map((value) => value.keys);
+    try {
+      await checkEntityFilter({ client, tenantId }, { blueprint, filter, computed: keys });
+    } catch (error: unknown) {
+      withIssuePaths(
+        (at) => `/definition${path}${at}`,
+        () => {
+          throw error;
+        },
+      );
+    }
   }
 }
 
@@ -285,6 +309,7 @@ export function defineWriteOperations(options: WorkflowServiceOptions) {
   ): Promise<{ detail: WorkflowDetail; entity: ReservedEntityResult }> {
     const { tenantId, actor } = ctx;
     await assertNamesExist(client, tenantId, definition);
+    await assertDatasetsFit(client, tenantId, definition);
     await insertVersion(client, tenantId, workflow, actor);
     if (startsWithResults(definition) && !(await hasResultTrigger(client, tenantId))) {
       // Before the entity: a worker locks the place of the results first, and the catalog after.

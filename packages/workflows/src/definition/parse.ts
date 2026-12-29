@@ -4,6 +4,7 @@ import { setImmediate } from 'node:timers/promises';
 import { parseSafeInput } from '@tayzu/catalog';
 import { isIconName, isReadableText, limitExceeded, parseLabel } from '@tayzu/catalog/pipeline';
 
+import type { Dataset } from './form.js';
 import { readAncestors, readConnections, type Connection } from './graph.js';
 import { WORKFLOW_LIMITS } from './limits.js';
 import {
@@ -256,12 +257,24 @@ function blueprintsOf({ config }: WorkflowNode, path: string): readonly NameAt[]
   }
   if (!('userInputs' in config)) return [];
   const inputs = Object.entries(config.userInputs?.properties ?? {});
-  return inputs.flatMap(([input, { definition, reference }]) => {
+  const contexts = config.type === 'SELF_SERVE_TRIGGER' ? (config.contexts ?? []) : [];
+  const offered = contexts.flatMap((context, index) =>
+    context.on === 'CREATE_ENTITY'
+      ? [
+          {
+            name: context.blueprintIdentifier,
+            path: `${path}/contexts/${String(index)}/blueprintIdentifier`,
+          },
+        ]
+      : [],
+  );
+  const named = inputs.flatMap(([input, { definition, reference }]) => {
     if (reference?.type !== 'entity') return [];
     const at = childPath(`${path}/userInputs/properties`, input);
     const inside = definition.type === 'array' ? '/items/blueprint' : '/blueprint';
     return [{ name: reference.blueprint, path: `${at}${inside}` }];
   });
+  return [...named, ...offered];
 }
 
 function workflowsOf(nodes: readonly WorkflowNode[]): readonly WorkflowAt[] {
@@ -274,6 +287,26 @@ function workflowsOf(nodes: readonly WorkflowNode[]): readonly WorkflowAt[] {
       return [{ name: config.workflowIdentifier, path }];
     }
     return [];
+  });
+}
+
+export interface DatasetAt {
+  readonly blueprint: string;
+  readonly dataset: Dataset;
+  readonly path: string;
+}
+
+/** The lists of entities with a filter, for the service to check that it fits their blueprint. */
+export function datasetsOf({ nodes }: WorkflowDefinition): readonly DatasetAt[] {
+  return nodes.flatMap(({ config }, index) => {
+    if (config.type !== 'SELF_SERVE_TRIGGER' && config.type !== 'WORKFLOW_TRIGGER') return [];
+    const path = `/nodes/${String(index)}/config/userInputs/properties`;
+    return Object.entries(config.userInputs?.properties ?? {}).flatMap(
+      ([name, { reference, dataset }]) =>
+        reference?.type === 'entity' && dataset !== undefined
+          ? [{ blueprint: reference.blueprint, dataset, path: `${childPath(path, name)}/dataset` }]
+          : [],
+    );
   });
 }
 

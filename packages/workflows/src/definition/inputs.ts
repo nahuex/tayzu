@@ -7,6 +7,23 @@ import {
   type PropertyDefinition,
 } from '@tayzu/catalog/pipeline';
 
+import {
+  assertSeen,
+  type Dataset,
+  type DatasetSort,
+  FORM_LIMITS,
+  type FormRule,
+  type FormStep,
+  isQuery,
+  readDataset,
+  readQuery,
+  readRules,
+  readSort,
+  readSteps,
+  readSwitch,
+  type Switch,
+  SWITCHES,
+} from './form.js';
 import { WORKFLOW_LIMITS } from './limits.js';
 import {
   childPath,
@@ -17,6 +34,7 @@ import {
   readText,
   refuse,
 } from './read.js';
+import type { ExpressionAt } from './template.js';
 
 /** What a text names: an entity of a blueprint, a person or a team. */
 export type InputReference =
@@ -30,6 +48,16 @@ export interface UserInput {
   readonly description?: string;
   /** Of the text, or of each one of the list. */
   readonly reference?: InputReference;
+  readonly visible?: Switch;
+  readonly disabled?: Switch;
+  readonly readOnly?: Switch;
+  /** In place of the one of `definition`. */
+  readonly computedDefault?: ExpressionAt;
+  /** As Port has it. The order already says it (010 design D3). */
+  readonly dependsOn?: readonly string[];
+  /** Of a reference to entities: the ones that can be chosen. */
+  readonly dataset?: Dataset;
+  readonly sort?: DatasetSort;
 }
 
 export interface UserInputs {
@@ -37,6 +65,17 @@ export interface UserInputs {
   readonly required: readonly string[];
   /** Every input, first those that the definition put in order, and then by identifier. */
   readonly order: readonly string[];
+  readonly validations?: readonly FormRule[];
+  /** Then `order` is the one of the pages, and the rules are in them. */
+  readonly steps?: readonly FormStep[];
+}
+
+export interface ReadInputsOptions {
+  /**
+   * Whether the form can answer to what is written. One that nothing evaluates again must not
+   * have it, or it would be accepted and not applied (010 design D2).
+   */
+  readonly isLive: boolean;
 }
 
 /** Takes out of `value` the format that the catalog does not know. */
@@ -59,12 +98,49 @@ function splitReference(
   return { rest: value };
 }
 
-function readInput(value: unknown, path: string, name: string): UserInput {
+type LiveParts = Omit<UserInput, 'definition' | 'description' | 'reference'>;
+
+/** Takes out of `property` what only a form that answers has. */
+function splitLive(
+  property: Readonly<Record<string, unknown>>,
+  path: string,
+): { readonly rest: Readonly<Record<string, unknown>>; readonly live: LiveParts } {
+  const { visible, disabled, readOnly, dependsOn, dataset, sort, ...rest } = property;
+  const written = { visible, disabled, readOnly };
+  const switches = SWITCHES.flatMap((key) =>
+    written[key] === undefined ? [] : [[key, readSwitch(written[key], childPath(path, key))]],
+  );
+  const live: LiveParts = {
+    ...(Object.fromEntries(switches) as Pick<LiveParts, (typeof SWITCHES)[number]>),
+    ...(dependsOn !== undefined && {
+      dependsOn: readList(dependsOn, `${path}/dependsOn`).map((name, index) =>
+        readText(name, `${path}/dependsOn/${String(index)}`),
+      ),
+    }),
+    ...(dataset !== undefined && { dataset: readDataset(dataset, `${path}/dataset`) }),
+    ...(sort !== undefined && { sort: readSort(sort, `${path}/sort`) }),
+  };
+  if (!isQuery(rest['default'])) return { rest, live };
+  const { default: query, ...others } = rest;
+  return { rest: others, live: { ...live, computedDefault: readQuery(query, `${path}/default`) } };
+}
+
+function readInput(
+  value: unknown,
+  path: string,
+  name: string,
+  { isLive }: ReadInputsOptions,
+): UserInput {
   parsePropertyIdentifier(name, path);
-  const { description, title = name, ...property } = readObject(value, path);
+  const { description, title = name, ...written } = readObject(value, path);
+  const { rest: property, live } = isLive ? splitLive(written, path) : { rest: written, live: {} };
   const whole = splitReference(property, path);
   const items = splitReference(property['items'], childPath(path, 'items'));
   const reference = whole.reference ?? items.reference;
+  if (reference?.type !== 'entity') {
+    const lost = (['dataset', 'sort'] as const).find((key) => live[key] !== undefined);
+    if (lost !== undefined) refuse(childPath(path, lost), 'Is only for a list of entities');
+  }
   const definition = parsePropertyDefinition(
     {
       ...(whole.rest as Record<string, unknown>),
@@ -80,6 +156,7 @@ function readInput(value: unknown, path: string, name: string): UserInput {
       description: readText(description, childPath(path, 'description')),
     }),
     ...(reference !== undefined && { reference }),
+    ...live,
   };
 }
 
@@ -99,18 +176,105 @@ function readNames(
   return [...new Set(names)];
 }
 
-export function readUserInputs(value: unknown, path: string): UserInputs {
-  const structure = readStructure(value, path, ['properties', 'required', 'order']);
+const isExpression = (value: Switch | undefined): value is ExpressionAt =>
+  typeof value === 'object';
+
+/** Every jq of one field. */
+export function expressionsOfInput(input: UserInput): readonly ExpressionAt[] {
+  const { computedDefault, dataset } = input;
+  return [
+    ...SWITCHES.map((key) => input[key]).filter(isExpression),
+    ...(computedDefault === undefined ? [] : [computedDefault]),
+    ...(dataset?.computed.map(({ expression }) => expression) ?? []),
+  ];
+}
+
+const constraintsOf = (rules: readonly FormRule[] = []) =>
+  rules.map(({ constraint }) => constraint);
+
+/** Every jq of a form. */
+export function expressionsOfInputs(inputs: UserInputs | undefined): readonly ExpressionAt[] {
+  if (inputs === undefined) return [];
+  return [
+    ...Object.values(inputs.properties).flatMap(expressionsOfInput),
+    ...constraintsOf(inputs.validations),
+    ...(inputs.steps ?? []).flatMap(({ validations }) => constraintsOf(validations)),
+  ];
+}
+
+/** A field sees the ones before it. A rule, those of its page too (010 design D3). */
+function assertOrder({ properties, order, validations, steps }: UserInputs, path: string): void {
+  const seen = new Set<string>();
+  for (const { order: names, validations: rules } of steps ?? [{ order, validations }]) {
+    for (const name of names) {
+      const input = properties[name];
+      if (input === undefined) continue;
+      for (const expression of expressionsOfInput(input)) assertSeen(expression, seen);
+      const lost = input.dependsOn?.findIndex((other) => !seen.has(other)) ?? -1;
+      if (lost !== -1) {
+        const at = childPath(childPath(path, 'properties'), name);
+        refuse(`${at}/dependsOn/${String(lost)}`, 'Is not a field that comes before');
+      }
+      seen.add(name);
+    }
+    for (const constraint of constraintsOf(rules)) assertSeen(constraint, seen);
+  }
+}
+
+function readOrder(
+  document: Partial<Record<'order' | 'validations' | 'steps', unknown>>,
+  path: string,
+  properties: Readonly<Record<string, UserInput>>,
+): Pick<UserInputs, 'order' | 'validations' | 'steps'> {
+  const { order, validations, steps: pages } = document;
+  if (pages === undefined) {
+    const first = readNames(order, childPath(path, 'order'), properties);
+    return {
+      order: [...new Set([...first, ...Object.keys(properties).sort()])],
+      ...(validations !== undefined && {
+        validations: readRules(validations, childPath(path, 'validations')),
+      }),
+    };
+  }
+  for (const key of ['order', 'validations'] as const) {
+    if (document[key] !== undefined) refuse(childPath(path, key), 'Goes in each page');
+  }
+  const steps = readSteps(pages, childPath(path, 'steps'), properties);
+  const all = steps.flatMap((step) => step.order);
+  const lost = Object.keys(properties).find((name) => !all.includes(name));
+  if (lost !== undefined) refuse(childPath(`${path}/properties`, lost), 'Is not in a page');
+  return { order: all, steps };
+}
+
+export function readUserInputs(
+  value: unknown,
+  path: string,
+  options: ReadInputsOptions = { isLive: false },
+): UserInputs {
+  const structure: Partial<
+    Record<'properties' | 'required' | 'order' | 'validations' | 'steps', unknown>
+  > = readStructure(value, path, [
+    'properties',
+    'required',
+    'order',
+    ...(options.isLive ? (['validations', 'steps'] as const) : []),
+  ]);
   const at = childPath(path, 'properties');
   const count = Object.keys(readObject(structure.properties, at)).length;
   if (count > WORKFLOW_LIMITS.inputs) {
     limitExceeded('workflow.maxInputs', 'A trigger has too many inputs');
   }
-  const properties = mapNamed(structure.properties, at, readInput);
-  const first = readNames(structure.order, childPath(path, 'order'), properties);
-  return {
+  const properties = mapNamed(structure.properties, at, (input, inside, name) =>
+    readInput(input, inside, name, options),
+  );
+  const inputs: UserInputs = {
     properties,
     required: readNames(structure.required, childPath(path, 'required'), properties),
-    order: [...new Set([...first, ...Object.keys(properties).sort()])],
+    ...readOrder(structure, path, properties),
   };
+  if (expressionsOfInputs(inputs).length > FORM_LIMITS.expressions) {
+    limitExceeded('workflow.maxFormExpressions', 'A form has too many expressions');
+  }
+  assertOrder(inputs, path);
+  return inputs;
 }

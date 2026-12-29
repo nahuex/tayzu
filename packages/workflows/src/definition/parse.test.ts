@@ -333,19 +333,9 @@ describe('the inputs and permissions of a manual trigger (3.1)', () => {
       { type: 'array', items: { type: 'string', format: 'entity' } },
       '/items/blueprint',
     ],
-    ['visible', { type: 'string', visible: true }, '/visible'],
-    ['readOnly', { type: 'string', readOnly: true }, '/readOnly'],
-    ['disabled', { type: 'string', disabled: true }, '/disabled'],
-    ['dependsOn', { type: 'string', dependsOn: ['service'] }, '/dependsOn'],
   ])('refuses %s', (_name, input, at) => {
     const pointer = `${INPUTS}/properties/extra`;
     expectRefused(pointer, input, `${pointer}${at}`);
-  });
-
-  it('refuses a default that jq calculates', () => {
-    const pointer = `${INPUTS}/properties/extra`;
-    const input = { type: 'string', default: { jqQuery: '.user.email' } };
-    expectRefused(pointer, input, /\/extra\/default(\/jqQuery)?$/);
   });
 
   it.each<[string, unknown]>([
