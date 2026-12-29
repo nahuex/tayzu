@@ -13,12 +13,13 @@ import { lockTenantWorkflows, type Pool, type PoolClient } from '../persistence/
 import { type ActorRef, countRoom, insertRun, MAX_CHAIN } from '../persistence/runs-repository.js';
 import { selectWorkflow } from '../persistence/workflows-repository.js';
 import { createFormRunners, type FormRunners } from '../service/form-runners.js';
-import { workOutLaunch } from '../service/launch-form.js';
+import { isCurrent, type WorkedOutForm, workOutLaunch } from '../service/launch-form.js';
 import {
   assertReferencesExist,
   type LaunchInputs,
   readLaunchInputs,
 } from '../service/launch-inputs.js';
+import { TOO_MANY_FORMS } from '../service/work-out-form.js';
 
 const MINUTE_MS = 60_000;
 /** A save of the called workflow between its form and its run makes it work the form out again. */
@@ -80,7 +81,11 @@ async function asInputInvalid<Result>(check: () => Promise<Result>): Promise<Res
   try {
     return await check();
   } catch (error: unknown) {
-    if (isCatalogError(error)) throw new NodeFailure('input_invalid');
+    if (isCatalogError(error)) {
+      // The inputs are not to blame when too many forms wait.
+      const isBusy = error.details?.['limit'] === TOO_MANY_FORMS;
+      throw new NodeFailure(isBusy ? 'expression_timeout' : 'input_invalid');
+    }
     throw error;
   }
 }
@@ -95,12 +100,6 @@ function readInputs(
     await assertReferencesExist(client, tenantId, references);
     return values;
   });
-}
-
-interface WorkedOutForm {
-  /** Of the called workflow. */
-  readonly version: number;
-  readonly inputs: LaunchInputs;
 }
 
 interface CallOptions {
@@ -130,13 +129,15 @@ async function workOut(
     workOutLaunch(
       { inputs: userInputs, given, email: null },
       {
+        isOperation: false,
         use: (work) => forms.use(tenantId, work),
         match: (query) => readMatchingIdentifiersAsSystem({ pool, tenantId }, query),
       },
     ),
   );
   if (result.state === 'refused') throw new NodeFailure('input_invalid');
-  return { version: found.workflow.version, inputs: result.inputs };
+  const { id, version } = found.workflow;
+  return { workflowId: id, version, inputs: result.inputs };
 }
 
 /**
@@ -173,7 +174,7 @@ function tryCall(
     const { workflow, config: called } = found;
     if (chain + 1 >= MAX_CHAIN) throw new NodeFailure('chain_too_long');
     const { userInputs } = called;
-    if (form?.version !== (isLiveForm(userInputs) ? workflow.version : undefined)) return 'changed';
+    if (!isCurrent(form, workflow, userInputs)) return 'changed';
     const triggerOutput = await readInputs(
       client,
       tenantId,

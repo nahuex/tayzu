@@ -536,7 +536,7 @@ describe('the options of a field (6.2)', () => {
 });
 
 describe('pages (6.3)', () => {
-  const [WHAT, WHERE] = PAGED.steps as [Json, Json];
+  const [WHAT = {}, WHERE = {}] = PAGED.steps as readonly Json[];
 
   it('are two the first time, and the first one has everything', async () => {
     const user = await open(RULED);

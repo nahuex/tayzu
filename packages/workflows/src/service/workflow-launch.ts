@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { isSpanContextValid, trace } from '@opentelemetry/api';
 import { CatalogError } from '@tayzu/catalog';
 import {
+  isCatalogError,
   type AuthorizationDeclaration,
   callerMay,
   type CatalogContext,
@@ -29,8 +30,8 @@ import {
 import { selectWorkflow, type WorkflowRow } from '../persistence/workflows-repository.js';
 import { isLiveForm } from '../definition/inputs.js';
 import type { FormBudget } from './form-budget.js';
-import { workOutLaunch } from './launch-form.js';
-import { assertReferencesExist, type LaunchInputs, readLaunchInputs } from './launch-inputs.js';
+import { isCurrent, type WorkedOutForm, workOutLaunch } from './launch-form.js';
+import { assertReferencesExist, readLaunchInputs, readSafely } from './launch-inputs.js';
 import { isPolicyMet } from './launch-policy.js';
 import { emitSecurityEvent } from './security-events.js';
 import {
@@ -55,9 +56,11 @@ export interface RunWorkflowInput extends WorkflowInput {
 }
 
 function parseRunInput(input: unknown): void {
-  const { workflow, trigger } = parseObject(input, '', ['workflow', 'trigger', 'inputs']);
+  const { workflow, trigger, inputs } = parseObject(input, '', ['workflow', 'trigger', 'inputs']);
   readName(workflow, '/workflow');
   readName(trigger, '/trigger');
+  // Before any expression reads them.
+  if (inputs !== undefined) readSafely(inputs);
 }
 
 export interface FoundTrigger {
@@ -104,12 +107,6 @@ function activeTraceParent(): string | undefined {
   return `00-${span.traceId}-${span.spanId}-${flags}`;
 }
 
-interface WorkedOutForm {
-  /** Of the workflow. */
-  readonly version: number;
-  readonly inputs: LaunchInputs;
-}
-
 export interface LaunchOptions {
   readonly ignoresPolicy: boolean;
 }
@@ -153,9 +150,17 @@ export function defineLaunchOperation(
     mapError: deniedAs(workflowNotFound),
     compose: async ({ ctx, input, authorizedAttributes }) => {
       const asked = { workflow: input.workflow, attributes: { ...authorizedAttributes } };
+      let hadForm = false;
+      const tellForm = (): void => {
+        hadForm = true;
+      };
       const run = await launchAsAllowed(authz, ctx, asked, (options) =>
-        createWithForm(ctx, input, authorizedAttributes, options),
-      );
+        createWithForm(ctx, input, authorizedAttributes, { ...options, tellForm }),
+      ).catch((error: unknown) => {
+        // A run counts for the limit of launches. Without one, the form was still worked out.
+        if (hadForm && isCatalogError(error)) budget.spend(ctx);
+        throw error;
+      });
       emitSecurityEvent('catalog.security.workflow_launched', ctx);
       return toRunSummary(run);
     },
@@ -168,11 +173,11 @@ export function defineLaunchOperation(
       CatalogContext,
       RunWorkflowInput,
       unknown,
-      LaunchOptions,
+      LaunchOptions & { readonly tellForm: () => void },
     ]
   ): Promise<RunWithVersionRow | 'policy_not_met'> {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const form = await workOut(ctx, input);
+      const form = await workOut(ctx, input, options.tellForm);
       const run = await create(ctx, input, authorizedAttributes, { ...options, form });
       if (run !== 'changed') return run;
     }
@@ -183,6 +188,7 @@ export function defineLaunchOperation(
   async function workOut(
     ctx: CatalogContext,
     input: RunWorkflowInput,
+    tellForm: () => void,
   ): Promise<WorkedOutForm | undefined> {
     const found = await withTenantTransaction(pool, ctx, (client) =>
       findTrigger(client, ctx, input),
@@ -191,6 +197,7 @@ export function defineLaunchOperation(
     // `create` says why not.
     if (found === undefined || !published || !isLiveForm(userInputs)) return undefined;
     budget.check(ctx);
+    tellForm();
     const email = ctx.principal?.userIdentifier ?? null;
     const result = await workOutLaunch(
       { inputs: userInputs, given: input.inputs, email },
@@ -199,11 +206,9 @@ export function defineLaunchOperation(
         match: (query) => readMatchingIdentifiers({ pool, authz, ctx }, query),
       },
     );
-    if (result.state === 'refused') {
-      budget.spend(ctx);
-      throw result.error;
-    }
-    return { version: found.workflow.version, inputs: result.inputs };
+    if (result.state === 'refused') throw result.error;
+    const { id, version } = found.workflow;
+    return { workflowId: id, version, inputs: result.inputs };
   }
 
   function create(
@@ -230,9 +235,7 @@ export function defineLaunchOperation(
           details: { reason: 'not_published' },
         });
       }
-      if (workedOut?.version !== (isLiveForm(userInputs) ? workflow.version : undefined)) {
-        return 'changed';
-      }
+      if (!isCurrent(workedOut, workflow, userInputs)) return 'changed';
       const { values, references } =
         workedOut?.inputs ?? readLaunchInputs(userInputs, input.inputs);
       await assertReferencesExist(client, tenantId, references);

@@ -4,7 +4,7 @@
  * entities can have a filter" of `specs/workflows/spec.md`.
  */
 import { ExpressionError, type JqRunner } from '@tayzu/expressions';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Import order is load-bearing: it registers the telemetry before the instruments are created.
 import {
@@ -455,6 +455,40 @@ describe('the limits of a launch with a form (4.1)', () => {
     expect(await answer(formOf(member, {}, from))).toMatchObject(over);
     expect(await answer(launch(member, REFUSED, from))).toMatchObject(over);
     expect(await codeOf(formOf(person(member.tenantId), {}, from))).toBe('ok');
+  });
+
+  const onlyProduction = {
+    property: { context: 'form', property: 'environment' },
+    operator: '=',
+    value: 'production',
+  };
+  it.each<[string, Json, string]>([
+    ['a value of another type', { environment: 3 }, INVALID],
+    ['a field that is not there', { environment: 'staging', other: 'x' }, INVALID],
+    ['the policy', { environment: 'staging' }, 'WORKFLOW_NOT_ALLOWED'],
+  ])('one that is refused because of something else counts too: %s', async (_what, given, code) => {
+    const permissions = { roles: ['member'], policy: { rules: [onlyProduction] } };
+    const member = await memberWith(REASON, { permissions });
+    const from = world.service({ formLimits: { perCaller: 2, perTenant: 100 } });
+
+    const codes: unknown[] = [];
+    for (let count = 0; count < 3; count += 1)
+      codes.push(await codeOf(launch(member, given, from)));
+
+    expect(codes).toEqual([code, code, OVER]);
+    expect(await storedRuns(member)).toEqual([]);
+  });
+
+  it('inputs that are too large never reach an expression', async () => {
+    const member = await memberWith(REASON);
+    const use = vi.fn(() => Promise.reject(new Error('the form is evaluated')));
+    const from = world.service({ forms: { use, close: () => Promise.resolve(), size: 0 } });
+
+    expect(await answer(launch(member, { environment: 'x'.repeat(300_000) }, from))).toMatchObject({
+      code: OVER,
+      details: { limit: 'workflow.maxInputBytes' },
+    });
+    expect(use).not.toHaveBeenCalled();
   });
 
   const isBusy = () => Promise.reject(new ExpressionError('busy'));

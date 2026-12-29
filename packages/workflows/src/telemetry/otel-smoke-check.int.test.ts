@@ -284,6 +284,37 @@ describe('what a run emits is what the contract declares (10.3)', () => {
     await expectOnlyDeclared();
   });
 
+  it('a workflow that runs another one, whose form has something to work out (010)', async () => {
+    const tenantId = await world.tenant();
+    const admin = world.admin(tenantId);
+    const userInputs = { properties: { note: { type: 'string', default: { jqQuery: '"x"' } } } };
+    const start = { identifier: 'start', config: { type: 'WORKFLOW_TRIGGER', userInputs } };
+    const call = {
+      identifier: 'call',
+      config: {
+        type: 'EXECUTE_WORKFLOW',
+        workflowIdentifier: 'called',
+        triggerIdentifier: 'start',
+        wait: false,
+      },
+    };
+    for (const definition of [
+      { ...graph([start], []), identifier: 'called' },
+      { ...graph([trigger('form'), call], [link('form', 'call')]), identifier: 'caller' },
+    ]) {
+      await world.workflows.create(admin, { definition });
+    }
+    const run = await world.workflows.run(admin, { workflow: 'caller', trigger: 'form' });
+    await harness().reset();
+
+    const { stop } = await world.start();
+    await reaches(run.id, 'succeeded');
+    await stop();
+
+    expect(nodes()).toEqual(['execute_workflow succeeded']);
+    await expectOnlyDeclared();
+  });
+
   it('what started it: an event and a schedule', async () => {
     const definition = chain(entity('write'));
     const byEvent = await world.queued(definition, { triggerType: 'event' });

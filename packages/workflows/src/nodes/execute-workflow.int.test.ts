@@ -4,6 +4,7 @@
  * conclusion of the runs. The scenarios are of "A workflow calls another" in `specs/workflows/spec.md`.
  */
 import { createBlueprintService, createEntityService } from '@tayzu/catalog';
+import { ExpressionError } from '@tayzu/expressions';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
@@ -655,6 +656,20 @@ describe('Two that call each other (5.2)', () => {
 });
 
 describe('The form of the one that is called (010, 4.3)', () => {
+  it('with too many forms at once, the inputs are not to blame', async () => {
+    const userInputs = { properties: { name: { type: 'string', default: { jqQuery: '"x"' } } } };
+    const started = await start({ input: {} }, { called: callable({ userInputs, output: {} }) });
+    const full = createExecuteWorkflowExecutor({
+      pool: world.db.app,
+      forms: { ...forms, use: () => Promise.reject(new ExpressionError('busy')) },
+      now: world.clock.now,
+    });
+    await world.turn({ ...started.executors, EXECUTE_WORKFLOW: full });
+
+    await expectFailed(started, { error: { reason: 'expression_timeout' } });
+    expect(await started.called()).toEqual([]);
+  });
+
   const query = (jqQuery: string): Json => ({ jqQuery });
   const NAME = { type: 'string' };
   const withForm = (userInputs: Json) => callable({ userInputs, output: {} });

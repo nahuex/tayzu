@@ -80,25 +80,25 @@ Of an entity:
 
 Of an approval, or of another workflow:
 
-| Code                     | What to do                                                                                         |
-| ------------------------ | -------------------------------------------------------------------------------------------------- |
-| `timeout`                | Nobody answered, no report came, or the other run did not end in time. That one goes on            |
-| `workflow_not_available` | The other workflow was unpublished, or its trigger has another name                                |
-| `input_invalid`          | The values do not fit the inputs of the other workflow, or an entity that they name does not exist |
-| `workflow_failed`        | The other run failed. Its page says why                                                            |
-| `queue_full`             | 1,000 runs waited to start, or 5,000 waited for something                                          |
-| `run_ended`              | Another node ended the run while this one waited                                                   |
-| `run_cancelled`          | Somebody cancelled the run                                                                         |
+| Code                     | What to do                                                                                                                      |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `timeout`                | Nobody answered, no report came, or the other run did not end in time. That one goes on                                         |
+| `workflow_not_available` | The other workflow was unpublished, or its trigger has another name                                                             |
+| `input_invalid`          | The values do not fit the form of the other workflow, an entity that they name does not exist, or the form cannot be worked out |
+| `workflow_failed`        | The other run failed. Its page says why                                                                                         |
+| `queue_full`             | 1,000 runs waited to start, or 5,000 waited for something                                                                       |
+| `run_ended`              | Another node ended the run while this one waited                                                                                |
+| `run_cancelled`          | Somebody cancelled the run                                                                                                      |
 
 Of the workflow:
 
-| Code                                      | What to do                                                                                               |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `expression_failed`, `condition_failed`   | An expression failed with those data. It is often a `null`: use `// ""` or `?`                           |
-| `expression_timeout`, `condition_timeout` | The expressions of the node took more than 5 seconds                                                     |
-| `output_too_large`, `output_invalid`      | The output is too large, or has a character that the database does not store. Take less with `variables` |
-| `chain_too_long`                          | Workflows start one another in a circle. Add a `condition` to the trigger of one of them                 |
-| `definition_invalid`                      | A new version of Tayzu does not accept the saved definition. Correct it and save it                      |
+| Code                                      | What to do                                                                                                                       |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `expression_failed`, `condition_failed`   | An expression failed with those data. It is often a `null`: use `// ""` or `?`                                                   |
+| `expression_timeout`, `condition_timeout` | The expressions of the node took more than 5 seconds, or the form of the other workflow could not start to be worked out in time |
+| `output_too_large`, `output_invalid`      | The output is too large, or has a character that the database does not store. Take less with `variables`                         |
+| `chain_too_long`                          | Workflows start one another in a circle. Add a `condition` to the trigger of one of them                                         |
+| `definition_invalid`                      | A new version of Tayzu does not accept the saved definition. Correct it and save it                                              |
 
 Of Tayzu:
 

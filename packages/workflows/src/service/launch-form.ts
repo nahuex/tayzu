@@ -5,6 +5,7 @@
 import { type CatalogErrorIssue, isCatalogError, type MatchQuery } from '@tayzu/catalog/pipeline';
 import type { CatalogError } from '@tayzu/catalog';
 
+import { isLiveForm, type UserInputs } from '../definition/inputs.js';
 import { childPath } from '../definition/read.js';
 import { countFormRefusals } from '../telemetry/instruments.js';
 import { effectiveInputs, type Form, type FormQuestion } from './form.js';
@@ -24,7 +25,27 @@ export type LaunchForm =
   | { readonly state: 'ready'; readonly inputs: LaunchInputs }
   | { readonly state: 'refused'; readonly error: CatalogError };
 
+/** A form that is ready, and what it was worked out from. */
+export interface WorkedOutForm {
+  readonly workflowId: string;
+  readonly version: number;
+  readonly inputs: LaunchInputs;
+}
+
+/** Whether `form` is the one of `workflow`, as it is now, or there is none to work out. */
+export function isCurrent(
+  form: WorkedOutForm | undefined,
+  { id, version }: { readonly id: string; readonly version: number },
+  inputs: UserInputs | undefined,
+): boolean {
+  if (!isLiveForm(inputs)) return form === undefined;
+  // One that was deleted and made again can have the same version.
+  return form?.workflowId === id && form.version === version;
+}
+
 export interface LaunchFormOptions {
+  /** False when a node of a run asks for it. */
+  readonly isOperation?: boolean;
   readonly use: UseRunner;
   /** Those that pass, of the ones that whoever launches can see. */
   readonly match: (query: MatchQuery) => Promise<ReadonlySet<string>>;
@@ -85,9 +106,9 @@ async function notInTheirList(
 
 export async function workOutLaunch(
   question: FormQuestion,
-  { use, match }: LaunchFormOptions,
+  { isOperation, use, match }: LaunchFormOptions,
 ): Promise<LaunchForm> {
-  const form = await workOutForm(question, use);
+  const form = await workOutForm(question, use, { isOperation });
   const refuse = (reasons: readonly RefusalReason[], issues: readonly CatalogErrorIssue[]) => {
     countFormRefusals(new Set(reasons));
     return { state: 'refused', error: inputInvalid(issues) } as const;

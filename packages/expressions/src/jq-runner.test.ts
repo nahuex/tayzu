@@ -368,6 +368,20 @@ describe('the time to start (010, 3.5)', () => {
     expect(onStart).not.toHaveBeenCalled();
   });
 
+  it('the wait takes from its time when it has an end', async () => {
+    const same = await loaded();
+    const slow = same.evaluate({ ...one(ENDLESS), timeoutMs: 600 }).catch(() => undefined);
+    const startedAt = performance.now();
+    const late = same.evaluate({
+      ...one(ENDLESS),
+      ...{ timeoutMs: 1_000, queueMs: 1_000, endBy: startedAt + 1_000 },
+    });
+
+    await expect(late).rejects.toMatchObject({ code: 'timeout' });
+    expect(performance.now() - startedAt).toBeLessThan(1_400);
+    await slow;
+  });
+
   it('one that waits too long for a place is busy, and does not take one later', async () => {
     const open = await Promise.all([loaded(), loaded(), loaded(), loaded()]);
     const [first, second, third, fourth] = open;

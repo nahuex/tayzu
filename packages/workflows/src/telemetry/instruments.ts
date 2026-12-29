@@ -181,9 +181,9 @@ export function countResponse(outcome: 'counted' | 'decided'): void {
   responses.add(1, { [KEYS.outcome]: outcome });
 }
 
-/** In the span of the operation, or of the node, that needs the form. */
-export function tellForm({ expressions, failure }: FormTelemetry): void {
-  trace.getActiveSpan()?.setAttribute(KEYS.formExpressions, expressions);
+/** `isOperation`: the active span is the one of an operation, that has how many there were. */
+export function tellForm({ expressions, failure }: FormTelemetry, isOperation: boolean): void {
+  if (isOperation) trace.getActiveSpan()?.setAttribute(KEYS.formExpressions, expressions);
   if (failure !== null) formFailures.add(1, { [KEYS.reason]: failure });
 }
 

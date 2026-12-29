@@ -163,6 +163,7 @@ accepted, because what protects the others is the time and the runner of each or
 
 - Span `workflows.getForm`, with the attributes of every operation, and its value in `tayzu.catalog.operation.duration`.
 - Attribute `tayzu.workflow.form.expressions` (number) in that span and in `workflows.run`.
+- A node that runs another workflow does not have it: its span is as before.
 - A form that could not be evaluated: the counter `tayzu.workflows.form.failures`, with `tayzu.workflow.reason` (`error`,
   `timeout`, `too_large`, `busy`).
 - A launch that sent a field that the form does not let them write: the counter `tayzu.workflows.form.refusals`, with
@@ -188,3 +189,4 @@ Never the name of a field, a value or a message.
 | Q2 | Checkpoint 2, the pull request and the merge | Approved in advance in the same answer: "I approve, start with what follows, and merge", after being asked for it as in `008`. There is no migration and no policy, so there is no Checkpoint 3. If one were needed, it is asked |
 | Q3 | Does "Run again" evaluate the form? | No, the recommended option, taken with the standing instruction of the human to go on with those. The inputs were checked, and the version is the same. A read-only email would change or block it. The permission and the policy are checked again |
 | Q4 | Security review of the design | Four blocking findings, all fixed in the design: jq outside the transaction and a runner for each organization (D1), a filter without a value matches nothing and the launch sees as the person sees (D5), an `INPUT` node refuses the rules (D2), and whose email it is (D2). Of the nine that do not block, all are in D1 to D9 and in Limits. One is accepted: the count of requests is of each replica |
+| Q5 | Security review and telemetry audit of the code | No blocking finding of security. Its five others are fixed: every launch that is refused after its form was worked out counts for the limit, the size of the inputs is checked before jq, the wait is part of the 2 seconds, too many forms at once is `expression_timeout` in a node and not `input_invalid`, and a workflow that was deleted and made again is another one. The audit had one: a node that runs another workflow put `tayzu.workflow.form.expressions` in its span. It does not any more, and the smoke check runs that path |

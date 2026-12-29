@@ -115,6 +115,7 @@ function createEvaluator({ jq, timeoutMs = FORM_TIMEOUT_MS }: EvaluateFormOption
       const answers = await evaluateExpressions(codes, context, jq, {
         timeoutMs: left,
         queueMs: left,
+        endBy: until,
         maxBytes: state.bytes,
       });
       state.bytes -= Buffer.byteLength(JSON.stringify([...answers.values()]));
