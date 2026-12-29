@@ -93,6 +93,8 @@ gives the access, also for a form that is not saved.
   order of the list above.
 - The roles, the teams, the blueprints that somebody moderates and their internal id come from one function, the one of the sign-in.
   Somebody disabled can do nothing, and the answer says so.
+- Cerbos gives no output when no rule matches, so "not in the list" is a "no" without one, for an action that has a list. In a "no",
+  only a deny is read as the reason.
 - It is a read: no decision is recorded as denied, and the audit says who asked, about which blueprint, and the internal id of whom.
   Its requests to Cerbos have an id that starts with `explain-`, so that the log of decisions does not mix them with the real ones.
 
@@ -149,6 +151,8 @@ No name of a person, team or property is in a span or a metric.
   the web.
 - A person with the same email after being deleted, or a team that is created again, is in the lists again. The page shows who does not
   exist, to clean it. The emails of a list stay until somebody takes them out: it goes in the document of retention.
+- **The order of a release**: the new policy denies every write of a member that comes without `isListed`, so an API of the version
+  before cannot write with it. The policy and the API go in the same release, and the guide of operations says it.
 - A blueprint that is deleted and created again has no lists. Only an administrator can, and only when it is empty.
 - A member that can launch a workflow can make it write a property that has a list. The page says which workflows write there.
 

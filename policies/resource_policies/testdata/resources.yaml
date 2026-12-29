@@ -848,6 +848,8 @@ resources:
     kind: workflow_secret
     id: DEPLOY_TOKEN
     attr: {}
+  # `isListed: false` (014 design D3): the action has no list of its own, so the
+  # general rules apply.
   # No ownership configured.
   entity_service_unowned_t1:
     kind: catalog_entity
@@ -855,12 +857,14 @@ resources:
     attr:
       tenantId: t1
       blueprintId: service
+      isListed: false
   entity_deployment_unowned_t1:
     kind: catalog_entity
     id: unowned-deployment
     attr:
       tenantId: t1
       blueprintId: deployment
+      isListed: false
   # Directly owned by team `platform`.
   entity_service_platform_t1:
     kind: catalog_entity
@@ -869,6 +873,7 @@ resources:
       tenantId: t1
       blueprintId: service
       ownerTeam: platform
+      isListed: false
   # Owned by team `payments`, which none of the test principals belong to.
   entity_service_other_team_t1:
     kind: catalog_entity
@@ -877,6 +882,7 @@ resources:
       tenantId: t1
       blueprintId: service
       ownerTeam: payments
+      isListed: false
   entity_deployment_other_team_t1:
     kind: catalog_entity
     id: ledger-deploy
@@ -884,6 +890,7 @@ resources:
       tenantId: t1
       blueprintId: deployment
       ownerTeam: payments
+      isListed: false
   # Dynamic ABAC fixtures (task 8.6). Unowned, blueprint `deployment`.
   entity_created_by_member_t1:
     kind: catalog_entity
@@ -892,6 +899,7 @@ resources:
       tenantId: t1
       blueprintId: deployment
       createdBy: member_t1
+      isListed: false
   entity_created_by_other_t1:
     kind: catalog_entity
     id: theirs
@@ -899,6 +907,7 @@ resources:
       tenantId: t1
       blueprintId: deployment
       createdBy: someone_else
+      isListed: false
   # Locked, unowned, not created by anyone in the suites.
   entity_locked_unowned_t1:
     kind: catalog_entity
@@ -907,6 +916,7 @@ resources:
       tenantId: t1
       blueprintId: deployment
       locked: true
+      isListed: false
   # Locked and owned by team `platform`, in moderated blueprint `service`.
   entity_locked_platform_service_t1:
     kind: catalog_entity
@@ -916,6 +926,7 @@ resources:
       blueprintId: service
       ownerTeam: platform
       locked: true
+      isListed: false
   # Explicitly unlocked, unowned.
   entity_unlocked_t1:
     kind: catalog_entity
@@ -924,6 +935,259 @@ resources:
       tenantId: t1
       blueprintId: deployment
       locked: false
+      isListed: false
+
+  # 014 task 3.1 (design D1, D3). Entities whose action, or property, has a list
+  # of its own. Blueprint `deployment`, which nobody in the suites moderates,
+  # except where the name says `service`.
+  # Every list is empty, and member_t1 created it.
+  entity_listed_empty_t1:
+    kind: catalog_entity
+    id: listed-empty
+    attr: &listed_empty
+      tenantId: t1
+      blueprintId: deployment
+      ownerTeam: platform
+      createdBy: member_t1
+      isListed: true
+      permittedRoles: []
+      permittedTeams: []
+      namedUser: false
+      permitsOwner: false
+  entity_listed_empty_service_t1:
+    kind: catalog_entity
+    id: listed-empty-service
+    attr:
+      <<: *listed_empty
+      blueprintId: service
+  # Every list is empty, no owner.
+  entity_listed_empty_unowned_t1:
+    kind: catalog_entity
+    id: listed-empty-unowned
+    attr: &listed_unowned
+      tenantId: t1
+      blueprintId: deployment
+      isListed: true
+      permittedRoles: []
+      permittedTeams: []
+      namedUser: false
+      permitsOwner: false
+  # One list each, owned by `payments`, so that only the list can give access.
+  entity_listed_role_t1:
+    kind: catalog_entity
+    id: listed-role
+    attr: &listed_role
+      tenantId: t1
+      blueprintId: deployment
+      ownerTeam: payments
+      isListed: true
+      permittedRoles: [member]
+      permittedTeams: []
+      namedUser: false
+      permitsOwner: false
+  entity_listed_team_t1:
+    kind: catalog_entity
+    id: listed-team
+    attr: &listed_team
+      tenantId: t1
+      blueprintId: deployment
+      ownerTeam: payments
+      isListed: true
+      permittedRoles: []
+      permittedTeams: [security, platform]
+      namedUser: false
+      permitsOwner: false
+  entity_listed_person_t1:
+    kind: catalog_entity
+    id: listed-person
+    attr: &listed_person
+      tenantId: t1
+      blueprintId: deployment
+      ownerTeam: payments
+      isListed: true
+      permittedRoles: []
+      permittedTeams: []
+      namedUser: true
+      permitsOwner: false
+  entity_listed_owner_t1:
+    kind: catalog_entity
+    id: listed-owner
+    attr: &listed_owner
+      tenantId: t1
+      blueprintId: deployment
+      ownerTeam: platform
+      isListed: true
+      permittedRoles: []
+      permittedTeams: []
+      namedUser: false
+      permitsOwner: true
+  # The owning team is in the list, and the caller is not in it, or there is none.
+  entity_listed_owner_other_team_t1:
+    kind: catalog_entity
+    id: listed-owner-other-team
+    attr:
+      <<: *listed_owner
+      ownerTeam: payments
+  entity_listed_owner_unowned_t1:
+    kind: catalog_entity
+    id: listed-owner-unowned
+    attr:
+      <<: *listed_unowned
+      permitsOwner: true
+  # The four lists at the same time.
+  entity_listed_all_t1:
+    kind: catalog_entity
+    id: listed-all
+    attr: &listed_all
+      tenantId: t1
+      blueprintId: deployment
+      ownerTeam: platform
+      createdBy: member_t1
+      isListed: true
+      permittedRoles: [member]
+      permittedTeams: [platform]
+      namedUser: true
+      permitsOwner: true
+  # Locked, with each list.
+  entity_locked_listed_role_t1:
+    kind: catalog_entity
+    id: locked-listed-role
+    attr:
+      <<: *listed_role
+      locked: true
+  entity_locked_listed_team_t1:
+    kind: catalog_entity
+    id: locked-listed-team
+    attr:
+      <<: *listed_team
+      locked: true
+  entity_locked_listed_person_t1:
+    kind: catalog_entity
+    id: locked-listed-person
+    attr:
+      <<: *listed_person
+      locked: true
+  entity_locked_listed_owner_t1:
+    kind: catalog_entity
+    id: locked-listed-owner
+    attr:
+      <<: *listed_owner
+      locked: true
+  # `isListed` false, with lists that would give access to everybody.
+  entity_unlisted_with_lists_t1:
+    kind: catalog_entity
+    id: unlisted-with-lists
+    attr:
+      <<: *listed_all
+      ownerTeam: payments
+      createdBy: someone_else
+      isListed: false
+  # `isListed` absent or malformed, with lists that would give access to
+  # everybody. The general rules would too: created by member_t1, and with no
+  # owner or owned by `platform`.
+  entity_no_is_listed_unowned_t1:
+    kind: catalog_entity
+    id: no-is-listed-unowned
+    attr: &no_is_listed_unowned
+      tenantId: t1
+      blueprintId: deployment
+      createdBy: member_t1
+      permittedRoles: [member]
+      permittedTeams: [platform]
+      namedUser: true
+      permitsOwner: true
+  entity_no_is_listed_platform_t1:
+    kind: catalog_entity
+    id: no-is-listed-platform
+    attr:
+      <<: *no_is_listed_unowned
+      ownerTeam: platform
+  entity_no_is_listed_service_t1:
+    kind: catalog_entity
+    id: no-is-listed-service
+    attr:
+      <<: *no_is_listed_unowned
+      blueprintId: service
+  entity_is_listed_text_false_t1:
+    kind: catalog_entity
+    id: is-listed-text-false
+    attr:
+      <<: *no_is_listed_unowned
+      isListed: 'false'
+  entity_is_listed_text_true_t1:
+    kind: catalog_entity
+    id: is-listed-text-true
+    attr:
+      <<: *no_is_listed_unowned
+      ownerTeam: platform
+      isListed: 'true'
+  entity_is_listed_null_t1:
+    kind: catalog_entity
+    id: is-listed-null
+    attr:
+      <<: *no_is_listed_unowned
+      isListed: null
+  entity_is_listed_number_t1:
+    kind: catalog_entity
+    id: is-listed-number
+    attr:
+      <<: *no_is_listed_unowned
+      isListed: 0
+  # `isListed` true and the lists absent or malformed.
+  entity_listed_no_lists_t1:
+    kind: catalog_entity
+    id: listed-no-lists
+    attr: &listed_no_lists
+      tenantId: t1
+      blueprintId: deployment
+      ownerTeam: platform
+      createdBy: member_t1
+      isListed: true
+  entity_listed_text_lists_t1:
+    kind: catalog_entity
+    id: listed-text-lists
+    attr:
+      <<: *listed_no_lists
+      permittedRoles: member
+      permittedTeams: platform
+      namedUser: 'true'
+      permitsOwner: 'true'
+  # `in` also looks at the keys of a map.
+  entity_listed_map_lists_t1:
+    kind: catalog_entity
+    id: listed-map-lists
+    attr:
+      <<: *listed_no_lists
+      permittedRoles: { member: true }
+      permittedTeams: { platform: true }
+      namedUser: 1
+      permitsOwner: 1
+  entity_listed_null_lists_t1:
+    kind: catalog_entity
+    id: listed-null-lists
+    attr:
+      <<: *listed_no_lists
+      permittedRoles: null
+      permittedTeams: null
+      namedUser: null
+      permitsOwner: null
+  # A name that no member has. `admin` and `guest` in a list give nothing.
+  entity_listed_unknown_names_t1:
+    kind: catalog_entity
+    id: listed-unknown-names
+    attr:
+      <<: *listed_no_lists
+      permittedRoles: [admin, guest]
+      permittedTeams: [deleted-team]
+  # A malformed list does not break the one beside it.
+  entity_listed_team_beside_malformed_t1:
+    kind: catalog_entity
+    id: listed-team-beside-malformed
+    attr:
+      <<: *listed_team
+      permittedRoles: member
+      namedUser: 'true'
+      permitsOwner: 'true'
   # 012 task 3.2 (design D6). The resource id is the scorecard identifier.
   scorecard_service_t1:
     kind: scorecard

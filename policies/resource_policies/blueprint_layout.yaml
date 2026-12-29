@@ -33,7 +33,12 @@ resourcePolicy:
       condition:
         match:
           expr: '"admin" in P.roles'
-    # The derived role repeats the tenant check.
+    # The derived role repeats the tenant check. A worker (the roles `integration`
+    # and `workflow`) moderates the blueprints it writes entities of and is not a
+    # member, so it changes no layout (014 task 3.1).
     - actions: [update, delete]
       effect: EFFECT_ALLOW
       derivedRoles: [moderates_blueprint]
+      condition:
+        match:
+          expr: '"member" in P.roles'

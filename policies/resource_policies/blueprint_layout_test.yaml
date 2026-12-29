@@ -61,6 +61,21 @@ tests:
         resource: layout_deployment_t1
         actions: *view_only
 
+  # 014 task 3.1. A worker moderates the blueprints it writes entities of, and is
+  # not a member.
+  - name: An integration or a workflow that moderates service is denied every layout action
+    input:
+      principals: [integration_service_t1, workflow_service_t1]
+      resources: [layout_service_t1]
+      actions: [view, update, delete]
+    expected:
+      - principals: [integration_service_t1, workflow_service_t1]
+        resources: [layout_service_t1]
+        actions:
+          view: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+
   # Scenario: Another tenant's customization is not found
   - name: Callers of another tenant, or with no tenant, are denied every layout action
     input:

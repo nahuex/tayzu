@@ -117,6 +117,30 @@ principals:
       tenantId: t1
       teams: [platform]
       moderatedBlueprints: []
+  # 014 task 3.1. A service account in a team: the same attributes as a person's.
+  service_account_platform_t1:
+    id: service_account_platform_t1
+    roles: [member]
+    attr:
+      tenantId: t1
+      teams: [platform]
+      moderatedBlueprints: []
+  # 014 task 3.1. In a team, with a role that no policy recognizes.
+  unknown_role_platform_t1:
+    id: unknown_role_platform_t1
+    roles: [guest]
+    attr:
+      tenantId: t1
+      teams: [platform]
+      moderatedBlueprints: []
+  # Malformed principal: `teams` is a map with the name of the team as a key.
+  member_map_teams_t1:
+    id: member_map_teams_t1
+    roles: [member]
+    attr:
+      tenantId: t1
+      teams: { platform: true }
+      moderatedBlueprints: []
   # Malformed principal: a member with no `teams` attribute.
   member_no_teams_attr_t1:
     id: member_no_teams_attr_t1

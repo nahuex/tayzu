@@ -68,6 +68,23 @@ tests:
         resource: view_shared_deployment_t1
         actions: *read_only
 
+  # 014 task 3.1. A worker moderates the blueprints it writes entities of, and is
+  # not a member.
+  - name: An integration or a workflow that moderates service is denied every action on its shared views
+    input:
+      principals: [integration_service_t1, workflow_service_t1]
+      resources: [view_shared_service_t1]
+      actions: [view, list, create, update, delete]
+    expected:
+      - principals: [integration_service_t1, workflow_service_t1]
+        resources: [view_shared_service_t1]
+        actions:
+          view: EFFECT_DENY
+          list: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+
   # Personal views.
   - name: Owner can take every action on their own personal view, whatever their role
     input:
