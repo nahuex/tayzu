@@ -99,6 +99,22 @@ export function planOf(field: ResolvedField): ComputedProperty | undefined {
   return field.source === 'computed' ? (field.plan as ComputedProperty | undefined) : undefined;
 }
 
+/** The calculations, of any blueprint, that `property` shows or counts. */
+export function calculationsOf(property: ComputedProperty): readonly ComputedCalculation[] {
+  if (property.kind === 'calculation') return [property];
+  const fields =
+    property.kind === 'mirror'
+      ? [property.end]
+      : [property.measured, property.time, ...fieldsOf(property.query)];
+  return fields.flatMap((field) => {
+    const plan = field && planOf(field);
+    return plan === undefined ? [] : calculationsOf(plan);
+  });
+}
+
+const fieldsOf = (query: ResolvedGroup | undefined): ResolvedField[] =>
+  (query?.rules ?? []).flatMap((rule) => (rule.kind === 'property' ? [rule.field] : []));
+
 const hashOf = (...parts: readonly unknown[]): string =>
   createHash('sha256').update(canonicalize(parts)).digest('hex');
 
@@ -391,11 +407,7 @@ function resolveAggregation(
         return group;
       },
     );
-  const plans = [
-    measured,
-    time,
-    ...(resolved?.rules ?? []).map((rule) => (rule.kind === 'property' ? rule.field : undefined)),
-  ].map((field) => field && planOf(field));
+  const plans = [measured, time, ...fieldsOf(resolved)].map((field) => field && planOf(field));
   return {
     kind: 'aggregation',
     name,

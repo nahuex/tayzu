@@ -182,6 +182,17 @@ const computedDefinitionsSchema = {
   aggregationProperties: z.record(z.string(), z.unknown()).optional(),
 };
 
+/** What a reader shows of each one. The rest is what somebody wrote. */
+const computedListOutputSchema = z.record(
+  z.string(),
+  z.looseObject({ title: localizedTextOutputSchema, icon: z.string().optional() }),
+);
+const computedDefinitionsOutputSchema = {
+  mirrorProperties: computedListOutputSchema.optional(),
+  calculationProperties: computedListOutputSchema.optional(),
+  aggregationProperties: computedListOutputSchema.optional(),
+};
+
 const plainTypeOutputSchema = z.object({
   type: z.enum(['string', 'number', 'integer', 'boolean']),
   format: stringFormatOutputSchema.optional(),
@@ -197,6 +208,8 @@ const computedPropertyOutputSchema = z.object({
     z.object({ type: z.literal('object') }),
   ]),
   restricted: z.boolean(),
+  /** Of a calculation, and only in `blueprints.get`. */
+  failed: z.number().int().positive().optional(),
 });
 
 const blueprintOutputSchema = z.object({
@@ -207,7 +220,7 @@ const blueprintOutputSchema = z.object({
   schema: propertySchemaOutputSchema,
   statusSchema: propertySchemaOutputSchema.optional(),
   relations: z.record(z.string(), relationDefinitionOutputSchema),
-  ...computedDefinitionsSchema,
+  ...computedDefinitionsOutputSchema,
   computed: z.record(z.string(), computedPropertyOutputSchema).optional(),
   version: z.number().int(),
   createdAt: z.string(),

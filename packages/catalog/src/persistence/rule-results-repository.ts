@@ -23,16 +23,17 @@ export type Place = {
   /** Another one after each step of any worker. */
   readonly mark: string;
   readonly position: Seq;
-  /** Of the last change in the catalog. */
+  /** Of the last change in the catalog, that is also in the calculations of the tenant. */
   readonly last: Seq;
 };
 
 export async function selectPlace(tx: Tx, tenantId: string): Promise<Place | undefined> {
   const { rows } = await tx.execute<Place>(sql`
     select c.xmin::text as mark, c.last_seq as position,
-      greatest(c.last_seq, coalesce(s.last_seq, 0)) as last
+      greatest(c.last_seq, least(coalesce(s.last_seq, 0), k.last_seq)) as last
     from catalog_rule_result_cursor c
     left join catalog_tenant_sequence s on s.tenant_id = c.tenant_id
+    left join catalog_calculation_cursor k on k.tenant_id = c.tenant_id
     where c.tenant_id = ${tenantId}
   `);
   return rows[0];
@@ -144,11 +145,13 @@ export async function selectChangedEntities(
   tenantId: string,
   {
     after,
+    until,
     blueprints,
     identifiers,
     limit,
   }: {
     readonly after: Seq;
+    readonly until?: Seq;
     readonly blueprints: readonly string[];
     readonly identifiers?: readonly string[];
     readonly limit: number;
@@ -158,6 +161,7 @@ export async function selectChangedEntities(
     identifiers === undefined
       ? sql``
       : sql` and resource_identifier = any(${textsOf(identifiers)})`;
+  const inTime = until === undefined ? sql`` : sql` and seq <= ${until}`;
   const { rows } = await tx.execute<ChangedEntity>(sql`
     select blueprint_identifier as blueprint, resource_identifier as identifier,
       min(first)::text as first, min(first_at) as first_at, count(*)::int as authors,
@@ -167,7 +171,7 @@ export async function selectChangedEntities(
       select blueprint_identifier, resource_identifier,
         min(seq) as first, max(seq) as last, min(occurred_at) as first_at
       from catalog_change_event
-      where tenant_id = ${tenantId} and seq > ${after} and resource_kind = 'entity'
+      where tenant_id = ${tenantId} and seq > ${after}${inTime} and resource_kind = 'entity'
         and blueprint_identifier = any(${textsOf(blueprints)})${only}
       group by blueprint_identifier, resource_identifier,
         actor_type, actor_id, on_behalf_of_type, on_behalf_of_id

@@ -224,6 +224,7 @@ catalog error code, or to `internal` for unexpected errors.
 | `catalog.entity.validate`               | child     | `tayzu.catalog.blueprint.identifier`                                                                                                                                                              | `tayzu.catalog.validation.issue.count`                                                                                      |
 | `catalog.relations.resolve`             | child     | `tayzu.catalog.relation.target.count`                                                                                                                                                             | `tayzu.catalog.relation.missing.count`                                                                                      |
 | `catalog.rule_result.refresh`           | child     | `tayzu.tenant.id`                                                                                                                                                                                 | `tayzu.catalog.rule_result.entities`, `tayzu.catalog.rule_result.changed`, `tayzu.catalog.rule_result.reason`, `error.type` |
+| `catalog.calculations.turn`             | child     | `tayzu.tenant.id`                                                                                                                                                                                 | `tayzu.catalog.calculations.outcome`, `tayzu.catalog.calculations.entities`, `error.type`                                   |
 
 `catalog.entity.list` records its sort as `tayzu.catalog.sort.field`
 (`identifier`, `title` or `updated_at`) and `tayzu.catalog.sort.order` (`asc` or
@@ -238,6 +239,10 @@ titles of the results never reach any signal.
 `catalog.rule_result.refresh` is of the worker of the workflows, and no operation has it: one step
 of [the notices of the scorecards](scorecards.md#a-workflow-when-a-rule-breaks). `tayzu.catalog.rule_result.reason` says
 why it read those entities: `change`, `time` or `first`. A step that failed has only its code in `error.type`.
+
+`catalog.calculations.turn` is of the worker of the workflows too: one step over the calculations of an organization.
+`tayzu.catalog.calculations.outcome` says how it ended: `moved`, `idle`, `lost` when another worker was first, or `late`
+when its time was over before the first group of entities was done.
 
 `catalog.entity.computed` reads the values that Tayzu works out (011). It says how many were asked for,
 and whether they were ready in time (`ok` or `timeout`), and never of which properties.
@@ -284,20 +289,26 @@ the operation name without the `catalog.` prefix, such as `entity.list`,
 (`scorecard.summary`), that were refused to protect the database. `tayzu.catalog.query.refusal.reason` is `duration` (over
 its time limit) or `concurrency` (too many at once for the caller or the tenant).
 
-| Metric                                  | Instrument | Unit          | Allowed attributes                                                                                      |
-| --------------------------------------- | ---------- | ------------- | ------------------------------------------------------------------------------------------------------- |
-| `tayzu.catalog.operation.duration`      | histogram  | `s`           | `tayzu.catalog.operation`, `tayzu.catalog.outcome`, `error.type`, `tayzu.tenant.id`, `tayzu.actor.type` |
-| `tayzu.catalog.entity.mutations`        | counter    | `{mutation}`  | `tayzu.tenant.id`, `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.mutation`, `tayzu.actor.type`   |
-| `tayzu.catalog.blueprint.mutations`     | counter    | `{mutation}`  | `tayzu.tenant.id`, `tayzu.catalog.mutation`, `tayzu.actor.type`                                         |
-| `tayzu.catalog.validation.failures`     | counter    | `{failure}`   | `tayzu.tenant.id`, `tayzu.catalog.operation`, `error.type`                                              |
-| `tayzu.catalog.query.refusals`          | counter    | `{query}`     | `tayzu.catalog.query.refusal.reason`                                                                    |
-| `tayzu.catalog.rule_result.changes`     | counter    | `{change}`    | `tayzu.catalog.rule_result` (`passed` or `not_passed`)                                                  |
-| `tayzu.catalog.rule_result.lag`         | histogram  | `s`           | —                                                                                                       |
-| `tayzu.catalog.context.rejections`      | counter    | `{rejection}` | `tayzu.catalog.operation`, `tayzu.catalog.context.reason`                                               |
-| `tayzu.catalog.schema.cache.lookups`    | counter    | `{lookup}`    | `tayzu.cache.result`                                                                                    |
-| `tayzu.catalog.schema.compile.duration` | histogram  | `s`           | —                                                                                                       |
+| Metric                                  | Instrument | Unit            | Allowed attributes                                                                                      |
+| --------------------------------------- | ---------- | --------------- | ------------------------------------------------------------------------------------------------------- |
+| `tayzu.catalog.operation.duration`      | histogram  | `s`             | `tayzu.catalog.operation`, `tayzu.catalog.outcome`, `error.type`, `tayzu.tenant.id`, `tayzu.actor.type` |
+| `tayzu.catalog.entity.mutations`        | counter    | `{mutation}`    | `tayzu.tenant.id`, `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.mutation`, `tayzu.actor.type`   |
+| `tayzu.catalog.blueprint.mutations`     | counter    | `{mutation}`    | `tayzu.tenant.id`, `tayzu.catalog.mutation`, `tayzu.actor.type`                                         |
+| `tayzu.catalog.validation.failures`     | counter    | `{failure}`     | `tayzu.tenant.id`, `tayzu.catalog.operation`, `error.type`                                              |
+| `tayzu.catalog.query.refusals`          | counter    | `{query}`       | `tayzu.catalog.query.refusal.reason`                                                                    |
+| `tayzu.catalog.rule_result.changes`     | counter    | `{change}`      | `tayzu.catalog.rule_result` (`passed` or `not_passed`)                                                  |
+| `tayzu.catalog.rule_result.lag`         | histogram  | `s`             | —                                                                                                       |
+| `tayzu.catalog.calculations`            | counter    | `{calculation}` | `tayzu.catalog.calculations.outcome` (`stored`, `failed`, `too_large` or `timeout`)                     |
+| `tayzu.catalog.calculations.lag`        | histogram  | `s`             | —                                                                                                       |
+| `tayzu.catalog.context.rejections`      | counter    | `{rejection}`   | `tayzu.catalog.operation`, `tayzu.catalog.context.reason`                                               |
+| `tayzu.catalog.schema.cache.lookups`    | counter    | `{lookup}`      | `tayzu.cache.result`                                                                                    |
+| `tayzu.catalog.schema.compile.duration` | histogram  | `s`             | —                                                                                                       |
 
 `tayzu.catalog.rule_result.lag` goes from the change of an entity to the evaluation of its rules.
+
+`tayzu.catalog.calculations` counts values, and `timeout` counts the calculations that did not end for a group of up to 50
+entities, whose values are counted as `failed` too. `tayzu.catalog.calculations.lag` goes from the change of an entity
+to its evaluation.
 
 An operation on a team runs entity operations inside, as the system. A failure
 of one is counted for both, each with its own `tayzu.catalog.operation`.
@@ -321,6 +332,7 @@ tenant:
 | `catalog.security.team_deleted`               | WARN     | `tayzu.tenant.id`, `tayzu.actor.type`, `tayzu.actor.id`, `tayzu.catalog.team.identifier`, `tayzu.catalog.team.members_removed`                                                                                                                                                                                                                          |
 | `catalog.rule_result.first_done`              | INFO     | `tayzu.tenant.id`, `tayzu.catalog.rule_result.entities`                                                                                                                                                                                                                                                                                                 |
 | `catalog.rule_result.failed`                  | ERROR    | `tayzu.tenant.id`, `error.type`                                                                                                                                                                                                                                                                                                                         |
+| `catalog.calculations_failed`                 | WARN     | `tayzu.tenant.id`, `tayzu.catalog.calculations.count`                                                                                                                                                                                                                                                                                                   |
 | `catalog.internal_error`                      | ERROR    | `tayzu.catalog.operation`, `exception.type`, `db.response.status_code`, `tayzu.db.constraint`, `exception.stacktrace`                                                                                                                                                                                                                                   |
 
 Every log record carries the active trace and span IDs. `catalog_change_event`

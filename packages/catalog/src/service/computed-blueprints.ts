@@ -7,6 +7,7 @@ import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { readComputedDefinitions } from '../domain/computed-definition.js';
 import {
+  calculationsBasis,
   type ComputedBlueprint,
   computedProblems,
   type ComputedProperty,
@@ -19,7 +20,9 @@ import {
   hasComputedBlueprints,
   selectBlueprintsWithRelations,
 } from '../persistence/blueprints-repository.js';
+import { countFailedCalculations } from '../persistence/calculations-repository.js';
 import { callerMayEach } from './caller-may.js';
+import { planEntityList } from './entity-list-plan.js';
 
 /** Most properties of other blueprints that an error names. */
 const MAX_NAMED = 10;
@@ -30,6 +33,8 @@ export interface ComputedPropertyOutput {
   readonly property: ComputedType;
   /** Only who can see everything in the organization gets it (D5). */
   readonly restricted: boolean;
+  /** In how many entities a calculation has no value because it failed. */
+  readonly failed?: number;
 }
 
 export type ComputedBlueprints = ReadonlyMap<string, ComputedBlueprint>;
@@ -77,6 +82,30 @@ export function describeComputed(
       name,
       { kind, property, restricted },
     ]),
+  );
+}
+
+/** How many of its calculations failed, for a caller who may know it (D5). */
+export async function withFailures(
+  { tx, authz, ctx }: { tx: NodePgDatabase; authz: CerbosClient; ctx: CatalogContext },
+  blueprintId: string,
+  blueprint: ComputedBlueprint | undefined,
+  computed: Record<string, ComputedPropertyOutput>,
+): Promise<Record<string, ComputedPropertyOutput>> {
+  if (blueprint?.computed?.calculationProperties === undefined) return computed;
+  const basis = calculationsBasis(blueprint);
+  const failures = await countFailedCalculations(tx, ctx.tenantId, blueprintId, basis);
+  if (failures.size === 0) return computed;
+  // With one that was worked out with everything, it would be a hint about what they cannot see.
+  const isAnyRestricted = [...failures.keys()].some((name) => computed[name]?.restricted);
+  const plan = isAnyRestricted ? await planEntityList(authz, ctx) : undefined;
+  const listsAll = plan?.kind === 'allowed' && plan.filter === undefined;
+  return Object.fromEntries(
+    Object.entries(computed).map(([name, output]) => {
+      const failed = failures.get(name);
+      const isTold = failed !== undefined && (!output.restricted || listsAll);
+      return [name, { ...output, ...(isTold && { failed }) }];
+    }),
   );
 }
 

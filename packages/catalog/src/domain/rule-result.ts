@@ -74,11 +74,26 @@ export function basisOf(definition: ScorecardDefinition, blueprint: FilterBluepr
   return createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 
-/** Whether a result can change when nobody changes anything. */
-export function dependsOnTime(definition: ScorecardDefinition): boolean {
+/** The names of the properties that Tayzu works out and a scorecard uses. */
+export function computedUsedBy(
+  definition: ScorecardDefinition,
+  { computed }: FilterBlueprint,
+): string[] {
   return queriesOf(definition)
     .flatMap(({ conditions }) => conditions)
+    .flatMap((condition) => ('property' in condition ? [condition.property] : []))
+    .filter((name) => own(computed, name) !== undefined);
+}
+
+/** Whether a result can change when nobody changes the entity. */
+export function dependsOnTime(
+  definition: ScorecardDefinition,
+  blueprint: FilterBlueprint,
+): boolean {
+  const isAboutNow = queriesOf(definition)
+    .flatMap(({ conditions }) => conditions)
     .some(({ value }) => typeof value === 'object' && value !== null && 'preset' in value);
+  return isAboutNow || computedUsedBy(definition, blueprint).length > 0;
 }
 
 export interface CompareInput {

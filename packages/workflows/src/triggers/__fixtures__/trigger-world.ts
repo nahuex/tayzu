@@ -2,7 +2,7 @@
  * What the tests of the triggers share (006 tasks 9.1 to 9.4): the private database of the engine,
  * a catalog that changes through the real services, workflows with published triggers, and pools and
  * jq that the test can stop or break at one point. 013 added the scorecards and what the turns over
- * the results of their rules store.
+ * the results of their rules store, and 011 the calculations.
  */
 import { randomUUID } from 'node:crypto';
 
@@ -169,6 +169,11 @@ function watchedPool(
 export type Death = 'after a run' | 'at the commit' | 'after the commit';
 export const DEATHS: readonly Death[] = ['after a run', 'at the commit', 'after the commit'];
 export const DIED = 'the worker died';
+
+/** For the triggers of a test that is not about the calculations. */
+export const NO_CALCULATIONS = {
+  refresh: () => Promise.resolve({ outcome: 'idle', entities: 0, failed: 0 } as const),
+};
 
 /** A pool that dies once. */
 export function dyingPool(pool: Pool, at: Death): Pool {
@@ -481,6 +486,41 @@ export async function openTriggerWorld() {
       for (const table of ['result', 'result_walk', 'result_cursor']) {
         await owner.query(`delete from catalog_rule_${table}`);
       }
+    },
+
+    /** The blueprint `measured`, whose `size` is this expression, and these entities of it. */
+    async calculation(
+      tenantId: string,
+      expression = '.title',
+      identifiers: readonly string[] = ['one'],
+    ): Promise<void> {
+      await blueprints.create(admin(tenantId), {
+        identifier: 'measured',
+        title: { en: 'Measured' },
+        schema: { properties: {}, required: [] },
+        calculationProperties: {
+          size: { title: 'Size', type: 'string', calculation: expression },
+        },
+      });
+      for (const identifier of identifiers) {
+        await change(tenantId, {}, { blueprint: 'measured', identifier });
+      }
+    },
+
+    /** What a reader gets as the `size` of an entity of `measured`. */
+    async sizeOf(tenantId: string, identifier = 'one'): Promise<unknown> {
+      const { items } = await entities.computed(admin(tenantId), {
+        blueprint: 'measured',
+        identifiers: [identifier],
+        properties: ['size'],
+      });
+      return items[0]?.values['size'];
+    },
+
+    /** No organization has a place, so none has a turn for its calculations. */
+    async forgetCalculations(): Promise<void> {
+      await owner.query('delete from catalog_entity_calculation');
+      await owner.query('delete from catalog_calculation_cursor');
     },
 
     /** When each change of the catalog happened, by its number. */

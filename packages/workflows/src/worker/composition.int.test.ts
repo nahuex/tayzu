@@ -1,12 +1,14 @@
 /**
  * End-to-end test for tasks 5.1 and 5.2 of 055-workflow-approvals-and-composition (design D3, D4): the
  * process that a deploy starts, with workflows that the real service saved. One calls another and
- * waits, and a third one starts at its end.
+ * waits, and a third one starts at its end. Also for task 4.5 of 011-catalog-advanced-properties
+ * (design D4): the same process works out the calculations, and slow ones hold back no workflow.
  */
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 
-import { graph, link, type Json } from '../definition/__fixtures__/definition.js';
+import { condition, graph, link, type Json } from '../definition/__fixtures__/definition.js';
 import { entity } from '../engine/__fixtures__/engine-world.js';
+import { ENDLESS, onEvent } from '../triggers/__fixtures__/trigger-world.js';
 import { openProcessWorld, type ProcessWorld } from './__fixtures__/process-world.js';
 
 const WAIT = { timeout: 15_000, interval: 20 };
@@ -22,6 +24,7 @@ afterAll(async () => {
 });
 afterEach(async () => {
   await world.stopAll();
+  await world.forgetCalculations();
 });
 
 const NAME = { userInputs: { properties: { name: { type: 'string' } }, required: ['name'] } };
@@ -149,3 +152,56 @@ it('a workflow calls another one and waits, and a third one starts at its end (5
     code: 'CATALOG_NOT_FOUND',
   });
 });
+
+it('the value of a calculation appears by itself, and again after a change (011 task 4.5)', async () => {
+  const tenantId = await world.tenant();
+  await world.calculation(tenantId, '"is " + .identifier');
+  expect(await world.sizeOf(tenantId)).toEqual({ problem: 'not_ready' });
+
+  await world.start({ intervals: { calculationsMs: 50 } });
+  await vi.waitFor(async () => {
+    expect(await world.sizeOf(tenantId)).toEqual({ value: 'is one' });
+  }, WAIT);
+
+  await world.change(tenantId, {}, { blueprint: 'measured', identifier: 'two' });
+  await vi.waitFor(async () => {
+    expect(await world.sizeOf(tenantId, 'two')).toEqual({ value: 'is two' });
+  }, WAIT);
+});
+
+/** Starts with a change of a service that is critical, and asks jq again before it writes. */
+const CHECK: Json = {
+  ...graph(
+    [
+      onEvent('changed', { condition: ['.diff.after.properties.tier == "critical"'] }),
+      condition('check', 'yes'),
+      entity('write', { mapping: { identifier: 'checked' } }),
+    ],
+    [link('changed', 'check'), link('check', 'write', { sourceOutletIdentifier: 'yes' })],
+  ),
+  identifier: 'check',
+};
+
+it('three organizations whose calculations never end do not hold back a workflow of another one (011 task 4.5)', async () => {
+  const slow = await Promise.all([world.tenant(), world.tenant(), world.tenant()]);
+  for (const tenantId of slow) await world.calculation(tenantId, ENDLESS);
+  const tenantId = await world.tenant();
+  const admin = world.admin(tenantId);
+  await world.workflows.create(admin, { definition: CHECK });
+
+  await world.start({ intervals: { calculationsMs: 50, eventsMs: 50 } });
+  // The first of the slow ones is in jq by then.
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  await world.change(tenantId, { tier: 'critical' });
+  await vi.waitFor(
+    async () => {
+      const { items } = await world.workflows.listRuns(admin, {});
+      expect(items.map(({ state }) => state)).toEqual(['succeeded']);
+    },
+    { timeout: 5_000, interval: 20 },
+  );
+
+  // They were still at it.
+  const sizes = await Promise.all(slow.map((each) => world.sizeOf(each)));
+  expect(sizes).toContainEqual({ problem: 'not_ready' });
+}, 60_000);

@@ -31,21 +31,21 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 4. Calculations
 
-- [ ] 4.1 Evaluate a group of entities (D4). Verify: each type and format, an error, one that never ends, a large one, an unsafe
+- [x] 4.1 Evaluate a group of entities (D4). Verify: each type and format, an error, one that never ends, a large one, an unsafe
       key, `javascript:`, and what the expression sees: no mirror that it does not name, and no `_user`.
-- [ ] 4.2 The turn of the changes (D4). Verify: two versions out of order, two workers, an entity that is deleted, and the
+- [x] 4.2 The turn of the changes (D4). Verify: two versions out of order, two workers, an entity that is deleted, and the
       place.
-- [ ] 4.3 The pass over a blueprint (D4). Verify: definitions that change, no value of before, one that stops and goes on,
+- [x] 4.3 The pass over a blueprint (D4). Verify: definitions that change, no value of before, one that stops and goes on,
       and the hour.
-- [ ] 4.4 In a read and in a filter (D4, D5). Verify: not ready, failed, and a restricted one, and a mirror of it, for who
+- [x] 4.4 In a read and in a filter (D4, D5). Verify: not ready, failed, and a restricted one, and a mirror of it, for who
       cannot list everything, also with `!=` and `isEmpty`.
-- [ ] 4.5 In the worker, with its telemetry. Verify: the contract, three slow organizations while a workflow starts,
+- [x] 4.5 In the worker, with its telemetry. Verify: the contract, three slow organizations while a workflow starts,
       and none that has them.
 
 ### 5. Scorecards
 
-- [ ] 5.1 A rule over each kind (D6). Verify: the level, the summary, and a property that is taken out.
-- [ ] 5.2 The trigger of a rule (D6). Verify: a rule that breaks because of a related entity, within the hour.
+- [x] 5.1 A rule over each kind (D6). Verify: the level, the summary, and a property that is taken out.
+- [x] 5.2 The trigger of a rule (D6). Verify: a rule that breaks because of a related entity, within the hour.
 
 ### 6. The web
 

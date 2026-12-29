@@ -73,10 +73,12 @@ import {
 import { blueprintMutationsCounter, logger, tracer } from '../telemetry/instruments.js';
 import { RESOURCE_KINDS, redactUnreadable, type CerbosClient } from '@tayzu/authz';
 import { compileOnly, createJqRunner, ExpressionError, type JqRunner } from '@tayzu/expressions';
+import { openCalculations } from '../persistence/calculations-repository.js';
 import {
   describeComputed,
   loadComputedBlueprints,
   refuseBrokenComputed,
+  withFailures,
   type ComputedBlueprints,
   type ComputedPropertyOutput,
 } from './computed-blueprints.js';
@@ -683,6 +685,9 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
       const targetIds = await resolveRelationTargets(tx, ctx.tenantId, definition.relations);
       await writeRelationDefinitions(tx, ctx.tenantId, id, definition.relations, targetIds);
       const blueprints = await refuseBrokenComputed({ tx, authz, ctx }, definition.identifier);
+      if (definition.computedDefinitions?.calculationProperties !== undefined) {
+        await openCalculations(tx, ctx.tenantId, now);
+      }
 
       const traceId = trace.getActiveSpan()?.spanContext().traceId;
       const changeEventSeq = await appendChangeEvent(tx, {
@@ -755,7 +760,10 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
       const blueprints =
         row.computed === null ? NO_BLUEPRINTS : await loadComputedBlueprints(tx, ctx.tenantId);
       const output = await mapBlueprintRowToOutput(tx, ctx.tenantId, row, blueprints);
-      return { output };
+      if (output.computed === undefined) return { output };
+      const own = blueprints.get(row.identifier);
+      const computed = await withFailures({ tx, authz, ctx }, row.id, own, output.computed);
+      return { output: { ...output, computed } };
     },
   });
 
@@ -897,6 +905,9 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
         previousRelationRows,
       );
       const blueprints = await refuseBrokenComputed({ tx, authz, ctx }, definition.identifier);
+      if (definition.computedDefinitions?.calculationProperties !== undefined) {
+        await openCalculations(tx, ctx.tenantId, now);
+      }
 
       const traceId = trace.getActiveSpan()?.spanContext().traceId;
       const changeEventSeq = await appendChangeEvent(tx, {

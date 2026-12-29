@@ -179,11 +179,13 @@ rules in the filter of an aggregation. Each calculation has 2 seconds for a grou
 
 - Span `catalog.entity.computed`, for the read of the values: `tayzu.catalog.computed.count` and
   `tayzu.catalog.computed.outcome` (`ok`, `timeout`).
-- Span `catalog.calculations.turn`, with the organization and `tayzu.catalog.calculations.outcome`.
-- Counter `tayzu.catalog.calculations`, with `tayzu.catalog.calculations.outcome` (`stored`, `failed`, `timeout`,
-  `too_large`).
-- Gauge `tayzu.catalog.calculations.age`, the seconds since the oldest change that was not worked out.
-- Log event `catalog.calculations_failed`, once for each turn, with the organization and how many.
+- Span `catalog.calculations.turn`, one for each step, with the organization, `tayzu.catalog.calculations.outcome` (`moved`,
+  `idle`, `lost`, `late`), `tayzu.catalog.calculations.entities` and `error.type`.
+- Counter `tayzu.catalog.calculations`, with `tayzu.catalog.calculations.outcome`: `stored`, `failed` and `too_large` for each
+  value, and `timeout` for each calculation that did not end for a group of entities.
+- Histogram `tayzu.catalog.calculations.lag`, in seconds, from the oldest change of a step to its evaluation.
+- Log event `catalog.calculations_failed`, once for each step with failures, with the organization and
+  `tayzu.catalog.calculations.count`.
 
 Never the name of a property, a value or an expression.
 
@@ -204,3 +206,6 @@ Never the name of a property, a value or an expression.
 | Q1 | Checkpoint 1 | **Approved by the human in chat on 2026-12-29**, with the pull request and its merge when CI is green: split in two (D1), mirrors and aggregations worked out when they are read (D3), calculations stored some seconds later (D4), and `061-blueprint-editor` right after this change (T5) |
 | Q2 | The six blocking findings of the security review of the design | Fixed in the text before Checkpoint 1: a denied plan, every entity of a path, what a calculation reads, how an expression is read, the places of jq, and the limits of a read (D2 to D6). **Orchestrator choice.** |
 | Q3 | The names of the outcomes in the telemetry | With the prefix of the catalog, as every other attribute has it. **Orchestrator choice.** |
+| Q4 | A gauge of the oldest change, or how late each step is | A histogram, as the results of the rules have: a gauge would mix all the organizations. **Orchestrator choice.** |
+| Q5 | A calculation that does not end | It has failed for that group of entities, and it does not run again for 10 minutes in that process. Without it, an organization with many of them would never move on. **Orchestrator choice.** |
+| Q6 | A rule of a scorecard over a calculation that is not worked out yet | Its first pass waits until every entity has its value, and a change waits for the calculations of that change. Otherwise every value that arrives late would be told as a rule that changed. **Orchestrator choice.** |

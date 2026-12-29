@@ -258,14 +258,64 @@
                       "items": {
                         "properties": {
                           "aggregationProperties": {
-                            "additionalProperties": {},
+                            "additionalProperties": {
+                              "additionalProperties": {},
+                              "properties": {
+                                "icon": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "properties": {
+                                    "en": {
+                                      "type": "string"
+                                    },
+                                    "es": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "en"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "title"
+                              ],
+                              "type": "object"
+                            },
                             "propertyNames": {
                               "type": "string"
                             },
                             "type": "object"
                           },
                           "calculationProperties": {
-                            "additionalProperties": {},
+                            "additionalProperties": {
+                              "additionalProperties": {},
+                              "properties": {
+                                "icon": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "properties": {
+                                    "en": {
+                                      "type": "string"
+                                    },
+                                    "es": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "en"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "title"
+                              ],
+                              "type": "object"
+                            },
                             "propertyNames": {
                               "type": "string"
                             },
@@ -274,6 +324,12 @@
                           "computed": {
                             "additionalProperties": {
                               "properties": {
+                                "failed": {
+                                  "exclusiveMinimum": 0,
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
                                 "kind": {
                                   "enum": [
                                     "mirror",
@@ -489,7 +545,32 @@
                             "type": "string"
                           },
                           "mirrorProperties": {
-                            "additionalProperties": {},
+                            "additionalProperties": {
+                              "additionalProperties": {},
+                              "properties": {
+                                "icon": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "properties": {
+                                    "en": {
+                                      "type": "string"
+                                    },
+                                    "es": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "en"
+                                  ],
+                                  "type": "object"
+                                }
+                              },
+                              "required": [
+                                "title"
+                              ],
+                              "type": "object"
+                            },
                             "propertyNames": {
                               "type": "string"
                             },
@@ -1572,14 +1653,64 @@
                 "schema": {
                   "properties": {
                     "aggregationProperties": {
-                      "additionalProperties": {},
+                      "additionalProperties": {
+                        "additionalProperties": {},
+                        "properties": {
+                          "icon": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "properties": {
+                              "en": {
+                                "type": "string"
+                              },
+                              "es": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "en"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "title"
+                        ],
+                        "type": "object"
+                      },
                       "propertyNames": {
                         "type": "string"
                       },
                       "type": "object"
                     },
                     "calculationProperties": {
-                      "additionalProperties": {},
+                      "additionalProperties": {
+                        "additionalProperties": {},
+                        "properties": {
+                          "icon": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "properties": {
+                              "en": {
+                                "type": "string"
+                              },
+                              "es": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "en"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "title"
+                        ],
+                        "type": "object"
+                      },
                       "propertyNames": {
                         "type": "string"
                       },
@@ -1588,6 +1719,12 @@
                     "computed": {
                       "additionalProperties": {
                         "properties": {
+                          "failed": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
                           "kind": {
                             "enum": [
                               "mirror",
@@ -1803,7 +1940,32 @@
                       "type": "string"
                     },
                     "mirrorProperties": {
-                      "additionalProperties": {},
+                      "additionalProperties": {
+                        "additionalProperties": {},
+                        "properties": {
+                          "icon": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "properties": {
+                              "en": {
+                                "type": "string"
+                              },
+                              "es": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "en"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "title"
+                        ],
+                        "type": "object"
+                      },
                       "propertyNames": {
                         "type": "string"
                       },
@@ -2791,14 +2953,64 @@
                 "schema": {
                   "properties": {
                     "aggregationProperties": {
-                      "additionalProperties": {},
+                      "additionalProperties": {
+                        "additionalProperties": {},
+                        "properties": {
+                          "icon": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "properties": {
+                              "en": {
+                                "type": "string"
+                              },
+                              "es": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "en"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "title"
+                        ],
+                        "type": "object"
+                      },
                       "propertyNames": {
                         "type": "string"
                       },
                       "type": "object"
                     },
                     "calculationProperties": {
-                      "additionalProperties": {},
+                      "additionalProperties": {
+                        "additionalProperties": {},
+                        "properties": {
+                          "icon": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "properties": {
+                              "en": {
+                                "type": "string"
+                              },
+                              "es": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "en"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "title"
+                        ],
+                        "type": "object"
+                      },
                       "propertyNames": {
                         "type": "string"
                       },
@@ -2807,6 +3019,12 @@
                     "computed": {
                       "additionalProperties": {
                         "properties": {
+                          "failed": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
                           "kind": {
                             "enum": [
                               "mirror",
@@ -3022,7 +3240,32 @@
                       "type": "string"
                     },
                     "mirrorProperties": {
-                      "additionalProperties": {},
+                      "additionalProperties": {
+                        "additionalProperties": {},
+                        "properties": {
+                          "icon": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "properties": {
+                              "en": {
+                                "type": "string"
+                              },
+                              "es": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "en"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "title"
+                        ],
+                        "type": "object"
+                      },
                       "propertyNames": {
                         "type": "string"
                       },
@@ -4107,14 +4350,64 @@
                 "schema": {
                   "properties": {
                     "aggregationProperties": {
-                      "additionalProperties": {},
+                      "additionalProperties": {
+                        "additionalProperties": {},
+                        "properties": {
+                          "icon": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "properties": {
+                              "en": {
+                                "type": "string"
+                              },
+                              "es": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "en"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "title"
+                        ],
+                        "type": "object"
+                      },
                       "propertyNames": {
                         "type": "string"
                       },
                       "type": "object"
                     },
                     "calculationProperties": {
-                      "additionalProperties": {},
+                      "additionalProperties": {
+                        "additionalProperties": {},
+                        "properties": {
+                          "icon": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "properties": {
+                              "en": {
+                                "type": "string"
+                              },
+                              "es": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "en"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "title"
+                        ],
+                        "type": "object"
+                      },
                       "propertyNames": {
                         "type": "string"
                       },
@@ -4123,6 +4416,12 @@
                     "computed": {
                       "additionalProperties": {
                         "properties": {
+                          "failed": {
+                            "exclusiveMinimum": 0,
+                            "maximum": 9007199254740991,
+                            "minimum": -9007199254740991,
+                            "type": "integer"
+                          },
                           "kind": {
                             "enum": [
                               "mirror",
@@ -4338,7 +4637,32 @@
                       "type": "string"
                     },
                     "mirrorProperties": {
-                      "additionalProperties": {},
+                      "additionalProperties": {
+                        "additionalProperties": {},
+                        "properties": {
+                          "icon": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "properties": {
+                              "en": {
+                                "type": "string"
+                              },
+                              "es": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "en"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "title"
+                        ],
+                        "type": "object"
+                      },
                       "propertyNames": {
                         "type": "string"
                       },

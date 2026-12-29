@@ -143,6 +143,7 @@ import {
 import type { CatalogContext } from '../domain/context.js';
 import { isCatalogError, type CatalogErrorCode } from '../domain/errors.js';
 import { createBlueprintService, type BlueprintService } from '../service/blueprints.js';
+import { createCalculations } from '../service/calculations.js';
 import { createEntityService, type EntityService } from '../service/entities.js';
 import { createCatalogRouter } from '../api/router.js';
 import {
@@ -495,6 +496,49 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     await endQuietly(pool);
     await endQuietly(db.$client);
   }, 60_000);
+
+  /** An organization with these calculations, and the entity `calculated-entity`. */
+  async function calculatedTenant(
+    expressions: Readonly<Record<string, string>>,
+    title = 'Calculated',
+  ): Promise<string> {
+    const tenantId = randomTenantId();
+    const host = { context: ctx(tenantId) };
+    await client.blueprints.create(
+      {
+        identifier: 'calculated',
+        title: { en: 'Calculated' },
+        schema: { properties: {}, required: [] },
+        calculationProperties: Object.fromEntries(
+          Object.entries(expressions).map(([name, calculation]) => [
+            name,
+            { title: 'Calculation', type: 'string', calculation },
+          ]),
+        ),
+      },
+      host,
+    );
+    const identifier = 'calculated-entity';
+    await client.entities.create({ blueprint: 'calculated', identifier, title }, host);
+    return tenantId;
+  }
+
+  /** One step, of a worker that starts and stops. */
+  async function refreshWith(own: typeof pool, tenantId: string) {
+    const calculations = createCalculations({ pool: own });
+    try {
+      return await calculations.refresh(tenantId);
+    } finally {
+      await calculations.close();
+    }
+  }
+
+  async function drainCalculations(tenantId: string): Promise<void> {
+    for (let step = 0; step < 20; step += 1) {
+      if ((await refreshWith(pool, tenantId)).outcome === 'idle') return;
+    }
+    throw new Error('the steps do not end');
+  }
 
   it('runs every operation once successfully and once per applicable error class, and every declared span, metric and log event is observed with its required (and, where the condition holds, conditional) attributes (spec "Declared telemetry is emitted"; task 10.1; 003 task 3.7 search and sort)', async () => {
     const tenantId = randomTenantId();
@@ -1200,6 +1244,54 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     expect(steps.at(-1)).toEqual(stepOf(0, 0));
 
     // ---------------------------------------------------------------
+    // The calculations (011 task 4.5): a step with a value that is good, one that fails and one that
+    // is too large, one that never ends, a step that fails, and one with nothing to do, which is the
+    // last span.
+    // ---------------------------------------------------------------
+    const calculated = await calculatedTenant({
+      good: '.title',
+      bad: 'error("no")',
+      large: '"x" * 20000',
+    });
+    const endless = await calculatedTenant({ endless: 'last(repeat(1))' });
+    const captureTurn = spanTracker(harness.spanExporter, 'catalog.calculations.turn');
+    await drainCalculations(calculated);
+    await drainCalculations(endless);
+    expect(captureTurn().attributes).toEqual({
+      'tayzu.tenant.id': calculated,
+      'tayzu.catalog.calculations.outcome': 'moved',
+      'tayzu.catalog.calculations.entities': 1,
+    });
+    // One for the step, and not for each value.
+    expect(
+      finishedLogRecords(harness.logExporter, 'catalog.calculations_failed').map(
+        ({ attributes }) => attributes,
+      ),
+    ).toEqual([
+      { 'tayzu.tenant.id': calculated, 'tayzu.catalog.calculations.count': 2 },
+      { 'tayzu.tenant.id': endless, 'tayzu.catalog.calculations.count': 1 },
+    ]);
+
+    const captureFailedTurn = spanTracker(harness.spanExporter, 'catalog.calculations.turn');
+    await expect(refreshWith(failingPool, calculated)).rejects.toThrow();
+    expect(captureFailedTurn().attributes).toEqual({
+      'tayzu.tenant.id': calculated,
+      'error.type': '22012',
+    });
+    expect(captureFailedTurn().status).toEqual({ code: 2 /* SpanStatusCode.ERROR */ });
+
+    const captureIdleTurn = spanTracker(harness.spanExporter, 'catalog.calculations.turn');
+    expect(await refreshWith(pool, calculated)).toMatchObject({ outcome: 'idle' });
+    expect(captureIdleTurn().attributes).toMatchObject({
+      'tayzu.tenant.id': calculated,
+      'tayzu.catalog.calculations.outcome': 'idle',
+    });
+    expect(captureIdleTurn().status.code).not.toBe(2 /* SpanStatusCode.ERROR */);
+    for (const span of finishedSpans(harness.spanExporter, 'catalog.calculations.turn')) {
+      expectOnlyDeclaredAttributes(span);
+    }
+
+    // ---------------------------------------------------------------
     // The five operations on teams (053 task 7.3), in an organization that has the
     // system blueprints. The last span of each name is a success, as above. What the
     // two security events say is in `./security-events-of-teams.int.test.ts`.
@@ -1874,6 +1966,21 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
         .reduce((total, { value }) => total + value, 0);
       expect(counted, `changes to ${result}`).toBe(1);
     }
+
+    // 011 design, Observability contract: each value once, and once more the one that did not end.
+    const valuePoints = sumDataPoints(harness.metricExporter, 'tayzu.catalog.calculations');
+    const valuesBy: Record<string, number> = {};
+    for (const { attributes, value } of valuePoints) {
+      expect(Object.keys(attributes)).toEqual(['tayzu.catalog.calculations.outcome']);
+      const outcome = String(attributes['tayzu.catalog.calculations.outcome']);
+      valuesBy[outcome] = (valuesBy[outcome] ?? 0) + value;
+    }
+    expect(valuesBy).toEqual({ stored: 1, failed: 2, too_large: 1, timeout: 1 });
+    const lags = allMetricDataPointAttributes(
+      harness.metricExporter,
+      'tayzu.catalog.calculations.lag',
+    );
+    for (const attributes of lags) expect(attributes).toEqual({});
 
     // Named anchor checks for the two counters this test's error scenarios
     // specifically drove (design.md, Metrics table: allowed error.type
@@ -2725,6 +2832,55 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       expect(signals.filter((signal) => signal.includes(text))).toEqual([]);
     }
     expect(JSON.stringify(refused)).not.toContain(MARKER);
+  }, 60_000);
+
+  it('Nothing of a calculation reaches telemetry: no expression, value, title or name (011 task 4.5)', async () => {
+    const MARKER = 'Calculation-marker-645';
+    const NAME = 'calculation_name_645';
+    const CAUSE = 'calculation-cause-645';
+    const tenantId = await calculatedTenant(
+      {
+        [NAME]: `"${MARKER} " + .title`,
+        [`${NAME}_bad`]: `error("${MARKER} " + .title)`,
+        [`${NAME}_large`]: `"${MARKER}" * 2000`,
+      },
+      `${MARKER} title`,
+    );
+
+    // WHEN its values are worked out, and a step fails with a message of the database that has a text.
+    await drainCalculations(tenantId);
+    const { items } = await client.entities.computed(
+      { blueprint: 'calculated', identifiers: ['calculated-entity'], properties: [NAME] },
+      { context: ctx(tenantId) },
+    );
+    expect(JSON.stringify(items), 'not vacuous').toContain(`${MARKER} ${MARKER} title`);
+    const { pool: failing } = observedPool(world.app, {
+      statement: (_statement, connection) => connection.query('select $1::int', [CAUSE]),
+    });
+    await expect(refreshWith(failing, tenantId)).rejects.toThrow(CAUSE);
+
+    // THEN no text is in any span, metric or log, nor the names and the entity in any of the new ones.
+    await harness.forceFlush();
+    const telemetry = exportedTelemetry(harness);
+    const signals = (JSON.parse(telemetry) as unknown[][])
+      .flat()
+      .map((signal) => JSON.stringify(signal))
+      .filter((signal) => signal.includes('catalog.calculations'));
+    for (const name of [
+      'catalog.calculations.turn',
+      'catalog.calculations_failed',
+      'tayzu.catalog.calculations',
+      'tayzu.catalog.calculations.lag',
+    ]) {
+      expect(
+        signals.some((signal) => signal.includes(`"${name}"`)),
+        name,
+      ).toBe(true);
+    }
+    for (const text of [MARKER, NAME]) expect(telemetry).not.toContain(text);
+    for (const text of [CAUSE, 'calculated-entity']) {
+      expect(signals.filter((signal) => signal.includes(text))).toEqual([]);
+    }
   }, 60_000);
 
   it('authz.check and authz.plan spans, the cerbos call id correlation and the tayzu.authz.check.duration histogram appear on a representative operation (design "Observability contract"; task 9.4)', async () => {

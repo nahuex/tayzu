@@ -7,6 +7,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import {
   failingPool,
+  NO_CALCULATIONS,
   onEvent,
   onSchedule,
   openTriggerWorld,
@@ -42,6 +43,7 @@ const triggersOf = (options: Partial<Options> = {}): Triggers =>
     pool: world.db.app,
     workerPool: world.db.workers[0],
     jqFactory: createJqRunner,
+    calculations: NO_CALCULATIONS,
     now: () => new Date(),
     ...options,
   });

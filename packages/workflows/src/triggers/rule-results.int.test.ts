@@ -29,6 +29,7 @@ import { createWorkflowService } from '../service/workflows.js';
 import {
   failingPool,
   HOUR,
+  NO_CALCULATIONS,
   onEvent,
   openTriggerWorld,
   recordingPool,
@@ -98,6 +99,7 @@ const triggersOf = (options: Partial<Options> = {}): Triggers =>
     pool: world.db.app,
     workerPool: world.db.workers[0],
     jqFactory: createJqRunner,
+    calculations: NO_CALCULATIONS,
     now: () => clock.now(),
     ...options,
   });

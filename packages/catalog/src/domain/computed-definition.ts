@@ -36,19 +36,20 @@ export const COMPUTED_KINDS = [
 ] as const;
 export type ComputedList = (typeof COMPUTED_KINDS)[number];
 
-interface Labels {
+/** Types, and no interfaces, because the contract gives them as records. */
+type Labels = {
   title: LocalizedText;
   icon?: string;
-}
+};
 
-export interface MirrorDefinition extends Labels {
+export type MirrorDefinition = Labels & {
   /** Relations, and what is read at the end, with dots: `system.domain.$title`. */
   path: string;
-}
+};
 
 export type CalculationType = 'string' | 'number' | 'boolean' | 'array' | 'object';
 
-export interface CalculationDefinition extends Labels {
+export type CalculationDefinition = Labels & {
   type: CalculationType;
   format?: StringFormat;
   items?: { type: 'string' | 'number' | 'boolean' };
@@ -56,7 +57,7 @@ export interface CalculationDefinition extends Labels {
   calculation: string;
   colorized?: boolean;
   colors?: EnumColors;
-}
+};
 
 export type Period = 'hour' | 'day' | 'week' | 'month';
 
@@ -84,13 +85,13 @@ export interface AggregationPath {
   fromBlueprint?: string;
 }
 
-export interface AggregationDefinition extends Labels {
+export type AggregationDefinition = Labels & {
   target: string;
   calculationSpec: CalculationSpec;
   query?: AggregationQuery;
   /** Always one. A list, as in Port. */
   pathFilter?: [AggregationPath];
-}
+};
 
 export interface ComputedDefinitions {
   mirrorProperties: Record<string, MirrorDefinition>;

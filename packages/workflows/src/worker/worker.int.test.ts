@@ -44,6 +44,7 @@ const INTERVALS = {
   eventsMs: NEVER_MS,
   schedulesMs: NEVER_MS,
   resultsMs: NEVER_MS,
+  calculationsMs: NEVER_MS,
   conclusionsMs: NEVER_MS,
   logsMs: NEVER_MS,
   cleanMs: NEVER_MS,
@@ -53,6 +54,7 @@ const NO_TRIGGERS: WorkerOptions['triggers'] = {
   readEvents: () => Promise.resolve(false),
   fireSchedules: () => Promise.resolve(),
   refreshResults: () => Promise.resolve(false),
+  refreshCalculations: () => Promise.resolve(false),
 };
 /** Nothing follows the end of a run. */
 const NO_CONCLUSIONS: WorkerOptions['conclusions'] = {
@@ -301,12 +303,20 @@ describe('5.2 stopping the worker', () => {
 });
 
 describe('10.1, 10.2 the triggers and the cleaning', () => {
-  type Loops = 'events' | 'schedules' | 'results' | 'conclusions' | 'clean';
-  const LOOPS: readonly Loops[] = ['events', 'schedules', 'results', 'conclusions', 'clean'];
+  type Loops = 'events' | 'schedules' | 'results' | 'calculations' | 'conclusions' | 'clean';
+  const LOOPS: readonly Loops[] = [
+    'events',
+    'schedules',
+    'results',
+    'calculations',
+    'conclusions',
+    'clean',
+  ];
   const INTERVAL_OF = {
     events: 'eventsMs',
     schedules: 'schedulesMs',
     results: 'resultsMs',
+    calculations: 'calculationsMs',
     conclusions: 'conclusionsMs',
     clean: 'cleanMs',
   } as const;
@@ -323,6 +333,10 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
         fireSchedules: async () => turns.schedules?.(),
         refreshResults: async () => {
           await turns.results?.();
+          return false;
+        },
+        refreshCalculations: async () => {
+          await turns.calculations?.();
           return false;
         },
       },
@@ -352,6 +366,7 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
         events: turnOf('events'),
         schedules: turnOf('schedules'),
         results: turnOf('results'),
+        calculations: turnOf('calculations'),
         conclusions: turnOf('conclusions'),
         clean: turnOf('clean'),
       }),
@@ -398,15 +413,18 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
     });
   });
 
-  it('looks again at once while there can be more results of rules', async () => {
-    const answers = [true, true, false];
-    const refreshResults = vi.fn(() => Promise.resolve(answers.shift() ?? false));
-    await startWorker(fakeExecutors(), { triggers: { ...NO_TRIGGERS, refreshResults } });
+  it.each(['refreshResults', 'refreshCalculations'] as const)(
+    'looks again at once while there can be more of %s',
+    async (turn) => {
+      const answers = [true, true, false];
+      const refresh = vi.fn(() => Promise.resolve(answers.shift() ?? false));
+      await startWorker(fakeExecutors(), { triggers: { ...NO_TRIGGERS, [turn]: refresh } });
 
-    await eventually(() => {
-      expect(refreshResults).toHaveBeenCalledTimes(3);
-    });
-  });
+      await eventually(() => {
+        expect(refresh).toHaveBeenCalledTimes(3);
+      });
+    },
+  );
 
   it('results of rules that take long do not hold back the changes of the catalog', async () => {
     const slow = gate();
@@ -447,6 +465,10 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
         report(error);
         return Promise.resolve(false);
       },
+      refreshCalculations: ({ onError: report }) => {
+        report(error);
+        return Promise.resolve(false);
+      },
     };
     const conclusions: WorkerOptions['conclusions'] = {
       ...NO_CONCLUSIONS,
@@ -458,7 +480,7 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
     await startWorker(fakeExecutors(), { triggers, conclusions, onError });
 
     await eventually(() => {
-      expect(onError.mock.calls).toEqual([[error], [error], [error], [error]]);
+      expect(onError.mock.calls).toEqual([[error], [error], [error], [error], [error]]);
     });
   });
 
@@ -551,16 +573,20 @@ describe('10.1, 10.2 the triggers and the cleaning', () => {
           await untilStopped(round);
           return false;
         },
+        refreshCalculations: async (round) => {
+          await untilStopped(round);
+          return false;
+        },
       },
       conclusions: { ...NO_CONCLUSIONS, round: untilStopped },
     });
     await eventually(() => {
-      expect(signals).toHaveLength(4);
+      expect(signals).toHaveLength(5);
     });
 
     // It would never end without them.
     await stop();
 
-    expect(signals.map(({ aborted }) => aborted)).toEqual([true, true, true, true]);
+    expect(signals.map(({ aborted }) => aborted)).toEqual([true, true, true, true, true]);
   });
 });
