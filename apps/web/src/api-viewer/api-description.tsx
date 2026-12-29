@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 
+import { CodeText } from '../lib/code-text.js';
 import { Markdown } from '../lib/markdown.js';
 import { SafeLink } from '../lib/safe-link.js';
 import {
@@ -466,11 +467,7 @@ function SourceText({ source }: { readonly source: string | object }): JSX.Eleme
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <Notice>{t('notRead')}</Notice>
-      <pre className="min-w-0 rounded-lg border p-3 text-sm">
-        <code className="font-mono wrap-anywhere whitespace-pre-wrap">
-          {typeof source === 'string' ? source : JSON.stringify(source, null, 2)}
-        </code>
-      </pre>
+      <CodeText source={source} />
     </div>
   );
 }

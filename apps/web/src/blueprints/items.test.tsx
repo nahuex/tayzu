@@ -3,6 +3,7 @@ import { screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { stubBrowser } from '../__fixtures__/catalog-app.js';
+import { localeText } from '../__fixtures__/customization-server.js';
 import { button, main } from '../__fixtures__/integrations-ui.js';
 
 import {
@@ -41,6 +42,11 @@ const open = (properties: Json = {}, required: readonly string[] = [], parts: Js
 
 const TIER = { tier: property('Tier') };
 const THREE = { tier: property('Tier'), docs: property('Docs'), size: property('Size') };
+
+/** What the type is called. */
+const called = (type: string): string => localeText('en', 'blueprints', `type.${type}`);
+/** Those of 060 that are only for a property of its own. */
+const PAGES = ['embeddedPage', 'openApi', 'asyncApi'];
 
 const checkbox = (item: Queries, name: string): HTMLElement => item.getByRole('checkbox', { name });
 const described = (words: string): unknown => expect.stringContaining(words);
@@ -146,11 +152,19 @@ describe('a property', () => {
       ['YAML', { type: 'string', format: 'yaml' }],
       ['List', { type: 'array', items: { type: 'string' } }],
       ['Object', { type: 'object' }],
+      [called('timer'), { type: 'string', format: 'timer' }],
+      [called('proto'), { type: 'string', format: 'proto' }],
+      [called('labeledUrl'), { type: 'object', format: 'labeled-url' }],
+      [called('embeddedPage'), { type: 'string', format: 'url', spec: 'embedded-url' }],
+      [called('openApi'), { type: 'string', format: 'yaml', spec: 'open-api' }],
+      [called('asyncApi'), { type: 'string', format: 'yaml', spec: 'async-api' }],
     ];
     const { user } = await open();
     for (const [index, [type]] of types.entries()) {
       const added = await add(user, 'properties', `P${String(index)}`);
-      expect(optionsOf(select(added, 'Type'))).toEqual(types.map(([name]) => name));
+      expect(optionsOf(select(added, 'Type')).toSorted()).toEqual(
+        types.map(([name]) => name).toSorted(),
+      );
       await user.selectOptions(select(added, 'Type'), type);
     }
 
@@ -163,6 +177,56 @@ describe('a property', () => {
       ),
     );
   }, 20_000);
+
+  it('is a timer with no default and no list of values', async () => {
+    const { user } = await open({
+      ends: property('Ends', { format: 'date-time', enum: ['a'], default: 'a' }),
+    });
+    const ends = await edit(user, 'Ends');
+    await user.selectOptions(select(ends, 'Type'), called('timer'));
+
+    expect(ends.queryByLabelText('Default')).not.toBeInTheDocument();
+    expect(ends.queryByLabelText('New value')).not.toBeInTheDocument();
+    expect(await shownAt(user, 'schema.properties.ends')).toEqual(
+      property('Ends', { format: 'timer' }),
+    );
+  });
+
+  it('is a link with a text, with the fields of an object', async () => {
+    const { user } = await open(TIER);
+    const tier = await edit(user, 'Tier');
+    await user.selectOptions(select(tier, 'Type'), called('labeledUrl'));
+
+    for (const label of ['Default', 'New value', 'Lowest number', 'Fewest characters']) {
+      expect(tier.queryByLabelText(label), label).not.toBeInTheDocument();
+    }
+  });
+
+  it('is a page until it has another type', async () => {
+    const page = { format: 'url', spec: 'embedded-url' };
+    const { user } = await open({ guide: property('Guide', page), docs: property('Docs', page) });
+    const guide = await edit(user, 'Guide');
+    expect(chosen(select(guide, 'Type'))).toBe(called('embeddedPage'));
+    await user.selectOptions(select(guide, 'Type'), 'Link');
+    await user.selectOptions(select(await edit(user, 'Docs'), 'Type'), called('openApi'));
+
+    expect(await shownAt(user, 'schema.properties')).toEqual({
+      guide: property('Guide', { format: 'url' }),
+      docs: property('Docs', { format: 'yaml', spec: 'open-api' }),
+    });
+  });
+
+  it('is not a timer, a page, a Proto or a link with a text inside of a list', async () => {
+    const { user } = await open({
+      ports: property('Ports', { type: 'array', items: { type: 'string' } }),
+    });
+    const offered = optionsOf(select(await edit(user, 'Ports'), 'Type of each item'));
+
+    expect(offered).toContain('YAML');
+    for (const type of ['timer', 'proto', 'labeledUrl', ...PAGES]) {
+      expect(offered).not.toContain(called(type));
+    }
+  });
 
   it('has the fields of its type', async () => {
     const LENGTHS = ['Fewest characters', 'Most characters', 'Pattern'];
@@ -540,5 +604,14 @@ describe('the status', () => {
       required: ['replicas'],
     });
     expect(definition['schema']).toEqual(schemaOf(TIER)['schema']);
+  });
+
+  it('has the pages too, and no timer', async () => {
+    const { user } = await open();
+    await user.click(tab('status'));
+    const offered = optionsOf(select(await add(user, 'status', 'Report'), 'Type'));
+
+    for (const type of ['proto', 'labeledUrl', ...PAGES]) expect(offered).toContain(called(type));
+    expect(offered).not.toContain(called('timer'));
   });
 });

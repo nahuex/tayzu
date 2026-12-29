@@ -60,6 +60,9 @@ export const SORT_FIELDS = ['identifier', 'title', 'updatedAt'] as const;
 export const SORT_ORDERS = ['asc', 'desc'] as const;
 export const PAGE_SIZES = [25, 50, 100] as const;
 export const ENTITY_TABS = ['details', 'related', 'scorecards', 'runs'] as const;
+/** The tab of a property that is a page (060 design D4), of the spec or of the status. */
+export type PageTab = `page:${string}` | `status-page:${string}`;
+const PAGE_TAB = /^(?:status-)?page:[^:]{1,64}$/;
 export const RUN_STATES = [
   'queued',
   'running',
@@ -138,9 +141,17 @@ export const tableSearchSchema = z
     cursor,
   }));
 
-/** `/catalog/$blueprint/$entity`: the open tab. */
+/** `/catalog/$blueprint/$entity`: the open tab. Only the page knows whether it has the one of a page. */
 export const entitySearchSchema = z
-  .object({ tab: oneOf(ENTITY_TABS, ENTITY_SEARCH_DEFAULTS.tab) })
+  .object({
+    tab: z
+      .union([
+        z.enum(ENTITY_TABS),
+        z.custom<PageTab>((value) => typeof value === 'string' && PAGE_TAB.test(value)),
+      ])
+      .default(ENTITY_SEARCH_DEFAULTS.tab)
+      .catch(ENTITY_SEARCH_DEFAULTS.tab),
+  })
   .transform(({ tab }) => ({ tab }));
 
 const day = z.iso.date().optional().catch(undefined);

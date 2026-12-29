@@ -280,6 +280,17 @@ function setAt(object: Json, path: readonly string[], value: unknown): Json {
   return object[name] === value ? object : { ...object, [name]: value };
 }
 
+/** The only event that can name a property (060 design D3). */
+export const TIMER_EVENT = 'TIMER_PROPERTY_EXPIRED';
+
+/** With another event, a definition with a property is refused. */
+function withoutProperty(node: Json): Json {
+  const event = asObject(asObject(node['config'])?.['event']);
+  return event === undefined || event['type'] === TIMER_EVENT
+    ? node
+    : setAt(node, ['config', 'event', 'propertyIdentifier'], undefined);
+}
+
 /** `path`: in the node. `undefined` deletes the field. */
 export function setField(
   definition: Definition,
@@ -288,7 +299,11 @@ export function setField(
   value: unknown,
 ): Definition {
   if (path.some((name) => UNSAFE.has(name))) return definition;
-  return changeNode(definition, identifier, (node) => setAt(node, path, value));
+  const isEventType = path.join('/') === 'config/event/type';
+  return changeNode(definition, identifier, (node) => {
+    const changed = setAt(node, path, value);
+    return isEventType ? withoutProperty(changed) : changed;
+  });
 }
 
 /** `path`: inside `config`. */

@@ -282,6 +282,8 @@ up() {
   # scanner) on loopback, so one trusted hop from loopback addresses only.
   export TRUST_PROXY_HOPS=1
   export TRUST_PROXY_CIDRS="127.0.0.1/32,::1/128"
+  # 060 design D5: the only site whose pages the app shows. The test answers for it.
+  export EMBED_HOSTS="board.example"
   # Must be one of ALLOWED_ORIGINS, port included.
   export INVITATION_LINK_BASE_URL="https://localhost:${APP_PORT}"
   export PASSWORD_RESET_LINK_BASE_URL="https://localhost:${APP_PORT}"

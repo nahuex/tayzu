@@ -73,7 +73,7 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { createI18n, type Locale } from '../i18n/i18n.js';
 import { formatDate, formatNumber } from '../lib/format.js';
 
-import { PropertyCell } from './cells.js';
+import { PropertyCell, PropertyValue } from './cells.js';
 
 type CellProps = ComponentProps<typeof PropertyCell>;
 
@@ -101,6 +101,8 @@ const URL_FORMAT = { type: 'string', format: 'url', title: TITLE } as const;
 const EMAIL = { type: 'string', format: 'email', title: TITLE } as const;
 const MARKDOWN = { type: 'string', format: 'markdown', title: TITLE } as const;
 const YAML = { type: 'string', format: 'yaml', title: TITLE } as const;
+const PROTO = { type: 'string', format: 'proto', title: TITLE } as const;
+const LABELED_URL = { type: 'object', format: 'labeled-url', title: TITLE } as const;
 const ENUM = { type: 'string', enum: ['bronze', 'silver', 'gold'], title: TITLE } as const;
 
 /** An `array` property whose `items` is `items` (an ADR-0008 primitive definition). */
@@ -140,7 +142,12 @@ beforeEach(() => {
 });
 
 /** Renders one cell with i18n (the `catalog` namespace loaded) in `locale`. */
-async function renderCell(value: unknown, schema: unknown, locale: Locale = 'en') {
+async function renderCell(
+  value: unknown,
+  schema: unknown,
+  locale: Locale = 'en',
+  Shown: typeof PropertyCell = PropertyCell,
+) {
   if (locale === 'es') window.localStorage.setItem('tayzu.locale', 'es');
   const i18n = await createI18n();
   await i18n.loadNamespaces('catalog');
@@ -148,7 +155,7 @@ async function renderCell(value: unknown, schema: unknown, locale: Locale = 'en'
     <I18nextProvider i18n={i18n}>
       <TooltipProvider>
         <Suspense fallback={null}>
-          <PropertyCell value={value} schema={schema as CellProps['schema']} locale={locale} />
+          <Shown value={value} schema={schema as CellProps['schema']} locale={locale} />
         </Suspense>
       </TooltipProvider>
     </I18nextProvider>,
@@ -469,5 +476,68 @@ describe('PropertyCell: truncation', () => {
     expect(within(code).getByText(`${json.slice(0, LIMIT)}${ELLIPSIS}`)).toBeInTheDocument();
     await user.tab();
     expect((await screen.findByRole('tooltip')).textContent).toBe(json);
+  });
+});
+
+/** As "Details" shows a value. */
+function FullValue(props: CellProps) {
+  return <PropertyValue {...props} full />;
+}
+
+describe.each([
+  ['the table', PropertyCell],
+  ['Details', FullValue],
+])('a link with a text and Proto (060 D7), in %s', (_place, Shown) => {
+  it('is a safe link with its text and then the name of the site', async () => {
+    const url = 'https://wiki.example.com/runbooks/payments';
+    await renderCell({ url, displayText: 'Runbook' }, LABELED_URL, 'en', Shown);
+
+    const link = screen.getByRole('link', { name: 'Runbook (wiki.example.com)' });
+    expect(link).toHaveTextContent('Runbook (wiki.example.com)');
+    expect(link).toHaveAttribute('href', url);
+    expect(link).toHaveAttribute('rel', SAFE_REL);
+    expect(link).toHaveAttribute('target', SAFE_TARGET);
+  });
+
+  it('names the site where it goes, and not the one that it looks as', async () => {
+    const value = { url: 'https://good.example@bad.example/', displayText: 'good.example' };
+    await renderCell(value, LABELED_URL, 'en', Shown);
+
+    expect(screen.getByRole('link')).toHaveTextContent('good.example (bad.example)');
+  });
+
+  it.each(['javascript:alert(1)', 'data:text/html,x', '/relative'])(
+    'is a text with no link for %s',
+    async (url) => {
+      const { container } = await renderCell(
+        { url, displayText: 'Runbook' },
+        LABELED_URL,
+        'en',
+        Shown,
+      );
+
+      expect(container).toHaveTextContent('Runbook');
+      expect(screen.queryByRole('link')).toBeNull();
+      expect(hrefs(container)).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    ['no text', { url: 'https://wiki.example.com/' }],
+    ['no address', { displayText: 'Runbook' }],
+    ['a text that is a number', { url: 'https://wiki.example.com/', displayText: 3 }],
+    ['only an address', 'https://wiki.example.com/'],
+  ])('is JSON for a value with %s', async (_what, value) => {
+    const { container } = await renderCell(value, LABELED_URL, 'en', Shown);
+
+    expect(container.querySelector('code')?.textContent).toBe(JSON.stringify(value));
+    expect(hrefs(container)).toHaveLength(0);
+  });
+
+  it('shows a Proto as code', async () => {
+    const value = 'syntax = "proto3";\nmessage Pay {}';
+    const { container } = await renderCell(value, PROTO, 'en', Shown);
+
+    expect(container.querySelector('code')?.textContent).toBe(value);
   });
 });

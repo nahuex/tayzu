@@ -12,14 +12,15 @@ state (`spec`) separate from its observed state (`status`).
 | Concept         | What it is                                                                                                                                                                                                                                                                                                           |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Blueprint       | A tenant-defined type. It has an identifier, a localized `title` and `description` (`en` required, `es` optional), a `schema` for spec properties, an optional `statusSchema`, and relation definitions. Identifiers starting with `_` are reserved for platform blueprints; only the `system` actor may write them. |
-| Property        | A typed field in a restricted JSON Schema subset: `string` (formats `date-time`, `url`, `email`, `markdown`, `yaml`), `number`, `integer`, `boolean`, `array` of primitives, and free-form `object`. See [ADR-0008](../adr/0008-catalog-property-schema-subset.md).                                                  |
+| Property        | A typed field in a restricted JSON Schema subset: `string` (formats `date-time`, `url`, `email`, `markdown`, `yaml`, `proto`, `timer`), `number`, `integer`, `boolean`, `array` of primitives, and free-form `object`. See [ADR-0008](../adr/0008-catalog-property-schema-subset.md).                                |
 | Entity          | An instance of a blueprint. `spec` holds desired `properties` and `relations`. `status` holds observed `properties` and `relations`, plus `observedGeneration`, `observedAt` and `source`, or is `null`. `generation` increments only when `spec` changes; `version` increments on every change.                     |
 | Relation        | A typed, directed link declared on the source blueprint (`many`, `required`), stored as edges with a `spec` or `status` scope. See [ADR-0009](../adr/0009-relations-as-edges.md).                                                                                                                                    |
 | Catalog context | `{ tenantId, actor: { type, id, onBehalfOf? } }`. The trusted host always supplies it; it is never part of a request. Actor types are `user`, `agent`, `integration` and `system`, and every type takes the same code path.                                                                                          |
 | Change event    | An append-only record of every mutation, with the actor, action, changed fields, a snapshot of the resulting state and the trace ID.                                                                                                                                                                                 |
 
 A blueprint can also have properties that nobody writes: see
-[Properties that Tayzu works out](computed-properties.md).
+[Properties that Tayzu works out](computed-properties.md). A property can also be a date
+that starts something, or a page: see [Timers and pages in an entity](timers-and-pages.md).
 
 Schema changes on a blueprint that already has entities are accepted only if
 every entity stays valid. See [ADR-0010](../adr/0010-safe-schema-evolution.md).

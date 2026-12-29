@@ -3,7 +3,7 @@
  *
  * Two regions side by side, Spec and Status, each labelled by its level-2 heading. Spec
  * is a description list of the properties of `schema.properties`, with full values: no
- * truncation, and markdown rendered whole by the safe renderer. Status, when the entity
+ * truncation. One that is a page is a link to its own tab (060 design D4). Status, when the entity
  * has one, lists the properties of `statusSchema.properties` the same way, then the whole status's observed generation,
  * source and observed time, once each. A status schema is its own property schema, so
  * status values are never paired with spec values by key. With no status, the region
@@ -37,6 +37,8 @@ import {
 import { EntityLayoutDialog } from './entity-layout-dialog.js';
 import { Field } from './field.js';
 import type { LayoutAnswer, ShownItem } from './resolve-columns.js';
+import { PageLink } from './page-link.js';
+import { pageOf } from './property-pages.js';
 import { propertyName, resolveDetails } from './resolve-details.js';
 
 type Blueprint = Awaited<ReturnType<ApiClient['blueprints']['get']>>;
@@ -59,9 +61,13 @@ function PropertyFields(props: {
   readonly values: Readonly<Record<string, unknown>>;
   /** Of the ones that Tayzu works out, by their name. */
   readonly computed?: (name: string) => FoundValue;
+  readonly entity: Entity;
+  readonly part?: 'page' | 'status-page';
   readonly locale: Locale;
 }): React.JSX.Element {
-  const { items, properties, values, computed, locale } = props;
+  const { items, properties, values, computed, entity, part = 'page', locale } = props;
+  const { t } = useTranslation('catalog');
+  const ignored = part === 'page' ? entity.ignoredTimers : undefined;
   return (
     <>
       {items.map(({ id }) => {
@@ -69,6 +75,8 @@ function PropertyFields(props: {
         const definition = properties[name];
         if (definition === undefined) return null;
         const isComputed = id.startsWith(COMPUTED_PREFIX);
+        const value = valueOf(values, name);
+        const page = isComputed ? undefined : pageOf(name, definition, value, part);
         return (
           <Field
             key={id}
@@ -86,13 +94,18 @@ function PropertyFields(props: {
                 locale={locale}
                 full
               />
+            ) : page === undefined ? (
+              <PropertyValue value={value} schema={definition} locale={locale} full />
             ) : (
-              <PropertyValue
-                value={valueOf(values, name)}
-                schema={definition}
+              <PageLink
+                page={page}
+                blueprint={entity.blueprint}
+                entity={entity.identifier}
                 locale={locale}
-                full
               />
+            )}
+            {!isComputed && ignored?.includes(name) === true && (
+              <span className="block text-muted-foreground">{t('cells.timer.ignored')}</span>
             )}
           </Field>
         );
@@ -203,6 +216,7 @@ export function EntityDetails(props: {
               properties={{ ...blueprint.schema.properties, ...computedDefinitions(blueprint) }}
               values={entity.spec.properties}
               computed={computed}
+              entity={entity}
               locale={locale}
             />
           </dl>
@@ -216,6 +230,8 @@ export function EntityDetails(props: {
                 items={shown.status}
                 properties={blueprint.statusSchema?.properties ?? {}}
                 values={status.properties}
+                entity={entity}
+                part="status-page"
                 locale={locale}
               />
               <Field label={t('entity.details.status.observedGeneration')}>

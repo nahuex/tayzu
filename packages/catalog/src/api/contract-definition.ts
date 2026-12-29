@@ -207,11 +207,17 @@ const computedDefinitionsOutputSchema = {
   aggregationProperties: computedListOutputSchema.optional(),
 };
 
-const plainTypeOutputSchema = z.object({
-  type: z.enum(['string', 'number', 'integer', 'boolean']),
-  format: stringFormatOutputSchema.optional(),
-  enumColors: enumColorsOutputSchema.optional(),
-});
+const plainTypeOutputSchema = z.union([
+  z.object({
+    type: z.literal('string'),
+    format: stringFormatOutputSchema.optional(),
+    enumColors: enumColorsOutputSchema.optional(),
+  }),
+  z.object({
+    type: z.enum(['number', 'integer', 'boolean']),
+    enumColors: enumColorsOutputSchema.optional(),
+  }),
+]);
 
 /** `../service/computed-blueprints.ts`'s `ComputedPropertyOutput`. */
 const computedPropertyOutputSchema = z.object({

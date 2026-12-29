@@ -33,18 +33,18 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 4. The web
 
-- [ ] 4.1 A timer in the table and in the page (D1, D2). Verify: how much is left, that it ended, that nothing was started, and
+- [x] 4.1 A timer in the table and in the page (D1, D2). Verify: how much is left, that it ended, that nothing was started, and
       the two languages.
-- [ ] 4.2 The tabs, with Markdown (D4). Verify: with and without a value, a link to the tab, and one that is read when it is
+- [x] 4.2 The tabs, with Markdown (D4). Verify: with and without a value, a link to the tab, and one that is read when it is
       opened.
 - [x] 4.3 `EMBED_HOSTS` and the headers (D5). Verify: without it the headers of today, with it the exact ones, and each wrong
       value stops the start.
-- [ ] 4.4 The page of another site (D5). Verify: `sandbox`, a site that is not in the list, `https://good@bad`, a port, `http`, and
+- [x] 4.4 The page of another site (D5). Verify: `sandbox`, a site that is not in the list, `https://good@bad`, a port, `http`, and
       the link.
 - [x] 4.5 The description of an API (D6). Verify: 3.0, 3.1, a circle, a `$ref` to an address, one that grows at each level,
       `javascript:`, one that cannot be read, and `async-api`.
-- [ ] 4.6 Links with a text, and Proto (D7). Verify: the table, the page, a form, and the name of the site.
-- [ ] 4.7 The editor of blueprints and the one of workflows. Verify: each kind with no JSON.
+- [x] 4.6 Links with a text, and Proto (D7). Verify: the table, the page, a form, and the name of the site.
+- [x] 4.7 The editor of blueprints and the one of workflows. Verify: each kind with no JSON.
 
 ### 5. Close
 

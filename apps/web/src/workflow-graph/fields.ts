@@ -1,7 +1,7 @@
 /** The fields of each type of step in its panel (008 design D3). What is not here is in the JSON. */
 import { formFieldsOf, formIn } from './form-fields.js';
 import { asList, asObject, asText } from './json.js';
-import type { StepType } from './changes.js';
+import { type StepType, TIMER_EVENT } from './changes.js';
 
 export type FieldName =
   | 'published'
@@ -9,6 +9,7 @@ export type FieldName =
   | 'permissions'
   | 'event'
   | 'blueprint'
+  | 'property'
   | 'condition'
   | 'cron'
   | 'gives'
@@ -137,9 +138,19 @@ const FIELDS: Readonly<Record<StepType, readonly StepField[]>> = {
       kind: 'choice',
       name: 'event',
       path: inConfig('event', 'type'),
-      options: ['ENTITY_CREATED', 'ENTITY_UPDATED', 'ENTITY_DELETED', 'ANY_ENTITY_CHANGE'],
+      options: [
+        'ENTITY_CREATED',
+        'ENTITY_UPDATED',
+        'ENTITY_DELETED',
+        'ANY_ENTITY_CHANGE',
+        TIMER_EVENT,
+      ],
     },
     simple('text', 'blueprint', 'event', 'blueprintIdentifier'),
+    {
+      ...simple('text', 'property', 'event', 'propertyIdentifier'),
+      when: (node) => valueAt(node, inConfig('event', 'type')) === TIMER_EVENT,
+    },
     simple('json', 'condition', 'condition'),
   ],
   SCHEDULE_TRIGGER: [PUBLISHED, simple('text', 'cron', 'cron')],

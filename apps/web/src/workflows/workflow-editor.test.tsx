@@ -523,6 +523,7 @@ describe('the fields of a step', () => {
         ['An entity changes', 'ENTITY_UPDATED'],
         ['An entity is deleted', 'ENTITY_DELETED'],
         ['Any of them', 'ANY_ENTITY_CHANGE'],
+        ['A timer ends', 'TIMER_PROPERTY_EXPIRED'],
       ] as const
     ).map(([said, value]): Row => [
       'EVENT_TRIGGER',
@@ -670,6 +671,53 @@ describe('the fields of a step', () => {
     for (const [label, said] of Object.entries(defaults)) {
       expect(field(panel, label)).toHaveDisplayValue(said);
     }
+  });
+
+  describe('the event of a timer (060 D3)', () => {
+    const LABEL = 'Property (optional)';
+    const eventOf = (event: Json) => stepOf('EVENT_TRIGGER', { event });
+    const TIMER = { type: 'TIMER_PROPERTY_EXPIRED', blueprintIdentifier: 'access' };
+
+    it('asks which property, and it can be left empty', async () => {
+      const user = userEvent.setup();
+      const panel = await openPanel(user, eventOf(TIMER));
+      expect(field(panel, 'What happens')).toHaveDisplayValue('A timer ends');
+      expect(field(panel, LABEL)).toHaveValue('');
+
+      await fill(user, field(panel, LABEL), 'expiresAt');
+      const written = eventOf({ ...TIMER, propertyIdentifier: 'expiresAt' });
+      expect(await saved(user)).toEqual(definitionOf([NOTIFY, written]));
+
+      await fill(user, field(panel, LABEL), '');
+      expect(await saved(user)).toEqual(definitionOf([NOTIFY, eventOf(TIMER)]));
+    });
+
+    it('takes the property out with another event, which does not ask for it', async () => {
+      const user = userEvent.setup();
+      const step = eventOf({ ...TIMER, propertyIdentifier: 'expiresAt' });
+      const panel = await openPanel(user, step);
+      expect(field(panel, LABEL)).toHaveValue('expiresAt');
+
+      await user.selectOptions(field(panel, 'What happens'), 'An entity is created');
+      expect(within(panel).queryByLabelText(LABEL)).not.toBeInTheDocument();
+      expect(await saved(user)).toEqual(
+        definitionOf([NOTIFY, eventOf({ ...TIMER, type: 'ENTITY_CREATED' })]),
+      );
+    });
+
+    it('is said in Spanish', async () => {
+      window.localStorage.setItem('tayzu.locale', 'es');
+      const user = userEvent.setup();
+      server = createWorkflowsServer({
+        workflows: [workflowFixture({ definition: definitionOf([NOTIFY, eventOf(TIMER)]) })],
+      });
+      await renderCatalogApp(WORKFLOW_PATH, server);
+      await user.click(await screen.findByRole('button', { name: 'The step' }));
+      const panel = await main().findByRole('region', { name: 'The step' });
+
+      expect(within(panel).getByDisplayValue('Termina un temporizador')).toBeVisible();
+      expect(field(panel, 'Propiedad (opcional)')).toHaveValue('');
+    });
   });
 
   it('asks how long to wait for a report only when the answer is not the result', async () => {

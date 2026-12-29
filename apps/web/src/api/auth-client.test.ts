@@ -153,6 +153,7 @@ const ME_BODY = {
   signInMethod: 'password',
   mfa: { enrolled: false },
   gate: 'none',
+  embedHosts: [] as string[],
 };
 
 const RESET_ID = 'AAAAAAAAAAAAAAAAAAAAAA';
@@ -732,6 +733,23 @@ describe('createAuthClient (design D4, Q24)', () => {
       expect(value).toEqual(ME_BODY);
       expect(value.role).toBe('member');
       expect(value.gate).toBe('none');
+    });
+
+    it('has the sites whose pages can be shown, and none when the answer does not say it', async () => {
+      const embedHosts = ['good.example', 'docs.example'];
+      for (const [body, expected] of [
+        [{ ...ME_BODY, embedHosts }, embedHosts],
+        [{ ...ME_BODY, embedHosts: undefined }, []],
+      ] as const) {
+        const { result } = await send(
+          (client) => client.me(),
+          () => jsonResponse(200, body),
+        );
+        expect(valueOf(result as Awaited<ReturnType<AuthClient['me']>>)).toEqual({
+          ...ME_BODY,
+          embedHosts: expected,
+        });
+      }
     });
 
     it('parses into null-prototype objects at every level', async () => {

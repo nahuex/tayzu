@@ -19,6 +19,8 @@ The tabs "Properties", "Relations", "Worked out by Tayzu" and "Status" are forms
 definition that they write. They are over the same draft, so a change in one is there in the other. What the forms do
 not know, such as a keyword of a schema, is kept, and it is in "JSON". While the JSON cannot be read, the forms wait.
 
+- [Timers, pages, links with a text and Proto](timers-and-pages.md) are types as the others. An
+  OpenAPI is written as YAML; one in an `object` or a `url` is for the JSON.
 - The order of the list is the order of the columns of the table.
 - The identifier of something new comes from its title, and can be changed until it is saved. A saved
   one cannot: another identifier is another property, without the values of the first.

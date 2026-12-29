@@ -39,8 +39,8 @@
  * - Values are rendered by type as the table cells are (D13 "Cells": numbers through
  *   `formatNumber`, booleans as `catalog:cells.yes` or `catalog:cells.no`, `url` through
  *   the safe link, `date-time` through `formatDate`), but in full: no truncation and no
- *   tooltip trigger on the Details tab, and a `markdown` value is the full `Markdown`
- *   rendering (`lib/markdown.tsx`), not its first line.
+ *   tooltip trigger on the Details tab. A `markdown` value is a link to its own tab, where
+ *   the full `Markdown` rendering is (`lib/markdown.tsx`, 060 D4).
  * - Status region, when `status` is not null: the status properties of
  *   `statusSchema.properties` in the order the API returns them, as `<dt>`/`<dd>` pairs
  *   rendered like the spec's, and three `<dt>`/`<dd>` pairs:
@@ -568,9 +568,11 @@ describe('the Details tab', () => {
   it('renders a markdown value in full without raw HTML, images or unsafe links', async () => {
     await renderApp('/catalog/service/svc-payments');
     const main = await findEntityMain('Payments API');
-    const panel = await findDetailsPanel(main);
-    const { spec } = await findSections(panel);
-    const value = field(spec, 'Description');
+    const { spec } = await findSections(await findDetailsPanel(main));
+    await userEvent
+      .setup()
+      .click(within(field(spec, 'Description')).getByRole('link', { name: /card payments/ }));
+    const value = await within(main).findByRole('tabpanel', { name: 'Description' });
 
     // Rendered as markdown, in full (not the table's first line).
     expect(within(value).getByText('card payments').tagName).toBe('STRONG');

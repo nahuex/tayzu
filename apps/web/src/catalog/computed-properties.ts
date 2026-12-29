@@ -4,8 +4,9 @@
  */
 import type { CatalogContractClient } from '@tayzu/catalog/contract';
 
+import type { PropertyDefinition } from './columns.js';
+
 type Blueprint = Awaited<ReturnType<CatalogContractClient['blueprints']['get']>>;
-type PropertyDefinition = Blueprint['schema']['properties'][string];
 
 const LISTS = ['mirrorProperties', 'calculationProperties', 'aggregationProperties'] as const;
 

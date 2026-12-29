@@ -231,7 +231,14 @@
     "empty": "Sin valor",
     "yes": "Sí",
     "no": "No",
-    "more": "+{{count}}"
+    "more": "+{{count}}",
+    "timer": {
+      "left": "Termina {{when}}",
+      "soon": "Termina en menos de un minuto",
+      "ended": "Terminó {{when}}",
+      "justEnded": "Terminó hace menos de un minuto",
+      "ignored": "No se inició nada: esta fecha ya tenía más de 24 horas cuando se escribió."
+    }
   },
   "computed": {
     "mark": "Lo calcula Tayzu",
@@ -270,6 +277,14 @@
       "related": "Relacionadas",
       "scorecards": "Scorecards",
       "runs": "Ejecuciones"
+    },
+    "page": {
+      "open": "Abrir {{title}}",
+      "openAt": "Abrir en {{host}}",
+      "address": "Aquí solo se pueden mostrar direcciones https sin puerto ni nombre de usuario.",
+      "site": "Esta instalación no muestra páginas de {{host}} dentro de Tayzu.",
+      "note": "Si queda vacía, el sitio no permite que otros la muestren: ábrela con el enlace.",
+      "notRead": "Tayzu muestra la descripción que está escrita en la propiedad y no lee la de una dirección."
     },
     "details": {
       "spec": {

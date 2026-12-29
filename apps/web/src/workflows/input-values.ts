@@ -56,7 +56,7 @@ export function kindOf(input: LaunchInput): InputKind {
   if (type === 'object' || type === 'boolean') return type;
   if (optionsOf(input) !== undefined) return 'choice';
   if (isNumeric(type)) return 'number';
-  if (format === 'markdown' || format === 'yaml') return 'lines';
+  if (format === 'markdown' || format === 'yaml' || format === 'proto') return 'lines';
   if (format === 'date-time' || format === 'email' || format === 'url') return format;
   return 'text';
 }

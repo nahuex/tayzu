@@ -21,10 +21,17 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import type { Locale } from '../i18n/i18n.js';
 import { formatDate, formatNumber } from '../lib/format.js';
 import { Markdown } from '../lib/markdown.js';
-import { SafeEmailLink, SafeLink } from '../lib/safe-link.js';
+import {
+  hasAllowedProtocol,
+  SAFE_LINK_REL,
+  SAFE_LINK_TARGET,
+  SafeEmailLink,
+  SafeLink,
+} from '../lib/safe-link.js';
 
 import type { PropertyDefinition } from './columns.js';
 import { EnumLabel, enumColorOf } from './enum-label.js';
+import { TimerValue } from './timer-value.js';
 
 /** The longest text, in code points, shown without truncation. */
 const TRUNCATE_AT = 100;
@@ -47,6 +54,8 @@ type ScalarKind =
   | 'number'
   | 'boolean'
   | 'object'
+  | 'timer'
+  | 'labeled-url'
   | 'unknown';
 
 const STRING_FORMATS: Readonly<Record<string, ScalarKind | undefined>> = Object.assign(
@@ -57,6 +66,8 @@ const STRING_FORMATS: Readonly<Record<string, ScalarKind | undefined>> = Object.
     email: 'email',
     markdown: 'markdown',
     yaml: 'yaml',
+    proto: 'yaml',
+    timer: 'timer',
   } satisfies Record<string, ScalarKind>,
 );
 
@@ -77,7 +88,7 @@ function scalarKind(schema: unknown): ScalarKind {
     case 'boolean':
       return 'boolean';
     case 'object':
-      return 'object';
+      return format === 'labeled-url' ? 'labeled-url' : 'object';
     default:
       return 'unknown';
   }
@@ -102,7 +113,7 @@ function toJson(value: unknown): string {
 }
 
 /** The first non-blank line of a markdown source, trimmed. */
-function firstLine(source: string): string {
+export function firstLine(source: string): string {
   for (const line of source.split(/\r\n|\r|\n/)) {
     const trimmed = line.trim();
     if (trimmed !== '') return trimmed;
@@ -114,15 +125,21 @@ function isValidDate(value: string): boolean {
   return !Number.isNaN(new Date(value).getTime());
 }
 
+/** At most `TRUNCATE_AT` code points of `text`, with an ellipsis when there are more. */
+export function shortened(text: string): string {
+  const codePoints = Array.from(text);
+  if (codePoints.length <= TRUNCATE_AT) return text;
+  return `${codePoints.slice(0, TRUNCATE_AT).join('')}${ELLIPSIS}`;
+}
+
 /**
  * `text` in full when it has at most `TRUNCATE_AT` code points. Longer text shows its
  * first `TRUNCATE_AT` code points and an ellipsis, as a focusable tooltip trigger whose
  * tooltip holds the full text.
  */
 function TruncatedText({ text }: { readonly text: string }): JSX.Element {
-  const codePoints = Array.from(text);
-  if (codePoints.length <= TRUNCATE_AT) return <>{text}</>;
-  const shown = `${codePoints.slice(0, TRUNCATE_AT).join('')}${ELLIPSIS}`;
+  const shown = shortened(text);
+  if (shown === text) return <>{text}</>;
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -169,6 +186,40 @@ function MoreCount({ count }: { readonly count: number }): JSX.Element {
   return <span>{t('cells.more', { count })}</span>;
 }
 
+interface LabeledUrl {
+  readonly url: string;
+  readonly displayText: string;
+}
+
+function isLabeledUrl(value: unknown): value is LabeledUrl {
+  if (typeof value !== 'object' || value === null) return false;
+  const { url, displayText } = value as Partial<Record<keyof LabeledUrl, unknown>>;
+  return typeof url === 'string' && typeof displayText === 'string';
+}
+
+/** A text chosen by others cannot hide where it goes: the site is next to it (060 design D7). */
+function LabeledLink(props: { readonly value: LabeledUrl; readonly full: boolean }): JSX.Element {
+  const { url, displayText } = props.value;
+  const text = props.full ? displayText : shortened(displayText);
+  if (!hasAllowedProtocol(url, ['http:', 'https:'])) {
+    return (
+      <>
+        <bdi>{text}</bdi> (<DisplayText text={url} full={props.full} />)
+      </>
+    );
+  }
+  return (
+    <a
+      href={url}
+      rel={SAFE_LINK_REL}
+      target={SAFE_LINK_TARGET}
+      className="underline underline-offset-4 wrap-anywhere"
+    >
+      <bdi>{text}</bdi> ({new URL(url).host})
+    </a>
+  );
+}
+
 /** One non-array value by its scalar kind; a type mismatch is JSON text. */
 function PlainValue(props: {
   readonly value: unknown;
@@ -210,6 +261,18 @@ function PlainValue(props: {
       break;
     case 'boolean':
       if (typeof value === 'boolean') return <BooleanText value={value} />;
+      break;
+    case 'timer':
+      if (typeof value === 'string') {
+        return isValidDate(value) ? (
+          <TimerValue value={value} locale={locale} />
+        ) : (
+          <DisplayText text={value} full={full} />
+        );
+      }
+      break;
+    case 'labeled-url':
+      if (isLabeledUrl(value)) return <LabeledLink value={value} full={full} />;
       break;
     case 'object':
     case 'unknown':

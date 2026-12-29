@@ -118,6 +118,12 @@
     "yaml": "YAML",
     "list": "Lista",
     "object": "Objeto",
+    "timer": "Temporizador",
+    "proto": "Proto",
+    "labeledUrl": "Enlace con texto",
+    "embeddedPage": "Página de otro sitio",
+    "openApi": "API (OpenAPI)",
+    "asyncApi": "API (AsyncAPI)",
     "other": "Otro, en el JSON"
   },
   "item": {

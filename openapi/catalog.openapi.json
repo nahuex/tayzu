@@ -341,58 +341,8 @@
                                 "property": {
                                   "anyOf": [
                                     {
-                                      "properties": {
-                                        "enumColors": {
-                                          "additionalProperties": {
-                                            "enum": [
-                                              "blue",
-                                              "teal",
-                                              "green",
-                                              "yellow",
-                                              "orange",
-                                              "red",
-                                              "pink",
-                                              "purple",
-                                              "brown",
-                                              "gray"
-                                            ],
-                                            "type": "string"
-                                          },
-                                          "propertyNames": {
-                                            "type": "string"
-                                          },
-                                          "type": "object"
-                                        },
-                                        "format": {
-                                          "enum": [
-                                            "date-time",
-                                            "url",
-                                            "email",
-                                            "markdown",
-                                            "yaml",
-                                            "proto",
-                                            "timer"
-                                          ],
-                                          "type": "string"
-                                        },
-                                        "type": {
-                                          "enum": [
-                                            "string",
-                                            "number",
-                                            "integer",
-                                            "boolean"
-                                          ],
-                                          "type": "string"
-                                        }
-                                      },
-                                      "required": [
-                                        "type"
-                                      ],
-                                      "type": "object"
-                                    },
-                                    {
-                                      "properties": {
-                                        "items": {
+                                      "anyOf": [
+                                        {
                                           "properties": {
                                             "enumColors": {
                                               "additionalProperties": {
@@ -428,8 +378,39 @@
                                               "type": "string"
                                             },
                                             "type": {
+                                              "const": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "type"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "properties": {
+                                            "enumColors": {
+                                              "additionalProperties": {
+                                                "enum": [
+                                                  "blue",
+                                                  "teal",
+                                                  "green",
+                                                  "yellow",
+                                                  "orange",
+                                                  "red",
+                                                  "pink",
+                                                  "purple",
+                                                  "brown",
+                                                  "gray"
+                                                ],
+                                                "type": "string"
+                                              },
+                                              "propertyNames": {
+                                                "type": "string"
+                                              },
+                                              "type": "object"
+                                            },
+                                            "type": {
                                               "enum": [
-                                                "string",
                                                 "number",
                                                 "integer",
                                                 "boolean"
@@ -441,6 +422,95 @@
                                             "type"
                                           ],
                                           "type": "object"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "properties": {
+                                        "items": {
+                                          "anyOf": [
+                                            {
+                                              "properties": {
+                                                "enumColors": {
+                                                  "additionalProperties": {
+                                                    "enum": [
+                                                      "blue",
+                                                      "teal",
+                                                      "green",
+                                                      "yellow",
+                                                      "orange",
+                                                      "red",
+                                                      "pink",
+                                                      "purple",
+                                                      "brown",
+                                                      "gray"
+                                                    ],
+                                                    "type": "string"
+                                                  },
+                                                  "propertyNames": {
+                                                    "type": "string"
+                                                  },
+                                                  "type": "object"
+                                                },
+                                                "format": {
+                                                  "enum": [
+                                                    "date-time",
+                                                    "url",
+                                                    "email",
+                                                    "markdown",
+                                                    "yaml",
+                                                    "proto",
+                                                    "timer"
+                                                  ],
+                                                  "type": "string"
+                                                },
+                                                "type": {
+                                                  "const": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "type"
+                                              ],
+                                              "type": "object"
+                                            },
+                                            {
+                                              "properties": {
+                                                "enumColors": {
+                                                  "additionalProperties": {
+                                                    "enum": [
+                                                      "blue",
+                                                      "teal",
+                                                      "green",
+                                                      "yellow",
+                                                      "orange",
+                                                      "red",
+                                                      "pink",
+                                                      "purple",
+                                                      "brown",
+                                                      "gray"
+                                                    ],
+                                                    "type": "string"
+                                                  },
+                                                  "propertyNames": {
+                                                    "type": "string"
+                                                  },
+                                                  "type": "object"
+                                                },
+                                                "type": {
+                                                  "enum": [
+                                                    "number",
+                                                    "integer",
+                                                    "boolean"
+                                                  ],
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "type"
+                                              ],
+                                              "type": "object"
+                                            }
+                                          ]
                                         },
                                         "type": {
                                           "const": "array"
@@ -1786,58 +1856,8 @@
                           "property": {
                             "anyOf": [
                               {
-                                "properties": {
-                                  "enumColors": {
-                                    "additionalProperties": {
-                                      "enum": [
-                                        "blue",
-                                        "teal",
-                                        "green",
-                                        "yellow",
-                                        "orange",
-                                        "red",
-                                        "pink",
-                                        "purple",
-                                        "brown",
-                                        "gray"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "propertyNames": {
-                                      "type": "string"
-                                    },
-                                    "type": "object"
-                                  },
-                                  "format": {
-                                    "enum": [
-                                      "date-time",
-                                      "url",
-                                      "email",
-                                      "markdown",
-                                      "yaml",
-                                      "proto",
-                                      "timer"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "type": {
-                                    "enum": [
-                                      "string",
-                                      "number",
-                                      "integer",
-                                      "boolean"
-                                    ],
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "type"
-                                ],
-                                "type": "object"
-                              },
-                              {
-                                "properties": {
-                                  "items": {
+                                "anyOf": [
+                                  {
                                     "properties": {
                                       "enumColors": {
                                         "additionalProperties": {
@@ -1873,8 +1893,39 @@
                                         "type": "string"
                                       },
                                       "type": {
+                                        "const": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "properties": {
+                                      "enumColors": {
+                                        "additionalProperties": {
+                                          "enum": [
+                                            "blue",
+                                            "teal",
+                                            "green",
+                                            "yellow",
+                                            "orange",
+                                            "red",
+                                            "pink",
+                                            "purple",
+                                            "brown",
+                                            "gray"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "propertyNames": {
+                                          "type": "string"
+                                        },
+                                        "type": "object"
+                                      },
+                                      "type": {
                                         "enum": [
-                                          "string",
                                           "number",
                                           "integer",
                                           "boolean"
@@ -1886,6 +1937,95 @@
                                       "type"
                                     ],
                                     "type": "object"
+                                  }
+                                ]
+                              },
+                              {
+                                "properties": {
+                                  "items": {
+                                    "anyOf": [
+                                      {
+                                        "properties": {
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
+                                          },
+                                          "format": {
+                                            "enum": [
+                                              "date-time",
+                                              "url",
+                                              "email",
+                                              "markdown",
+                                              "yaml",
+                                              "proto",
+                                              "timer"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "type": {
+                                            "const": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "type"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "properties": {
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
+                                          },
+                                          "type": {
+                                            "enum": [
+                                              "number",
+                                              "integer",
+                                              "boolean"
+                                            ],
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "type"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
                                   },
                                   "type": {
                                     "const": "array"
@@ -3136,58 +3276,8 @@
                           "property": {
                             "anyOf": [
                               {
-                                "properties": {
-                                  "enumColors": {
-                                    "additionalProperties": {
-                                      "enum": [
-                                        "blue",
-                                        "teal",
-                                        "green",
-                                        "yellow",
-                                        "orange",
-                                        "red",
-                                        "pink",
-                                        "purple",
-                                        "brown",
-                                        "gray"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "propertyNames": {
-                                      "type": "string"
-                                    },
-                                    "type": "object"
-                                  },
-                                  "format": {
-                                    "enum": [
-                                      "date-time",
-                                      "url",
-                                      "email",
-                                      "markdown",
-                                      "yaml",
-                                      "proto",
-                                      "timer"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "type": {
-                                    "enum": [
-                                      "string",
-                                      "number",
-                                      "integer",
-                                      "boolean"
-                                    ],
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "type"
-                                ],
-                                "type": "object"
-                              },
-                              {
-                                "properties": {
-                                  "items": {
+                                "anyOf": [
+                                  {
                                     "properties": {
                                       "enumColors": {
                                         "additionalProperties": {
@@ -3223,8 +3313,39 @@
                                         "type": "string"
                                       },
                                       "type": {
+                                        "const": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "properties": {
+                                      "enumColors": {
+                                        "additionalProperties": {
+                                          "enum": [
+                                            "blue",
+                                            "teal",
+                                            "green",
+                                            "yellow",
+                                            "orange",
+                                            "red",
+                                            "pink",
+                                            "purple",
+                                            "brown",
+                                            "gray"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "propertyNames": {
+                                          "type": "string"
+                                        },
+                                        "type": "object"
+                                      },
+                                      "type": {
                                         "enum": [
-                                          "string",
                                           "number",
                                           "integer",
                                           "boolean"
@@ -3236,6 +3357,95 @@
                                       "type"
                                     ],
                                     "type": "object"
+                                  }
+                                ]
+                              },
+                              {
+                                "properties": {
+                                  "items": {
+                                    "anyOf": [
+                                      {
+                                        "properties": {
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
+                                          },
+                                          "format": {
+                                            "enum": [
+                                              "date-time",
+                                              "url",
+                                              "email",
+                                              "markdown",
+                                              "yaml",
+                                              "proto",
+                                              "timer"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "type": {
+                                            "const": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "type"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "properties": {
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
+                                          },
+                                          "type": {
+                                            "enum": [
+                                              "number",
+                                              "integer",
+                                              "boolean"
+                                            ],
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "type"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
                                   },
                                   "type": {
                                     "const": "array"
@@ -4583,58 +4793,8 @@
                           "property": {
                             "anyOf": [
                               {
-                                "properties": {
-                                  "enumColors": {
-                                    "additionalProperties": {
-                                      "enum": [
-                                        "blue",
-                                        "teal",
-                                        "green",
-                                        "yellow",
-                                        "orange",
-                                        "red",
-                                        "pink",
-                                        "purple",
-                                        "brown",
-                                        "gray"
-                                      ],
-                                      "type": "string"
-                                    },
-                                    "propertyNames": {
-                                      "type": "string"
-                                    },
-                                    "type": "object"
-                                  },
-                                  "format": {
-                                    "enum": [
-                                      "date-time",
-                                      "url",
-                                      "email",
-                                      "markdown",
-                                      "yaml",
-                                      "proto",
-                                      "timer"
-                                    ],
-                                    "type": "string"
-                                  },
-                                  "type": {
-                                    "enum": [
-                                      "string",
-                                      "number",
-                                      "integer",
-                                      "boolean"
-                                    ],
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "type"
-                                ],
-                                "type": "object"
-                              },
-                              {
-                                "properties": {
-                                  "items": {
+                                "anyOf": [
+                                  {
                                     "properties": {
                                       "enumColors": {
                                         "additionalProperties": {
@@ -4670,8 +4830,39 @@
                                         "type": "string"
                                       },
                                       "type": {
+                                        "const": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "type"
+                                    ],
+                                    "type": "object"
+                                  },
+                                  {
+                                    "properties": {
+                                      "enumColors": {
+                                        "additionalProperties": {
+                                          "enum": [
+                                            "blue",
+                                            "teal",
+                                            "green",
+                                            "yellow",
+                                            "orange",
+                                            "red",
+                                            "pink",
+                                            "purple",
+                                            "brown",
+                                            "gray"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "propertyNames": {
+                                          "type": "string"
+                                        },
+                                        "type": "object"
+                                      },
+                                      "type": {
                                         "enum": [
-                                          "string",
                                           "number",
                                           "integer",
                                           "boolean"
@@ -4683,6 +4874,95 @@
                                       "type"
                                     ],
                                     "type": "object"
+                                  }
+                                ]
+                              },
+                              {
+                                "properties": {
+                                  "items": {
+                                    "anyOf": [
+                                      {
+                                        "properties": {
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
+                                          },
+                                          "format": {
+                                            "enum": [
+                                              "date-time",
+                                              "url",
+                                              "email",
+                                              "markdown",
+                                              "yaml",
+                                              "proto",
+                                              "timer"
+                                            ],
+                                            "type": "string"
+                                          },
+                                          "type": {
+                                            "const": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "type"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "properties": {
+                                          "enumColors": {
+                                            "additionalProperties": {
+                                              "enum": [
+                                                "blue",
+                                                "teal",
+                                                "green",
+                                                "yellow",
+                                                "orange",
+                                                "red",
+                                                "pink",
+                                                "purple",
+                                                "brown",
+                                                "gray"
+                                              ],
+                                              "type": "string"
+                                            },
+                                            "propertyNames": {
+                                              "type": "string"
+                                            },
+                                            "type": "object"
+                                          },
+                                          "type": {
+                                            "enum": [
+                                              "number",
+                                              "integer",
+                                              "boolean"
+                                            ],
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "type"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
                                   },
                                   "type": {
                                     "const": "array"

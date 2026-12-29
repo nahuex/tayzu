@@ -3,6 +3,8 @@
 - **Status**: Accepted
 - **Date**: 2026-09-27
 - **Change**: [`001-catalog-core`](../../openspec/changes/archive/2026-09-28-001-catalog-core/design.md) (design D6)
+- **Amended**: 2026-12-29, by [`060-catalog-timer-and-page-properties`](../../openspec/changes/060-catalog-timer-and-page-properties/design.md)
+  (see [Amendment](#amendment-2026-12-29))
 
 ## Context
 
@@ -63,3 +65,17 @@ schemas opens several risks:
 - Format and pattern validation have predictable, linear cost.
 - The same meta-validation module is reused by 003's form generator, so the
   UI and the API accept exactly the same definitions.
+
+## Amendment (2026-12-29)
+
+`060` adds, in the same closed way:
+
+- `string` gets the formats `proto`, a text that is shown as code, and `timer`, a date with a time that
+  starts something when it comes. A timer has no other keyword.
+- `object` gets the format `labeled-url`: exactly `url`, with the rules of `url`, and `displayText`.
+- `spec` says that a value is a page: `embedded-url` with a `url`, and `open-api` or `async-api` with a
+  `url`, a `yaml` or an `object`. Any other pair is refused.
+- `markdown`, `yaml` and `proto` can have up to 100,000 characters. The other formats keep 2048.
+
+None is inside of an `array`. The server still reads none of these texts: the viewer of an API is in the
+browser.
