@@ -144,6 +144,7 @@ import type { CatalogContext } from '../domain/context.js';
 import { isCatalogError, type CatalogErrorCode } from '../domain/errors.js';
 import { createBlueprintService, type BlueprintService } from '../service/blueprints.js';
 import { createCalculations } from '../service/calculations.js';
+import { createTimers } from '../service/timers.js';
 import { createEntityService, type EntityService } from '../service/entities.js';
 import { createCatalogRouter } from '../api/router.js';
 import {
@@ -1292,6 +1293,38 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     }
 
     // ---------------------------------------------------------------
+    // The timers (060 task 3.3): one that ended an hour ago, and one that was too old.
+    // ---------------------------------------------------------------
+    const timed = randomTenantId();
+    const timer = { type: 'string', format: 'timer', title: { en: 'Timer' } } as const;
+    await client.blueprints.create(
+      {
+        identifier: 'timed',
+        title: { en: 'Timed' },
+        schema: { properties: { trial: timer, access: timer }, required: [] },
+      },
+      { context: ctx(timed) },
+    );
+    const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString();
+    await client.entities.create(
+      {
+        blueprint: 'timed',
+        identifier: 'timed-entity',
+        title: 'Timed',
+        spec: { properties: { trial: hoursAgo(1), access: hoursAgo(48) } },
+      },
+      { context: ctx(timed) },
+    );
+    const captureTimers = spanTracker(harness.spanExporter, 'catalog.timers.turn');
+    expect(await createTimers({ pool }).end(timed)).toEqual({ outcome: 'ended', ended: 1 });
+    const timersSpan = captureTimers();
+    expect(timersSpan.attributes).toEqual({
+      'tayzu.tenant.id': timed,
+      'tayzu.catalog.timers.count': 1,
+    });
+    expectOnlyDeclaredAttributes(timersSpan);
+
+    // ---------------------------------------------------------------
     // The five operations on teams (053 task 7.3), in an organization that has the
     // system blueprints. The last span of each name is a success, as above. What the
     // two security events say is in `./security-events-of-teams.int.test.ts`.
@@ -1981,6 +2014,16 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       'tayzu.catalog.calculations.lag',
     );
     for (const attributes of lags) expect(attributes).toEqual({});
+
+    // 060 design, Observability contract.
+    const timerPoints = sumDataPoints(harness.metricExporter, 'tayzu.catalog.timers');
+    expect(
+      timerPoints.map(({ attributes }) => attributes['tayzu.catalog.timers.outcome']).sort(),
+    ).toEqual(['ended', 'too_old']);
+    for (const { attributes, value } of timerPoints) {
+      expect(Object.keys(attributes)).toEqual(['tayzu.catalog.timers.outcome']);
+      expect(value).toBe(1);
+    }
 
     // Named anchor checks for the two counters this test's error scenarios
     // specifically drove (design.md, Metrics table: allowed error.type

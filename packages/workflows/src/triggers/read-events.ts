@@ -31,7 +31,7 @@ import {
   type Seq,
   type TriggerProblem,
 } from '../persistence/triggers-repository.js';
-import { type EntityEvent, isOfType, toEntityEvent } from './entity-event.js';
+import { type EntityEvent, isAbout, toEntityEvent } from './entity-event.js';
 
 const EVENTS_AT_ONCE = 50;
 const MAX_AGE_MS = 24 * 3_600_000;
@@ -167,9 +167,7 @@ export async function readEvents(
       const event = toEntityEvent(row);
       const candidates = triggers.filter(
         ({ blueprint, afterSeq, config }) =>
-          blueprint === row.blueprint &&
-          isAfter(row.seq, afterSeq) &&
-          isOfType(event, config.event.type),
+          blueprint === row.blueprint && isAfter(row.seq, afterSeq) && isAbout(event, config.event),
       );
       if (row.occurredAt < oldest) {
         // Also with a full queue: they need no room.

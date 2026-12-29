@@ -85,6 +85,8 @@ import { shownComputed } from './computed-properties.js';
 import { ComputedValueText, useComputedValues, type ComputedValues } from './computed-value.js';
 import { LevelCell, useTableLevels, type TableLevels } from './level-cell.js';
 import { isCursorRefusal } from './paging.js';
+import { PageLink } from './page-link.js';
+import { pageOf } from './property-pages.js';
 import { resolvePaging, type ResolvedPaging } from './resolve-columns.js';
 import { useEntityPage, type Entity } from './table-entities.js';
 import { FilterRefused, filterRefusalOf, TableFailure } from './table-errors.js';
@@ -237,14 +239,23 @@ function EntityCell(props: {
       return <IdentifierCell blueprint={entity.blueprint} identifier={entity.identifier} />;
     case 'title':
       return <IconText icon={entity.icon ?? fallbackIcon}>{entity.title}</IconText>;
-    case 'property':
+    case 'property': {
+      const value = entity.spec.properties[column.key];
+      const page = isAddressableIdentifier(entity.identifier)
+        ? pageOf(column.key, column.definition, value)
+        : undefined;
+      if (page === undefined) {
+        return <PropertyCell value={value} schema={column.definition} locale={locale} />;
+      }
       return (
-        <PropertyCell
-          value={entity.spec.properties[column.key]}
-          schema={column.definition}
+        <PageLink
+          page={page}
+          blueprint={entity.blueprint}
+          entity={entity.identifier}
           locale={locale}
         />
       );
+    }
     case 'relation':
       return (
         <PropertyCell

@@ -125,6 +125,16 @@ function splitLive(
   return { rest: others, live: { ...live, computedDefault: readQuery(query, `${path}/default`) } };
 }
 
+/** What only an entity has: something that ends, or that is read as a page (060 design D8). */
+function refuseEntityFormats(property: Readonly<Record<string, unknown>>, path: string): void {
+  const { format, spec } = property;
+  if (format === 'timer' || format === 'labeled-url') {
+    refuse(childPath(path, 'format'), 'Is only for the properties of an entity');
+  }
+  if (spec !== undefined)
+    refuse(childPath(path, 'spec'), 'Is only for the properties of an entity');
+}
+
 function readInput(
   value: unknown,
   path: string,
@@ -134,6 +144,7 @@ function readInput(
   parsePropertyIdentifier(name, path);
   const { description, title = name, ...written } = readObject(value, path);
   const { rest: property, live } = isLive ? splitLive(written, path) : { rest: written, live: {} };
+  refuseEntityFormats(property, path);
   const whole = splitReference(property, path);
   const items = splitReference(property['items'], childPath(path, 'items'));
   const reference = whole.reference ?? items.reference;

@@ -45,6 +45,7 @@ import {
   selectStoredResults,
   type Seq,
 } from '../persistence/rule-results-repository.js';
+import { selectSettersOfEnded, type Setter } from '../persistence/timers-repository.js';
 import {
   countRuleChanges,
   emitFirstDone,
@@ -212,6 +213,13 @@ export function createRuleResults({
       found.map(({ id }) => id),
     );
     const causes = await changes(found);
+    // A rule can see the date before the turn of the timers does (060 design D3).
+    const setters = await selectSettersOfEnded(
+      tx,
+      tenantId,
+      found.map(({ id }) => id),
+      at,
+    );
     const results: ResultToStore[] = [];
     const events: Plan['events'][number][] = [];
     // In the order of their changes, so that the ones left out are the last ones.
@@ -227,7 +235,7 @@ export function createRuleResults({
       const own = resultsOf(entity, {
         scorecards,
         stored,
-        cause: causes.get(entity.identifier),
+        cause: withSetters(causes.get(entity.identifier), setters.get(entity.id)),
         at,
       });
       if (events.length > 0 && events.length + own.events.length > room) {
@@ -534,7 +542,7 @@ function resultsOf(
     readonly scorecards: readonly Scorecard[];
     readonly stored: Awaited<ReturnType<typeof selectStoredResults>>;
     /** Undefined when nobody changed it. */
-    readonly cause: ChangedEntity | undefined;
+    readonly cause: Cause | undefined;
     readonly at: Date;
   },
 ): Findings {
@@ -578,6 +586,19 @@ function resultsOf(
     }
   }
   return { results: toStore, events };
+}
+
+type Cause = Pick<ChangedEntity, 'causes' | 'by' | 'authors'>;
+
+/** Those who set a timer that ended are a cause too. More authors than places: nobody knows. */
+function withSetters(cause: Cause | undefined, setters: readonly Setter[] = []): Cause | undefined {
+  const others = setters.filter(({ author }) => cause?.by.includes(author) !== true);
+  if (others.length === 0) return cause;
+  const all = [...(cause?.causes ?? []), ...others.map(({ seq }) => seq)];
+  all.sort((a, b) => Number(BigInt(a) - BigInt(b)));
+  const by = [...(cause?.by ?? []), ...others.map(({ author }) => author)];
+  const authors = (cause?.authors ?? 0) + others.length;
+  return { causes: all.slice(-MAX_CAUSES), by, authors };
 }
 
 /** As `levelOf`, with indexes. */

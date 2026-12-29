@@ -43,6 +43,7 @@ export type CatalogPurgeTable =
   | 'catalog_scorecard_group'
   | 'catalog_entity_calculation'
   | 'catalog_calculation_cursor'
+  | 'catalog_timer'
   | 'catalog_rule_result'
   | 'catalog_rule_result_walk'
   | 'catalog_rule_result_cursor'
@@ -103,6 +104,7 @@ const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sq
     table: 'catalog_calculation_cursor',
     sql: 'delete from catalog_calculation_cursor where tenant_id = $1',
   },
+  { table: 'catalog_timer', sql: 'delete from catalog_timer where tenant_id = $1' },
   { table: 'catalog_rule_result', sql: 'delete from catalog_rule_result where tenant_id = $1' },
   {
     table: 'catalog_rule_result_walk',

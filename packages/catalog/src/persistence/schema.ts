@@ -291,6 +291,8 @@ export const catalogChangeEvent = pgTable(
     changedFields: text('changed_fields').array().notNull(),
     snapshot: jsonb('snapshot').notNull(),
     traceId: text('trace_id'),
+    /** Of a change by a workflow: who caused its run, which can be deleted before a timer ends. */
+    cause: jsonb('cause'),
   },
   (t) => [
     primaryKey({ name: 'catalog_change_event_pkey', columns: [t.tenantId, t.seq] }),
@@ -308,7 +310,7 @@ export const catalogChangeEvent = pgTable(
     ),
     check(
       'catalog_change_event_action_check',
-      sql`${t.action} in ('created', 'updated', 'status_updated', 'deleted')`,
+      sql`${t.action} in ('created', 'updated', 'status_updated', 'deleted', 'timer_expired')`,
     ),
     check(
       'catalog_change_event_resource_kind_check',
@@ -656,6 +658,31 @@ export const catalogEntityCalculation = pgTable(
       columns: [t.tenantId, t.entityId],
       foreignColumns: [catalogEntity.tenantId, catalogEntity.id],
     }).onDelete('cascade'),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
+/** A timer of an entity that has not ended (060 design D2). It goes when it ends. */
+export const catalogTimer = pgTable(
+  'catalog_timer',
+  {
+    tenantId: text('tenant_id').notNull(),
+    entityId: uuid('entity_id').notNull(),
+    property: text('property').notNull(),
+    /** Null for one that was already too old when it was written: it never ends, and the page says so. */
+    endsAt: timestamp('ends_at', { withTimezone: true }),
+    /** The change that set it: who did it is the cause of what its end starts. */
+    setSeq: bigint('set_seq', { mode: 'bigint' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: 'catalog_timer_pk', columns: [t.tenantId, t.entityId, t.property] }),
+    foreignKey({
+      name: 'catalog_timer_entity_fk',
+      columns: [t.tenantId, t.entityId],
+      foreignColumns: [catalogEntity.tenantId, catalogEntity.id],
+    }).onDelete('cascade'),
+    // First the date: each turn asks which tenants have one that ended.
+    index('catalog_timer_ends_idx').on(t.endsAt, t.tenantId),
     tenantIsolationPolicy(t.tenantId),
   ],
 );

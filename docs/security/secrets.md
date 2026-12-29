@@ -88,6 +88,16 @@ variables of one row are both read, and a missing one takes the default.
 | `PASSWORD_RESET_MIN_RESPONSE_MS`                                     | 400               | Minimum response time of the reset request route (the confirm route is not padded), an integer from 1 to 5000. |
 | `BODY_LIMIT_BYTES`                                                   | 1,048,576         | Maximum request body.                                                                                          |
 
+### Pages of other sites
+
+| Variable      | Default | What it sets                                                                                                                                                                       |
+| ------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `EMBED_HOSTS` | none    | The sites whose pages the app can show inside of an entity: up to 20 exact names, separated by commas, such as `boards.example.com`. No address, port, `*` or name of Tayzu itself |
+
+A setting, not a secret, and every person who signs in can read it in `GET /v1/me`. A wrong value stops the
+start. Name only sites whose content the company controls
+([Pages of other sites](../catalog/timers-and-pages.md#pages-of-other-sites)).
+
 ### Proxy trust
 
 Settings, not secrets (`048` design D2, Resolved decision Q6). They decide

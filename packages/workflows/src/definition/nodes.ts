@@ -52,11 +52,14 @@ export const TRIGGER_TYPES = [
   'WORKFLOW_TRIGGER',
   'WORKFLOW_RUN_CONCLUDED_TRIGGER',
 ] as const;
+/** The end of a timer, as Port names it (060 design D3). Only who asks for it gets it. */
+export const TIMER_EVENT = 'TIMER_PROPERTY_EXPIRED';
 export const ENTITY_EVENTS = [
   'ENTITY_CREATED',
   'ENTITY_UPDATED',
   'ENTITY_DELETED',
   'ANY_ENTITY_CHANGE',
+  TIMER_EVENT,
 ] as const;
 /**
  * The results of the rules of the scorecards, as Port names them (013 design D1). It is not a blueprint:
@@ -101,6 +104,8 @@ export interface EventTriggerConfig {
   readonly event: {
     readonly type: (typeof ENTITY_EVENTS)[number];
     readonly blueprintIdentifier: string;
+    /** Only of a timer. Without it, any timer of the blueprint. */
+    readonly propertyIdentifier?: string;
   };
   readonly condition?: {
     readonly combinator: 'and' | 'or';
@@ -229,14 +234,18 @@ function readEventTrigger(value: unknown, path: string): EventTriggerConfig {
     'event',
     'condition',
   ]);
-  const { type, blueprintIdentifier } = readStructure(event, `${path}/event`, [
+  const { type, blueprintIdentifier, propertyIdentifier } = readStructure(event, `${path}/event`, [
     'type',
     'blueprintIdentifier',
+    'propertyIdentifier',
   ]);
   const eventType = readChoice(type, `${path}/event/type`, ENTITY_EVENTS);
   const isAboutRules = blueprintIdentifier === RULE_RESULT;
   if (isAboutRules && !RULE_RESULT_EVENTS.includes(eventType)) {
     refuse(`${path}/event/type`, 'The result of a rule only changes: use ENTITY_UPDATED');
+  }
+  if (propertyIdentifier !== undefined && eventType !== TIMER_EVENT) {
+    refuse(`${path}/event/propertyIdentifier`, `Only for ${TIMER_EVENT}`);
   }
   return {
     type: 'EVENT_TRIGGER',
@@ -246,6 +255,12 @@ function readEventTrigger(value: unknown, path: string): EventTriggerConfig {
       blueprintIdentifier: isAboutRules
         ? RULE_RESULT
         : readOwnBlueprint(blueprintIdentifier, `${path}/event/blueprintIdentifier`),
+      ...(propertyIdentifier !== undefined && {
+        propertyIdentifier: parsePropertyIdentifier(
+          propertyIdentifier,
+          `${path}/event/propertyIdentifier`,
+        ),
+      }),
     },
     ...(condition !== undefined && {
       condition: readEventCondition(condition, `${path}/condition`),

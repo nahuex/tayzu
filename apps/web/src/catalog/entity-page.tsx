@@ -10,7 +10,8 @@
  * version and generation.
  *
  * The selected tab is the URL's `tab`; choosing one writes it there, and the route strips
- * the default `details` (Q68). Only the selected tab's panel is rendered. The Details
+ * the default `details` (Q68). After the fixed ones, each property that is a page and has a
+ * value has its own (060 design D4). Only the selected tab's panel is rendered. The Details
  * panel is `EntityDetails` (Q86), the Related panel `EntityRelated` (Q87), the Scorecards
  * panel `EntityScorecards` (012 design D8) and the Runs panel `EntityRuns` (007 design D9). The
  * "Delete entity" button next to the title is `EntityDelete` (Q88).
@@ -36,7 +37,7 @@ import { useApiClient } from '../api/api-client-context.js';
 import type { ApiClient } from '../api/client.js';
 import { toApiError, type ApiError } from '../api/errors.js';
 import { NotFoundPage } from '../app/not-found-page.js';
-import { ENTITY_TABS, entitySearchSchema, type EntitySearch } from '../app/search-params.js';
+import { ENTITY_TABS, entitySearchSchema } from '../app/search-params.js';
 import { currentLocale, localizedText } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
 import { IconText } from '../lib/icons/icon-text.js';
@@ -48,10 +49,12 @@ import { EntityDelete } from './entity-delete.js';
 import { EntityDetails } from './entity-details.js';
 import { EntityRelated } from './entity-related.js';
 import { Field } from './field.js';
+import { PagePanel } from './page-panel.js';
+import { pagesOf } from './property-pages.js';
 
 type Entity = Awaited<ReturnType<ApiClient['entities']['get']>>;
 type Actor = Entity['createdBy'];
-type EntityTab = EntitySearch['tab'];
+type EntityTab = (typeof ENTITY_TABS)[number];
 
 type ErrorMessageKey =
   'entity.error.forbidden' | 'entity.error.server' | 'entity.error.rateLimited';
@@ -83,10 +86,6 @@ const TAB_KEYS = {
   runs: 'entity.tabs.runs',
 } as const satisfies Record<EntityTab, string>;
 
-function isEntityTab(value: string): value is EntityTab {
-  return (ENTITY_TABS as readonly string[]).includes(value);
-}
-
 function ActorValue({ actor }: { readonly actor: Actor }): React.JSX.Element {
   const { t } = useTranslation('catalog');
   return (
@@ -106,7 +105,7 @@ function EntityPageContent(): React.JSX.Element | null {
   const params: unknown = useParams({ strict: false });
   const rawSearch: unknown = useSearch({ strict: false });
   const { blueprint, entity } = params as { blueprint: string; entity: string };
-  const { tab } = entitySearchSchema.parse(rawSearch);
+  const { tab: asked } = entitySearchSchema.parse(rawSearch);
 
   const blueprintQuery = useQuery({
     queryKey: ['blueprints', 'get', { blueprint }],
@@ -146,8 +145,13 @@ function EntityPageContent(): React.JSX.Element | null {
   // Another entity starts with the default state of its panel.
   const entityKey = JSON.stringify([blueprint, entity]);
 
-  const onTabChange = (value: string): void => {
-    if (!isEntityTab(value)) return;
+  const pages = pagesOf(definition, item);
+  const tabs = [...ENTITY_TABS, ...pages.map((page) => page.tab)];
+  // An address can name a page that is not there any more.
+  const tab = tabs.find((one) => one === asked) ?? 'details';
+  const onTabChange = (next: string): void => {
+    const value = tabs.find((one) => one === next);
+    if (value === undefined) return;
     void router.navigate({
       to: '/catalog/$blueprint/$entity',
       params: { blueprint, entity },
@@ -191,10 +195,19 @@ function EntityPageContent(): React.JSX.Element | null {
         <Field label={t('entity.fields.generation')}>{item.generation}</Field>
       </dl>
       <Tabs value={tab} onValueChange={onTabChange}>
-        <TabsList aria-label={t('entity.tabs.label')}>
+        <TabsList
+          aria-label={t('entity.tabs.label')}
+          // With many pages they go on more lines, and no title leaves the screen.
+          className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto"
+        >
           {ENTITY_TABS.map((value) => (
-            <TabsTrigger key={value} value={value}>
+            <TabsTrigger key={value} value={value} className="h-6.5 flex-none">
               {t(TAB_KEYS[value])}
+            </TabsTrigger>
+          ))}
+          {pages.map((page) => (
+            <TabsTrigger key={page.tab} value={page.tab} className="h-6.5 flex-none">
+              <span className="max-w-60 truncate">{localizedText(page.title, locale)}</span>
             </TabsTrigger>
           ))}
         </TabsList>
@@ -220,6 +233,11 @@ function EntityPageContent(): React.JSX.Element | null {
         <TabsContent value="runs">
           <EntityRuns />
         </TabsContent>
+        {pages.map((page) => (
+          <TabsContent key={page.tab} value={page.tab} className="pt-4">
+            <PagePanel page={page} locale={locale} />
+          </TabsContent>
+        ))}
       </Tabs>
     </div>
   );

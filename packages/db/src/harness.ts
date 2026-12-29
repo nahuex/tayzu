@@ -146,6 +146,7 @@ const CATALOG_TABLES = [
   'catalog_relation_definition',
   'catalog_entity_calculation',
   'catalog_calculation_cursor',
+  'catalog_timer',
   'catalog_rule_result',
   'catalog_rule_result_cursor',
   'catalog_rule_result_walk',

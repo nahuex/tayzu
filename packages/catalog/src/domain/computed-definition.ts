@@ -278,7 +278,9 @@ function parseCalculation(
     if (FORMATS_NOT_HERE.includes(format)) {
       invalidField(`${path}/format`, 'The formats "user", "team" and "ipv6" are not supported');
     }
-    if (type !== 'string' || typeof format !== 'string' || !STRING_FORMATS.has(format)) {
+    // Nothing would happen when one that Tayzu works out ends.
+    const isKnown = typeof format === 'string' && STRING_FORMATS.has(format) && format !== 'timer';
+    if (type !== 'string' || !isKnown) {
       invalidField(`${path}/format`, 'Unknown format, or one that does not fit the type');
     }
     definition.format = format as StringFormat;

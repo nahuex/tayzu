@@ -34,6 +34,8 @@ export interface Me {
   readonly signInMethod: 'password' | 'visma-connect';
   readonly mfa: { readonly enrolled: boolean };
   readonly gate: SessionGate;
+  /** The sites whose pages can be shown inside of Tayzu (060 design D5). */
+  readonly embedHosts: readonly string[];
 }
 
 export interface AuthClient {
@@ -87,6 +89,8 @@ const meSchema = z.object({
   signInMethod: z.enum(['password', 'visma-connect']),
   mfa: z.object({ enrolled: z.boolean() }),
   gate: z.enum(['none', 'password_change_required', 'password_expired', 'mfa_enrolment_required']),
+  // An API of before does not say it.
+  embedHosts: z.array(z.string()).default([]),
 });
 
 const SERVER_FAILURE: AuthResult<never> = { ok: false, error: { kind: 'server' } };

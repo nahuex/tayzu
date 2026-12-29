@@ -93,6 +93,7 @@ const EXPECTED_NAMESPACES = [
   'workflows',
   'scorecards',
   'blueprints',
+  'api',
 ] as const;
 
 /** The CLDR plural suffixes i18next appends to a key (`items_one`, `items_many`, ...). */

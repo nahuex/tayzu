@@ -732,3 +732,89 @@ describe('apps/api anti-caching default (ASVS V8.2.1, ZAP 10049)', () => {
     expect(response.headers['cache-control']).toBe('no-store');
   });
 });
+
+/**
+ * Task 4.3 of `060` (design D5), requirement "Every response carries a strict, self-only
+ * Content Security Policy": the sites of the installation change `frame-src` and leave
+ * `Cross-Origin-Embedder-Policy` out, and nothing else. "No site" is also the whole suite
+ * above, which never passes `embedHosts`.
+ */
+describe('apps/api headers with the sites of the installation (060 task 4.3, D5)', () => {
+  const COEP = 'cross-origin-embedder-policy';
+  let today: App;
+  let noSites: App;
+  let oneSite: App;
+  let twoSites: App;
+
+  beforeAll(async () => {
+    const base = {
+      ...(await harnessPools()),
+      authSecret: TEST_SECRET,
+      cerbosAddress: 'localhost:3593',
+      allowedOrigins: ['https://app.tayzu.test'],
+      webDistDir: FIXTURE_WEB_DIST,
+    };
+    today = await createApp(base);
+    noSites = await createApp({ ...base, embedHosts: [] });
+    oneSite = await createApp({ ...base, embedHosts: ['grafana.example.com'] });
+    twoSites = await createApp({
+      ...base,
+      embedHosts: ['wiki.example.com', 'grafana.example.com'],
+    });
+  }, 60_000);
+
+  afterAll(async () => {
+    await Promise.all([today, noSites, oneSite, twoSites].map((app) => app.close()));
+  }, 60_000);
+
+  /** The status, the policy with its nonce masked, and the other headers of one answer. */
+  async function answer(app: App, url: string) {
+    const { statusCode, headers } = await app.app.inject({
+      method: 'GET',
+      url,
+      headers: { 'x-forwarded-for': randomIp() },
+    });
+    const csp = singleHeader(headers['content-security-policy'], 'content-security-policy');
+    return {
+      statusCode,
+      csp: csp.replace(/'nonce-[^']+'/g, "'nonce-<n>'"),
+      policy: Object.fromEntries(POLICY_HEADERS.map((name) => [name, headers[name]])),
+      names: Object.keys(headers).sort(),
+    };
+  }
+
+  const TARGETS = [
+    ['the page', '/', 200],
+    ['a page of an entity', '/catalog/service/payments', 200],
+    ['an answer of /v1', '/v1/blueprints', 401],
+    ['a 404', '/assets/index-Nope0000.js', 404],
+  ] as const;
+
+  it.each(TARGETS)('No sites: %s has the headers of today', async (_label, url, status) => {
+    const expected = await answer(today, url);
+    expect(expected.statusCode).toBe(status);
+    expect(parseCsp(expected.csp).directives.get('frame-src')).toEqual(["'none'"]);
+    expect(expected.policy[COEP]).toBe('require-corp');
+
+    expect(await answer(noSites, url)).toEqual(expected);
+  });
+
+  describe.each([
+    ['one site', () => oneSite, 'https://grafana.example.com'],
+    ['two sites', () => twoSites, 'https://wiki.example.com https://grafana.example.com'],
+  ] as const)('The sites of the installation (%s)', (_name, appOf, sources) => {
+    it.each(TARGETS)(
+      '%s has exactly them in frame-src, no COEP, and the rest is the same',
+      async (_label, url, status) => {
+        const before = await answer(today, url);
+        const after = await answer(appOf(), url);
+
+        expect(after.statusCode).toBe(status);
+        expect(before.csp).toContain("frame-src 'none'");
+        expect(after.csp).toBe(before.csp.replace("frame-src 'none'", `frame-src ${sources}`));
+        expect(after.policy).toEqual({ ...before.policy, [COEP]: undefined });
+        expect(after.names).toEqual(before.names.filter((name) => name !== COEP));
+      },
+    );
+  });
+});

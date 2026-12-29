@@ -12,7 +12,8 @@
  * - any request to an origin other than the app's https origin (`seed.appOrigin`) and,
  *   only for a test that sets `allowOidcOrigin`, the OIDC stub's (`seed.oidcOrigin`), or
  *   `https://github.com` for one that sets `allowGithubOrigin` and answers for it
- *   (`answerAsGithub` of `./integrations.ts`; 004 task 11.1).
+ *   (`answerAsGithub` of `./integrations.ts`; 004 task 11.1), or `EMBEDDED_ORIGIN` for one that
+ *   sets `allowEmbeddedOrigin` and answers for it (060 task 5.1).
  *
  * Expected error answers (Resolved decision Q92). Chromium writes its own console error,
  * "Failed to load resource: the server responded with a status of N (...)", for every
@@ -90,11 +91,16 @@ export interface PageGuard {
   readonly expectApiError: (status: number, path: string) => void;
 }
 
+/** The site of `EMBED_HOSTS` in `scripts/ci/e2e.sh`. It does not exist: the test answers for it. */
+export const EMBEDDED_ORIGIN = 'https://board.example';
+
 export interface E2eOptions {
   /** Lets requests reach the OIDC stub's origin, for the Visma Connect flows only. */
   readonly allowOidcOrigin: boolean;
   /** Lets the browser leave for GitHub, for a test that answers for it with `answerAsGithub`. */
   readonly allowGithubOrigin: boolean;
+  /** Lets a page of `EMBEDDED_ORIGIN` be inside of Tayzu, for a test that answers for it. */
+  readonly allowEmbeddedOrigin: boolean;
   /** The error answers the test's flow requires (Q92); none by default. */
   readonly expectedApiErrors: readonly ExpectedApiError[];
   /** The local sign-ins the test makes at most, for the pacing of `./sign-in-pace.ts`; one by default. */
@@ -259,6 +265,7 @@ export async function settle(page: Page): Promise<void> {
 export const test = base.extend<E2eFixtures & E2eOptions>({
   allowOidcOrigin: [false, { option: true }],
   allowGithubOrigin: [false, { option: true }],
+  allowEmbeddedOrigin: [false, { option: true }],
   expectedApiErrors: [[], { option: true }],
   signInBudget: [1, { option: true }],
 
@@ -292,11 +299,15 @@ export const test = base.extend<E2eFixtures & E2eOptions>({
     await provide(guard);
   },
 
-  context: async ({ context, seed, guard, allowOidcOrigin, allowGithubOrigin }, provide) => {
+  context: async (
+    { context, seed, guard, allowOidcOrigin, allowGithubOrigin, allowEmbeddedOrigin },
+    provide,
+  ) => {
     const allowed = new Set([
       seed.appOrigin,
       ...(allowOidcOrigin ? [seed.oidcOrigin] : []),
       ...(allowGithubOrigin ? ['https://github.com'] : []),
+      ...(allowEmbeddedOrigin ? [EMBEDDED_ORIGIN] : []),
     ]);
     const answers: ErrorAnswer[] = [];
     const lines: ResourceErrorLine[] = [];

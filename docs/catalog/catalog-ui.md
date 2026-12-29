@@ -315,6 +315,12 @@ everyone. It does not change the table. If someone else saved first, it works
 as in the table: the save is refused, and "Load the new version" drops the
 changes.
 
+### The tabs of the pages
+
+A Markdown, a page of another site and the description of an API have their own tab, after the fixed ones:
+[Timers and pages in an entity](timers-and-pages.md). In the URL, `tab` is `page:<property>`, or
+`status-page:<property>` for one of the status. One that is not there opens "Details".
+
 ### In the code
 
 In `apps/web/src/catalog/`: `resolve-columns.ts` applies the order above,
@@ -337,6 +343,9 @@ img-src 'self'; font-src 'self'; connect-src 'self'; media-src 'none';
 object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'self';
 base-uri 'none'; form-action 'self'; frame-ancestors 'none'
 ```
+
+With `EMBED_HOSTS`, `frame-src` has those sites instead of `'none'`
+([ADR-0050](../adr/0050-pages-of-others-only-from-named-sites.md)).
 
 `<n>` is a fresh 128-bit nonce per response. The API writes it into the
 `<meta name="tayzu-style-nonce">` of `index.html` (the build holds the

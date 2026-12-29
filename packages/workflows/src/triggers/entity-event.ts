@@ -1,5 +1,5 @@
 /** A change of the catalog, as a trigger and the nodes of a run see it (006 design D5). */
-import type { EventTriggerConfig } from '../definition/nodes.js';
+import { type EventTriggerConfig, TIMER_EVENT } from '../definition/nodes.js';
 import type {
   CatalogEventRow,
   EntityEventRow,
@@ -15,6 +15,8 @@ export interface EntityEvent {
     readonly blueprint: string;
     readonly identifier: string;
     readonly occurredAt: string;
+    /** Only of the end of a timer: which one. */
+    readonly property?: string;
   };
   readonly diff: { readonly before: unknown; readonly after: unknown };
   /** Only of the result of a rule: whose it is, as it is now, or null when it does not exist. */
@@ -26,6 +28,7 @@ const TYPES = {
   updated: 'ENTITY_UPDATED',
   status_updated: 'ENTITY_UPDATED',
   deleted: 'ENTITY_DELETED',
+  timer_expired: TIMER_EVENT,
 } as const;
 
 const entityOf = (blueprint: string, identifier: string, state: EntitySnapshot | null) =>
@@ -70,7 +73,13 @@ function ofEntity(row: EntityEventRow): EntityEvent {
   const entity = (state: EntitySnapshot | null) => entityOf(blueprint, identifier, state);
   const isDeleted = action === 'deleted';
   return {
-    event: { type: TYPES[action], blueprint, identifier, occurredAt: occurredAt.toISOString() },
+    event: {
+      type: TYPES[action],
+      blueprint,
+      identifier,
+      occurredAt: occurredAt.toISOString(),
+      ...(snapshot.timer !== undefined && { property: snapshot.timer.property }),
+    },
     // The change of a deletion has the last state of the entity.
     diff: {
       before: entity(isDeleted ? snapshot : previous),
@@ -79,6 +88,14 @@ function ofEntity(row: EntityEventRow): EntityEvent {
   };
 }
 
-export function isOfType({ event }: EntityEvent, type: EventType): boolean {
-  return type === 'ANY_ENTITY_CHANGE' || type === event.type;
+/** Whether a trigger is about it. Nothing of an entity changes when a timer ends. */
+export function isAbout(
+  { event }: EntityEvent,
+  { type, propertyIdentifier }: EventTriggerConfig['event'],
+): boolean {
+  if (event.type !== TIMER_EVENT) return type === 'ANY_ENTITY_CHANGE' || type === event.type;
+  return (
+    type === TIMER_EVENT &&
+    (propertyIdentifier === undefined || propertyIdentifier === event.property)
+  );
 }

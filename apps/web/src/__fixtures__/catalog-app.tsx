@@ -101,6 +101,8 @@ export interface CatalogFixture {
     title: string;
     match: 'identifier' | 'title';
   }[];
+  /** The sites whose pages can be shown, in `GET /v1/me`. With none, it does not say it. */
+  readonly embedHosts?: readonly string[];
 }
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -115,7 +117,9 @@ export function createCatalogServer(catalog: CatalogFixture) {
   const urls: string[] = [];
 
   const answer = (pathname: string): unknown => {
-    if (pathname === '/v1/me') return ME;
+    if (pathname === '/v1/me') {
+      return catalog.embedHosts === undefined ? ME : { ...ME, embedHosts: catalog.embedHosts };
+    }
     if (pathname === '/v1/blueprints') return { items: catalog.blueprints };
     // The navigation asks for it on every page.
     if (pathname === '/v1/workflow-inputs') return { items: [] };

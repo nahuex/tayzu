@@ -338,6 +338,7 @@ const CATALOG_TABLES = [
   'catalog_scorecard',
   'catalog_scorecard_group',
   'catalog_tenant_sequence',
+  'catalog_timer',
 ] as const;
 
 // Matches `tenant_id = current_setting('app.tenant_id', true)`, tolerating an
@@ -452,7 +453,8 @@ describe('0000_catalog_core migration (design D4)', () => {
     // migration `0026_workflow_run_management`) adds `workflow_node_log`, asserted in its
     // `workflow-run-management-migration.int.test.ts`. Change 011 (task 2.3, migration
     // `0027_computed_properties`) adds the calculations of an entity and their cursor, asserted in
-    // its `computed-properties-migration.int.test.ts`.
+    // its `computed-properties-migration.int.test.ts`. Change 060 (task 3.1, migration
+    // `0028_catalog_timer`) adds the timers, asserted in its `catalog-timer-migration.int.test.ts`.
     expect(result.rows.map((row) => row.name)).toEqual([
       'catalog_blueprint',
       'catalog_blueprint_layout',
@@ -470,6 +472,7 @@ describe('0000_catalog_core migration (design D4)', () => {
       'catalog_scorecard',
       'catalog_scorecard_group',
       'catalog_tenant_sequence',
+      'catalog_timer',
       'integration',
       'integration_entity',
       'integration_event',
@@ -734,6 +737,7 @@ describe('0000_catalog_core migration (design D4)', () => {
         changed_fields: { type: 'text[]', nullable: false },
         snapshot: { type: 'jsonb', nullable: false },
         trace_id: { type: 'text', nullable: true },
+        cause: { type: 'jsonb', nullable: true },
       },
       { exact: true },
     );

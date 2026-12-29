@@ -42,7 +42,7 @@ export type EntityRow = {
   readonly updated_by_id: string;
 };
 
-const ENTITY_COLUMNS = sql`id, blueprint_id, identifier, title, icon, spec_properties, status_properties,
+export const ENTITY_COLUMNS = sql`id, blueprint_id, identifier, title, icon, spec_properties, status_properties,
        status_observed_generation, status_observed_at, status_source, generation, version,
        created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id`;
 

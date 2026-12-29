@@ -11,7 +11,9 @@ import {
   PROPERTY_TYPES,
   type PropertyType,
   setType,
+  STATUS_TYPES,
   typeOf,
+  TYPES_ALONE,
 } from './property-types.js';
 import { textOf, Values } from './values.js';
 
@@ -26,7 +28,9 @@ export function TypeControl(props: {
   const { t } = useTranslation('blueprints');
   const schema = path.length === 0 ? editing.item : (asObject(valueAt(editing.item, path)) ?? {});
   const type = typeOf(schema);
-  const isRefused = ['type', 'format'].some((name) => isRefusedAt(editing, [...path, name]));
+  const isRefused = ['type', 'format', 'spec'].some((name) =>
+    isRefusedAt(editing, [...path, name]),
+  );
   return (
     <Choice
       label={props.label}
@@ -128,10 +132,15 @@ function Limits(props: {
 export function PropertyFields({ editing }: { readonly editing: Editing }): React.JSX.Element {
   const { t } = useTranslation('blueprints');
   const type = typeOf(editing.item);
-  const isPlain = type !== undefined && type !== 'object' && type !== 'list';
+  const isPlain = type !== undefined && !TYPES_ALONE.includes(type);
   return (
     <>
-      <TypeControl editing={editing} path={[]} label={t('type.label')} types={PROPERTY_TYPES} />
+      <TypeControl
+        editing={editing}
+        path={[]}
+        label={t('type.label')}
+        types={editing.kind === 'status' ? STATUS_TYPES : PROPERTY_TYPES}
+      />
       {isPlain && (
         <>
           <DefaultControl editing={editing} path={[]} />

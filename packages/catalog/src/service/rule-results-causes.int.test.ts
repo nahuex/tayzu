@@ -8,6 +8,7 @@ import {
   GOOD,
   HAS_OWNER,
   HOUR,
+  MINUTE,
   NO_OWNER,
   openResultsWorld,
   PROPERTIES,
@@ -15,7 +16,9 @@ import {
   type ResultsTenant,
   type ResultsWorld,
 } from './__fixtures__/rule-results-helpers.js';
-import { scorecardOf } from './__fixtures__/scorecard-helpers.js';
+import { condition, ruleOf, scorecardOf } from './__fixtures__/scorecard-helpers.js';
+import { TIMER } from './__fixtures__/timer-helpers.js';
+import { createTimers } from './timers.js';
 
 let world: ResultsWorld;
 
@@ -228,5 +231,187 @@ describe('The state is never evaluated with a change that is not in the causes (
     await tenant.drain(slow);
 
     expect(await tenant.causes()).toEqual(expected);
+  });
+});
+
+describe('The end of a timer (060 task 3.6, design D3)', () => {
+  /** Passes until the timer ends. */
+  const notEnded = (property: string) =>
+    ruleOf(
+      `${property}-goes-on`,
+      'Silver',
+      condition(property, 'notBetween', { preset: 'lastDay' }),
+    );
+
+  /** A tenant with two timers, at the time of the machine: the entities are written with it. */
+  async function withTimers(...rules: Parameters<typeof scorecardOf>[1]) {
+    const tenant = await world.tenant({}, []);
+    tenant.clock.now = new Date();
+    await tenant.setProperties({ ...PROPERTIES, trial: TIMER, access: TIMER, old: TIMER });
+    await world.scorecards.create(tenant.admin, scorecardOf('timed', rules));
+    await tenant.start();
+    const inTenMinutes = new Date(tenant.clock.now.getTime() + 10 * MINUTE).toISOString();
+    /** Every timer ends, less than an hour later: no pass for the dates is due. */
+    const endAll = () => {
+      tenant.advance(11 * MINUTE);
+      const timers = createTimers({ pool: world.app, now: () => tenant.clock.now });
+      return timers.end(tenant.tenantId);
+    };
+    return { tenant, inTenMinutes, endAll };
+  }
+
+  it('who set the timer is the cause of what its end breaks, and not the time', async () => {
+    const { tenant, inTenMinutes, endAll } = await withTimers(notEnded('trial'));
+    const set = await tenant.put('api', { trial: inTenMinutes }, tenant.as('user', 'ana'));
+    // Another change, that did not set it.
+    await tenant.put('api', { trial: inTenMinutes, note: 'x' }, tenant.as('user', 'eva'));
+    await tenant.drain();
+    expect(await tenant.causes()).toEqual({});
+
+    expect(await endAll()).toEqual({ outcome: 'ended', ended: 1 });
+    expect(await tenant.seqOf('api'), 'the end is a change').not.toBe(set);
+    await tenant.drain();
+
+    expect(await tenant.causes()).toEqual({ 'trial-goes-on:api': [set] });
+  });
+
+  it('two timers that two people set give both', async () => {
+    const { tenant, inTenMinutes, endAll } = await withTimers(notEnded('trial'));
+    const both = { trial: inTenMinutes, access: inTenMinutes };
+    const byAna = await tenant.put('api', { trial: inTenMinutes }, tenant.as('user', 'ana'));
+    const byEva = await tenant.put('api', both, tenant.as('user', 'eva'));
+    await tenant.drain();
+
+    expect(await endAll()).toEqual({ outcome: 'ended', ended: 2 });
+    await tenant.drain();
+
+    expect(await tenant.causes()).toEqual({ 'trial-goes-on:api': [byAna, byEva] });
+  });
+
+  describe('many timers of one person count as one author', () => {
+    const NAMES = ['trial', 'access', 'old', 'fourth', 'fifth'] as const;
+    const TIMERS = Object.fromEntries(NAMES.map((name) => [name, TIMER]));
+
+    async function withFive() {
+      const { tenant } = await withTimers(notEnded('trial'));
+      await tenant.setProperties({ ...PROPERTIES, ...TIMERS });
+      /** Sets the five to `date`, each with a change of its own. Gives the properties of the last one. */
+      const setAll = async (
+        date: Date,
+        before: Record<string, string>,
+        byOf: (index: number) => Parameters<typeof tenant.put>[2],
+      ): Promise<Record<string, string>> => {
+        const properties = { ...before };
+        for (const [index, name] of NAMES.entries()) {
+          properties[name] = date.toISOString();
+          await tenant.put('api', properties, byOf(index));
+        }
+        return properties;
+      };
+      /** The people of the changes that the only event names, and whether there were more. */
+      const named = async () => {
+        const [event, ...others] = await tenant.events();
+        expect(others).toEqual([]);
+        const { rows } = await world.owner.query<{ person: string }>(
+          `select distinct coalesce(on_behalf_of_id, actor_id) as person from catalog_change_event
+            where tenant_id = $1 and seq = any($2::bigint[])`,
+          [tenant.tenantId, event?.snapshot.causes ?? []],
+        );
+        const people = rows.map(({ person }) => person).sort();
+        return { people, moreCauses: event?.snapshot.moreCauses };
+      };
+      return { tenant, setAll, named };
+    }
+
+    it.each([
+      ['one person', 'ana', ['ana']],
+      ['two people with the same agent stay two', 'bea', ['ana', 'bea']],
+    ])('55 ends that are written: %s', async (_who, first, people) => {
+      const { tenant, setAll, named } = await withFive();
+      const agent = (person: string) => ({
+        ...tenant.as('agent', 'helper'),
+        actor: { type: 'agent', id: 'helper', onBehalfOf: { type: 'user', id: person } } as const,
+      });
+      let properties: Record<string, string> = {};
+      for (let round = 0; round < 11; round += 1) {
+        const date = new Date(tenant.clock.now.getTime() + MINUTE);
+        properties = await setAll(date, properties, (index) =>
+          agent(round === 0 && index === 0 ? first : 'ana'),
+        );
+        // So only the end of the first timer is of who set it.
+        if (round === 0) await tenant.drain();
+        tenant.advance(2 * MINUTE);
+        const timers = createTimers({ pool: world.app, now: () => tenant.clock.now });
+        expect(await timers.end(tenant.tenantId)).toEqual({ outcome: 'ended', ended: 5 });
+      }
+      await tenant.drain();
+
+      expect(await named()).toEqual({ people, moreCauses: undefined });
+    });
+
+    it('five that ended and are not written, of one of the 50 people that changed it', async () => {
+      const { tenant, setAll, named } = await withFive();
+      const ana = tenant.as('user', 'ana');
+      const date = new Date(tenant.clock.now.getTime() + MINUTE);
+      const properties = await setAll(date, {}, () => ana);
+      await tenant.drain();
+      expect(await tenant.causes()).toEqual({});
+
+      tenant.advance(2 * MINUTE);
+      await tenant.put('api', { ...properties, note: 'ana' }, ana);
+      const others = Array.from({ length: 49 }, (_, index) => `u-${String(index)}`);
+      for (const note of others) {
+        await tenant.put('api', { ...properties, note }, tenant.as('user', note));
+      }
+      await tenant.drain();
+
+      expect(await named()).toEqual({ people: ['ana', ...others].sort(), moreCauses: undefined });
+    });
+  });
+
+  describe('when the rule breaks before the turn of the timer', () => {
+    /** `trial` of ana comes in ten minutes. `access` of eva does not come, and `old` of bea was too old. */
+    async function withThree() {
+      const { tenant, inTenMinutes: trial } = await withTimers(notEnded('trial'));
+      const at = (hours: number) =>
+        new Date(tenant.clock.now.getTime() + hours * HOUR).toISOString();
+      const all = { trial, access: at(24), old: at(-48) };
+      const set = await tenant.put('api', { trial }, tenant.as('user', 'ana'));
+      await tenant.put('api', { trial, access: all.access }, tenant.as('user', 'eva'));
+      await tenant.put('api', all, tenant.as('user', 'bea'));
+      await tenant.drain();
+      expect(await tenant.causes()).toEqual({});
+
+      /** The turn of the timer comes later, and writes nothing more for the rule. */
+      const endLater = async (): Promise<void> => {
+        const before = await tenant.events();
+        const timers = createTimers({ pool: world.app, now: () => tenant.clock.now });
+        expect(await timers.end(tenant.tenantId)).toEqual({ outcome: 'ended', ended: 1 });
+        await tenant.drain();
+        expect(await tenant.events()).toEqual(before);
+      };
+      return { tenant, all, set, endLater };
+    }
+
+    it('by the pass of the time: who set the timer that came, and no other', async () => {
+      const { tenant, set, endLater } = await withThree();
+
+      tenant.advance(HOUR);
+      await tenant.drain();
+
+      expect(await tenant.causes()).toEqual({ 'trial-goes-on:api': [set] });
+      await endLater();
+    });
+
+    it('by the change of somebody else: that one, and who set the timer', async () => {
+      const { tenant, all, set, endLater } = await withThree();
+
+      tenant.advance(11 * MINUTE);
+      const change = await tenant.put('api', { ...all, note: 'x' }, tenant.as('user', 'leo'));
+      await tenant.drain();
+
+      expect(await tenant.causes()).toEqual({ 'trial-goes-on:api': [set, change] });
+      await endLater();
+    });
   });
 });

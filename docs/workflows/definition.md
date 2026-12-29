@@ -80,7 +80,8 @@ after the one that fired. With `"published": false` it does not fire.
 | `contexts`, `variant`, `actionCardButtonText`, `executeActionButtonText` | [Where it is offered](forms.md#where-it-is-offered), and how it looks                                                                                                                                                                                                      |
 
 **`EVENT_TRIGGER`**: an entity changed. `event` has `blueprintIdentifier` and a `type`:
-`ENTITY_CREATED`, `ENTITY_UPDATED`, `ENTITY_DELETED` or `ANY_ENTITY_CHANGE`. A `condition`
+`ENTITY_CREATED`, `ENTITY_UPDATED`, `ENTITY_DELETED`, `ANY_ENTITY_CHANGE`, or
+[`TIMER_PROPERTY_EXPIRED`](#the-end-of-a-timer). A `condition`
 has `"type": "JQ"`, its `expressions`, and `combinator` (`and` or `or`):
 
 ```json
@@ -103,6 +104,26 @@ have 1 second for each change, and those of all the triggers of the organization
 seconds together: the ones that are left count as not met. It does not say who made the
 change, because that can be the email of a person. An expression that fails counts as
 not met, and the page of the workflow shows it.
+
+### The end of a timer
+
+With `"type": "TIMER_PROPERTY_EXPIRED"`, the date of a [timer](../catalog/timers-and-pages.md#timers) came.
+`propertyIdentifier` says which one _(not in Port)_. Without it, any timer of the blueprint.
+
+```json
+{
+  "type": "EVENT_TRIGGER",
+  "event": {
+    "type": "TIMER_PROPERTY_EXPIRED",
+    "blueprintIdentifier": "access",
+    "propertyIdentifier": "expiresAt"
+  }
+}
+```
+
+`.event.property` has its name, `.diff.after` the entity, and `.diff.before` is `null`. `ANY_ENTITY_CHANGE`
+does not have it. A workflow can set again the timer that started it. Repeated in less than an hour, it counts in
+the same limit as workflows that start each other; with an hour or more, it is as a schedule.
 
 ### The result of a rule
 

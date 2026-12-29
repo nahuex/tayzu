@@ -85,12 +85,13 @@ export function createUpsertEntityExecutor({
         ),
       };
 
-      const { tenantId, id: runId, workflow, definition, launchedBy } = context.run;
+      const { tenantId, id: runId, workflow, definition, launchedBy, cause } = context.run;
       const principal = workflowPrincipal({
         tenantId,
         workflow: workflow.identifier,
         runId,
         definition,
+        cause,
         ...(launchedBy && { launchedBy }),
       });
       try {

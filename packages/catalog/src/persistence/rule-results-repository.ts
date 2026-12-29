@@ -129,6 +129,13 @@ export async function savePasses(tx: Tx, tenantId: string, passes: readonly Pass
 /** The most people, agents and machines whose change of one entity a result names. */
 export const MAX_CAUSES = 50;
 
+/** Who did a change, and for whom, as one text. */
+export type Author = string;
+
+/** Of a row of `catalog_change_event` with the name `alias`. */
+export const authorOf = (alias: SQL): SQL => sql`jsonb_build_array(${alias}.actor_type,
+  ${alias}.actor_id, ${alias}.on_behalf_of_type, ${alias}.on_behalf_of_id)::text`;
+
 export type ChangedEntity = {
   readonly blueprint: string;
   readonly identifier: string;
@@ -136,6 +143,8 @@ export type ChangedEntity = {
   readonly first_at: string;
   /** The last change of each author, the oldest first: nobody hides behind many of their own. */
   readonly causes: readonly Seq[];
+  /** The ones of `causes`. */
+  readonly by: readonly Author[];
   readonly authors: number;
 };
 
@@ -161,20 +170,26 @@ export async function selectChangedEntities(
     identifiers === undefined
       ? sql``
       : sql` and resource_identifier = any(${textsOf(identifiers)})`;
-  const inTime = until === undefined ? sql`` : sql` and seq <= ${until}`;
+  const inTime = until === undefined ? sql`` : sql` and e.seq <= ${until}`;
   const { rows } = await tx.execute<ChangedEntity>(sql`
     select blueprint_identifier as blueprint, resource_identifier as identifier,
       min(first)::text as first, min(first_at) as first_at, count(*)::int as authors,
       array(select unnest((array_agg(last order by last desc))[1:${MAX_CAUSES}::int])
-        order by 1)::text[] as causes
+        order by 1)::text[] as causes,
+      (array_agg(author order by last desc))[1:${MAX_CAUSES}::int] as by
     from (
       select blueprint_identifier, resource_identifier,
-        min(seq) as first, max(seq) as last, min(occurred_at) as first_at
-      from catalog_change_event
-      where tenant_id = ${tenantId} and seq > ${after}${inTime} and resource_kind = 'entity'
+        coalesce(setter.author, ${authorOf(sql`e`)}) as author, min(e.seq) as first,
+        max(coalesce(setter.seq, e.seq)) as last, min(occurred_at) as first_at
+      from catalog_change_event e
+      -- The end of a timer is of who set it, and not of the time (060 design D3).
+      left join lateral (
+        select s.seq, ${authorOf(sql`s`)} as author from catalog_change_event s
+        where s.tenant_id = e.tenant_id and s.seq = (e.snapshot #>> '{timer,setSeq}')::bigint
+      ) setter on e.action = 'timer_expired'
+      where e.tenant_id = ${tenantId} and e.seq > ${after}${inTime} and resource_kind = 'entity'
         and blueprint_identifier = any(${textsOf(blueprints)})${only}
-      group by blueprint_identifier, resource_identifier,
-        actor_type, actor_id, on_behalf_of_type, on_behalf_of_id
+      group by blueprint_identifier, resource_identifier, 3
     ) of_author
     group by blueprint_identifier, resource_identifier
     order by min(first) limit ${limit}

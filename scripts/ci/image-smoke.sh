@@ -445,7 +445,8 @@ smoke_api() {
 
   # The default command, NODE_ENV=production and every variable e2e.sh exports
   # before it starts apps/api, with its literals; no volume and no
-  # WEB_DIST_DIR, so the web build served is the image's own.
+  # WEB_DIST_DIR, so the web build served is the image's own, and no
+  # EMBED_HOSTS, so the headers are the strict ones.
   log "api: starting the image with its default command next to the sidecar"
   docker run -d --name "$API" --network "container:$SIDECAR" \
     -e NODE_ENV=production \

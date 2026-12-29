@@ -2,7 +2,8 @@
  * End-to-end test for tasks 5.1 and 5.2 of 055-workflow-approvals-and-composition (design D3, D4): the
  * process that a deploy starts, with workflows that the real service saved. One calls another and
  * waits, and a third one starts at its end. Also for task 4.5 of 011-catalog-advanced-properties
- * (design D4): the same process works out the calculations, and slow ones hold back no workflow.
+ * (design D4): the same process works out the calculations, and slow ones hold back no workflow. And
+ * for task 3.4 of 060-catalog-timer-and-page-properties: it ends the timers.
  */
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 
@@ -167,6 +168,27 @@ it('the value of a calculation appears by itself, and again after a change (011 
   await vi.waitFor(async () => {
     expect(await world.sizeOf(tenantId, 'two')).toEqual({ value: 'is two' });
   }, WAIT);
+});
+
+it('a workflow starts by itself when a timer ends (060 task 3.4)', async () => {
+  const tenantId = await world.tenant();
+  const admin = world.admin(tenantId);
+  const trigger = onEvent('ended', { type: 'TIMER_PROPERTY_EXPIRED' });
+  const write = entity('write', { mapping: { identifier: 'after-the-end' } });
+  await world.workflows.create(admin, {
+    definition: graph([trigger, write], [link('ended', 'write')]),
+  });
+  await world.start({ intervals: { timersMs: 50, eventsMs: 50 } });
+
+  const expiresAt = new Date(Date.now() + 1_000).toISOString();
+  await world.change(tenantId, { expiresAt });
+
+  await vi.waitFor(async () => {
+    const { items } = await world.workflows.listRuns(admin, {});
+    expect(items.map(({ state }) => state)).toEqual(['succeeded']);
+  }, WAIT);
+  const written = { blueprint: 'service', identifier: 'after-the-end' };
+  await expect(world.entities.get(admin, written)).resolves.toBeDefined();
 });
 
 /** Starts with a change of a service that is critical, and asks jq again before it writes. */

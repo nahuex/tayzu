@@ -152,7 +152,6 @@ describe('a definition (3.1)', () => {
     ['/nodes/3/title', 1],
     ['/connections/0', 'form'],
     [`${FORM}/published`, 'yes'],
-    [`${EVENT}/event/type`, 'TIMER_PROPERTY_EXPIRED'],
     [`${EVENT}/condition/type`, 'SEARCH'],
     [`${EVENT}/condition/combinator`, 'xor'],
     [`${EVENT}/condition/expressions/0`, 1],
@@ -615,6 +614,49 @@ describe('the results of the rules (013 task 2.2; design D1)', () => {
     // So a save refuses it, because no blueprint has that name.
     const path = `${INPUTS}/properties/service/blueprint`;
     expect(named(having(path, NAME))).toEqual([{ name: NAME, path }]);
+  });
+});
+
+describe('the end of a timer (060 task 3.5; design D3)', () => {
+  const PROPERTY = `${EVENT}/event/propertyIdentifier`;
+  const TIMER = 'TIMER_PROPERTY_EXPIRED';
+  const on = (event: Json): Json =>
+    having(`${EVENT}/event`, { blueprintIdentifier: 'release', ...event });
+
+  it.each<[string, Json]>([
+    ['of a blueprint', {}],
+    ['of one property', { propertyIdentifier: 'expiresAt' }],
+  ])('accepts the timers %s, and keeps the event as it is', (_which, property) => {
+    const { config } = parseDefinition(on({ type: TIMER, ...property })).nodes[1] ?? {};
+    expect(config).toHaveProperty('event', {
+      type: TIMER,
+      blueprintIdentifier: 'release',
+      ...property,
+    });
+  });
+
+  it.each(['ENTITY_CREATED', 'ENTITY_UPDATED', 'ENTITY_DELETED', 'ANY_ENTITY_CHANGE'])(
+    'refuses a property with %s',
+    (type) => {
+      expectInvalid(() => parseDefinition(on({ type, propertyIdentifier: 'expiresAt' })), PROPERTY);
+    },
+  );
+
+  it.each([3, null, '', 'expires at', '{{ .x }}', '__proto__', `a${'b'.repeat(64)}`])(
+    'refuses the property %j',
+    (propertyIdentifier) => {
+      expectInvalid(() => parseDefinition(on({ type: TIMER, propertyIdentifier })), PROPERTY);
+    },
+  );
+
+  it('refuses the results of the rules, which have no timer', () => {
+    const blueprintIdentifier = '_rule_result';
+    expectInvalid(
+      () => parseDefinition(on({ type: TIMER, blueprintIdentifier })),
+      `${EVENT}/event/type`,
+    );
+    const event = { type: 'ENTITY_UPDATED', blueprintIdentifier, propertyIdentifier: 'result' };
+    expectInvalid(() => parseDefinition(on(event)), PROPERTY);
   });
 });
 

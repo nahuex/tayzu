@@ -3,6 +3,7 @@ import { within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { stubBrowser } from '../__fixtures__/catalog-app.js';
+import { localeText } from '../__fixtures__/customization-server.js';
 import { button, main } from '../__fixtures__/integrations-ui.js';
 
 import {
@@ -202,6 +203,16 @@ describe('a calculation', () => {
     await user.selectOptions(select(await edit(user, 'Risk'), 'Type'), type);
 
     expect(await shownAt(user, 'calculationProperties.risk')).toEqual({ ...own, ...written });
+  });
+
+  it('is not a timer, a page, a Proto or a link with a text', async () => {
+    const { user } = await open();
+    const offered = optionsOf(select(await add(user, 'calculations', 'Risk'), 'Type'));
+
+    expect(offered).toContain('YAML');
+    for (const type of ['timer', 'proto', 'labeledUrl', 'embeddedPage', 'openApi', 'asyncApi']) {
+      expect(offered).not.toContain(localeText('en', 'blueprints', `type.${type}`));
+    }
   });
 
   it('is a list of a type', async () => {

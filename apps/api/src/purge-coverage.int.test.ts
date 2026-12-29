@@ -164,6 +164,10 @@ const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
     coverage: 'deleted by step 1',
     reason: 'the last change worked out (011 D8); no foreign key, so nothing cascades to it',
   },
+  'tenant table public.catalog_timer': {
+    coverage: 'deleted by step 1',
+    reason: 'the timers that have not ended (060 D9); named, never by the cascade',
+  },
   'tenant table public.catalog_organization_appearance': {
     coverage: 'deleted by step 1',
     reason: 'the display name and the banner (047 D6); no foreign key, so nothing cascades to it',
@@ -755,6 +759,11 @@ async function seedCatalogRows(tenantId: string): Promise<void> {
       [tenantId],
     );
     await client.query(
+      `insert into catalog_timer (tenant_id, entity_id, property, ends_at, set_seq)
+       values ($1, $2, 'expiresAt', now(), 1)`,
+      [tenantId, apiId],
+    );
+    await client.query(
       `insert into catalog_organization_appearance
          (tenant_id, display_name, version, updated_at, updated_by_type, updated_by_id)
        values ($1, 'Acme', 1, now(), 'user', $2)`,
@@ -909,6 +918,7 @@ const STEP_1_TABLES = [
   'catalog_rule_result_walk',
   'catalog_entity_calculation',
   'catalog_calculation_cursor',
+  'catalog_timer',
   'catalog_organization_appearance',
   ...INTEGRATION_TENANT_TABLES,
   ...WORKFLOW_TABLES,

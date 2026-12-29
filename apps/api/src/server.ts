@@ -243,6 +243,8 @@ export interface CreateAppOptions {
    * `web-static.ts`, `spa-fallback.ts`).
    */
   readonly webDistDir?: string;
+  /** 060 D5: the sites whose pages an entity can show, by name. None by default. */
+  readonly embedHosts?: readonly string[];
   /**
    * 003 D9 "Rate limit": the SPA fallback's own bucket, keyed by the client address and
    * counting only requests answered with the app. Defaults to 300 per minute. Ignored
@@ -395,6 +397,23 @@ const SECURITY_HEADERS: FastifyHelmetOptions = {
   referrerPolicy: { policy: 'no-referrer' },
   strictTransportSecurity: { maxAge: 31_536_000, includeSubDomains: true },
 };
+
+/**
+ * 060 D5 (ADR-0050): with sites, only those can be in a frame. COEP is left out, because with it the
+ * browser refuses almost every page of others.
+ */
+function securityHeaders(embedHosts: readonly string[]): FastifyHelmetOptions {
+  if (embedHosts.length === 0) return SECURITY_HEADERS;
+  const directives = {
+    ...CSP_DIRECTIVES,
+    'frame-src': embedHosts.map((host) => `https://${host}`),
+  };
+  return {
+    ...SECURITY_HEADERS,
+    contentSecurityPolicy: { useDefaults: false, directives },
+    crossOriginEmbedderPolicy: false,
+  };
+}
 
 /** 003 D10: every powerful feature off; no `interest-cohort` (a Chromium console error). */
 const PERMISSIONS_POLICY = 'camera=(), microphone=(), geolocation=(), payment=(), usb=()';
@@ -821,6 +840,7 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     ...(options.bodyLimit === undefined ? {} : { bodyLimit: options.bodyLimit }),
   });
   await options.configureApp?.(app);
+  const { embedHosts = [] } = options;
   // 003 D10: one strict, self-only policy and header set on every response (HTML,
   // JSON, assets and 404s), whether or not `webDistDir` is set. Registered ahead
   // of the Q74 hook so that its 404 carries the headers too: helmet's hooks and
@@ -831,7 +851,7 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
   app.addHook('onRequest', async (_request, reply) => {
     assignStyleNonce(reply.raw);
   });
-  await app.register(fastifyHelmet, SECURITY_HEADERS);
+  await app.register(fastifyHelmet, securityHeaders(embedHosts));
   // Helmet does not set `Permissions-Policy` or `Reporting-Endpoints` (048 D9); this
   // hook runs right after helmet's own.
   app.addHook('onRequest', async (_request, reply) => {
@@ -1540,7 +1560,10 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
         const mapped = toOrpcError(resolved.error);
         return reply.status(mapped.status).send(mapped.toJSON());
       }
-      return reply.status(200).header('cache-control', 'no-store').send(resolved.value);
+      return reply
+        .status(200)
+        .header('cache-control', 'no-store')
+        .send({ ...resolved.value, embedHosts });
     },
   );
 

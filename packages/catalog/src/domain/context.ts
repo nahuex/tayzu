@@ -14,6 +14,14 @@ export interface Principal {
   id: string;
 }
 
+/** Who caused what a workflow does. */
+export interface ChangeCause {
+  /** `null` for a schedule. */
+  readonly by: readonly Principal[] | null;
+  /** There is somebody that nobody knows. */
+  readonly unknown: boolean;
+}
+
 /**
  * A `type` alias, not an `interface`: a value of this shape must remain
  * structurally assignable to `Record<string, unknown>` at call sites (the
@@ -24,6 +32,8 @@ export interface Principal {
 export type CatalogContext = {
   tenantId: string;
   actor: Principal & { onBehalfOf?: Principal };
+  /** Of a workflow. It is kept with what it changes, and nobody sees it (060 design D3). */
+  cause?: ChangeCause;
   /**
    * Host-supplied authorization attributes (002 design Q26), filled only by
    * `resolveContext`. Missing or empty `roles` makes Cerbos deny; no default
@@ -95,6 +105,17 @@ function parsePrincipal(value: unknown, types: ReadonlySet<string>): Principal |
   return { type: type as ActorType, id };
 }
 
+/** A malformed one is of somebody that nobody knows, and not of nobody. */
+function parseCause(value: unknown): ChangeCause {
+  const lost = { by: null, unknown: true };
+  if (!isRecord(value) || typeof value['unknown'] !== 'boolean') return lost;
+  const { by, unknown } = value;
+  if (by === null) return { by, unknown };
+  if (!Array.isArray(by)) return lost;
+  const known = by.map((one) => parsePrincipal(one, ACTOR_TYPES));
+  return known.every((one) => one !== undefined) ? { by: known, unknown } : lost;
+}
+
 /** A fresh array when `value` is an array of strings, otherwise `undefined`. */
 function parseStringList(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -149,6 +170,8 @@ export function parseCatalogContext(input: unknown): CatalogContext {
     if (!onBehalfOf) rejectContext('invalid_actor');
     context.actor = { ...actor, onBehalfOf };
   }
+
+  if (input['cause'] !== undefined) context.cause = parseCause(input['cause']);
 
   const principal = parseAuthorizationPrincipal(input['principal']);
   if (principal) context.principal = principal;

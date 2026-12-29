@@ -13,6 +13,7 @@ import { parseGithubConfig, type GithubConfig } from '@tayzu/integrations';
 import { parseWorkflowApiKeys, type WorkflowApiKeys } from '@tayzu/workflows';
 
 import { parseAuthSecrets, type AuthSecret } from './auth-secrets.js';
+import { parseEmbedHosts } from './embed-hosts.js';
 import { TEST_TRUST_PROXY } from './trust-proxy.js';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -124,6 +125,8 @@ export interface Config {
   readonly mountIdentityRoutes: boolean;
   /** `WEB_DIST_DIR` (003 D9, Q21): absolute path of the web build; undefined when unset. */
   readonly webDistDir?: string;
+  /** `EMBED_HOSTS` (060 D5): the sites whose pages an entity can show; empty when unset. */
+  readonly embedHosts: readonly string[];
   /**
    * Proxy trust (048 D2, Q6): `TRUST_PROXY_HOPS` and `TRUST_PROXY_CIDRS` when both are set;
    * the loopback, link-local and unique-local list only under test when both are unset.
@@ -801,6 +804,7 @@ export function loadConfig(env: Env): Config {
     serviceAccountCap,
     orgDeletionWindowDays: loadOrgDeletionWindowDays(env),
     telemetryDisabled: loadTelemetryDisabled(env),
+    embedHosts: parseEmbedHosts(env['EMBED_HOSTS'], allowedOrigins),
     mountIdentityRoutes: loadMountIdentityRoutes(env),
     ...(webDistDir === undefined ? {} : { webDistDir }),
     trustProxy,

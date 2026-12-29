@@ -220,6 +220,33 @@ describe('appendChangeEvent (design D9, R13; spec "Actor attribution and change 
     expect(row?.snapshot).toEqual(snapshot);
   });
 
+  describe('who caused the run that makes it (060 task 3.6, design D9)', () => {
+    async function causesOf(tenantId: string): Promise<unknown[]> {
+      const { rows } = await db.execute<{ cause: unknown; is_null: boolean }>(sql`
+        select cause, cause is null as is_null from catalog_change_event
+        where tenant_id = ${tenantId} order by seq
+      `);
+      return rows.map((row) => (row.is_null ? 'no cause' : row.cause));
+    }
+
+    it('stores the cause that it is given, and null without one', async () => {
+      const tenantId = randomTenantId();
+      const ana: Principal = { type: 'user', id: 'ana' };
+      const causes = [
+        { by: [ana], unknown: false },
+        { by: null, unknown: false },
+        { by: [ana], unknown: true },
+      ];
+
+      for (const cause of causes) {
+        await db.transaction((tx) => appendChangeEvent(tx, buildEvent(tenantId, { cause })));
+      }
+      await db.transaction((tx) => appendChangeEvent(tx, buildEvent(tenantId)));
+
+      expect(await causesOf(tenantId)).toEqual([...causes, 'no cause']);
+    });
+  });
+
   describe('Change events cannot be altered', () => {
     async function appendOneEvent(tenantId: string): Promise<void> {
       await db.transaction((tx) => appendChangeEvent(tx, buildEvent(tenantId)));

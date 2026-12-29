@@ -26,7 +26,13 @@ import { findField } from './filter-operators.js';
 import { resolveFilter } from './filter-resolve.js';
 import type { FilterBlueprint, ResolvedField, ResolvedGroup } from './filter-types.js';
 import { TEAM_BLUEPRINT_IDENTIFIER } from './identifiers.js';
-import type { EnumColors, PropertyDefinition, StringFormat } from './property-schema.js';
+import {
+  type EnumColors,
+  isPage,
+  isTimer,
+  type PropertyDefinition,
+  type StringFormat,
+} from './property-schema.js';
 import { refuseCaller } from './scorecard.js';
 
 export interface ComputedBlueprint {
@@ -132,7 +138,8 @@ const DATE: PlainType = { type: 'string', format: 'date-time' };
 function typeOf(definition: PropertyDefinition): ComputedType {
   if (definition.type === 'object') return { type: 'object' };
   if (definition.type === 'array') return { type: 'array', items: plainType(definition.items) };
-  return plainType(definition);
+  // What ends is the timer, and not the value that another entity shows.
+  return isTimer(definition) ? DATE : plainType(definition);
 }
 
 function plainType(definition: PlainType): PlainType {
@@ -277,7 +284,7 @@ function resolveMirror(
   const field =
     findField({ ...targetOf(end), computed: {} }, last)?.field ??
     computedEnd(resolveEnd(last, end, path, { find, now }));
-  const own = planOf(field)?.property ?? writtenType(field, end);
+  const own = planOf(field)?.property ?? writtenType(field, end, path);
   if (many && own.type === 'object') {
     invalidField(path, 'Shows a list of objects, through a relation to many');
   }
@@ -304,13 +311,20 @@ const computedEnd = (plan: ComputedProperty): ResolvedField => ({
 
 const listOf = (items: PlainType): ComputedType => ({ type: 'array', items });
 
-function writtenType(field: ResolvedField, blueprint: ComputedBlueprint): ComputedType {
+function writtenType(
+  field: ResolvedField,
+  blueprint: ComputedBlueprint,
+  path: string,
+): ComputedType {
   if (field.source === 'meta') {
     return field.name === 'createdAt' || field.name === 'updatedAt' ? DATE : { type: 'string' };
   }
   const schema = field.source === 'status' ? blueprint.statusSchema : blueprint.schema;
   const definition = schema && ownValue(schema.properties, field.name);
   if (definition === undefined) throw new Error('A field that was found is not there');
+  if (isPage(definition) || (definition.type === 'object' && definition.format !== undefined)) {
+    invalidField(path, 'Shows a page or a link with a text, which only its own entity has');
+  }
   return typeOf(definition);
 }
 

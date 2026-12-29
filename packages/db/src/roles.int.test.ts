@@ -76,6 +76,7 @@ const CATALOG_TABLES = [
   'catalog_scorecard',
   'catalog_scorecard_group',
   'catalog_tenant_sequence',
+  'catalog_timer',
 ] as const;
 
 const CHANGE_EVENT_TABLE = 'catalog_change_event';

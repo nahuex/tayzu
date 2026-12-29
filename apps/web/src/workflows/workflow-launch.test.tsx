@@ -97,6 +97,13 @@ describe('each type of input', () => {
     ['markdown', { format: 'markdown' }, 'textarea', '# One\ntwo', '# One\ntwo'],
     ['YAML', { format: 'yaml' }, 'textarea', 'a: 1\nb: 2', 'a: 1\nb: 2'],
     [
+      'Proto',
+      { format: 'proto' },
+      'textarea',
+      'message A {}\nmessage B {}',
+      'message A {}\nmessage B {}',
+    ],
+    [
       'a date',
       { format: 'date-time' },
       'datetime-local',
