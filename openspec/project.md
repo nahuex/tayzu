@@ -379,7 +379,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `011-catalog-advanced-properties` | Advanced property types (mirror, calculation, aggregation); the timer and the embeds moved to `060` (decision D26) | 001, 005 (aggregation needs the query engine), 006 (timer's |
 | `012-scorecards-core` | Scorecards core (rules, levels, entity tab, basic dashboard) | 001, 003, 005 |
 | `013-scorecards-integrations-and-groups` | Scorecard groups & third-party compliance automation; the deadlines moved to `057` (decision D23) | 006, 012 |
-| `014-governance-and-policy-simulation` | Permission simulator, page ACLs & cross-pillar policy depth | 002, 003, 005, 006 |
+| `014-governance-and-policy-simulation` | The permissions of each blueprint and of its properties, and the explanation of a decision; who sees what moved to `062` and "view as" to `063`, and the permissions of pages go with `020` (decision D27) | 002, 003, 005, 006 |
 | `015-platform-admin-audit-log` | Organization-wide audit log & usage analytics | 001, 002, 006 |
 | `016-observability-dogfood` | Observability dogfood (Service/Deployment + full default blueprints) | 001 |
 | `017-docs-as-catalog-entities` | Docs as catalog entities | 001, 003 |
@@ -427,6 +427,8 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `059-workflow-secret-inputs` | Secret inputs of a form: a secret that somebody types, locked for the worker, hidden in what a run shows and says, and deleted when the run ends (decision D25) | 010 |
 | `060-catalog-timer-and-page-properties` | Timer properties with the event of their end, Markdown, Swagger and embedded pages in a tab of the entity, links with a text, and Proto (decision D26) | 011, 006 |
 | `061-blueprint-editor` | A screen to create and edit blueprints: their properties, their relations, and the ones that Tayzu works out (decision D26); runs right after `011` | 003, 011 |
+| `062-catalog-read-permissions` | Who can see each entity and each property, in every place that shows them: the search, the relations, the calculated properties, the scorecards, the history and the workflows (decision D27) | 014 |
+| `063-view-as` | "View as" another person: a session of an administrator that sees what somebody else sees, with its own security review (decision D27) | 014 |
 
 **Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27, 2026-11-30 and 2026-12-21):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
@@ -601,3 +603,7 @@ dependency chain, not its position in the table.
   the mirror, the calculation and the aggregation. The timer and the properties that are a page go to
   `060-catalog-timer-and-page-properties`: they share no code, and showing the pages of others needs its own security
   review. `057` waits for `060`. No screen writes a blueprint today; `061-blueprint-editor` runs right after `011`.
+- **D27. `014` is split: approved (2026-12-29, `014` Q1).** `014` keeps who writes in each blueprint and why somebody can or cannot.
+  To hide data reaches every read, so it goes to `062-catalog-read-permissions`; `063-view-as` is a session of somebody else. Both
+  run when they are prioritized. The permissions of pages go with `020`, the source of a call with `026`, and policies written by
+  an AI with `030`.

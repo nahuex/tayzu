@@ -139,7 +139,7 @@ No name of a person, team or property is in a span or a metric.
 
 | # | Question | Decision |
 |---|---|---|
-| Q1 | What is in this change | Open. Recommended: who writes, and the reason; who sees and "view as" get changes of their own |
-| Q2 | A list of a property against the one of the entity | Open. Recommended: the one of the property decides (D2) |
-| Q3 | Who changes the permissions | Open. Recommended: only administrators (D5) |
-| Q4 | The pull request | Open. Recommended: to `master`, and merged when CI is green |
+| Q1 | What is in this change | **Approved by the human in chat** (2026-12-29, Checkpoint 1): who writes, and the reason. Who sees is `062`, and "view as" is `063` (D27 of `project.md`) |
+| Q2 | A list of a property against the one of the entity | **Approved** (2026-12-29): the one of the property decides (D2) |
+| Q3 | Who changes the permissions | **Approved** (2026-12-29): only administrators (D5) |
+| Q4 | The pull request | **Approved** (2026-12-29): to `master`, and merged when CI is green |
