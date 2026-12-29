@@ -36,15 +36,15 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 5. The web
 
-- [ ] 5.1 The tab _Permissions_ (D6). Verify: the general rule, each list, a property, a name that does not exist any more, a
+- [x] 5.1 The tab _Permissions_ (D6). Verify: the general rule, each list, a property, a name that does not exist any more, a
       conflict, and the two languages.
-- [ ] 5.2 _Check a person_ (D6). Verify: each reason, before saving, and somebody disabled.
+- [x] 5.2 _Check a person_ (D6). Verify: each reason, before saving, and somebody disabled.
 
 ### 6. Close
 
 - [ ] 6.1 E2E. Verify: an administrator protects a property, checks a person before saving, and that person is refused and then allowed.
       Accessibility in both themes and both widths.
-- [ ] 6.2 The documents: an ADR on the lists as data of one policy, the guides, the attack surfaces and the system diagram. Verify:
+- [x] 6.2 The documents: an ADR on the lists as data of one policy, the guides, the attack surfaces and the system diagram. Verify:
       markdownlint.
 - [ ] 6.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
 - [ ] 6.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.

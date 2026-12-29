@@ -39,6 +39,8 @@ overwritten: the page says that there is another version, and offers to load it.
 3. **What the server refuses** goes to its field, and opens it. Entities that would not be valid are
    named with a link, up to the ones that the person can see, and with the count of the rest.
 
+The tab "Permissions" has [who writes its entities](entity-permissions.md), and is saved apart with its own button.
+
 Entities are not migrated. A property that has values cannot be deleted before they are gone.
 
 "Delete" asks for the identifier. A blueprint with entities, or that another one points at or uses, is

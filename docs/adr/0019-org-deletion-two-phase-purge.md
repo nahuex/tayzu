@@ -111,7 +111,8 @@ not due, whatever the request path does.
      due tenant. `0022` (`006`) adds the seven tables of the workflows, and
      `0024` (`012`) `catalog_scorecard` and `0025` (`013`) the groups of scorecards and the
      three tables of the results, with the same grants and policies as the first ones.
-     `0029` (`057`) adds the three of the deadlines and `catalog_rule_exception`, also with the same.
+     `0029` (`057`) adds the three of the deadlines and `catalog_rule_exception`, also with the same, and
+     `0030` (`014`) `catalog_blueprint_permissions`.
    - The append-only trigger of `0001` is amended: a `DELETE` passes only when
      `current_user = 'tayzu_purge'`, a real identity rather than a settable
      flag. `UPDATE` and `TRUNCATE` still raise for every role, and a `DELETE`
