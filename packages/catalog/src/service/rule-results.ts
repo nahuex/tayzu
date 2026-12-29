@@ -6,15 +6,8 @@ import { withTenantTransaction } from '@tayzu/db';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Pool, PoolClient } from 'pg';
 
-import { calculationsOf, type ComputedProperty } from '../domain/computed-resolve.js';
-import { basisOf, compareResults, computedUsedBy, dependsOnTime } from '../domain/rule-result.js';
-import {
-  resolveScorecard,
-  type ResolvedScorecard,
-  type ScorecardDefinition,
-} from '../domain/scorecard.js';
-import { selectBlueprintRow } from '../persistence/blueprints-repository.js';
-import { selectReadyCalculations } from '../persistence/calculations-repository.js';
+import { compareResults } from '../domain/rule-result.js';
+import type { ResolvedScorecard } from '../domain/scorecard.js';
 import { LOCK_NOT_AVAILABLE_SQLSTATE, pgErrorInfo } from '../persistence/db-errors.js';
 import {
   appendResultEvents,
@@ -39,20 +32,27 @@ import {
   type ScorecardState,
   type Selection,
   selectChangedEntities,
-  selectDefinitions,
   selectPlace,
   selectScorecardStates,
   selectStoredResults,
   type Seq,
 } from '../persistence/rule-results-repository.js';
-import { selectSettersOfEnded, type Setter } from '../persistence/timers-repository.js';
+import { selectSettersOfEnded } from '../persistence/timers-repository.js';
 import {
   countRuleChanges,
   emitFirstDone,
   observeRefresh,
   recordLag,
 } from '../telemetry/rule-results.js';
-import { loadFilterBlueprint } from './filter-blueprints.js';
+import {
+  type Cause,
+  findWaiting,
+  groupBy,
+  loadScorecards,
+  type Scorecard,
+  unique,
+  withSetters,
+} from './rule-evaluation.js';
 
 const HOUR_MS = 3_600_000;
 /** A scorecard that changes tells nobody, so somebody looks this often. */
@@ -82,16 +82,6 @@ export interface RefreshStep {
 export interface RuleResults {
   /** One step. There can be more until it is `idle`. */
   refresh(tenantId: string): Promise<RefreshStep>;
-}
-
-/** With what it takes to evaluate it. */
-interface Scorecard {
-  readonly state: ScorecardState & { readonly basis: string };
-  readonly definition: ScorecardDefinition;
-  readonly resolved: ResolvedScorecard;
-  readonly isTimed: boolean;
-  /** The properties that Tayzu works out and it uses. */
-  readonly computed: readonly ComputedProperty[];
 }
 
 /** What a step read, and what it has to save. */
@@ -131,34 +121,6 @@ export function createRuleResults({
   now = () => new Date(),
   limits: { entities: maxEntities = 200, events: maxEvents = 1_000 } = {},
 }: RuleResultsOptions): RuleResults {
-  /** Those of one blueprint. */
-  async function loadScorecards(
-    tx: NodePgDatabase,
-    tenantId: string,
-    states: readonly ScorecardState[],
-    at: Date,
-  ): Promise<readonly Scorecard[]> {
-    const row = await selectBlueprintRow(tx, tenantId, states[0]?.blueprint ?? '');
-    // The snapshot has both.
-    if (row === undefined) throw new Error('The blueprint of a scorecard is not there');
-    const blueprint = await loadFilterBlueprint(tx, tenantId, row);
-    const ids = states.map(({ id }) => id);
-    const definitions = await selectDefinitions(tx, tenantId, ids);
-    return states.flatMap((state) => {
-      const definition = definitions.get(state.id);
-      if (definition === undefined) return [];
-      const basis = basisOf(definition, blueprint);
-      const resolved = resolveScorecard(definition, blueprint, at);
-      const computed = computedUsedBy(definition, blueprint).flatMap((name) => {
-        // The blueprint of a filter cannot name the type of a plan.
-        const plan = blueprint.computed?.[name]?.plan as ComputedProperty | undefined;
-        return plan ?? [];
-      });
-      const isTimed = dependsOnTime(definition, blueprint);
-      return [{ state: { ...state, basis }, definition, resolved, isTimed, computed }];
-    });
-  }
-
   /** The new basis of the scorecards that changed. With another one, everything is new. */
   async function renew(
     tx: NodePgDatabase,
@@ -190,7 +152,7 @@ export function createRuleResults({
       room,
       at,
     }: {
-      readonly scorecards: readonly Scorecard[];
+      readonly scorecards: readonly Scorecard<ScorecardState>[];
       readonly selection: Selection;
       readonly changes: (
         entities: readonly EvaluatedEntity[],
@@ -311,29 +273,6 @@ export function createRuleResults({
       finished: [],
       changedAt: new Date(oldest.first_at),
     };
-  }
-
-  /**
-   * Of one blueprint, those with a pass to do, but not yet: a calculation that they use is not worked out for every
-   * entity. Its values would arrive after the pass, and be told as changes (011 design D6).
-   */
-  async function findWaiting(
-    tx: NodePgDatabase,
-    tenantId: string,
-    states: readonly ScorecardState[],
-    at: Date,
-  ): Promise<ReadonlySet<string>> {
-    const waiting = new Set<string>();
-    const scorecards = await loadScorecards(tx, tenantId, states, at);
-    if (scorecards.every(({ computed }) => computed.length === 0)) return waiting;
-    const ready = await selectReadyCalculations(tx, tenantId);
-    for (const { state, computed } of scorecards) {
-      const isReady = computed
-        .flatMap(calculationsOf)
-        .every(({ blueprint, storedBasis }) => ready.get(blueprint) === storedBasis);
-      if (!isReady) waiting.add(state.id);
-    }
-    return waiting;
   }
 
   /** The next entities of a pass, for the scorecards of the same blueprint that are at the same one. */
@@ -517,19 +456,6 @@ const NOTHING = {
 
 const nextPass = (at: Date): string => new Date(at.getTime() + HOUR_MS).toISOString();
 
-const unique = (values: readonly string[]): string[] => [...new Set(values)];
-
-function groupBy<Item>(items: readonly Item[], keyOf: (item: Item) => string): Item[][] {
-  const groups = new Map<string, Item[]>();
-  for (const item of items) {
-    const key = keyOf(item);
-    const own = groups.get(key);
-    if (own === undefined) groups.set(key, [item]);
-    else own.push(item);
-  }
-  return [...groups.values()];
-}
-
 /** What one entity has now in each scorecard, against what is stored. */
 function resultsOf(
   { id, identifier, results }: EvaluatedEntity,
@@ -539,7 +465,7 @@ function resultsOf(
     cause,
     at,
   }: {
-    readonly scorecards: readonly Scorecard[];
+    readonly scorecards: readonly Scorecard<ScorecardState>[];
     readonly stored: Awaited<ReturnType<typeof selectStoredResults>>;
     /** Undefined when nobody changed it. */
     readonly cause: Cause | undefined;
@@ -586,19 +512,6 @@ function resultsOf(
     }
   }
   return { results: toStore, events };
-}
-
-type Cause = Pick<ChangedEntity, 'causes' | 'by' | 'authors'>;
-
-/** Those who set a timer that ended are a cause too. More authors than places: nobody knows. */
-function withSetters(cause: Cause | undefined, setters: readonly Setter[] = []): Cause | undefined {
-  const others = setters.filter(({ author }) => cause?.by.includes(author) !== true);
-  if (others.length === 0) return cause;
-  const all = [...(cause?.causes ?? []), ...others.map(({ seq }) => seq)];
-  all.sort((a, b) => Number(BigInt(a) - BigInt(b)));
-  const by = [...(cause?.by ?? []), ...others.map(({ author }) => author)];
-  const authors = (cause?.authors ?? 0) + others.length;
-  return { causes: all.slice(-MAX_CAUSES), by, authors };
 }
 
 /** As `levelOf`, with indexes. */

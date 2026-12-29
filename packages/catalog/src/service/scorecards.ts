@@ -31,6 +31,7 @@ import {
   encodeCursor,
   invalidCursor,
 } from '../domain/pagination.js';
+import { assertCanHaveDeadlines } from '../domain/rule-deadline.js';
 import {
   assertScorecard,
   levelOf,
@@ -74,6 +75,7 @@ import {
 } from './pipeline.js';
 import { createQueryPlaces, type TakePlace } from './query-places.js';
 import { refuseSearch } from './query-refusal.js';
+import { startDeadlines } from './rule-deadlines.js';
 import { scorecardCheck } from './scorecard-check.js';
 
 export interface ListScorecardsInput {
@@ -486,11 +488,13 @@ export function createScorecardService({
       // Pure and already checked by `validateInput`; parsed again for its values.
       const definition = parseCreate(input, limits);
       const tx = drizzle(client);
+      await startDeadlines(tx, ctx.tenantId, [definition]);
       const { identifier } = definition;
       recordOnSpan(blueprintOf(input), identifier);
       const { row: blueprintRow, blueprint } = await requireBlueprint(tx, ctx, blueprintOf(input));
       const now = new Date();
       assertScorecard(definition, blueprint, now);
+      assertCanHaveDeadlines(definition, blueprintRow.identifier);
 
       await lockScorecardsOf(tx, blueprintRow.id);
       const others = await selectBlueprintScorecards(tx, ctx.tenantId, blueprintRow.identifier);
@@ -543,6 +547,7 @@ export function createScorecardService({
       // Pure and already checked by `validateInput`; parsed again for its values.
       const { definition, expectedVersion } = parseUpdate(input, limits);
       const tx = drizzle(client);
+      await startDeadlines(tx, ctx.tenantId, [definition]);
       const current = await requireScorecard(tx, ctx, input, { forUpdate: true });
       assertOwn(current);
       if (expectedVersion !== current.version) {
@@ -551,6 +556,7 @@ export function createScorecardService({
       const { blueprint } = await requireBlueprint(tx, ctx, current.blueprint);
       const now = new Date();
       assertScorecard(definition, blueprint, now);
+      assertCanHaveDeadlines(definition, current.blueprint);
 
       const { tenantId, actor } = ctx;
       const version = current.version + 1;

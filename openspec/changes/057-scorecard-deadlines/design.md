@@ -44,6 +44,7 @@ whoever has a permission approves or takes them back. OpsLevel has campaigns, wi
 - It opens in the transaction that saves the first scorecard with a deadline, and closes in its own turn when there is none,
   after it holds its place and looks again. It goes over every entity when the deadlines of a scorecard, or a rule with
   one, change, and each hour when a rule is about dates or about something that Tayzu works out.
+- Who wrote a new entity, or put it in the filter, broke its rules. A rule that loses its deadline ends its exceptions.
 - `basis` is of one rule: its `query`, and what decides its result. The same one keeps `since`.
 - The pages still calculate if a rule is passed: they take only the date from the table, and never show one of a rule that is
   passed. The date appears some seconds after the change, or within an hour when it is only time that breaks the rule.
