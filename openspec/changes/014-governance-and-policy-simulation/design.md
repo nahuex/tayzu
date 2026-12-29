@@ -36,9 +36,9 @@ gives the access, also for a form that is not saved.
 - **A list replaces the general rule of that action**, and an action with none keeps it. So with `roles: ["member"]` in `register`,
   a member registers an entity of any team; today they cannot.
 - `ownedByTeam` is who belongs to the owning team that is stored. In `register` it is the one that the entity would have.
-- **To change the owner keeps the rule of `002` on both sides**, whatever the lists say: it needs to change the entity as the
-  general rule says for the old owner, and to register one of the new owner. If not, anybody could make an entity theirs, and then
-  change what is for its team. `ownerTeam` can have a list, which counts in place of it. As today, one with no owner can be claimed.
+- **To change the owner keeps the rule of `002` on both sides, besides the list of `update`**: the general rule has to let them change
+  the entity with the old owner, and register one with the new owner. If not, anybody could make an entity theirs, and then change
+  what is for its team. `ownerTeam` can have a list, which counts in place of all of it. As today, one with no owner can be claimed.
 - Only an administrator changes a locked entity, and a list does not open it, the one of `locked` included. To delete it is as
   today (ticket T4).
 - Up to 20 teams and 50 people in each list, and 50 properties and relations with one.

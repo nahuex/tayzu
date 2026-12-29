@@ -9,7 +9,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 2. What is stored
 
-- [ ] 2.1 The permissions (D1). Verify: each limit, an unknown key, `admin` in `roles`, a team, a person and a property that do not
+- [x] 2.1 The permissions (D1). Verify: each limit, an unknown key, `admin` in `roles`, a team, a person and a property that do not
       exist, one that is calculated, and a system blueprint.
 - [ ] 2.2 _(setup)_ Migration `0030` (D8). Verify: up, down and up again, the isolation, the purge, and **Checkpoint 3**.
 - [ ] 2.3 To read and to save them (D5). Verify: a member, a moderator, another organization, two at the same time, no recent second
