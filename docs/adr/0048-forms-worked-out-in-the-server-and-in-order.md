@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-29
-- **Change**: [`010-workflow-self-service-forms`](../../openspec/changes/010-workflow-self-service-forms/design.md)
+- **Change**: [`010-workflow-self-service-forms`](../../openspec/changes/archive/2026-12-29-010-workflow-self-service-forms/design.md)
   (design D1, D3, D4, D5, D7)
 
 ## Context
