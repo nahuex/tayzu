@@ -13,7 +13,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
       refused with its reason, and an expression with `env`, with `input` and with a parenthesis too many.
 - [x] 2.2 What they point at (D2). Verify: a path that does not exist, one through `_user`, a mirror of a mirror, and an
       aggregation of a text.
-- [ ] 2.3 _(setup)_ Migration `0027` (D8). Verify: up, down and up again, the isolation, and **Checkpoint 3**.
+- [x] 2.3 _(setup)_ Migration `0027` (D8). Verify: up, down and up again, the isolation, and **Checkpoint 3**.
 - [x] 2.4 Save and read a blueprint with them. Verify: the version, another tenant, and who may not write it.
 - [x] 2.5 A property or a relation that one of them uses is not taken out (D2). Verify: from its blueprint and from
       another one, and deleting the blueprint.
@@ -58,5 +58,5 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 - [x] 7.1 E2E. Verify: an aggregation, a mirror and a calculation in the table, the page and a filter. Accessibility in both
       themes and both widths.
 - [x] 7.2 The documents: an ADR on what is stored and what is not, the guide, and the system diagram. Verify: markdownlint.
-- [ ] 7.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
-- [ ] 7.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
+- [x] 7.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
+- [x] 7.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
