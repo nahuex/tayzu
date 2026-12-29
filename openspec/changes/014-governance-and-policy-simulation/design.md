@@ -175,3 +175,5 @@ No name of a person, team or property is in a span or a metric.
 | Q5 | The security review of the design: 4 blocking, 6 important, 4 minor | All in the text: a locked entity (D1, D3), what changes in between (D3), the owner (D1) and each relation (D2) were the blocking ones |
 | Q6 | The owner of an entity, with lists | The recommended option: the rule of `002` stays on both sides |
 | Q7 | To delete a locked entity | As today, so that this change does not take a permission away without being asked (T4) |
+| Q8 | Checkpoint 3: the migration `0030` | **Approved by the human in chat** (2026-12-29) |
+| Q9 | Checkpoint 3: the policies `catalog_entity`, the role `member`, `blueprint_layout` and `saved_view` | **Approved by the human in chat** (2026-12-29) |

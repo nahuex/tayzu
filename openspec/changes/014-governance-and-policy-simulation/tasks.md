@@ -11,13 +11,13 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 - [x] 2.1 The permissions (D1). Verify: each limit, an unknown key, `admin` in `roles`, a team, a person and a property that do not
       exist, one that is calculated, and a system blueprint.
-- [ ] 2.2 _(setup)_ Migration `0030` (D8). Verify: up, down and up again, the isolation, the purge, and **Checkpoint 3**.
+- [x] 2.2 _(setup)_ Migration `0030` (D8). Verify: up, down and up again, the isolation, the purge, and **Checkpoint 3**.
 - [ ] 2.3 To read and to save them (D5). Verify: a member, a moderator, another organization, two at the same time, no recent second
       factor, the audit, and that saving the definition keeps them.
 
 ### 3. The decision
 
-- [ ] 3.1 _(setup)_ The policy `catalog_entity` with the lists, `set_value` and its outputs, the ceiling of `member`, and the repair of `blueprint_layout` and
+- [x] 3.1 _(setup)_ The policy `catalog_entity` with the lists, `set_value` and its outputs, the ceiling of `member`, and the repair of `blueprint_layout` and
       `saved_view` (D3, D4). Verify: `pnpm policy:compile`, and **Checkpoint 3**.
 - [ ] 3.2 The lists of the actions (D1, D3). Verify: each kind of list in each action, none, an empty one, a locked entity, another
       owner (D1), permissions that cannot be read, who asks for an exception of a rule, an integration, a workflow, and a person, a service account and an agent with the same answer.
