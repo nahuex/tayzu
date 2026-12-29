@@ -80,8 +80,9 @@ and after the date that the rule has. Only for a rule that has a date in the tab
   waits ends when the rule is passed.
 - It always has an end. After it, somebody can ask again.
 - It is waiting, approved, refused, withdrawn, taken back or ended. One whose end passed is ended for everybody who reads it, and
-  is written so when somebody asks again. The ones that are over stay, and go with the entity or the scorecard: the audit log
-  has the ids, the end, who asked and who decided.
+  is written so when somebody asks again. The ones that somebody decided stay, and go with the entity or the scorecard. Of the
+  ones that nobody decided only the last one stays, so that one person alone cannot fill the table (Q8). The audit log has the
+  ids, the end, who asked and who decided.
 - One waiting or approved at a time for each rule and entity. Up to 100 waiting for each person or machine, and 1,000 in an
   organization, counted under a lock.
 
@@ -187,3 +188,4 @@ Never a reason, the name of a rule or the one of an entity.
 | Q5 | Checkpoint 3: the migration `0029` | **Approved by the human on 2026-12-29**: the four tables, and what `tayzu_workflows` can read |
 | Q6 | Checkpoint 3: the policy `scorecard_exception`, also in the roles `admin` and `member` | **Approved by the human on 2026-12-29** |
 | Q7 | T1, measured with 10 rules with a deadline and 100,000 entities that pass none of them: a million dates | The first pass takes about a minute. A page of the deadlines takes 10 ms, one of the teams of the caller 50 to 130 ms, one of 100,000 exceptions 100 to 150 ms, and the count of those that wait 30 ms. 1,000 notices take 13 s. There is no other limit of rules. **Orchestrator choice** |
+| Q8 | The security review: one person alone could ask and take back for ever, and each request stays | When somebody asks again, the ones of that rule and entity that nobody decided are deleted, but for the last one. What somebody decided always stays. The other choices were a limit for each day, which only slows it, and to accept it. The recommended option, under the standing approval of the human |

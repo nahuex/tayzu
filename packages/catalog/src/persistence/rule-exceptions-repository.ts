@@ -178,6 +178,23 @@ export async function insertException(tx: Tx, tenantId: string, own: NewExceptio
   `);
 }
 
+/**
+ * Leaves the last one that nobody decided, for who still has it on the screen. Otherwise one person
+ * alone could ask and take back for ever. The audit log has them all.
+ */
+export async function deleteUndecided(tx: Tx, tenantId: string, own: RuleOfEntity): Promise<void> {
+  await tx.execute(sql`
+    delete from catalog_rule_exception
+    where tenant_id = ${tenantId} and id in (
+      select x.id from catalog_rule_exception x
+      where x.tenant_id = ${tenantId} and x.scorecard_id = ${own.scorecardId}
+        and x.entity_id = ${own.entityId} and x.rule = ${own.rule}
+        and x.state in ('withdrawn', 'ended') and x.decided_at is null
+      order by x.asked_at desc, x.id desc offset 1
+    )
+  `);
+}
+
 /** Without `decidedBy`, who asked for it took it back. */
 export async function saveException(
   tx: Tx,

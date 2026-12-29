@@ -37,4 +37,4 @@ everybody.
 - When an agent asks and does not say for whom, nobody knows who is behind. The page says so, and it is the limit that
   [ADR-0043](0043-who-can-answer-an-approval.md) accepts.
 - The date appears some seconds after the change, or within an hour when only time breaks the rule.
-- The history of the exceptions goes with the entity or with the scorecard. The audit log keeps who asked, who decided and the end.
+- Of the requests that nobody decided, only the last one of each rule and entity stays. The rest of the history goes with the entity or with the scorecard. The audit log keeps who asked, who decided and the end.

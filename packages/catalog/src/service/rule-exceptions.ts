@@ -46,6 +46,7 @@ import {
   countWaitingExceptions,
   type ExceptionAnchor,
   type ExceptionRow,
+  deleteUndecided,
   insertException,
   saveException,
   selectException,
@@ -309,10 +310,22 @@ export function recordOnSpan(blueprint: string, scorecard?: string): void {
   });
 }
 
+/** The place of the dates. Who saves a group can have it for longer than an operation waits. */
+const takeDates = (tx: NodePgDatabase, tenantId: string): Promise<boolean> =>
+  withinTime(
+    () => holdDeadlines(tx, tenantId),
+    () => {
+      throw new CatalogError('CATALOG_VERSION_CONFLICT', 'The deadlines are being changed');
+    },
+  );
+
 const CURSOR_SEPARATOR = '/';
 
-export const isMoment = (value: string | undefined): value is string =>
-  value !== undefined && /^[0-9TZ:.-]{1,32}$/.test(value) && !Number.isNaN(Date.parse(value));
+/** As `toISOString` writes it, which is how a cursor has it. */
+export function isMoment(value: string | undefined): value is string {
+  const time = Date.parse(value ?? '');
+  return !Number.isNaN(time) && new Date(time).toISOString() === value;
+}
 
 function parsePage(
   { pageSize = 50, cursor }: ListExceptionsInput,
@@ -388,7 +401,7 @@ export function createRuleExceptionService({
       recordOnSpan(blueprint, scorecard);
       const tx = drizzle(client);
       // Before any other lock, and from here nobody else asks or decides.
-      const hasDates = await holdDeadlines(tx, tenantId);
+      const hasDates = await takeDates(tx, tenantId);
       const row = await selectScorecardRow(tx, { tenantId, blueprint, identifier: scorecard });
       if (
         row === undefined ||
@@ -436,6 +449,7 @@ export function createRuleExceptionService({
         limitExceeded('ruleException.maxWaiting', 'Too many exceptions wait for an answer');
       }
 
+      await deleteUndecided(tx, tenantId, { scorecardId: row.id, entityId: own.id, rule });
       const id = uuidv7();
       const { onBehalfOf } = actor;
       await insertException(tx, tenantId, {
@@ -503,7 +517,7 @@ export function createRuleExceptionService({
       handler: async ({ ctx, client, input }) => {
         const { tenantId, actor } = ctx;
         const tx = drizzle(client);
-        const hasDates = await holdDeadlines(tx, tenantId);
+        const hasDates = await takeDates(tx, tenantId);
         const row = await selectException(tx, tenantId, input.exception);
         if (row === undefined) throw notFound();
         recordOnSpan(row.blueprint, row.scorecard);

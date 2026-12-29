@@ -46,6 +46,7 @@ afterAll(async () => {
   await world.end();
 }, 60_000);
 
+const ANY_MOMENT = /\d{4}-[\d-]+T[\d:.]+Z/;
 const SERVICE = { blueprint: 'service' };
 const PRODUCTION = { ...SERVICE, scorecard: 'production' };
 const NOT_FOUND = { code: 'CATALOG_NOT_FOUND' };
@@ -213,6 +214,9 @@ describe('What a page takes (4.5)', () => {
       base64(`${Buffer.from(own, 'base64url').toString()}/more`),
       base64("waiting/2026-01-01T00:00:00Z/' or 1=1"),
       base64('\u0000/\u0000/\u0000'),
+      ...['1', '2026-02-30T00:00:00.000Z', '2026-01-01'].map((moment) =>
+        base64(Buffer.from(own, 'base64url').toString().replace(ANY_MOMENT, moment)),
+      ),
       other,
     ]) {
       const answer = await refusal(listed(name, { cursor }));

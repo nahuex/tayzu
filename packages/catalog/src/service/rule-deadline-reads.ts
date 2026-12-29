@@ -168,7 +168,7 @@ export function createRuleDeadlineService({
             deadlines: deadlines.filter((own) =>
               isBroken(own.scorecard_id, own.rule, entity.identifier),
             ),
-            exceptions: await selectLastExceptions(tx, tenantId, entity.id),
+            exceptions: await withinTime(() => selectLastExceptions(tx, tenantId, entity.id)),
           };
         },
         { statementTimeoutMs },

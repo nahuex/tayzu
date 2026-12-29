@@ -593,6 +593,42 @@ describe('What is decided (4.3)', () => {
     expect(await tenant.dates()).toEqual(before);
   });
 
+  it('Asked and taken back again and again: only the last one that nobody decided stays', async () => {
+    const tenant = await world.broken();
+    const ana = tenant.person('ana');
+    const eva = tenant.person('eva', MODERATOR);
+    const decided = await tenant.ask(ana);
+    await run('reject', eva, decided);
+    for (let count = 0; count < 3; count += 1) await run('withdraw', ana, await tenant.ask(ana));
+
+    const last = await tenant.ask(ana);
+
+    expect(await states(tenant)).toEqual(['rejected', 'withdrawn', 'waiting']);
+    expect(await tenant.stateOf(decided)).toBe('rejected');
+    expect(await tenant.stateOf(last)).toBe('waiting');
+  });
+
+  it('while somebody else has the dates for long, it says to try again', async () => {
+    const tenant = await world.broken();
+    const client = await world.app.connect();
+    try {
+      await client.query('begin');
+      await client.query(`select set_config('app.tenant_id', $1, true)`, [tenant.tenantId]);
+      await client.query(
+        'select 1 from catalog_rule_deadline_cursor where tenant_id = $1 for update',
+        [tenant.tenantId],
+      );
+
+      expect(await refusal(tenant.ask(tenant.person('ana')))).toMatchObject({
+        code: 'CATALOG_VERSION_CONFLICT',
+      });
+    } finally {
+      await client.query('rollback');
+      client.release();
+    }
+    expect(await states(tenant)).toEqual([]);
+  }, 20_000);
+
   it.each([
     ['refused', 'reject'],
     ['taken back by who asked', 'withdraw'],

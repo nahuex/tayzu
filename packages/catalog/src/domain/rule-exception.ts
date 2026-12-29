@@ -6,12 +6,16 @@ import {
   SCORECARD_IDENTIFIER_PATTERN,
 } from './identifiers.js';
 import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
+import { isRealInstant } from './instant.js';
 import { RULE_IDENTIFIER_PATTERN } from './scorecard.js';
 
 const DAY_MS = 86_400_000;
 const MAX_REASON = 1_000;
 /** With its zone, so nobody has to guess one. */
 const MOMENT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** What a terminal would obey. A text can have lines. */
+const CONTROL = /(?![\n\r\t])\p{Cc}/u;
 
 export type ExceptionState =
   'waiting' | 'approved' | 'rejected' | 'withdrawn' | 'revoked' | 'ended';
@@ -33,18 +37,18 @@ function parseName(value: unknown, path: string, pattern: RegExp): string {
 function parseReason(value: unknown): string {
   const reason = typeof value === 'string' ? value.trim() : '';
   // As PostgreSQL counts them, in its check.
-  if (Array.from(reason).length > MAX_REASON || !isReadableText(reason)) {
+  const isShort = Array.from(reason).length <= MAX_REASON;
+  if (!isShort || CONTROL.test(reason) || !isReadableText(reason)) {
     invalidField('/reason', `Must be a text of 1 to ${String(MAX_REASON)} characters`);
   }
   return reason;
 }
 
 function parseUntil(value: unknown): Date {
-  const until = typeof value === 'string' && MOMENT.test(value) ? new Date(value) : undefined;
-  if (until === undefined || Number.isNaN(until.getTime())) {
+  if (typeof value !== 'string' || !MOMENT.test(value) || !isRealInstant(value)) {
     invalidField('/until', 'Must be a date and a time with their zone');
   }
-  return until;
+  return new Date(value);
 }
 
 export function parseExceptionRequest(input: unknown): ExceptionRequest {
