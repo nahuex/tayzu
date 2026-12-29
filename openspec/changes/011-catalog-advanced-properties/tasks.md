@@ -49,14 +49,14 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 6. The web
 
-- [ ] 6.1 The columns and the filters (D6). Verify: hidden at first, each type, a saved view, and one that could not be
+- [x] 6.1 The columns and the filters (D6). Verify: hidden at first, each type, a saved view, and one that could not be
       worked out.
-- [ ] 6.2 The page of an entity (D6). Verify: the mark, not ready, failed, and one that they cannot see.
+- [x] 6.2 The page of an entity (D6). Verify: the mark, not ready, failed, and one that they cannot see.
 
 ### 7. Close
 
-- [ ] 7.1 E2E. Verify: an aggregation, a mirror and a calculation in the table, the page and a filter. Accessibility in both
+- [x] 7.1 E2E. Verify: an aggregation, a mirror and a calculation in the table, the page and a filter. Accessibility in both
       themes and both widths.
-- [ ] 7.2 The documents: an ADR on what is stored and what is not, the guide, and the system diagram. Verify: markdownlint.
+- [x] 7.2 The documents: an ADR on what is stored and what is not, the guide, and the system diagram. Verify: markdownlint.
 - [ ] 7.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
 - [ ] 7.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.

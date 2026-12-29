@@ -18,6 +18,9 @@ state (`spec`) separate from its observed state (`status`).
 | Catalog context | `{ tenantId, actor: { type, id, onBehalfOf? } }`. The trusted host always supplies it; it is never part of a request. Actor types are `user`, `agent`, `integration` and `system`, and every type takes the same code path.                                                                                          |
 | Change event    | An append-only record of every mutation, with the actor, action, changed fields, a snapshot of the resulting state and the trace ID.                                                                                                                                                                                 |
 
+A blueprint can also have properties that nobody writes: see
+[Properties that Tayzu works out](computed-properties.md).
+
 Schema changes on a blueprint that already has entities are accepted only if
 every entity stays valid. See [ADR-0010](../adr/0010-safe-schema-evolution.md).
 
@@ -46,6 +49,7 @@ is called in-process only; it is not served over the network until 002
 | `entities.list`        | `GET /v1/blueprints/{blueprint}/entities?pageSize=&cursor=`                                    |      |
 | `entities.query`       | `POST /v1/blueprints/{blueprint}/entities/search`                                              |      |
 | `entities.get`         | `GET /v1/blueprints/{blueprint}/entities/{entity}`                                             |      |
+| `entities.computed`    | `POST /v1/blueprints/{blueprint}/entities/computed`                                            |      |
 | `entities.upsert`      | `PUT /v1/blueprints/{blueprint}/entities/{entity}`                                             |      |
 | `entities.delete`      | `DELETE /v1/blueprints/{blueprint}/entities/{entity}?detachReferences=`                        | high |
 | `entities.writeStatus` | `PUT /v1/blueprints/{blueprint}/entities/{entity}/status`                                      |      |

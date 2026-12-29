@@ -243,6 +243,14 @@ the table cannot be sorted by them. The rows never wait for the levels. When the
 be read, only those columns say so. A layout keeps the column of a scorecard that
 was deleted until somebody saves it again, and the app leaves it out.
 
+### The columns that Tayzu works out
+
+Each [mirror, calculation and aggregation](computed-properties.md) has a column, hidden until somebody
+shows it, and is asked for only then. The values arrive after the rows, and the table cannot be sorted by
+them. A cell says when its value is being worked out, and asks again every 3 seconds, for one minute.
+It also says when the value failed, is too large, or cannot be shown to the person. The page of an entity
+has them in "Details", with a mark.
+
 ### Saved views
 
 A view keeps the columns, their order, the sort, the page size and the filter.

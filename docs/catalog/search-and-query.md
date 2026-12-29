@@ -78,6 +78,12 @@ not work on the other `$` properties, which always have a value.
 A relation counts only when the caller may list the entity that declares it. Only the
 relations that people declare count, not the ones of the observed status.
 
+## Properties that Tayzu works out
+
+A [mirror, a calculation or an aggregation](computed-properties.md) is filtered as a property of its type.
+One that is not ready, that failed or that the person cannot see is as a property with no value:
+`isEmpty` finds it.
+
 ## Scorecards
 
 - **The level** in a [scorecard](scorecards.md) of the blueprint, with `=`, `!=`, `in` or `notIn`:

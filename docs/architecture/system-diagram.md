@@ -76,7 +76,7 @@ flowchart TB
         cspReportsApi["CSP violation reports (048)<br/>POST /v1/csp-reports<br/>no session, counted by directive only, per-address budget"]
                 direction TB
                 api["Fastify + oRPC API server<br/>onRequest allowlist · CORS · helmet · CSRF · body limit<br/>rate limits · resolveContext · error mapping<br/>Web UI (003)"]
-                catalogApi["/v1 catalog API<br/>42 oRPC routes: 25 under /v1/blueprints, GET /v1/search/entities (003), GET /v1/scorecards (012),<br/>5 under /v1/scorecard-groups (013), 3 under /v1/views, 2 under /v1/appearance (047) and 5 under /v1/teams (053)"]
+                catalogApi["/v1 catalog API<br/>43 oRPC routes: 26 under /v1/blueprints, GET /v1/search/entities (003), GET /v1/scorecards (012),<br/>5 under /v1/scorecard-groups (013), 3 under /v1/views, 2 under /v1/appearance (047) and 5 under /v1/teams (053)"]
                 healthApi["GET /healthz<br/>liveness only, unauthenticated"]
                 authApi["Better Auth allowlisted routes<br/>/api/auth/* (deny by default)<br/>including public GET /api/auth/jwks"]
                 tokenApi["POST /v1/auth/token<br/>machine credential exchange"]
@@ -102,7 +102,7 @@ flowchart TB
             cerbos["Cerbos PDP sidecar (002)<br/>same ACA revision, loopback only<br/>no external arrow<br/>gRPC uses TLS on any other address"]
             integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
             cerbosIntegrations["Cerbos sidecar of the integrations worker<br/>own container, loopback only"]
-            workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)"]
+            workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)<br/>works out the calculations of the entities with jq (011)"]
             cerbosWorkflows["Cerbos sidecar of the workflows worker<br/>own container, loopback only"]
             mcp["MCP server (013)<br/>MCP endpoint"]
             intg["More integration adapters (021/022)<br/>Integration webhook endpoints<br/>in the framework of 004, jq mapping"]
@@ -114,7 +114,7 @@ flowchart TB
             catalog["@tayzu/catalog (library)<br/>domain · persistence · service pipeline<br/>oRPC router + OpenAPI contract (in-process only)"]
             db["@tayzu/db<br/>pg pool · tenant transaction (app.tenant_id)<br/>migration runner · migrations"]
             obs["@tayzu/observability<br/>OTel test harness (in-memory exporters)<br/>SDK bootstrap helper for host apps"]
-            pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>catalog_scorecard (012) · catalog_scorecard_group (013)<br/>catalog_rule_result, _walk and _cursor (013)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
+            pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>catalog_scorecard (012) · catalog_scorecard_group (013)<br/>catalog_rule_result, _walk and _cursor (013)<br/>catalog_entity_calculation and catalog_calculation_cursor (011)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
         end
 
         subgraph azure["Azure platform services (046)"]
@@ -407,7 +407,7 @@ flowchart TB
         mailClient ~~~ browserSpa
     end
 
-    catalogApi["/v1 catalog API<br/>42 oRPC routes: 25 under /v1/blueprints, GET /v1/search/entities (003), GET /v1/scorecards (012),<br/>5 under /v1/scorecard-groups (013), 3 under /v1/views, 2 under /v1/appearance (047) and 5 under /v1/teams (053)"]
+    catalogApi["/v1 catalog API<br/>43 oRPC routes: 26 under /v1/blueprints, GET /v1/search/entities (003), GET /v1/scorecards (012),<br/>5 under /v1/scorecard-groups (013), 3 under /v1/views, 2 under /v1/appearance (047) and 5 under /v1/teams (053)"]
     authApi["Better Auth allowlisted routes<br/>/api/auth/* (deny by default)<br/>including public GET /api/auth/jwks"]
     healthApi["GET /healthz<br/>liveness only, unauthenticated"]
     visma(["Visma Connect (002)<br/>external OIDC identity provider<br/>connect.visma.com"])
@@ -527,7 +527,7 @@ flowchart TB
     catalog["@tayzu/catalog (library)<br/>domain · persistence · service pipeline<br/>oRPC router + OpenAPI contract (in-process only)"]
     db["@tayzu/db<br/>pg pool · tenant transaction (app.tenant_id)<br/>migration runner · migrations"]
     api["Fastify + oRPC API server<br/>onRequest allowlist · CORS · helmet · CSRF · body limit<br/>rate limits · resolveContext · error mapping<br/>Web UI (003)"]
-    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>catalog_scorecard (012) · catalog_scorecard_group (013)<br/>catalog_rule_result, _walk and _cursor (013)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
+    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>catalog_scorecard (012) · catalog_scorecard_group (013)<br/>catalog_rule_result, _walk and _cursor (013)<br/>catalog_entity_calculation and catalog_calculation_cursor (011)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
     ghcr(["ghcr.io container registry<br/>Cerbos and ZAP images, pinned by digest"])
     backfillJob["Backfill job<br/>Container Apps Job tayzu-backfill-user-blueprint<br/>scripts/backfill-user-blueprint.ts"]
     reconcileJob["Reconcile job<br/>Container Apps Job tayzu-reconcile-users<br/>scripts/reconcile-users.ts"]
@@ -572,7 +572,7 @@ flowchart TB
     actionGroup -->|"SMTP (alert email to the owner)"| owner
 
     integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
-    workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)"]
+    workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)<br/>works out the calculations of the entities with jq (011)"]
     deployWorkflow -->|"HTTPS (Azure Resource Manager, OIDC): az containerapp update of the integrations worker by @sha256 digest"| integrationsWorker
     deployWorkflow -->|"HTTPS (Azure Resource Manager, OIDC): az containerapp update of the workflows worker by @sha256 digest"| workflowsWorker
 
@@ -606,7 +606,7 @@ flowchart TB
         direction TB
         meApi["Session state route (003)<br/>GET /v1/me<br/>session cookie only, uniform 401, per-principal rate limit"]
         api["Fastify + oRPC API server<br/>onRequest allowlist · CORS · helmet · CSRF · body limit<br/>rate limits · resolveContext · error mapping<br/>Web UI (003)"]
-        catalogApi["/v1 catalog API<br/>42 oRPC routes: 25 under /v1/blueprints, GET /v1/search/entities (003), GET /v1/scorecards (012),<br/>5 under /v1/scorecard-groups (013), 3 under /v1/views, 2 under /v1/appearance (047) and 5 under /v1/teams (053)"]
+        catalogApi["/v1 catalog API<br/>43 oRPC routes: 26 under /v1/blueprints, GET /v1/search/entities (003), GET /v1/scorecards (012),<br/>5 under /v1/scorecard-groups (013), 3 under /v1/views, 2 under /v1/appearance (047) and 5 under /v1/teams (053)"]
         healthApi["GET /healthz<br/>liveness only, unauthenticated"]
         authApi["Better Auth allowlisted routes<br/>/api/auth/* (deny by default)<br/>including public GET /api/auth/jwks"]
         tokenApi["POST /v1/auth/token<br/>machine credential exchange"]
@@ -632,7 +632,7 @@ flowchart TB
         workflowCallbackApi["Workflow report routes (006, 007)<br/>POST /v1/workflow-callbacks and /logs<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
         integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
         cerbosIntegrations["Cerbos sidecar of the integrations worker<br/>own container, loopback only"]
-        workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)"]
+        workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)<br/>works out the calculations of the entities with jq (011)"]
         cerbosWorkflows["Cerbos sidecar of the workflows worker<br/>own container, loopback only"]
         api ~~~ catalogApi
         catalogApi ~~~ healthApi
@@ -680,7 +680,7 @@ flowchart TB
     toolApis["Integration tool APIs<br/>Jira Cloud, Azure DevOps, Aikido, Escape"]
     kv(["Azure Key Vault (002/046, declared in 046, deployed in 049)<br/>external secret store, private endpoint only, RBAC<br/>values set by the operator, read by the workloads' secret references"])
     acr["Azure Container Registry (declared in 046, deployed in 049)<br/>Standard, Entra tokens only, admin user and anonymous pull off"]
-    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>catalog_scorecard (012) · catalog_scorecard_group (013)<br/>catalog_rule_result, _walk and _cursor (013)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
+    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>catalog_scorecard (012) · catalog_scorecard_group (013)<br/>catalog_rule_result, _walk and _cursor (013)<br/>catalog_entity_calculation and catalog_calculation_cursor (011)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
 
     user -->|"HTTPS (browser, session cookie)"| catalogApi
     user -->|"HTTPS (browser, sign-in, session, MFA; anonymous JWKS read)"| authApi
@@ -810,7 +810,7 @@ flowchart TB
         catalog["@tayzu/catalog (library)<br/>domain · persistence · service pipeline<br/>oRPC router + OpenAPI contract (in-process only)"]
         db["@tayzu/db<br/>pg pool · tenant transaction (app.tenant_id)<br/>migration runner · migrations"]
         obs["@tayzu/observability<br/>OTel test harness (in-memory exporters)<br/>SDK bootstrap helper for host apps"]
-        pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>catalog_scorecard (012) · catalog_scorecard_group (013)<br/>catalog_rule_result, _walk and _cursor (013)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
+        pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>catalog_scorecard (012) · catalog_scorecard_group (013)<br/>catalog_rule_result, _walk and _cursor (013)<br/>catalog_entity_calculation and catalog_calculation_cursor (011)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
         system ~~~ catalog
         catalog ~~~ db
         db ~~~ obs
@@ -857,7 +857,7 @@ flowchart TB
     cloudShell -->|"PostgreSQL wire protocol over TLS (operator path: creates the database, tayzu_migrator and the runtime roles, sets the role passwords)"| pg
 
     integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
-    workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)"]
+    workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)<br/>works out the calculations of the entities with jq (011)"]
     integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
     githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
     workflowsApi["Workflow routes (006)<br/>14 oRPC routes under /v1/workflows, /v1/workflow-runs, /v1/workflow-inputs, /v1/workflow-secrets and /v1/workflow-signing-key<br/>step-up to write a workflow or a secret, it cannot read a secret back"]
@@ -934,7 +934,7 @@ flowchart TB
     otelCollector["OpenTelemetry collector app tayzu-otel-collector (declared in 046, deployed in 049)<br/>contrib image pinned by digest, one replica, own identity<br/>environment-only OTLP ingress, redaction processors, persistent sending queue"]
     deployWorkflow(["Deployment workflow (046)<br/>GitHub Actions deploy.yml, inert until TAYZU_DEPLOY_ENABLED is set in 049<br/>plan, apply and release jobs, each in its own environment with the second human as reviewer"])
     operator(["Platform operator (human)<br/>starts the identity jobs, not an Administrator"])
-    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>catalog_scorecard (012) · catalog_scorecard_group (013)<br/>catalog_rule_result, _walk and _cursor (013)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
+    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>catalog_scorecard (012) · catalog_scorecard_group (013)<br/>catalog_rule_result, _walk and _cursor (013)<br/>catalog_entity_calculation and catalog_calculation_cursor (011)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
     kv(["Azure Key Vault (002/046, declared in 046, deployed in 049)<br/>external secret store, private endpoint only, RBAC<br/>values set by the operator, read by the workloads' secret references"])
     owner(["Tayzu owner (human)<br/>receives the alert email"])
     gsoc(["Visma GSOC channel<br/>security operations mailbox, receives the alert email"])
@@ -1065,7 +1065,7 @@ flowchart TB
     actionGroup -->|"SMTP (alert email to the Visma GSOC channel)"| gsoc
 
     integrationsWorker["Integrations worker (004)<br/>container app tayzu-integrations-worker, src/integrations-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>only where github_app_enabled is on"]
-    workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)"]
+    workflowsWorker["Workflows worker (006)<br/>container app tayzu-workflows-worker, src/workflows-worker.ts<br/>same image as the API, own identity, one replica, no ingress<br/>the only one that opens the secrets of the organizations<br/>hides them in what a job says (007)<br/>stores the results of the scorecards for a trigger (013)<br/>works out the calculations of the entities with jq (011)"]
     integrationsApi["Integration routes (004)<br/>8 oRPC routes under /v1/integrations<br/>administrators only, step-up to connect, change a mapping or disconnect"]
     githubWebhookApi["GitHub webhook (004)<br/>POST /v1/integrations/github/webhook<br/>public, HMAC signature over the raw body, per-address and per-installation budgets<br/>404 without the GitHub App"]
     workflowCallbackApi["Workflow report routes (006, 007)<br/>POST /v1/workflow-callbacks and /logs<br/>public, signed token for one node, per-address budget<br/>404 without the keys of the workflows"]
@@ -1129,7 +1129,7 @@ flowchart TB
     end
 
     operator(["Platform operator (human)<br/>starts the identity jobs, not an Administrator"])
-    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>catalog_scorecard (012) · catalog_scorecard_group (013)<br/>catalog_rule_result, _walk and _cursor (013)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
+    pg[("PostgreSQL 18<br/>catalog_blueprint · catalog_relation_definition<br/>catalog_entity · catalog_entity_relation<br/>catalog_change_event (append-only) · catalog_tenant_sequence<br/>catalog_blueprint_layout · catalog_saved_view · catalog_organization_appearance (047)<br/>catalog_scorecard (012) · catalog_scorecard_group (013)<br/>catalog_rule_result, _walk and _cursor (013)<br/>catalog_entity_calculation and catalog_calculation_cursor (011)<br/>integration · integration_run · integration_entity · integration_event (004)<br/>001: ephemeral test databases only<br/>046: Azure Database for PostgreSQL Flexible Server, private access only (declared in 046, deployed in 049)")]
     emailProvider(["Email relay (SMTP submission, TLS)<br/>vendor relay with EU processing, chosen in 049 (050)<br/>send-only credential per environment, sender domain only"])
     otelCollector["OpenTelemetry collector app tayzu-otel-collector (declared in 046, deployed in 049)<br/>contrib image pinned by digest, one replica, own identity<br/>environment-only OTLP ingress, redaction processors, persistent sending queue"]
     maintenanceWorkflow(["Maintenance workflow (045)<br/>GitHub Actions identity-maintenance<br/>.github/workflows/identity-maintenance.yml<br/>workflow_dispatch from master, environment with required reviewers"])
