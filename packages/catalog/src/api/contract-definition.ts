@@ -366,6 +366,8 @@ const permissionsOutputSchema = z.object({
     properties: z.array(z.string()).readonly(),
     relations: z.array(z.string()).readonly(),
   }),
+  /** Something is saved and nobody can read it: only administrators and moderators write. */
+  isUnreadable: z.literal(true).optional(),
 });
 
 /** `../service/blueprint-permissions-explain.ts`'s `ExplainPermissionsOutput`. */

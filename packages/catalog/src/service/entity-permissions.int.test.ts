@@ -666,6 +666,75 @@ describe('The lists of the properties (3.3)', () => {
     });
   });
 
+  describe('an empty relation of many, and none stored, are the same (6.3)', () => {
+    const DEPS = '/spec/relations/deps';
+    const TAGS = '/spec/properties/tags';
+    async function withDeps() {
+      const title = { en: 'Title' };
+      const tenant = await world.tenant({
+        properties: { tags: { type: 'array', items: { type: 'string' }, title } },
+        relations: { deps: { title, target: 'environment', many: true } },
+        permissions: {
+          entities: {
+            updateProperties: { tags: { teams: ['platform'] } },
+            updateRelations: { deps: { teams: ['platform'] } },
+          },
+        },
+      });
+      return { tenant, member: tenant.as(memberOf()), listed: tenant.as(memberOf('platform')) };
+    }
+    const sent = (note: string, ...deps: string[]) => ({
+      properties: { note },
+      relations: { deps },
+    });
+
+    it.each(['merge', 'replace'] as const)('to change it, with %s', async (mode) => {
+      const { tenant, member } = await withDeps();
+      await tenant.put('api', { properties: { note: 'old' } });
+      expect(await tenant.change(member, 'api', sent('new'), mode)).toEqual(DONE);
+      expect((await tenant.stored('api'))?.spec.properties).toMatchObject({ note: 'new' });
+      expect(await tenant.change(member, 'api', sent('new', 'prod'), mode)).toEqual(
+        refusedFor(DEPS),
+      );
+    });
+
+    it.each(['create', 'change'] as const)('to register it, with %s', async (write) => {
+      const { tenant, member } = await withDeps();
+      expect(await tenant[write](member, 'api', sent('new'))).toEqual(DONE);
+      expect(await tenant[write](member, 'other', sent('new', 'prod'))).toEqual(refusedFor(DEPS));
+    });
+
+    it('in the status', async () => {
+      const { tenant, member, listed } = await withDeps();
+      await tenant.put('api');
+      const observed = (health: string, ...deps: string[]) => ({
+        properties: { health },
+        relations: { deps },
+      });
+      expect(await tenant.observe(member, 'api', observed('good'))).toEqual(DONE);
+      expect(await tenant.observe(listed, 'api', observed('good', 'prod'))).toEqual(DONE);
+      expect(await tenant.observe(member, 'api', observed('good'))).toEqual(
+        refusedFor('/status/relations/deps'),
+      );
+    });
+
+    it('to take out the ones that it has is a change', async () => {
+      const { tenant, member, listed } = await withDeps();
+      await tenant.put('api', sent('old', 'prod'));
+      expect(await tenant.change(member, 'api', sent('new'))).toEqual(refusedFor(DEPS));
+      expect((await tenant.stored('api'))?.spec.properties).toMatchObject({ note: 'old' });
+      expect(await tenant.change(listed, 'api', sent('new'))).toEqual(DONE);
+    });
+
+    it('an empty property is a value', async () => {
+      const { tenant, member } = await withDeps();
+      await tenant.put('api');
+      const empty = { properties: { note: 'new', tags: [] } };
+      expect(await tenant.change(member, 'api', empty)).toEqual(refusedFor(TAGS));
+      expect(await tenant.create(member, 'other', empty)).toEqual(refusedFor(TAGS));
+    });
+  });
+
   it('who is only in the list of a relation cannot write the status', async () => {
     const tenant = await world.tenant({
       permissions: {

@@ -146,6 +146,8 @@ export function createPermissionsServer(
     /** What is saved. Without it, nothing was ever saved. */
     readonly permissions?: PermissionsDocument;
     readonly version?: number;
+    /** Something is saved, with `version`, and nobody can read it. */
+    readonly isUnreadable?: boolean;
     readonly workflows?: readonly WorkflowFixture[];
     /** The most workflows of a page. */
     readonly pageCap?: number;
@@ -155,11 +157,17 @@ export function createPermissionsServer(
 ) {
   const { pageCap = 25, workflows = [] } = options;
   let permissions = options.permissions ?? null;
-  let version = permissions === null ? null : (options.version ?? 1);
+  let isUnreadable = options.isUnreadable ?? false;
+  let version = permissions === null && !isUnreadable ? null : (options.version ?? 1);
   let explained = explanation();
 
   const current = (schema: Output | undefined): Response =>
-    answerWith(schema, { permissions, version, unknown: unknownIn(permissions) });
+    answerWith(schema, {
+      permissions,
+      version,
+      unknown: unknownIn(permissions),
+      ...(isUnreadable && { isUnreadable }),
+    });
 
   function set(body: Json): Response {
     if ((body['expectedVersion'] ?? null) !== version) {
@@ -167,6 +175,7 @@ export function createPermissionsServer(
     }
     permissions = body['permissions'] as PermissionsDocument;
     version = (version ?? 0) + 1;
+    isUnreadable = false;
     return current(catalogContract.blueprintPermissions.set['~orpc'].outputSchema);
   }
 

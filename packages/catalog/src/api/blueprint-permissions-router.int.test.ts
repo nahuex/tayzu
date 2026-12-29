@@ -124,6 +124,30 @@ describe('the permissions of a blueprint through the router (014 task 2.3)', () 
     expect(await get()).toEqual(second);
   });
 
+  it('blueprintPermissions.get says that nobody can read them (task 6.3)', async () => {
+    const context = await newAdmin();
+    await client.blueprintPermissions.set(
+      { blueprint: 'service', permissions: PERMISSIONS },
+      { context },
+    );
+    const owner = connectAsOwner(databaseUrl()).$client;
+    try {
+      await owner.query(
+        `update catalog_blueprint_permissions
+            set permissions = '{"entities":{"update":{"teams":"x"}}}' where tenant_id = $1`,
+        [context['tenantId']],
+      );
+    } finally {
+      await endQuietly(owner);
+    }
+    expect(await client.blueprintPermissions.get({ blueprint: 'service' }, { context })).toEqual({
+      permissions: null,
+      version: 1,
+      unknown: NOTHING_UNKNOWN,
+      isUnreadable: true,
+    });
+  });
+
   it('blueprintPermissions.explain is a POST, and it is not high risk (task 4.1)', async () => {
     const { paths } = (await generateOpenApiDocument(catalogContract)) as {
       paths?: Record<string, Record<string, Record<string, unknown>>>;

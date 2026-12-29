@@ -96,6 +96,7 @@ import {
   askToDelete,
   askToUpdate,
   changedNames,
+  changedRelations,
   decide,
   decidesAfterLocks,
   type EntityLists,
@@ -1076,7 +1077,7 @@ export function upsertEntityHandler({
                   validatedProperties,
                   input.spec?.properties,
                 ),
-                relations: changedNames(
+                relations: changedRelations(
                   currentSpecRelations,
                   relationValues,
                   input.spec?.relations,
@@ -1724,7 +1725,7 @@ export function createInternalEntityService(
         const entity = { blueprint: input.blueprint, identifier };
         const stored = await loadEntityAuthzAttributes({ ctx, client, input: entity, ownership });
         const bags = await loadEntityRelationBags(tx, ctx.tenantId, currentRow.id, relationDefs);
-        const relations = changedNames(bags.status, statusRelationValues, input.relations);
+        const relations = changedRelations(bags.status, statusRelationValues, input.relations);
         const changed = { scope: 'status', relations } as const;
         await decide(decision, askToUpdate(entity, stored ?? {}, lists, { changed }));
       }

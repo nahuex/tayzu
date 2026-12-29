@@ -9192,6 +9192,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "isUnreadable": {
+                      "const": true
+                    },
                     "permissions": {
                       "anyOf": [
                         {
@@ -9462,6 +9465,9 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "isUnreadable": {
+                      "const": true
+                    },
                     "permissions": {
                       "anyOf": [
                         {

@@ -85,12 +85,17 @@ function ActionRule(props: {
       {list === undefined ? (
         <p className="text-muted-foreground">{t(`permissions.action.${action}.general`)}</p>
       ) : (
-        <PermissionList
-          list={list}
-          gone={props.gone}
-          isForNew={action === 'register'}
-          onChange={props.onChange}
-        />
+        <>
+          {action === 'update' && (
+            <p className="text-muted-foreground">{t('permissions.action.update.listed')}</p>
+          )}
+          <PermissionList
+            list={list}
+            gone={props.gone}
+            isForNew={action === 'register'}
+            onChange={props.onChange}
+          />
+        </>
       )}
     </fieldset>
   );
@@ -246,6 +251,7 @@ function PermissionsEditor(
     text: textOf(listsOf(props.saved.permissions)),
     version: kept === undefined ? (props.saved.version ?? 0) : kept.version,
     unknown: props.saved.unknown,
+    isUnreadable: props.saved.isUnreadable,
   }));
   const [lists, setLists] = useState<Lists>(() =>
     kept === undefined ? listsOf(props.saved.permissions) : readLists(kept.text),
@@ -260,6 +266,7 @@ function PermissionsEditor(
       text: textOf(listsOf(saved.permissions)),
       version: saved.version ?? 0,
       unknown: saved.unknown,
+      isUnreadable: saved.isUnreadable,
     });
     setIsReturned(false);
   };
@@ -314,6 +321,11 @@ function PermissionsEditor(
         {isReturned && (
           <Alert role="status">
             <AlertDescription>{t('permissions.returned')}</AlertDescription>
+          </Alert>
+        )}
+        {base.isUnreadable && (
+          <Alert variant="destructive">
+            <AlertDescription>{t('permissions.unreadable')}</AlertDescription>
           </Alert>
         )}
         <div className="flex flex-col gap-4">

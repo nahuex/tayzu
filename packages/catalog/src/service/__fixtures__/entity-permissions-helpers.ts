@@ -98,6 +98,7 @@ export interface TenantOptions {
   readonly permissions?: unknown;
   /** Besides the ones that every service has. */
   readonly properties?: Json;
+  readonly relations?: Json;
 }
 
 export async function openPermissionsWorld() {
@@ -128,7 +129,7 @@ export async function openPermissionsWorld() {
   }
 
   /** The blueprints `service` and `environment`, with the teams and the environments. */
-  async function tenant({ permissions, properties = {} }: TenantOptions = {}) {
+  async function tenant({ permissions, properties = {}, relations = {} }: TenantOptions = {}) {
     const tenantId = randomTenantId();
     await bootstrapSystemBlueprints({ pool: app, authz }, tenantId);
     const as = (principal: AuthorizationPrincipal, actor: Partial<Actor> = {}): CatalogContext => ({
@@ -154,7 +155,7 @@ export async function openPermissionsWorld() {
       title,
       schema: { properties: { ...PROPERTIES, ...properties } },
       statusSchema: { properties: { health: text } },
-      relations: RELATIONS,
+      relations: { ...RELATIONS, ...relations },
     });
     if (permissions !== undefined) await permit(owner, tenantId, permissions);
 

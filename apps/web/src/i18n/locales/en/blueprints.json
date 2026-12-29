@@ -299,6 +299,7 @@
   "permissions": {
     "hint": "Who can write the entities of this blueprint. Administrators and its moderators always can, so they are not in the lists.",
     "loadError": "The permissions could not be loaded. Try again later.",
+    "unreadable": "What is saved cannot be read, so only administrators and moderators write here. Choose the lists again and save them.",
     "general": "The general rule",
     "listed": "Only who is in this list",
     "who": "Who can",
@@ -309,7 +310,8 @@
       },
       "update": {
         "title": "Change an entity",
-        "general": "Any member of the team that owns it. With no owner, any member."
+        "general": "Any member of the team that owns it. With no owner, any member.",
+        "listed": "This list does not let them give an entity to a team that is not theirs, nor take the one of another team, unless the owner has a list of its own."
       },
       "unregister": {
         "title": "Delete an entity",

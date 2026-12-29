@@ -56,6 +56,10 @@ const DRAFT_KEY = 'tayzu.blueprintDraft';
 const REAUTHORIZATION_URL = 'https://connect.visma.com/connect/authorize?client_id=tayzu&state=s1';
 const UNSAVED = 'These permissions are not saved yet.';
 const NOBODY = 'With nobody in the list, only administrators and moderators can.';
+const UNREADABLE =
+  'What is saved cannot be read, so only administrators and moderators write here. Choose the lists again and save them.';
+const OWNER_LIMIT =
+  'This list does not let them give an entity to a team that is not theirs, nor take the one of another team, unless the owner has a list of its own.';
 const GONE = 'does not exist any more: it gives nothing to anybody';
 const RETURNED = 'This is what you had chosen. It is not saved yet: press “Save permissions”.';
 const SAVED: PermissionsDocument = {
@@ -194,6 +198,22 @@ describe('The list of an action', () => {
 
     await chooseRule(user, ACTIONS.register, LISTED);
     expect(checkbox(ACTIONS.register, 'Any member')).not.toBeChecked();
+  });
+
+  it('to change says what it does not let them do with the owner', async () => {
+    await openPermissions(user, server);
+    expect(main().queryByText(OWNER_LIMIT)).not.toBeInTheDocument();
+
+    await chooseRule(user, ACTIONS.register, LISTED);
+    await chooseRule(user, ACTIONS.unregister, LISTED);
+    expect(main().queryByText(OWNER_LIMIT)).not.toBeInTheDocument();
+
+    await chooseRule(user, ACTIONS.update, LISTED);
+    expect(group(ACTIONS.update)).toHaveTextContent(OWNER_LIMIT);
+    expect(main().getAllByText(OWNER_LIMIT)).toHaveLength(1);
+
+    await chooseRule(user, ACTIONS.update, GENERAL);
+    expect(main().queryByText(OWNER_LIMIT)).not.toBeInTheDocument();
   });
 
   it('has the team that will own the entity only when it is registered', async () => {
@@ -462,6 +482,23 @@ describe('Saving', () => {
 
     await expectPermissionsSaved();
     expect(sent()).toStrictEqual([{ permissions: { entities: {} }, expectedVersion: 1 }]);
+  });
+
+  it('says that nobody can read what is saved, and saves over its version', async () => {
+    server = createPermissionsServer({ isUnreadable: true, version: 4 });
+    await openPermissions(user, server);
+    const alerts = main()
+      .queryAllByRole('alert')
+      .map(({ textContent }) => textContent);
+    expect(alerts).toEqual([expect.stringContaining(UNREADABLE)]);
+
+    await chooseRule(user, ACTIONS.register, LISTED);
+    await savePermissions(user);
+    await expectPermissionsSaved();
+    expect(sent()).toStrictEqual([
+      { permissions: { entities: { register: {} } }, expectedVersion: 4 },
+    ]);
+    expect(main().queryByText(UNREADABLE)).not.toBeInTheDocument();
   });
 
   it('is apart from saving the definition', async () => {

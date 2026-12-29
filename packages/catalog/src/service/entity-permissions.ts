@@ -182,6 +182,20 @@ export function changedNames(
   );
 }
 
+/** A relation with an empty list is the same as one without a value. */
+function withTargets(relations: object = {}): Readonly<Record<string, unknown>> {
+  return Object.fromEntries(
+    Object.entries(relations).filter(([, value]) => !Array.isArray(value) || value.length > 0),
+  );
+}
+
+/** {@link changedNames} of relations. */
+export const changedRelations = (
+  before: Readonly<Record<string, unknown>>,
+  after: Readonly<Record<string, unknown>>,
+  sent?: Readonly<Record<string, unknown>>,
+): string[] => changedNames(withTargets(before), withTargets(after), sent);
+
 /** One thing to ask, and the values that depend on it. None when it is the whole write. */
 export interface EntityQuestion {
   readonly declaration: AuthorizationDeclaration;
@@ -241,7 +255,11 @@ export function askToCreate(
     // It is about an entity that is locked already, and this one is not there yet.
     { ...next, locked: false },
     lists,
-    { scope: 'spec', properties: namesOf(sent.properties), relations: namesOf(sent.relations) },
+    {
+      scope: 'spec',
+      properties: namesOf(sent.properties),
+      relations: namesOf(withTargets(sent.relations)),
+    },
   );
   return [
     wholeWrite(entityCheck(entity, 'create', next, lists.ofAction('register'))),

@@ -42,7 +42,6 @@ import {
   readStored,
   recordListed,
   requireBlueprint,
-  requireStored,
   systemBlueprint,
 } from './permissions-access.js';
 import {
@@ -72,6 +71,11 @@ export interface PermissionsOutput {
   readonly permissions: PermissionsDocument | null;
   readonly version: number | null;
   readonly unknown: UnknownNames;
+  /**
+   * Something is saved and nobody can read it: `permissions` is `null`, and the general rules do not
+   * decide. With `version` an administrator saves them again.
+   */
+  readonly isUnreadable?: true;
 }
 
 export interface PermissionsDocument {
@@ -240,11 +244,16 @@ export function createBlueprintPermissionsService({
       const tx = drizzle(client);
       const blueprint = await requireBlueprint(tx, ctx.tenantId, input);
       const row = await selectPermissionsRow(tx, ctx.tenantId, blueprint.id);
+      const permissions = row === undefined ? NO_PERMISSIONS : readStored(row.permissions);
       return {
         output: {
-          permissions: (row?.permissions ?? null) as PermissionsDocument | null,
+          permissions:
+            permissions === undefined
+              ? null
+              : ((row?.permissions ?? null) as PermissionsDocument | null),
           version: row?.version ?? null,
-          unknown: await describe(tx, ctx, blueprint, requireStored(row)),
+          unknown: await describe(tx, ctx, blueprint, permissions ?? NO_PERMISSIONS),
+          ...(permissions === undefined && { isUnreadable: true }),
         },
       };
     },

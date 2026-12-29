@@ -38,7 +38,7 @@ lock everybody out. Only an administrator changes a **locked** entity, and no li
 - **The list of a property says who changes its value**, whoever can change the entity. It protects `tier`, and it also
   opens only `oncall` to somebody who can change nothing else.
 - **What counts is what changes.** A tool that sends the whole entity with the same value of `tier` is not refused. To take a
-  value out is to change it.
+  value out is to change it. For a relation, an empty list is the same as no value.
 - **To give an entity to another team** still needs the general rule on both sides, unless `ownerTeam` has its own list. If
   not, anybody could make an entity theirs and then change what is for its team.
 - To delete an entity and take it out of the ones that point to it changes their relations, so the list of each one counts.
@@ -50,6 +50,9 @@ refused when it is saved. If it is deleted later, the list stays, gives nothing 
 back with the same email, or a team with the same identifier, is in the list again.
 
 A service account is a member: it is in `roles`, and cannot be named yet. The blueprints of Tayzu, such as `_team`, have rules of their own and take no lists.
+
+If what is saved cannot be read, only administrators and moderators write there. The page says so, and to save again repairs it.
+A write waits 5 seconds at most for Cerbos, and then it fails and changes nothing.
 
 **Workflows and integrations** write as moderators of the blueprints that an administrator chose for them, so the lists do not stop them.
 The page names the workflows that write in the blueprint. Who can start each one is in

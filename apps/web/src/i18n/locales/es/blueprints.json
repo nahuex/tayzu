@@ -301,6 +301,7 @@
   "permissions": {
     "hint": "Quién puede escribir las entidades de este blueprint. Los administradores y sus moderadores siempre pueden, así que no están en las listas.",
     "loadError": "No se pudieron cargar los permisos. Inténtalo de nuevo más tarde.",
+    "unreadable": "Lo que está guardado no se puede leer, así que aquí solo escriben los administradores y los moderadores. Elige otra vez las listas y guárdalas.",
     "general": "La regla general",
     "listed": "Solo quien está en esta lista",
     "who": "Quién puede",
@@ -311,7 +312,8 @@
       },
       "update": {
         "title": "Cambiar una entidad",
-        "general": "Cualquier miembro del equipo dueño. Si no tiene dueño, cualquier miembro."
+        "general": "Cualquier miembro del equipo dueño. Si no tiene dueño, cualquier miembro.",
+        "listed": "Esta lista no les permite dar una entidad a un equipo que no es suyo ni quedarse con la de otro, a menos que el dueño tenga su propia lista."
       },
       "unregister": {
         "title": "Eliminar una entidad",

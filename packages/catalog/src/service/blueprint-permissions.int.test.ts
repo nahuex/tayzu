@@ -235,6 +235,31 @@ describe('The permissions of a blueprint (014 task 2.3; design D1, D5, D8)', () 
     expect(denied).toMatchObject([check, check]);
   });
 
+  it('the ones that nobody can read are told, and can be saved again (task 6.3)', async () => {
+    const { tenantId } = await newTenant();
+    await set(tenantId, registerBy('platform'));
+    await set(tenantId, registerBy('security'), 1);
+    expect(await get(tenantId)).not.toHaveProperty('isUnreadable');
+    await owner.execute(sql`
+      update catalog_blueprint_permissions
+      set permissions = '{"entities":{"update":{"teams":"x"}}}'::jsonb where tenant_id = ${tenantId}
+    `);
+
+    expect(await get(tenantId)).toEqual({
+      permissions: null,
+      version: 2,
+      unknown: NOTHING_UNKNOWN,
+      isUnreadable: true,
+    });
+    await expectCatalogErrorCode(set(tenantId, registerBy('platform')), 'CATALOG_VERSION_CONFLICT');
+
+    const saved = { permissions: registerBy('platform'), version: 3, unknown: NOTHING_UNKNOWN };
+    // What `set` answers has no prototype, on purpose.
+    const answer = structuredClone(await set(tenantId, registerBy('platform'), 2));
+    expect(answer).toStrictEqual(saved);
+    expect(await get(tenantId)).toStrictEqual(saved);
+  });
+
   describe('the version', () => {
     it('is a conflict when it is not the stored one', async () => {
       const { tenantId } = await newTenant();
