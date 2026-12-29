@@ -188,3 +188,37 @@ describe('NODE_ENV=test with a non-local database host (task 13.8, Q98)', () => 
     expect((error as Error).message).toContain('sslmode=verify-full');
   });
 });
+
+/** Task 4.3 of `060` (design D5): `EMBED_HOSTS` reaches the headers of the server. */
+describe('EMBED_HOSTS (060 task 4.3, D5)', () => {
+  afterEach(() => {
+    vi.mocked(createPool).mockClear();
+  });
+
+  it('gives the sites of the installation to the server', async () => {
+    const built = await createAppFromEnv(
+      env({ EMBED_HOSTS: 'wiki.example.com,Grafana.example.com' }),
+    );
+    try {
+      const { headers } = await built.app.inject({ method: 'GET', url: '/no-such-route' });
+      expect(headers['content-security-policy']).toMatch(
+        /(?:^|;)\s*frame-src https:\/\/wiki\.example\.com https:\/\/grafana\.example\.com(?:;|$)/,
+      );
+      expect(headers['cross-origin-embedder-policy']).toBeUndefined();
+    } finally {
+      await built.close();
+    }
+  });
+
+  it('a wrong value stops the start before any pool', async () => {
+    const error: unknown = await createAppFromEnv(
+      env({ EMBED_HOSTS: 'https://a.example.com' }),
+    ).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/^EMBED_HOSTS is malformed \(/);
+    expect(vi.mocked(createPool)).not.toHaveBeenCalled();
+  });
+});

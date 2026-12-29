@@ -37,7 +37,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
       the two languages.
 - [ ] 4.2 The tabs, with Markdown (D4). Verify: with and without a value, a link to the tab, and one that is read when it is
       opened.
-- [ ] 4.3 `EMBED_HOSTS` and the headers (D5). Verify: without it the headers of today, with it the exact ones, and each wrong
+- [x] 4.3 `EMBED_HOSTS` and the headers (D5). Verify: without it the headers of today, with it the exact ones, and each wrong
       value stops the start.
 - [ ] 4.4 The page of another site (D5). Verify: `sandbox`, a site that is not in the list, `https://good@bad`, a port, `http`, and
       the link.

@@ -2738,3 +2738,111 @@ describe('What each process receives (006 task 10.1)', () => {
     },
   );
 });
+
+/** Task 4.3 of `060` (design D5): the sites whose pages can be shown inside of an entity. */
+describe('EMBED_HOSTS (060 task 4.3, D5)', () => {
+  const MARKER = 'embed-marker-q7zk';
+  const GOOD = `${MARKER}.example.com`;
+  const names = (count: number): string[] =>
+    Array.from({ length: count }, (_, index) => `site-${String(index)}.example.com`);
+
+  function expectRefused(overrides: Record<string, string | undefined>): void {
+    const { message } = thrown(() => loadConfig(env(overrides)));
+    expect(message).toMatch(/^EMBED_HOSTS is malformed \(.+\)\.?$/);
+    expect(message).not.toContain(MARKER);
+  }
+
+  it.each([undefined, ''])('is an empty list for %j', (value) => {
+    expect(loadConfig(env({ EMBED_HOSTS: value })).embedHosts).toEqual([]);
+  });
+
+  it.each([
+    ['one name', 'grafana.example.com', ['grafana.example.com']],
+    [
+      'several names, trimmed and in their order',
+      ' wiki.example.com , grafana.example.com ',
+      ['wiki.example.com', 'grafana.example.com'],
+    ],
+    ['an upper-case name, lower-cased', 'Grafana.EXAMPLE.com', ['grafana.example.com']],
+    [
+      'a repeated name, once',
+      'grafana.example.com,wiki.example.com,GRAFANA.example.com',
+      ['grafana.example.com', 'wiki.example.com'],
+    ],
+    ['digits and hyphens', 'g-1.2nd.example.com', ['g-1.2nd.example.com']],
+    ['a punycode name', 'xn--grfana-ota.example.com', ['xn--grfana-ota.example.com']],
+  ])('accepts %s', (_label, value, expected) => {
+    expect(loadConfig(env({ EMBED_HOSTS: value })).embedHosts).toEqual(expected);
+  });
+
+  it('accepts 20 names and refuses 21', () => {
+    expect(loadConfig(env({ EMBED_HOSTS: names(20).join(',') })).embedHosts).toEqual(names(20));
+    expectRefused({ EMBED_HOSTS: names(21).join(',') });
+  });
+
+  describe.each([
+    ['https', `https://${GOOD}`],
+    ['http', `http://${GOOD}`],
+    ['no scheme but slashes', `//${GOOD}`],
+    ['a port', `${GOOD}:8443`],
+    ['the default port', `${GOOD}:443`],
+    ['a path', `${GOOD}/d/1`],
+    ['only a slash', `${GOOD}/`],
+    ['a query', `${GOOD}?a=1`],
+    ['a fragment', `${GOOD}#a`],
+    ['a user', `good@${GOOD}`],
+    ['a wildcard label', `*.${GOOD}`],
+    ['only a wildcard', '*'],
+    ['a trailing dot', `${GOOD}.`],
+    ['a leading dot', `.${GOOD}`],
+    ['an empty label', `${MARKER}..example.com`],
+    ['localhost', 'localhost'],
+    ['a name with no dot', MARKER],
+    ['an IPv4 address', '10.1.2.3'],
+    ['a short IPv4 address', '127.1'],
+    ['an IPv4 address in hexadecimal', '0x7f.0.0.1'],
+    ['an IPv6 address', '2001:db8::1'],
+    ['an IPv6 address in brackets', '[2001:db8::1]'],
+    ['a space inside', `${GOOD} other.example.com`],
+    ['a line break inside', `${GOOD}\nother.example.com`],
+    ['another directive', `${GOOD}; script-src *`],
+    ['a keyword of the policy', "'self'"],
+    ['an underscore', `a_b.${GOOD}`],
+    ['a letter that is not ASCII', `gráfana.${GOOD}`],
+    ['a label that starts with a hyphen', `-a.${GOOD}`],
+    ['a label that ends with a hyphen', `a-.${GOOD}`],
+    ['a label of 64 characters', `${'a'.repeat(64)}.${GOOD}`],
+    ['a name of more than 253 characters', `${'a.'.repeat(120)}${GOOD}`],
+  ])('with %s', (_label, value) => {
+    it.each(['test', 'production'])('stops the start (NODE_ENV=%s)', (nodeEnv) => {
+      const base = {
+        NODE_ENV: nodeEnv,
+        EMAIL_PROVIDER: 'none',
+        BETTER_AUTH_URL: 'https://app.tayzu.test',
+      };
+      // The rest of the configuration is valid, so only this value is at fault.
+      expect(() => loadConfig(env(base))).not.toThrow();
+      expectRefused({ ...base, EMBED_HOSTS: value });
+      // A good name before it does not save it.
+      expectRefused({ ...base, EMBED_HOSTS: `${GOOD},${value}` });
+    });
+  });
+
+  it.each([
+    ['the host of an allowed origin', `${MARKER}-app.example.com`],
+    ['the host of another allowed origin', `${MARKER}-second.example.com`],
+    ['the host of an allowed origin with a port', `${MARKER}-port.example.com`],
+    ['the host of Tayzu in upper case', `${MARKER}-app.example.com`.toUpperCase()],
+  ])('refuses %s', (_label, value) => {
+    const own = `https://${MARKER}-app.example.com`;
+    const overrides = {
+      ALLOWED_ORIGINS: `${own},https://${MARKER}-second.example.com,https://${MARKER}-port.example.com:8443`,
+      BETTER_AUTH_URL: own,
+      INVITATION_LINK_BASE_URL: own,
+      PASSWORD_RESET_LINK_BASE_URL: own,
+    };
+    expect(() => loadConfig(env(overrides))).not.toThrow();
+    expectRefused({ ...overrides, EMBED_HOSTS: value });
+    expectRefused({ ...overrides, EMBED_HOSTS: `grafana.example.com,${value}` });
+  });
+});

@@ -335,7 +335,43 @@ describe('GET /v1/me: the shell view of its own session (003 task 3.9, design D8
       signInMethod: 'password',
       mfa: { enrolled: false },
       gate: 'none',
+      // 060 D5: an installation that names no site.
+      embedHosts: [],
     });
+  }, 60_000);
+
+  it('the sites of the installation are told after the sign-in, in their order (060 task 4.3, D5)', async () => {
+    const embedHosts = ['wiki.example.com', 'grafana.example.com'];
+    const organization = await newOrganization();
+    const member = await newPerson(organization);
+    const cookie = await signIn(member.email);
+    const plain = (await me({ cookie })).json<MeBody>();
+    // Same secret and database, so the session is valid in both.
+    const withSites = await createApp({
+      ...pools,
+      authSecret: TEST_SECRET,
+      cerbosAddress: 'localhost:3593',
+      allowedOrigins: [ORIGIN],
+      embedHosts,
+    });
+    try {
+      const ask = (headers: Record<string, string>) =>
+        withSites.app.inject({
+          method: 'GET',
+          url: ME_PATH,
+          headers: { 'x-forwarded-for': randomIp(), ...headers },
+        });
+
+      const signedIn = await ask({ cookie });
+      expect(signedIn.statusCode, signedIn.body).toBe(200);
+      expect(signedIn.json()).toEqual({ ...plain, embedHosts });
+
+      const anonymous = await ask({});
+      expect(anonymous.statusCode).toBe(401);
+      expect(anonymous.json()).toEqual(await anonymousReference());
+    } finally {
+      await withSites.close();
+    }
   }, 60_000);
 
   it('the answer to a valid session carries Cache-Control: no-store', async () => {
