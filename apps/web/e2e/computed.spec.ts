@@ -8,10 +8,10 @@
  * so a change is the request that the page can send. How a value looks while it is being worked out
  * is in the tests of the components, because here the worker can be faster than the page.
  */
-import AxeBuilder from '@axe-core/playwright';
 import type { Locator, Page } from '@playwright/test';
 
-import { THEMES, entityApiPath, entityPath, expectTheme } from './fixtures/app-tour.js';
+import { expectAccessible } from './fixtures/accessible.js';
+import { entityApiPath, entityPath } from './fixtures/app-tour.js';
 import { apiPost, apiPut } from './fixtures/browser-api.js';
 import {
   activeViewId,
@@ -22,14 +22,13 @@ import {
   openTable,
   tablePath,
 } from './fixtures/customization.js';
-import { checkBothWidths, firstCells, openLink } from './fixtures/filter.js';
+import { firstCells, openLink } from './fixtures/filter.js';
 import { cellOf } from './fixtures/scorecards.js';
 import { expect, test, type SeedBlueprint, type SeedEntity } from './fixtures/test.js';
 import { createBlueprint, uniqueName } from './fixtures/workflows.js';
 
 test.use({ locale: 'en-US', signInBudget: 2 });
 
-const WCAG_22_A_AA = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'];
 const COMPUTED_TITLES = ['Domain name', 'Docs', 'Open incidents'];
 /** The worker looks every 2 seconds, and the page asks every 3. */
 const WORKED_OUT = { timeout: 60_000 };
@@ -135,32 +134,6 @@ async function markDocument(page: Page): Promise<void> {
 
 async function expectSameDocument(page: Page): Promise<void> {
   expect(await page.evaluate('window.isSameDocument'), 'the page was not loaded again').toBe(true);
-}
-
-/** axe with the WCAG 2.2 A and AA tags, in both themes and at both widths, with `shown` on screen. */
-async function expectAccessible(page: Page, label: string, shown: Locator): Promise<void> {
-  const check = async (stop: string): Promise<void> => {
-    for (const theme of THEMES) {
-      await page.emulateMedia({ colorScheme: theme });
-      await expectTheme(page, theme);
-      // The final colors, not the ones on the way.
-      await expect
-        .poll(() =>
-          page.evaluate(
-            `document.getAnimations().every(({ playState, effect }) => playState !== 'running' ||
-              effect?.getComputedTiming().iterations === Infinity)`,
-          ),
-        )
-        .toBe(true);
-      const { violations } = await new AxeBuilder({ page }).withTags(WCAG_22_A_AA).analyze();
-      const found = violations.map(({ id, nodes }) => ({
-        rule: id,
-        nodes: nodes.map(({ target }) => target.map(String).join(' ')),
-      }));
-      expect.soft(found, `no WCAG 2.2 A or AA violation: ${stop}, ${theme} theme`).toEqual([]);
-    }
-  };
-  await checkBothWidths(page, label, check, shown);
 }
 
 test('A member shows the columns of the values that Tayzu works out, filters by an aggregation, and a view keeps both', async ({
