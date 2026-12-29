@@ -11,6 +11,7 @@ import type {
   RunWithVersionRow,
 } from '../persistence/runs-repository.js';
 import type { TriggerType, WorkflowRow } from '../persistence/workflows-repository.js';
+import { graphOf, type RunGraph } from './run-graph.js';
 import type { RetryPlan } from './run-retry.js';
 import type { ManualTrigger } from './workflow-operation.js';
 
@@ -133,6 +134,8 @@ export interface RunDetail extends RunSummary {
   readonly retry: RetryPlan | null;
   /** Every try of each one, in the order in which they started. */
   readonly nodes: NodeRunOutput[];
+  /** Of the version that it runs. Null for one that this version of Tayzu cannot read. */
+  readonly graph: RunGraph | null;
 }
 
 /** What a stored definition is known to have, without checking it again. */
@@ -284,6 +287,7 @@ export function toRunDetail(
     cancelledBy: canceller && toNamed(canceller, names),
     canCancel,
     retry,
+    graph: graphOf(run.definition, run.trigger),
     nodes: nodeRuns.flatMap((row) => {
       const node = nodeOf.get(row.node);
       if (node === undefined) return [];

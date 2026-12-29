@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { useMe } from '../app/use-me.js';
 import { currentLocale } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
+import { stateOf } from '../workflow-graph/run-graph.js';
 
 import type { NodeRun, RunSummary, WorkflowSummary } from './workflow-queries.js';
 
@@ -33,11 +34,11 @@ const WAITS_FOR: Readonly<Partial<Record<NodeRun['type'], 'answer' | 'run'>>> = 
 
 export function useStepState(): (step: NodeRun) => string {
   const { t } = useTranslation('workflows');
-  return ({ state, type }) => {
-    const waitsFor = WAITS_FOR[type];
-    return state === 'waiting' && waitsFor !== undefined
+  return (step) => {
+    const waitsFor = WAITS_FOR[step.type];
+    return step.state === 'waiting' && waitsFor !== undefined
       ? t(`step.waitsFor.${waitsFor}`)
-      : t(`step.state.${state}`);
+      : t(`step.state.${stateOf(step)}`);
   };
 }
 

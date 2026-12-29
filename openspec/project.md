@@ -423,6 +423,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `055-workflow-approvals-and-composition` | Workflow approvals and composition: the node that waits for a person's approval, workflows that call others, the trigger for the end of a run, and launch permissions that depend on data (decision D21) | 004, 006 |
 | `056-integration-and-expression-throughput` | Throughput of the integrations and the expressions: writing and authorizing in batches, skipping early what did not change, grouping the calls to jq and keeping it loaded, and a fixed measurement in CI (decision D22) | 004, 006 |
 | `057-scorecard-deadlines` | Deadlines of the rules of a scorecard: how many days there are to repair one, reminders, what is late, and exceptions with an approval (decision D23) | 011, 013 |
+| `058-workflow-test-runs` | Testing a workflow before it is published: a run of a draft, with invented results for some of its steps, and one step with the ones before it (decision D24) | 008 |
 
 **Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27, 2026-11-30 and 2026-12-21):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
@@ -587,3 +588,6 @@ dependency chain, not its position in the table.
 - **D23. The deadlines of scorecards get their own change: approved (2026-12-28, `013` Q2).** In Port they are
   a recipe over timer properties, which are in `011`. `013` keeps the groups and the trigger on the result of
   a rule, and stores since when each rule is not passed; `057-scorecard-deadlines` runs after `011`.
+- **D24. Testing a draft gets its own change: approved (2026-12-28, `008` Q1).** It is a run of a definition that
+  nobody published, with its own permissions, storage and metrics. `008` has the canvas and the graph of a run;
+  `058-workflow-test-runs` runs after it, when it is prioritized.

@@ -16,12 +16,22 @@ import { Field } from '../catalog/field.js';
 import { BackLink } from '../settings/back-link.js';
 import { FailureAlert } from '../settings/failure-alert.js';
 import { failureKey } from '../settings/failure-key.js';
+import type { CanvasConnection, CanvasStep } from '../workflow-graph/canvas.js';
+import { LazyCanvas } from '../workflow-graph/lazy-canvas.js';
+import { type RunGraph, runGraphOf, type StepState } from '../workflow-graph/run-graph.js';
+import { useStepWords } from '../workflow-graph/step-words.js';
 
 import { JsonDetails } from './json-details.js';
 import { RunActions } from './run-actions.js';
-import { RunStep } from './run-step.js';
+import { RunStep, RunStepNotStarted } from './run-step.js';
 import { StateBadge } from './state-badge.js';
-import { useDateText, usePersonName, useReasonText, useStarterText } from './workflow-labels.js';
+import {
+  useDateText,
+  usePersonName,
+  useReasonText,
+  useStarterText,
+  useStepState,
+} from './workflow-labels.js';
 import { hasEnded, runQuery, type NodeRun, type RunDetail } from './workflow-queries.js';
 
 function RunFailure({ run }: { readonly run: RunDetail }): React.JSX.Element | null {
@@ -113,26 +123,95 @@ const lastTries = (nodes: readonly NodeRun[]): readonly NodeRun[] =>
     nodes.every((other) => other.node !== node || other.attempt <= attempt),
   );
 
+/** How it went, as the canvas draws it. */
+function RunDrawing(props: {
+  readonly run: RunDetail;
+  readonly graph: RunGraph;
+  readonly onOpen: (step: string) => void;
+}): React.JSX.Element {
+  const { run, graph } = props;
+  const { t } = useTranslation('workflows');
+  const stateText = useStepState();
+  const { fallbackText } = useStepWords();
+  const tries = lastTries(run.nodes);
+  const steps = graph.steps.map(({ identifier, title, state }): CanvasStep => {
+    const last = tries.find(({ node }) => node === identifier);
+    const own = graph.connections.filter(({ source }) => source === identifier);
+    return {
+      identifier,
+      title,
+      detail: last === undefined ? t(`step.state.${state}`) : stateText(last),
+      ways: own.map(wayOfRun),
+      isStart: identifier === run.trigger,
+      look: LOOKS[state],
+    };
+  });
+  const connections = graph.connections.map((connection): CanvasConnection => {
+    const source = graph.steps.find(({ identifier }) => identifier === connection.source);
+    return {
+      ...connection,
+      by: wayOfRun(connection),
+      label: connection.fallback ? fallbackText(source?.type) : connection.label,
+      isFaded: !connection.isFollowed,
+    };
+  });
+  return <LazyCanvas steps={steps} connections={connections} onOpen={props.onOpen} />;
+}
+
+const LOOKS: Readonly<Partial<Record<StepState, CanvasStep['look']>>> = {
+  failed: 'error',
+  notDone: 'faded',
+  notStarted: 'faded',
+  started: 'active',
+  waiting: 'active',
+};
+
+/** Each connection has its own place to go out, also two of the same way. */
+const wayOfRun = ({ index }: { readonly index: number }) => ({ outlet: String(index) });
+
 function RunSteps({ run }: { readonly run: RunDetail }): React.JSX.Element {
   const { t } = useTranslation('workflows');
   const headingId = useId();
+  const items = useRef(new Map<string, HTMLLIElement>());
+  const graph = runGraphOf(run);
+  const notStarted =
+    graph?.steps.filter(({ state }) => state === 'notDone' || state === 'notStarted') ?? [];
+  const keep = (step: string) => (item: HTMLLIElement | null) => {
+    if (item === null) items.current.delete(step);
+    else items.current.set(step, item);
+  };
   return (
     <section className="flex flex-col gap-4">
       <h2 id={headingId} className="text-lg font-semibold">
         {t('run.steps')}
       </h2>
-      {run.nodes.length === 0 ? (
+      {graph === undefined ? (
+        <p className="text-sm text-muted-foreground">{t('graph.cannotShow')}</p>
+      ) : (
+        <RunDrawing
+          run={run}
+          graph={graph}
+          onOpen={(step) => {
+            items.current.get(step)?.focus();
+          }}
+        />
+      )}
+      {run.nodes.length + notStarted.length === 0 ? (
         <p className="text-sm text-muted-foreground">{t('run.noSteps')}</p>
       ) : (
         <ol aria-labelledby={headingId} className="flex flex-col divide-y rounded-lg border">
           {lastTries(run.nodes).map((step) => (
             <RunStep
               key={step.node}
+              ref={keep(step.node)}
               step={step}
               earlier={run.nodes.filter((one) => one.node === step.node && one !== step)}
               run={run.id}
               isActive={!hasEnded(run)}
             />
+          ))}
+          {notStarted.map((step) => (
+            <RunStepNotStarted key={step.identifier} ref={keep(step.identifier)} step={step} />
           ))}
         </ol>
       )}

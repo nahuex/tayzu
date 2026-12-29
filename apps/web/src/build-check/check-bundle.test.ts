@@ -13,7 +13,8 @@
  *   | 'external-origin'  // index.html references an http: or https: origin
  *   | 'initial-js-size' // the initial JavaScript exceeds 350 kB gzip
  *   | 'icon-chunk'      // the icon library is not a chunk of its own, loaded on demand
- *   | 'icon-chunk-size'; // the icon chunk exceeds 20 kB gzip
+ *   | 'icon-chunk-size'  // the icon chunk exceeds 20 kB gzip
+ *   | 'canvas-chunk' | 'canvas-chunk-size'; // the same, for the canvas and 120 kB gzip
  *
  * export interface BundleViolation {
  *   rule: BundleRule;
@@ -117,6 +118,8 @@ const ENTRY_CHUNK = 'assets/index-C1eanAaa.js';
 const PRELOADED_CHUNK = 'assets/vendor-C1eanBbb.js';
 const LAZY_CHUNK = 'assets/route-C1eanDdd.js';
 const ICON_CHUNK = 'assets/icon-map-C1eanEee.js';
+/** The name of the dynamic import of `src/workflow-graph/canvas.tsx` (008 design D7). */
+const CANVAS_CHUNK = 'assets/canvas-C2fbnFff.js';
 
 /** Comfortably above 350 kB gzip, whether a kB is 1000 or 1024 bytes. */
 const OVER_BUDGET_RANDOM_BYTES = 600_000;
@@ -128,6 +131,9 @@ const BUDGET_UPPER_BOUND_BYTES = 350 * 1024;
 /** Just above 20 kB gzip, whether a kB is 1000 or 1024 bytes, and just below it. */
 const ICONS_OVER_BUDGET_RANDOM_BYTES = 22_000;
 const ICONS_UNDER_BUDGET_RANDOM_BYTES = 18_500;
+/** The same, for 120 kB. */
+const CANVAS_OVER_BUDGET_RANDOM_BYTES = 125_000;
+const CANVAS_UNDER_BUDGET_RANDOM_BYTES = 116_000;
 
 const tempRoots: string[] = [];
 
@@ -332,42 +338,61 @@ describe('checkBundle', () => {
     });
   });
 
-  describe('the icon chunk (20 kB gzip)', () => {
-    it('fails when the icons are not in a chunk of their own', async () => {
+  describe.each([
+    {
+      name: 'the icon chunk (20 kB gzip)',
+      rule: 'icon-chunk',
+      chunk: ICON_CHUNK,
+      over: ICONS_OVER_BUDGET_RANDOM_BYTES,
+      overRange: [20 * 1024, 25_000],
+      under: ICONS_UNDER_BUDGET_RANDOM_BYTES,
+      underRange: [17_500, 20_000],
+    },
+    {
+      name: 'the canvas chunk (120 kB gzip)',
+      rule: 'canvas-chunk',
+      chunk: CANVAS_CHUNK,
+      over: CANVAS_OVER_BUDGET_RANDOM_BYTES,
+      overRange: [120 * 1024, 130_000],
+      under: CANVAS_UNDER_BUDGET_RANDOM_BYTES,
+      underRange: [112_000, 120_000],
+    },
+  ] as const)('$name', ({ rule, chunk, over, overRange, under, underRange }) => {
+    it('fails when it is not a chunk of its own', async () => {
       const tree = await materialize();
-      await rm(join(tree.distDir, ICON_CHUNK));
+      await rm(join(tree.distDir, chunk));
 
-      expectOnlyRule(await check(tree), 'icon-chunk');
+      expectOnlyRule(await check(tree), rule);
     });
 
     it.each([
-      ['preloads', `<link rel="modulepreload" crossorigin href="/${ICON_CHUNK}" />`],
-      ['loads', `<script type="module" crossorigin src="/${ICON_CHUNK}"></script>`],
+      ['preloads', `<link rel="modulepreload" crossorigin href="/${chunk}" />`],
+      ['loads', `<script type="module" crossorigin src="/${chunk}"></script>`],
     ])('fails when index.html %s it', async (_verb, element) => {
       const tree = await materialize();
       const indexPath = join(tree.distDir, 'index.html');
       const html = await readFile(indexPath, 'utf8');
       await writeFile(indexPath, html.replace('</head>', `${element}\n  </head>`));
 
-      expectOnlyRule(await check(tree), 'icon-chunk');
+      expectOnlyRule(await check(tree), rule);
     });
 
     it('fails when it exceeds its budget', async () => {
       const tree = await materialize();
-      const icons = incompressibleModule(ICONS_OVER_BUDGET_RANDOM_BYTES);
-      expect(gzipSize(icons)).toBeGreaterThan(20 * 1024);
-      expect(gzipSize(icons)).toBeLessThan(25_000);
-      await writeFile(join(tree.distDir, ICON_CHUNK), icons);
+      const content = incompressibleModule(over);
+      expect(gzipSize(content)).toBeGreaterThan(overRange[0]);
+      expect(gzipSize(content)).toBeLessThan(overRange[1]);
+      await writeFile(join(tree.distDir, chunk), content);
 
-      expectOnlyRule(await check(tree), 'icon-chunk-size', ICON_CHUNK);
+      expectOnlyRule(await check(tree), `${rule}-size`, chunk);
     });
 
     it('passes when it is under its budget', async () => {
       const tree = await materialize();
-      const icons = incompressibleModule(ICONS_UNDER_BUDGET_RANDOM_BYTES);
-      expect(gzipSize(icons)).toBeGreaterThan(17_500);
-      expect(gzipSize(icons)).toBeLessThan(20_000);
-      await writeFile(join(tree.distDir, ICON_CHUNK), icons);
+      const content = incompressibleModule(under);
+      expect(gzipSize(content)).toBeGreaterThan(underRange[0]);
+      expect(gzipSize(content)).toBeLessThan(underRange[1]);
+      await writeFile(join(tree.distDir, chunk), content);
 
       expectPass(await check(tree));
     });

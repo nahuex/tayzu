@@ -14,6 +14,7 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@dagrejs/dagre": "3.1.5",
     "@hookform/resolvers": "7.0.2",
     "@orpc/client": "1.15.4",
     "@orpc/openapi-client": "1.15.4",
@@ -31,6 +32,7 @@
     "@tayzu/catalog": "workspace:*",
     "@tayzu/integrations": "workspace:*",
     "@tayzu/workflows": "workspace:*",
+    "@xyflow/react": "13.1.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
     "cmdk": "1.1.1",

@@ -64,5 +64,5 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 - [x] 8.1 The documents: an ADR on trying again, the guide of the operations, the webhooks with the lines and
       `webhook-id`, the attack surfaces and the diagram. Verify: markdownlint.
-- [ ] 8.2 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
-- [ ] 8.3 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
+- [x] 8.2 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
+- [x] 8.3 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.

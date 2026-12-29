@@ -1,7 +1,8 @@
 /**
  * The definition of a workflow, on its page and on `/new-workflow` (006 task 11.3, design D12 and
  * D14; delta spec catalog-ui-core, "A definition with an error"). It is a text area with JSON, sent
- * with the version that the text started from, as the mapping of 004.
+ * with the version that the text started from, as the mapping of 004. Since 008 it is in the tab "JSON",
+ * and `workflow-editor.test.tsx` has the tab "Steps".
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent, { type UserEvent } from '@testing-library/user-event';
@@ -45,6 +46,7 @@ async function open(
   server = createWorkflowsServer(options);
   const app = await renderCatalogApp(path, server);
   await screen.findByRole('main');
+  await userEvent.click(await main().findByRole('tab', { name: 'JSON' }));
   await main().findByRole('textbox', { name: /definition/i });
   return app;
 }
@@ -317,16 +319,16 @@ describe('deleting', () => {
 });
 
 describe('a new workflow', () => {
-  it('starts from an example that can be launched, and goes to its page', async () => {
+  it('starts from a form that can be launched, and goes to its page', async () => {
     const user = userEvent.setup();
     const { history } = await open({ workflows: [], verified: false }, NEW_PATH);
     const example = JSON.parse(textArea().value) as {
       readonly identifier: string;
       readonly nodes: readonly { readonly config: Readonly<Record<string, unknown>> }[];
     };
-    expect(example.nodes.map(({ config }) => config['type'])).toEqual([
-      'SELF_SERVE_TRIGGER',
-      'UPSERT_ENTITY',
+    expect(example).toMatchObject({ identifier: 'new-workflow', title: 'New workflow' });
+    expect(example.nodes).toMatchObject([
+      { identifier: 'form', config: { type: 'SELF_SERVE_TRIGGER' } },
     ]);
     // A trigger is published unless it says that it is not.
     expect(example.nodes[0]?.config['published']).not.toBe(false);

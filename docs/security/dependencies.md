@@ -564,49 +564,51 @@ Rows marked _planned_ are not installed yet. They carry the version design D3
 pins and are re-checked (license, install scripts, lockfile diff, SBOM and
 audit) by the task that installs them, which then drops the mark.
 
-| Package                                                      | Version  | License    | Kind           | Added by |
-| ------------------------------------------------------------ | -------- | ---------- | -------------- | -------- |
-| `react`, `react-dom`                                         | 19.3.1   | MIT        | runtime        | 2.1      |
-| `@tanstack/react-query`                                      | 5.106.0  | MIT        | runtime        | 2.1      |
-| `@tanstack/react-router`                                     | 1.170.46 | MIT        | runtime        | 2.1      |
-| `zustand`                                                    | 5.0.16   | MIT        | runtime        | 2.1      |
-| `react-hook-form`                                            | 7.91.0   | MIT        | runtime        | 2.1      |
-| `@hookform/resolvers`                                        | 7.0.2    | MIT        | runtime        | 2.1      |
-| `yaml`                                                       | 2.9.1    | ISC        | runtime        | `004` D3 |
-| `zod`                                                        | 4.6.7    | MIT        | runtime        | 2.1      |
-| `i18next`                                                    | 26.7.1   | MIT        | runtime        | 2.1      |
-| `react-i18next`                                              | 17.1.12  | MIT        | runtime        | 2.1      |
-| `@orpc/client`, `@orpc/openapi-client`                       | 1.15.4   | MIT        | runtime        | 2.1      |
-| `@radix-ui/react-dialog`, `-popover`                         | 1.3.1    | MIT        | runtime        | 2.1      |
-| `@radix-ui/react-dropdown-menu`                              | 2.2.1    | MIT        | runtime        | 2.1      |
-| `@radix-ui/react-tabs`                                       | 1.2.1    | MIT        | runtime        | 2.1      |
-| `@radix-ui/react-select`                                     | 2.4.1    | MIT        | runtime        | 2.1      |
-| `@radix-ui/react-label`                                      | 2.1.17   | MIT        | runtime        | 2.1      |
-| `@radix-ui/react-slot`                                       | 1.5.0    | MIT        | runtime        | 2.1      |
-| `@radix-ui/react-tooltip`                                    | 1.4.1    | MIT        | runtime        | 2.1      |
-| `@radix-ui/react-separator`                                  | 1.2.0    | MIT        | runtime        | 2.1      |
-| `class-variance-authority`                                   | 0.7.1    | Apache-2.0 | runtime        | 2.1      |
-| `clsx`                                                       | 2.1.1    | MIT        | runtime        | 2.1      |
-| `tailwind-merge`                                             | 3.7.0    | MIT        | runtime        | 2.1      |
-| `lucide-react`                                               | 1.68.0   | ISC        | runtime        | 2.1      |
-| `cmdk`                                                       | 1.1.1    | MIT        | runtime        | 2.1      |
-| `react-markdown`                                             | 10.1.0   | MIT        | runtime        | 2.1      |
-| `qrcode.react`                                               | 4.2.0    | ISC        | runtime        | 2.1      |
-| `get-nonce`                                                  | 1.0.1    | MIT        | runtime        | 2.1      |
-| `tailwindcss`, `@tailwindcss/vite`                           | 4.3.4    | MIT        | build          | 2.1      |
-| `tw-animate-css`                                             | 1.4.0    | MIT        | build          | 2.1      |
-| `@vitejs/plugin-react`                                       | 6.2.1    | MIT        | build          | 2.1      |
-| `@types/react`, `@types/react-dom`                           | 19.3.0   | MIT        | build          | 2.1      |
-| `eslint-plugin-react-hooks` (root)                           | 7.1.1    | MIT        | lint           | 2.3      |
-| `eslint-plugin-jsx-a11y` (root)                              | 6.10.2   | MIT        | lint           | 2.3      |
-| `@testing-library/react`                                     | 16.3.3   | MIT        | test           | 2.4      |
-| `@testing-library/dom`                                       | 10.4.2   | MIT        | test           | 2.4      |
-| `@testing-library/user-event`                                | 14.6.8   | MIT        | test           | 2.4      |
-| `@testing-library/jest-dom`                                  | 7.0.1    | MIT        | test           | 2.4      |
-| `jsdom`                                                      | 30.1.3   | MIT        | test           | 2.4      |
-| `@fastify/static` (in `@tayzu/api`)                          | 10.1.10  | MIT        | server runtime | 4.2      |
-| `@playwright/test` (with `playwright` and `playwright-core`) | 1.63.0   | Apache-2.0 | test           | 10.1     |
-| `@axe-core/playwright`                                       | 4.14.0   | MPL-2.0    | test           | 10.1     |
+| Package                                                      | Version  | License    | Kind           | Added by  |
+| ------------------------------------------------------------ | -------- | ---------- | -------------- | --------- |
+| `react`, `react-dom`                                         | 19.3.1   | MIT        | runtime        | 2.1       |
+| `@tanstack/react-query`                                      | 5.106.0  | MIT        | runtime        | 2.1       |
+| `@tanstack/react-router`                                     | 1.170.46 | MIT        | runtime        | 2.1       |
+| `zustand`                                                    | 5.0.16   | MIT        | runtime        | 2.1       |
+| `@xyflow/react`                                              | 13.1.0   | MIT        | runtime        | `008` 2.1 |
+| `@dagrejs/dagre`                                             | 3.1.5    | MIT        | runtime        | `008` 2.1 |
+| `react-hook-form`                                            | 7.91.0   | MIT        | runtime        | 2.1       |
+| `@hookform/resolvers`                                        | 7.0.2    | MIT        | runtime        | 2.1       |
+| `yaml`                                                       | 2.9.1    | ISC        | runtime        | `004` D3  |
+| `zod`                                                        | 4.6.7    | MIT        | runtime        | 2.1       |
+| `i18next`                                                    | 26.7.1   | MIT        | runtime        | 2.1       |
+| `react-i18next`                                              | 17.1.12  | MIT        | runtime        | 2.1       |
+| `@orpc/client`, `@orpc/openapi-client`                       | 1.15.4   | MIT        | runtime        | 2.1       |
+| `@radix-ui/react-dialog`, `-popover`                         | 1.3.1    | MIT        | runtime        | 2.1       |
+| `@radix-ui/react-dropdown-menu`                              | 2.2.1    | MIT        | runtime        | 2.1       |
+| `@radix-ui/react-tabs`                                       | 1.2.1    | MIT        | runtime        | 2.1       |
+| `@radix-ui/react-select`                                     | 2.4.1    | MIT        | runtime        | 2.1       |
+| `@radix-ui/react-label`                                      | 2.1.17   | MIT        | runtime        | 2.1       |
+| `@radix-ui/react-slot`                                       | 1.5.0    | MIT        | runtime        | 2.1       |
+| `@radix-ui/react-tooltip`                                    | 1.4.1    | MIT        | runtime        | 2.1       |
+| `@radix-ui/react-separator`                                  | 1.2.0    | MIT        | runtime        | 2.1       |
+| `class-variance-authority`                                   | 0.7.1    | Apache-2.0 | runtime        | 2.1       |
+| `clsx`                                                       | 2.1.1    | MIT        | runtime        | 2.1       |
+| `tailwind-merge`                                             | 3.7.0    | MIT        | runtime        | 2.1       |
+| `lucide-react`                                               | 1.68.0   | ISC        | runtime        | 2.1       |
+| `cmdk`                                                       | 1.1.1    | MIT        | runtime        | 2.1       |
+| `react-markdown`                                             | 10.1.0   | MIT        | runtime        | 2.1       |
+| `qrcode.react`                                               | 4.2.0    | ISC        | runtime        | 2.1       |
+| `get-nonce`                                                  | 1.0.1    | MIT        | runtime        | 2.1       |
+| `tailwindcss`, `@tailwindcss/vite`                           | 4.3.4    | MIT        | build          | 2.1       |
+| `tw-animate-css`                                             | 1.4.0    | MIT        | build          | 2.1       |
+| `@vitejs/plugin-react`                                       | 6.2.1    | MIT        | build          | 2.1       |
+| `@types/react`, `@types/react-dom`                           | 19.3.0   | MIT        | build          | 2.1       |
+| `eslint-plugin-react-hooks` (root)                           | 7.1.1    | MIT        | lint           | 2.3       |
+| `eslint-plugin-jsx-a11y` (root)                              | 6.10.2   | MIT        | lint           | 2.3       |
+| `@testing-library/react`                                     | 16.3.3   | MIT        | test           | 2.4       |
+| `@testing-library/dom`                                       | 10.4.2   | MIT        | test           | 2.4       |
+| `@testing-library/user-event`                                | 14.6.8   | MIT        | test           | 2.4       |
+| `@testing-library/jest-dom`                                  | 7.0.1    | MIT        | test           | 2.4       |
+| `jsdom`                                                      | 30.1.3   | MIT        | test           | 2.4       |
+| `@fastify/static` (in `@tayzu/api`)                          | 10.1.10  | MIT        | server runtime | 4.2       |
+| `@playwright/test` (with `playwright` and `playwright-core`) | 1.63.0   | Apache-2.0 | test           | 10.1      |
+| `@axe-core/playwright`                                       | 4.14.0   | MPL-2.0    | test           | 10.1      |
 
 The planned rows were read from the npm registry metadata: none declares a
 `preinstall`, `install` or `postinstall` script. `@axe-core/playwright` 4.14.0
@@ -628,6 +630,12 @@ from the BlueOak-1.0.0 `glob` family in the next table: `@fastify/send` 4.2.1,
 `toidentifier`), `escape-html` 1.0.3, and `glob` 14.0.6 with `minimatch` 11.0.9,
 `@isaacs/nonrecursive-glob-match` 1.1.0, `path-scurry` 3.0.0 and `minipass`
 7.1.3. `path-scurry` reuses the locked `lru-cache` 11.5.3. None declares a
+`preinstall`, `install` or `postinstall` script.
+
+`@xyflow/react` 13.1.0 (2026-12-10) and `@dagrejs/dagre` 3.1.5 (2026-12-11) were 18 and 17
+days old when `008` task 2.1 added them, for the drawing of a workflow, in a chunk of their own.
+They bring `@xyflow/system` 1.0.2, `@dagrejs/graphlib` 4.1.0, `classcat` 5.0.5,
+`react-compiler-runtime` 1.0.0, nine `d3-*` packages and six `@types/d3-*`. All are MIT or ISC, apart from `d3-ease` (BSD-3-Clause), and none has a
 `preinstall`, `install` or `postinstall` script.
 
 ### Notable transitive packages

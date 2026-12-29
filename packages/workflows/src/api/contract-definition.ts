@@ -138,6 +138,22 @@ const nodeRunSchema = z.strictObject({
   entity: z.strictObject({ blueprint: z.string(), identifier: z.string() }).nullable(),
 });
 
+/** What people read of a definition, for who can see the run: never a configuration. */
+const runGraphSchema = z.strictObject({
+  steps: z.array(
+    z.strictObject({ node: z.string(), title: z.string().nullable(), type: z.string() }),
+  ),
+  connections: z.array(
+    z.strictObject({
+      source: z.string(),
+      target: z.string(),
+      outlet: z.string().nullable(),
+      outletTitle: z.string().nullable(),
+      fallback: z.boolean(),
+    }),
+  ),
+});
+
 const runDetailSchema = runSummarySchema.extend({
   triggerOutput: z.unknown(),
   /** A program started it, or made the change that did, and nothing says for whom. */
@@ -170,6 +186,8 @@ const runDetailSchema = runSummarySchema.extend({
     .nullable(),
   /** Every try of each step. */
   nodes: z.array(nodeRunSchema),
+  /** Of the version that it runs. Null when this version of Tayzu cannot read it. */
+  graph: runGraphSchema.nullable(),
 });
 
 const waitingInputSchema = z.strictObject({

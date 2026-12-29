@@ -3,9 +3,11 @@
  * earlier tries.
  */
 import { Link } from '@tanstack/react-router';
+import type { ReactNode, Ref } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { EntityLink } from '../catalog/entity-link.js';
+import { type RunGraphStep, stateOf } from '../workflow-graph/run-graph.js';
 
 import { JsonDetails } from './json-details.js';
 import { StepAnswers } from './step-answers.js';
@@ -103,26 +105,65 @@ function StepTry({ step, run, isActive }: TryProps): React.JSX.Element {
   );
 }
 
+function StepHeading(props: {
+  readonly title: string;
+  readonly type: string;
+  readonly children: ReactNode;
+}): React.JSX.Element {
+  const typeText = useStepType()(props.type);
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <div className="flex min-w-0 flex-col">
+        <span className="font-medium wrap-anywhere">{props.title}</span>
+        {typeText !== undefined && <span className="text-muted-foreground">{typeText}</span>}
+      </div>
+      {props.children}
+    </div>
+  );
+}
+
+/** One that did not start (008 design D6). */
+export function RunStepNotStarted({
+  step,
+  ref,
+}: {
+  readonly step: RunGraphStep;
+  readonly ref?: Ref<HTMLLIElement>;
+}): React.JSX.Element {
+  const { t } = useTranslation('workflows');
+  return (
+    <li
+      ref={ref}
+      tabIndex={-1}
+      className="p-4 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      <StepHeading title={step.title} type={step.type}>
+        <StateBadge hasFailed={false}>{t(`step.state.${step.state}`)}</StateBadge>
+      </StepHeading>
+    </li>
+  );
+}
+
 export function RunStep(
   props: TryProps & {
     /** The oldest first. */
     readonly earlier: readonly NodeRun[];
+    readonly ref?: Ref<HTMLLIElement>;
   },
 ): React.JSX.Element {
-  const { step, earlier, ...rest } = props;
+  const { step, earlier, run, isActive, ref } = props;
   const { t } = useTranslation('workflows');
-  const typeText = useStepType()(step.type);
   const stateText = useStepState();
   return (
-    <li className="flex flex-col gap-2 p-4 text-sm">
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="flex min-w-0 flex-col">
-          <span className="font-medium wrap-anywhere">{step.title ?? step.node}</span>
-          {typeText !== undefined && <span className="text-muted-foreground">{typeText}</span>}
-        </div>
-        <StateBadge hasFailed={step.state === 'failed'}>{stateText(step)}</StateBadge>
-      </div>
-      <StepTry step={step} {...rest} />
+    <li
+      ref={ref}
+      tabIndex={-1}
+      className="flex flex-col gap-2 p-4 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+    >
+      <StepHeading title={step.title ?? step.node} type={step.type}>
+        <StateBadge hasFailed={stateOf(step) === 'failed'}>{stateText(step)}</StateBadge>
+      </StepHeading>
+      <StepTry step={step} run={run} isActive={isActive} />
       {earlier.length > 0 && (
         <details>
           <summary className="cursor-pointer rounded-md outline-none focus-visible:ring-3 focus-visible:ring-ring/50">
@@ -133,9 +174,9 @@ export function RunStep(
               <li key={one.attempt} className="flex flex-col gap-2 p-3">
                 <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
                   <span className="font-medium">{t('step.attempt', { attempt: one.attempt })}</span>
-                  <StateBadge hasFailed={one.state === 'failed'}>{stateText(one)}</StateBadge>
+                  <StateBadge hasFailed={stateOf(one) === 'failed'}>{stateText(one)}</StateBadge>
                 </div>
-                <StepTry step={one} {...rest} />
+                <StepTry step={one} run={run} isActive={isActive} />
               </li>
             ))}
           </ol>

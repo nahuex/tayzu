@@ -1,0 +1,22 @@
+/* What React Flow draws in SVG, with the colors of the theme (008 design D7). */
+.react-flow__edge-textbg {
+  fill: var(--background);
+}
+
+.react-flow__edge-text {
+  fill: var(--foreground);
+  font-size: 12px;
+}
+
+.react-flow__edge-path,
+.react-flow__connection-path {
+  stroke: var(--muted-foreground);
+}
+
+.react-flow__edge.is-faded {
+  opacity: 0.6;
+}
+
+.react-flow__edge.is-faded .react-flow__edge-path {
+  stroke-dasharray: 6 4;
+}
