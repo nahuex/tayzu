@@ -9,7 +9,7 @@
  * `email` and `uri` (exposed as `url`); a custom keyword additionally
  * restricts `url` values to the `http` and `https` schemes. Every string
  * property that declares a `format` also gets `maxLength:
- * limits.formattedString.maxLength` applied, so an over-cap value is
+ * limits.formattedString.maxLength` applied (`longText` for the ones that are read as a page), so an over-cap value is
  * rejected as a length violation independently of the format itself.
  */
 import Ajv2020, { type ErrorObject } from 'ajv/dist/2020.js';
@@ -25,6 +25,8 @@ import type {
   StringPropertyDefinition,
 } from './property-schema.js';
 import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
+
+const MAX_LINK_TEXT = 256;
 
 export interface EntityPropertyValidator {
   /**
@@ -62,6 +64,36 @@ function isHttpUrl(value: string): boolean {
   return lower.startsWith('http://') || lower.startsWith('https://');
 }
 
+/** The format alone takes February 30, which `Date` reads as March 2. */
+function isRealInstant(value: string): boolean {
+  const [year, month, day] = value.slice(0, 10).split('-').map(Number);
+  if (year === undefined || month === undefined || day === undefined) return false;
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return day <= lastDay && !Number.isNaN(Date.parse(value));
+}
+
+/** The address of a link has the same rules everywhere. */
+const urlSchema = (limits: CatalogLimits) => ({
+  type: 'string',
+  format: 'uri',
+  httpUrl: true,
+  maxLength: limits.formattedString.maxLength,
+});
+
+/** A link with a text (060 design D7). */
+const labeledUrlSchema = (limits: CatalogLimits) => ({
+  type: 'object',
+  additionalProperties: false,
+  required: ['url', 'displayText'],
+  properties: {
+    url: urlSchema(limits),
+    displayText: { type: 'string', minLength: 1, maxLength: MAX_LINK_TEXT },
+  },
+});
+
+/** What is read as a page, and not as a value. */
+const LONG_FORMATS: ReadonlySet<string> = new Set(['markdown', 'yaml', 'proto']);
+
 function createAjv(): Ajv2020 {
   const ajv = new Ajv2020({
     strict: true,
@@ -75,6 +107,12 @@ function createAjv(): Ajv2020 {
     type: 'string',
     schemaType: 'boolean',
     validate: (schemaValue: boolean, data: string): boolean => !schemaValue || isHttpUrl(data),
+  });
+  ajv.addKeyword({
+    keyword: 'realInstant',
+    type: 'string',
+    schemaType: 'boolean',
+    validate: (schemaValue: boolean, data: string): boolean => !schemaValue || isRealInstant(data),
   });
   return ajv;
 }
@@ -97,18 +135,21 @@ function deriveStringSchema(
 
   let maxLength = definition.maxLength;
   if (definition.format !== undefined) {
-    maxLength =
-      maxLength === undefined
-        ? limits.formattedString.maxLength
-        : Math.min(maxLength, limits.formattedString.maxLength);
+    const { maxLength: most } = LONG_FORMATS.has(definition.format)
+      ? limits.longText
+      : limits.formattedString;
+    maxLength = Math.min(maxLength ?? most, most);
 
     if (definition.format === 'url') {
       schema['format'] = 'uri';
       schema['httpUrl'] = true;
     } else if (definition.format === 'date-time' || definition.format === 'email') {
       schema['format'] = definition.format;
+    } else if (definition.format === 'timer') {
+      schema['format'] = 'date-time';
+      schema['realInstant'] = true;
     }
-    // 'markdown' and 'yaml' are presentation hints, never parsed server-side
+    // 'markdown', 'yaml' and 'proto' are presentation hints, never parsed server-side
     // (ADR-0008): no format keyword, only the length cap above.
   }
   if (maxLength !== undefined) schema['maxLength'] = maxLength;
@@ -166,7 +207,7 @@ function derivePropertySchema(
     case 'object':
     default:
       // A free-form object, bounded by size and nesting depth elsewhere (ADR-0008).
-      return { type: 'object' };
+      return definition.format === 'labeled-url' ? labeledUrlSchema(limits) : { type: 'object' };
   }
 }
 
@@ -213,11 +254,11 @@ function issuePath(error: ErrorObject, basePath: string): string {
 
   if (error.keyword === 'required') {
     const missing = params['missingProperty'];
-    return `${basePath}/${pointerPart(missing)}`;
+    return `${basePath}${error.instancePath}/${pointerPart(missing)}`;
   }
   if (error.keyword === 'additionalProperties') {
     const extra = params['additionalProperty'];
-    return `${basePath}/${pointerPart(extra)}`;
+    return `${basePath}${error.instancePath}/${pointerPart(extra)}`;
   }
   return `${basePath}${error.instancePath}`;
 }

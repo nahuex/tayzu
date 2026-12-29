@@ -144,7 +144,8 @@ function typesOf(definition: FilterPropertyDefinition): {
     return { type: 'list', valueType: PLAIN_TYPES[definition.items.type] };
   }
   const type =
-    definition.type === 'string' && definition.format === 'date-time'
+    definition.type === 'string' &&
+    (definition.format === 'date-time' || definition.format === 'timer')
       ? 'date'
       : PLAIN_TYPES[definition.type];
   return { type, valueType: type };

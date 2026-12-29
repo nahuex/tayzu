@@ -5,14 +5,19 @@
  * disallowed keyword such as `$ref` is rejected purely because it is not a
  * known keyword for the declared `type`, without ever being dereferenced.
  */
-import { isIconName } from './customization-document.js';
+import { invalidField, isIconName } from './customization-document.js';
 import { CatalogError } from './errors.js';
 import { parseLocalizedText, type LocalizedText } from './localized-text.js';
 import { parsePattern } from './pattern.js';
 import { defaultCatalogLimits } from './limits.js';
 import { UNSAFE_KEYS } from './safe-parse.js';
 
-export type StringFormat = 'date-time' | 'url' | 'email' | 'markdown' | 'yaml';
+export type StringFormat = 'date-time' | 'url' | 'email' | 'markdown' | 'yaml' | 'proto' | 'timer';
+
+/** What the value of a property shows as a page of its own (060 design D4). */
+export const PAGE_SPECS = ['embedded-url', 'open-api', 'async-api'] as const;
+
+export type PageSpec = (typeof PAGE_SPECS)[number];
 
 /** The palette of `enumColors` (047 design D3). The web app maps each name to its theme tokens. */
 export const ENUM_COLORS = [
@@ -38,6 +43,7 @@ export interface StringPropertyDefinition {
   title: LocalizedText;
   icon?: string;
   format?: StringFormat;
+  spec?: PageSpec;
   minLength?: number;
   maxLength?: number;
   pattern?: string;
@@ -65,7 +71,7 @@ export interface BooleanPropertyDefinition {
 }
 
 export type ArrayItemDefinition =
-  | Omit<StringPropertyDefinition, 'title' | 'icon'>
+  | Omit<StringPropertyDefinition, 'title' | 'icon' | 'spec'>
   | Omit<NumberPropertyDefinition, 'title' | 'icon'>
   | Omit<BooleanPropertyDefinition, 'title' | 'icon'>;
 
@@ -83,6 +89,9 @@ export interface ObjectPropertyDefinition {
   type: 'object';
   title: LocalizedText;
   icon?: string;
+  /** A link with a text: `{ url, displayText }` (060 design D7). */
+  format?: 'labeled-url';
+  spec?: PageSpec;
 }
 
 export type PropertyDefinition =
@@ -92,13 +101,29 @@ export type PropertyDefinition =
   | ArrayPropertyDefinition
   | ObjectPropertyDefinition;
 
+export const isTimer = (definition: PropertyDefinition | undefined): boolean =>
+  definition?.type === 'string' && definition.format === 'timer';
+
+export const isPage = (definition: PropertyDefinition): boolean =>
+  'spec' in definition && definition.spec !== undefined;
+
 export const STRING_FORMATS: ReadonlySet<string> = new Set([
   'date-time',
   'url',
   'email',
   'markdown',
   'yaml',
+  'proto',
+  'timer',
 ]);
+
+/** Those of a value inside of a list, where nothing would happen when a timer ends. */
+const ITEM_FORMATS: ReadonlySet<string> = new Set(
+  [...STRING_FORMATS].filter((format) => format !== 'proto' && format !== 'timer'),
+);
+
+/** A date, and nothing that somebody else chose: a fixed one is in the past for every new entity. */
+const TIMER_KEYWORDS: ReadonlySet<string> = new Set(['type', 'title', 'icon', 'format']);
 
 /** Keywords allowed on a top-level property definition, one set per `type`. */
 const STRING_PROPERTY_KEYWORDS: ReadonlySet<string> = new Set([
@@ -106,6 +131,7 @@ const STRING_PROPERTY_KEYWORDS: ReadonlySet<string> = new Set([
   'title',
   'icon',
   'format',
+  'spec',
   'minLength',
   'maxLength',
   'pattern',
@@ -138,7 +164,13 @@ const ARRAY_PROPERTY_KEYWORDS: ReadonlySet<string> = new Set([
   'maxItems',
   'uniqueItems',
 ]);
-const OBJECT_PROPERTY_KEYWORDS: ReadonlySet<string> = new Set(['type', 'title', 'icon']);
+const OBJECT_PROPERTY_KEYWORDS: ReadonlySet<string> = new Set([
+  'type',
+  'title',
+  'icon',
+  'format',
+  'spec',
+]);
 
 /** The same keyword sets, minus `title` and `icon`, for an array's `items` definition. */
 const STRING_ITEM_KEYWORDS: ReadonlySet<string> = new Set([
@@ -259,16 +291,35 @@ function parseEnumColors(
   return result;
 }
 
+/** What each kind of page can be read from. An object is read as it is. */
+const SPEC_FORMATS: Readonly<Record<PageSpec, readonly unknown[]>> = {
+  'embedded-url': ['url'],
+  'open-api': ['url', 'yaml', undefined],
+  'async-api': ['url', 'yaml', undefined],
+};
+
+/** Validates `spec` against what the property holds. */
+function parsePageSpec(value: Record<string, unknown>, path: string): { spec?: PageSpec } {
+  if (!('spec' in value)) return {};
+  const spec = PAGE_SPECS.find((one) => one === value['spec']);
+  const { type, format } = value;
+  const isText = type === 'string' && format === undefined;
+  if (spec === undefined || isText || !SPEC_FORMATS[spec].includes(format)) fail(`${path}/spec`);
+  return { spec };
+}
+
 /** Validates the `string`-specific keywords, shared by properties and array items. */
 function parseStringKeywords(
   value: Record<string, unknown>,
   path: string,
-): Omit<StringPropertyDefinition, 'type' | 'title' | 'icon'> {
-  const result: Omit<StringPropertyDefinition, 'type' | 'title' | 'icon'> = {};
+  formats = STRING_FORMATS,
+): Omit<StringPropertyDefinition, 'type' | 'title' | 'icon' | 'spec'> {
+  const result: Omit<StringPropertyDefinition, 'type' | 'title' | 'icon' | 'spec'> = {};
 
   if ('format' in value) {
     const format = value['format'];
-    if (typeof format !== 'string' || !STRING_FORMATS.has(format)) fail(`${path}/format`);
+    if (typeof format !== 'string' || !formats.has(format)) fail(`${path}/format`);
+    if (format === 'timer') rejectUnknownKeys(value, TIMER_KEYWORDS, path);
     result.format = format as StringFormat;
   }
   if ('minLength' in value)
@@ -342,9 +393,21 @@ function parseArrayItemDefinition(value: unknown, path: string): ArrayItemDefini
 
   rejectUnknownKeys(value, knownKeys, path);
 
-  if (rawType === 'string') return { type: 'string', ...parseStringKeywords(value, path) };
+  if (rawType === 'string') {
+    return { type: 'string', ...parseStringKeywords(value, path, ITEM_FORMATS) };
+  }
   if (rawType === 'boolean') return { type: 'boolean', ...parseBooleanKeywords(value, path) };
   return { type: rawType as 'number' | 'integer', ...parseNumberKeywords(value, path) };
+}
+
+/** Validates the `object`-specific keywords. */
+function parseObjectKeywords(
+  value: Record<string, unknown>,
+  path: string,
+): Omit<ObjectPropertyDefinition, 'type' | 'title' | 'icon'> {
+  const { format } = value;
+  if (format !== undefined && format !== 'labeled-url') fail(`${path}/format`);
+  return { ...(format && { format }), ...parsePageSpec(value, path) };
 }
 
 /** Validates the `array`-specific keywords: `items` plus size and uniqueness. */
@@ -396,6 +459,9 @@ export function parsePropertyDefinition(value: unknown, path: string): PropertyD
   const rawType = value['type'];
   const knownKeys = typeof rawType === 'string' ? propertyKeywordsForType(rawType) : undefined;
   if (typeof rawType !== 'string' || !knownKeys) fail(`${path}/type`);
+  if ('specAuthentication' in value) {
+    invalidField(`${path}/specAuthentication`, 'A page with a sign-in of its own is not supported');
+  }
 
   rejectUnknownKeys(value, knownKeys, path);
 
@@ -403,7 +469,12 @@ export function parsePropertyDefinition(value: unknown, path: string): PropertyD
 
   switch (rawType) {
     case 'string':
-      return { type: 'string', ...common, ...parseStringKeywords(value, path) };
+      return {
+        type: 'string',
+        ...common,
+        ...parseStringKeywords(value, path),
+        ...parsePageSpec(value, path),
+      };
     case 'number':
     case 'integer':
       return { type: rawType, ...common, ...parseNumberKeywords(value, path) };
@@ -412,6 +483,6 @@ export function parsePropertyDefinition(value: unknown, path: string): PropertyD
     case 'array':
       return { type: 'array', ...common, ...parseArrayKeywords(value, path) };
     default:
-      return { type: 'object', ...common };
+      return { type: 'object', ...common, ...parseObjectKeywords(value, path) };
   }
 }

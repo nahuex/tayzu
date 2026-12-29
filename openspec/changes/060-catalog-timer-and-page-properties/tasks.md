@@ -9,11 +9,11 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 2. The definition
 
-- [ ] 2.1 `timer`, `proto`, `labeled-url` and `spec` (D1, D4, D7). Verify: each one, its limits, each pair that is refused, a list,
+- [x] 2.1 `timer`, `proto`, `labeled-url` and `spec` (D1, D4, D7). Verify: each one, its limits, each pair that is refused, a list,
       `specAuthentication` with its reason, and a system blueprint.
-- [ ] 2.2 Their values (D1, D4, D7). Verify: a date with no time, `javascript:` in a link with a text, another key, 100,000
+- [x] 2.2 Their values (D1, D4, D7). Verify: a date with no time, `javascript:` in a link with a text, another key, 100,000
       characters and one more, and a link of 2,049.
-- [ ] 2.3 What a save of the blueprint allows (D1, D2). Verify: a date with values that becomes a timer, a timer that is taken
+- [x] 2.3 What a save of the blueprint allows (D1, D2). Verify: a date with values that becomes a timer, a timer that is taken
       out, and a mirror of each kind.
 - [ ] 2.4 _(setup)_ The measurement of T4. Verify: it is in Resolved decisions.
 

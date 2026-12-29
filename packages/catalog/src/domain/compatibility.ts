@@ -9,6 +9,7 @@ import { compileEntityValidator, type EntityPropertyValidator } from './entity-v
 import { validateRelationValues } from './relation-values.js';
 import { isCatalogError, type CatalogErrorIssue } from './errors.js';
 import type { ParsedBlueprintDefinition, ParsedPropertySchema } from './blueprint-definition.js';
+import { isTimer } from './property-schema.js';
 
 /**
  * How a proposed schema is compiled into a validator. Defaults to a direct,
@@ -76,14 +77,34 @@ function changedRelationTargets(
   return changed;
 }
 
+/** The dates that would become a timer: nobody chose that something happens when they come (060 D1). */
+function newTimers(
+  newDefinition: ParsedBlueprintDefinition,
+  previousDefinition: ParsedBlueprintDefinition | undefined,
+): readonly string[] {
+  const { properties = {} } = previousDefinition?.schema ?? {};
+  return Object.keys(newDefinition.schema.properties).filter(
+    (name) =>
+      isTimer(newDefinition.schema.properties[name]) &&
+      Object.hasOwn(properties, name) &&
+      !isTimer(properties[name]),
+  );
+}
+
 function entityIssues(
   entity: CompatibilityEntitySnapshot,
   newDefinition: ParsedBlueprintDefinition,
   specValidator: EntityPropertyValidator,
   statusValidator: EntityPropertyValidator | undefined,
   changedTargets: ReadonlySet<string>,
+  timers: readonly string[],
 ): CatalogErrorIssue[] {
-  const issues: CatalogErrorIssue[] = [];
+  const issues: CatalogErrorIssue[] = timers
+    .filter((name) => Object.hasOwn(entity.spec.properties, name))
+    .map((name) => ({
+      path: `/spec/properties/${name}`,
+      message: 'A property with a value does not become a timer',
+    }));
 
   collectIssues(issues, () => {
     specValidator.validate(entity.spec.properties, '/spec/properties');
@@ -131,6 +152,7 @@ export async function checkCompatibility(
 ): Promise<CompatibilityCheckResult> {
   const maxViolations = options.maxViolations ?? DEFAULT_MAX_VIOLATIONS;
   const changedTargets = changedRelationTargets(newDefinition, options.previousDefinition);
+  const timers = newTimers(newDefinition, options.previousDefinition);
   const compileValidator: CompileValidatorFn =
     options.compileValidator ?? ((schema) => compileEntityValidator(schema));
   const specValidator = compileValidator(newDefinition.schema, 'spec');
@@ -147,6 +169,7 @@ export async function checkCompatibility(
       specValidator,
       statusValidator,
       changedTargets,
+      timers,
     );
     if (issues.length > 0) {
       violations.push({ entityIdentifier: entity.identifier, issues });

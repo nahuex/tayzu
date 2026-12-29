@@ -369,7 +369,9 @@
                                             "url",
                                             "email",
                                             "markdown",
-                                            "yaml"
+                                            "yaml",
+                                            "proto",
+                                            "timer"
                                           ],
                                           "type": "string"
                                         },
@@ -419,7 +421,9 @@
                                                 "url",
                                                 "email",
                                                 "markdown",
-                                                "yaml"
+                                                "yaml",
+                                                "proto",
+                                                "timer"
                                               ],
                                               "type": "string"
                                             },
@@ -659,7 +663,9 @@
                                             "url",
                                             "email",
                                             "markdown",
-                                            "yaml"
+                                            "yaml",
+                                            "proto",
+                                            "timer"
                                           ],
                                           "type": "string"
                                         },
@@ -673,6 +679,14 @@
                                           "type": "number"
                                         },
                                         "pattern": {
+                                          "type": "string"
+                                        },
+                                        "spec": {
+                                          "enum": [
+                                            "embedded-url",
+                                            "open-api",
+                                            "async-api"
+                                          ],
                                           "type": "string"
                                         },
                                         "title": {
@@ -845,7 +859,9 @@
                                                     "url",
                                                     "email",
                                                     "markdown",
-                                                    "yaml"
+                                                    "yaml",
+                                                    "proto",
+                                                    "timer"
                                                   ],
                                                   "type": "string"
                                                 },
@@ -970,7 +986,18 @@
                                     },
                                     {
                                       "properties": {
+                                        "format": {
+                                          "const": "labeled-url"
+                                        },
                                         "icon": {
+                                          "type": "string"
+                                        },
+                                        "spec": {
+                                          "enum": [
+                                            "embedded-url",
+                                            "open-api",
+                                            "async-api"
+                                          ],
                                           "type": "string"
                                         },
                                         "title": {
@@ -1060,7 +1087,9 @@
                                             "url",
                                             "email",
                                             "markdown",
-                                            "yaml"
+                                            "yaml",
+                                            "proto",
+                                            "timer"
                                           ],
                                           "type": "string"
                                         },
@@ -1074,6 +1103,14 @@
                                           "type": "number"
                                         },
                                         "pattern": {
+                                          "type": "string"
+                                        },
+                                        "spec": {
+                                          "enum": [
+                                            "embedded-url",
+                                            "open-api",
+                                            "async-api"
+                                          ],
                                           "type": "string"
                                         },
                                         "title": {
@@ -1246,7 +1283,9 @@
                                                     "url",
                                                     "email",
                                                     "markdown",
-                                                    "yaml"
+                                                    "yaml",
+                                                    "proto",
+                                                    "timer"
                                                   ],
                                                   "type": "string"
                                                 },
@@ -1371,7 +1410,18 @@
                                     },
                                     {
                                       "properties": {
+                                        "format": {
+                                          "const": "labeled-url"
+                                        },
                                         "icon": {
+                                          "type": "string"
+                                        },
+                                        "spec": {
+                                          "enum": [
+                                            "embedded-url",
+                                            "open-api",
+                                            "async-api"
+                                          ],
                                           "type": "string"
                                         },
                                         "title": {
@@ -1764,7 +1814,9 @@
                                       "url",
                                       "email",
                                       "markdown",
-                                      "yaml"
+                                      "yaml",
+                                      "proto",
+                                      "timer"
                                     ],
                                     "type": "string"
                                   },
@@ -1814,7 +1866,9 @@
                                           "url",
                                           "email",
                                           "markdown",
-                                          "yaml"
+                                          "yaml",
+                                          "proto",
+                                          "timer"
                                         ],
                                         "type": "string"
                                       },
@@ -2054,7 +2108,9 @@
                                       "url",
                                       "email",
                                       "markdown",
-                                      "yaml"
+                                      "yaml",
+                                      "proto",
+                                      "timer"
                                     ],
                                     "type": "string"
                                   },
@@ -2068,6 +2124,14 @@
                                     "type": "number"
                                   },
                                   "pattern": {
+                                    "type": "string"
+                                  },
+                                  "spec": {
+                                    "enum": [
+                                      "embedded-url",
+                                      "open-api",
+                                      "async-api"
+                                    ],
                                     "type": "string"
                                   },
                                   "title": {
@@ -2240,7 +2304,9 @@
                                               "url",
                                               "email",
                                               "markdown",
-                                              "yaml"
+                                              "yaml",
+                                              "proto",
+                                              "timer"
                                             ],
                                             "type": "string"
                                           },
@@ -2365,7 +2431,18 @@
                               },
                               {
                                 "properties": {
+                                  "format": {
+                                    "const": "labeled-url"
+                                  },
                                   "icon": {
+                                    "type": "string"
+                                  },
+                                  "spec": {
+                                    "enum": [
+                                      "embedded-url",
+                                      "open-api",
+                                      "async-api"
+                                    ],
                                     "type": "string"
                                   },
                                   "title": {
@@ -2455,7 +2532,9 @@
                                       "url",
                                       "email",
                                       "markdown",
-                                      "yaml"
+                                      "yaml",
+                                      "proto",
+                                      "timer"
                                     ],
                                     "type": "string"
                                   },
@@ -2469,6 +2548,14 @@
                                     "type": "number"
                                   },
                                   "pattern": {
+                                    "type": "string"
+                                  },
+                                  "spec": {
+                                    "enum": [
+                                      "embedded-url",
+                                      "open-api",
+                                      "async-api"
+                                    ],
                                     "type": "string"
                                   },
                                   "title": {
@@ -2641,7 +2728,9 @@
                                               "url",
                                               "email",
                                               "markdown",
-                                              "yaml"
+                                              "yaml",
+                                              "proto",
+                                              "timer"
                                             ],
                                             "type": "string"
                                           },
@@ -2766,7 +2855,18 @@
                               },
                               {
                                 "properties": {
+                                  "format": {
+                                    "const": "labeled-url"
+                                  },
                                   "icon": {
+                                    "type": "string"
+                                  },
+                                  "spec": {
+                                    "enum": [
+                                      "embedded-url",
+                                      "open-api",
+                                      "async-api"
+                                    ],
                                     "type": "string"
                                   },
                                   "title": {
@@ -3064,7 +3164,9 @@
                                       "url",
                                       "email",
                                       "markdown",
-                                      "yaml"
+                                      "yaml",
+                                      "proto",
+                                      "timer"
                                     ],
                                     "type": "string"
                                   },
@@ -3114,7 +3216,9 @@
                                           "url",
                                           "email",
                                           "markdown",
-                                          "yaml"
+                                          "yaml",
+                                          "proto",
+                                          "timer"
                                         ],
                                         "type": "string"
                                       },
@@ -3354,7 +3458,9 @@
                                       "url",
                                       "email",
                                       "markdown",
-                                      "yaml"
+                                      "yaml",
+                                      "proto",
+                                      "timer"
                                     ],
                                     "type": "string"
                                   },
@@ -3368,6 +3474,14 @@
                                     "type": "number"
                                   },
                                   "pattern": {
+                                    "type": "string"
+                                  },
+                                  "spec": {
+                                    "enum": [
+                                      "embedded-url",
+                                      "open-api",
+                                      "async-api"
+                                    ],
                                     "type": "string"
                                   },
                                   "title": {
@@ -3540,7 +3654,9 @@
                                               "url",
                                               "email",
                                               "markdown",
-                                              "yaml"
+                                              "yaml",
+                                              "proto",
+                                              "timer"
                                             ],
                                             "type": "string"
                                           },
@@ -3665,7 +3781,18 @@
                               },
                               {
                                 "properties": {
+                                  "format": {
+                                    "const": "labeled-url"
+                                  },
                                   "icon": {
+                                    "type": "string"
+                                  },
+                                  "spec": {
+                                    "enum": [
+                                      "embedded-url",
+                                      "open-api",
+                                      "async-api"
+                                    ],
                                     "type": "string"
                                   },
                                   "title": {
@@ -3755,7 +3882,9 @@
                                       "url",
                                       "email",
                                       "markdown",
-                                      "yaml"
+                                      "yaml",
+                                      "proto",
+                                      "timer"
                                     ],
                                     "type": "string"
                                   },
@@ -3769,6 +3898,14 @@
                                     "type": "number"
                                   },
                                   "pattern": {
+                                    "type": "string"
+                                  },
+                                  "spec": {
+                                    "enum": [
+                                      "embedded-url",
+                                      "open-api",
+                                      "async-api"
+                                    ],
                                     "type": "string"
                                   },
                                   "title": {
@@ -3941,7 +4078,9 @@
                                               "url",
                                               "email",
                                               "markdown",
-                                              "yaml"
+                                              "yaml",
+                                              "proto",
+                                              "timer"
                                             ],
                                             "type": "string"
                                           },
@@ -4066,7 +4205,18 @@
                               },
                               {
                                 "properties": {
+                                  "format": {
+                                    "const": "labeled-url"
+                                  },
                                   "icon": {
+                                    "type": "string"
+                                  },
+                                  "spec": {
+                                    "enum": [
+                                      "embedded-url",
+                                      "open-api",
+                                      "async-api"
+                                    ],
                                     "type": "string"
                                   },
                                   "title": {
@@ -4461,7 +4611,9 @@
                                       "url",
                                       "email",
                                       "markdown",
-                                      "yaml"
+                                      "yaml",
+                                      "proto",
+                                      "timer"
                                     ],
                                     "type": "string"
                                   },
@@ -4511,7 +4663,9 @@
                                           "url",
                                           "email",
                                           "markdown",
-                                          "yaml"
+                                          "yaml",
+                                          "proto",
+                                          "timer"
                                         ],
                                         "type": "string"
                                       },
@@ -4751,7 +4905,9 @@
                                       "url",
                                       "email",
                                       "markdown",
-                                      "yaml"
+                                      "yaml",
+                                      "proto",
+                                      "timer"
                                     ],
                                     "type": "string"
                                   },
@@ -4765,6 +4921,14 @@
                                     "type": "number"
                                   },
                                   "pattern": {
+                                    "type": "string"
+                                  },
+                                  "spec": {
+                                    "enum": [
+                                      "embedded-url",
+                                      "open-api",
+                                      "async-api"
+                                    ],
                                     "type": "string"
                                   },
                                   "title": {
@@ -4937,7 +5101,9 @@
                                               "url",
                                               "email",
                                               "markdown",
-                                              "yaml"
+                                              "yaml",
+                                              "proto",
+                                              "timer"
                                             ],
                                             "type": "string"
                                           },
@@ -5062,7 +5228,18 @@
                               },
                               {
                                 "properties": {
+                                  "format": {
+                                    "const": "labeled-url"
+                                  },
                                   "icon": {
+                                    "type": "string"
+                                  },
+                                  "spec": {
+                                    "enum": [
+                                      "embedded-url",
+                                      "open-api",
+                                      "async-api"
+                                    ],
                                     "type": "string"
                                   },
                                   "title": {
@@ -5152,7 +5329,9 @@
                                       "url",
                                       "email",
                                       "markdown",
-                                      "yaml"
+                                      "yaml",
+                                      "proto",
+                                      "timer"
                                     ],
                                     "type": "string"
                                   },
@@ -5166,6 +5345,14 @@
                                     "type": "number"
                                   },
                                   "pattern": {
+                                    "type": "string"
+                                  },
+                                  "spec": {
+                                    "enum": [
+                                      "embedded-url",
+                                      "open-api",
+                                      "async-api"
+                                    ],
                                     "type": "string"
                                   },
                                   "title": {
@@ -5338,7 +5525,9 @@
                                               "url",
                                               "email",
                                               "markdown",
-                                              "yaml"
+                                              "yaml",
+                                              "proto",
+                                              "timer"
                                             ],
                                             "type": "string"
                                           },
@@ -5463,7 +5652,18 @@
                               },
                               {
                                 "properties": {
+                                  "format": {
+                                    "const": "labeled-url"
+                                  },
                                   "icon": {
+                                    "type": "string"
+                                  },
+                                  "spec": {
+                                    "enum": [
+                                      "embedded-url",
+                                      "open-api",
+                                      "async-api"
+                                    ],
                                     "type": "string"
                                   },
                                   "title": {

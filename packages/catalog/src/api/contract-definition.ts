@@ -74,7 +74,18 @@ const relationDefinitionInputSchema = z.object({
 
 const relationsInputSchema = z.record(z.string(), relationDefinitionInputSchema).optional();
 
-const stringFormatOutputSchema = z.enum(['date-time', 'url', 'email', 'markdown', 'yaml']);
+const stringFormatOutputSchema = z.enum([
+  'date-time',
+  'url',
+  'email',
+  'markdown',
+  'yaml',
+  'proto',
+  'timer',
+]);
+
+/** `domain/property-schema.ts`'s `PageSpec`. */
+const pageSpecOutputSchema = z.enum(['embedded-url', 'open-api', 'async-api']);
 
 /** `domain/property-schema.ts`'s `EnumColors`: from an enum value, as a string, to a palette name. */
 const enumColorsOutputSchema = z.record(
@@ -88,6 +99,7 @@ const stringPropertyOutputSchema = z.object({
   title: localizedTextOutputSchema,
   icon: z.string().optional(),
   format: stringFormatOutputSchema.optional(),
+  spec: pageSpecOutputSchema.optional(),
   minLength: z.number().optional(),
   maxLength: z.number().optional(),
   pattern: z.string().optional(),
@@ -118,7 +130,7 @@ const booleanPropertyOutputSchema = z.object({
 
 /** `domain/property-schema.ts`'s `ArrayItemDefinition`: the property schemas above, minus `title` and `icon`. */
 const arrayItemOutputSchema = z.union([
-  stringPropertyOutputSchema.omit({ title: true, icon: true }),
+  stringPropertyOutputSchema.omit({ title: true, icon: true, spec: true }),
   numberPropertyOutputSchema.omit({ title: true, icon: true }),
   booleanPropertyOutputSchema.omit({ title: true, icon: true }),
 ]);
@@ -139,6 +151,8 @@ const objectPropertyOutputSchema = z.object({
   type: z.literal('object'),
   title: localizedTextOutputSchema,
   icon: z.string().optional(),
+  format: z.literal('labeled-url').optional(),
+  spec: pageSpecOutputSchema.optional(),
 });
 
 /** `domain/property-schema.ts`'s `PropertyDefinition` union. */

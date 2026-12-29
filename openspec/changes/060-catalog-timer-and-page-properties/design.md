@@ -71,7 +71,8 @@ has a value. The table and "Details" show a link to that tab.
   renderer: no HTML and no images from others.
 - The others are chosen with `spec`, as in Port: `embedded-url`, `open-api` and `async-api`. It goes with a `url`, a `yaml`
   or an `object`, and any other pair is refused.
-- Up to 10 pages in a blueprint. What a tab has is read when it is opened.
+- Up to 10 with `spec` in a blueprint. Markdown has no limit of its own, because it exists today. What a tab has is read
+  when it is opened.
 - `maxLength` of Markdown, YAML and Proto can be 100,000, and that is their limit without one. A link, an email and a date
   keep 2,048. An entity still has 256 KiB.
 

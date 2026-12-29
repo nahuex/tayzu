@@ -16,7 +16,12 @@ import {
   TEAM_BLUEPRINT_IDENTIFIER,
 } from './identifiers.js';
 import { parseLocalizedText, type LocalizedText } from './localized-text.js';
-import { parsePropertyDefinition, type PropertyDefinition } from './property-schema.js';
+import {
+  isPage,
+  isTimer,
+  parsePropertyDefinition,
+  type PropertyDefinition,
+} from './property-schema.js';
 import { parseRelationDefinition, type RelationDefinition } from './relation-definition.js';
 import { defaultCatalogLimits, type CatalogLimits } from './limits.js';
 
@@ -47,7 +52,9 @@ function fail(path: string, message = 'Blueprint definition is invalid'): never 
   });
 }
 
-function limitExceeded(limit: 'blueprint.maxProperties' | 'blueprint.maxRelations'): never {
+function limitExceeded(
+  limit: `blueprint.${'maxProperties' | 'maxRelations' | 'maxTimers' | 'maxPages'}`,
+): never {
   throw new CatalogError('CATALOG_LIMIT_EXCEEDED', 'Blueprint definition exceeds a count limit', {
     details: { limit },
   });
@@ -93,6 +100,30 @@ function parsePropertySchema(rawSchema: unknown, path: string): ParsedPropertySc
   }
 
   return { properties, required };
+}
+
+/** The formats that only what people write has, and how many of them (060 design D1, D4, D8). */
+function checkAdvancedFormats(
+  identifier: string,
+  schema: ParsedPropertySchema,
+  statusSchema: ParsedPropertySchema | undefined,
+  limits: CatalogLimits,
+): void {
+  const inStatus = Object.entries(statusSchema?.properties ?? {});
+  for (const [name, definition] of inStatus) {
+    if (isTimer(definition)) fail(`/statusSchema/properties/${name}/format`);
+  }
+  const written = Object.entries(schema.properties);
+  const timers = written.filter(([, definition]) => isTimer(definition));
+  if (timers.length > limits.blueprint.maxTimers) limitExceeded('blueprint.maxTimers');
+  const pages = [...written, ...inStatus].filter(([, definition]) => isPage(definition));
+  if (pages.length > limits.blueprint.maxPages) limitExceeded('blueprint.maxPages');
+
+  const links = written.filter(([, { type, ...rest }]) => type === 'object' && 'format' in rest);
+  const [ofPeople] = [...timers, ...pages, ...links];
+  if (identifier.startsWith('_') && ofPeople !== undefined) {
+    fail(`/schema/properties/${ofPeople[0]}`);
+  }
 }
 
 /** The spec's "A `default` MUST itself be valid against its property definition". */
@@ -170,6 +201,8 @@ export function parseBlueprintDefinition(
     value['statusSchema'] === undefined
       ? undefined
       : parsePropertySchema(value['statusSchema'], '/statusSchema');
+
+  checkAdvancedFormats(identifier, schema, statusSchema, limits);
 
   const propertyIdentifiers = new Set<string>(Object.keys(schema.properties));
   for (const name of Object.keys(statusSchema?.properties ?? {})) {

@@ -16,7 +16,14 @@ export interface CatalogLimits {
   identifier: { pattern: RegExp };
   entityIdentifier: { pattern: RegExp };
   localizedText: { title: { maxLength: number }; description: { maxLength: number } };
-  blueprint: { maxProperties: number; maxRelations: number; maxBytes: number };
+  blueprint: {
+    maxProperties: number;
+    maxRelations: number;
+    maxBytes: number;
+    /** 060 design D1 and D4: with the format `timer`, and with `spec`. */
+    maxTimers: number;
+    maxPages: number;
+  };
   relation: { maxManyTargets: number };
   entity: { specMaxBytes: number; statusMaxBytes: number };
   pattern: { maxLength: number };
@@ -25,6 +32,8 @@ export interface CatalogLimits {
   object: { maxNestingDepth: number };
   icon: { maxLength: number };
   formattedString: { maxLength: number };
+  /** Of Markdown, YAML and Proto (060 design D4). */
+  longText: { maxLength: number };
   statusSource: { pattern: RegExp };
   detach: { maxReferrers: number };
   cursor: { maxLength: number };
@@ -101,7 +110,13 @@ export const defaultCatalogLimits: CatalogLimits = {
   identifier: { pattern: IDENTIFIER_PATTERN },
   entityIdentifier: { pattern: ENTITY_IDENTIFIER_PATTERN },
   localizedText: { title: { maxLength: 256 }, description: { maxLength: 4096 } },
-  blueprint: { maxProperties: 200, maxRelations: 50, maxBytes: 256 * KIB },
+  blueprint: {
+    maxProperties: 200,
+    maxRelations: 50,
+    maxBytes: 256 * KIB,
+    maxTimers: 5,
+    maxPages: 10,
+  },
   relation: { maxManyTargets: 1000 },
   entity: { specMaxBytes: 256 * KIB, statusMaxBytes: 256 * KIB },
   pattern: { maxLength: 512 },
@@ -110,6 +125,7 @@ export const defaultCatalogLimits: CatalogLimits = {
   object: { maxNestingDepth: 16 },
   icon: { maxLength: 64 },
   formattedString: { maxLength: 2048 },
+  longText: { maxLength: 100_000 },
   statusSource: { pattern: IDENTIFIER_PATTERN },
   detach: { maxReferrers: 1000 },
   cursor: { maxLength: 512 },
