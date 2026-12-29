@@ -94,6 +94,7 @@ const TENANT_TABLES = [
   'catalog_rule_deadline_walk',
   'catalog_rule_deadline_cursor',
   'catalog_rule_exception',
+  'catalog_blueprint_permissions',
   'catalog_organization_appearance',
   'integration',
   'integration_run',
@@ -138,6 +139,7 @@ const DELETE_ORDER: readonly TenantTable[] = [
   'catalog_rule_deadline_walk',
   'catalog_rule_deadline_cursor',
   'catalog_rule_exception',
+  'catalog_blueprint_permissions',
   'catalog_entity_relation',
   'catalog_entity',
   'catalog_relation_definition',
@@ -175,6 +177,7 @@ const SEEDED: Record<TenantTable, number> = {
   catalog_rule_deadline_walk: 1,
   catalog_rule_deadline_cursor: 1,
   catalog_rule_exception: 1,
+  catalog_blueprint_permissions: 1,
   catalog_organization_appearance: 1,
   integration: 1,
   integration_run: 2,
@@ -391,6 +394,12 @@ async function seedTenantData(tenantId: string): Promise<void> {
     await client.query(
       `insert into catalog_blueprint_layout
          (tenant_id, blueprint_id, layout, version, updated_at, updated_by_type, updated_by_id)
+       values ($1, $2, '{}'::jsonb, 1, now(), 'user', $3)`,
+      [tenantId, blueprintId, actorId],
+    );
+    await client.query(
+      `insert into catalog_blueprint_permissions
+         (tenant_id, blueprint_id, permissions, version, updated_at, updated_by_type, updated_by_id)
        values ($1, $2, '{}'::jsonb, 1, now(), 'user', $3)`,
       [tenantId, blueprintId, actorId],
     );

@@ -324,6 +324,7 @@ async function readIndexDefs(db: Db, table: string): Promise<string[]> {
 const CATALOG_TABLES = [
   'catalog_blueprint',
   'catalog_blueprint_layout',
+  'catalog_blueprint_permissions',
   'catalog_calculation_cursor',
   'catalog_change_event',
   'catalog_entity',
@@ -461,9 +462,12 @@ describe('0000_catalog_core migration (design D4)', () => {
     // `0028_catalog_timer`) adds the timers, asserted in its `catalog-timer-migration.int.test.ts`.
     // Change 057 (task 2.2, migration `0029_rule_deadlines`) adds the deadlines of the rules, their
     // cursor and walk, and the exceptions, asserted in its `rule-deadlines-migration.int.test.ts`.
+    // Change 014 (task 2.2, migration `0030_blueprint_permissions`) adds the permissions of a
+    // blueprint, asserted in its `blueprint-permissions-migration.int.test.ts`.
     expect(result.rows.map((row) => row.name)).toEqual([
       'catalog_blueprint',
       'catalog_blueprint_layout',
+      'catalog_blueprint_permissions',
       'catalog_calculation_cursor',
       'catalog_change_event',
       'catalog_entity',

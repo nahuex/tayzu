@@ -292,6 +292,7 @@ const CUSTOMIZATION_TABLES = [
   'catalog_rule_deadline_walk',
   'catalog_rule_deadline_cursor',
   'catalog_rule_exception',
+  'catalog_blueprint_permissions',
   'catalog_organization_appearance',
 ] as const;
 
@@ -315,6 +316,7 @@ async function customizationRows(tenantId: string): Promise<CustomizationRows> {
     catalog_rule_deadline_walk: [],
     catalog_rule_deadline_cursor: [],
     catalog_rule_exception: [],
+    catalog_blueprint_permissions: [],
     catalog_organization_appearance: [],
   };
   for (const table of CUSTOMIZATION_TABLES) {
@@ -343,6 +345,13 @@ async function seedCustomization(tenantId: string): Promise<void> {
   await ownerQuery(
     `insert into catalog_blueprint_layout
        (tenant_id, blueprint_id, layout, version, updated_at, updated_by_type, updated_by_id)
+     select tenant_id, id, '{}'::jsonb, 1, now(), 'user', $2
+       from catalog_blueprint where tenant_id = $1`,
+    [tenantId, actorId],
+  );
+  await ownerQuery(
+    `insert into catalog_blueprint_permissions
+       (tenant_id, blueprint_id, permissions, version, updated_at, updated_by_type, updated_by_id)
      select tenant_id, id, '{}'::jsonb, 1, now(), 'user', $2
        from catalog_blueprint where tenant_id = $1`,
     [tenantId, actorId],
@@ -742,6 +751,7 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
     catalog_rule_deadline_walk: [],
     catalog_rule_deadline_cursor: [],
     catalog_rule_exception: [],
+    catalog_blueprint_permissions: [],
     catalog_organization_appearance: [],
   };
 
@@ -769,6 +779,7 @@ describe('The purge covers the customization tables (047 task 4.5)', () => {
     expect(before.catalog_rule_deadline_walk).toHaveLength(1);
     expect(before.catalog_rule_deadline_cursor).toHaveLength(1);
     expect(before.catalog_rule_exception).toHaveLength(1);
+    expect(before.catalog_blueprint_permissions).toHaveLength(1);
     expect(before.catalog_organization_appearance).toHaveLength(1);
 
     await purge(tenantId);
