@@ -375,6 +375,9 @@ importers:
       '@tayzu/db':
         specifier: workspace:*
         version: link:../db
+      '@tayzu/expressions':
+        specifier: workspace:*
+        version: link:../expressions
       '@tayzu/observability':
         specifier: workspace:*
         version: link:../observability

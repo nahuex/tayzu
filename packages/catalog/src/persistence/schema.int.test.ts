@@ -324,8 +324,10 @@ async function readIndexDefs(db: Db, table: string): Promise<string[]> {
 const CATALOG_TABLES = [
   'catalog_blueprint',
   'catalog_blueprint_layout',
+  'catalog_calculation_cursor',
   'catalog_change_event',
   'catalog_entity',
+  'catalog_entity_calculation',
   'catalog_entity_relation',
   'catalog_organization_appearance',
   'catalog_relation_definition',
@@ -448,12 +450,16 @@ describe('0000_catalog_core migration (design D4)', () => {
     // `0025_scorecard_groups_and_results`) adds the groups and the three `catalog_rule_result*`
     // tables, asserted in its `scorecard-groups-migration.int.test.ts`. Change 007 (task 2.1,
     // migration `0026_workflow_run_management`) adds `workflow_node_log`, asserted in its
-    // `workflow-run-management-migration.int.test.ts`.
+    // `workflow-run-management-migration.int.test.ts`. Change 011 (task 2.3, migration
+    // `0027_computed_properties`) adds the calculations of an entity and their cursor, asserted in
+    // its `computed-properties-migration.int.test.ts`.
     expect(result.rows.map((row) => row.name)).toEqual([
       'catalog_blueprint',
       'catalog_blueprint_layout',
+      'catalog_calculation_cursor',
       'catalog_change_event',
       'catalog_entity',
+      'catalog_entity_calculation',
       'catalog_entity_relation',
       'catalog_organization_appearance',
       'catalog_relation_definition',

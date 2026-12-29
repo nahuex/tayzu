@@ -6,13 +6,15 @@ import { withTenantTransaction } from '@tayzu/db';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { Pool, PoolClient } from 'pg';
 
-import { basisOf, compareResults, dependsOnTime } from '../domain/rule-result.js';
+import { calculationsOf, type ComputedProperty } from '../domain/computed-resolve.js';
+import { basisOf, compareResults, computedUsedBy, dependsOnTime } from '../domain/rule-result.js';
 import {
   resolveScorecard,
   type ResolvedScorecard,
   type ScorecardDefinition,
 } from '../domain/scorecard.js';
 import { selectBlueprintRow } from '../persistence/blueprints-repository.js';
+import { selectReadyCalculations } from '../persistence/calculations-repository.js';
 import { LOCK_NOT_AVAILABLE_SQLSTATE, pgErrorInfo } from '../persistence/db-errors.js';
 import {
   appendResultEvents,
@@ -86,6 +88,9 @@ interface Scorecard {
   readonly state: ScorecardState & { readonly basis: string };
   readonly definition: ScorecardDefinition;
   readonly resolved: ResolvedScorecard;
+  readonly isTimed: boolean;
+  /** The properties that Tayzu works out and it uses. */
+  readonly computed: readonly ComputedProperty[];
 }
 
 /** What a step read, and what it has to save. */
@@ -143,7 +148,13 @@ export function createRuleResults({
       if (definition === undefined) return [];
       const basis = basisOf(definition, blueprint);
       const resolved = resolveScorecard(definition, blueprint, at);
-      return [{ state: { ...state, basis }, definition, resolved }];
+      const computed = computedUsedBy(definition, blueprint).flatMap((name) => {
+        // The blueprint of a filter cannot name the type of a plan.
+        const plan = blueprint.computed?.[name]?.plan as ComputedProperty | undefined;
+        return plan ?? [];
+      });
+      const isTimed = dependsOnTime(definition, blueprint);
+      return [{ state: { ...state, basis }, definition, resolved, isTimed, computed }];
     });
   }
 
@@ -157,10 +168,10 @@ export function createRuleResults({
     const passes: Pass[] = [];
     for (const own of groupBy(stale, ({ blueprint }) => blueprint)) {
       const bases = new Map(own.map(({ id, basis }) => [id, basis]));
-      for (const { state, definition } of await loadScorecards(tx, tenantId, own, at)) {
+      for (const { state, isTimed } of await loadScorecards(tx, tenantId, own, at)) {
         const pass = passOf(state, state.basis);
         const isSame = bases.get(state.id) === state.basis;
-        const next_at = dependsOnTime(definition) ? nextPass(at) : null;
+        const next_at = isTimed ? nextPass(at) : null;
         passes.push(isSame ? pass : { ...pass, reason: 'first', position: null, next_at });
       }
     }
@@ -240,6 +251,8 @@ export function createRuleResults({
     );
     const changed = await selectChangedEntities(tx, tenantId, {
       after: place.position,
+      // Before its calculations are worked out again, a rule would see the ones of before.
+      until: place.last,
       blueprints: [...byBlueprint.keys()],
       limit: maxEntities + 1,
     });
@@ -292,28 +305,58 @@ export function createRuleResults({
     };
   }
 
+  /**
+   * Of one blueprint, those with a pass to do, but not yet: a calculation that they use is not worked out for every
+   * entity. Its values would arrive after the pass, and be told as changes (011 design D6).
+   */
+  async function findWaiting(
+    tx: NodePgDatabase,
+    tenantId: string,
+    states: readonly ScorecardState[],
+    at: Date,
+  ): Promise<ReadonlySet<string>> {
+    const waiting = new Set<string>();
+    const scorecards = await loadScorecards(tx, tenantId, states, at);
+    if (scorecards.every(({ computed }) => computed.length === 0)) return waiting;
+    const ready = await selectReadyCalculations(tx, tenantId);
+    for (const { state, computed } of scorecards) {
+      const isReady = computed
+        .flatMap(calculationsOf)
+        .every(({ blueprint, storedBasis }) => ready.get(blueprint) === storedBasis);
+      if (!isReady) waiting.add(state.id);
+    }
+    return waiting;
+  }
+
   /** The next entities of a pass, for the scorecards of the same blueprint that are at the same one. */
   async function planPass(
     tx: NodePgDatabase,
     tenantId: string,
     place: Place,
-    states: readonly ScorecardState[],
+    all: readonly ScorecardState[],
     at: Date,
   ): Promise<Omit<Plan, 'place' | 'nextAt'> | undefined> {
     const isDue = ({ reason, next_at }: ScorecardState): boolean =>
       reason === null && next_at !== null && new Date(next_at) <= at;
-    const first =
+    let states = all.filter((state) => state.reason !== null || isDue(state));
+    const next = (): ScorecardState | undefined =>
       states.find(({ reason }) => reason === 'first') ??
       states.find(({ reason }) => reason === 'time') ??
-      states.find(isDue);
+      states[0];
+    let first = next();
+    for (let checked = ''; first !== undefined && first.blueprint !== checked; first = next()) {
+      checked = first.blueprint;
+      const own = states.filter(({ blueprint }) => blueprint === checked);
+      const waiting = await findWaiting(tx, tenantId, own, at);
+      states = states.filter(({ id }) => !waiting.has(id));
+    }
     if (first === undefined) return undefined;
     const reason = first.reason ?? 'time';
     const together = states.filter(
       (state) =>
         state.blueprint_id === first.blueprint_id &&
         state.reason === first.reason &&
-        state.position === first.position &&
-        (first.reason !== null || isDue(state)),
+        state.position === first.position,
     );
     const scorecards = await loadScorecards(tx, tenantId, together, at);
     const step = await evaluate(tx, tenantId, {
@@ -339,13 +382,13 @@ export function createRuleResults({
     return {
       to: place.position,
       reason,
-      passes: scorecards.map(({ state, definition }) => ({
+      passes: scorecards.map(({ state, isTimed }) => ({
         ...passOf(state, state.basis),
         ...(isFinished
           ? {
               reason: null,
               position: null,
-              next_at: dependsOnTime(definition) ? nextPass(at) : null,
+              next_at: isTimed ? nextPass(at) : null,
             }
           : { reason, position }),
       })),

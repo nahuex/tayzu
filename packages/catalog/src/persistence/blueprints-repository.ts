@@ -10,6 +10,10 @@ import { sql } from 'drizzle-orm';
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres';
 import type { PoolClient } from 'pg';
 
+import {
+  storeComputedDefinitions,
+  type ComputedDefinitions,
+} from '../domain/computed-definition.js';
 import type { CompatibilityEntitySnapshot } from '../domain/compatibility.js';
 import type { Principal } from '../domain/context.js';
 import type { DisplayOrder } from '../domain/display-order.js';
@@ -47,6 +51,8 @@ export type BlueprintRow = {
   readonly status_schema: unknown;
   /** The stored `DisplayOrder`, null on a row written before migration `0019`. */
   readonly display_order: unknown;
+  /** What `storeComputedDefinitions` gave, or null. */
+  readonly computed: unknown;
   readonly version: number;
   readonly created_at: string;
   readonly created_by_type: string;
@@ -56,7 +62,7 @@ export type BlueprintRow = {
   readonly updated_by_id: string;
 };
 
-const BLUEPRINT_COLUMNS = sql`id, identifier, title, description, icon, schema, status_schema, display_order,
+const BLUEPRINT_COLUMNS = sql`id, identifier, title, description, icon, schema, status_schema, display_order, computed,
        version, created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id`;
 
 /**
@@ -161,6 +167,57 @@ export async function selectBlueprintRelationTargets(
   return result.rows;
 }
 
+/** The first key of the lock of `lockBlueprintsOf`. See `OWNER_LOCK_NAMESPACE` of the saved views. */
+const BLUEPRINTS_LOCK_NAMESPACE = 11;
+
+/**
+ * The saves of the blueprints of a tenant go one after the other: one can take away what another one
+ * starts to use (011 design D2).
+ */
+export async function lockBlueprintsOf(tx: BlueprintRepositoryTx, tenantId: string): Promise<void> {
+  await tx.execute(
+    sql`select pg_advisory_xact_lock(${BLUEPRINTS_LOCK_NAMESPACE}::int, hashtext(${tenantId}))`,
+  );
+}
+
+/** Whether any blueprint of the tenant has properties that Tayzu works out. */
+export async function hasComputedBlueprints(
+  tx: BlueprintRepositoryTx,
+  tenantId: string,
+): Promise<boolean> {
+  const { rows } = await tx.execute(sql`
+    select 1 from catalog_blueprint where tenant_id = ${tenantId} and computed is not null limit 1
+  `);
+  return rows.length > 0;
+}
+
+export type BlueprintWithRelationsRow = Pick<
+  BlueprintRow,
+  'identifier' | 'schema' | 'status_schema' | 'computed'
+> & { readonly relations: Record<string, { readonly target: string; readonly many: boolean }> };
+
+/** Every blueprint of the tenant, with what its properties can be worked out with. */
+export async function selectBlueprintsWithRelations(
+  tx: BlueprintRepositoryTx,
+  tenantId: string,
+): Promise<BlueprintWithRelationsRow[]> {
+  const { rows } = await tx.execute<BlueprintWithRelationsRow>(sql`
+    select b.identifier, b.schema, b.status_schema, b.computed, coalesce((
+      select jsonb_object_agg(d.identifier, jsonb_build_object('target', t.identifier, 'many', d.many))
+      from catalog_relation_definition d
+      join catalog_blueprint t on t.tenant_id = d.tenant_id and t.id = d.target_blueprint_id
+      where d.tenant_id = ${tenantId} and d.source_blueprint_id = b.id
+    ), '{}') as relations
+    from catalog_blueprint b
+    where b.tenant_id = ${tenantId}
+    order by b.identifier
+  `);
+  return rows;
+}
+
+const computedColumn = ({ computed }: { readonly computed?: ComputedDefinitions }) =>
+  sql`${computed ? JSON.stringify(storeComputedDefinitions(computed)) : null}::jsonb`;
+
 export interface InsertBlueprintRowParams {
   readonly id: string;
   readonly tenantId: string;
@@ -171,6 +228,7 @@ export interface InsertBlueprintRowParams {
   readonly schema: unknown;
   readonly statusSchema?: unknown;
   readonly displayOrder: DisplayOrder;
+  readonly computed?: ComputedDefinitions;
   readonly version: number;
   readonly now: Date;
   readonly actor: Principal;
@@ -184,13 +242,13 @@ export async function insertBlueprintRow(
   await tx.execute(sql`
     insert into catalog_blueprint
       (id, tenant_id, identifier, title, description, icon, schema, status_schema, display_order,
-       version, created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+       computed, version, created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
     values
       (${row.id}, ${row.tenantId}, ${row.identifier}, ${JSON.stringify(row.title)}::jsonb,
        ${row.description === undefined ? null : JSON.stringify(row.description)}::jsonb,
        ${row.icon ?? null}, ${JSON.stringify(row.schema)}::jsonb,
        ${row.statusSchema === undefined ? null : JSON.stringify(row.statusSchema)}::jsonb,
-       ${JSON.stringify(row.displayOrder)}::jsonb, ${row.version}, ${row.now}, ${row.actor.type}, ${row.actor.id}, ${row.now}, ${row.actor.type}, ${row.actor.id})
+       ${JSON.stringify(row.displayOrder)}::jsonb, ${computedColumn(row)}, ${row.version}, ${row.now}, ${row.actor.type}, ${row.actor.id}, ${row.now}, ${row.actor.type}, ${row.actor.id})
   `);
 }
 
@@ -203,6 +261,7 @@ export interface UpdateBlueprintRowParams {
   readonly schema: unknown;
   readonly statusSchema?: unknown;
   readonly displayOrder: DisplayOrder;
+  readonly computed?: ComputedDefinitions;
   readonly version: number;
   readonly now: Date;
   readonly actor: Principal;
@@ -221,6 +280,7 @@ export async function updateBlueprintRow(
       schema = ${JSON.stringify(row.schema)}::jsonb,
       status_schema = ${row.statusSchema === undefined ? null : JSON.stringify(row.statusSchema)}::jsonb,
       display_order = ${JSON.stringify(row.displayOrder)}::jsonb,
+      computed = ${computedColumn(row)},
       version = ${row.version},
       updated_at = ${row.now},
       updated_by_type = ${row.actor.type},

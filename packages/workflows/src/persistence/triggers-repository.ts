@@ -249,6 +249,25 @@ export async function selectTenantsWithResults(
   return rows.map(({ tenant_id }) => tenant_id);
 }
 
+/** Those whose calculations have something to do, as `selectTenantsWithEvents`. */
+export async function selectTenantsWithCalculations(
+  pool: Pool,
+  past: readonly string[],
+  now: Date | undefined,
+): Promise<readonly string[]> {
+  const { rows } = await pool.query<{ tenant_id: string }>(
+    `select c.tenant_id
+     from catalog_calculation_cursor c
+     left join catalog_tenant_sequence s on s.tenant_id = c.tenant_id
+     where (s.last_seq > c.last_seq or c.next_at <= ${NOW})
+       and ${notBeingDeleted('c.tenant_id')}
+     order by array_position($2::text[], c.tenant_id) nulls first, c.tenant_id
+     limit ${String(MAX_TENANTS)}`,
+    [now, past],
+  );
+  return rows.map(({ tenant_id }) => tenant_id);
+}
+
 /** Whether something starts with the result of a rule. */
 export async function hasResultTrigger(client: PoolClient, tenantId: string): Promise<boolean> {
   const { rows } = await client.query(

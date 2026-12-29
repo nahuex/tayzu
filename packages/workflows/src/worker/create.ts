@@ -1,6 +1,6 @@
 /** Everything that a process needs to run the workflows (006 design D1). */
 import { createShowLogs } from '../logs/show-logs.js';
-import type { EntityWriter } from '@tayzu/catalog/pipeline';
+import { createCalculations, type EntityWriter } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 import { listen } from '@tayzu/db/worker';
 import { createJqRunner } from '@tayzu/expressions';
@@ -52,12 +52,14 @@ export function createWorkflowProcess({
   const clock = now && { now };
   const secrets = createSecretReader({ pool: appPool, keys: keys.secrets });
   const forms = createFormRunners();
+  const calculations = createCalculations({ pool: appPool, ...clock });
   const worker = createWorkflowWorker({
     queue: createRunQueue({ pool: workflowsPool, ...clock }),
     store: createRunStore({ pool: appPool, ...clock }),
     triggers: createTriggers({
       pool: appPool,
       workerPool: workflowsPool,
+      calculations,
       jqFactory: createJqRunner,
       ...clock,
     }),
@@ -90,6 +92,7 @@ export function createWorkflowProcess({
     async stop() {
       await worker.stop();
       await forms.close();
+      await calculations.close();
     },
   };
 }

@@ -175,6 +175,43 @@ const actorOutputSchema = principalOutputSchema.extend({
 });
 
 /** `../service/blueprints.ts`'s `BlueprintOutput`. */
+/** The three lists of 011 design D2. The domain validates each property. */
+const computedDefinitionsSchema = {
+  mirrorProperties: z.record(z.string(), z.unknown()).optional(),
+  calculationProperties: z.record(z.string(), z.unknown()).optional(),
+  aggregationProperties: z.record(z.string(), z.unknown()).optional(),
+};
+
+/** What a reader shows of each one. The rest is what somebody wrote. */
+const computedListOutputSchema = z.record(
+  z.string(),
+  z.looseObject({ title: localizedTextOutputSchema, icon: z.string().optional() }),
+);
+const computedDefinitionsOutputSchema = {
+  mirrorProperties: computedListOutputSchema.optional(),
+  calculationProperties: computedListOutputSchema.optional(),
+  aggregationProperties: computedListOutputSchema.optional(),
+};
+
+const plainTypeOutputSchema = z.object({
+  type: z.enum(['string', 'number', 'integer', 'boolean']),
+  format: stringFormatOutputSchema.optional(),
+  enumColors: enumColorsOutputSchema.optional(),
+});
+
+/** `../service/computed-blueprints.ts`'s `ComputedPropertyOutput`. */
+const computedPropertyOutputSchema = z.object({
+  kind: z.enum(['mirror', 'calculation', 'aggregation']),
+  property: z.union([
+    plainTypeOutputSchema,
+    z.object({ type: z.literal('array'), items: plainTypeOutputSchema }),
+    z.object({ type: z.literal('object') }),
+  ]),
+  restricted: z.boolean(),
+  /** Of a calculation, and only in `blueprints.get`. */
+  failed: z.number().int().positive().optional(),
+});
+
 const blueprintOutputSchema = z.object({
   identifier: z.string(),
   title: localizedTextOutputSchema,
@@ -183,6 +220,8 @@ const blueprintOutputSchema = z.object({
   schema: propertySchemaOutputSchema,
   statusSchema: propertySchemaOutputSchema.optional(),
   relations: z.record(z.string(), relationDefinitionOutputSchema),
+  ...computedDefinitionsOutputSchema,
+  computed: z.record(z.string(), computedPropertyOutputSchema).optional(),
   version: z.number().int(),
   createdAt: z.string(),
   createdBy: actorOutputSchema,
@@ -386,6 +425,7 @@ const createBlueprintInputSchema = z.object({
   schema: propertySchemaInputSchema,
   statusSchema: propertySchemaInputSchema.optional(),
   relations: relationsInputSchema,
+  ...computedDefinitionsSchema,
 });
 
 /**
@@ -413,6 +453,7 @@ const updateBlueprintInputSchema = withBlueprintPathParam({
   schema: propertySchemaInputSchema,
   statusSchema: propertySchemaInputSchema.optional(),
   relations: relationsInputSchema,
+  ...computedDefinitionsSchema,
   expectedVersion: z.number().int().optional(),
 });
 
@@ -473,6 +514,30 @@ function withJsonExample(body: object | undefined, example: unknown) {
       : undefined;
   return { 'application/json': { ...(typeof json === 'object' ? json : {}), example } };
 }
+
+/** `../service/entity-computed.ts`'s `ComputedValuesInput`: the values that Tayzu works out. */
+const computedValuesInputSchema = withBlueprintPathParam({
+  identifiers: z.array(z.string()),
+  properties: z.array(z.string()),
+});
+
+const computedValuesOutputSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        identifier: z.string(),
+        values: z.record(
+          z.string(),
+          z.object({
+            value: z.unknown().optional(),
+            problem: z.enum(['too_large', 'not_allowed', 'not_ready', 'failed']).optional(),
+            stale: z.literal(true).optional(),
+          }),
+        ),
+      }),
+    )
+    .readonly(),
+});
 
 const getEntityInputSchema = withEntityPathParam({});
 
@@ -868,6 +933,10 @@ export const catalogContract = oc.router({
       })
       .input(queryEntitiesInputSchema)
       .output(entityListOutputSchema),
+    computed: oc
+      .route({ method: 'POST', path: '/v1/blueprints/{blueprint}/entities/computed' })
+      .input(computedValuesInputSchema)
+      .output(computedValuesOutputSchema),
     get: oc
       .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/entities/{entity}' })
       .input(getEntityInputSchema)

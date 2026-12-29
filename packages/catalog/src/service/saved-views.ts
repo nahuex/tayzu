@@ -14,7 +14,7 @@ import type { ParsedBlueprintDefinition } from '../domain/blueprint-definition.j
 import type { CatalogContext } from '../domain/context.js';
 import { invalidField, limitExceeded, parseObject } from '../domain/customization-document.js';
 import { CatalogError, withIssuePaths } from '../domain/errors.js';
-import { resolveFilter } from '../domain/filter.js';
+import { type FilterBlueprint, resolveFilter } from '../domain/filter.js';
 import { BLUEPRINT_IDENTIFIER_PATTERN, guardIdentifier } from '../domain/identifiers.js';
 import { assertLayoutIds, type LayoutBlueprint } from '../domain/layout.js';
 import { defaultCatalogLimits, type CatalogLimits } from '../domain/limits.js';
@@ -48,7 +48,7 @@ import {
 } from '../persistence/saved-views-repository.js';
 import { loadBlueprintDefinition } from './blueprints.js';
 import { callerMay } from './caller-may.js';
-import { loadFilterBlueprints } from './filter-blueprints.js';
+import { loadComputedFields, loadFilterBlueprints } from './filter-blueprints.js';
 import { loadFilterScorecards } from './filter-scorecards.js';
 import {
   defineCatalogOperation,
@@ -173,11 +173,19 @@ async function assertConfigFits(
     readonly ctx: CatalogContext;
   },
   config: SavedViewConfig,
-  blueprint: ParsedBlueprintDefinition,
+  definition: ParsedBlueprintDefinition,
 ): Promise<void> {
-  assertConfigIds(config, blueprint);
+  assertConfigIds(config, definition);
   const { filter } = config;
   if (filter === undefined) return;
+  const { identifier, computedDefinitions } = definition;
+  const blueprint: FilterBlueprint =
+    computedDefinitions === undefined
+      ? definition
+      : {
+          ...definition,
+          computed: await loadComputedFields(scope.tx, scope.ctx.tenantId, identifier),
+        };
   const blueprints = await loadFilterBlueprints(scope.tx, scope.ctx.tenantId, filter);
   const scorecards = await loadFilterScorecards(scope, blueprint, filter);
   // Only for its errors: the periods and the caller are those of each search, not of the save.

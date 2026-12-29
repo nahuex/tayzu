@@ -81,6 +81,7 @@
         "spec": "Properties",
         "status": "Status",
         "relations": "Relations",
+        "computed": "Worked out by Tayzu",
         "scorecards": "Scorecards",
         "meta": "Entity"
       },
@@ -229,6 +230,18 @@
     "yes": "Yes",
     "no": "No",
     "more": "+{{count}}"
+  },
+  "computed": {
+    "mark": "Worked out by Tayzu",
+    "loading": "Loading value",
+    "unavailable": "Could not be loaded",
+    "stale": "Updating…",
+    "problem": {
+      "not_ready": "Being worked out…",
+      "failed": "Could not be worked out",
+      "too_large": "Too large to show",
+      "not_allowed": "You cannot see this value"
+    }
   },
   "entity": {
     "loading": "Loading entity...",

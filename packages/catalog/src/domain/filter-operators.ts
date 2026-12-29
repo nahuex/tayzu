@@ -156,15 +156,26 @@ const STATUS_PREFIX = 'status:';
 export function findField(blueprint: FilterBlueprint, property: string): FilterField | undefined {
   if (property.startsWith('$')) return ownValue(META_FIELDS, property);
 
-  const source = property.startsWith(STATUS_PREFIX) ? 'status' : 'spec';
-  const name = source === 'status' ? property.slice(STATUS_PREFIX.length) : property;
-  const schema = source === 'status' ? blueprint.statusSchema : blueprint.schema;
-  const definition = schema && ownValue(schema.properties, name);
+  const isStatus = property.startsWith(STATUS_PREFIX);
+  const name = isStatus ? property.slice(STATUS_PREFIX.length) : property;
+  const schema = isStatus ? blueprint.statusSchema : blueprint.schema;
+  const written = schema && ownValue(schema.properties, name);
+  const computed =
+    written === undefined && !isStatus ? ownValue(blueprint.computed ?? {}, name) : undefined;
+  const definition = written ?? computed?.property;
   if (definition === undefined) return undefined;
 
   const { type, valueType } = typesOf(definition);
   return {
-    field: { source, name, valueType: type },
+    field:
+      computed === undefined
+        ? { source: isStatus ? 'status' : 'spec', name, valueType: type }
+        : {
+            source: 'computed',
+            name,
+            valueType: type,
+            ...(computed.plan && { plan: computed.plan }),
+          },
     operators: [...OPERATORS[type], ...EMPTY],
     valueType,
   };

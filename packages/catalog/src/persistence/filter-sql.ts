@@ -8,6 +8,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 
+import { planOf, type ComputedProperty } from '../domain/computed-resolve.js';
 import type { FilterOperator } from '../domain/filter-operators.js';
 import type {
   ContextValue,
@@ -25,11 +26,14 @@ import {
   ofEntity,
   pathSet,
   relatedToSet,
+  listedRelationSet,
   relationSet,
   type RelationScope,
 } from './filter-relations-sql.js';
+import { type ComputedScope, valuesOf } from './computed-sql.js';
 import { catalogEntity } from './schema.js';
 import { hasLevel, hasPassed, type CompiledScorecard } from './scorecard-sql.js';
+import { storedInstant } from './stored-instant-sql.js';
 
 /** Who is asking, from the trusted context. Only a person has a `userIdentifier`. */
 export interface FilterCaller {
@@ -40,6 +44,13 @@ export interface FilterCaller {
 
 export interface CompileFilterOptions extends RelationScope {
   readonly caller: FilterCaller;
+  /** Whether a relation counts only when the caller may list what it points at (011 design D5). */
+  readonly areTargetsListed?: boolean;
+  /**
+   * The ids of the entities that the filter is about, when they are few: only their values are worked
+   * out. Without it, those of the whole blueprint (011 design D3).
+   */
+  readonly among?: SQL | undefined;
   /** Those that the filter names (012 design D5). */
   readonly scorecards?: ReadonlyMap<string, ResolvedScorecard>;
 }
@@ -48,6 +59,8 @@ export interface CompileScorecardOptions {
   readonly tenantId: string;
   /** For a few entities: looks a relation up from each one, and not as a set (012 design D2). */
   readonly fromEntity?: boolean;
+  /** As in a filter. */
+  readonly among?: SQL | undefined;
 }
 
 type ScorecardRule = ResolvedScorecardLevel | ResolvedScorecardRule;
@@ -138,16 +151,6 @@ function compareInstant(instant: SQL, operator: FilterOperator, value: Value): S
   return sql`${instant} >= ${bind(value.from)} and ${instant} ${end} ${bind(value.to)}`;
 }
 
-/**
- * A stored date, or null. The shape comes first because PostgreSQL also reads
- * `now`, `infinity` and dates without an offset; `case` keeps the cast after both.
- */
-function storedInstant(text: SQL): SQL {
-  return sql`(case when ${text} ~* '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$'
-    and pg_input_is_valid(${text}, 'timestamptz')
-    then ${text}::timestamptz end)`;
-}
-
 function matchMeta(name: MetaName, operator: FilterOperator, value: Value): SQL {
   if (name === 'team') return unsupported();
   const column = sql`${META_COLUMNS[name]}`;
@@ -159,6 +162,7 @@ function matchMeta(name: MetaName, operator: FilterOperator, value: Value): SQL 
 /** A positive operator on a property. Null when a key is missing. */
 function matchProperty({ field, operator, value }: ResolvedProperty): SQL {
   if (field.source === 'meta') return matchMeta(field.name, operator, value);
+  if (field.source === 'computed') return unsupported();
 
   const { source, name, valueType } = field;
   const properties =
@@ -200,6 +204,24 @@ function matchStored(
   return sql`${hasType} and ${searchText(text, operator, value)}`;
 }
 
+/** Every entity of the blueprint that has `plan`. */
+const everyEntityOf = ({ blueprint }: ComputedProperty, tenantId: string): SQL => sql`
+  select every.id from catalog_entity every
+  where every.tenant_id = ${tenantId} and every.blueprint_id = (
+    select own.id from catalog_blueprint own
+    where own.tenant_id = ${tenantId} and own.identifier = ${blueprint}
+  )`;
+
+/** Worked out for all of them at once, and not one by one (011 design D3). */
+function matchComputed(rule: ResolvedProperty, scope: CompileFilterOptions): SQL {
+  const plan = planOf(rule.field);
+  if (plan === undefined || rule.field.source !== 'computed') return unsupported();
+  const base = scope.among ?? everyEntityOf(plan, scope.tenantId);
+  return isIn(sql`
+    select stored.id from (${computedValues(plan, base, scope)}) stored
+    where coalesce(${matchStored(rule.field.valueType, rule.operator, rule.value)}, false)`);
+}
+
 /** Both id columns are `not null`, so `in` and its `not` are never null. */
 const isIn = (ids: SQL): SQL => sql`${catalogEntity.id} in (${ids})`;
 
@@ -210,6 +232,7 @@ function matchRule(rule: Rule, scope: CompileFilterOptions): SQL {
       if (rule.field.source === 'meta' && rule.field.name === 'team') {
         return matchRelation(OWNER_TEAM_RELATION, rule.operator, rule.value, scope);
       }
+      if (rule.field.source === 'computed') return matchComputed(rule, scope);
       return sql`coalesce(${matchProperty(rule)}, false)`;
     case 'relation':
       return matchRelation(rule.relation, rule.operator, rule.value, scope);
@@ -227,6 +250,10 @@ function matchRelation(
   scope: CompileFilterOptions,
 ): SQL {
   const names = operator === 'isNotEmpty' ? undefined : textsOf(value);
+  // The team of an entity is one of its own fields, as in a mirror.
+  if (scope.areTargetsListed === true && relation !== OWNER_TEAM_RELATION) {
+    return isIn(listedRelationSet(relation, names, scope));
+  }
   return scope.fromEntity === true
     ? ofEntity(relation, names, scope)
     : isIn(relationSet(relation, names, scope));
@@ -294,13 +321,34 @@ export function compileFilter(filter: ResolvedGroup, options: CompileFilterOptio
 /** Nobody is looking: a scorecard has no contextual value (012 design D1). */
 const NO_CALLER: FilterCaller = { actorId: '', teams: [] };
 
+/**
+ * The values of a property that Tayzu works out, for each id of `base`: `id`, `value`, `problem` and
+ * `stale` (`computed-sql.ts`).
+ */
+export function computedValues(plan: ComputedProperty, base: SQL, scope: ComputedScope): SQL {
+  const { tenantId, authorizationFilter } = scope;
+  return valuesOf(plan, base, {
+    tenantId,
+    authorizationFilter,
+    compileQuery: (query, { authorizationFilter: listed }) =>
+      compileFilter(query, {
+        tenantId,
+        caller: NO_CALLER,
+        authorizationFilter: listed,
+        areTargetsListed: listed !== undefined,
+      }),
+  });
+}
+
 /** The conditions of a scorecard on the row of `catalog_entity`. What cannot be checked is false. */
 export function compileScorecard(
   { filter, rules }: ResolvedScorecard,
-  { tenantId, fromEntity = false }: CompileScorecardOptions,
+  { tenantId, fromEntity = false, among }: CompileScorecardOptions,
 ): CompiledScorecard {
   const compile = (query: ResolvedGroup | null): SQL =>
-    query === null ? sql`false` : compileFilter(query, { tenantId, fromEntity, caller: NO_CALLER });
+    query === null
+      ? sql`false`
+      : compileFilter(query, { tenantId, fromEntity, among, caller: NO_CALLER });
   return {
     filter: filter === undefined ? sql`true` : compile(filter),
     rules: rules.map(({ level, query }) => ({ level, passed: compile(query) })),

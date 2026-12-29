@@ -92,6 +92,12 @@ import {
   type CompareEntitiesOutput,
   defineEntityCompare,
 } from './entity-compare.js';
+import {
+  type ComputedValuesInput,
+  type ComputedValuesOutput,
+  defineEntityComputed,
+} from './entity-computed.js';
+import { createQueryPlaces } from './query-places.js';
 import { planEntityList } from './entity-list-plan.js';
 import {
   buildEntityOutput,
@@ -302,6 +308,11 @@ export interface EntityService {
   ) => Promise<CompareEntitiesOutput>;
   readonly list: (rawContext: unknown, input: ListEntitiesInput) => Promise<ListEntitiesOutput>;
   readonly query: (rawContext: unknown, input: QueryEntitiesInput) => Promise<ListEntitiesOutput>;
+  /** What Tayzu works out for some entities (011 design D6). */
+  readonly computed: (
+    rawContext: unknown,
+    input: ComputedValuesInput,
+  ) => Promise<ComputedValuesOutput>;
   readonly search: (
     rawContext: unknown,
     input: SearchEntitiesInput,
@@ -1748,7 +1759,13 @@ export function createInternalEntityService(
     },
   });
 
-  const query = defineEntityQuery({ pool, authz, limits, ...options.query });
+  // Both read the same tables for the same person, so they share the places.
+  const searches = {
+    ...options.query,
+    places: options.query?.places ?? createQueryPlaces(options.query),
+  };
+  const query = defineEntityQuery({ pool, authz, limits, ...searches });
+  const computed = defineEntityComputed({ pool, authz, limits, ownership, ...searches });
 
   const doDelete = defineCatalogOperation<DeleteEntityInput, { readonly detached: number }>({
     name: 'entity.delete',
@@ -1921,6 +1938,7 @@ export function createInternalEntityService(
     compare,
     list,
     query,
+    computed,
     search,
     delete: doDelete,
     listRelated,

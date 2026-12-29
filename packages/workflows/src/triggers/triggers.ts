@@ -1,5 +1,10 @@
 /** The turns of the tenants whose catalog changed, or whose schedules are due (006 design D4, D5). */
-import { closeRuleResults, createRuleResults } from '@tayzu/catalog/pipeline';
+import {
+  type Calculations,
+  CALCULATIONS_TURN_MS,
+  closeRuleResults,
+  createRuleResults,
+} from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 import { createTurns } from '@tayzu/db/worker';
 
@@ -7,6 +12,7 @@ import { lockTenantWorkflows, type Pool } from '../persistence/database.js';
 import {
   hasResultTrigger,
   hasUnreadResults,
+  selectTenantsWithCalculations,
   selectTenantsWithEvents,
   selectTenantsWithResults,
   selectTenantsWithSchedules,
@@ -23,6 +29,7 @@ const MAX_UNREAD_RESULTS = 1_000;
 export interface TriggersOptions extends ReadEventsOptions {
   /** As `tayzu_workflows`: which tenants have something to do. */
   readonly workerPool: Pool;
+  readonly calculations: Pick<Calculations, 'refresh'>;
 }
 
 export interface RoundOptions {
@@ -40,6 +47,8 @@ export interface Triggers {
   fireSchedules(options: RoundOptions): Promise<void>;
   /** Finds the results of rules that changed. True when there can be more now. */
   refreshResults(options: RoundOptions): Promise<boolean>;
+  /** Works out the calculations of what changed (011 design D4). True when there can be more now. */
+  refreshCalculations(options: RoundOptions): Promise<boolean>;
 }
 
 export async function forEachTenant(
@@ -59,9 +68,14 @@ export async function forEachTenant(
 }
 
 /** One for each process: it knows whose turn is next. */
-export function createTriggers({ workerPool, ...options }: TriggersOptions): Triggers {
+export function createTriggers({
+  workerPool,
+  calculations,
+  ...options
+}: TriggersOptions): Triggers {
   const turns = createTurns();
   const resultTurns = createTurns();
+  const calculationTurns = createTurns();
   const { pool, now } = options;
   const results = createRuleResults({ pool, ...(now && { now }) });
 
@@ -87,6 +101,22 @@ export function createTriggers({ workerPool, ...options }: TriggersOptions): Tri
       const step = await nextStep(tenantId);
       if (step === 'wait' || step === 'closed') return false;
       if (step === 'refresh' && (await results.refresh(tenantId)).outcome === 'idle') return false;
+    }
+    return true;
+  }
+
+  /** True when there can be more. */
+  async function calculateTenant(
+    tenantId: string,
+    { beat, signal }: RoundOptions,
+  ): Promise<boolean> {
+    const endBy = performance.now() + CALCULATIONS_TURN_MS;
+    while (!signal.aborted && performance.now() < endBy) {
+      beat?.();
+      const { outcome } = await calculations.refresh(tenantId, { endBy });
+      // Another worker has it when it is lost.
+      if (outcome === 'idle' || outcome === 'lost') return false;
+      if (outcome === 'late') return true;
     }
     return true;
   }
@@ -121,6 +151,17 @@ export function createTriggers({ workerPool, ...options }: TriggersOptions): Tri
       await forEachTenant(tenants, round, async (tenantId) => {
         resultTurns.took(tenantId);
         if (await refreshTenant(tenantId, round)) hasMore = true;
+      });
+      return hasMore;
+    },
+
+    async refreshCalculations(round) {
+      let hasMore = false;
+      const past = calculationTurns.past();
+      const tenants = await selectTenantsWithCalculations(workerPool, past, now?.());
+      await forEachTenant(tenants, round, async (tenantId) => {
+        calculationTurns.took(tenantId);
+        if (await calculateTenant(tenantId, round)) hasMore = true;
       });
       return hasMore;
     },

@@ -29,6 +29,7 @@
     "@orpc/zod": "^1.15.4",
     "@tayzu/authz": "workspace:*",
     "@tayzu/db": "workspace:*",
+    "@tayzu/expressions": "workspace:*",
     "@tayzu/observability": "workspace:*",
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",

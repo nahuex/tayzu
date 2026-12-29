@@ -26,7 +26,7 @@ import {
   type PageRequest,
   type PageScope,
 } from './entity-page.js';
-import { filterBlueprintOf, loadFilterBlueprints } from './filter-blueprints.js';
+import { loadFilterBlueprint, loadFilterBlueprints } from './filter-blueprints.js';
 import { loadFilterScorecards } from './filter-scorecards.js';
 import { defineCatalogOperation, PLAN_AUTHORIZED } from './pipeline.js';
 import { createQueryPlaces, type TakePlace } from './query-places.js';
@@ -80,7 +80,7 @@ async function filterToSql(
   const { tenantId, actor, principal } = ctx;
   const row = await selectBlueprintRow(tx, tenantId, identifier);
   if (row === undefined) throw new CatalogError('CATALOG_NOT_FOUND', 'Blueprint not found');
-  const blueprint = filterBlueprintOf(row, relationDefs);
+  const blueprint = await loadFilterBlueprint(tx, tenantId, row, relationDefs);
   const blueprints = await loadFilterBlueprints(tx, tenantId, filter);
   const scorecards = await loadFilterScorecards({ tx, authz, ctx }, blueprint, filter);
 

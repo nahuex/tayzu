@@ -2,7 +2,7 @@
  * Catalog table columns (design D13, Q18 and Q36).
  *
  * The columns come from the blueprint: identifier, title, each spec property in schema
- * order, each relation, `updatedAt`, then the level in each scorecard (012 design D8). "Schema order" is the key order the API
+ * order, each relation, each property that Tayzu works out (011 design D6), `updatedAt`, then the level in each scorecard (012 design D8). "Schema order" is the key order the API
  * returns; nothing is sorted. The status schema is not a column source (its properties
  * show on the Details tab). Column ids are namespaced (`property:<key>`,
  * `relation:<key>`), so a key never collides with a fixed column.
@@ -11,6 +11,8 @@ import type { CatalogContractClient } from '@tayzu/catalog/contract';
 
 import { localizedText } from '../i18n/i18n.js';
 import type { Locale } from '../i18n/i18n.js';
+
+import { COMPUTED_PREFIX, computedDefinitions } from './computed-properties.js';
 
 type Blueprint = Awaited<ReturnType<CatalogContractClient['blueprints']['get']>>;
 export type PropertyDefinition = Blueprint['schema']['properties'][string];
@@ -32,6 +34,13 @@ export type CatalogColumn =
       key: string;
       header: string;
       definition: RelationDefinition;
+    }
+  | {
+      id: `computed:${string}`;
+      kind: 'computed';
+      key: string;
+      header: string;
+      definition: PropertyDefinition;
     }
   | { id: 'updatedAt'; kind: 'updatedAt'; header: string }
   | { id: `scorecard:${string}`; kind: 'scorecard'; key: string; header: string };
@@ -65,11 +74,21 @@ export function columnsFor(
     header: localizedText(definition.title, locale),
     definition,
   }));
+  const computed = Object.entries(computedDefinitions(blueprint)).map(
+    ([key, definition]): CatalogColumn => ({
+      id: `${COMPUTED_PREFIX}${key}`,
+      kind: 'computed',
+      key,
+      header: localizedText(definition.title, locale),
+      definition,
+    }),
+  );
   return [
     { id: 'identifier', kind: 'identifier', header: t('table.columns.identifier') },
     { id: 'title', kind: 'title', header: t('table.columns.title') },
     ...properties,
     ...relations,
+    ...computed,
     { id: 'updatedAt', kind: 'updatedAt', header: t('table.columns.updatedAt') },
     ...scorecards.map(({ identifier, title }): CatalogColumn => ({
       id: `${SCORECARD_PREFIX}${identifier}`,

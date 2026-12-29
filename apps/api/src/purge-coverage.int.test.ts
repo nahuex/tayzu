@@ -156,6 +156,14 @@ const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
     coverage: 'deleted by step 1',
     reason: 'how far each pass is (013 D7); named, never by the cascade',
   },
+  'tenant table public.catalog_entity_calculation': {
+    coverage: 'deleted by step 1',
+    reason: 'the stored calculations of the entities (011 D8); named, never by the cascade',
+  },
+  'tenant table public.catalog_calculation_cursor': {
+    coverage: 'deleted by step 1',
+    reason: 'the last change worked out (011 D8); no foreign key, so nothing cascades to it',
+  },
   'tenant table public.catalog_organization_appearance': {
     coverage: 'deleted by step 1',
     reason: 'the display name and the banner (047 D6); no foreign key, so nothing cascades to it',
@@ -736,6 +744,17 @@ async function seedCatalogRows(tenantId: string): Promise<void> {
       [tenantId],
     );
     await client.query(
+      `insert into catalog_entity_calculation
+         (tenant_id, entity_id, entity_version, basis, results, computed_at)
+       values ($1, $2, 1, 'basis-1', '{}'::jsonb, now())`,
+      [tenantId, apiId],
+    );
+    await client.query(
+      `insert into catalog_calculation_cursor (tenant_id, last_seq, passes, next_at)
+       values ($1, 1, '{}'::jsonb, now())`,
+      [tenantId],
+    );
+    await client.query(
       `insert into catalog_organization_appearance
          (tenant_id, display_name, version, updated_at, updated_by_type, updated_by_id)
        values ($1, 'Acme', 1, now(), 'user', $2)`,
@@ -888,6 +907,8 @@ const STEP_1_TABLES = [
   'catalog_rule_result',
   'catalog_rule_result_cursor',
   'catalog_rule_result_walk',
+  'catalog_entity_calculation',
+  'catalog_calculation_cursor',
   'catalog_organization_appearance',
   ...INTEGRATION_TENANT_TABLES,
   ...WORKFLOW_TABLES,

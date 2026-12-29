@@ -25,6 +25,7 @@ import type { ApiClient } from '../api/client.js';
 import { localizedText, type Locale } from '../i18n/i18n.js';
 
 import type { PropertyDefinition } from './columns.js';
+import { computedDefinitions } from './computed-properties.js';
 import { entityLayoutErrorKey } from './customization-errors.js';
 import { useCustomizationCache } from './customization-queries.js';
 import { ItemOrderEditor } from './item-order-editor.js';
@@ -155,7 +156,7 @@ export function EntityLayoutDialog(props: {
         <div className="-mx-1.5 flex max-h-[50vh] flex-col gap-4 overflow-y-auto">
           <RegionEditor
             title={t('entity.details.spec.title')}
-            properties={blueprint.schema.properties}
+            properties={{ ...blueprint.schema.properties, ...computedDefinitions(blueprint) }}
             items={details.spec}
             locale={locale}
             disabled={isBusy}

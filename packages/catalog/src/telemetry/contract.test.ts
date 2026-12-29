@@ -190,6 +190,13 @@ const DESIGN_SPANS: readonly SpanContract[] = [
     conditionalAttributes: ['tayzu.catalog.compare.unchanged'],
   },
   {
+    // 011 design, Observability contract: how many values, never of which properties.
+    name: 'catalog.entity.computed',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: ['tayzu.catalog.computed.count', 'tayzu.catalog.computed.outcome'],
+  },
+  {
     name: 'catalog.entity.delete',
     kind: 'operation',
     requiredAttributes: [
@@ -372,6 +379,18 @@ const DESIGN_SPANS: readonly SpanContract[] = [
     ],
   },
   {
+    // 011 design, Observability contract: of the same worker.
+    name: 'catalog.calculations.turn',
+    kind: 'child',
+    requiredAttributes: ['tayzu.tenant.id'],
+    // `moved`, `idle`, `lost` or `late`. A step that failed has only its code.
+    conditionalAttributes: [
+      'tayzu.catalog.calculations.outcome',
+      'tayzu.catalog.calculations.entities',
+      'error.type',
+    ],
+  },
+  {
     name: 'catalog.schema.compile',
     kind: 'child',
     requiredAttributes: ['tayzu.catalog.blueprint.identifier', 'tayzu.catalog.blueprint.version'],
@@ -475,6 +494,19 @@ const DESIGN_METRICS: readonly MetricContract[] = [
     unit: 's',
     attributes: [],
   },
+  // 011 design, Observability contract: `stored`, `failed`, `too_large` or `timeout`.
+  {
+    name: 'tayzu.catalog.calculations',
+    instrumentType: 'counter',
+    unit: '{calculation}',
+    attributes: ['tayzu.catalog.calculations.outcome'],
+  },
+  {
+    name: 'tayzu.catalog.calculations.lag',
+    instrumentType: 'histogram',
+    unit: 's',
+    attributes: [],
+  },
 ];
 
 /** Design.md, "Observability contract" -> Log events table, transcribed verbatim. */
@@ -549,6 +581,12 @@ const DESIGN_LOG_EVENTS: readonly LogEventContract[] = [
     severity: 'ERROR',
     attributes: ['tayzu.tenant.id', 'error.type'],
   },
+  // 011 design, Observability contract: values that failed or were too large.
+  {
+    name: 'catalog.calculations_failed',
+    severity: 'WARN',
+    attributes: ['tayzu.tenant.id', 'tayzu.catalog.calculations.count'],
+  },
   {
     name: 'catalog.internal_error',
     severity: 'ERROR',
@@ -610,7 +648,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Spans', () => {
-    it('declares exactly the 48 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 012 the eight of scorecards, 013 the five of groups and catalog.rule_result.refresh), no more and no fewer', () => {
+    it('declares exactly the 50 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 011 catalog.entity.computed and catalog.calculations.turn, 012 the eight of scorecards, 013 the five of groups and catalog.rule_result.refresh), no more and no fewer', () => {
       expect(SPANS.map((span) => span.name).sort()).toEqual(
         DESIGN_SPANS.map((span) => span.name).sort(),
       );
@@ -633,7 +671,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Metrics', () => {
-    it('declares exactly the 10 metrics design.md names (005 adds tayzu.catalog.query.refusals, 013 the two of tayzu.catalog.rule_result), no more and no fewer', () => {
+    it('declares exactly the 12 metrics design.md names (005 adds tayzu.catalog.query.refusals, 013 the two of tayzu.catalog.rule_result, 011 the two of tayzu.catalog.calculations), no more and no fewer', () => {
       expect(METRICS.map((metric) => metric.name).sort()).toEqual(
         DESIGN_METRICS.map((metric) => metric.name).sort(),
       );
@@ -661,7 +699,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Log events', () => {
-    it('declares exactly the 8 log events design.md names (013 adds the two of catalog.rule_result), no more and no fewer', () => {
+    it('declares exactly the 9 log events design.md names (013 adds the two of catalog.rule_result, 011 catalog.calculations_failed), no more and no fewer', () => {
       expect(LOG_EVENTS.map((event) => event.name).sort()).toEqual(
         DESIGN_LOG_EVENTS.map((event) => event.name).sort(),
       );

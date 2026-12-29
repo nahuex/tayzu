@@ -79,6 +79,8 @@ import {
 } from './columns.js';
 import { useLayoutQuery, useViewsQuery } from './customization-queries.js';
 import { FilterMenu } from './filter-menu.js';
+import { shownComputed } from './computed-properties.js';
+import { ComputedValueText, useComputedValues, type ComputedValues } from './computed-value.js';
 import { LevelCell, useTableLevels, type TableLevels } from './level-cell.js';
 import { isCursorRefusal } from './paging.js';
 import { resolvePaging, type ResolvedPaging } from './resolve-columns.js';
@@ -164,7 +166,8 @@ function ColumnHeader(props: {
   const { column, paging, onSort } = props;
   const field = SORTABLE[column.kind];
   if (field === undefined) {
-    const icon = column.kind === 'property' ? column.definition.icon : undefined;
+    const icon =
+      column.kind === 'property' || column.kind === 'computed' ? column.definition.icon : undefined;
     return (
       <TableHead>
         <PropertyLabel icon={icon}>{column.header}</PropertyLabel>
@@ -224,8 +227,9 @@ function EntityCell(props: {
   readonly locale: Locale;
   readonly scorecards: readonly ScorecardItem[] | undefined;
   readonly levels: TableLevels;
+  readonly computed: ComputedValues;
 }): React.JSX.Element {
-  const { column, entity, fallbackIcon, locale, scorecards, levels } = props;
+  const { column, entity, fallbackIcon, locale, scorecards, levels, computed } = props;
   switch (column.kind) {
     case 'identifier':
       return <IdentifierCell blueprint={entity.blueprint} identifier={entity.identifier} />;
@@ -244,6 +248,14 @@ function EntityCell(props: {
         <PropertyCell
           value={entity.spec.relations[column.key]}
           schema={relationSchema(column)}
+          locale={locale}
+        />
+      );
+    case 'computed':
+      return (
+        <ComputedValueText
+          found={computed(entity.identifier, column.key)}
+          schema={column.definition}
           locale={locale}
         />
       );
@@ -321,6 +333,12 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
       scorecards !== undefined &&
       draft.table?.columns.some(({ id, hidden }) => !hidden && id.startsWith(SCORECARD_PREFIX)) ===
         true,
+  });
+
+  const computed = useComputedValues({
+    blueprint,
+    entities: page.data?.items.map(({ identifier }) => identifier),
+    properties: shownComputed(draft.table?.columns ?? []),
   });
 
   const blueprintError =
@@ -472,6 +490,7 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
                         locale={locale}
                         scorecards={scorecards}
                         levels={levels}
+                        computed={computed}
                       />
                     </TableCell>
                   ))}

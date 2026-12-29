@@ -163,4 +163,12 @@ describe('docs/catalog/catalog-core.md, "## Telemetry" section (task 10.4)', () 
       expect(section).toContain(`\`${value}\``);
     }
   });
+
+  // 011 task 4.5: how a step of the calculations ends, and what each value is.
+  it.each(['moved', 'idle', 'lost', 'late', 'stored', 'failed', 'too_large', 'timeout'])(
+    'lists the outcome `%s` of the calculations (011 task 4.5)',
+    (value) => {
+      expect(section).toContain(`\`${value}\``);
+    },
+  );
 });

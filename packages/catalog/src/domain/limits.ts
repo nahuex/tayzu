@@ -70,6 +70,22 @@ export interface CatalogLimits {
     maxEntities: number;
   };
   scorecardGroup: { maxPerTenant: number; maxBlueprints: number; maxBytes: number };
+  /** 011 design, Limits: the properties that Tayzu works out, in one blueprint. */
+  computed: {
+    maxMirrors: number;
+    maxCalculations: number;
+    maxAggregations: number;
+    maxPathSteps: number;
+    maxQueryRules: number;
+    maxExpressionLength: number;
+    /** Of one value, and of all those of an entity. */
+    maxValueBytes: number;
+    maxEntityBytes: number;
+    /** Of a mirror through a relation to many. */
+    maxMirroredValues: number;
+    /** In one question about the values of many. */
+    maxEntities: number;
+  };
   /** 053 design D4: the teams of one person, and of one organization. */
   team: { teamsPerUser: number; teamsPerTenant: number };
 }
@@ -124,6 +140,18 @@ export const defaultCatalogLimits: CatalogLimits = {
     maxEntities: 100,
   },
   scorecardGroup: { maxPerTenant: 50, maxBlueprints: 20, maxBytes: 256 * KIB },
+  computed: {
+    maxMirrors: 20,
+    maxCalculations: 20,
+    maxAggregations: 10,
+    maxPathSteps: 5,
+    maxQueryRules: 20,
+    maxExpressionLength: 4096,
+    maxValueBytes: 4 * KIB,
+    maxEntityBytes: 16 * KIB,
+    maxMirroredValues: 100,
+    maxEntities: 100,
+  },
   team: { teamsPerUser: 50, teamsPerTenant: 500 },
 };
 

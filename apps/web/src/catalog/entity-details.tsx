@@ -11,7 +11,7 @@
  *
  * The blueprint's layout says the order of the properties and which ones are left out
  * (047 design D4 and D8); with none, every property is shown in the order the API returns
- * them. "Show all properties" shows the rest in their place, and "Edit layout" is there
+ * them. The ones that Tayzu works out are with the spec, with a mark (011 design D6). "Show all properties" shows the rest in their place, and "Edit layout" is there
  * for who may change the layout, as the API says.
  */
 import { CheckIcon, EyeIcon, Settings2Icon } from 'lucide-react';
@@ -27,6 +27,13 @@ import { PropertyLabel } from '../lib/icons/icon-text.js';
 
 import { PropertyValue } from './cells.js';
 import type { PropertyDefinition } from './columns.js';
+import { COMPUTED_PREFIX, computedDefinitions, shownComputed } from './computed-properties.js';
+import {
+  ComputedMark,
+  ComputedValueText,
+  useComputedValues,
+  type FoundValue,
+} from './computed-value.js';
 import { EntityLayoutDialog } from './entity-layout-dialog.js';
 import { Field } from './field.js';
 import type { LayoutAnswer, ShownItem } from './resolve-columns.js';
@@ -50,25 +57,43 @@ function PropertyFields(props: {
   readonly items: readonly ShownItem[];
   readonly properties: Readonly<Record<string, PropertyDefinition>>;
   readonly values: Readonly<Record<string, unknown>>;
+  /** Of the ones that Tayzu works out, by their name. */
+  readonly computed?: (name: string) => FoundValue;
   readonly locale: Locale;
 }): React.JSX.Element {
-  const { items, properties, values, locale } = props;
+  const { items, properties, values, computed, locale } = props;
   return (
     <>
       {items.map(({ id }) => {
         const name = propertyName(id);
         const definition = properties[name];
         if (definition === undefined) return null;
+        const isComputed = id.startsWith(COMPUTED_PREFIX);
         return (
           <Field
             key={id}
             label={
               <PropertyLabel icon={definition.icon}>
                 {localizedText(definition.title, locale)}
+                {isComputed && <ComputedMark />}
               </PropertyLabel>
             }
           >
-            <PropertyValue value={valueOf(values, name)} schema={definition} locale={locale} full />
+            {isComputed ? (
+              <ComputedValueText
+                found={computed?.(name)}
+                schema={definition}
+                locale={locale}
+                full
+              />
+            ) : (
+              <PropertyValue
+                value={valueOf(values, name)}
+                schema={definition}
+                locale={locale}
+                full
+              />
+            )}
           </Field>
         );
       })}
@@ -108,14 +133,27 @@ export function EntityDetails(props: {
   const status = entity.status;
 
   const details = resolveDetails({ blueprint, layout });
+  const ofEntity = useComputedValues({
+    blueprint: blueprint.identifier,
+    entities: [entity.identifier],
+    // A hidden one costs nothing until somebody asks for it.
+    properties: shownComputed(
+      isShowingAll ? details.spec.map(({ id }) => ({ id, hidden: false })) : details.spec,
+    ),
+  });
+  const computed = (name: string): FoundValue => ofEntity(entity.identifier, name);
+  /** One that is late or failed says so, so it is not empty. */
+  const isEmptyItem = (id: string, values: Readonly<Record<string, unknown>>): boolean => {
+    const name = propertyName(id);
+    if (!id.startsWith(COMPUTED_PREFIX)) return isEmpty(valueOf(values, name));
+    const found = computed(name);
+    return found === undefined || (!('state' in found) && !found.problem && isEmpty(found.value));
+  };
   const defaultItems = (
     items: readonly ShownItem[],
     values: Readonly<Record<string, unknown>>,
   ): readonly ShownItem[] =>
-    items.filter(
-      ({ id, hidden }) =>
-        !hidden && !(details.hideEmpty && isEmpty(valueOf(values, propertyName(id)))),
-    );
+    items.filter(({ id, hidden }) => !hidden && !(details.hideEmpty && isEmptyItem(id, values)));
   const all = { spec: details.spec, status: status === null ? [] : details.status };
   const byDefault = {
     spec: defaultItems(all.spec, entity.spec.properties),
@@ -162,8 +200,9 @@ export function EntityDetails(props: {
           <dl className="flex flex-col gap-3 text-sm">
             <PropertyFields
               items={shown.spec}
-              properties={blueprint.schema.properties}
+              properties={{ ...blueprint.schema.properties, ...computedDefinitions(blueprint) }}
               values={entity.spec.properties}
+              computed={computed}
               locale={locale}
             />
           </dl>

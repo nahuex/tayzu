@@ -116,6 +116,29 @@ export function relationSet(
 }
 
 /**
+ * The same, only with the targets that the caller may list, for a filter whose results the caller
+ * does not see: the number of them would say what they are related to (011 design D5).
+ */
+export function listedRelationSet(
+  relation: string,
+  names: string[] | undefined,
+  { tenantId, authorizationFilter }: RelationScope,
+): SQL {
+  const isNamed =
+    names === undefined
+      ? sql`true`
+      : sql`${catalogEntity.identifier} = any(${sql.param(names)}::text[])`;
+  return sql`
+    select r.source_entity_id from catalog_entity
+    join catalog_entity_relation r
+      on r.tenant_id = ${tenantId} and ${TARGET} = ${catalogEntity.id} and r.scope = 'spec'
+    join catalog_relation_definition d
+      on d.tenant_id = ${tenantId} and d.id = r.relation_definition_id
+    where ${catalogEntity.tenantId} = ${tenantId} and ${definedAs(relation)} and ${isNamed}
+      and (${authorizationFilter ?? sql`true`})`;
+}
+
+/**
  * The same for the entity of the row, from its own relations. It is the better one for a few
  * entities, and much worse for a whole blueprint (012 design D2).
  */

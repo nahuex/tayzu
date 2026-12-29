@@ -36,6 +36,12 @@ export {
   type WriteResult,
 } from './service/write-entity.js';
 export {
+  type Calculations,
+  CALCULATIONS_TURN_MS,
+  type CalculationsStep,
+  createCalculations,
+} from './service/calculations.js';
+export {
   closeRuleResults,
   createRuleResults,
   openRuleResults,

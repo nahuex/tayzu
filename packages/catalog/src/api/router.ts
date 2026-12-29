@@ -68,6 +68,9 @@ export function createCatalogRouter(services: CatalogRouterServices) {
             schema: input.schema,
             statusSchema: input.statusSchema,
             relations: input.relations,
+            mirrorProperties: input.mirrorProperties,
+            calculationProperties: input.calculationProperties,
+            aggregationProperties: input.aggregationProperties,
             expectedVersion: input.expectedVersion,
           }),
         ),
@@ -85,6 +88,9 @@ export function createCatalogRouter(services: CatalogRouterServices) {
       ),
       query: os.entities.query.handler(({ context, input }) =>
         run(() => services.entities.query(context, input)),
+      ),
+      computed: os.entities.computed.handler(({ context, input }) =>
+        run(() => services.entities.computed(context, input)),
       ),
       get: os.entities.get.handler(({ context, input }) =>
         run(() =>

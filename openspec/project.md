@@ -376,7 +376,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `008-workflow-canvas` | Visual workflow canvas (React Flow) + JSON editor | 006, 007 |
 | `009-workflow-ai-authoring` | AI-assisted workflow authoring | 006, 008 |
 | `010-workflow-self-service-forms` | Self-service form depth (inputs, encryption, multi-step) | 005, 006 |
-| `011-catalog-advanced-properties` | Advanced property types (mirror, calculation, aggregation, timer, embeds) | 001, 005 (aggregation needs the query engine), 006 (timer's |
+| `011-catalog-advanced-properties` | Advanced property types (mirror, calculation, aggregation); the timer and the embeds moved to `060` (decision D26) | 001, 005 (aggregation needs the query engine), 006 (timer's |
 | `012-scorecards-core` | Scorecards core (rules, levels, entity tab, basic dashboard) | 001, 003, 005 |
 | `013-scorecards-integrations-and-groups` | Scorecard groups & third-party compliance automation; the deadlines moved to `057` (decision D23) | 006, 012 |
 | `014-governance-and-policy-simulation` | Permission simulator, page ACLs & cross-pillar policy depth | 002, 003, 005, 006 |
@@ -422,9 +422,11 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `054-integrations-github-depth` | GitHub in depth: starting GitHub Actions from a workflow (from `055`, its D7), files, README and CODEOWNERS, monorepos, issues and workflows, several accounts, incremental sync, relations by search and the flags for related entities, reusable custom authentication, and the lock of a service by a status check (decision D20) | 004, 006 |
 | `055-workflow-approvals-and-composition` | Workflow approvals and composition: the node that waits for a person's approval, workflows that call others, the trigger for the end of a run, and launch permissions that depend on data (decision D21) | 004, 006 |
 | `056-integration-and-expression-throughput` | Throughput of the integrations and the expressions: writing and authorizing in batches, skipping early what did not change, grouping the calls to jq and keeping it loaded, and a fixed measurement in CI (decision D22) | 004, 006 |
-| `057-scorecard-deadlines` | Deadlines of the rules of a scorecard: how many days there are to repair one, reminders, what is late, and exceptions with an approval (decision D23) | 011, 013 |
+| `057-scorecard-deadlines` | Deadlines of the rules of a scorecard: how many days there are to repair one, reminders, what is late, and exceptions with an approval (decision D23) | 060, 013 |
 | `058-workflow-test-runs` | Testing a workflow before it is published: a run of a draft, with invented results for some of its steps, and one step with the ones before it (decision D24) | 008 |
 | `059-workflow-secret-inputs` | Secret inputs of a form: a secret that somebody types, locked for the worker, hidden in what a run shows and says, and deleted when the run ends (decision D25) | 010 |
+| `060-catalog-timer-and-page-properties` | Timer properties with the event of their end, Markdown, Swagger and embedded pages in a tab of the entity, links with a text, and Proto (decision D26) | 011, 006 |
+| `061-blueprint-editor` | A screen to create and edit blueprints: their properties, their relations, and the ones that Tayzu works out (decision D26); runs right after `011` | 003, 011 |
 
 **Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27, 2026-11-30 and 2026-12-21):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
@@ -588,10 +590,14 @@ dependency chain, not its position in the table.
   enough (ADR-0042).
 - **D23. The deadlines of scorecards get their own change: approved (2026-12-28, `013` Q2).** In Port they are
   a recipe over timer properties, which are in `011`. `013` keeps the groups and the trigger on the result of
-  a rule, and stores since when each rule is not passed; `057-scorecard-deadlines` runs after `011`.
+  a rule, and stores since when each rule is not passed; `057-scorecard-deadlines` runs after `011` (after `060` since D26).
 - **D24. Testing a draft gets its own change: approved (2026-12-28, `008` Q1).** It is a run of a definition that
   nobody published, with its own permissions, storage and metrics. `008` has the canvas and the graph of a run;
   `058-workflow-test-runs` runs after it, when it is prioritized.
 - **D25. The secret inputs of a form get their own change: approved (2026-12-29, `010` Q1).** They need storage
   that only the worker opens, and a review of everything that a run shows. `010` has the rest of the forms;
   `059-workflow-secret-inputs` runs after it, when it is prioritized.
+- **D26. `011` is split, and the editor of blueprints gets its own change: approved (2026-12-29, `011` Q1).** `011` keeps
+  the mirror, the calculation and the aggregation. The timer and the properties that are a page go to
+  `060-catalog-timer-and-page-properties`: they share no code, and showing the pages of others needs its own security
+  review. `057` waits for `060`. No screen writes a blueprint today; `061-blueprint-editor` runs right after `011`.

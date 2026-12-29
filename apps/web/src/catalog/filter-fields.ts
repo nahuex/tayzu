@@ -42,7 +42,7 @@ export interface FilterField {
 }
 
 export interface FilterFieldGroup {
-  readonly name: 'spec' | 'status' | 'relations' | 'scorecards' | 'meta';
+  readonly name: 'spec' | 'status' | 'relations' | 'computed' | 'scorecards' | 'meta';
   readonly fields: readonly FilterField[];
 }
 
@@ -138,6 +138,14 @@ export function filterFieldsOf(
                 context: contextOfTarget(column.definition.target),
               },
             ]
+          : [],
+      ),
+    },
+    {
+      name: 'computed',
+      fields: columns.flatMap((column) =>
+        column.kind === 'computed'
+          ? propertyField(blueprint, column.key, column.header, column.definition)
           : [],
       ),
     },

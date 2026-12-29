@@ -144,6 +144,14 @@ export const SPANS: readonly SpanContract[] = [
     ],
   },
   {
+    // 011 design, Observability contract: how many values, never of which properties.
+    name: 'catalog.entity.computed',
+    kind: 'operation',
+    requiredAttributes: [],
+    // The count is absent when the input is refused, and the outcome when nothing was worked out.
+    conditionalAttributes: ['tayzu.catalog.computed.count', 'tayzu.catalog.computed.outcome'],
+  },
+  {
     name: 'catalog.entity.delete',
     kind: 'operation',
     requiredAttributes: [
@@ -401,6 +409,18 @@ export const SPANS: readonly SpanContract[] = [
       'error.type',
     ],
   },
+  {
+    // 011 design D4: one step over the calculations of a tenant. No operation calls it.
+    name: 'catalog.calculations.turn',
+    kind: 'child',
+    requiredAttributes: [sharedAttributeKeys.tenantId],
+    // A step that failed has only its code.
+    conditionalAttributes: [
+      'tayzu.catalog.calculations.outcome',
+      'tayzu.catalog.calculations.entities',
+      'error.type',
+    ],
+  },
 ];
 
 export type MetricInstrumentType = 'counter' | 'histogram';
@@ -487,6 +507,18 @@ export const METRICS: readonly MetricContract[] = [
   },
   {
     name: 'tayzu.catalog.rule_result.lag',
+    instrumentType: 'histogram',
+    unit: 's',
+    attributes: [],
+  },
+  {
+    name: 'tayzu.catalog.calculations',
+    instrumentType: 'counter',
+    unit: '{calculation}',
+    attributes: ['tayzu.catalog.calculations.outcome'],
+  },
+  {
+    name: 'tayzu.catalog.calculations.lag',
     instrumentType: 'histogram',
     unit: 's',
     attributes: [],
@@ -581,6 +613,11 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
     name: 'catalog.rule_result.failed',
     severity: 'ERROR',
     attributes: [sharedAttributeKeys.tenantId, 'error.type'],
+  },
+  {
+    name: 'catalog.calculations_failed',
+    severity: 'WARN',
+    attributes: [sharedAttributeKeys.tenantId, 'tayzu.catalog.calculations.count'],
   },
 ];
 

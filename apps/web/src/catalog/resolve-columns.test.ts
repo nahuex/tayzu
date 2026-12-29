@@ -38,6 +38,8 @@
 import type { CatalogContractClient } from '@tayzu/catalog/contract';
 import { describe, expect, it } from 'vitest';
 
+import { COMPUTED, COMPUTED_IDS } from '../__fixtures__/computed-server.js';
+
 import { resolveColumns } from './resolve-columns.js';
 
 type Client = CatalogContractClient;
@@ -229,6 +231,33 @@ describe.each([
     const columns = columnsOf(stored(items('-property:url', 'identifier', 'property:url')));
     expect(columns.slice(0, 2)).toEqual(['-property:url', 'identifier']);
     expect(columns.filter((id) => id.endsWith('property:url'))).toHaveLength(1);
+  });
+});
+
+// 011 design D6: "a column for each one, hidden until somebody shows it".
+describe('resolveColumns: the properties that Tayzu works out', () => {
+  const blueprint = { ...BLUEPRINT, ...COMPUTED };
+  const hiddenIds = COMPUTED_IDS.map((id) => `-${id}`);
+
+  it('hides them in their authored place when nothing is stored', () => {
+    expect(columnsOf({ blueprint })).toEqual([
+      ...AUTHORED.filter((id) => id !== 'updatedAt'),
+      ...hiddenIds,
+      'updatedAt',
+    ]);
+  });
+
+  it('hides the ones that the stored list does not name, and shows a written property', () => {
+    const stored = items('identifier', 'computed:deploys', '-computed:risk', 'computed:gone');
+    const expected = [
+      ...['identifier', 'computed:deploys', '-computed:risk', 'title', 'property:url'],
+      ...['property:tier', 'property:language', 'relation:tier', '-computed:contacts'],
+      ...['-computed:runbook', '-computed:reviewed', 'updatedAt'],
+    ];
+    expect(columnsOf({ blueprint, layout: layout({ columns: stored }) })).toEqual(expected);
+    expect(columnsOf({ blueprint, layout: LAYOUT, view: view({ columns: stored }) })).toEqual(
+      expected,
+    );
   });
 });
 

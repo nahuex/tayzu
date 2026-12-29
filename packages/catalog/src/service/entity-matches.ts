@@ -74,20 +74,24 @@ async function selectMatching(
     scorecards: scorecards.find,
     now: new Date(),
   });
+  const isAmong = and(
+    eq(catalogEntity.tenantId, tenantId),
+    eq(catalogEntity.blueprintId, id),
+    sql`${catalogEntity.identifier} = any(${sql.param([...identifiers])}::text[])`,
+  );
   const rows = await tx
     .select({ identifier: catalogEntity.identifier })
     .from(catalogEntity)
     .where(
       and(
-        eq(catalogEntity.tenantId, tenantId),
-        eq(catalogEntity.blueprintId, id),
-        sql`${catalogEntity.identifier} = any(${sql.param([...identifiers])}::text[])`,
+        isAmong,
         authorizationFilter,
         compileFilter(resolved, {
           tenantId,
           authorizationFilter,
           scorecards: scorecards.resolved,
           caller,
+          among: sql`select ${catalogEntity.id} from catalog_entity where ${isAmong}`,
         }),
       ),
     );
