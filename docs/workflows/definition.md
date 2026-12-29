@@ -73,10 +73,11 @@ after the one that fired. With `"published": false` it does not fire.
 
 **`SELF_SERVE_TRIGGER`**: a person or an agent launches it.
 
-| Option        | What it is                                                                                                                                                                                                   |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `userInputs`  | `properties`, `required` and `order`. An input is a property of the [catalog](../adr/0008-catalog-property-schema-subset.md), and its `format` can also be `entity` (with its `blueprint`), `user` or `team` |
-| `permissions` | `roles`, `users` and `teams`. One that matches is enough. Without it, only administrators. It can have a [policy](#a-policy-over-data) too                                                                   |
+| Option                                                                   | What it is                                                                                                                                                                                                                                                                 |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `userInputs`                                                             | `properties`, `required`, `order`, and what makes a [form](forms.md) change: rules, pages, filters. An input is a property of the [catalog](../adr/0008-catalog-property-schema-subset.md), and its `format` can also be `entity` (with its `blueprint`), `user` or `team` |
+| `permissions`                                                            | `roles`, `users` and `teams`. One that matches is enough. Without it, only administrators. It can have a [policy](#a-policy-over-data) too                                                                                                                                 |
+| `contexts`, `variant`, `actionCardButtonText`, `executeActionButtonText` | [Where it is offered](forms.md#where-it-is-offered), and how it looks                                                                                                                                                                                                      |
 
 **`EVENT_TRIGGER`**: an entity changed. `event` has `blueprintIdentifier` and a `type`:
 `ENTITY_CREATED`, `ENTITY_UPDATED`, `ENTITY_DELETED` or `ANY_ENTITY_CHANGE`. A `condition`
@@ -266,6 +267,7 @@ what the node gave:
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | An organization | 100 workflows, 100 secrets, 60 launches a minute, 1,000 runs that wait to start, 5,000 that wait for people, a report or another run (500 of one launcher), and 2 runs that execute at once |
 | A workflow      | 256 KiB, 50 nodes, 100 connections, 10 triggers, 30 inputs in each one, and 300 expressions of 4,096 characters                                                                             |
+| A form          | 5 pages, 10 rules for each page, 60 expressions, 2 seconds and 256 KiB. See [Forms](forms.md#limits)                                                                                        |
 | A node          | 5 seconds for its expressions, and 256 KiB of output                                                                                                                                        |
 | A policy        | 20 rules                                                                                                                                                                                    |
 | An approval     | 4 KiB of text, 5 buttons, 20 answers for a button, and 200 KiB for all the answers                                                                                                          |

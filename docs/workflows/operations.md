@@ -174,9 +174,14 @@ To stop them all, stop `tayzu-workflows-worker`. Everything waits.
 | Kind          | Names                                                                                                                                                                                                             |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Spans         | `workflows.<operation>`, `workflowInputs.<operation>`, `workflowSecrets.<operation>`, `workflows.run.execute`, `workflows.conclude`, `workflows.node`, `workflows.events`, `workflows.logs`, `workflows.callback` |
-| Metrics       | `tayzu.workflows.runs`, `.run.duration`, `.nodes`, `.queue.age`, `.webhook.requests`, `.responses`, `.log.lines`                                                                                                  |
+| Metrics       | `tayzu.workflows.runs`, `.run.duration`, `.nodes`, `.queue.age`, `.webhook.requests`, `.responses`, `.log.lines`, `.form.failures`, `.form.refusals`                                                              |
 | Logs          | `workflows.run_failed`, `workflows.events_skipped`, `workflows.chain_too_long`, `workflows.callback_rejected`, `workflows.logs_dropped`, `workflows.internal_error`                                               |
 | Security logs | `catalog.security.workflow_changed`, `_deleted`, `_launched`, `_run_cancelled`, `_run_retried`, `_input_answered`, `_secret_set`, `_secret_deleted`, `_signing_key_rotated`, `_address_refused`                   |
+
+`tayzu.workflows.form.failures` counts the forms that could not be worked out, by reason: `error`,
+`timeout`, `too_large` or `busy`. `tayzu.workflows.form.refusals` counts the launches that sent
+what the form does not let them: `hidden`, `read_only`, `rule` or `dataset`. Many of them from one
+organization can be somebody who tries values.
 
 `tayzu.workflows.webhook.requests` has the class of the status (`2xx`), or
 `refused_address`, `timeout`, `network` or `too_large`. A run keeps the trace of who
