@@ -227,6 +227,7 @@ function SsoStepUp(): React.JSX.Element {
       onClick={() => {
         // The router's location, never `window.location`, and never its fragment.
         const { pathname, search } = router.history.location;
+        useStepUpStore.getState().request?.beforeLeaving?.();
         saveStepUpReturnPath(`${pathname}${search}`);
         navigateToExternal(url);
       }}

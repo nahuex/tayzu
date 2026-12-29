@@ -92,6 +92,7 @@
  *
  * The network is a fake `fetch` behind the real API and auth clients (D16).
  */
+import { ORPCError } from '@orpc/client';
 import { QueryClientProvider, focusManager, useMutation } from '@tanstack/react-query';
 import { RouterProvider, createMemoryHistory } from '@tanstack/react-router';
 import type { RouterHistory } from '@tanstack/react-router';
@@ -796,5 +797,47 @@ describe('/step-up/complete never repeats the action automatically', () => {
     expect(screen.queryByText('Deleted')).not.toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(useStepUpStore.getState().request).toBeNull();
+  });
+});
+
+describe('what a page does before the browser leaves (061 design D6)', () => {
+  const refused = (): Promise<never> =>
+    Promise.reject(
+      new ORPCError('AUTH_STEP_UP_REQUIRED', {
+        status: 403,
+        data: { reauthorizationUrl: REAUTHORIZATION_URL },
+      }),
+    );
+
+  it('is done once, on the click that leaves and before it leaves', async () => {
+    const user = userEvent.setup();
+    const order: string[] = [];
+    vi.mocked(navigateToExternal).mockImplementation(() => {
+      order.push('leaves');
+    });
+    await renderApp(ENTITY_PATH, createFakeServer());
+    await screen.findByTestId('page-entity');
+    const call = withStepUp(refused, () => {
+      order.push('before');
+    });
+    call.catch(() => undefined);
+
+    const dialog = await screen.findByRole('dialog', { name: DIALOG_NAME });
+    const leave = await within(dialog).findByRole('button', { name: CONTINUE });
+    expect(order).toEqual([]);
+    await user.click(leave);
+    expect(order).toEqual(['before', 'leaves']);
+  });
+
+  it.each(['cancelled', 'verified'] as const)('is not done when it is %s', async (outcome) => {
+    const beforeLeaving = vi.fn();
+    const call = withStepUp(refused, beforeLeaving);
+    await waitFor(() => {
+      expect(useStepUpStore.getState().request).not.toBeNull();
+    });
+    useStepUpStore.getState().settleStepUp(outcome);
+
+    await expect(call).rejects.toThrow(ORPCError);
+    expect(beforeLeaving).not.toHaveBeenCalled();
   });
 });
