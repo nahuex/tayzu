@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { exceededLimit, refusedBlueprint, takenScorecard } from '../api/errors.js';
 import { TextEditor, type SavedText } from '../settings/text-editor.js';
 
+import { DeadlineHint } from './deadline-hint.js';
 import { readGroup } from './group-json.js';
 
 /** Which of the scorecards the refusal is about, when the API says it. */
@@ -35,43 +36,46 @@ export function GroupEditor(props: {
   const { save, loadSaved } = props;
   const { t } = useTranslation('scorecards');
   return (
-    <TextEditor
-      start={props.start}
-      root=""
-      texts={{
-        label: t('definition.label'),
-        save: props.action,
-        saved: t('definition.saved'),
-        leave: t('definition.leave'),
-        fault: (fault, error) => {
-          const names = namesIn(error);
-          const isOfOne = fault.kind === 'refused' && names['blueprint'] !== undefined;
-          return t(isOfOne ? 'group.fault.refusedBy' : `definition.fault.${fault.kind}`, {
-            ...fault,
-            ...names,
-          });
-        },
-      }}
-      failure={{
-        texts: 'scorecards',
-        keys: (error) => ({
-          server: 'definition.error.save',
-          conflict: 'group.error.conflict',
-          limit: limitKey(error),
-          codes: {
-            CATALOG_ALREADY_EXISTS:
-              takenScorecard(error) === undefined
-                ? 'group.error.taken'
-                : 'group.error.takenScorecard',
+    <>
+      <DeadlineHint />
+      <TextEditor
+        start={props.start}
+        root=""
+        texts={{
+          label: t('definition.label'),
+          save: props.action,
+          saved: t('definition.saved'),
+          leave: t('definition.leave'),
+          fault: (fault, error) => {
+            const names = namesIn(error);
+            const isOfOne = fault.kind === 'refused' && names['blueprint'] !== undefined;
+            return t(isOfOne ? 'group.fault.refusedBy' : `definition.fault.${fault.kind}`, {
+              ...fault,
+              ...names,
+            });
           },
-        }),
-        values: namesIn,
-      }}
-      save={async (text, version) => save(readGroup(text), version)}
-      onSaved={props.onSaved}
-      {...(loadSaved !== undefined && {
-        loadSaved: { text: t('definition.loadSaved'), read: loadSaved },
-      })}
-    />
+        }}
+        failure={{
+          texts: 'scorecards',
+          keys: (error) => ({
+            server: 'definition.error.save',
+            conflict: 'group.error.conflict',
+            limit: limitKey(error),
+            codes: {
+              CATALOG_ALREADY_EXISTS:
+                takenScorecard(error) === undefined
+                  ? 'group.error.taken'
+                  : 'group.error.takenScorecard',
+            },
+          }),
+          values: namesIn,
+        }}
+        save={async (text, version) => save(readGroup(text), version)}
+        onSaved={props.onSaved}
+        {...(loadSaved !== undefined && {
+          loadSaved: { text: t('definition.loadSaved'), read: loadSaved },
+        })}
+      />
+    </>
   );
 }

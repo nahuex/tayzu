@@ -12,6 +12,7 @@ import { FailureAlert } from '../settings/failure-alert.js';
 import { failureKey } from '../settings/failure-key.js';
 
 import { DeleteButton } from './delete-button.js';
+import { DeadlinesSection } from './deadlines-section.js';
 import { ScorecardEditor } from './scorecard-editor.js';
 import { savedTextOf } from './scorecard-json.js';
 import { groupQuery } from './group-queries.js';
@@ -167,6 +168,7 @@ function ScorecardContent(props: {
       )}
       {/* Asked for at the same time as the scorecard. */}
       {!query.isError && <SummarySection blueprint={props.blueprint} scorecard={props.scorecard} />}
+      {scorecard !== undefined && <DeadlinesSection scorecard={scorecard} />}
       {/* The text starts from a fresh read. */}
       {scorecard?.canUpdate === true && query.isFetchedAfterMount && (
         <Definition scorecard={scorecard} loadSaved={loadSaved} />

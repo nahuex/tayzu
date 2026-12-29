@@ -10,6 +10,7 @@ export type FieldName =
   | 'event'
   | 'blueprint'
   | 'property'
+  | 'ruleDate'
   | 'condition'
   | 'cron'
   | 'gives'
@@ -70,6 +71,8 @@ export type StepField = FieldBase &
     | {
         readonly kind: 'choice';
         readonly options: readonly string[];
+        /** What it says without one, when that means something. */
+        readonly whenEmpty?: 'anyDate';
         /** What it is when nobody wrote it. */
         readonly byDefault?: string;
         /** With no text of their own, such as the methods. */
@@ -130,6 +133,12 @@ const FORM_INPUTS: StepField = {
   when: (node) => formIn(node) === undefined,
 };
 
+const isTimerEvent = (node: unknown): boolean =>
+  valueAt(node, inConfig('event', 'type')) === TIMER_EVENT;
+/** The results of the rules, whose dates are not properties that somebody writes (057 design D3). */
+const isOfRules = (node: unknown): boolean =>
+  valueAt(node, inConfig('event', 'blueprintIdentifier')) === '_rule_result';
+
 const FIELDS: Readonly<Record<StepType, readonly StepField[]>> = {
   SELF_SERVE_TRIGGER: [PUBLISHED, FORM_INPUTS, simple('json', 'permissions', 'permissions')],
   EVENT_TRIGGER: [
@@ -149,7 +158,15 @@ const FIELDS: Readonly<Record<StepType, readonly StepField[]>> = {
     simple('text', 'blueprint', 'event', 'blueprintIdentifier'),
     {
       ...simple('text', 'property', 'event', 'propertyIdentifier'),
-      when: (node) => valueAt(node, inConfig('event', 'type')) === TIMER_EVENT,
+      when: (node) => isTimerEvent(node) && !isOfRules(node),
+    },
+    {
+      kind: 'choice',
+      name: 'ruleDate',
+      path: inConfig('event', 'propertyIdentifier'),
+      options: ['due_date', 'reminder_date'],
+      whenEmpty: 'anyDate',
+      when: (node) => isTimerEvent(node) && isOfRules(node),
     },
     simple('json', 'condition', 'condition'),
   ],

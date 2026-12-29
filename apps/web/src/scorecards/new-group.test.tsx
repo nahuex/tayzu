@@ -18,6 +18,10 @@ import {
 const LABEL = { name: 'Definition (JSON)' };
 const textArea = (): HTMLTextAreaElement => main().getByRole('textbox', LABEL);
 
+/** The example of a deadline is JSON that a rule can have (057 D1 and D6). */
+const DEADLINE_HINT =
+  /To give a rule a deadline, add this to it: .*"deadline": ?\{ ?"days": ?\d+.*\. The days start/;
+
 async function open() {
   const server = createGroupsServer({ groups: [] });
   const { history } = await renderCatalogApp(NEW_GROUP_PATH, server);
@@ -77,4 +81,19 @@ it('does not exist for who may create none', async () => {
   expect(screen.queryByRole('textbox', LABEL)).not.toBeInTheDocument();
   // The API said it, and not the router.
   expect(server.callsTo(GROUP_ROUTES.list)).not.toEqual([]);
+});
+
+it('has an example of a deadline, and creates a group with one (057 D1 and D6)', async () => {
+  const user = userEvent.setup();
+  const { server, history } = await open();
+  expect(screen.getByRole('main')).toHaveTextContent(DEADLINE_HINT);
+  const [first, ...rest] = SHARED.rules;
+  const dated = { ...SHARED, rules: [{ ...first, deadline: { days: 30 } }, ...rest] };
+  fireEvent.change(textArea(), { target: { value: JSON.stringify(dated) } });
+  await user.click(button('Create'));
+
+  await waitFor(() => {
+    expect(history.location.pathname).toBe(`/scorecard-groups/${SHARED.identifier}`);
+  });
+  expect(server.sentTo(GROUP_ROUTES.create)).toEqual([dated]);
 });

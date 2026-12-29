@@ -10,6 +10,7 @@ import { scorecardsSearchSchema } from '../app/search-params.js';
 import { FailureAlert } from '../settings/failure-alert.js';
 import { failureKey } from '../settings/failure-key.js';
 
+import { useWaitingExceptions } from './deadline-queries.js';
 import { GroupsList } from './groups-list.js';
 import { LevelBadge } from './level-badge.js';
 import { useAllScorecards, type ScorecardItem } from './scorecard-queries.js';
@@ -26,7 +27,14 @@ function byBlueprint(items: readonly ScorecardItem[]): ReadonlyMap<string, Score
   return groups;
 }
 
-function Scorecard({ item }: { readonly item: ScorecardItem }): React.JSX.Element {
+function Scorecard({
+  item,
+  waiting,
+}: {
+  readonly item: ScorecardItem;
+  /** How many exceptions wait for the person. */
+  readonly waiting: number;
+}): React.JSX.Element {
   const { blueprint, identifier, title, levels, ruleCount } = item;
   const { t } = useTranslation('scorecards');
   return (
@@ -43,6 +51,9 @@ function Scorecard({ item }: { readonly item: ScorecardItem }): React.JSX.Elemen
           <LevelBadge key={level.title} level={level} />
         ))}
         <span className="text-muted-foreground">{t('list.rules', { count: ruleCount })}</span>
+        {waiting > 0 && (
+          <span className="font-medium">{t('list.waiting', { count: waiting })}</span>
+        )}
       </div>
     </li>
   );
@@ -53,6 +64,7 @@ function BlueprintGroup(props: {
   readonly items: readonly ScorecardItem[];
 }): React.JSX.Element {
   const headingId = useId();
+  const waitingOf = useWaitingExceptions();
   return (
     <section aria-labelledby={headingId} className="flex flex-col gap-3">
       <h2 id={headingId} className="text-lg font-semibold wrap-anywhere">
@@ -60,7 +72,11 @@ function BlueprintGroup(props: {
       </h2>
       <ul className="flex flex-col gap-3">
         {props.items.map((item) => (
-          <Scorecard key={item.identifier} item={item} />
+          <Scorecard
+            key={item.identifier}
+            item={item}
+            waiting={waitingOf({ blueprint: item.blueprint, scorecard: item.identifier })}
+          />
         ))}
       </ul>
     </section>

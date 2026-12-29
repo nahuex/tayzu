@@ -30,6 +30,10 @@ const CHANGED = { ...DEFINITION, title: 'Ready', filter: QUERY };
 /** One key or item in each line. */
 const TEXT = JSON.stringify(CHANGED, null, 2);
 
+/** The example of a deadline is JSON that a rule can have (057 D1 and D6). */
+const DEADLINE_HINT =
+  /To give a rule a deadline, add this to it: .*"deadline": ?\{ ?"days": ?\d+.*\. The days start/;
+
 let server: ScorecardsServer;
 
 async function open(options: Parameters<typeof createScorecardsServer>[0] = {}) {
@@ -275,6 +279,23 @@ describe('the definition', () => {
     await waitFor(() => {
       expect(server.sentTo(ROUTES.update).at(-1)).toEqual({ ...DEFINITION, expectedVersion: 4 });
     });
+  });
+
+  it('has an example of a deadline, and is saved with one (057 D6)', async () => {
+    const user = userEvent.setup();
+    await open();
+    expect(screen.getByRole('main')).toHaveTextContent(DEADLINE_HINT);
+    const [first, ...rest] = DEFINITION.rules;
+    const dated = {
+      ...DEFINITION,
+      rules: [{ ...first, deadline: { days: 30, remindDays: [7, 1] } }, ...rest],
+    };
+
+    await save(user, JSON.stringify(dated));
+
+    await expectSaved();
+    expect(server.sentTo(ROUTES.update)).toEqual([{ ...dated, expectedVersion: 3 }]);
+    expect(JSON.parse(textArea().value)).toEqual(dated);
   });
 
   it('keeps the text after a conflict, and offers to load the saved version', async () => {

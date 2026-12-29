@@ -39,15 +39,15 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 5. The web
 
-- [ ] 5.1 The page of an entity (D6). Verify: left, late, with an exception, passed with an old date, to ask, and the two languages.
-- [ ] 5.2 The page of a scorecard: _Deadlines_ and _Exceptions_ (D6). Verify: the filters, to decide, and one that asked for it.
-- [ ] 5.3 The list of scorecards, and the editor of workflows with the new trigger. Verify: how many wait, and no JSON.
+- [x] 5.1 The page of an entity (D6). Verify: left, late, with an exception, passed with an old date, to ask, and the two languages.
+- [x] 5.2 The page of a scorecard: _Deadlines_ and _Exceptions_ (D6). Verify: the filters, to decide, and one that asked for it.
+- [x] 5.3 The list of scorecards, and the editor of workflows with the new trigger. Verify: how many wait, and no JSON.
 
 ### 6. Close
 
-- [ ] 6.1 E2E. Verify: a rule that breaks, its date, an exception that another person approves, and a workflow that starts when it is
+- [x] 6.1 E2E. Verify: a rule that breaks, its date, an exception that another person approves, and a workflow that starts when it is
       late. Accessibility in both themes and both widths.
-- [ ] 6.2 The documents: an ADR on what an exception does, the amendment to ADR-0045, the guides, and the system diagram. Verify:
+- [x] 6.2 The documents: an ADR on what an exception does, the amendment to ADR-0045, the guides, and the system diagram. Verify:
       markdownlint.
 - [ ] 6.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
 - [ ] 6.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.

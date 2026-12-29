@@ -720,6 +720,74 @@ describe('the fields of a step', () => {
     });
   });
 
+  describe('the event of the deadline of a rule (057 D3)', () => {
+    const LABEL = 'Date (optional)';
+    const eventOf = (event: Json) => stepOf('EVENT_TRIGGER', { event });
+    const OF_RULES = { type: 'TIMER_PROPERTY_EXPIRED', blueprintIdentifier: '_rule_result' };
+    const savedWith = (event: Json) => definitionOf([NOTIFY, eventOf(event)]);
+
+    it('asks which date, and with none it is either of them', async () => {
+      const user = userEvent.setup();
+      const panel = await openPanel(user, eventOf(OF_RULES));
+      const date = (): HTMLElement => within(panel).getByRole('combobox', { name: LABEL });
+      expect(date()).toHaveValue('');
+      expect(date()).toHaveDisplayValue('Any of the two');
+      expect(optionsOf(date())).toEqual(['It is late', 'A reminder']);
+      expect(within(panel).queryByLabelText('Property (optional)')).not.toBeInTheDocument();
+
+      await user.selectOptions(date(), 'It is late');
+      expect(await saved(user)).toEqual(savedWith({ ...OF_RULES, propertyIdentifier: 'due_date' }));
+
+      await user.selectOptions(date(), 'A reminder');
+      expect(await saved(user)).toEqual(
+        savedWith({ ...OF_RULES, propertyIdentifier: 'reminder_date' }),
+      );
+
+      await user.selectOptions(date(), '');
+      expect(await saved(user)).toEqual(savedWith(OF_RULES));
+    });
+
+    it('is a text for the timer of another blueprint, and a choice once it is of the rules', async () => {
+      const user = userEvent.setup();
+      const panel = await openPanel(user, eventOf({ ...OF_RULES, blueprintIdentifier: 'access' }));
+      expect(within(panel).getByRole('textbox', { name: 'Property (optional)' })).toHaveValue('');
+      expect(within(panel).queryByLabelText(LABEL)).not.toBeInTheDocument();
+
+      await fill(user, field(panel, 'Blueprint'), '_rule_result');
+      expect(within(panel).getByRole('combobox', { name: LABEL })).toBeVisible();
+      expect(within(panel).queryByLabelText('Property (optional)')).not.toBeInTheDocument();
+    });
+
+    it('takes the date out with another event', async () => {
+      const user = userEvent.setup();
+      const panel = await openPanel(
+        user,
+        eventOf({ ...OF_RULES, propertyIdentifier: 'reminder_date' }),
+      );
+      expect(field(panel, LABEL)).toHaveDisplayValue('A reminder');
+
+      await user.selectOptions(field(panel, 'What happens'), 'An entity changes');
+      expect(within(panel).queryByLabelText(LABEL)).not.toBeInTheDocument();
+      expect(await saved(user)).toEqual(savedWith({ ...OF_RULES, type: 'ENTITY_UPDATED' }));
+    });
+
+    it('is said in Spanish', async () => {
+      window.localStorage.setItem('tayzu.locale', 'es');
+      const user = userEvent.setup();
+      server = createWorkflowsServer({
+        workflows: [workflowFixture({ definition: savedWith(OF_RULES) })],
+      });
+      await renderCatalogApp(WORKFLOW_PATH, server);
+      await user.click(await screen.findByRole('button', { name: 'The step' }));
+      const panel = await main().findByRole('region', { name: 'The step' });
+
+      expect(optionsOf(field(panel, 'Fecha (opcional)'))).toEqual([
+        'Está atrasada',
+        'Un recordatorio',
+      ]);
+    });
+  });
+
   it('asks how long to wait for a report only when the answer is not the result', async () => {
     const user = userEvent.setup();
     const step = stepOf('WEBHOOK');

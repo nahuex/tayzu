@@ -22,7 +22,10 @@
     "empty": "Todavía no hay scorecards.",
     "rules_one": "{{count}} regla",
     "rules_many": "{{count}} reglas",
-    "rules_other": "{{count}} reglas"
+    "rules_other": "{{count}} reglas",
+    "waiting_one": "{{count}} excepción te espera",
+    "waiting_many": "{{count}} excepciones te esperan",
+    "waiting_other": "{{count}} excepciones te esperan"
   },
   "summary": {
     "levels": "Niveles",
@@ -63,7 +66,8 @@
       "conflict": "Otra persona cambió este scorecard mientras lo editabas. Tus cambios no se guardaron. Cargar la versión guardada reemplaza lo que escribiste.",
       "limit": "Esto supera un límite: un blueprint puede tener 10 scorecards, y un scorecard 10 niveles y 30 reglas.",
       "taken": "Este blueprint ya tiene un scorecard con este identificador."
-    }
+    },
+    "deadline": "Para darle un plazo a una regla, agrégale esto: {{example}}. Los días empiezan cuando una entidad deja de cumplirla."
   },
   "delete": {
     "open": "Eliminar",
@@ -98,6 +102,72 @@
       "full": "El blueprint \"{{blueprint}}\" tendría más de 10 scorecards.",
       "taken": "Ya existe un grupo con este identificador.",
       "takenScorecard": "El blueprint \"{{blueprint}}\" ya tiene un scorecard \"{{scorecard}}\" que no es de este grupo."
+    }
+  },
+  "deadline": {
+    "title": "Plazos",
+    "show": "Mostrar solo",
+    "only": {
+      "late": "Lo atrasado",
+      "mine": "Las entidades de mis equipos"
+    },
+    "left": "Vence {{when}}",
+    "leftNow": "Vence en menos de un minuto",
+    "late": "Atrasada: venció {{when}}",
+    "lateNow": "Atrasada: acaba de vencer",
+    "none": "No hay nada que reparar antes de una fecha.",
+    "noneFound": "No hay nada así.",
+    "error": "No se pudieron cargar los plazos. Inténtalo de nuevo más tarde."
+  },
+  "exception": {
+    "title": "Excepciones",
+    "description": "Más tiempo para una regla de una entidad. Decide un administrador o un moderador, y nunca quien la pidió. El nivel no cambia.",
+    "none": "Todavía nadie pidió una.",
+    "state": {
+      "waiting": "Una excepción espera respuesta, hasta el",
+      "approved": "Con una excepción hasta el",
+      "rejected": "La excepción se rechazó. Era hasta el",
+      "withdrawn": "La excepción se retiró. Era hasta el",
+      "revoked": "La excepción se anuló. Era hasta el",
+      "ended": "La excepción terminó. Era hasta el"
+    },
+    "askedBy": "La pidió {{name}}",
+    "askedFor": "La pidió {{name}} para {{person}}",
+    "decidedBy": "Decidió {{name}}",
+    "gone": "alguien que ya no está",
+    "program": "un programa",
+    "unknownPerson": "La pidió un programa. Tayzu no sabe quién está detrás.",
+    "approve": "Aprobar",
+    "reject": "Rechazar",
+    "revoke": "Anular",
+    "withdraw": "Retirar",
+    "confirm": {
+      "title": "¿Anular esta excepción?",
+      "description": "La regla vuelve a tener su propia fecha. Si ya pasó, queda atrasada ahora."
+    },
+    "ask": {
+      "open": "Pedir una excepción",
+      "openFor": "Pedir una excepción: {{title}}",
+      "title": "Excepción para {{title}}",
+      "description": "Da más tiempo. Decide un administrador o un moderador, y no puedes ser tú.",
+      "reason": "Por qué",
+      "until": "Hasta cuándo",
+      "untilHint": "Después del {{date}}, y como máximo 365 días desde ahora.",
+      "send": "Pedir",
+      "invalid": {
+        "reason": "Di por qué, en hasta 1.000 caracteres.",
+        "until": "Elige una fecha posterior a la que tiene la regla, como máximo 365 días desde ahora."
+      },
+      "error": {
+        "passed": "Esta regla no tiene ahora una fecha que cambiar. Recarga la página.",
+        "taken": "Alguien ya pidió una excepción para esta regla.",
+        "limit": "Demasiadas excepciones esperan respuesta. Inténtalo de nuevo cuando algunas la tengan."
+      }
+    },
+    "error": {
+      "load": "No se pudieron cargar las excepciones. Inténtalo de nuevo más tarde.",
+      "server": "No se pudo guardar. Inténtalo de nuevo más tarde.",
+      "closed": "Ya no espera esto: alguien decidió antes, o terminó."
     }
   },
   "error": {

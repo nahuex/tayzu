@@ -179,6 +179,7 @@ function fromCode(code: unknown, data: unknown, body?: unknown): ApiError {
     case 'WORKFLOW_IN_USE':
     case 'WORKFLOW_NOT_AVAILABLE':
     case 'WORKFLOW_INPUT_CLOSED':
+    case 'RULE_EXCEPTION_CLOSED':
     case 'WORKFLOW_RUN_ENDED':
     case 'WORKFLOW_RUN_NOT_RETRYABLE':
       return { kind: 'conflict' };
@@ -209,7 +210,8 @@ export function toApiError(error: unknown): ApiError {
  * The error codes that a kind merges with others and a page must tell apart: a taken name
  * from a version conflict, and a limit from an invalid value (047 design D8); a refused
  * connection from a missing role, and a source that is not available (004 design D9); and why a
- * workflow does not start or is not deleted (006 design D12), or takes no answer (055 design D2).
+ * workflow does not start or is not deleted (006 design D12), or takes no answer (055 design D2);
+ * and an exception that is over (057 design D6).
  */
 const DISTINCT_CODES = [
   'CATALOG_ALREADY_EXISTS',
@@ -223,6 +225,7 @@ const DISTINCT_CODES = [
   'WORKFLOW_NOT_AVAILABLE',
   'WORKFLOW_NOT_ALLOWED',
   'WORKFLOW_INPUT_CLOSED',
+  'RULE_EXCEPTION_CLOSED',
   'WORKFLOW_RUN_ENDED',
   'WORKFLOW_RUN_NOT_RETRYABLE',
 ] as const;

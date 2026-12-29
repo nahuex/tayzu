@@ -34,6 +34,10 @@ const exampleWith = (rules: readonly ReturnType<typeof hasRule>[]) => ({
   rules,
 });
 
+/** The example of a deadline is JSON that a rule can have (057 D1 and D6). */
+const DEADLINE_HINT =
+  /To give a rule a deadline, add this to it: .*"deadline": ?\{ ?"days": ?\d+.*\. The days start/;
+
 let server: ScorecardsServer;
 
 const LABEL = { name: 'Definition (JSON)' };
@@ -201,4 +205,23 @@ it('says that a moderator may not create one in another blueprint', async () => 
   );
   expect(main().queryByRole('textbox', LABEL)).not.toBeInTheDocument();
   expect(select()).toBeEnabled();
+});
+
+it('has an example of a deadline, and creates a scorecard with one (057 D6)', async () => {
+  const user = userEvent.setup();
+  const { history } = await openEditor();
+  expect(screen.getByRole('main')).toHaveTextContent(DEADLINE_HINT);
+  const [first, ...rest] = DEFINITION.rules;
+  const dated = {
+    ...DEFINITION,
+    identifier: 'dated',
+    rules: [{ ...first, deadline: { days: 30, remindDays: [7, 1] } }, ...rest],
+  };
+  write(JSON.stringify(dated));
+  await user.click(button('Create'));
+
+  await waitFor(() => {
+    expect(history.location.pathname).toBe('/scorecards/service/dated');
+  });
+  expect(server.sentTo(ROUTES.create)).toEqual([dated]);
 });
