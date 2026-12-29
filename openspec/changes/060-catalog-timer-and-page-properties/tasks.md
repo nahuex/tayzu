@@ -48,9 +48,9 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 5. Close
 
-- [ ] 5.1 E2E. Verify: a timer that ends and starts a workflow, a page of another site in the real browser, one that is
+- [x] 5.1 E2E. Verify: a timer that ends and starts a workflow, a page of another site in the real browser, one that is
       refused, and an API. Accessibility in both themes and both widths.
-- [ ] 5.2 The documents: an ADR on the pages of others, a change to ADR-0008, the guides, and the system diagram. Verify:
+- [x] 5.2 The documents: an ADR on the pages of others, a change to ADR-0008, the guides, and the system diagram. Verify:
       markdownlint.
 - [ ] 5.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
 - [ ] 5.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
