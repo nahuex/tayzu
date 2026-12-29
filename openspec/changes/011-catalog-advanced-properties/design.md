@@ -53,16 +53,23 @@ deadlines, and which needs nothing of this one.
 - **Calculation**: `type` is `string`, `number`, `boolean`, `array` or `object`. `format` is `url`, `email`, `date-time`,
   `markdown` or `yaml`. `colorized` with `colors` uses the palette of `047`. A result is checked as a property that somebody
   writes, so a `url` is never `javascript:`. One that is not good has failed, also with an unsafe key at any depth.
-- **Aggregation**: `count` and `average` of entities, and `sum`, `average`, `min`, `max` and `median` of a number. `query` is
-  a filter of `005`. Without `pathFilter` it takes the entities one relation away, in either direction. With it, the path,
-  forward or from the other blueprint. With no entity, `count` and `sum` are 0, and the others have no value.
+- **Aggregation**: `count` and `average` of entities, and `sum`, `average`, `min`, `max` and `median` of a number of theirs,
+  that somebody writes or that a calculation gives. `query` has conditions on the properties and the relations of the
+  target itself, as a rule of a scorecard, and never names who is looking. With no entity, `count` and `sum` are 0, and the
+  others have no value.
+- Without `pathFilter` it takes the entities one relation away, in either direction, and a target with no relation to this
+  blueprint is refused. _(Port: any path between the two, which nobody can see in the definition.)_ With it, one path of up
+  to 5 relations: from this blueprint to the target, or with `fromBlueprint`, which is then the target, from there to here.
+  Each entity counts once, however many ways lead to it.
 - `averageOf` (`hour`, `day`, `week`, `month`) divides by the periods from the first entity that counts until now, at
   least one, in UTC, with `measureTimeBy`. Port does not say from when.
 - What Port has and Tayzu does not is refused with its reason: `spec` (it is `060`), the formats `user`, `team` and `ipv6`,
-  `countDistinct`, and an aggregation of an aggregation.
+  `countDistinct`, several paths, and an aggregation of a mirror or of another aggregation, also inside its `query`. So no
+  value ever needs itself.
 - **No system blueprint has them, and no path goes through one**, except `_team`: the identifier of a `_user` is an email.
-- A save that takes out a property or a relation that one of these uses, also in another blueprint, is refused, and says
-  which ones use it.
+- A save that leaves one of these with something that it cannot use, also in another blueprint, is refused, and says which
+  ones: a property or a relation that goes, another type, or another target. The saves of the blueprints of an organization
+  go one after the other, so that two of them cannot cross.
 
 ### D3. A mirror and an aggregation are worked out when they are read
 
@@ -151,11 +158,13 @@ one (`013`), once for each entity and with its limits.
 
 Migration `0027`, with the isolation, the grants and the purge of `0025`:
 
-- `catalog_blueprint.computed`: the three lists. Null for the blueprints that exist.
-- `catalog_entity_calculation`: the entity, its values, the version of the entity that they come from, and a hash of the
-  definitions. It goes with its entity.
-- `catalog_calculation_cursor`: up to which change an organization is up to date, how far a pass is, and when its next turn
-  is.
+- `catalog_blueprint.computed`, `jsonb`: the three lists, in the order in which they were written. Null for the blueprints
+  that exist, and when there is none.
+- `catalog_entity_calculation`: `tenant_id` and `entity_id` (its key), `entity_version`, `basis` (a hash of the definitions
+  and of the types of what they use), `results` (`jsonb`: each value, or why there is none) and `computed_at`. It goes with
+  its entity.
+- `catalog_calculation_cursor`: `tenant_id` (its key), `last_seq` (up to which change it is up to date), `passes` (`jsonb`: for
+  each blueprint its basis, how far a pass is, and when the next one is) and `next_at` (its next turn).
 
 The worker writes with `tayzu_app` inside of the organization, and `tayzu_workflows` gets `SELECT` on
 `catalog_calculation_cursor` to know whose turn it is, and never on the values.
