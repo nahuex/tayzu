@@ -284,6 +284,8 @@ const entityOutputSchema = z.object({
   createdBy: actorOutputSchema,
   updatedAt: z.string(),
   updatedBy: actorOutputSchema,
+  /** Only of one entity: its timers whose date was already too old when it was written (060 D2). */
+  ignoredTimers: z.array(z.string()).readonly().optional(),
 });
 
 const entityListOutputSchema = z.object({

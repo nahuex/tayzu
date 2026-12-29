@@ -2,7 +2,7 @@
  * What the tests of the triggers share (006 tasks 9.1 to 9.4): the private database of the engine,
  * a catalog that changes through the real services, workflows with published triggers, and pools and
  * jq that the test can stop or break at one point. 013 added the scorecards and what the turns over
- * the results of their rules store, and 011 the calculations.
+ * the results of their rules store, 011 the calculations, and 060 the timers of a service.
  */
 import { randomUUID } from 'node:crypto';
 
@@ -36,7 +36,11 @@ export const ENDLESS = 'last(repeat(1))';
 export const RULE_RESULT = '_rule_result';
 
 export type EntityEvent =
-  'ENTITY_CREATED' | 'ENTITY_UPDATED' | 'ENTITY_DELETED' | 'ANY_ENTITY_CHANGE';
+  | 'ENTITY_CREATED'
+  | 'ENTITY_UPDATED'
+  | 'ENTITY_DELETED'
+  | 'ANY_ENTITY_CHANGE'
+  | 'TIMER_PROPERTY_EXPIRED';
 
 /** A run with what its trigger gave to it. */
 export interface TriggeredRun extends RunRow {
@@ -82,11 +86,14 @@ export function onEvent(
   {
     type = 'ENTITY_UPDATED',
     blueprint = 'service',
+    property,
     condition,
     published,
   }: {
     readonly type?: EntityEvent;
     readonly blueprint?: string;
+    /** Whose timer it is about. */
+    readonly property?: string;
     /** The expressions, or all of it. */
     readonly condition?: readonly string[] | Json;
     readonly published?: boolean;
@@ -97,7 +104,11 @@ export function onEvent(
     identifier,
     config: {
       type: 'EVENT_TRIGGER',
-      event: { type, blueprintIdentifier: blueprint },
+      event: {
+        type,
+        blueprintIdentifier: blueprint,
+        ...(property !== undefined && { propertyIdentifier: property }),
+      },
       ...(condition !== undefined && {
         condition: isList(condition) ? { type: 'JQ', expressions: condition } : condition,
       }),
@@ -336,6 +347,8 @@ export async function openTriggerWorld() {
               language: text('Language'),
               owner: text('Owner'),
               deployedAt: { ...text('Deployed at'), format: 'date-time' },
+              expiresAt: { ...text('Expires at'), format: 'timer' },
+              reviewAt: { ...text('Review at'), format: 'timer' },
             },
             required: [],
           },
@@ -521,6 +534,11 @@ export async function openTriggerWorld() {
     async forgetCalculations(): Promise<void> {
       await owner.query('delete from catalog_entity_calculation');
       await owner.query('delete from catalog_calculation_cursor');
+    },
+
+    /** No organization has a turn for its timers. */
+    async forgetTimers(): Promise<void> {
+      await owner.query('delete from catalog_timer');
     },
 
     /** When each change of the catalog happened, by its number. */

@@ -74,6 +74,8 @@ import { blueprintMutationsCounter, logger, tracer } from '../telemetry/instrume
 import { RESOURCE_KINDS, redactUnreadable, type CerbosClient } from '@tayzu/authz';
 import { compileOnly, createJqRunner, ExpressionError, type JqRunner } from '@tayzu/expressions';
 import { openCalculations } from '../persistence/calculations-repository.js';
+import { deleteTimers } from '../persistence/timers-repository.js';
+import { timersOf } from './timers.js';
 import {
   describeComputed,
   loadComputedBlueprints,
@@ -908,6 +910,9 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
       if (definition.computedDefinitions?.calculationProperties !== undefined) {
         await openCalculations(tx, ctx.tenantId, now);
       }
+      const timers = timersOf(definition.schema);
+      const gone = timersOf(previousDefinition.schema).filter((name) => !timers.includes(name));
+      if (gone.length > 0) await deleteTimers(tx, ctx.tenantId, row.id, gone);
 
       const traceId = trace.getActiveSpan()?.spanContext().traceId;
       const changeEventSeq = await appendChangeEvent(tx, {

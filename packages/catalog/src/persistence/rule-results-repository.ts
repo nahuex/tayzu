@@ -165,16 +165,19 @@ export async function selectChangedEntities(
   const { rows } = await tx.execute<ChangedEntity>(sql`
     select blueprint_identifier as blueprint, resource_identifier as identifier,
       min(first)::text as first, min(first_at) as first_at, count(*)::int as authors,
-      array(select unnest((array_agg(last order by last desc))[1:${MAX_CAUSES}::int])
+      array(select distinct unnest((array_agg(last order by last desc))[1:${MAX_CAUSES}::int])
         order by 1)::text[] as causes
     from (
       select blueprint_identifier, resource_identifier,
-        min(seq) as first, max(seq) as last, min(occurred_at) as first_at
+        min(seq) as first, max(coalesce(set_seq, seq)) as last, min(occurred_at) as first_at
       from catalog_change_event
+      -- The end of a timer is of who set it, and not of the time (060 design D3).
+      cross join lateral (select case when action = 'timer_expired'
+        then (snapshot #>> '{timer,setSeq}')::bigint end as set_seq) timer
       where tenant_id = ${tenantId} and seq > ${after}${inTime} and resource_kind = 'entity'
         and blueprint_identifier = any(${textsOf(blueprints)})${only}
       group by blueprint_identifier, resource_identifier,
-        actor_type, actor_id, on_behalf_of_type, on_behalf_of_id
+        actor_type, actor_id, on_behalf_of_type, on_behalf_of_id, set_seq
     ) of_author
     group by blueprint_identifier, resource_identifier
     order by min(first) limit ${limit}

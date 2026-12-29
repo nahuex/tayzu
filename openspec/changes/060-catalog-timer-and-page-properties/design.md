@@ -60,7 +60,7 @@ says which ones were already told.
 - The output has the property in `.event`, and the entity in `.diff.after`. `.diff.before` is `null`.
 - **Whoever set the timer is the cause of the run**, and not the time. Otherwise somebody could set one of 1 second to start
   a workflow and then approve it (`055`). Wherever this event is a cause, the change that set the timer takes its place, also
-  when a rule of a scorecard breaks because of it (`013`).
+  when a rule of a scorecard breaks because of it (`013`), before or after the event is written.
 - A workflow that sets a timer that starts it again counts in the chain of `006` if the timer lasted less than an hour: from
   the change that caused an event to the event, also through a rule.
   With an hour or more it is a repetition that somebody wants, as a schedule.

@@ -229,6 +229,7 @@ catalog error code, or to `internal` for unexpected errors.
 | `catalog.relations.resolve`             | child     | `tayzu.catalog.relation.target.count`                                                                                                                                                             | `tayzu.catalog.relation.missing.count`                                                                                      |
 | `catalog.rule_result.refresh`           | child     | `tayzu.tenant.id`                                                                                                                                                                                 | `tayzu.catalog.rule_result.entities`, `tayzu.catalog.rule_result.changed`, `tayzu.catalog.rule_result.reason`, `error.type` |
 | `catalog.calculations.turn`             | child     | `tayzu.tenant.id`                                                                                                                                                                                 | `tayzu.catalog.calculations.outcome`, `tayzu.catalog.calculations.entities`, `error.type`                                   |
+| `catalog.timers.turn`                   | child     | `tayzu.tenant.id`                                                                                                                                                                                 | `tayzu.catalog.timers.count`, `error.type`                                                                                  |
 
 `catalog.entity.list` records its sort as `tayzu.catalog.sort.field`
 (`identifier`, `title` or `updated_at`) and `tayzu.catalog.sort.order` (`asc` or
@@ -245,6 +246,7 @@ of [the notices of the scorecards](scorecards.md#a-workflow-when-a-rule-breaks).
 why it read those entities: `change`, `time` or `first`. A step that failed has only its code in `error.type`.
 
 `catalog.calculations.turn` is of the worker of the workflows too: one step over the calculations of an organization.
+`catalog.timers.turn` is one step of the same worker over the timers of an organization that ended.
 `tayzu.catalog.calculations.outcome` says how it ended: `moved`, `idle`, `lost` when another worker was first, or `late`
 when its time was over before the first group of entities was done.
 
@@ -304,6 +306,8 @@ its time limit) or `concurrency` (too many at once for the caller or the tenant)
 | `tayzu.catalog.rule_result.lag`         | histogram  | `s`             | —                                                                                                       |
 | `tayzu.catalog.calculations`            | counter    | `{calculation}` | `tayzu.catalog.calculations.outcome` (`stored`, `failed`, `too_large` or `timeout`)                     |
 | `tayzu.catalog.calculations.lag`        | histogram  | `s`             | —                                                                                                       |
+| `tayzu.catalog.timers`                  | counter    | `{timer}`       | `tayzu.catalog.timers.outcome` (`ended`, `too_old`)                                                     |
+| `tayzu.catalog.timers.lag`              | histogram  | `s`             | —                                                                                                       |
 | `tayzu.catalog.context.rejections`      | counter    | `{rejection}`   | `tayzu.catalog.operation`, `tayzu.catalog.context.reason`                                               |
 | `tayzu.catalog.schema.cache.lookups`    | counter    | `{lookup}`      | `tayzu.cache.result`                                                                                    |
 | `tayzu.catalog.schema.compile.duration` | histogram  | `s`             | —                                                                                                       |

@@ -391,6 +391,13 @@ const DESIGN_SPANS: readonly SpanContract[] = [
     ],
   },
   {
+    // 060 design, Observability contract: of the same worker. A step that failed has only its code.
+    name: 'catalog.timers.turn',
+    kind: 'child',
+    requiredAttributes: ['tayzu.tenant.id'],
+    conditionalAttributes: ['tayzu.catalog.timers.count', 'error.type'],
+  },
+  {
     name: 'catalog.schema.compile',
     kind: 'child',
     requiredAttributes: ['tayzu.catalog.blueprint.identifier', 'tayzu.catalog.blueprint.version'],
@@ -503,6 +510,19 @@ const DESIGN_METRICS: readonly MetricContract[] = [
   },
   {
     name: 'tayzu.catalog.calculations.lag',
+    instrumentType: 'histogram',
+    unit: 's',
+    attributes: [],
+  },
+  // 060 design, Observability contract: `ended` or `too_old`.
+  {
+    name: 'tayzu.catalog.timers',
+    instrumentType: 'counter',
+    unit: '{timer}',
+    attributes: ['tayzu.catalog.timers.outcome'],
+  },
+  {
+    name: 'tayzu.catalog.timers.lag',
     instrumentType: 'histogram',
     unit: 's',
     attributes: [],
@@ -648,7 +668,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Spans', () => {
-    it('declares exactly the 50 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 011 catalog.entity.computed and catalog.calculations.turn, 012 the eight of scorecards, 013 the five of groups and catalog.rule_result.refresh), no more and no fewer', () => {
+    it('declares exactly the 51 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 011 catalog.entity.computed and catalog.calculations.turn, 012 the eight of scorecards, 013 the five of groups and catalog.rule_result.refresh, 060 catalog.timers.turn), no more and no fewer', () => {
       expect(SPANS.map((span) => span.name).sort()).toEqual(
         DESIGN_SPANS.map((span) => span.name).sort(),
       );
@@ -671,7 +691,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Metrics', () => {
-    it('declares exactly the 12 metrics design.md names (005 adds tayzu.catalog.query.refusals, 013 the two of tayzu.catalog.rule_result, 011 the two of tayzu.catalog.calculations), no more and no fewer', () => {
+    it('declares exactly the 14 metrics design.md names (005 adds tayzu.catalog.query.refusals, 013 the two of tayzu.catalog.rule_result, 011 the two of tayzu.catalog.calculations, 060 the two of tayzu.catalog.timers), no more and no fewer', () => {
       expect(METRICS.map((metric) => metric.name).sort()).toEqual(
         DESIGN_METRICS.map((metric) => metric.name).sort(),
       );

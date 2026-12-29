@@ -72,6 +72,7 @@ import {
   type EntitySearchRow,
   type SpecReferrerRow,
 } from '../persistence/entities-repository.js';
+import { selectIgnoredTimers } from '../persistence/timers-repository.js';
 import { entityMutationsCounter, logger, tracer } from '../telemetry/instruments.js';
 import {
   MAX_RESOURCES_PER_CHECK,
@@ -101,6 +102,7 @@ import { createQueryPlaces } from './query-places.js';
 import { planEntityList } from './entity-list-plan.js';
 import {
   buildEntityOutput,
+  buildEntitySnapshot,
   buildStatusOutput,
   loadEntityRelationBags,
   loadEntityRelationDefinitions,
@@ -109,6 +111,7 @@ import {
   recordPageRequest,
   type LoadedRelationDefinitions,
 } from './entity-page.js';
+import { keepTimers } from './timers.js';
 import {
   defineEntityQuery,
   type EntityQueryOptions,
@@ -244,6 +247,8 @@ export interface EntityOutput {
   readonly createdBy: CatalogContext['actor'];
   readonly updatedAt: string;
   readonly updatedBy: CatalogContext['actor'];
+  /** Only from `get`: the timers whose date was already too old when it was written (060 D2). */
+  readonly ignoredTimers?: readonly string[];
 }
 
 export interface CreateEntityServiceOptions {
@@ -629,10 +634,6 @@ function buildFreshEntityOutput(params: FreshEntityOutputParams): EntityOutput {
 }
 
 /** Spec "Actor attribution and change events": `{ title, icon, spec, status }`, the last state for a delete. */
-function buildEntitySnapshot(output: EntityOutput): Record<string, unknown> {
-  return { title: output.title, icon: output.icon, spec: output.spec, status: output.status };
-}
-
 function emitEntityMutation(
   tenantId: string,
   blueprintIdentifier: string,
@@ -1079,6 +1080,17 @@ export function upsertEntityHandler({
         snapshot: buildEntitySnapshot(output),
         traceId,
       });
+      await keepTimers(
+        tx,
+        { tenantId: ctx.tenantId, entityId: currentRow.id },
+        {
+          schema,
+          before: currentRow.spec_properties,
+          after: validatedProperties,
+          setSeq: changeEventSeq,
+          now,
+        },
+      );
 
       emitEntityMutation(ctx.tenantId, input.blueprint, 'updated', ctx.actor.type);
       trace.getActiveSpan()?.setAttribute('tayzu.catalog.mutation', 'updated');
@@ -1147,6 +1159,11 @@ export function upsertEntityHandler({
       snapshot: buildEntitySnapshot(output),
       traceId,
     });
+    await keepTimers(
+      tx,
+      { tenantId: ctx.tenantId, entityId: id },
+      { schema, after: validatedProperties, setSeq: changeEventSeq, now },
+    );
 
     emitEntityMutation(ctx.tenantId, input.blueprint, 'created', ctx.actor.type);
     trace.getActiveSpan()?.setAttribute('tayzu.catalog.mutation', 'created');
@@ -1470,6 +1487,11 @@ export function createInternalEntityService(
         snapshot: buildEntitySnapshot(output),
         traceId,
       });
+      await keepTimers(
+        tx,
+        { tenantId: ctx.tenantId, entityId: id },
+        { schema, after: validatedProperties, setSeq: changeEventSeq, now },
+      );
 
       emitEntityMutation(ctx.tenantId, input.blueprint, 'created', ctx.actor.type);
 
@@ -1741,7 +1763,14 @@ export function createInternalEntityService(
       const relationDefs = await loadEntityRelationDefinitions(tx, ctx.tenantId, blueprintId);
       const bags = await loadEntityRelationBags(tx, ctx.tenantId, row.id, relationDefs);
 
-      return { output: buildEntityOutput(input.blueprint, row, bags) };
+      const ignoredTimers = await selectIgnoredTimers(tx, ctx.tenantId, row.id);
+
+      return {
+        output: {
+          ...buildEntityOutput(input.blueprint, row, bags),
+          ...(ignoredTimers.length > 0 && { ignoredTimers }),
+        },
+      };
     },
   });
 

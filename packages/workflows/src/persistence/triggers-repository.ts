@@ -133,8 +133,8 @@ interface EventRow {
 
 export interface EntityEventRow extends EventRow {
   readonly kind: 'entity';
-  readonly action: 'created' | 'updated' | 'status_updated' | 'deleted';
-  readonly snapshot: EntitySnapshot;
+  readonly action: 'created' | 'updated' | 'status_updated' | 'deleted' | 'timer_expired';
+  readonly snapshot: EntitySnapshot & { readonly timer?: { readonly property: string } };
   /** Of the change before of the same name. */
   readonly previous: EntitySnapshot | null;
 }
@@ -203,7 +203,10 @@ export async function selectEvents(
        order by b.seq desc limit 1
      ) i on e.resource_kind = 'rule_result' and i.action <> 'deleted'
      cross join lateral (
-       select coalesce(jsonb_agg(jsonb_build_object('chain', coalesce(r.chain + 1, 0),
+       select coalesce(jsonb_agg(jsonb_build_object(
+         -- After an hour it is a repetition that somebody wants, as a schedule (060 design D3).
+         'chain', case when e.occurred_at - m.occurred_at < interval '1 hour'
+           then coalesce(r.chain + 1, 0) else 0 end,
          'causeUnknown', coalesce(r.cause_unknown, false), 'causedBy',
          -- Without its run, nobody knows who caused what a workflow wrote.
          case when m.actor_type = 'workflow' and r.id is not null then r.caused_by
@@ -218,8 +221,11 @@ export async function selectEvents(
        left join workflow_run r on r.tenant_id = m.tenant_id
          and r.id = case when m.actor_type = 'workflow'
            then split_part(m.actor_id, ':', 2)::uuid end
-       where m.tenant_id = e.tenant_id and m.seq = any(case e.resource_kind
-         when 'entity' then array[e.seq]
+       where m.tenant_id = e.tenant_id and m.seq = any(case
+         -- Who set a timer, and not the time.
+         when e.action = 'timer_expired'
+           then array[(e.snapshot #>> '{timer,setSeq}')::bigint]
+         when e.resource_kind = 'entity' then array[e.seq]
          else array(select jsonb_array_elements_text(e.snapshot -> 'causes')::bigint) end)
      ) c
      where e.tenant_id = $1 and e.seq > $2 and e.seq <= $3
@@ -262,6 +268,24 @@ export async function selectTenantsWithCalculations(
      where (s.last_seq > c.last_seq or c.next_at <= ${NOW})
        and ${notBeingDeleted('c.tenant_id')}
      order by array_position($2::text[], c.tenant_id) nulls first, c.tenant_id
+     limit ${String(MAX_TENANTS)}`,
+    [now, past],
+  );
+  return rows.map(({ tenant_id }) => tenant_id);
+}
+
+/** Those with a timer that ended, as `selectTenantsWithEvents`. */
+export async function selectTenantsWithTimers(
+  pool: Pool,
+  past: readonly string[],
+  now: Date | undefined,
+): Promise<readonly string[]> {
+  const { rows } = await pool.query<{ tenant_id: string }>(
+    `select t.tenant_id from (
+       select distinct tenant_id from catalog_timer where ends_at <= ${NOW}
+     ) t
+     where ${notBeingDeleted('t.tenant_id')}
+     order by array_position($2::text[], t.tenant_id) nulls first, t.tenant_id
      limit ${String(MAX_TENANTS)}`,
     [now, past],
   );

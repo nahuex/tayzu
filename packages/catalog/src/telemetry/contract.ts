@@ -421,6 +421,13 @@ export const SPANS: readonly SpanContract[] = [
       'error.type',
     ],
   },
+  {
+    // 060 design D2: one step over the timers of a tenant that ended. No operation calls it.
+    name: 'catalog.timers.turn',
+    kind: 'child',
+    requiredAttributes: [sharedAttributeKeys.tenantId],
+    conditionalAttributes: ['tayzu.catalog.timers.count', 'error.type'],
+  },
 ];
 
 export type MetricInstrumentType = 'counter' | 'histogram';
@@ -519,6 +526,18 @@ export const METRICS: readonly MetricContract[] = [
   },
   {
     name: 'tayzu.catalog.calculations.lag',
+    instrumentType: 'histogram',
+    unit: 's',
+    attributes: [],
+  },
+  {
+    name: 'tayzu.catalog.timers',
+    instrumentType: 'counter',
+    unit: '{timer}',
+    attributes: ['tayzu.catalog.timers.outcome'],
+  },
+  {
+    name: 'tayzu.catalog.timers.lag',
     instrumentType: 'histogram',
     unit: 's',
     attributes: [],

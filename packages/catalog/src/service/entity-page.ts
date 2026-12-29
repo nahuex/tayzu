@@ -167,12 +167,17 @@ export async function loadEntityRelationDefinitions(
   return { definitions, byId, targetBlueprintIdByName, relationDefinitionIdByName };
 }
 
+export interface RelationBags {
+  readonly spec: Record<string, string | string[]>;
+  readonly status: Record<string, string | string[]>;
+}
+
 export async function loadEntityRelationBags(
   tx: EntityRepositoryTx,
   tenantId: string,
   entityId: string,
   relationDefs: LoadedRelationDefinitions,
-): Promise<{ spec: Record<string, string | string[]>; status: Record<string, string | string[]> }> {
+): Promise<RelationBags> {
   const edges = await selectRelationEdgesForEntity(tx, tenantId, entityId);
   return {
     spec: assembleEntityRelationBag(edges, 'spec', relationDefs.byId),
@@ -187,14 +192,45 @@ export async function loadSpecRelationsByIds(
   entityIds: readonly string[],
   relationDefs: LoadedRelationDefinitions,
 ): Promise<ReadonlyMap<string, Record<string, string | string[]>>> {
+  const edges = await selectEdgesBySource(tx, tenantId, entityIds);
+  return new Map(
+    [...edges].map(([id, own]) => [id, assembleEntityRelationBag(own, 'spec', relationDefs.byId)]),
+  );
+}
+
+async function selectEdgesBySource(
+  tx: EntityRepositoryTx,
+  tenantId: string,
+  entityIds: readonly string[],
+): Promise<ReadonlyMap<string, readonly EntityEdgeRow[]>> {
   const edges = new Map<string, EntityEdgeRow[]>();
   for (const edge of await selectRelationEdgesForEntities(tx, tenantId, entityIds)) {
     const own = edges.get(edge.source_entity_id);
     if (own) own.push(edge);
     else edges.set(edge.source_entity_id, [edge]);
   }
+  return edges;
+}
+
+/** Of each entity, by its id. They can be of several blueprints. */
+export async function loadRelationBags(
+  tx: EntityRepositoryTx,
+  tenantId: string,
+  entities: readonly EntityRow[],
+): Promise<ReadonlyMap<string, RelationBags>> {
+  const definitions = new Map<string, LoadedRelationDefinitions['byId']>();
+  for (const id of new Set(entities.map(({ blueprint_id }) => blueprint_id))) {
+    definitions.set(id, (await loadEntityRelationDefinitions(tx, tenantId, id)).byId);
+  }
+  const ids = entities.map(({ id }) => id);
+  const edges = await selectEdgesBySource(tx, tenantId, ids);
   return new Map(
-    [...edges].map(([id, own]) => [id, assembleEntityRelationBag(own, 'spec', relationDefs.byId)]),
+    entities.map(({ id, blueprint_id }) => {
+      const byId = definitions.get(blueprint_id) ?? new Map();
+      const own = edges.get(id) ?? [];
+      const bagOf = (scope: 'spec' | 'status') => assembleEntityRelationBag(own, scope, byId);
+      return [id, { spec: bagOf('spec'), status: bagOf('status') }];
+    }),
   );
 }
 
@@ -215,10 +251,7 @@ export function buildStatusOutput(
 export function buildEntityOutput(
   blueprintIdentifier: string,
   row: EntityRow,
-  relationBags: {
-    spec: Record<string, string | string[]>;
-    status: Record<string, string | string[]>;
-  },
+  relationBags: RelationBags,
 ): EntityOutput {
   return {
     blueprint: blueprintIdentifier,
@@ -237,6 +270,11 @@ export function buildEntityOutput(
     updatedAt: new Date(row.updated_at).toISOString(),
     updatedBy: { type: row.updated_by_type as ActorType, id: row.updated_by_id },
   };
+}
+
+/** What a change of an entity keeps of it. */
+export function buildEntitySnapshot(output: EntityOutput): Record<string, unknown> {
+  return { title: output.title, icon: output.icon, spec: output.spec, status: output.status };
 }
 
 export async function readEntityPage(options: {

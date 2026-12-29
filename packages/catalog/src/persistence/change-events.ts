@@ -19,7 +19,8 @@ import { sql, type SQL } from 'drizzle-orm';
 
 import type { Principal } from '../domain/context.js';
 
-export type ChangeEventAction = 'created' | 'updated' | 'status_updated' | 'deleted';
+export type ChangeEventAction =
+  'created' | 'updated' | 'status_updated' | 'deleted' | 'timer_expired';
 export type ChangeEventResourceKind = 'blueprint' | 'entity';
 
 export interface ChangeEventInput {
