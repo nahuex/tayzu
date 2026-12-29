@@ -65,9 +65,9 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 7. Close
 
-- [ ] 7.1 E2E. Verify: an administrator writes a form with two pages, a hidden field and a filter, with no JSON. A member
+- [x] 7.1 E2E. Verify: an administrator writes a form with two pages, a hidden field and a filter, with no JSON. A member
       launches it from the page of an entity. Accessibility in both themes and both widths.
 - [x] 7.2 The documents: an ADR on evaluating in the server and in order, the guide of forms, and the definition. Verify:
       markdownlint.
-- [ ] 7.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
-- [ ] 7.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
+- [x] 7.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
+- [x] 7.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
