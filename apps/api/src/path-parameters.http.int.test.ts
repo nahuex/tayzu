@@ -72,6 +72,7 @@ const CARD = {
 /** A valid body for each operation that takes one. */
 const BODIES: Readonly<Record<string, Fields>> = {
   'blueprints.update': TEXTS,
+  'entities.computed': { identifiers: ['nobody'], properties: ['docs'] },
   'entities.create': { identifier: 'created', title: 'Created' },
   'entities.query': {},
   'entities.upsert': { title: 'Changed', mode: 'merge' },
