@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-29
-- **Change**: [`060-catalog-timer-and-page-properties`](../../openspec/changes/060-catalog-timer-and-page-properties/design.md)
+- **Change**: [`060-catalog-timer-and-page-properties`](../../openspec/changes/archive/2026-12-29-060-catalog-timer-and-page-properties/design.md)
   (design D5)
 
 ## Context
