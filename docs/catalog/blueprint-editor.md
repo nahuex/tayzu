@@ -1,7 +1,7 @@
 # The editor of blueprints
 
 Administrators change what the catalog is made of in the app, without writing JSON. It is change
-[`061-blueprint-editor`](../../openspec/changes/061-blueprint-editor/design.md). The API is the one of
+[`061-blueprint-editor`](../../openspec/changes/archive/2026-12-29-061-blueprint-editor/design.md). The API is the one of
 [Catalog core](catalog-core.md): the editor asks for nothing that it did not have.
 
 | Page                              | What it has                                                           |
