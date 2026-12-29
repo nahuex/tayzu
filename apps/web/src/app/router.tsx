@@ -45,6 +45,11 @@ import { PasswordExpiredPage } from '../auth/password-expired-page.js';
 import { ResetPasswordPage } from '../auth/reset-password-page.js';
 import { SignInPage } from '../auth/sign-in-page.js';
 import { StepUpCompletePage } from '../auth/step-up-complete-page.js';
+import {
+  BlueprintPage,
+  BlueprintsPage,
+  NewBlueprintPage,
+} from '../blueprints/lazy-blueprints-pages.js';
 import { CatalogTablePage } from '../catalog/catalog-table-page.js';
 import { EntityPage } from '../catalog/entity-page.js';
 import { HomePage } from '../catalog/home-page.js';
@@ -111,6 +116,9 @@ export const PAGE_NAMES = [
   'entity',
   'search',
   'settingsAppearance',
+  'settingsBlueprints',
+  'settingsBlueprint',
+  'newBlueprint',
   'settingsTeams',
   'settingsTeam',
   'settingsIntegrations',
@@ -153,6 +161,9 @@ const DEFAULT_PAGES: AppPageOptions = {
   entity: EntityPage,
   search: SearchPage,
   settingsAppearance: AppearancePage,
+  settingsBlueprints: BlueprintsPage,
+  settingsBlueprint: BlueprintPage,
+  newBlueprint: NewBlueprintPage,
   settingsTeams: TeamsPage,
   settingsTeam: TeamPage,
   settingsIntegrations: IntegrationsPage,
@@ -327,6 +338,24 @@ function buildRouteTree(
         path: 'settings/teams/$team',
         beforeLoad: guard('/settings/teams/$team'),
         component: routeComponent(pages.settingsTeam),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'settings/blueprints',
+        beforeLoad: guard('/settings/blueprints'),
+        component: routeComponent(pages.settingsBlueprints),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'settings/blueprints/$blueprint',
+        beforeLoad: guard('/settings/blueprints/$blueprint'),
+        component: routeComponent(pages.settingsBlueprint),
+      }),
+      createRoute({
+        getParentRoute: () => shellRoute,
+        path: 'new-blueprint',
+        beforeLoad: guard('/new-blueprint'),
+        component: routeComponent(pages.newBlueprint),
       }),
       createRoute({
         getParentRoute: () => shellRoute,

@@ -118,15 +118,18 @@ function issuesOf(data: unknown): ValidationIssue[] {
   return issues;
 }
 
+/** How many more there are, that the user may not see. */
+function countOf(details: unknown): number {
+  const count = own(details, 'notVisible');
+  return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : 0;
+}
+
 function referenceViolationOf(data: unknown): ApiError {
   const details = own(data, 'details');
   const referrers = ownArray(details, 'referrers')
     .slice(0, MAX_REFERRERS)
     .filter((referrer): referrer is string => typeof referrer === 'string');
-  const count = own(details, 'notVisible');
-  const notVisible =
-    typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : 0;
-  return { kind: 'reference_violation', referrers, notVisible };
+  return { kind: 'reference_violation', referrers, notVisible: countOf(details) };
 }
 
 /** One validation issue on `path`, with `rule` when it is a known password rule. */
@@ -259,6 +262,48 @@ export function takenScorecard(error: unknown): string | undefined {
 /** The identifier of the workflow that uses what a call would delete (006 design D11). */
 export function workflowInUse(error: unknown): string | undefined {
   return detailOf(error, 'WORKFLOW_IN_USE', 'workflow');
+}
+
+/** What would not fit a new definition of a blueprint (061 design D4). */
+export interface Incompatible {
+  readonly entities: readonly { readonly identifier: string; readonly paths: readonly string[] }[];
+  readonly notVisible: number;
+}
+
+const codeOf = (error: unknown): unknown =>
+  error instanceof ORPCError ? (error as ORPCError<string, unknown>).code : undefined;
+
+const detailsOf = (error: unknown): unknown =>
+  own((error as ORPCError<string, unknown>).data, 'details');
+
+export function incompatibleEntities(error: unknown): Incompatible | undefined {
+  if (codeOf(error) !== 'CATALOG_SCHEMA_INCOMPATIBLE') return undefined;
+  const details = detailsOf(error);
+  const entities = ownArray(details, 'violations')
+    .slice(0, MAX_REFERRERS)
+    .flatMap((violation) => {
+      const identifier = own(violation, 'entityIdentifier');
+      return typeof identifier === 'string'
+        ? [{ identifier, paths: issuesOf(violation).map(({ path }) => path) }]
+        : [];
+    });
+  return { entities, notVisible: countOf(details) };
+}
+
+/** The properties that are worked out with what a call would take away (011 design D2). */
+export function computedUsers(
+  error: unknown,
+): readonly { readonly blueprint: string; readonly property: string }[] {
+  if (codeOf(error) !== 'CATALOG_REFERENCE_VIOLATION') return [];
+  return ownArray(detailsOf(error), 'usedBy')
+    .slice(0, MAX_REFERRERS)
+    .flatMap((user) => {
+      const blueprint = own(user, 'blueprint');
+      const property = own(user, 'property');
+      return typeof blueprint === 'string' && typeof property === 'string'
+        ? [{ blueprint, property }]
+        : [];
+    });
 }
 
 /** `Retry-After` as delta-seconds; an HTTP date or anything else is dropped. */

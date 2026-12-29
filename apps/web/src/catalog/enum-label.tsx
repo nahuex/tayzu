@@ -19,6 +19,7 @@ const COLOR_CLASSES = {
 } as const;
 
 export type EnumColor = keyof typeof COLOR_CLASSES;
+export const ENUM_COLORS = Object.keys(COLOR_CLASSES) as EnumColor[];
 
 function isEnumColor(color: unknown): color is EnumColor {
   return typeof color === 'string' && Object.hasOwn(COLOR_CLASSES, color);

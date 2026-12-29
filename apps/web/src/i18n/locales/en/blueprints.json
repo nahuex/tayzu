@@ -1,0 +1,292 @@
+{
+  "title": "Blueprints",
+  "description": "What the catalog is made of: each blueprint says which properties and relations its entities have.",
+  "loading": "Loading…",
+  "loadError": "The blueprints could not be loaded. Try again later.",
+  "cancel": "Cancel",
+  "new": "New blueprint",
+  "list": {
+    "empty": "There are no blueprints yet.",
+    "blueprint": "Blueprint",
+    "identifier": "Identifier",
+    "properties": "Properties",
+    "relations": "Relations",
+    "system": "Of Tayzu: it cannot be changed."
+  },
+  "table": "See its entities",
+  "system": "This blueprint is of Tayzu, and nobody can change it.",
+  "titleEn": "Title in English",
+  "titleEs": "Title in Spanish",
+  "optional": "Optional.",
+  "descriptionEn": "Description in English",
+  "descriptionEs": "Description in Spanish",
+  "identifier": {
+    "label": "Identifier",
+    "hint": "It cannot be changed after the save.",
+    "fixed": "It cannot be changed: another identifier is another one, and what the entities have would be lost.",
+    "wrong": "Start with a letter, and then use letters, digits, “-” or “_”. At most 64.",
+    "taken": "Another one has this identifier."
+  },
+  "icon": {
+    "label": "Icon",
+    "none": "No icon",
+    "choose": "Icon: {{name}}",
+    "search": "Search icons",
+    "empty": "No icon has that name."
+  },
+  "tab": {
+    "label": "Parts of the definition",
+    "properties": "Properties",
+    "relations": "Relations",
+    "computed": "Worked out by Tayzu",
+    "status": "Status",
+    "json": "JSON"
+  },
+  "json": {
+    "label": "Definition",
+    "hint": "The same definition that the other tabs show. What they do not know stays here.",
+    "line": "It cannot be read: look at line {{line}}.",
+    "whole": "It cannot be shown in the other tabs.",
+    "wait": "The other tabs wait until the JSON can be read. “Undo” takes the last change back."
+  },
+  "kind": {
+    "properties": {
+      "title": "Properties",
+      "hint": "What people write in each entity, in the order of the table.",
+      "empty": "It has no properties yet.",
+      "new": "Title of the new property",
+      "add": "Add property"
+    },
+    "status": {
+      "title": "Status",
+      "hint": "What integrations say of each entity. Nobody writes it by hand.",
+      "empty": "It has no status properties yet.",
+      "new": "Title of the new status property",
+      "add": "Add status property"
+    },
+    "relations": {
+      "title": "Relations",
+      "hint": "How its entities are tied to others. “ownerTeam” is the team that they belong to.",
+      "empty": "It has no relations yet.",
+      "new": "Title of the new relation",
+      "add": "Add relation"
+    },
+    "mirrors": {
+      "title": "Mirrors",
+      "hint": "They show a value of a related entity.",
+      "empty": "It has no mirrors yet.",
+      "new": "Title of the new mirror",
+      "add": "Add mirror"
+    },
+    "calculations": {
+      "title": "Calculations",
+      "hint": "They work out a value from the entity itself.",
+      "empty": "It has no calculations yet.",
+      "new": "Title of the new calculation",
+      "add": "Add calculation"
+    },
+    "aggregations": {
+      "title": "Aggregations",
+      "hint": "They count or measure related entities.",
+      "empty": "It has no aggregations yet.",
+      "new": "Title of the new aggregation",
+      "add": "Add aggregation"
+    }
+  },
+  "row": {
+    "required": "Required",
+    "edit": "Edit {{title}}",
+    "editShort": "Edit",
+    "up": "Move {{title}} up",
+    "down": "Move {{title}} down",
+    "remove": "Delete {{title}}",
+    "moved": "{{title}} is now number {{number}} of {{count}}.",
+    "removed": "{{title}} was deleted. “Undo” brings it back.",
+    "full": "There can be no more."
+  },
+  "required": "Required",
+  "type": {
+    "label": "Type",
+    "text": "Text",
+    "number": "Number",
+    "integer": "Whole number",
+    "boolean": "Yes or no",
+    "dateTime": "Date",
+    "url": "Link",
+    "email": "Email",
+    "markdown": "Markdown",
+    "yaml": "YAML",
+    "list": "List",
+    "object": "Object",
+    "other": "Another one, in the JSON"
+  },
+  "item": {
+    "title": "Each item",
+    "type": "Type of each item",
+    "min": "Fewest items",
+    "max": "Most items",
+    "unique": "Without repeated items"
+  },
+  "property": {
+    "default": "Default",
+    "none": "None",
+    "yes": "Yes",
+    "no": "No",
+    "minLength": "Fewest characters",
+    "maxLength": "Most characters",
+    "pattern": "Pattern",
+    "patternHint": "A regular expression that the text must match.",
+    "minimum": "Lowest number",
+    "maximum": "Highest number",
+    "notNumber": "Write a number.",
+    "notWhole": "Write a whole number."
+  },
+  "values": {
+    "title": "Values that it allows",
+    "any": "Any value.",
+    "new": "New value",
+    "add": "Add value",
+    "color": "Color of {{value}}",
+    "noColor": "No color",
+    "remove": "Delete the value {{value}}",
+    "taken": "It is there already."
+  },
+  "color": {
+    "blue": "Blue",
+    "teal": "Teal",
+    "green": "Green",
+    "yellow": "Yellow",
+    "orange": "Orange",
+    "red": "Red",
+    "pink": "Pink",
+    "purple": "Purple",
+    "brown": "Brown",
+    "gray": "Gray"
+  },
+  "relation": {
+    "target": "Blueprint that it points at",
+    "this": "{{title}} (this one)",
+    "many": "To many",
+    "one": "To one",
+    "toOne": "One {{title}}",
+    "toMany": "Many of {{title}}",
+    "gone": "{{name}}, which is not there"
+  },
+  "choose": "Choose…",
+  "path": {
+    "title": "Way",
+    "hint": "From this blueprint, one relation after the other, and at the end what is shown.",
+    "step": "Step {{number}}",
+    "through": "Go through",
+    "show": "Show",
+    "end": "End here, at {{title}}",
+    "gone": "“{{name}}” is not there any more."
+  },
+  "meta": {
+    "$identifier": "Identifier",
+    "$title": "Title",
+    "$team": "Team",
+    "$createdAt": "Created",
+    "$updatedAt": "Updated"
+  },
+  "calculation": {
+    "expression": "Expression",
+    "hint": "In jq, over the entity: .properties.name reads a property.",
+    "failed_one": "In the version that is saved, it failed for {{count}} entity.",
+    "failed_other": "In the version that is saved, it failed for {{count}} entities."
+  },
+  "aggregation": {
+    "target": "Blueprint whose entities are used",
+    "func": "What it does",
+    "count": "Counts them",
+    "rate": "Counts them for each period, on average",
+    "sum": "Adds a number",
+    "min": "Lowest of a number",
+    "max": "Highest of a number",
+    "median": "Median of a number",
+    "average": "Average of a number",
+    "other": "Another one, in the JSON",
+    "property": "Number",
+    "period": "Period",
+    "total": "All of them together",
+    "hour": "Hour",
+    "day": "Day",
+    "week": "Week",
+    "month": "Month",
+    "time": "Date that places them in a period",
+    "way": "How they are related",
+    "direct": "With one relation, in any direction",
+    "from": "Going from here to them",
+    "to": "Going from them to here",
+    "arrives": "The way has to end at “{{title}}”.",
+    "conditions": "Only the ones that meet",
+    "matchLabel": "Conditions",
+    "all": "All the conditions",
+    "any": "Any of the conditions",
+    "everyOne": "With no conditions, all of them are used.",
+    "addCondition": "Add condition"
+  },
+  "undo": "Undo",
+  "save": "Save",
+  "create": "Create blueprint",
+  "saved": "Saved.",
+  "returned": "This is what you had written. It is not saved yet: press “Save”.",
+  "leave": "What you changed in the blueprint is lost.",
+  "fault": {
+    "field": "Tayzu does not accept this.",
+    "empty": "Write a title.",
+    "expression": "Tayzu does not accept this expression.",
+    "mine": "Something that is written cannot be used. Look at the field in red.",
+    "server": "Tayzu does not accept the definition. Look at the field in red.",
+    "part": "Tayzu does not accept “{{path}}” of the definition.",
+    "whole": "Tayzu does not accept the definition."
+  },
+  "error": {
+    "limit": "The definition has more than Tayzu allows: 200 properties, 50 relations, 20 mirrors, 20 calculations, 10 aggregations, or 256 KiB.",
+    "conflict": "Somebody else saved another version. Nothing was overwritten.",
+    "load": "Load the new version",
+    "save": "The blueprint could not be saved. Try again later.",
+    "delete": "The blueprint could not be deleted. Try again later.",
+    "forbidden": "You may not do this.",
+    "rateLimited": "Too many requests. Try again in a moment.",
+    "notFound": "The blueprint is not there any more.",
+    "busy": "Tayzu is busy. Try again."
+  },
+  "incompatible": {
+    "text": "Nothing was saved: these entities would not be valid with this definition.",
+    "label": "Entities that would not be valid",
+    "entity": "{{entity}} (opens in another tab)",
+    "hidden_one": "And {{count}} more that you cannot see.",
+    "hidden_other": "And {{count}} more that you cannot see.",
+    "allHidden": "There are more than these, and Tayzu names the first ones."
+  },
+  "used": {
+    "text": "Nothing was saved: Tayzu works out these properties with something that is not there any more.",
+    "label": "Properties that use it",
+    "one": "{{property}}, of {{blueprint}}"
+  },
+  "confirm": {
+    "title": "Save these changes?",
+    "text": "What is deleted or becomes something else is not worked out or shown any more. While an entity has a value that does not fit, Tayzu saves nothing.",
+    "label": "What changes",
+    "deleted": "{{title}} is deleted",
+    "type": "{{title}} has another type",
+    "target": "{{title}} points at something else",
+    "scorecards": "Scorecards that use it, with rules that could not be checked any more",
+    "none": "No scorecard uses it.",
+    "unknown": "The scorecards could not be read, so Tayzu cannot say which ones use it.",
+    "others": "Workflows and integrations that use it are not looked for.",
+    "save": "Save anyway"
+  },
+  "delete": {
+    "open": "Delete",
+    "title": "Delete {{title}}?",
+    "text": "Its definition, its layout and its views are deleted. It cannot be undone.",
+    "label": "Write “{{identifier}}” to delete it",
+    "wrong": "It is not the identifier.",
+    "entities": "It has entities, so it was not deleted. Delete them first.",
+    "seeEntities": "See its entities",
+    "pointed": "Another blueprint uses it, so it was not deleted.",
+    "pointedLabel": "Blueprints that point at it"
+  }
+}

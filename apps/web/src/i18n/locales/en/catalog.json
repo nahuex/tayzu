@@ -7,7 +7,8 @@
       "forbidden": "You do not have permission to view the blueprints.",
       "server": "The blueprints could not be loaded. Try again later.",
       "rateLimited": "Too many requests. Wait a moment and try again."
-    }
+    },
+    "newBlueprint": "New blueprint"
   },
   "table": {
     "loading": "Loading entities...",
@@ -223,7 +224,8 @@
       "none": "No level",
       "unavailable": "Not available",
       "loading": "Loading..."
-    }
+    },
+    "editBlueprint": "Edit blueprint"
   },
   "cells": {
     "empty": "No value",

@@ -18,7 +18,8 @@
   "userMenu": {
     "label": "User menu",
     "setUpMfa": "Set up two-factor authentication",
-    "workflowSecrets": "Workflow secrets"
+    "workflowSecrets": "Workflow secrets",
+    "blueprints": "Blueprints"
   },
   "role": {
     "owner": "Owner",
