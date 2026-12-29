@@ -52,5 +52,5 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
       refused, and an API. Accessibility in both themes and both widths.
 - [x] 5.2 The documents: an ADR on the pages of others, a change to ADR-0008, the guides, and the system diagram. Verify:
       markdownlint.
-- [ ] 5.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
+- [x] 5.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
 - [ ] 5.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
