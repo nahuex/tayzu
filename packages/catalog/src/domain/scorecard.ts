@@ -273,10 +273,10 @@ export function parseScorecard(
 }
 
 /** A level is the same for everybody, so no condition can be about who is looking (D1). */
-function refuseCaller(rule: ResolvedRule, path: string): void {
+export function refuseCaller(rule: ResolvedRule, path: string, what = 'A scorecard'): void {
   if (rule.kind !== 'property' && rule.kind !== 'relation') return;
   if (typeof rule.value === 'object' && 'context' in rule.value) {
-    invalidField(`${path}/value`, 'A scorecard cannot refer to who is looking');
+    invalidField(`${path}/value`, `${what} cannot refer to who is looking`);
   }
 }
 

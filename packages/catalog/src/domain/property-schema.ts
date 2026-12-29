@@ -92,7 +92,7 @@ export type PropertyDefinition =
   | ArrayPropertyDefinition
   | ObjectPropertyDefinition;
 
-const STRING_FORMATS: ReadonlySet<string> = new Set([
+export const STRING_FORMATS: ReadonlySet<string> = new Set([
   'date-time',
   'url',
   'email',

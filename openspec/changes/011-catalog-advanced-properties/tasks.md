@@ -9,9 +9,9 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 2. The definition
 
-- [ ] 2.1 The three lists (D2, D4). Verify: each kind, its limits, a name that is used twice, each thing of Port that is
+- [x] 2.1 The three lists (D2, D4). Verify: each kind, its limits, a name that is used twice, each thing of Port that is
       refused with its reason, and an expression with `env`, with `input` and with a parenthesis too many.
-- [ ] 2.2 What they point at (D2). Verify: a path that does not exist, one through `_user`, a mirror of a mirror, and an
+- [x] 2.2 What they point at (D2). Verify: a path that does not exist, one through `_user`, a mirror of a mirror, and an
       aggregation of a text.
 - [ ] 2.3 _(setup)_ Migration `0027` (D8). Verify: up, down and up again, the isolation, and **Checkpoint 3**.
 - [ ] 2.4 Save and read a blueprint with them. Verify: the version, another tenant, and who may not write it.

@@ -70,6 +70,8 @@ export interface FilterBlueprint {
   schema: FilterPropertySchema;
   statusSchema?: FilterPropertySchema;
   relations: Record<string, { target: string }>;
+  /** What Tayzu works out (011 design D6). */
+  computed?: Record<string, FilterPropertyDefinition>;
 }
 
 export interface FilterPropertySchema {
@@ -98,7 +100,8 @@ export interface ResolvedGroup {
 
 export type ResolvedField =
   | {
-      source: 'spec' | 'status';
+      /** `computed`: Tayzu works it out (011 design D2). */
+      source: 'spec' | 'status' | 'computed';
       name: string;
       valueType: 'text' | 'number' | 'boolean' | 'date' | 'list' | 'object';
     }

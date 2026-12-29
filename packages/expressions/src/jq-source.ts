@@ -58,6 +58,8 @@ export interface JqSource {
   readonly usesForbiddenName: boolean;
   /** It closes everything that it opens, nothing else, and is not too deep for jq. */
   readonly contained: boolean;
+  /** Everything in it but spaces and comments. A text is its quotes and its parts. */
+  readonly tokens: readonly string[];
 }
 
 /** `end` is where the braces that close the expression are, if they are there. */
@@ -66,8 +68,8 @@ export interface JqTemplateSource extends JqSource {
 }
 
 export function readJqSource(source: string): JqSource {
-  const { code, usesForbiddenName, contained } = readTokens(source, false);
-  return { code, usesForbiddenName, contained };
+  const { code, usesForbiddenName, contained, tokens } = readTokens(source, false);
+  return { code, usesForbiddenName, contained, tokens };
 }
 
 /** Reads one expression up to the first `}}` that is not inside something it opened (006 D8). */
@@ -78,6 +80,7 @@ export function readJqTemplate(source: string): JqTemplateSource {
 function readTokens(source: string, untilBraces: boolean): JqTemplateSource {
   /** What closes each open part. Inside a text, the last one is `"`. */
   const open: string[] = [];
+  const tokens: string[] = [];
   let code = '';
   let position = 0;
   let previous = '';
@@ -116,6 +119,7 @@ function readTokens(source: string, untilBraces: boolean): JqTemplateSource {
 
     if (inText) {
       code += token;
+      tokens.push(token);
       if (token === '"') open.pop();
       // The parenthesis of an interpolation is code until it closes.
       else if (token === String.raw`\(`) contained = nest('(') && contained;
@@ -127,6 +131,7 @@ function readTokens(source: string, untilBraces: boolean): JqTemplateSource {
     >;
     code += comment === undefined ? token : ' ';
     if (space !== undefined || comment !== undefined) continue;
+    tokens.push(token);
 
     // In an object, a name after `{` or `,` is a key, even a reserved word.
     const isKey = open.at(-1) === '}' && (previous === '{' || previous === ',');
@@ -140,5 +145,5 @@ function readTokens(source: string, untilBraces: boolean): JqTemplateSource {
     contained = nest(token) && contained;
     previous = token;
   }
-  return { code, usesForbiddenName, contained: contained && open.length === 0, end };
+  return { code, usesForbiddenName, contained: contained && open.length === 0, tokens, end };
 }
