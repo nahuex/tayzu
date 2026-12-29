@@ -185,10 +185,11 @@ Never the name of a property, a value or an expression.
 | T2 | One organization makes the others wait | One place of three, 10 seconds for each turn, and 200 entities in each step (D4) |
 | T3 | A value shows what somebody cannot see | D5, and a test for each kind with a viewer of a team and a moderator who is not a member, in reads and in filters |
 | T4 | Two blueprints with calculations that read each other | Each pass moves one step, once an hour. It never repeats by itself |
-| T5 | Nobody can write them without the API | A screen for blueprints has no change in the roadmap (`047` T1). It is asked for at Checkpoint 1 |
+| T5 | Nobody can write them without the API | `061-blueprint-editor`, right after this change |
 
 ## Resolved decisions
 
 | Id | Question | Decision |
 | --- | --- | --- |
-| Q1 | Checkpoint 1 | Waiting for the human |
+| Q1 | Checkpoint 1 | **Approved by the human in chat on 2026-12-29**, with the pull request and its merge when CI is green: split in two (D1), mirrors and aggregations worked out when they are read (D3), calculations stored some seconds later (D4), and `061-blueprint-editor` right after this change (T5) |
+| Q2 | The six blocking findings of the security review of the design | Fixed in the text before Checkpoint 1: a denied plan, every entity of a path, what a calculation reads, how an expression is read, the places of jq, and the limits of a read (D2 to D6). **Orchestrator choice.** |

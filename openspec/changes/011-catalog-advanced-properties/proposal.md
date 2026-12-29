@@ -1,6 +1,6 @@
 # Proposal: 011-catalog-advanced-properties
 
-**Status:** Waiting for Checkpoint 1.
+**Status:** Checkpoint 1 approved by the human in chat on 2026-12-29 (`design.md` Q1).
 
 ## Why
 
