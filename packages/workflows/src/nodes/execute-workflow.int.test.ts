@@ -22,6 +22,7 @@ import {
   minutes,
 } from '../engine/__fixtures__/engine-world.js';
 import { createRunQueue } from '../queue/run-queue.js';
+import { createFormRunners } from '../service/form-runners.js';
 import {
   type CausedSeed,
   type CompositionRun,
@@ -43,11 +44,13 @@ const ON_FAILURE = [
 ] as const;
 
 let world: CompositionWorld;
+const forms = createFormRunners();
 
 beforeAll(async () => {
   world = await openCompositionWorld();
 }, 120_000);
 afterAll(async () => {
+  await forms.close();
   await world.db.close();
 });
 beforeEach(async () => {
@@ -114,7 +117,11 @@ async function start(
     next: reads('.outputs.call'),
     ...answers,
   });
-  const executor = createExecuteWorkflowExecutor({ pool: world.db.app, now: world.clock.now });
+  const executor = createExecuteWorkflowExecutor({
+    pool: world.db.app,
+    forms,
+    now: world.clock.now,
+  });
   const executors = { ...fakes.executors, EXECUTE_WORKFLOW: executor };
   return {
     tenantId,
@@ -626,6 +633,7 @@ describe('Two that call each other (5.2)', () => {
     await world.settle({
       EXECUTE_WORKFLOW: createExecuteWorkflowExecutor({
         pool: world.db.app,
+        forms,
         now: world.clock.now,
       }),
     });
@@ -643,5 +651,115 @@ describe('Two that call each other (5.2)', () => {
     expect((await world.stored(last?.id ?? '')).nodes['call']?.output).toEqual({
       error: { reason: 'chain_too_long' },
     });
+  });
+});
+
+describe('The form of the one that is called (010, 4.3)', () => {
+  const query = (jqQuery: string): Json => ({ jqQuery });
+  const NAME = { type: 'string' };
+  const withForm = (userInputs: Json) => callable({ userInputs, output: {} });
+
+  async function expectRefused(started: Started): Promise<void> {
+    await started.turn();
+    await expectFailed(started, { error: { reason: 'input_invalid' } });
+    expect(await started.called()).toEqual([]);
+  }
+
+  it('is evaluated with no email, and the run gets its default', async () => {
+    const properties = {
+      name: NAME,
+      caller: { type: 'string', default: query('del(.form) | tojson') },
+      title: { type: 'string', default: query('.form.name + "!"') },
+      hidden: { type: 'string', default: 'x', visible: query('.form.name != "test"') },
+    };
+    const order = ['name', 'caller', 'title', 'hidden'];
+    const called = withForm({ properties, order, required: ['hidden'] });
+    const started = await start({}, { called, launchedBy: { type: 'user', id: 'ana' } });
+    await started.turn();
+
+    expect((await onlyCalled(started)).trigger_output).toEqual({
+      name: 'test',
+      caller: '{"trigger":{"by":{"user":{"email":null}}}}',
+      title: 'test!',
+    });
+  });
+
+  it.each<[string, Json, Json]>([
+    [
+      'a rule that is not met',
+      {
+        properties: { name: NAME },
+        validations: [{ constraint: '.form.name != "test"', message: 'Not a test' }],
+      },
+      {},
+    ],
+    [
+      'an input that is hidden and is sent',
+      { properties: { name: NAME, note: { ...NAME, visible: query('.form.name != "test"') } } },
+      { note: 'x' },
+    ],
+    [
+      'an expression that fails',
+      { properties: { name: NAME, note: { ...NAME, default: query('error("no")') } } },
+      {},
+    ],
+  ])('Inputs that are wrong: %s', async (_name, userInputs, more) => {
+    await expectRefused(
+      await start({ input: { name: 'test', ...more } }, { called: withForm(userInputs) }),
+    );
+  });
+
+  /** An organization where the service `api` is of the team `platform`. */
+  async function withService(): Promise<string> {
+    const tenantId = randomTenantId();
+    const pool = world.db.app;
+    const admin = { tenantId, actor: { type: 'user', id: 'ana' }, principal: ADMIN_PRINCIPAL };
+    await bootstrapSystemBlueprints({ pool, authz }, tenantId);
+    await createBlueprintService({ pool, authz }).create(admin, {
+      identifier: 'service',
+      title: { en: 'Service' },
+      schema: { properties: {}, required: [] },
+      relations: { ownerTeam: { title: { en: 'Owner team' }, target: '_team' } },
+    });
+    const entities = createEntityService({ pool, authz });
+    for (const [blueprint, identifier, relations] of [
+      ['_team', 'platform', {}],
+      ['service', 'api', { ownerTeam: 'platform' }],
+    ] as const) {
+      const spec = { properties: {}, relations };
+      // Only the platform writes a team.
+      const by = { ...admin, actor: { type: 'system', id: 'seed' } };
+      await entities.create(by, { blueprint, identifier, title: identifier, spec });
+    }
+    return tenantId;
+  }
+
+  it.each<[string, Json, boolean]>([
+    ['a service that passes', { operator: '=', value: 'platform' }, true],
+    ['one that does not', { operator: '=', value: 'payments' }, false],
+    [
+      'a contextual value, which matches nothing',
+      { operator: 'in', value: { context: 'userTeams', property: '$identifier' } },
+      false,
+    ],
+  ])('its filter runs as the system: %s', async (_name, rule, passes) => {
+    const tenantId = await withService();
+    const service = {
+      type: 'string',
+      format: 'entity',
+      blueprint: 'service',
+      dataset: { combinator: 'and', rules: [{ property: '$team', ...rule }] },
+    };
+    const started = await start(
+      { input: { service: 'api' } },
+      {
+        tenantId,
+        called: withForm({ properties: { service } }),
+        launchedBy: { type: 'user', id: 'ana' },
+      },
+    );
+    if (!passes) return expectRefused(started);
+    await started.turn();
+    expect((await onlyCalled(started)).trigger_output).toEqual({ service: 'api' });
   });
 });

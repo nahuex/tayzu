@@ -1,5 +1,5 @@
 /** What makes a form answer to what is written in it (010 design D2, D3, D5). */
-import { type Filter, parseFilter, defaultCatalogLimits } from '@tayzu/catalog/filter';
+import { defaultCatalogLimits, type Filter, parseFilter } from '@tayzu/catalog/filter';
 import { limitExceeded, withIssuePaths } from '@tayzu/catalog/pipeline';
 
 import {
@@ -52,7 +52,11 @@ export interface Dataset {
 }
 
 /** The three that a search can sort by. */
-export const SORT_FIELDS = { $identifier: 'identifier', $title: 'title', $updatedAt: 'updatedAt' };
+export const SORT_FIELDS = {
+  $identifier: 'identifier',
+  $title: 'title',
+  $updatedAt: 'updatedAt',
+} as const;
 
 export interface DatasetSort {
   readonly property: keyof typeof SORT_FIELDS;
@@ -163,12 +167,22 @@ function withoutQueries(
   return copy;
 }
 
+/** The page puts what somebody looks for around it, in one search. */
+const DATASET_LIMITS: typeof defaultCatalogLimits = {
+  ...defaultCatalogLimits,
+  filter: {
+    ...defaultCatalogLimits.filter,
+    maxDepth: defaultCatalogLimits.filter.maxDepth - 1,
+    maxRules: defaultCatalogLimits.filter.maxRules - 5,
+  },
+};
+
 export function readDataset(value: unknown, path: string): Dataset {
   const computed: Dataset['computed'][number][] = [];
   const written = withoutQueries(readObject(value, path), { path, keys: [], found: computed });
   const filter = withIssuePaths(
     (at) => path + at,
-    () => parseFilter(written, defaultCatalogLimits),
+    () => parseFilter(written, DATASET_LIMITS),
   );
   return { filter, computed };
 }

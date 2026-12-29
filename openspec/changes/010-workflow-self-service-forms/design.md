@@ -42,8 +42,8 @@ form.
 `visible`, `disabled` and `readOnly` are a boolean or `{ "jqQuery": "…" }`. `default` can be one too. `validations` has up
 to 10 rules, with a `constraint` and a `message`. `steps` has the title, the `order` and the `validations` of each page,
 and with it there is no `order` or `validations` above. `dataset` is a filter of `005`, and a `value` can be a `jqQuery`.
-`sort` takes the three fields of a search: `$identifier`, `$title` and `$updatedAt`. A save checks both with the
-blueprint.
+It is one level and five rules shorter than a search, because the page puts what somebody looks for around it. `sort`
+takes the three fields of a search: `$identifier`, `$title` and `$updatedAt`. A save checks both with the blueprint.
 
 An expression sees `.form` and `.trigger.by.user.email`, and nothing of the catalog or of the secrets. The email comes
 only from the session. It is null for a machine, also when it works for a person, and for a workflow that another one
@@ -178,7 +178,7 @@ Never the name of a field, a value or a message.
 | T2 | An expression reads more than what it should | It gets only `.form` and the email of who launches. The same jq pool, with no environment and no files |
 | T3 | A link makes somebody launch something they did not read | It never launches, says where the values came from, and an `ALERT` asks for a confirmation |
 | T4 | Hidden values that change what an approval saw | The approval shows the inputs of the run, which are the ones that the launch checked |
-| T5 | The definitions that exist | A form with none of the new fields behaves as today. The tests of `006` do not change |
+| T5 | The definitions that exist | A form with none of the new fields behaves as today. The tests of `006` only change where they list every field of an answer |
 
 ## Resolved decisions
 

@@ -218,6 +218,38 @@
                                 },
                                 "required": {
                                   "type": "boolean"
+                                },
+                                "sort": {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "field": {
+                                          "enum": [
+                                            "identifier",
+                                            "title",
+                                            "updatedAt"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "order": {
+                                          "enum": [
+                                            "asc",
+                                            "desc"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "field",
+                                        "order"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
                                 }
                               },
                               "required": [
@@ -225,7 +257,8 @@
                                 "definition",
                                 "description",
                                 "required",
-                                "reference"
+                                "reference",
+                                "sort"
                               ],
                               "type": "object"
                             },
@@ -2048,6 +2081,15 @@
             "allowEmptyValue": true,
             "allowReserved": true,
             "in": "query",
+            "name": "offeredFor",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "allowEmptyValue": true,
+            "allowReserved": true,
+            "in": "query",
             "name": "cursor",
             "schema": {
               "type": "string"
@@ -2220,6 +2262,38 @@
                                       },
                                       "required": {
                                         "type": "boolean"
+                                      },
+                                      "sort": {
+                                        "anyOf": [
+                                          {
+                                            "additionalProperties": false,
+                                            "properties": {
+                                              "field": {
+                                                "enum": [
+                                                  "identifier",
+                                                  "title",
+                                                  "updatedAt"
+                                                ],
+                                                "type": "string"
+                                              },
+                                              "order": {
+                                                "enum": [
+                                                  "asc",
+                                                  "desc"
+                                                ],
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "field",
+                                              "order"
+                                            ],
+                                            "type": "object"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -2227,11 +2301,110 @@
                                       "definition",
                                       "description",
                                       "required",
-                                      "reference"
+                                      "reference",
+                                      "sort"
                                     ],
                                     "type": "object"
                                   },
                                   "type": "array"
+                                },
+                                "isListed": {
+                                  "type": "boolean"
+                                },
+                                "isLive": {
+                                  "type": "boolean"
+                                },
+                                "launchText": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "offers": {
+                                  "items": {
+                                    "anyOf": [
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "blueprint": {
+                                            "type": "string"
+                                          },
+                                          "input": {
+                                            "type": "string"
+                                          },
+                                          "on": {
+                                            "const": "entity"
+                                          }
+                                        },
+                                        "required": [
+                                          "on",
+                                          "blueprint",
+                                          "input"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "blueprint": {
+                                            "type": "string"
+                                          },
+                                          "on": {
+                                            "const": "create"
+                                          }
+                                        },
+                                        "required": [
+                                          "on",
+                                          "blueprint"
+                                        ],
+                                        "type": "object"
+                                      }
+                                    ]
+                                  },
+                                  "type": "array"
+                                },
+                                "openText": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "steps": {
+                                  "anyOf": [
+                                    {
+                                      "items": {
+                                        "additionalProperties": false,
+                                        "properties": {
+                                          "order": {
+                                            "items": {
+                                              "type": "string"
+                                            },
+                                            "type": "array"
+                                          },
+                                          "title": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "title",
+                                          "order"
+                                        ],
+                                        "type": "object"
+                                      },
+                                      "type": "array"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
                                 },
                                 "title": {
                                   "anyOf": [
@@ -2242,12 +2415,26 @@
                                       "type": "null"
                                     }
                                   ]
+                                },
+                                "variant": {
+                                  "enum": [
+                                    "default",
+                                    "alert"
+                                  ],
+                                  "type": "string"
                                 }
                               },
                               "required": [
                                 "identifier",
                                 "title",
-                                "inputs"
+                                "inputs",
+                                "isLive",
+                                "steps",
+                                "offers",
+                                "isListed",
+                                "variant",
+                                "openText",
+                                "launchText"
                               ],
                               "type": "object"
                             },
@@ -2719,6 +2906,183 @@
                     "finishedAt",
                     "cancelRequestedAt",
                     "retries"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "OK"
+          }
+        }
+      }
+    },
+    "/v1/workflows/{workflow}/triggers/{trigger}/form": {
+      "post": {
+        "operationId": "workflows.getForm",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "trigger",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "inputs": {}
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "fields": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "default": {},
+                          "disabled": {
+                            "type": "boolean"
+                          },
+                          "failed": {
+                            "type": "boolean"
+                          },
+                          "failedOptions": {
+                            "anyOf": [
+                              {
+                                "items": {
+                                  "enum": [
+                                    "visible",
+                                    "disabled",
+                                    "readOnly",
+                                    "default",
+                                    "dataset"
+                                  ],
+                                  "type": "string"
+                                },
+                                "type": "array"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "filter": {
+                            "anyOf": [
+                              {
+                                "additionalProperties": {},
+                                "propertyNames": {
+                                  "type": "string"
+                                },
+                                "type": "object"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "identifier": {
+                            "type": "string"
+                          },
+                          "list": {
+                            "anyOf": [
+                              {
+                                "enum": [
+                                  "all",
+                                  "filtered",
+                                  "none"
+                                ],
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "readOnly": {
+                            "type": "boolean"
+                          },
+                          "visible": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "identifier",
+                          "visible",
+                          "disabled",
+                          "readOnly",
+                          "list",
+                          "filter",
+                          "failed",
+                          "failedOptions"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "rules": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "message": {
+                            "type": "string"
+                          },
+                          "page": {
+                            "anyOf": [
+                              {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "state": {
+                            "enum": [
+                              "met",
+                              "not_met",
+                              "failed"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "page",
+                          "message",
+                          "state"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "fields",
+                    "rules"
                   ],
                   "type": "object"
                 }

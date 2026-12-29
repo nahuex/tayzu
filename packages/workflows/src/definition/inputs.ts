@@ -202,6 +202,21 @@ export function expressionsOfInputs(inputs: UserInputs | undefined): readonly Ex
   ];
 }
 
+/** Whether it has something that is only known when it is worked out. */
+export function isLiveForm(inputs: UserInputs | undefined): inputs is UserInputs {
+  if (inputs === undefined) return false;
+  const { properties, validations, steps = [] } = inputs;
+  return (
+    [validations, ...steps.map((step) => step.validations)].some((rules) => rules?.length) ||
+    Object.values(properties).some(
+      (input) =>
+        input.computedDefault !== undefined ||
+        input.dataset !== undefined ||
+        SWITCHES.some((key) => input[key] !== undefined),
+    )
+  );
+}
+
 /** A field sees the ones before it. A rule, those of its page too (010 design D3). */
 function assertOrder({ properties, order, validations, steps }: UserInputs, path: string): void {
   const seen = new Set<string>();

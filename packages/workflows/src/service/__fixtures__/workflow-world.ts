@@ -32,6 +32,7 @@ import {
   webhook,
   type Json,
 } from '../../definition/__fixtures__/definition.js';
+import { createFormRunners } from '../form-runners.js';
 import { createWorkflowService } from '../workflows.js';
 
 type Pool = ReturnType<typeof connect>['$client'];
@@ -48,12 +49,17 @@ export interface Caller {
   };
 }
 
+export interface LaunchTrigger {
+  readonly identifier: string;
+  readonly inputs: readonly { readonly identifier: string; readonly sort: unknown }[];
+}
+
 export interface WorkflowSummary {
   readonly identifier: string;
   readonly title: string;
   readonly description: string | null;
   readonly icon: string | null;
-  readonly triggers: readonly { readonly identifier: string }[];
+  readonly triggers: readonly LaunchTrigger[];
   readonly management: unknown;
 }
 
@@ -76,6 +82,27 @@ export interface Page<Item> {
   readonly cursor?: string;
 }
 
+export interface FormAnswer {
+  readonly fields: readonly {
+    readonly identifier: string;
+    readonly visible: boolean;
+    readonly disabled: boolean;
+    readonly readOnly: boolean;
+    readonly default?: unknown;
+    /** Null: not a list of entities. `none`: nothing can be chosen. */
+    readonly list: 'all' | 'filtered' | 'none' | null;
+    readonly filter: unknown;
+    readonly failed: boolean;
+    /** Null for who may not update the workflow. */
+    readonly failedOptions: readonly string[] | null;
+  }[];
+  readonly rules: readonly {
+    readonly page: number | null;
+    readonly message: string;
+    readonly state: 'met' | 'not_met' | 'failed';
+  }[];
+}
+
 /** Method signatures with `unknown` inputs, because the tests also send malformed ones. */
 export interface Workflows {
   list(context: unknown, input: unknown): Promise<Page<WorkflowSummary>>;
@@ -83,6 +110,7 @@ export interface Workflows {
   create(context: unknown, input: unknown): Promise<WorkflowDetail>;
   update(context: unknown, input: unknown): Promise<WorkflowDetail>;
   delete(context: unknown, input: unknown): Promise<unknown>;
+  getForm(context: unknown, input: unknown): Promise<FormAnswer>;
   run(context: unknown, input: unknown): Promise<Run>;
   listRuns(context: unknown, input: unknown): Promise<Page<Run>>;
   getRun(context: unknown, input: unknown): Promise<Run & { readonly nodes: readonly Json[] }>;
@@ -368,6 +396,8 @@ export function openWorkflowWorld() {
     cerbos: [] as CerbosRequest[],
     /** The connections that were held at each compilation. */
     heldInJq: [] as number[],
+    /** The connections that were held each time a form was evaluated. */
+    heldInForms: [] as number[],
   };
 
   const authz = new Proxy(realAuthz, {
@@ -391,12 +421,27 @@ export function openWorkflowWorld() {
     close: () => jq.close(),
   };
 
+  const forms = createFormRunners({
+    create: (tenantId) => {
+      const runner = createJqRunner(tenantId);
+      return {
+        compile: (...args) => runner.compile(...args),
+        evaluate: (input) => {
+          seen.heldInForms.push(pool.totalCount - pool.idleCount);
+          return runner.evaluate(input);
+        },
+        close: () => runner.close(),
+      };
+    },
+  });
+
   const service = (options: Partial<ServiceOptions> = {}): Workflows =>
     createWorkflowService({
       pool,
       authz,
       blueprints: createBlueprintService({ pool, authz }),
       jq: watchedJq,
+      forms,
       ...options,
     });
 
@@ -430,6 +475,7 @@ export function openWorkflowWorld() {
     pool,
     authz,
     seen,
+    forms,
     blueprints,
     service,
     workflows: service(),
@@ -676,11 +722,13 @@ export function openWorkflowWorld() {
     async reset(): Promise<void> {
       seen.cerbos.length = 0;
       seen.heldInJq.length = 0;
+      seen.heldInForms.length = 0;
       await harness.reset();
     },
 
     async close(): Promise<void> {
       await jq.close();
+      await forms.close();
       await harness.shutdown();
       for (const one of [pool, breaking.pool, owner] satisfies Pool[]) await endQuietly(one);
     },

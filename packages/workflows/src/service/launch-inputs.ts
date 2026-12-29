@@ -15,6 +15,8 @@ import { childPath, isStorable } from '../definition/read.js';
 import type { PoolClient } from '../persistence/database.js';
 
 const PATH = '/inputs';
+/** Also for one that is there and cannot be chosen. */
+export const REFERENCE_IS_MISSING = 'Does not exist';
 /** It is the output of the trigger, so it has the limit of an output (design D8). */
 const MAX_BYTES = 256 * 1024;
 
@@ -42,7 +44,8 @@ function asInputInvalid(error: unknown, prefix = ''): unknown {
   return inputInvalid(error.issues.map(({ path, message }) => ({ path: prefix + path, message })));
 }
 
-function readSafely(values: unknown): unknown {
+/** With safe keys, and not too large. */
+export function readSafely(values: unknown): unknown {
   const text = JSON.stringify(values);
   if (Buffer.byteLength(text) > MAX_BYTES) {
     limitExceeded('workflow.maxInputBytes', 'The inputs are too large');
@@ -115,6 +118,6 @@ export async function assertReferencesExist(
     paths.push(...group.filter((item) => !ids.has(item.identifier)).map(({ path }) => path));
   }
   if (paths.length > 0) {
-    throw inputInvalid(paths.map((path) => ({ path, message: 'Does not exist' })));
+    throw inputInvalid(paths.map((path) => ({ path, message: REFERENCE_IS_MISSING })));
   }
 }

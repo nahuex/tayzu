@@ -27,6 +27,7 @@ import {
   condition,
   graph,
   link,
+  oneWebhook,
   trigger,
   webhook,
   type Json,
@@ -55,6 +56,8 @@ const NODE = 'workflows.node';
 const EVENTS = 'workflows.events';
 const CONCLUDE = 'workflows.conclude';
 const RESPOND = 'workflowInputs.respond';
+/** Those that have attributes or metrics of their own. */
+const OF_API: ReadonlySet<string> = new Set([RESPOND, 'workflows.getForm', 'workflows.run']);
 const RUNS = 'tayzu.workflows.runs';
 const DURATION = 'tayzu.workflows.run.duration';
 const NODES = 'tayzu.workflows.nodes';
@@ -591,6 +594,9 @@ describe('the age of the queues (10.3)', () => {
 });
 
 it('all of it together: every signal of the worker and of an answer, and no other', async () => {
+  const withForms = await world.tenant();
+  await createForms(withForms);
+  await harness().reset();
   const [late, chained] = [await world.tenant(), await world.tenant()];
   for (const tenantId of [late, chained]) await world.publish(tenantId, [onEvent('changed')]);
   await world.seedChanges(late, { occurredAt: ago(48 * 60) });
@@ -618,6 +624,7 @@ it('all of it together: every signal of the worker and of an answer, and no othe
   await reaches(asked.runId, 'waiting');
   await answerTwice(asked);
   await reaches(asked.runId, 'succeeded');
+  await askForms(withForms);
   for (const { step, source } of jobs) {
     await eventually(async () => {
       expect(await logsOf(world.db, step.nodeRunId)).toMatchObject([
@@ -630,7 +637,7 @@ it('all of it together: every signal of the worker and of an answer, and no othe
     /^catalog\.security\.workflow_(?!address_refused|input_answered)|^workflows\.callback_rejected$/;
   await eventually(async () => {
     expect(await exportedNames()).toEqual({
-      spans: SPANS.filter(({ name, kind }) => kind === 'worker' || name === RESPOND)
+      spans: SPANS.filter(({ name, kind }) => kind === 'worker' || OF_API.has(name))
         .map(({ name }) => name)
         .sort(),
       metrics: METRICS.map(({ name }) => name).sort(),
@@ -643,6 +650,33 @@ it('all of it together: every signal of the worker and of an answer, and no othe
   await expectOnlyDeclared();
   expect(await exportedText()).not.toContain(MARKER);
 });
+
+/** A form that cannot be worked out, and another one with a rule that is never met (010). */
+async function createForms(tenantId: string): Promise<void> {
+  const admin = world.admin(tenantId);
+  const note = (option: Json): Json => ({ note: { type: 'string', ...option } });
+  const failing = note({ visible: { jqQuery: `error("${MARKER}")` } });
+  const rule = { constraint: 'false', message: MARKER };
+  for (const [identifier, userInputs] of [
+    ['failing', { properties: failing }],
+    ['strict', { properties: note({}), validations: [rule] }],
+  ] as const) {
+    const definition = { ...(oneWebhook() as { nodes: Json[] }), identifier };
+    definition.nodes[0] = {
+      ...trigger('form'),
+      config: { type: 'SELF_SERVE_TRIGGER', userInputs },
+    };
+    await world.workflows.create(admin, { definition });
+  }
+}
+
+async function askForms(tenantId: string): Promise<void> {
+  const admin = world.admin(tenantId);
+  const asked = { trigger: 'form', inputs: { note: MARKER } };
+  const { fields } = await world.workflows.getForm(admin, { workflow: 'failing', ...asked });
+  expect(fields).toMatchObject([{ failed: true }]);
+  await expect(world.workflows.run(admin, { workflow: 'strict', ...asked })).rejects.toThrow();
+}
 
 describe('no value of a tenant reaches a signal (10.3)', () => {
   /** One for each free text, so a failure says which one it was. */

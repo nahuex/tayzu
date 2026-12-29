@@ -69,6 +69,7 @@ export {
 } from './domain/errors.js';
 export {
   checkEntityFilter,
+  type MatchQuery,
   readMatchingIdentifiers,
   readMatchingIdentifiersAsSystem,
 } from './service/entity-matches.js';

@@ -11,6 +11,7 @@ import {
   defineCatalogOperation,
   limitExceeded,
   parseObject,
+  readMatchingIdentifiers,
 } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 
@@ -26,7 +27,10 @@ import {
   selectRun,
 } from '../persistence/runs-repository.js';
 import { selectWorkflow, type WorkflowRow } from '../persistence/workflows-repository.js';
-import { assertReferencesExist, readLaunchInputs } from './launch-inputs.js';
+import { isLiveForm } from '../definition/inputs.js';
+import type { FormBudget } from './form-budget.js';
+import { workOutLaunch } from './launch-form.js';
+import { assertReferencesExist, type LaunchInputs, readLaunchInputs } from './launch-inputs.js';
 import { isPolicyMet } from './launch-policy.js';
 import { emitSecurityEvent } from './security-events.js';
 import {
@@ -56,17 +60,17 @@ function parseRunInput(input: unknown): void {
   readName(trigger, '/trigger');
 }
 
-interface Found {
+export interface FoundTrigger {
   readonly workflow: WorkflowRow;
   readonly trigger: ManualTrigger;
   readonly attributes: NonNullable<AuthorizationDeclaration['attributes']>;
 }
 
-async function find(
+export async function findTrigger(
   client: PoolClient,
   ctx: CatalogContext,
   input: RunWorkflowInput,
-): Promise<Found | undefined> {
+): Promise<FoundTrigger | undefined> {
   const workflow = await selectWorkflow(client, ctx.tenantId, input.workflow);
   if (workflow === undefined) return undefined;
   const triggers = manualTriggersOf(workflow.definition);
@@ -100,6 +104,12 @@ function activeTraceParent(): string | undefined {
   return `00-${span.traceId}-${span.spanId}-${flags}`;
 }
 
+interface WorkedOutForm {
+  /** Of the workflow. */
+  readonly version: number;
+  readonly inputs: LaunchInputs;
+}
+
 export interface LaunchOptions {
   readonly ignoresPolicy: boolean;
 }
@@ -127,7 +137,10 @@ export function launchNotAllowed(): CatalogError {
   return new CatalogError('WORKFLOW_NOT_ALLOWED', 'The rules of the workflow do not allow it');
 }
 
-export function defineLaunchOperation({ pool, authz }: WorkflowServiceOptions) {
+export function defineLaunchOperation(
+  { pool, authz, forms }: WorkflowServiceOptions,
+  budget: FormBudget,
+) {
   const operation = defineCatalogOperation<RunWorkflowInput, RunSummary>({
     name: 'run',
     spanPrefix: 'workflows',
@@ -135,12 +148,13 @@ export function defineLaunchOperation({ pool, authz }: WorkflowServiceOptions) {
     authz,
     validateInput: parseRunInput,
     authorization: ({ input }) => workflowCheck('execute', input.workflow),
-    loadAttributes: async ({ ctx, client, input }) => (await find(client, ctx, input))?.attributes,
+    loadAttributes: async ({ ctx, client, input }) =>
+      (await findTrigger(client, ctx, input))?.attributes,
     mapError: deniedAs(workflowNotFound),
     compose: async ({ ctx, input, authorizedAttributes }) => {
       const asked = { workflow: input.workflow, attributes: { ...authorizedAttributes } };
       const run = await launchAsAllowed(authz, ctx, asked, (options) =>
-        create(ctx, input, authorizedAttributes, options),
+        createWithForm(ctx, input, authorizedAttributes, options),
       );
       emitSecurityEvent('catalog.security.workflow_launched', ctx);
       return toRunSummary(run);
@@ -148,16 +162,63 @@ export function defineLaunchOperation({ pool, authz }: WorkflowServiceOptions) {
   });
   return operation;
 
+  /** A save between the two makes it work the form out once more, and then it gives up. */
+  async function createWithForm(
+    ...[ctx, input, authorizedAttributes, options]: [
+      CatalogContext,
+      RunWorkflowInput,
+      unknown,
+      LaunchOptions,
+    ]
+  ): Promise<RunWithVersionRow | 'policy_not_met'> {
+    for (let attempt = 1; attempt <= 2; attempt += 1) {
+      const form = await workOut(ctx, input);
+      const run = await create(ctx, input, authorizedAttributes, { ...options, form });
+      if (run !== 'changed') return run;
+    }
+    throw new CatalogError('CATALOG_VERSION_CONFLICT', 'The workflow changes at this moment');
+  }
+
+  /** Undefined when nothing of the form has to be worked out. It holds no connection for it. */
+  async function workOut(
+    ctx: CatalogContext,
+    input: RunWorkflowInput,
+  ): Promise<WorkedOutForm | undefined> {
+    const found = await withTenantTransaction(pool, ctx, (client) =>
+      findTrigger(client, ctx, input),
+    );
+    const { published, userInputs } = found?.trigger.config ?? {};
+    // `create` says why not.
+    if (found === undefined || !published || !isLiveForm(userInputs)) return undefined;
+    budget.check(ctx);
+    const email = ctx.principal?.userIdentifier ?? null;
+    const result = await workOutLaunch(
+      { inputs: userInputs, given: input.inputs, email },
+      {
+        use: (work) => forms.use(ctx.tenantId, work),
+        match: (query) => readMatchingIdentifiers({ pool, authz, ctx }, query),
+      },
+    );
+    if (result.state === 'refused') {
+      budget.spend(ctx);
+      throw result.error;
+    }
+    return { version: found.workflow.version, inputs: result.inputs };
+  }
+
   function create(
     ctx: CatalogContext,
     input: RunWorkflowInput,
     authorizedAttributes: unknown,
-    { ignoresPolicy }: LaunchOptions,
-  ): Promise<RunWithVersionRow | 'policy_not_met'> {
+    {
+      ignoresPolicy,
+      form: workedOut,
+    }: LaunchOptions & { readonly form?: WorkedOutForm | undefined },
+  ): Promise<RunWithVersionRow | 'policy_not_met' | 'changed'> {
     const { tenantId, actor } = ctx;
     return withTenantTransaction(pool, ctx, async (client) => {
       await lockTenantWorkflows(client, tenantId);
-      const found = await find(client, ctx, input);
+      const found = await findTrigger(client, ctx, input);
       // Also when a save changed who may launch it after the check.
       if (found === undefined || !isDeepStrictEqual(found.attributes, authorizedAttributes)) {
         throw workflowNotFound();
@@ -169,7 +230,11 @@ export function defineLaunchOperation({ pool, authz }: WorkflowServiceOptions) {
           details: { reason: 'not_published' },
         });
       }
-      const { values, references } = readLaunchInputs(userInputs, input.inputs);
+      if (workedOut?.version !== (isLiveForm(userInputs) ? workflow.version : undefined)) {
+        return 'changed';
+      }
+      const { values, references } =
+        workedOut?.inputs ?? readLaunchInputs(userInputs, input.inputs);
       await assertReferencesExist(client, tenantId, references);
       const { policy } = permissions;
       if (policy !== undefined && !ignoresPolicy) {

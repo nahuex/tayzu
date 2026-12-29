@@ -22,11 +22,14 @@ import {
   selectWorkflows,
   type WorkflowRow,
 } from '../persistence/workflows-repository.js';
+import { createFormBudget } from './form-budget.js';
 import { triggerTypesOf } from './workflow-entity.js';
+import { defineFormOperation, type FormOutput, type GetFormInput } from './workflow-form.js';
 import { defineLaunchOperation, type RunWorkflowInput } from './workflow-launch.js';
 import {
   type RunInput,
   launchAttributes,
+  type ManualTrigger,
   type Operation,
   readName,
   workflowCheck,
@@ -35,6 +38,7 @@ import {
   type WorkflowServiceOptions,
 } from './workflow-operation.js';
 import {
+  offersOf,
   type RunDetail,
   type RunSummary,
   toLaunchTrigger,
@@ -64,6 +68,8 @@ const MAX_CURSOR_LENGTH = 128;
 export interface ListWorkflowsInput {
   /** Only this one. */
   readonly workflow?: string;
+  /** Only what is offered on an entity of this blueprint, or when one is created. */
+  readonly offeredFor?: string;
   readonly cursor?: string;
 }
 
@@ -81,6 +87,8 @@ export interface WorkflowService {
   readonly update: Operation<UpdateWorkflowInput, WorkflowDetail>;
   readonly delete: Operation<WorkflowInput, undefined>;
   readonly run: Operation<RunWorkflowInput, RunSummary>;
+  /** How the form is with what is written in it. It stores nothing. */
+  readonly getForm: Operation<GetFormInput, FormOutput>;
   readonly listRuns: Operation<ListRunsInput, ListRunsOutput>;
   readonly getRun: Operation<RunInput, RunDetail>;
   /** What its steps and their receivers said. */
@@ -101,10 +109,19 @@ function parseWorkflowCursor(cursor: unknown): string {
   return IDENTIFIER_PATTERN.test(identifier) ? identifier : invalidCursor();
 }
 
-function parseListInput(input: unknown): { identifier?: string; after: string } {
-  const { workflow, cursor } = parseObject(input, '', ['workflow', 'cursor']);
+function parseListInput(input: unknown): {
+  identifier?: string;
+  offeredFor?: string;
+  after: string;
+} {
+  const { workflow, offeredFor, cursor } = parseObject(input, '', [
+    'workflow',
+    'offeredFor',
+    'cursor',
+  ]);
   return {
     ...(workflow !== undefined && { identifier: readName(workflow, '/workflow') }),
+    ...(offeredFor !== undefined && { offeredFor: readName(offeredFor, '/offeredFor') }),
     after: parseWorkflowCursor(cursor),
   };
 }
@@ -112,17 +129,23 @@ function parseListInput(input: unknown): { identifier?: string; after: string } 
 export function createWorkflowService(options: WorkflowServiceOptions): WorkflowService {
   const { pool, authz } = options;
   const common = { spanPrefix: 'workflows', pool, authz } as const;
+  const budget = createFormBudget(options.formLimits);
 
   /** Those of `rows` that the caller may see, with what they may see of each. */
   async function toVisible(
     ctx: CatalogContext,
     rows: readonly WorkflowRow[],
+    offeredFor: string | undefined,
   ): Promise<WorkflowSummary[]> {
-    const workflows = rows.map((row) => {
+    const isOffered = ({ config }: ManualTrigger): boolean =>
+      offeredFor === undefined ||
+      offersOf(config).some(({ blueprint }) => blueprint === offeredFor);
+    const all = rows.map((row) => {
       const definition = summaryOf(row.definition);
-      const triggers = definition.manualTriggers.filter(({ config }) => config.published);
-      return { row, definition, triggers };
+      const published = definition.manualTriggers.filter(({ config }) => config.published);
+      return { row, definition, triggers: published.filter(isOffered) };
     });
+    const workflows = all.filter(({ triggers }) => offeredFor === undefined || triggers.length > 0);
     const checks = workflows.flatMap(({ row, triggers }) => [
       workflowCheck('view', row.identifier),
       ...triggers.map(({ config }) =>
@@ -136,7 +159,8 @@ export function createWorkflowService(options: WorkflowServiceOptions): Workflow
     return workflows.flatMap(({ row, definition, triggers }) => {
       const seesDefinition = nextAnswer();
       const launchable = triggers.filter(nextAnswer);
-      if (!seesDefinition && launchable.length === 0) return [];
+      const isForLaunch = !seesDefinition || offeredFor !== undefined;
+      if (isForLaunch && launchable.length === 0) return [];
       return {
         identifier: row.identifier,
         title: row.title,
@@ -158,7 +182,7 @@ export function createWorkflowService(options: WorkflowServiceOptions): Workflow
     // Cerbos answers between two reads, with no connection held.
     compose: async ({ ctx, input }) => {
       // Pure and already checked by `validateInput`; parsed again for its values.
-      const { identifier, after: first } = parseListInput(input);
+      const { identifier, offeredFor, after: first } = parseListInput(input);
       const items: WorkflowSummary[] = [];
       let after: string | undefined = first;
       // One more tells whether there is another page.
@@ -167,7 +191,7 @@ export function createWorkflowService(options: WorkflowServiceOptions): Workflow
         const rows: readonly WorkflowRow[] = await withTenantTransaction(pool, ctx, (client) =>
           selectWorkflows(client, ctx.tenantId, page),
         );
-        items.push(...(await toVisible(ctx, rows)));
+        items.push(...(await toVisible(ctx, rows, offeredFor)));
         after = rows.length === PAGE_SIZE ? rows.at(-1)?.identifier : undefined;
       }
       const last = items.length > PAGE_SIZE ? items[PAGE_SIZE - 1] : undefined;
@@ -196,7 +220,8 @@ export function createWorkflowService(options: WorkflowServiceOptions): Workflow
     list,
     get,
     ...defineWriteOperations(options),
-    run: defineLaunchOperation(options),
+    run: defineLaunchOperation(options, budget),
+    getForm: defineFormOperation(options, budget),
     ...defineRunOperations(options),
     ...defineRunControlOperations(options),
   };

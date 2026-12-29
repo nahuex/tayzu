@@ -20,6 +20,7 @@ import { createQueueAge } from '../queue/age.js';
 import { WAKE_CHANNEL } from '../queue/channel.js';
 import { type CleanedRun, createRunQueue } from '../queue/run-queue.js';
 import { createSecretReader } from '../secrets/reader.js';
+import { createFormRunners } from '../service/form-runners.js';
 import { countRequest, emitAddressRefused } from '../telemetry/instruments.js';
 import { createTriggers } from '../triggers/triggers.js';
 import { createWorkflowWorker, type WorkerIntervals, type WorkflowWorker } from './worker.js';
@@ -50,7 +51,8 @@ export function createWorkflowProcess({
 }: WorkflowProcessOptions): WorkflowWorker {
   const clock = now && { now };
   const secrets = createSecretReader({ pool: appPool, keys: keys.secrets });
-  return createWorkflowWorker({
+  const forms = createFormRunners();
+  const worker = createWorkflowWorker({
     queue: createRunQueue({ pool: workflowsPool, ...clock }),
     store: createRunStore({ pool: appPool, ...clock }),
     triggers: createTriggers({
@@ -64,7 +66,7 @@ export function createWorkflowProcess({
     executors: {
       CONDITION: conditionExecutor,
       INPUT: createInputExecutor({ ...clock }),
-      EXECUTE_WORKFLOW: createExecuteWorkflowExecutor({ pool: appPool, ...clock }),
+      EXECUTE_WORKFLOW: createExecuteWorkflowExecutor({ pool: appPool, forms, ...clock }),
       UPSERT_ENTITY: createUpsertEntityExecutor({ entities }),
       WEBHOOK: createWebhookExecutor({
         send,
@@ -83,6 +85,13 @@ export function createWorkflowProcess({
     readAges: createQueueAge({ pool: workflowsPool, ...clock }),
     intervals,
   });
+  return {
+    ...worker,
+    async stop() {
+      await worker.stop();
+      await forms.close();
+    },
+  };
 }
 
 /** Each workflow once. */

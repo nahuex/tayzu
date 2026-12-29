@@ -24,6 +24,7 @@ import { executeRun } from '../engine/execute-run.js';
 import { workflowPrincipal } from '../engine/principal.js';
 import { createRunStore } from '../engine/run-store.js';
 import { createRunQueue } from '../queue/run-queue.js';
+import { createFormRunners } from '../service/form-runners.js';
 import { createWorkflowService } from '../service/workflows.js';
 import {
   failingPool,
@@ -76,6 +77,7 @@ beforeAll(async () => {
     authz,
     blueprints,
     jq,
+    forms: createFormRunners(),
     now: () => clock.now(),
   });
 }, 120_000);

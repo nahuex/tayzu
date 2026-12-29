@@ -99,12 +99,12 @@ describe('a runner for each organization (010, 3.5)', () => {
     }
   });
 
-  it('there are 20 at most by default', async () => {
+  it('there are 8 at most by default', async () => {
     const { closed, create } = fakes();
     const runners = createFormRunners({ create });
-    for (let index = 0; index < 21; index += 1) await touch(runners, `t${String(index)}`);
+    for (let index = 0; index < 9; index += 1) await touch(runners, `t${String(index)}`);
     expect(closed).toEqual(['t0']);
-    expect(runners.size).toBe(20);
+    expect(runners.size).toBe(8);
   });
 
   it('past the limit it closes the one that was used the longest ago', async () => {

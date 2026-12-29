@@ -1,5 +1,6 @@
 /** What the operations of the workflows answer (006 design D12). */
-import type { InputReference, UserInputs } from '../definition/inputs.js';
+import { SORT_FIELDS } from '../definition/form.js';
+import { type InputReference, isLiveForm, type UserInputs } from '../definition/inputs.js';
 import type { Button, NodeType } from '../definition/nodes.js';
 import { isCauseUnknown } from '../engine/cause.js';
 import type { ResponseRow } from '../persistence/inputs-repository.js';
@@ -22,12 +23,32 @@ export interface LaunchInputOutput {
   readonly description: string | null;
   readonly required: boolean;
   readonly reference: InputReference | null;
+  /** Of its list. */
+  readonly sort: { readonly field: EntitySort; readonly order: 'asc' | 'desc' } | null;
 }
+
+type EntitySort = (typeof SORT_FIELDS)[keyof typeof SORT_FIELDS];
+
+/** Where a trigger is offered (010 design D6). */
+export type Offer =
+  | { readonly on: 'entity'; readonly blueprint: string; readonly input: string }
+  | { readonly on: 'create'; readonly blueprint: string };
 
 export interface LaunchTriggerOutput {
   readonly identifier: string;
   readonly title: string | null;
   readonly inputs: LaunchInputOutput[];
+  /** Whether something of the form is only known with what is written: `getForm` says it. */
+  readonly isLive: boolean;
+  /** Its pages, or null when it is only one. */
+  readonly steps: { readonly title: string; readonly order: string[] }[] | null;
+  readonly offers: Offer[];
+  /** Whether it is in the list of the workflows for who only launches. */
+  readonly isListed: boolean;
+  readonly variant: 'default' | 'alert';
+  /** Of the button that opens the form, and of the one that launches. */
+  readonly openText: string | null;
+  readonly launchText: string | null;
 }
 
 export interface WorkflowSummary {
@@ -178,12 +199,40 @@ export function toInputs(inputs: UserInputs | undefined): LaunchInputOutput[] {
       description: input.description ?? null,
       required: inputs.required.includes(identifier),
       reference: input.reference ?? null,
+      sort: input.sort
+        ? { field: SORT_FIELDS[input.sort.property], order: input.sort.order }
+        : null,
     };
   });
 }
 
 export function toLaunchTrigger({ identifier, title, config }: ManualTrigger): LaunchTriggerOutput {
-  return { identifier, title: title ?? null, inputs: toInputs(config.userInputs) };
+  const { userInputs, contexts = [], variant } = config;
+  return {
+    identifier,
+    title: title ?? null,
+    inputs: toInputs(userInputs),
+    isLive: isLiveForm(userInputs),
+    steps:
+      userInputs?.steps?.map((step) => ({ title: step.title, order: [...step.order] })) ?? null,
+    offers: offersOf(config),
+    isListed: !contexts.some((context) => context.on === 'SELF_SERVICE_HUB' && !context.visible),
+    variant: variant === 'ALERT' ? 'alert' : 'default',
+    openText: config.actionCardButtonText ?? null,
+    launchText: config.executeActionButtonText ?? null,
+  };
+}
+
+export function offersOf({ contexts = [], userInputs }: ManualTrigger['config']): Offer[] {
+  return contexts.flatMap((context): Offer[] => {
+    if (context.on === 'CREATE_ENTITY') {
+      return [{ on: 'create', blueprint: context.blueprintIdentifier }];
+    }
+    if (context.on !== 'ENTITY') return [];
+    const reference = userInputs?.properties[context.userInput]?.reference;
+    if (reference?.type !== 'entity') return [];
+    return [{ on: 'entity', blueprint: reference.blueprint, input: context.userInput }];
+  });
 }
 
 /** What both answers say of a workflow to who may see its definition. */

@@ -17,6 +17,8 @@ import { sharedAttributeKeys } from '@tayzu/observability/semconv';
 
 import type { QueueAges } from '../queue/age.js';
 import type { QueuedRun } from '../queue/run-queue.js';
+import type { Form } from '../service/form.js';
+import type { RefusalReason } from '../service/launch-form.js';
 import { attributeKeys, INSTRUMENTATION_SCOPE_NAME } from './contract.js';
 
 const VERSION = '0.0.0';
@@ -33,10 +35,14 @@ const nodes = meter.createCounter('tayzu.workflows.nodes', { unit: '{node}' });
 const requests = meter.createCounter('tayzu.workflows.webhook.requests', { unit: '{request}' });
 const responses = meter.createCounter('tayzu.workflows.responses', { unit: '{response}' });
 const logLines = meter.createCounter('tayzu.workflows.log.lines', { unit: '{line}' });
+const formFailures = meter.createCounter('tayzu.workflows.form.failures', { unit: '{form}' });
+const formRefusals = meter.createCounter('tayzu.workflows.form.refusals', { unit: '{launch}' });
 const queueAge = meter.createObservableGauge('tayzu.workflows.queue.age', { unit: 's' });
 
 /** An error stopped the work, or another worker has it. */
 const INTERRUPTED = 'interrupted';
+
+type FormTelemetry = Pick<Form, 'expressions' | 'failure'>;
 
 type Tell<Outcome extends string> = (outcome: Outcome) => void;
 
@@ -173,6 +179,17 @@ export function countLogLines(outcome: 'shown' | 'dropped', count: number): void
 /** `decided`: the run goes on with it. */
 export function countResponse(outcome: 'counted' | 'decided'): void {
   responses.add(1, { [KEYS.outcome]: outcome });
+}
+
+/** In the span of the operation, or of the node, that needs the form. */
+export function tellForm({ expressions, failure }: FormTelemetry): void {
+  trace.getActiveSpan()?.setAttribute(KEYS.formExpressions, expressions);
+  if (failure !== null) formFailures.add(1, { [KEYS.reason]: failure });
+}
+
+/** Each reason once for a launch. */
+export function countFormRefusals(reasons: ReadonlySet<RefusalReason>): void {
+  for (const reason of reasons) formRefusals.add(1, { [KEYS.reason]: reason });
 }
 
 function warn(eventName: string, attributes: Readonly<Record<string, string | number>>): void {

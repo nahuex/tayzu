@@ -117,7 +117,18 @@ describe('the workflows', () => {
     manual('admins'),
     manual('draft', { published: false, ...FOR_MEMBERS }),
   );
+  /** A form with nothing of `010`. */
+  const PLAIN = {
+    isLive: false,
+    steps: null,
+    offers: [],
+    isListed: true,
+    variant: 'default',
+    openText: null,
+    launchText: null,
+  };
   const form = {
+    ...PLAIN,
     identifier: 'form',
     title: null,
     inputs: [
@@ -126,6 +137,7 @@ describe('the workflows', () => {
         definition: { type: 'string', title: { en: 'Service' } },
         description: null,
         required: true,
+        sort: null,
         reference: { type: 'entity', blueprint: 'service' },
       },
       {
@@ -133,6 +145,7 @@ describe('the workflows', () => {
         definition: { type: 'integer', title: { en: 'Replicas' }, minimum: 1, default: 2 },
         description: null,
         required: false,
+        sort: null,
         reference: null,
       },
       {
@@ -140,6 +153,7 @@ describe('the workflows', () => {
         definition: { type: 'array', title: { en: 'reviewers' }, items: { type: 'string' } },
         description: null,
         required: false,
+        sort: null,
         reference: { type: 'user' },
       },
       {
@@ -147,6 +161,7 @@ describe('the workflows', () => {
         definition: { type: 'string', title: { en: 'Team' } },
         description: 'Who is told',
         required: false,
+        sort: null,
         reference: { type: 'team' },
       },
     ],
@@ -180,7 +195,7 @@ describe('the workflows', () => {
     const { createdAt, updatedAt } = await world.workflows.get(admin, { workflow: WORKFLOW });
     expect(items[1]).toEqual({
       ...summary,
-      triggers: [form, { identifier: 'admins', title: null, inputs: [] }],
+      triggers: [form, { identifier: 'admins', title: null, inputs: [], ...PLAIN }],
       management: {
         version: 1,
         triggerTypes: expect.arrayContaining(['manual', 'event', 'schedule']) as string[],

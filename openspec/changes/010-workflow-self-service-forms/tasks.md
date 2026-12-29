@@ -30,19 +30,19 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
       accepts.
 - [x] 3.5 A runner of jq for each organization, and one time for the whole form (D1). Verify: two organizations at once, a
       slow one, more than 8, and one that is idle.
-- [ ] 3.6 `workflows.getForm` (D1). Verify: who may not launch, another tenant, a trigger that is not published, the
+- [x] 3.6 `workflows.getForm` (D1). Verify: who may not launch, another tenant, a trigger that is not published, the
       limits, an agent and its email, and that no expression comes out, here or in the list.
 
 ### 4. The launch
 
-- [ ] 4.1 The launch evaluates the form, with no connection (D1, D4). Verify: a workflow that is saved meanwhile, a hidden
+- [x] 4.1 The launch evaluates the form, with no connection (D1, D4). Verify: a workflow that is saved meanwhile, a hidden
       field that is sent, a read-only one with another value, a default that is used, and a rule that is not met.
-- [ ] 4.2 The entities pass the filter (D5). Verify: one that does not, a list, one that changed after it was chosen, a
+- [x] 4.2 The entities pass the filter (D5). Verify: one that does not, a list, one that changed after it was chosen, a
       value that is missing, and one that the person cannot see.
-- [ ] 4.3 A workflow that another one calls, and "Run again" (D2, D4). Verify: the first one evaluates with no email, and
+- [x] 4.3 A workflow that another one calls, and "Run again" (D2, D4). Verify: the first one evaluates with no email, and
       the second one does not evaluate.
-- [ ] 4.4 `workflows.list` by context (D6). Verify: only what the person may launch, and another blueprint.
-- [ ] 4.5 The contract and the telemetry. Verify: the contract check and the smoke check.
+- [x] 4.4 `workflows.list` by context (D6). Verify: only what the person may launch, and another blueprint.
+- [x] 4.5 The contract and the telemetry. Verify: the contract check and the smoke check.
 
 ### 5. The page
 

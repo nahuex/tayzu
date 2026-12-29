@@ -1,8 +1,9 @@
 /** Starts another workflow, and waits for its end when it says so (055 design D3). */
-import { isCatalogError } from '@tayzu/catalog/pipeline';
+import { isCatalogError, readMatchingIdentifiersAsSystem } from '@tayzu/catalog/pipeline';
 import { withTenantTransaction } from '@tayzu/db';
 
-import type { ExecuteWorkflowConfig, WorkflowTriggerConfig } from '../definition/nodes.js';
+import { isLiveForm } from '../definition/inputs.js';
+import type { ExecuteWorkflowConfig } from '../definition/nodes.js';
 import { parseDefinition } from '../definition/parse.js';
 import { expressionsIn, renderValue, type TemplateValue } from '../definition/values.js';
 import { type NodeContext, type NodeExecutor, NodeFailure } from '../engine/node-executor.js';
@@ -11,9 +12,17 @@ import { RunLostError } from '../engine/run-store.js';
 import { lockTenantWorkflows, type Pool, type PoolClient } from '../persistence/database.js';
 import { type ActorRef, countRoom, insertRun, MAX_CHAIN } from '../persistence/runs-repository.js';
 import { selectWorkflow } from '../persistence/workflows-repository.js';
-import { assertReferencesExist, readLaunchInputs } from '../service/launch-inputs.js';
+import { createFormRunners, type FormRunners } from '../service/form-runners.js';
+import { workOutLaunch } from '../service/launch-form.js';
+import {
+  assertReferencesExist,
+  type LaunchInputs,
+  readLaunchInputs,
+} from '../service/launch-inputs.js';
 
 const MINUTE_MS = 60_000;
+/** A save of the called workflow between its form and its run makes it work the form out again. */
+const MAX_ATTEMPTS = 3;
 
 /** What the end of the called run stores for this node. */
 interface Report {
@@ -54,56 +63,122 @@ async function wasCalled(client: PoolClient, { run, nodeRunId }: NodeContext): P
 }
 
 /** The current version of the workflow, when its trigger can be called. */
-async function findTrigger(
+async function selectTrigger(
   client: PoolClient,
   tenantId: string,
   { workflowIdentifier, triggerIdentifier }: ExecuteWorkflowConfig,
 ) {
   const workflow = await selectWorkflow(client, tenantId, workflowIdentifier);
-  if (workflow === undefined) throw new NodeFailure('workflow_not_available');
+  if (workflow === undefined) return undefined;
   const { nodes } = parseDefinition(workflow.definition);
   const trigger = nodes.find(({ identifier }) => identifier === triggerIdentifier);
-  if (trigger?.config.type !== 'WORKFLOW_TRIGGER' || !trigger.config.published) {
-    throw new NodeFailure('workflow_not_available');
-  }
+  if (trigger?.config.type !== 'WORKFLOW_TRIGGER' || !trigger.config.published) return undefined;
   return { workflow, config: trigger.config };
 }
 
-async function readInputs(
-  client: PoolClient,
-  tenantId: string,
-  { userInputs }: WorkflowTriggerConfig,
-  given: unknown,
-): Promise<Readonly<Record<string, unknown>>> {
+async function asInputInvalid<Result>(check: () => Promise<Result>): Promise<Result> {
   try {
-    const { values, references } = readLaunchInputs(userInputs, given);
-    await assertReferencesExist(client, tenantId, references);
-    return values;
+    return await check();
   } catch (error: unknown) {
     if (isCatalogError(error)) throw new NodeFailure('input_invalid');
     throw error;
   }
 }
 
+function readInputs(
+  client: PoolClient,
+  tenantId: string,
+  read: () => LaunchInputs,
+): Promise<Readonly<Record<string, unknown>>> {
+  return asInputInvalid(async () => {
+    const { values, references } = read();
+    await assertReferencesExist(client, tenantId, references);
+    return values;
+  });
+}
+
+interface WorkedOutForm {
+  /** Of the called workflow. */
+  readonly version: number;
+  readonly inputs: LaunchInputs;
+}
+
+interface CallOptions {
+  readonly pool: Pool;
+  readonly forms: FormRunners;
+}
+
+/**
+ * Undefined when nothing of the form has to be worked out. A program calls it, so its expressions
+ * see no email and its filters nobody (010 design D2, D5).
+ */
+async function workOut(
+  { pool, forms }: CallOptions,
+  config: ExecuteWorkflowConfig,
+  context: NodeContext,
+  given: unknown,
+): Promise<WorkedOutForm | undefined> {
+  const { tenantId } = context.run;
+  const found = await withTenantTransaction(pool, { tenantId }, async (client) => {
+    if (await wasCalled(client, context)) return undefined;
+    return selectTrigger(client, tenantId, config);
+  });
+  const userInputs = found?.config.userInputs;
+  // `tryCall` says what is wrong, when something is.
+  if (found === undefined || !isLiveForm(userInputs)) return undefined;
+  const result = await asInputInvalid(() =>
+    workOutLaunch(
+      { inputs: userInputs, given, email: null },
+      {
+        use: (work) => forms.use(tenantId, work),
+        match: (query) => readMatchingIdentifiersAsSystem({ pool, tenantId }, query),
+      },
+    ),
+  );
+  if (result.state === 'refused') throw new NodeFailure('input_invalid');
+  return { version: found.workflow.version, inputs: result.inputs };
+}
+
 /**
  * The called run has the id of the node, so a worker that starts the node again finds it. It is of
  * who launched the first one.
  */
-function call(
-  pool: Pool,
+async function call(
+  options: CallOptions,
   config: ExecuteWorkflowConfig,
   context: NodeContext,
   given: unknown,
 ): Promise<void> {
+  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
+    const form = await workOut(options, config, context, given);
+    if ((await tryCall(options.pool, config, context, { given, form })) === 'called') return;
+  }
+  throw new NodeFailure('workflow_not_available');
+}
+
+function tryCall(
+  pool: Pool,
+  config: ExecuteWorkflowConfig,
+  context: NodeContext,
+  { given, form }: { readonly given: unknown; readonly form: WorkedOutForm | undefined },
+): Promise<'called' | 'changed'> {
   const { run, nodeRunId } = context;
   const { tenantId, launchedBy, traceParent } = run;
   return withTenantTransaction(pool, { tenantId }, async (client) => {
     await lockTenantWorkflows(client, tenantId);
     const { chain, causedBy, causeUnknown } = await selectCaller(client, context);
-    if (await wasCalled(client, context)) return;
-    const { workflow, config: called } = await findTrigger(client, tenantId, config);
+    if (await wasCalled(client, context)) return 'called';
+    const found = await selectTrigger(client, tenantId, config);
+    if (found === undefined) throw new NodeFailure('workflow_not_available');
+    const { workflow, config: called } = found;
     if (chain + 1 >= MAX_CHAIN) throw new NodeFailure('chain_too_long');
-    const triggerOutput = await readInputs(client, tenantId, called, given);
+    const { userInputs } = called;
+    if (form?.version !== (isLiveForm(userInputs) ? workflow.version : undefined)) return 'changed';
+    const triggerOutput = await readInputs(
+      client,
+      tenantId,
+      () => form?.inputs ?? readLaunchInputs(userInputs, given),
+    );
     if ((await countRoom(client, tenantId)) <= 0) throw new NodeFailure('queue_full');
     await insertRun(client, tenantId, {
       id: nodeRunId,
@@ -118,6 +193,7 @@ function call(
       ...(traceParent !== undefined && { traceParent }),
       chain: chain + 1,
     });
+    return 'called';
   });
 }
 
@@ -130,11 +206,13 @@ function withoutNulls(values: unknown): unknown {
 export interface ExecuteWorkflowOptions {
   /** As `tayzu_app`. */
   readonly pool: Pool;
+  readonly forms?: FormRunners;
   readonly now?: () => Date;
 }
 
 export function createExecuteWorkflowExecutor({
   pool,
+  forms = createFormRunners(),
   now = () => new Date(),
 }: ExecuteWorkflowOptions): NodeExecutor<ExecuteWorkflowConfig> {
   return {
@@ -145,7 +223,7 @@ export function createExecuteWorkflowExecutor({
       const shape: TemplateValue = { type: 'object', fields: input };
       const values = valuesOf(await context.evaluate(expressionsIn(shape)));
       const deadline = new Date(now().getTime() + timeoutMinutes * MINUTE_MS);
-      await call(pool, config, context, withoutNulls(renderValue(shape, values)));
+      await call({ pool, forms }, config, context, withoutNulls(renderValue(shape, values)));
       const output = { workflowRunIdentifier: context.nodeRunId };
       return wait ? { state: 'waiting', deadline, output } : { state: 'succeeded', output };
     },

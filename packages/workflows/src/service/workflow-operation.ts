@@ -14,6 +14,8 @@ import type { Permissions, SelfServeTriggerConfig, WorkflowNode } from '../defin
 import { parseDefinition } from '../definition/parse.js';
 import type { Pool, PoolClient } from '../persistence/database.js';
 import { wasLaunchedBy } from '../persistence/runs-repository.js';
+import type { FormLimits } from './form-budget.js';
+import type { FormRunners } from './form-runners.js';
 import type { Names } from './workflow-output.js';
 
 /** Of the members of the tenant of `ctx`, by id. Only the host knows them. */
@@ -26,7 +28,11 @@ export interface WorkflowServiceOptions {
   readonly pool: Pool;
   readonly authz: DefineCatalogOperationOptions<unknown, unknown>['authz'];
   readonly blueprints: BlueprintService;
+  /** Only compiles. */
   readonly jq: JqRunner;
+  /** Those that work out a form. */
+  readonly forms: FormRunners;
+  readonly formLimits?: FormLimits;
   readonly now?: () => Date;
 }
 
