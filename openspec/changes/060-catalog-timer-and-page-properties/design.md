@@ -162,3 +162,4 @@ Never the name of a property, a value or an address.
 | Id | Question | Decision |
 | --- | --- | --- |
 | Q1 | The security review of the design: 2 blocking findings and 9 more | All of them are in the text (D1 to D7, D9): who set a timer is the cause also through a rule, and a stop of more than 24 hours loses nothing. **Orchestrator choice.** |
+| Q2 | Checkpoint 1 | **Approved by the human in chat**, with the pull request and its merge when CI is green: the sites that the installation names (D5), a viewer of its own with no "Try it" (D6), a date of more than 24 hours ago starts nothing and says so (D2), and no `specAuthentication` (D8) |

@@ -4,7 +4,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 1. Approval
 
-- [ ] 1.1 _(setup)_ Checkpoint 1, and a security review of the design. Verify: the approval is a Resolved decision, and zero
+- [x] 1.1 _(setup)_ Checkpoint 1, and a security review of the design. Verify: the approval is a Resolved decision, and zero
       blocking findings.
 
 ### 2. The definition

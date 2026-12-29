@@ -1,6 +1,6 @@
 # Proposal: 060-catalog-timer-and-page-properties
 
-**Status:** waiting for Checkpoint 1.
+**Status:** Checkpoint 1 approved by the human in chat on 2026-12-29 (`design.md` Q2).
 
 ## Why
 
