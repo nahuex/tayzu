@@ -193,3 +193,4 @@ No name of a person, team or property is in a span or a metric.
 | Q14 | The measurement of T3 | Without lists: to compare a page of a sync goes from 25.0 to 25.7 ms (3 %), and one write from 5.9 to 6.4 ms (two short reads, 7 %; 5 % with the read that a sync does before it). With a list in each of 50 properties that change, 8.2 ms. It stays as it is |
 | Q15 | Cerbos that accepts and never answers (review of 6.3) | A question waits 5 s at most, in every process: a write asks inside its transaction, so without a limit it would keep a connection and its locks |
 | Q16 | An empty list of a relation | It is the same as no value, so sending `[]` where nothing is stored is not a change. In a property `[]` is a value |
+| Q17 | Checkpoint 2 (2026-12-29) | Approved, with its PR to `master` and the merge when CI is green |
