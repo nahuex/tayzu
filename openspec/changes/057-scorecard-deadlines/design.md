@@ -167,3 +167,5 @@ Never a reason, the name of a rule or the one of an entity.
 | Q2 | The security review of the design: 8 blocking findings and 8 more | All of them are in the text (D1 to D5, D8, T3). The deadlines have a loop of their own, and not the one of `013`, so half of them are gone. **Orchestrator choice.** |
 | Q3 | An exception that an agent asks for, when nobody knows for whom | It can ask, and the page says it (T3). **Orchestrator choice**, the option that the review recommended: it is what ADR-0043 already accepts |
 | Q4 | A rule that is passed and breaks again before the end of an exception | An approved one still counts until its end, and one that waits ends. **Orchestrator choice**, the option that the review recommended |
+| Q5 | Checkpoint 3: the migration `0029` | **Approved by the human on 2026-12-29**: the four tables, and what `tayzu_workflows` can read |
+| Q6 | Checkpoint 3: the policy `scorecard_exception`, also in the roles `admin` and `member` | **Approved by the human on 2026-12-29** |
