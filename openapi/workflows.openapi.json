@@ -2498,6 +2498,260 @@
                       },
                       "type": "object"
                     },
+                    "forms": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "identifier": {
+                            "type": "string"
+                          },
+                          "inputs": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "definition": {
+                                  "additionalProperties": {},
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "type": "object"
+                                },
+                                "description": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "identifier": {
+                                  "type": "string"
+                                },
+                                "reference": {
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "blueprint": {
+                                              "type": "string"
+                                            },
+                                            "type": {
+                                              "const": "entity"
+                                            }
+                                          },
+                                          "required": [
+                                            "type",
+                                            "blueprint"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "type": {
+                                              "enum": [
+                                                "user",
+                                                "team"
+                                              ],
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "type"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "required": {
+                                  "type": "boolean"
+                                },
+                                "sort": {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "field": {
+                                          "enum": [
+                                            "identifier",
+                                            "title",
+                                            "updatedAt"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "order": {
+                                          "enum": [
+                                            "asc",
+                                            "desc"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "field",
+                                        "order"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "identifier",
+                                "definition",
+                                "description",
+                                "required",
+                                "reference",
+                                "sort"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "isListed": {
+                            "type": "boolean"
+                          },
+                          "isLive": {
+                            "type": "boolean"
+                          },
+                          "launchText": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "offers": {
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "blueprint": {
+                                      "type": "string"
+                                    },
+                                    "input": {
+                                      "type": "string"
+                                    },
+                                    "on": {
+                                      "const": "entity"
+                                    }
+                                  },
+                                  "required": [
+                                    "on",
+                                    "blueprint",
+                                    "input"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "blueprint": {
+                                      "type": "string"
+                                    },
+                                    "on": {
+                                      "const": "create"
+                                    }
+                                  },
+                                  "required": [
+                                    "on",
+                                    "blueprint"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "type": "array"
+                          },
+                          "openText": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "steps": {
+                            "anyOf": [
+                              {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "order": {
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "title",
+                                    "order"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "title": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "variant": {
+                            "enum": [
+                              "default",
+                              "alert"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "identifier",
+                          "title",
+                          "inputs",
+                          "isLive",
+                          "steps",
+                          "offers",
+                          "isListed",
+                          "variant",
+                          "openText",
+                          "launchText"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "identifier": {
                       "type": "string"
                     },
@@ -2526,7 +2780,8 @@
                     "skippedEvents",
                     "identifier",
                     "title",
-                    "definition"
+                    "definition",
+                    "forms"
                   ],
                   "type": "object"
                 }
@@ -2601,6 +2856,260 @@
                       },
                       "type": "object"
                     },
+                    "forms": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "identifier": {
+                            "type": "string"
+                          },
+                          "inputs": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "definition": {
+                                  "additionalProperties": {},
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "type": "object"
+                                },
+                                "description": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "identifier": {
+                                  "type": "string"
+                                },
+                                "reference": {
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "blueprint": {
+                                              "type": "string"
+                                            },
+                                            "type": {
+                                              "const": "entity"
+                                            }
+                                          },
+                                          "required": [
+                                            "type",
+                                            "blueprint"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "type": {
+                                              "enum": [
+                                                "user",
+                                                "team"
+                                              ],
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "type"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "required": {
+                                  "type": "boolean"
+                                },
+                                "sort": {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "field": {
+                                          "enum": [
+                                            "identifier",
+                                            "title",
+                                            "updatedAt"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "order": {
+                                          "enum": [
+                                            "asc",
+                                            "desc"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "field",
+                                        "order"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "identifier",
+                                "definition",
+                                "description",
+                                "required",
+                                "reference",
+                                "sort"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "isListed": {
+                            "type": "boolean"
+                          },
+                          "isLive": {
+                            "type": "boolean"
+                          },
+                          "launchText": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "offers": {
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "blueprint": {
+                                      "type": "string"
+                                    },
+                                    "input": {
+                                      "type": "string"
+                                    },
+                                    "on": {
+                                      "const": "entity"
+                                    }
+                                  },
+                                  "required": [
+                                    "on",
+                                    "blueprint",
+                                    "input"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "blueprint": {
+                                      "type": "string"
+                                    },
+                                    "on": {
+                                      "const": "create"
+                                    }
+                                  },
+                                  "required": [
+                                    "on",
+                                    "blueprint"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "type": "array"
+                          },
+                          "openText": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "steps": {
+                            "anyOf": [
+                              {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "order": {
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "title",
+                                    "order"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "title": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "variant": {
+                            "enum": [
+                              "default",
+                              "alert"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "identifier",
+                          "title",
+                          "inputs",
+                          "isLive",
+                          "steps",
+                          "offers",
+                          "isListed",
+                          "variant",
+                          "openText",
+                          "launchText"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "identifier": {
                       "type": "string"
                     },
@@ -2629,7 +3138,8 @@
                     "skippedEvents",
                     "identifier",
                     "title",
-                    "definition"
+                    "definition",
+                    "forms"
                   ],
                   "type": "object"
                 }
@@ -2690,6 +3200,260 @@
                       },
                       "type": "object"
                     },
+                    "forms": {
+                      "items": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "identifier": {
+                            "type": "string"
+                          },
+                          "inputs": {
+                            "items": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "definition": {
+                                  "additionalProperties": {},
+                                  "propertyNames": {
+                                    "type": "string"
+                                  },
+                                  "type": "object"
+                                },
+                                "description": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "identifier": {
+                                  "type": "string"
+                                },
+                                "reference": {
+                                  "anyOf": [
+                                    {
+                                      "anyOf": [
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "blueprint": {
+                                              "type": "string"
+                                            },
+                                            "type": {
+                                              "const": "entity"
+                                            }
+                                          },
+                                          "required": [
+                                            "type",
+                                            "blueprint"
+                                          ],
+                                          "type": "object"
+                                        },
+                                        {
+                                          "additionalProperties": false,
+                                          "properties": {
+                                            "type": {
+                                              "enum": [
+                                                "user",
+                                                "team"
+                                              ],
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "type"
+                                          ],
+                                          "type": "object"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "required": {
+                                  "type": "boolean"
+                                },
+                                "sort": {
+                                  "anyOf": [
+                                    {
+                                      "additionalProperties": false,
+                                      "properties": {
+                                        "field": {
+                                          "enum": [
+                                            "identifier",
+                                            "title",
+                                            "updatedAt"
+                                          ],
+                                          "type": "string"
+                                        },
+                                        "order": {
+                                          "enum": [
+                                            "asc",
+                                            "desc"
+                                          ],
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "field",
+                                        "order"
+                                      ],
+                                      "type": "object"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "identifier",
+                                "definition",
+                                "description",
+                                "required",
+                                "reference",
+                                "sort"
+                              ],
+                              "type": "object"
+                            },
+                            "type": "array"
+                          },
+                          "isListed": {
+                            "type": "boolean"
+                          },
+                          "isLive": {
+                            "type": "boolean"
+                          },
+                          "launchText": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "offers": {
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "blueprint": {
+                                      "type": "string"
+                                    },
+                                    "input": {
+                                      "type": "string"
+                                    },
+                                    "on": {
+                                      "const": "entity"
+                                    }
+                                  },
+                                  "required": [
+                                    "on",
+                                    "blueprint",
+                                    "input"
+                                  ],
+                                  "type": "object"
+                                },
+                                {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "blueprint": {
+                                      "type": "string"
+                                    },
+                                    "on": {
+                                      "const": "create"
+                                    }
+                                  },
+                                  "required": [
+                                    "on",
+                                    "blueprint"
+                                  ],
+                                  "type": "object"
+                                }
+                              ]
+                            },
+                            "type": "array"
+                          },
+                          "openText": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "steps": {
+                            "anyOf": [
+                              {
+                                "items": {
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "order": {
+                                      "items": {
+                                        "type": "string"
+                                      },
+                                      "type": "array"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "title",
+                                    "order"
+                                  ],
+                                  "type": "object"
+                                },
+                                "type": "array"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "title": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "variant": {
+                            "enum": [
+                              "default",
+                              "alert"
+                            ],
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "identifier",
+                          "title",
+                          "inputs",
+                          "isLive",
+                          "steps",
+                          "offers",
+                          "isListed",
+                          "variant",
+                          "openText",
+                          "launchText"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "identifier": {
                       "type": "string"
                     },
@@ -2718,7 +3482,8 @@
                     "skippedEvents",
                     "identifier",
                     "title",
-                    "definition"
+                    "definition",
+                    "forms"
                   ],
                   "type": "object"
                 }

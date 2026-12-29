@@ -2,7 +2,7 @@
  * A workflow as steps (008 design D1, D4): the list, which does everything with no mouse, the
  * canvas, which is the same as a drawing, and the panel of the step that is open.
  */
-import { type RefObject, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -176,6 +176,8 @@ export function StepsView(props: {
   readonly isRefused: boolean;
   readonly isNew: boolean;
   readonly isReadOnly: boolean;
+  /** Of the form of a trigger. */
+  readonly previewOf?: (trigger: string) => ReactNode;
 }): React.JSX.Element {
   const { steps, graph, definition, refusal, isReadOnly } = props;
   const { t } = useTranslation('workflows');
@@ -356,6 +358,7 @@ export function StepsView(props: {
             steps={steps}
             refusal={refusal?.step === open.identifier ? refusal : undefined}
             isReadOnly={isReadOnly}
+            previewOf={props.previewOf}
             onDelete={() => {
               remove(open.identifier, open.title);
             }}

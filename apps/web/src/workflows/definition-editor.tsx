@@ -24,6 +24,7 @@ import { StepsView } from '../workflow-graph/steps-view.js';
 import { useSteps } from '../workflow-graph/use-steps.js';
 
 import { definitionToText, readDefinition } from './definition-json.js';
+import { FormPreview } from './form-preview.js';
 import type { WorkflowDetail } from './workflow-queries.js';
 
 const FAILURE: SavedTextFailure = {
@@ -57,10 +58,12 @@ export function DefinitionEditor(props: {
   /** Sends the definition, and gives its new version. */
   readonly save: (definition: unknown, version: number) => Promise<number>;
   readonly onSaved: () => void;
+  /** What is saved, for its forms. */
+  readonly saved?: WorkflowDetail;
   /** Reads the workflow again. `undefined` when it failed. */
   readonly loadSaved?: () => Promise<WorkflowDetail | undefined>;
 }): React.JSX.Element {
-  const { save, loadSaved } = props;
+  const { save, loadSaved, saved } = props;
   const { t } = useTranslation('workflows');
   const areaRef = useRef<HTMLTextAreaElement>(null);
   const tabsRef = useRef<HTMLDivElement>(null);
@@ -70,8 +73,8 @@ export function DefinitionEditor(props: {
   const loading = loadSaved && {
     text: t('definition.loadSaved'),
     read: async () => {
-      const saved = await loadSaved();
-      return saved && savedTextOf(saved);
+      const read = await loadSaved();
+      return read && savedTextOf(read);
     },
   };
   const state = useSavedText({
@@ -160,6 +163,13 @@ export function DefinitionEditor(props: {
               isRefused={fault !== undefined && refusal === undefined}
               isNew={props.isNew === true}
               isReadOnly={mutation.isPending}
+              previewOf={(trigger) => (
+                <FormPreview
+                  saved={saved}
+                  trigger={trigger}
+                  isChanged={saved !== undefined && steps.text !== savedTextOf(saved).text}
+                />
+              )}
             />
           )}
         </TabsContent>

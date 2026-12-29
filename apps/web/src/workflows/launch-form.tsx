@@ -71,10 +71,12 @@ export interface LaunchFormProps {
   /** Whether a link brought it. */
   readonly isFromLink?: boolean;
   readonly onCancel?: () => void;
+  /** It says how it would go, and never launches. */
+  readonly isPreview?: boolean;
 }
 
 export function LaunchForm(props: LaunchFormProps): React.JSX.Element {
-  const { workflow, trigger, start, isFromLink = false, onCancel } = props;
+  const { workflow, trigger, start, isFromLink = false, onCancel, isPreview = false } = props;
   const { identifier, inputs, steps, isLive } = trigger;
   const { t } = useTranslation('workflows');
   const launch = useLaunch(workflow, identifier);
@@ -85,6 +87,8 @@ export function LaunchForm(props: LaunchFormProps): React.JSX.Element {
   const [isTried, setIsTried] = useState(false);
   const [isChecking, setIsChecking] = useState(false);
   const [checkError, setCheckError] = useState<unknown>(null);
+  /** Of a preview: it would start. */
+  const [isRight, setIsRight] = useState(false);
   /** What waits for a confirmation. */
   const [asked, setAsked] = useState<Inputs>();
   const [fromLink] = useState<ReadonlySet<string>>(() => new Set(isFromLink ? start?.keys() : []));
@@ -144,6 +148,7 @@ export function LaunchForm(props: LaunchFormProps): React.JSX.Element {
 
   async function goOn(): Promise<void> {
     setCheckError(null);
+    setIsRight(false);
     const answer = isLive ? await check() : undefined;
     if (isLive && answer === undefined) return;
     const inputsToSend = read(answer, isLast ? undefined : step?.order);
@@ -153,6 +158,7 @@ export function LaunchForm(props: LaunchFormProps): React.JSX.Element {
       setPage(broken.page ?? page);
       setIsTried(true);
     } else if (!isLast) goTo(page + 1);
+    else if (isPreview) setIsRight(true);
     else if (trigger.variant === 'alert') setAsked(inputsToSend);
     else send(inputsToSend);
   }
@@ -169,7 +175,9 @@ export function LaunchForm(props: LaunchFormProps): React.JSX.Element {
       </p>
     );
   }
-  const launchText = trigger.launchText ?? t('launch.submit');
+  const launchText = isPreview
+    ? t('graph.form.previewCheck')
+    : (trigger.launchText ?? t('launch.submit'));
   return (
     <form
       ref={formRef}
@@ -229,7 +237,9 @@ export function LaunchForm(props: LaunchFormProps): React.JSX.Element {
           <Button
             ref={submitRef}
             type="submit"
-            variant={isLast && trigger.variant === 'alert' ? 'destructive' : 'default'}
+            variant={
+              isLast && !isPreview && trigger.variant === 'alert' ? 'destructive' : 'default'
+            }
             disabled={launch.isPending}
             // It keeps the focus while the form is checked.
             aria-disabled={isChecking}
@@ -238,11 +248,12 @@ export function LaunchForm(props: LaunchFormProps): React.JSX.Element {
           </Button>
           {onCancel !== undefined && (
             <Button type="button" variant="outline" disabled={launch.isPending} onClick={onCancel}>
-              {t('cancel')}
+              {t(isPreview ? 'close' : 'cancel')}
             </Button>
           )}
         </div>
       )}
+      {isPreview && <p role="status">{isRight && t('graph.form.previewDone')}</p>}
       {onCancel === undefined && inputs.length > 0 && (
         <CopyLaunchLink workflow={workflow} trigger={identifier} values={values} />
       )}

@@ -50,6 +50,7 @@ export function DefinitionSection(props: {
         {skippedEvents > 0 && <p>{t('definition.skipped', { count: skippedEvents })}</p>}
       </div>
       <DefinitionEditor
+        saved={props.workflow}
         start={{ text: definitionToText(definition), version }}
         action={t('definition.save')}
         save={async (sent, expectedVersion) => {

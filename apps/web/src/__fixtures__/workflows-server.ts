@@ -1,7 +1,7 @@
 /**
  * The fake API of `catalog-app.tsx` with workflows, their runs and their secrets, for the tests of
  * 006 tasks 11.1 to 11.5 (design D12 and D14), of 055 tasks 7.3 and 7.4 (design D8), of 007 tasks
- * 7.2 to 7.4 (design D3 and D9) and of 010 tasks 5.1 to 5.5 (design D1, D4 to D7).
+ * 7.2 to 7.4 (design D3 and D9) and of 010 tasks 5.1 to 6.4 (design D1, D4 to D7 and D9).
  *
  * Every answer goes through the contract, so it cannot drift. It answers as the API does: to write a
  * workflow or a secret needs a verification, and a member gets no `management` and no definition. No
@@ -36,6 +36,8 @@ export interface WorkflowFixture extends Omit<Summary, 'management'> {
   readonly lastProblem: unknown;
   readonly skippedEvents: number;
   readonly definition: Record<string, unknown>;
+  /** Every manual trigger, published or not. Without it, they are `triggers`. */
+  readonly forms?: readonly TriggerFixture[];
 }
 
 interface Failure {
@@ -463,8 +465,8 @@ export function createWorkflowsServer(
     };
   };
   const detail = (workflow: WorkflowFixture) => {
-    const { identifier, title, definition } = workflow;
-    return { identifier, title, definition, ...management(workflow) };
+    const { identifier, title, definition, triggers, forms = triggers } = workflow;
+    return { identifier, title, definition, forms, ...management(workflow) };
   };
   const runSummary = (run: RunFixture): Json =>
     Object.fromEntries(Object.entries(run).filter(([key]) => !DETAIL_KEYS.has(key)));
@@ -555,9 +557,10 @@ export function createWorkflowsServer(
   }
 
   function getForm(workflow: string, trigger: string, { inputs }: Json): Response {
-    const found = workflows
-      .find(({ identifier }) => identifier === workflow)
-      ?.triggers.find(({ identifier }) => identifier === trigger);
+    const stored = workflows.find(({ identifier }) => identifier === workflow);
+    // Who may change the workflow gets the form of one that is not published too.
+    const known = isAdministrator ? (stored?.forms ?? stored?.triggers) : stored?.triggers;
+    const found = known?.find(({ identifier }) => identifier === trigger);
     if (found === undefined) return failed(NOT_FOUND);
     const fields = found.inputs.map(({ identifier, reference }) =>
       formFieldFixture(identifier, { list: reference?.type === 'entity' ? 'all' : null }),

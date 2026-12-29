@@ -69,6 +69,7 @@ export interface WorkflowDetail {
   readonly createdAt: string;
   readonly updatedAt: string;
   readonly definition: unknown;
+  readonly forms: readonly LaunchTrigger[];
 }
 
 export interface Run {

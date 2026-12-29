@@ -72,6 +72,7 @@ describe('creating a workflow (task 4.1)', () => {
       lastProblem: null,
       skippedEvents: 0,
       definition,
+      forms: [{ identifier: 'form' }, { identifier: 'again', inputs: [] }],
     });
     expect(new Date(saved.createdAt).toISOString()).toBe(saved.createdAt);
     expect(await world.workflows.get(admin, { workflow: WORKFLOW })).toEqual(saved);
@@ -296,6 +297,43 @@ it('saves a form with everything of 010, as it was written', async () => {
   expect(await world.workflows.create(admin, { definition })).toMatchObject({ definition });
 });
 
+it('gives the forms that are not published, with no expression of them (010 task 6.4)', async () => {
+  const { admin } = await world.openTenant();
+  const hidden = { jqQuery: `"${MARKER}"` };
+  const text = { type: 'string', title: 'Name' };
+  const form = {
+    published: false,
+    userInputs: {
+      properties: {
+        name: { ...text, default: hidden, visible: hidden, disabled: hidden, readOnly: hidden },
+        service: {
+          ...{ type: 'string', format: 'entity', blueprint: 'service' },
+          dataset: {
+            combinator: 'and',
+            rules: [{ property: '$title', operator: '=', value: hidden }],
+          },
+        },
+      },
+      order: ['name', 'service'],
+      validations: [{ constraint: hidden.jqQuery, message: 'Does not fit' }],
+    },
+  };
+  const definition = simple(WORKFLOW, form);
+  const inputs = [{ identifier: 'name' }, { identifier: 'service' }];
+
+  const made = await world.workflows.create(admin, { definition });
+  const changedOne = await world.workflows.update(admin, {
+    ...{ workflow: WORKFLOW, expectedVersion: 1 },
+    definition: { ...definition, title: 'Another title' },
+  });
+  const read = await world.workflows.get(admin, { workflow: WORKFLOW });
+
+  for (const { forms } of [made, changedOne, read]) {
+    expect(forms).toMatchObject([{ identifier: 'form', isLive: true, inputs }]);
+    for (const secret of [MARKER, 'jqQuery']) expect(JSON.stringify(forms)).not.toContain(secret);
+  }
+});
+
 describe('changing a workflow (task 4.2)', () => {
   it('makes a version, and its triggers and its entity follow', async () => {
     const { admin, tenantId, definition, update } = await created();
@@ -306,6 +344,7 @@ describe('changing a workflow (task 4.2)', () => {
     const saved = await update({ definition: next }, colleague);
 
     expect(saved).toMatchObject({ version: 2, title: 'Another title', definition: next });
+    expect(saved.forms).toMatchObject([{ identifier: 'form', inputs: [] }]);
     expect(saved.definition).not.toEqual(definition);
     expect(saved.createdAt).toBe(before.createdAt);
     expect(await world.workflows.get(admin, { workflow: WORKFLOW })).toEqual(saved);

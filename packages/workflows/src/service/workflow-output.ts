@@ -2,6 +2,7 @@
 import { SORT_FIELDS } from '../definition/form.js';
 import { type InputReference, isLiveForm, type UserInputs } from '../definition/inputs.js';
 import type { Button, NodeType } from '../definition/nodes.js';
+import { summaryOf } from '../definition/parse.js';
 import { isCauseUnknown } from '../engine/cause.js';
 import type { ResponseRow } from '../persistence/inputs-repository.js';
 import type {
@@ -79,6 +80,8 @@ export interface WorkflowDetail {
   readonly skippedEvents: number;
   /** As it was saved. */
   readonly definition: Record<string, unknown>;
+  /** Every one that starts by hand, published or not, as who launches it sees it. */
+  readonly forms: LaunchTriggerOutput[];
 }
 
 export interface RunSummary {
@@ -252,6 +255,7 @@ export function toWorkflowDetail(row: WorkflowRow): WorkflowDetail {
     title: row.title,
     ...toManagement(row),
     definition: row.definition,
+    forms: summaryOf(row.definition).manualTriggers.map(toLaunchTrigger),
   };
 }
 

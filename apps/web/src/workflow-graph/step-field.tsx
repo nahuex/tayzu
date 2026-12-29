@@ -12,6 +12,7 @@ import { YamlArea } from '../settings/yaml-area.js';
 import { definitionToText, readDefinition } from '../workflows/definition-json.js';
 
 import type { StepField } from './fields.js';
+import { asObject, asText } from './json.js';
 
 /** What a person typed in a field whose value is not a text. */
 export interface Typed {
@@ -32,7 +33,7 @@ export interface StepFieldProps {
   readonly onChange: (value: unknown, typed?: Typed) => void;
 }
 
-const SELECT =
+export const SELECT =
   'h-9 w-full rounded-md border bg-background px-2 text-sm aria-invalid:border-destructive';
 
 function readNumber(text: string, value: unknown): Typed {
@@ -40,6 +41,23 @@ function readNumber(text: string, value: unknown): Typed {
   return /^\d{1,9}$/.test(text.trim())
     ? { text, value: Number(text) }
     : { text, value, fault: 'notWhole' };
+}
+
+/** `{ "jqQuery": … }` or a boolean, as a person writes it. */
+function textOfExpression(value: unknown): string | undefined {
+  if (typeof value === 'boolean') return String(value);
+  const query = asObject(value);
+  return query !== undefined && Object.keys(query).length === 1
+    ? asText(query['jqQuery'])
+    : undefined;
+}
+
+function readExpression(text: string, name: StepField['name']): unknown {
+  // One that is worked out stays so, with nothing or with a boolean.
+  if (name === 'computedDefault') return { jqQuery: text };
+  if (text === '') return undefined;
+  if (text === 'true' || text === 'false') return text === 'true';
+  return { jqQuery: text };
 }
 
 function readJson(text: string, value: unknown): Typed {
@@ -62,11 +80,12 @@ function readJson(text: string, value: unknown): Typed {
 function kindFor({ kind }: StepField, value: unknown, typed: unknown): StepField['kind'] {
   if (typed !== undefined && kind !== 'number') return 'json';
   if (value === undefined) return kind;
+  if (kind === 'expression') return textOfExpression(value) === undefined ? 'json' : kind;
   const expected = kind === 'number' ? 'number' : kind === 'flag' ? 'boolean' : 'string';
   return typeof value === expected ? kind : 'json';
 }
 
-function Flag(props: {
+export function Flag(props: {
   readonly label: string;
   readonly isChecked: boolean;
   readonly error: string | undefined;
@@ -130,12 +149,18 @@ export function StepFieldControl(props: StepFieldProps): React.JSX.Element {
   const write = (next: Typed): void => {
     onChange(next.value, next);
   };
-  const text = typeof value === 'string' ? value : '';
+  const text =
+    kind === 'expression'
+      ? (textOfExpression(value) ?? '')
+      : typeof value === 'string'
+        ? value
+        : '';
   return (
     <FormField label={label} error={errorText()}>
       {(control) => {
         if (field.kind === 'choice' && kind === 'choice') {
           const { options, byDefault } = field;
+          const texts = new Map(Object.entries(field.texts ?? {}));
           const isKnown = text === '' || options.includes(text);
           return (
             <select
@@ -151,7 +176,7 @@ export function StepFieldControl(props: StepFieldProps): React.JSX.Element {
               {(isKnown ? options : [text, ...options]).map((option) => (
                 <option key={option} value={option}>
                   {field.isLiteral === true || !options.includes(option)
-                    ? option
+                    ? (texts.get(option) ?? option)
                     : t(`graph.option.${option}`)}
                 </option>
               ))}
@@ -194,7 +219,9 @@ export function StepFieldControl(props: StepFieldProps): React.JSX.Element {
           readOnly: isReadOnly,
           autoComplete: 'off',
           onChange: (event: { readonly target: { readonly value: string } }) => {
-            onChange(event.target.value === '' ? undefined : event.target.value);
+            const next = event.target.value;
+            if (field.kind === 'expression') onChange(readExpression(next, field.name));
+            else onChange(next === '' ? undefined : next);
           },
         };
         return kind === 'long' ? <Textarea {...common} /> : <Input {...common} />;

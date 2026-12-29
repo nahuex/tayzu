@@ -7,7 +7,7 @@ import { useState } from 'react';
 import { definitionToText, readDefinition } from '../workflows/definition-json.js';
 
 import { type Definition, setField } from './changes.js';
-import { fieldsOf, keyOf, valueAt } from './fields.js';
+import { allFieldsOf, keyOf, valueAt } from './fields.js';
 import { type Graph, readGraph } from './graph.js';
 import { begin, change, type History, redo, undo } from './history.js';
 import { asList, asObject } from './json.js';
@@ -107,7 +107,7 @@ export function useSteps(start: string): Steps {
     stepToFix: () =>
       readGraph(definition)?.steps.find(({ identifier }) => {
         const node = nodeOf(definition, identifier);
-        return fieldsOf(node)?.some(({ path }) => {
+        return allFieldsOf(node).some(({ path }) => {
           const one = typed.get(keyOf(identifier, path));
           return one?.fault !== undefined && one.value === valueAt(node, path);
         });

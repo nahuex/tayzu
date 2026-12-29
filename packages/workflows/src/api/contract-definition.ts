@@ -46,35 +46,35 @@ const managementSchema = z.strictObject({
   skippedEvents: z.number().int(),
 });
 
+const launchTriggerSchema = z.strictObject({
+  identifier: z.string(),
+  title: z.string().nullable(),
+  inputs: z.array(launchInputSchema),
+  /** Whether something of the form is only known with what is written: `getForm` says it. */
+  isLive: z.boolean(),
+  /** Its pages, or null when it is only one. */
+  steps: z.array(z.strictObject({ title: z.string(), order: z.array(z.string()) })).nullable(),
+  offers: z.array(
+    z.discriminatedUnion('on', [
+      z.strictObject({ on: z.literal('entity'), blueprint: z.string(), input: z.string() }),
+      z.strictObject({ on: z.literal('create'), blueprint: z.string() }),
+    ]),
+  ),
+  /** Whether it is in the list of the workflows for who only launches. */
+  isListed: z.boolean(),
+  variant: z.enum(['default', 'alert']),
+  /** Of the button that opens the form, and of the one that launches. */
+  openText: z.string().nullable(),
+  launchText: z.string().nullable(),
+});
+
 const workflowSummarySchema = z.strictObject({
   identifier: z.string(),
   title: z.string(),
   description: z.string().nullable(),
   icon: z.string().nullable(),
   /** The published ones that the caller may launch. */
-  triggers: z.array(
-    z.strictObject({
-      identifier: z.string(),
-      title: z.string().nullable(),
-      inputs: z.array(launchInputSchema),
-      /** Whether something of the form is only known with what is written: `getForm` says it. */
-      isLive: z.boolean(),
-      /** Its pages, or null when it is only one. */
-      steps: z.array(z.strictObject({ title: z.string(), order: z.array(z.string()) })).nullable(),
-      offers: z.array(
-        z.discriminatedUnion('on', [
-          z.strictObject({ on: z.literal('entity'), blueprint: z.string(), input: z.string() }),
-          z.strictObject({ on: z.literal('create'), blueprint: z.string() }),
-        ]),
-      ),
-      /** Whether it is in the list of the workflows for who only launches. */
-      isListed: z.boolean(),
-      variant: z.enum(['default', 'alert']),
-      /** Of the button that opens the form, and of the one that launches. */
-      openText: z.string().nullable(),
-      launchText: z.string().nullable(),
-    }),
-  ),
+  triggers: z.array(launchTriggerSchema),
   /** Null for who may not see the definition. */
   management: managementSchema.extend({ triggerTypes: z.array(triggerTypeSchema) }).nullable(),
 });
@@ -83,6 +83,8 @@ const workflowDetailSchema = managementSchema.extend({
   identifier: z.string(),
   title: z.string(),
   definition: z.record(z.string(), z.unknown()),
+  /** Every one that starts by hand, published or not, as who launches it sees it. */
+  forms: z.array(launchTriggerSchema),
 });
 
 const personSchema = z.strictObject({ type: z.string(), id: z.string() });

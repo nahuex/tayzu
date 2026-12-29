@@ -166,6 +166,7 @@ describe('the workflows', () => {
       },
     ],
   };
+  const empty = (identifier: string) => ({ ...PLAIN, identifier, title: null, inputs: [] });
   const summary = {
     identifier: WORKFLOW,
     title: 'Deploy a service',
@@ -195,7 +196,7 @@ describe('the workflows', () => {
     const { createdAt, updatedAt } = await world.workflows.get(admin, { workflow: WORKFLOW });
     expect(items[1]).toEqual({
       ...summary,
-      triggers: [form, { identifier: 'admins', title: null, inputs: [], ...PLAIN }],
+      triggers: [form, empty('admins')],
       management: {
         version: 1,
         triggerTypes: expect.arrayContaining(['manual', 'event', 'schedule']) as string[],
@@ -212,7 +213,7 @@ describe('the workflows', () => {
     expect(one).toEqual({ items: [items[1]] });
   });
 
-  it('gives an administrator the definition as it was saved', async () => {
+  it('gives an administrator the definition as it was saved, and every form of it', async () => {
     const admin = person(await tenantWith(definition));
     const detail = await world.workflows.get(admin, { workflow: WORKFLOW });
     expect(detail).toEqual({
@@ -224,6 +225,8 @@ describe('the workflows', () => {
       lastProblem: null,
       skippedEvents: 0,
       definition,
+      // Also the one that is not published, which no list has.
+      forms: [form, empty('admins'), empty('draft')],
     });
   });
 

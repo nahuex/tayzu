@@ -1,5 +1,5 @@
 /** What a step is, what it needs and what follows it (008 design D3). */
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -10,6 +10,8 @@ import { FormField } from '../settings/form-field.js';
 
 import { type Definition, renameStep } from './changes.js';
 import { fieldsOf, keyOf, valueAt } from './fields.js';
+import { FormEditor } from './form-editor.js';
+import { formIn } from './form-fields.js';
 import type { Graph, GraphStep } from './graph.js';
 import { asText } from './json.js';
 import { NextSteps } from './next-steps.js';
@@ -27,6 +29,8 @@ export function StepPanel(props: {
   readonly refusal: Refusal | undefined;
   readonly isReadOnly: boolean;
   readonly onDelete: () => void;
+  /** Of the form of a trigger. */
+  readonly previewOf?: ((trigger: string) => ReactNode) | undefined;
 }): React.JSX.Element {
   const { step, graph, definition, steps, refusal, isReadOnly } = props;
   const { identifier } = step;
@@ -35,6 +39,8 @@ export function StepPanel(props: {
   const headingId = useId();
   const node = nodeIn(definition, identifier);
   const fields = fieldsOf(node);
+  const form = formIn(node);
+  const isOfPerson = step.type === 'SELF_SERVE_TRIGGER';
   const isRefused = (path: readonly string[]): boolean =>
     refusal?.field !== undefined && keyOf('', refusal.field) === keyOf('', path);
   const close = (): void => {
@@ -84,6 +90,17 @@ export function StepPanel(props: {
       </FormField>
       <p className="wrap-anywhere text-muted-foreground">{t('graph.identifier', { identifier })}</p>
       {fields === undefined && <p>{t('graph.unknownType')}</p>}
+      {form !== undefined && (
+        <FormEditor
+          step={identifier}
+          form={form}
+          definition={definition}
+          steps={steps}
+          refused={refusal?.field}
+          isReadOnly={isReadOnly}
+        />
+      )}
+      {isOfPerson && props.previewOf?.(identifier)}
       {fields?.map((field) => (
         <StepFieldControl
           key={keyOf('', field.path)}

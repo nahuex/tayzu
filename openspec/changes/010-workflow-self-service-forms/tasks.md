@@ -58,16 +58,16 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 6. The editor
 
-- [ ] 6.1 The list of fields (D9). Verify: add, delete, move with the keyboard, and an unknown field that stays.
-- [ ] 6.2 Each type of field with its options (D9). Verify: labels, errors and the ones of the server.
-- [ ] 6.3 Pages, rules and where it is offered (D9). Verify: the same.
-- [ ] 6.4 "Preview" (D9). Verify: it never launches, and something that is not saved.
+- [x] 6.1 The list of fields (D9). Verify: add, delete, move with the keyboard, and an unknown field that stays.
+- [x] 6.2 Each type of field with its options (D9). Verify: labels, errors and the ones of the server.
+- [x] 6.3 Pages, rules and where it is offered (D9). Verify: the same.
+- [x] 6.4 "Preview" (D9). Verify: it never launches, and something that is not saved.
 
 ### 7. Close
 
 - [ ] 7.1 E2E. Verify: an administrator writes a form with two pages, a hidden field and a filter, with no JSON. A member
       launches it from the page of an entity. Accessibility in both themes and both widths.
-- [ ] 7.2 The documents: an ADR on evaluating in the server and in order, the guide of forms, and the definition. Verify:
+- [x] 7.2 The documents: an ADR on evaluating in the server and in order, the guide of forms, and the definition. Verify:
       markdownlint.
 - [ ] 7.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
 - [ ] 7.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
