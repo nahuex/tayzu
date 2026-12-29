@@ -97,6 +97,8 @@ test('With the mouse: steps, a line between two of them, and the way of a run', 
     ['fallback', 'Tell nobody'],
   ] as const) {
     await expect(async () => {
+      // The mouse goes to a place of the window, and a longer page can be scrolled past it.
+      await question.scrollIntoViewIfNeeded();
       const from = await middleOf(question.locator(`[data-handleid="${way}"]`));
       const to = await middleOf(
         drawnSteps(page).filter({ hasText: target }).locator('.react-flow__handle.target'),

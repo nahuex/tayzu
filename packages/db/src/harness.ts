@@ -139,6 +139,7 @@ async function withBootstrapLock(client: Client, fn: () => Promise<void>): Promi
 const CATALOG_TABLES = [
   'catalog_blueprint',
   'catalog_blueprint_layout',
+  'catalog_blueprint_permissions',
   'catalog_change_event',
   'catalog_entity',
   'catalog_entity_relation',

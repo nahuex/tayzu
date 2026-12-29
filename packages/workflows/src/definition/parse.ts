@@ -74,6 +74,8 @@ export interface DefinitionNames {
 /** What a list shows of a definition. */
 export interface DefinitionSummary extends Pick<WorkflowDefinition, 'description' | 'icon'> {
   readonly triggerTypes: readonly NodeType[];
+  /** The blueprints whose entities it writes. */
+  readonly writesTo: readonly string[];
   readonly manualTriggers: readonly WorkflowNode<SelfServeTriggerConfig>[];
 }
 
@@ -89,13 +91,24 @@ export function summaryOf(stored: unknown): DefinitionSummary {
   const { description, icon, nodes } = stored as {
     readonly description?: string;
     readonly icon?: string;
-    readonly nodes: readonly { readonly config: { readonly type: NodeType } }[];
+    readonly nodes: readonly {
+      readonly config: { readonly type: NodeType; readonly blueprintIdentifier?: string };
+    }[];
   };
   const triggers = nodes.filter(isTriggerDocument);
   return {
     ...(description !== undefined && { description }),
     ...(icon !== undefined && { icon }),
     triggerTypes: [...new Set(triggers.map(({ config }) => config.type))],
+    writesTo: [
+      ...new Set(
+        nodes.flatMap(({ config: { type, blueprintIdentifier } }) =>
+          type === 'UPSERT_ENTITY' && blueprintIdentifier !== undefined
+            ? [blueprintIdentifier]
+            : [],
+        ),
+      ),
+    ].sort(),
     manualTriggers: triggers
       .filter(({ config }) => config.type === 'SELF_SERVE_TRIGGER')
       .map((node) => readNode(parseSafeInput(node, { maxDepth: MAX_DEPTH }), ''))

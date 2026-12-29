@@ -168,7 +168,11 @@ export function createWorkflowService(options: WorkflowServiceOptions): Workflow
         icon: definition.icon ?? null,
         triggers: launchable.map(toLaunchTrigger),
         management: seesDefinition
-          ? { ...toManagement(row), triggerTypes: triggerTypesOf(definition.triggerTypes) }
+          ? {
+              ...toManagement(row),
+              triggerTypes: triggerTypesOf(definition.triggerTypes),
+              writesTo: definition.writesTo,
+            }
           : null,
       };
     });

@@ -211,6 +211,13 @@ function extractBearerToken(headers: Headers): string | null {
   return token.length > 0 ? token : null;
 }
 
+/** Q28: what every machine credential can do. */
+export const MACHINE_PRINCIPAL: ResolvedPrincipal = {
+  roles: ['member'],
+  teams: [],
+  moderatedBlueprints: [],
+};
+
 function isMachineActorType(value: unknown): value is 'integration' | 'agent' {
   return value === 'integration' || value === 'agent';
 }
@@ -242,7 +249,7 @@ function parseMachineTokenPayload(payload: Record<string, unknown>): ResolvedCon
   return {
     tenantId,
     actor: { type, id },
-    principal: { roles: ['member'], teams: [], moderatedBlueprints: [] },
+    principal: MACHINE_PRINCIPAL,
   };
 }
 
@@ -430,6 +437,19 @@ async function readUserEntityGrants(
       userIdentifier: email,
     };
   });
+}
+
+/**
+ * What Cerbos is told about a member (014 design D4): the one place that says it, for who signs in and
+ * for who asks what somebody can do.
+ */
+export async function readMemberPrincipal(
+  pool: ReturnType<typeof createPool>,
+  tenantId: string,
+  { email, memberRole }: { readonly email: string; readonly memberRole: string },
+): Promise<ResolvedPrincipal> {
+  const grants = await readUserEntityGrants(pool, tenantId, email);
+  return { roles: [toCerbosRole(memberRole)], ...grants };
 }
 
 function membershipCacheKey(userId: string, organizationId: string): string {
@@ -863,15 +883,11 @@ export function createContextResolver(options: ContextResolverOptions): ContextR
     // `_user` entity. If it cannot be read the principal is left absent, so
     // Cerbos denies (fail closed) instead of assuming empty grants.
     try {
-      const grants = await readUserEntityGrants(options.revocationPool, tenantId, email);
-      return {
-        tenantId,
-        actor,
-        principal: {
-          roles: [toCerbosRole(memberRole)],
-          ...grants,
-        },
-      };
+      const principal = await readMemberPrincipal(options.revocationPool, tenantId, {
+        email,
+        memberRole,
+      });
+      return { tenantId, actor, principal };
     } catch {
       return { tenantId, actor };
     }

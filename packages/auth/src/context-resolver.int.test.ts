@@ -178,7 +178,8 @@ import { createAuth, type AuthInstance } from './auth.js';
 // The module under test (task 3.1). Does not exist yet -- see this file's
 // own module doc comment, "Why this is expected to fail for the right
 // reason right now".
-import { createContextResolver } from './context-resolver.js';
+import { createContextResolver, readMemberPrincipal } from './context-resolver.js';
+import * as packageIndex from './index.js';
 // Task 5.4's own two new scenarios (below, at the end of this file's one
 // `describe` block) reuse task 5.1's and 5.3's already-green production
 // code, unchanged, to provision a real machine credential and exchange it
@@ -1500,6 +1501,11 @@ describe('resolveContext: machine-token principal (task 9.5, Q28)', () => {
     }
   });
 
+  it('MACHINE_PRINCIPAL is the principal of a machine, and the package exports it (014 task 4.1)', () => {
+    expect(packageIndex.MACHINE_PRINCIPAL).toEqual(MEMBER_PRINCIPAL);
+    expect(packageIndex.readMemberPrincipal).toBe(readMemberPrincipal);
+  });
+
   it('The role is stored on the credential metadata next to actorKind', async () => {
     const admin = await newAdmin();
     const credential = await createMachineCredential(auth, {
@@ -2609,6 +2615,100 @@ describe('resolveContext: a human is admitted only with an Active _user (task 11
         userIdentifier: member.email,
       },
     });
+  });
+
+  /** The person's team `platform` and the blueprint `service` that they moderate, written directly. */
+  async function giveGrants(tenantId: string, email: string): Promise<void> {
+    await withTenantTransaction(appPool, { tenantId }, async (client) => {
+      const copyBlueprint = await client.query(
+        `insert into catalog_blueprint
+           (id, tenant_id, identifier, title, schema, version,
+            created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+         select gen_random_uuid(), tenant_id, '_team', title, schema, 1,
+                created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id
+           from catalog_blueprint where tenant_id = $1 and identifier = '_user'`,
+        [tenantId],
+      );
+      expect(copyBlueprint.rowCount).toBe(1);
+      await client.query(
+        `insert into catalog_entity
+           (id, tenant_id, blueprint_id, identifier, title, spec_properties, generation, version,
+            created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id)
+         select gen_random_uuid(), tenant_id, id, 'platform', 'Platform', '{}'::jsonb, 1, 1,
+                created_at, created_by_type, created_by_id, updated_at, updated_by_type, updated_by_id
+           from catalog_blueprint where tenant_id = $1 and identifier = '_team'`,
+        [tenantId],
+      );
+      await client.query(
+        `insert into catalog_relation_definition
+           (id, tenant_id, source_blueprint_id, identifier, title, target_blueprint_id, many, required)
+         select gen_random_uuid(), u.tenant_id, u.id, 'teams', u.title, t.id, true, false
+           from catalog_blueprint u join catalog_blueprint t on t.tenant_id = u.tenant_id
+          where u.tenant_id = $1 and u.identifier = '_user' and t.identifier = '_team'`,
+        [tenantId],
+      );
+      const related = await client.query(
+        `insert into catalog_entity_relation
+           (tenant_id, source_entity_id, relation_definition_id, scope, target_entity_id, position)
+         select p.tenant_id, p.id, d.id, 'spec', t.id, 0
+           from catalog_entity p
+           join catalog_entity t on t.tenant_id = p.tenant_id and t.identifier = 'platform'
+           join catalog_relation_definition d
+             on d.tenant_id = p.tenant_id and d.identifier = 'teams'
+          where p.tenant_id = $1 and p.identifier = $2`,
+        [tenantId, email],
+      );
+      expect(related.rowCount).toBe(1);
+      await client.query(
+        `update catalog_entity
+            set spec_properties = spec_properties || '{"moderatedBlueprints": ["service"]}'::jsonb
+          where tenant_id = $1 and identifier = $2`,
+        [tenantId, email],
+      );
+    });
+  }
+
+  it.each([
+    ['member', 'member'],
+    ['admin', 'admin'],
+    ['owner', 'admin'],
+  ])(
+    'readMemberPrincipal gives the principal of the session of a member with the role %s (014 task 4.1, D4)',
+    async (memberRole, role) => {
+      const tenantId = await newTenant();
+      const member = await newMember([{ tenantId, status: 'Active' }]);
+      await giveGrants(tenantId, member.email);
+      await db.execute(sql`
+        update auth.member set role = ${memberRole}
+        where organization_id = ${tenantId} and user_id = ${member.userId}
+      `);
+
+      const principal = await readMemberPrincipal(appPool, tenantId, {
+        email: member.email,
+        memberRole,
+      });
+      expect(principal).toEqual({
+        roles: [role],
+        teams: ['platform'],
+        moderatedBlueprints: ['service'],
+        userIdentifier: member.email,
+      });
+      expect(await resolverOver(appPool)(cookieHeaders(member.cookies[0]))).toEqual({
+        tenantId,
+        actor: { type: 'user', id: member.userId },
+        principal,
+      });
+    },
+  );
+
+  it('readMemberPrincipal: with no `_user` in that tenant, no grants and no identifier (014 task 4.1)', async () => {
+    const tenantId = await newTenant();
+    const other = await newTenant();
+    const member = await newMember([{ tenantId, status: 'Active' }]);
+    await giveGrants(tenantId, member.email);
+    expect(
+      await readMemberPrincipal(appPool, other, { email: member.email, memberRole: 'member' }),
+    ).toEqual({ roles: ['member'], teams: [], moderatedBlueprints: [] });
   });
 
   it('A session whose `_user` entity no longer exists: the context names no entity', async () => {

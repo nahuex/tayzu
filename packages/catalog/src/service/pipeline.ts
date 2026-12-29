@@ -49,6 +49,7 @@ import { context, SpanStatusCode, trace } from '@opentelemetry/api';
 import { SeverityNumber } from '@opentelemetry/api-logs';
 import {
   buildAttributes,
+  MAX_RESOURCES_PER_CHECK,
   RESOURCE_KINDS,
   teamsForAuthz,
   type CerbosClient,
@@ -71,6 +72,7 @@ import {
   BLUEPRINT_IDENTIFIER_PATTERN,
   ENTITY_IDENTIFIER_PATTERN,
   SCORECARD_IDENTIFIER_PATTERN,
+  USER_BLUEPRINT_IDENTIFIER,
   guardIdentifier,
 } from '../domain/identifiers.js';
 import { SCORECARD_GROUP_IDENTIFIER_PATTERN } from '../domain/scorecard-group.js';
@@ -176,6 +178,19 @@ interface RuleExceptionMutationAudit extends MutationAuditBase {
   };
 }
 
+/** 014 design D5: who writes the entities of a blueprint, with no change event. */
+interface PermissionsMutationAudit extends MutationAuditBase {
+  readonly resourceKind: 'blueprint_permissions';
+  readonly blueprintIdentifier: string;
+  readonly permissions: {
+    /** The names of the actions. Those of the properties are of the tenant. */
+    readonly changed: readonly string[];
+    /** Internal ids of people and teams. */
+    readonly added: readonly string[];
+    readonly removed: readonly string[];
+  };
+}
+
 /** design.md, log events table ("catalog.audit.mutation"): what a successful mutation reports. */
 export type CatalogMutationAudit =
   | CatalogDataMutationAudit
@@ -184,6 +199,7 @@ export type CatalogMutationAudit =
   | ScorecardGroupMutationAudit
   | SavedViewMutationAudit
   | RuleExceptionMutationAudit
+  | PermissionsMutationAudit
   | AppearanceMutationAudit;
 
 /**
@@ -197,7 +213,13 @@ export interface CatalogOperationResult<Output> {
   readonly audit?: CatalogMutationAudit | readonly CatalogMutationAudit[];
 }
 
-const USER_BLUEPRINT_IDENTIFIER = '_user';
+/** What a handler has to decide, over what it locked (014 design D3). */
+export interface InsideDecision {
+  /** Nobody decided yet: a handler that ends without asking is undone. */
+  readonly isPending: boolean;
+  /** An answer for each declaration, in their order. A missing one is a "no". */
+  readonly ask: (declarations: readonly AuthorizationDeclaration[]) => Promise<readonly boolean[]>;
+}
 
 export interface CatalogOperationHandlerParams<Input> {
   readonly ctx: CatalogContext;
@@ -210,6 +232,7 @@ export interface CatalogOperationHandlerParams<Input> {
    * that writes re-verifies it after its own `FOR UPDATE`.
    */
   readonly authorizedAttributes: AuthorizationDeclaration['attributes'];
+  readonly decision: InsideDecision;
 }
 
 export type CatalogOperationHandler<Input, Output> = (
@@ -330,11 +353,21 @@ type OperationBody<Input, Output> =
   | {
       readonly authorization: OperationAuthorization<Input>;
       readonly handler: CatalogOperationHandler<Input, Output>;
+      /**
+       * Optional (014 design D3): whether the handler decides, after its locks. It returns what has to be
+       * allowed before that, in place of `authorization` and of the two below, or `undefined`.
+       */
+      readonly decidesInside?: (params: {
+        readonly ctx: CatalogContext;
+        readonly client: PoolClient;
+        readonly input: Input;
+      }) => Promise<AuthorizationDeclaration | undefined>;
       readonly compose?: undefined;
     }
   | {
       readonly authorization: OperationAuthorization<Input> | typeof CHECKED_INSIDE;
       readonly handler?: undefined;
+      readonly decidesInside?: undefined;
       /**
        * For an operation made of other operations, each with its own transaction (053
        * design D2). It runs with no connection held, so that calls waiting for one
@@ -438,7 +471,7 @@ export function emitAuditMutationLog(
 }
 
 function emitOneAudit(ctx: CatalogContext, audit: CatalogMutationAudit): void {
-  const attributes: Record<string, string | number> = {
+  const attributes: Record<string, string | number | string[]> = {
     [TENANT_ATTRIBUTE]: ctx.tenantId,
     [ACTOR_TYPE_ATTRIBUTE]: ctx.actor.type,
     [ACTOR_ID_ATTRIBUTE]: ctx.actor.id,
@@ -467,6 +500,12 @@ function emitOneAudit(ctx: CatalogContext, audit: CatalogMutationAudit): void {
     attributes['tayzu.catalog.rule_exception.scorecard.id'] = scorecardId;
     attributes['tayzu.catalog.rule_exception.asked_by.type'] = askedBy.type;
     attributes['tayzu.catalog.rule_exception.asked_by.id'] = askedBy.id;
+  }
+  if (audit.resourceKind === 'blueprint_permissions') {
+    const { changed, added, removed } = audit.permissions;
+    attributes['tayzu.catalog.permissions.changed'] = [...changed];
+    attributes['tayzu.catalog.permissions.added'] = [...added];
+    attributes['tayzu.catalog.permissions.removed'] = [...removed];
   }
 
   const onBehalfOf = ctx.actor.onBehalfOf;
@@ -600,27 +639,31 @@ export function buildCheckRequest(ctx: CatalogContext, declaration: Authorizatio
 }
 
 /**
- * Design D10: `CheckResources` for one action. Never allows on a missing
- * principal (no Cerbos call is made), and a Cerbos failure propagates as an
- * unknown error, which the pipeline records sanitized and never turns into
- * an allow.
+ * One `CheckResources` for up to `MAX_RESOURCES_PER_CHECK` declarations of the same kind and action,
+ * with an answer for each, in their order. A principal without roles gets a "no" with no call.
  */
-async function authorize(
+async function check(
   authz: CerbosClient,
   ctx: CatalogContext,
-  declaration: AuthorizationDeclaration,
-): Promise<void> {
-  const { kind, action } = declaration;
-  const request = buildCheckRequest(ctx, declaration);
+  declarations: readonly AuthorizationDeclaration[],
+): Promise<readonly boolean[]> {
+  const [first] = declarations;
+  if (first === undefined) return [];
+  const { kind, action } = first;
+  const requests = declarations.map((declaration) => buildCheckRequest(ctx, declaration));
+  const principal = requests[0]?.principal;
   const startedAtMillis = Date.now();
 
   const parentContext = context.active();
-  let allowed = false;
-  if (request.principal.roles.length > 0) {
-    const response = await tracer.startActiveSpan('authz.check', async (checkSpan) => {
+  let answers = declarations.map(() => false);
+  if (principal !== undefined && principal.roles.length > 0) {
+    const { results } = await tracer.startActiveSpan('authz.check', async (checkSpan) => {
       checkSpan.setAttributes({ [AUTHZ_KIND_ATTRIBUTE]: kind, [AUTHZ_ACTION_ATTRIBUTE]: action });
       try {
-        const checked = await authz.checkResources(request);
+        const checked = await authz.checkResources({
+          principal,
+          resources: requests.flatMap(({ resources }) => resources),
+        });
         // Correlates the Cerbos decision log with the trace (design D14).
         const callId = checked.cerbosCallId;
         if (callId !== '') {
@@ -632,14 +675,57 @@ async function authorize(
         checkSpan.end();
       }
     });
-    allowed = response.results[0]?.isAllowed(action) === true;
+    answers = declarations.map((_each, index) => results[index]?.isAllowed(action) === true);
   }
   authzCheckDurationHistogram.record(elapsedSeconds(startedAtMillis), {
     [AUTHZ_KIND_ATTRIBUTE]: kind,
   });
+  return answers;
+}
 
-  recordAuthzDecision(ctx, kind, action, allowed);
+/**
+ * Design D10: `CheckResources` for one action. Never allows on a missing
+ * principal (no Cerbos call is made), and a Cerbos failure propagates as an
+ * unknown error, which the pipeline records sanitized and never turns into
+ * an allow.
+ */
+async function authorize(
+  authz: CerbosClient,
+  ctx: CatalogContext,
+  declaration: AuthorizationDeclaration,
+): Promise<void> {
+  const [allowed = false] = await check(authz, ctx, [declaration]);
+  recordAuthzDecision(ctx, declaration.kind, declaration.action, allowed);
   if (!allowed) throw new AuthorizationError();
+}
+
+/** The questions of one write (014 design D3). Those of one action count as one decision. */
+async function authorizeEach(
+  authz: CerbosClient,
+  ctx: CatalogContext,
+  declarations: readonly AuthorizationDeclaration[],
+): Promise<readonly boolean[]> {
+  const answers = declarations.map(() => false);
+  for (const action of new Set(declarations.map((declaration) => declaration.action))) {
+    const own = declarations.flatMap((declaration, index) =>
+      declaration.action === action ? [{ declaration, index }] : [],
+    );
+    for (let start = 0; start < own.length; start += MAX_RESOURCES_PER_CHECK) {
+      const group = own.slice(start, start + MAX_RESOURCES_PER_CHECK);
+      const allowed = await check(
+        authz,
+        ctx,
+        group.map(({ declaration }) => declaration),
+      );
+      for (const [place, { index }] of group.entries()) answers[index] = allowed[place] === true;
+    }
+    const [first] = own;
+    if (first !== undefined) {
+      const isAllowed = own.every(({ index }) => answers[index] === true);
+      recordAuthzDecision(ctx, first.declaration.kind, action, isAllowed);
+    }
+  }
+  return answers;
 }
 
 /**
@@ -711,6 +797,7 @@ export function defineCatalogOperation<Input, Output>(
     prepare,
     mapError = (error) => error,
     loadAttributes,
+    decidesInside,
     authorizationWhenMissing,
     additionalAuthorization,
   } = options;
@@ -743,30 +830,33 @@ export function defineCatalogOperation<Input, Output>(
         validateInput?.(input);
         freePlace = takePlace?.(ctx);
         let authorized: AuthorizationDeclaration['attributes'];
+        let isPending = false;
         if (typeof authorization === 'function') {
           const declaration = authorization({ ctx, input });
-          const loaded =
+          const { loaded, first } =
             loadAttributes === undefined
-              ? undefined
-              : await withTenantTransaction(pool, ctx, (client) =>
-                  loadAttributes({ ctx, client, input }),
-                );
+              ? {}
+              : await withTenantTransaction(pool, ctx, async (client) => ({
+                  loaded: await loadAttributes({ ctx, client, input }),
+                  first: await decidesInside?.({ ctx, client, input }),
+                }));
           authorized = loaded;
-          const missing =
-            loadAttributes !== undefined &&
-            loaded === undefined &&
-            authorizationWhenMissing !== undefined;
-          await authorize(
-            authz,
-            ctx,
-            missing
-              ? await authorizationWhenMissing({ ctx, input })
-              : loaded === undefined
-                ? declaration
-                : { ...declaration, attributes: { ...declaration.attributes, ...loaded } },
-          );
-          if (loaded !== undefined && additionalAuthorization !== undefined) {
-            const extra = await additionalAuthorization({ ctx, input, stored: loaded });
+          isPending = first !== undefined;
+          const withLoaded = (own: AuthorizationDeclaration): AuthorizationDeclaration =>
+            loaded === undefined ? own : { ...own, attributes: { ...own.attributes, ...loaded } };
+          if (first !== undefined) {
+            await authorize(authz, ctx, withLoaded(first));
+          } else if (loaded === undefined) {
+            const isMissing =
+              loadAttributes !== undefined && authorizationWhenMissing !== undefined;
+            await authorize(
+              authz,
+              ctx,
+              isMissing ? await authorizationWhenMissing({ ctx, input }) : declaration,
+            );
+          } else {
+            await authorize(authz, ctx, withLoaded(declaration));
+            const extra = await additionalAuthorization?.({ ctx, input, stored: loaded });
             if (extra !== undefined) await authorize(authz, ctx, extra);
           }
         }
@@ -777,8 +867,26 @@ export function defineCatalogOperation<Input, Output>(
             : await withTenantTransaction(
                 pool,
                 ctx,
-                (client) =>
-                  options.handler({ ctx, client, input, authorizedAttributes: authorized }),
+                async (client) => {
+                  let isDecided = !isPending;
+                  const decision: InsideDecision = {
+                    isPending,
+                    ask: (declarations) => {
+                      isDecided = true;
+                      return authorizeEach(authz, ctx, declarations);
+                    },
+                  };
+                  const handled = await options.handler({
+                    ctx,
+                    client,
+                    input,
+                    authorizedAttributes: authorized,
+                    decision,
+                  });
+                  // The transaction is undone.
+                  if (!isDecided) throw new AuthorizationError();
+                  return handled;
+                },
                 { statementTimeoutMs },
               );
 

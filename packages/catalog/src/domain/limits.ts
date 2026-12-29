@@ -80,6 +80,8 @@ export interface CatalogLimits {
   };
   /** 057 design D4: those that wait, of one person or machine and of an organization. */
   ruleException: { maxWaitingPerAsker: number; maxWaiting: number; maxDays: number };
+  /** 014 design D1: in each list, and the properties and relations that have one. */
+  permissions: { maxTeams: number; maxUsers: number; maxFields: number };
   scorecardGroup: { maxPerTenant: number; maxBlueprints: number; maxBytes: number };
   /** 011 design, Limits: the properties that Tayzu works out, in one blueprint. */
   computed: {
@@ -158,6 +160,7 @@ export const defaultCatalogLimits: CatalogLimits = {
     maxEntities: 100,
   },
   ruleException: { maxWaitingPerAsker: 100, maxWaiting: 1_000, maxDays: 365 },
+  permissions: { maxTeams: 20, maxUsers: 50, maxFields: 50 },
   scorecardGroup: { maxPerTenant: 50, maxBlueprints: 20, maxBytes: 256 * KIB },
   computed: {
     maxMirrors: 20,

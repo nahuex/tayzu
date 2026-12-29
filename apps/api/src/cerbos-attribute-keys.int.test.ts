@@ -118,7 +118,8 @@ const CERBOS_ADDRESS = 'localhost:3593';
  * `047-catalog-ui-customization` design D7 adds `visibility` and `viewOwnerId`.
  * `006-workflow-engine-core` design D6 adds the next four, and
  * `055-workflow-approvals-and-composition` design D2 and D5 the next five, and
- * `057-scorecard-deadlines` design D5 the last two.
+ * `057-scorecard-deadlines` design D5 the next two, and
+ * `014-governance-and-policy-simulation` design D3 the last four.
  */
 const DESIGN_PRINCIPAL_KEYS = ['tenantId', 'teams', 'moderatedBlueprints'];
 const DESIGN_RESOURCE_KEYS = [
@@ -144,6 +145,10 @@ const DESIGN_RESOURCE_KEYS = [
   'responderType',
   'isAsker',
   'deciderType',
+  'isListed',
+  'permittedRoles',
+  'permittedTeams',
+  'permitsOwner',
 ];
 
 /**
@@ -302,6 +307,14 @@ function resourceValueHasShape(key: string, value: unknown, tenantId: string): b
       return typeof value === 'boolean';
     case 'deciderType':
       return typeof value === 'string' && ACTOR_TYPES.has(value);
+    case 'isListed':
+    case 'permitsOwner':
+    case 'namedUser':
+      return typeof value === 'boolean';
+    case 'permittedRoles':
+      return isArrayOf(value, /^member$/);
+    case 'permittedTeams':
+      return isArrayOf(value, ENTITY_IDENTIFIER_PATTERN);
     default:
       return false;
   }
@@ -510,6 +523,13 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
         `/v1/search/entities?q=${encodeURIComponent(marker)}`,
       );
       expect(searched.status, searched.body).toBe(200);
+
+      // 014 design D3: who can change it, which goes with the question.
+      const whoUpdates = { roles: ['member'], teams: ['platform'], ownedByTeam: true };
+      const permitted = await send(admin.cookie, 'PUT', '/v1/blueprints/service/permissions', {
+        permissions: { entities: { update: whoUpdates } },
+      });
+      expect(permitted.status, permitted.body).toBe(200);
 
       const updated = await send(admin.cookie, 'PUT', '/v1/blueprints/service/entities/payments', {
         title: `Payments updated ${marker}`,
@@ -798,6 +818,15 @@ describe('The decision log carries no tenant free text (task 9.3, design D10, Q1
       resources.some((resource) => resource.attr['ownerTeam'] === PLACEHOLDER),
       'the hostile owner team, as the placeholder',
     ).toBe(true);
+    // The lists of the permissions reached the engine (014 design D3).
+    expect(resources.map(({ attr }) => attr)).toContainEqual(
+      expect.objectContaining({
+        isListed: true,
+        permittedRoles: ['member'],
+        permittedTeams: ['platform'],
+        permitsOwner: true,
+      }),
+    );
     // The customization operations reached the engine too (047 design D7).
     const idsOf = (kind: string) =>
       new Set(resources.filter((resource) => resource.kind === kind).map(({ id }) => id));

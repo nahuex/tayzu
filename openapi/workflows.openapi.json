@@ -2167,6 +2167,13 @@
                                     "maximum": 9007199254740991,
                                     "minimum": -9007199254740991,
                                     "type": "integer"
+                                  },
+                                  "writesTo": {
+                                    "items": {
+                                      "type": "string"
+                                    },
+                                    "readOnly": true,
+                                    "type": "array"
                                   }
                                 },
                                 "required": [
@@ -2174,7 +2181,8 @@
                                   "createdAt",
                                   "updatedAt",
                                   "skippedEvents",
-                                  "triggerTypes"
+                                  "triggerTypes",
+                                  "writesTo"
                                 ],
                                 "type": "object"
                               },

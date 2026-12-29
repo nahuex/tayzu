@@ -49,5 +49,5 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
       late. Accessibility in both themes and both widths.
 - [x] 6.2 The documents: an ADR on what an exception does, the amendment to ADR-0045, the guides, and the system diagram. Verify:
       markdownlint.
-- [ ] 6.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
-- [ ] 6.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
+- [x] 6.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
+- [x] 6.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.

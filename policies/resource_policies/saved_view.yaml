@@ -48,12 +48,18 @@ resourcePolicy:
             of:
               - expr: '"admin" in P.roles'
               - expr: 'has(R.attr.visibility) && R.attr.visibility == "shared"'
+    # A worker (the roles `integration` and `workflow`) moderates the blueprints it
+    # writes entities of and is not a member, so it writes no shared view (014
+    # task 3.1).
     - actions: [create, update, delete]
       effect: EFFECT_ALLOW
       derivedRoles: [moderates_blueprint]
       condition:
         match:
-          expr: 'has(R.attr.visibility) && R.attr.visibility == "shared"'
+          all:
+            of:
+              - expr: '"member" in P.roles'
+              - expr: 'has(R.attr.visibility) && R.attr.visibility == "shared"'
     # Personal views: the owner only, administrators and moderators included.
     - actions: [view, create, update, delete]
       effect: EFFECT_ALLOW

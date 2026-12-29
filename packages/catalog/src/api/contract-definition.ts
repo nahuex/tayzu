@@ -337,6 +337,71 @@ const searchEntitiesOutputSchema = z.object({
     .readonly(),
 });
 
+/** `domain/blueprint-permissions.ts`'s document, as it was saved (014 design D1). */
+const permissionListSchema = z.strictObject({
+  roles: z.array(z.literal('member')).optional(),
+  teams: z.array(z.string()).optional(),
+  /** Emails. */
+  users: z.array(z.string()).optional(),
+  ownedByTeam: z.boolean().optional(),
+});
+const permissionsDocumentSchema = z.strictObject({
+  entities: z.strictObject({
+    register: permissionListSchema.optional(),
+    update: permissionListSchema.optional(),
+    unregister: permissionListSchema.optional(),
+    updateProperties: z.record(z.string(), permissionListSchema).optional(),
+    updateRelations: z.record(z.string(), permissionListSchema).optional(),
+  }),
+});
+
+/** `../service/blueprint-permissions.ts`'s `PermissionsOutput`. */
+const permissionsOutputSchema = z.object({
+  permissions: permissionsDocumentSchema.nullable(),
+  version: z.number().int().nullable(),
+  /** What the lists name and does not exist any more. */
+  unknown: z.object({
+    teams: z.array(z.string()).readonly(),
+    users: z.array(z.string()).readonly(),
+    properties: z.array(z.string()).readonly(),
+    relations: z.array(z.string()).readonly(),
+  }),
+  /** Something is saved and nobody can read it: only administrators and moderators write. */
+  isUnreadable: z.literal(true).optional(),
+});
+
+/** `../service/blueprint-permissions-explain.ts`'s `ExplainPermissionsOutput`. */
+const permissionAnswerSchema = z.object({
+  allowed: z.boolean(),
+  /** With `general`, a "no" is the general rule that does not let them. */
+  reason: z.enum([
+    'admin',
+    'moderator',
+    'member_role',
+    'team',
+    'person',
+    'owning_team',
+    'general',
+    'creator',
+    'locked',
+    'not_listed',
+    'disabled',
+  ]),
+});
+const namedPermissionAnswersSchema = z
+  .array(permissionAnswerSchema.extend({ name: z.string() }))
+  .readonly();
+const explainPermissionsOutputSchema = z.object({
+  isActive: z.boolean(),
+  actions: z.object({
+    register: permissionAnswerSchema,
+    update: permissionAnswerSchema,
+    unregister: permissionAnswerSchema,
+  }),
+  properties: namedPermissionAnswersSchema,
+  relations: namedPermissionAnswersSchema,
+});
+
 const sortOrderSchema = z.enum(['asc', 'desc']);
 
 /** `domain/layout.ts`'s `ResolvedLayout`. */
@@ -634,6 +699,20 @@ const searchEntitiesInputSchema = z.object({
 
 /** Every customization operation on one blueprint: path `{blueprint}`. */
 const customizedBlueprintInputSchema = z.object({ blueprint: z.string() });
+
+/** As `createScorecardInputSchema`: the parser of the service says where an error is. */
+const setPermissionsInputSchema = customizedBlueprintInputSchema.extend({
+  permissions: z.unknown(),
+  expectedVersion: z.number().int().optional(),
+});
+
+/** `person` is an email, so it goes in the body: an address ends in the access log. */
+const explainPermissionsInputSchema = customizedBlueprintInputSchema.extend({
+  person: z.string(),
+  entity: z.string().optional(),
+  /** Not saved yet. `null` for none, and absent for the saved ones. */
+  permissions: z.unknown().optional(),
+});
 
 const layoutItemsInputSchema = z.array(z.strictObject({ id: z.string(), hidden: z.boolean() }));
 
@@ -1078,6 +1157,20 @@ export const catalogContract = oc.router({
       .route({ method: 'GET', path: '/v1/search/entities' })
       .input(searchEntitiesInputSchema)
       .output(searchEntitiesOutputSchema),
+  },
+  blueprintPermissions: {
+    get: oc
+      .route({ method: 'GET', path: '/v1/blueprints/{blueprint}/permissions' })
+      .input(customizedBlueprintInputSchema)
+      .output(permissionsOutputSchema),
+    set: oc
+      .route({ method: 'PUT', path: '/v1/blueprints/{blueprint}/permissions', spec: markHighRisk })
+      .input(setPermissionsInputSchema)
+      .output(permissionsOutputSchema),
+    explain: oc
+      .route({ method: 'POST', path: '/v1/blueprints/{blueprint}/permissions/explain' })
+      .input(explainPermissionsInputSchema)
+      .output(explainPermissionsOutputSchema),
   },
   layouts: {
     get: oc

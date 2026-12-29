@@ -173,7 +173,8 @@ on nine Better Auth tables. Everything else above still holds: no role has
    `0024` (`012`) adds `catalog_scorecard`, with the same policies, and `0025`
    (`013`) `catalog_scorecard_group`, `catalog_rule_result`,
    `catalog_rule_result_walk` and `catalog_rule_result_cursor`. `0029` (`057`) adds
-   `catalog_rule_deadline`, its `_walk` and its `_cursor`, and `catalog_rule_exception`.
+   `catalog_rule_deadline`, its `_walk` and its `_cursor`, and `catalog_rule_exception`. `0030` (`014`) adds
+   `catalog_blueprint_permissions`, with the four grants.
 
 5. **The migrations that carry the grants.** Each is its own Checkpoint 3
    review and has a `down` script next to it: `0012_tenant_deletion` (the

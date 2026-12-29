@@ -682,12 +682,14 @@ describe('the customization operations in the contract (047 task 9.1)', () => {
     'visibility',
   ];
 
-  it('none is high risk: only the three operations of 001 and three of 053 are (design D7)', async () => {
+  it('none is high risk: only the three operations of 001, three of 053 and one of 014 are (design D7)', async () => {
     const highRisk = [...(await loadOperations())]
       .filter(([, operation]) => operation['x-tayzu-risk'] !== undefined)
       .map(([operationId]) => operationId);
 
     expect(highRisk.sort()).toEqual([
+      // 014 design D5: it changes who writes.
+      'blueprintPermissions.set',
       'blueprints.delete',
       'blueprints.update',
       'entities.delete',

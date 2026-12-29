@@ -662,6 +662,29 @@ export async function selectSpecReferrers(
   return result.rows;
 }
 
+/**
+ * Locks the entities `ids`, and the permissions of their blueprints as every writer does (014 design
+ * D3): until the end of the transaction nobody changes one or the other.
+ */
+export async function lockReferrers(
+  tx: EntityRepositoryTx,
+  tenantId: string,
+  ids: readonly string[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  const own = sql`any(${sql.param([...ids])}::uuid[])`;
+  await tx.execute(sql`
+    select 1 from catalog_blueprint
+    where tenant_id = ${tenantId} and id in (
+      select blueprint_id from catalog_entity where tenant_id = ${tenantId} and id = ${own}
+    )
+    order by id for share
+  `);
+  await tx.execute(sql`
+    select 1 from catalog_entity where tenant_id = ${tenantId} and id = ${own} order by id for update
+  `);
+}
+
 /** The distinct source entities of every `status`-scope edge targeting `targetEntityId` (delete's always-removed step). */
 export async function selectDistinctStatusReferrerIds(
   tx: EntityRepositoryTx,

@@ -209,7 +209,9 @@ export async function createScratch(prefix: string): Promise<Scratch> {
   const pool = new Pool({ connectionString: url.href, max: 2 });
   const drop = async (): Promise<void> => {
     await endQuietly(pool);
-    await admin.query(`drop database if exists ${escapeIdentifier(name)} with (force)`);
+    // Not `with (force)`: it also signals an autovacuum of the database, which only a superuser may
+    // do. Without it PostgreSQL stops the autovacuum itself, and waits for what is closing.
+    await admin.query(`drop database if exists ${escapeIdentifier(name)}`);
     await endQuietly(admin);
   };
   try {

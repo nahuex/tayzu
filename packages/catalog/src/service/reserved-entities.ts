@@ -11,7 +11,7 @@ import type { CatalogContext } from '../domain/context.js';
 import { defaultCatalogLimits } from '../domain/limits.js';
 import { tracer } from '../telemetry/instruments.js';
 import { deleteEntityHandler, upsertEntityHandler } from './entities.js';
-import type { CatalogOperationResult } from './pipeline.js';
+import type { CatalogOperationResult, InsideDecision } from './pipeline.js';
 
 const WRITER_ID = 'workflows';
 
@@ -66,6 +66,12 @@ function inSpan(
   });
 }
 
+/** With `recheck: false` nobody asks. */
+const ALREADY_AUTHORIZED: InsideDecision = {
+  isPending: false,
+  ask: () => Promise.reject(new Error('The operation around was already authorized')),
+};
+
 const upsert = upsertEntityHandler({
   limits: defaultCatalogLimits,
   ownership: undefined,
@@ -88,7 +94,13 @@ export async function upsertReservedEntity({
     mode: 'replace',
   } as const;
   return inSpan('catalog.entity.upsert', () =>
-    upsert({ ctx: asSystem(ctx), client, input, authorizedAttributes: undefined }),
+    upsert({
+      ctx: asSystem(ctx),
+      client,
+      input,
+      authorizedAttributes: undefined,
+      decision: ALREADY_AUTHORIZED,
+    }),
   );
 }
 
@@ -117,6 +129,7 @@ export async function deleteReservedEntity({
       client,
       input: { blueprint, identifier },
       authorizedAttributes: undefined,
+      decision: ALREADY_AUTHORIZED,
     }),
   );
 }

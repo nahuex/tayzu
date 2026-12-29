@@ -211,6 +211,13 @@
       "when": 1798566599668,
       "tag": "0029_rule_deadlines",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798573140778,
+      "tag": "0030_blueprint_permissions",
+      "breakpoints": true
     }
   ]
 }

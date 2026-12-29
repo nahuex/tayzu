@@ -1,0 +1,593 @@
+---
+name: CatalogEntityListsTest
+description: >-
+  014 task 3.1 (design D1 to D4). The lists of a blueprint replace the general
+  rules of an action, `set_value` changes one value that has a list, and every
+  rule says its name in an output. A pair of a principal and a resource that a
+  test does not list in `expected` is expected to be denied.
+tests:
+  # D1: each list, in each action.
+  - name: The role list opens an entity of another team to every member, and to nobody else
+    input:
+      principals: &everybody
+        - admin_t1
+        - member_t1
+        - member_platform_t1
+        - machine_member_t1
+        - agent_platform_t1
+        - service_account_platform_t1
+        - unknown_role_t1
+        - unknown_role_platform_t1
+        - integration_service_t1
+        - workflow_service_t1
+        - admin_t2
+        - member_platform_t2
+        - member_moderator_service_t2
+        - admin_no_tenant
+      resources: [entity_listed_role_t1]
+      actions: &writes [create, update, delete, set_value]
+    expected:
+      - principals: [admin_t1]
+        resources: [entity_listed_role_t1]
+        actions: &writes_allowed
+          create: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_ALLOW
+          set_value: EFFECT_ALLOW
+        outputs: &by_admin
+          - action: create
+            expected: &admin_output
+              - src: resource.catalog_entity.vdefault#admin
+                val: admin
+          - action: update
+            expected: *admin_output
+          - action: delete
+            expected: *admin_output
+          - action: set_value
+            expected: *admin_output
+      - principals:
+          - member_t1
+          - member_platform_t1
+          - machine_member_t1
+          - agent_platform_t1
+          - service_account_platform_t1
+        resources: [entity_listed_role_t1]
+        actions: *writes_allowed
+        outputs:
+          - action: create
+            expected: &role_output
+              - src: resource.catalog_entity.vdefault#list-member-role
+                val: member_role
+          - action: update
+            expected: *role_output
+          - action: delete
+            expected: *role_output
+          - action: set_value
+            expected: *role_output
+      - principals:
+          [unknown_role_t1, unknown_role_platform_t1, integration_service_t1, workflow_service_t1]
+        resources: [entity_listed_role_t1]
+        actions: &writes_denied
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+          set_value: EFFECT_DENY
+      - principals: [admin_t2, member_platform_t2, member_moderator_service_t2]
+        resources: [entity_listed_role_t1]
+        actions: *writes_denied
+        outputs: &by_other_tenant
+          - action: create
+            expected: &other_tenant_output
+              - src: resource.catalog_entity.vdefault#other-tenant
+                val: other_tenant
+          - action: update
+            expected: *other_tenant_output
+          - action: delete
+            expected: *other_tenant_output
+          - action: set_value
+            expected: *other_tenant_output
+      - principals: [admin_no_tenant]
+        resources: [entity_listed_role_t1]
+        actions: *writes_denied
+
+  - name: The team list opens an entity to a person, an agent and a service account of the team, and to nobody else
+    input:
+      principals: *everybody
+      resources: [entity_listed_team_t1]
+      actions: *writes
+    expected:
+      - principals: [admin_t1]
+        resources: [entity_listed_team_t1]
+        actions: *writes_allowed
+        outputs: *by_admin
+      - principals: [member_platform_t1, agent_platform_t1, service_account_platform_t1]
+        resources: [entity_listed_team_t1]
+        actions: *writes_allowed
+        outputs:
+          - action: create
+            expected: &team_output
+              - src: resource.catalog_entity.vdefault#list-team
+                val: team
+          - action: update
+            expected: *team_output
+          - action: delete
+            expected: *team_output
+          - action: set_value
+            expected: *team_output
+      - principals:
+          - member_t1
+          - machine_member_t1
+          - unknown_role_t1
+          - unknown_role_platform_t1
+          - integration_service_t1
+          - workflow_service_t1
+          - admin_no_tenant
+        resources: [entity_listed_team_t1]
+        actions: *writes_denied
+      - principals: [admin_t2, member_platform_t2, member_moderator_service_t2]
+        resources: [entity_listed_team_t1]
+        actions: *writes_denied
+        outputs: *by_other_tenant
+
+  # `namedUser` is the answer of the service for this caller.
+  - name: The person list opens an entity to a member that the service says is named, and to no other role
+    input:
+      principals: *everybody
+      resources: [entity_listed_person_t1]
+      actions: *writes
+    expected:
+      - principals: [admin_t1]
+        resources: [entity_listed_person_t1]
+        actions: *writes_allowed
+        outputs: *by_admin
+      - principals:
+          - member_t1
+          - member_platform_t1
+          - machine_member_t1
+          - agent_platform_t1
+          - service_account_platform_t1
+        resources: [entity_listed_person_t1]
+        actions: *writes_allowed
+        outputs:
+          - action: create
+            expected: &person_output
+              - src: resource.catalog_entity.vdefault#list-person
+                val: person
+          - action: update
+            expected: *person_output
+          - action: delete
+            expected: *person_output
+          - action: set_value
+            expected: *person_output
+      - principals:
+          - unknown_role_t1
+          - unknown_role_platform_t1
+          - integration_service_t1
+          - workflow_service_t1
+          - admin_no_tenant
+        resources: [entity_listed_person_t1]
+        actions: *writes_denied
+      - principals: [admin_t2, member_platform_t2, member_moderator_service_t2]
+        resources: [entity_listed_person_t1]
+        actions: *writes_denied
+        outputs: *by_other_tenant
+
+  - name: The owning team in the list opens an entity to its members, and to nobody else
+    input:
+      principals: *everybody
+      resources: [entity_listed_owner_t1]
+      actions: *writes
+    expected:
+      - principals: [admin_t1]
+        resources: [entity_listed_owner_t1]
+        actions: *writes_allowed
+        outputs: *by_admin
+      - principals: [member_platform_t1, agent_platform_t1, service_account_platform_t1]
+        resources: [entity_listed_owner_t1]
+        actions: *writes_allowed
+        outputs:
+          - action: create
+            expected: &owner_output
+              - src: resource.catalog_entity.vdefault#list-owning-team
+                val: owning_team
+          - action: update
+            expected: *owner_output
+          - action: delete
+            expected: *owner_output
+          - action: set_value
+            expected: *owner_output
+      - principals:
+          - member_t1
+          - machine_member_t1
+          - unknown_role_t1
+          - unknown_role_platform_t1
+          - integration_service_t1
+          - workflow_service_t1
+          - admin_no_tenant
+        resources: [entity_listed_owner_t1]
+        actions: *writes_denied
+      - principals: [admin_t2, member_platform_t2, member_moderator_service_t2]
+        resources: [entity_listed_owner_t1]
+        actions: *writes_denied
+        outputs: *by_other_tenant
+
+  - name: The owning team in the list gives nothing on an entity of another team, or of none
+    input:
+      principals: [member_t1, member_platform_t1, agent_platform_t1, service_account_platform_t1]
+      resources: [entity_listed_owner_other_team_t1, entity_listed_owner_unowned_t1]
+      actions: *writes
+    expected:
+      - principals: [member_t1, member_platform_t1, agent_platform_t1, service_account_platform_t1]
+        resources: [entity_listed_owner_other_team_t1, entity_listed_owner_unowned_t1]
+        actions: *writes_denied
+
+  # D1: a list replaces the general rule. An empty one is for an admin and a
+  # moderator only: not the owning team, not who created it, not one with no owner.
+  - name: An empty list closes every write to the owning team, the creator and every member
+    input:
+      principals:
+        [admin_t1, member_t1, member_platform_t1, agent_platform_t1, service_account_platform_t1]
+      resources: [entity_listed_empty_t1, entity_listed_empty_unowned_t1]
+      actions: *writes
+    expected:
+      - principals: [admin_t1]
+        resources: [entity_listed_empty_t1, entity_listed_empty_unowned_t1]
+        actions: *writes_allowed
+        outputs: *by_admin
+      - principals: [member_t1, member_platform_t1, agent_platform_t1, service_account_platform_t1]
+        resources: [entity_listed_empty_t1, entity_listed_empty_unowned_t1]
+        actions: *writes_denied
+
+  # D3: an integration and a workflow write as moderators.
+  - name: An empty list does not stop a moderator, an integration or a workflow of the blueprint
+    input:
+      principals:
+        - member_moderator_service_t1
+        - integration_service_t1
+        - workflow_service_t1
+        - member_moderator_service_t2
+        - integration_service_t2
+        - workflow_service_t2
+      resources: [entity_listed_empty_service_t1]
+      actions: *writes
+    expected:
+      - principals: [member_moderator_service_t1, integration_service_t1, workflow_service_t1]
+        resources: [entity_listed_empty_service_t1]
+        actions: *writes_allowed
+        outputs: &by_moderator
+          - action: create
+            expected: &moderator_output
+              - src: resource.catalog_entity.vdefault#moderator
+                val: moderator
+          - action: update
+            expected: *moderator_output
+          - action: delete
+            expected: *moderator_output
+          - action: set_value
+            expected: *moderator_output
+      - principals: [member_moderator_service_t2, integration_service_t2, workflow_service_t2]
+        resources: [entity_listed_empty_service_t1]
+        actions: *writes_denied
+        outputs: *by_other_tenant
+
+  - name: A moderator, an integration and a workflow get nothing from an empty list of another blueprint
+    input:
+      principals: [member_moderator_service_t1, integration_service_t1, workflow_service_t1]
+      resources: [entity_listed_empty_t1]
+      actions: *writes
+    expected:
+      - principals: [member_moderator_service_t1, integration_service_t1, workflow_service_t1]
+        resources: [entity_listed_empty_t1]
+        actions: *writes_denied
+
+  # D4: more than one rule gives the access, and each one says its name.
+  - name: Every list that matches says its name
+    input:
+      principals: [member_platform_t1, agent_platform_t1, service_account_platform_t1]
+      resources: [entity_listed_all_t1]
+      actions: *writes
+    expected:
+      - principals: [member_platform_t1, agent_platform_t1, service_account_platform_t1]
+        resources: [entity_listed_all_t1]
+        actions: *writes_allowed
+        outputs:
+          - action: create
+            expected: &every_list_output
+              - src: resource.catalog_entity.vdefault#list-member-role
+                val: member_role
+              - src: resource.catalog_entity.vdefault#list-team
+                val: team
+              - src: resource.catalog_entity.vdefault#list-person
+                val: person
+              - src: resource.catalog_entity.vdefault#list-owning-team
+                val: owning_team
+          - action: update
+            expected: *every_list_output
+          - action: delete
+            expected: *every_list_output
+          - action: set_value
+            expected: *every_list_output
+
+  # `isListed` false: the general rules, with their names.
+  - name: With no list, a member writes one with no owner, and only an admin or a moderator has set_value
+    input:
+      principals:
+        - admin_t1
+        - member_t1
+        - machine_member_t1
+        - agent_platform_t1
+        - service_account_platform_t1
+        - member_moderator_service_t1
+      resources: [entity_service_unowned_t1]
+      actions: *writes
+    expected:
+      - principals: [admin_t1]
+        resources: [entity_service_unowned_t1]
+        actions: *writes_allowed
+        outputs: *by_admin
+      - principals: [member_moderator_service_t1]
+        resources: [entity_service_unowned_t1]
+        actions: *writes_allowed
+        outputs: *by_moderator
+      - principals: [member_t1, machine_member_t1, agent_platform_t1, service_account_platform_t1]
+        resources: [entity_service_unowned_t1]
+        actions: &general_writes
+          create: EFFECT_ALLOW
+          update: EFFECT_ALLOW
+          delete: EFFECT_DENY
+          set_value: EFFECT_DENY
+        outputs:
+          - action: create
+            expected: &general_unowned_output
+              - src: resource.catalog_entity.vdefault#general-unowned
+                val: general
+          - action: update
+            expected: *general_unowned_output
+
+  - name: With no list, the owning team creates and updates, and has no delete and no set_value
+    input:
+      principals:
+        [
+          member_t1,
+          member_platform_t1,
+          agent_platform_t1,
+          service_account_platform_t1,
+          member_platform_t2,
+        ]
+      resources: [entity_service_platform_t1]
+      actions: *writes
+    expected:
+      - principals: [member_platform_t1, agent_platform_t1, service_account_platform_t1]
+        resources: [entity_service_platform_t1]
+        actions: *general_writes
+        outputs:
+          - action: create
+            expected: &general_owner_output
+              - src: resource.catalog_entity.vdefault#general-owning-team
+                val: general
+          - action: update
+            expected: *general_owner_output
+      - principals: [member_t1]
+        resources: [entity_service_platform_t1]
+        actions: *writes_denied
+      - principals: [member_platform_t2]
+        resources: [entity_service_platform_t1]
+        actions: *writes_denied
+        outputs: *by_other_tenant
+
+  - name: With no list, who created an entity deletes it, and the rule says its name
+    input:
+      principals: [member_t1, member_platform_t1]
+      resources: [entity_created_by_member_t1]
+      actions: [delete, set_value]
+    expected:
+      - principals: [member_t1]
+        resources: [entity_created_by_member_t1]
+        actions:
+          delete: EFFECT_ALLOW
+          set_value: EFFECT_DENY
+        outputs:
+          - action: delete
+            expected:
+              - src: resource.catalog_entity.vdefault#creator
+                val: creator
+      - principals: [member_platform_t1]
+        resources: [entity_created_by_member_t1]
+        actions:
+          delete: EFFECT_DENY
+          set_value: EFFECT_DENY
+
+  - name: With isListed false, the content of the lists gives nothing
+    input:
+      principals:
+        [admin_t1, member_t1, member_platform_t1, agent_platform_t1, service_account_platform_t1]
+      resources: [entity_unlisted_with_lists_t1]
+      actions: *writes
+    expected:
+      - principals: [admin_t1]
+        resources: [entity_unlisted_with_lists_t1]
+        actions: *writes_allowed
+      - principals: [member_t1, member_platform_t1, agent_platform_t1, service_account_platform_t1]
+        resources: [entity_unlisted_with_lists_t1]
+        actions: *writes_denied
+
+  # D3: a request that forgot `isListed` is denied. The entities are ones that
+  # both the general rules and the lists would open.
+  - name: With isListed absent or malformed, every write of a member is denied, and an admin keeps them
+    input:
+      principals:
+        [admin_t1, member_t1, member_platform_t1, agent_platform_t1, service_account_platform_t1]
+      resources: &no_valid_is_listed
+        - entity_no_is_listed_unowned_t1
+        - entity_no_is_listed_platform_t1
+        - entity_is_listed_text_false_t1
+        - entity_is_listed_text_true_t1
+        - entity_is_listed_null_t1
+        - entity_is_listed_number_t1
+      actions: *writes
+    expected:
+      - principals: [admin_t1]
+        resources: *no_valid_is_listed
+        actions: *writes_allowed
+        outputs: *by_admin
+      - principals: [member_t1, member_platform_t1, agent_platform_t1, service_account_platform_t1]
+        resources: *no_valid_is_listed
+        actions: *writes_denied
+
+  - name: With isListed absent, a moderator, an integration and a workflow keep every write
+    input:
+      principals: [member_moderator_service_t1, integration_service_t1, workflow_service_t1]
+      resources: [entity_no_is_listed_service_t1]
+      actions: *writes
+    expected:
+      - principals: [member_moderator_service_t1, integration_service_t1, workflow_service_t1]
+        resources: [entity_no_is_listed_service_t1]
+        actions: *writes_allowed
+        outputs: *by_moderator
+
+  - name: A list that is absent, malformed or of unknown names gives nothing, and an admin keeps every write
+    input:
+      principals:
+        [admin_t1, member_t1, member_platform_t1, agent_platform_t1, service_account_platform_t1]
+      resources: &no_valid_lists
+        - entity_listed_no_lists_t1
+        - entity_listed_text_lists_t1
+        - entity_listed_map_lists_t1
+        - entity_listed_null_lists_t1
+        - entity_listed_unknown_names_t1
+      actions: *writes
+    expected:
+      - principals: [admin_t1]
+        resources: *no_valid_lists
+        actions: *writes_allowed
+        outputs: *by_admin
+      - principals: [member_t1, member_platform_t1, agent_platform_t1, service_account_platform_t1]
+        resources: *no_valid_lists
+        actions: *writes_denied
+
+  - name: A malformed list does not break the team list beside it
+    input:
+      principals: [member_t1, member_platform_t1]
+      resources: [entity_listed_team_beside_malformed_t1]
+      actions: *writes
+    expected:
+      - principals: [member_platform_t1]
+        resources: [entity_listed_team_beside_malformed_t1]
+        actions: *writes_allowed
+      - principals: [member_t1]
+        resources: [entity_listed_team_beside_malformed_t1]
+        actions: *writes_denied
+
+  - name: A member whose teams are absent or malformed gets nothing from the team list
+    input:
+      principals: [member_no_teams_attr_t1, member_map_teams_t1]
+      resources: [entity_listed_team_t1]
+      actions: *writes
+    expected:
+      - principals: [member_no_teams_attr_t1, member_map_teams_t1]
+        resources: [entity_listed_team_t1]
+        actions: *writes_denied
+
+  # D1: a list does not open a locked entity. To delete it is as without a lock.
+  - name: No list opens a locked entity, except to delete it, and an admin changes it
+    input:
+      principals: [admin_t1, member_platform_t1, agent_platform_t1, service_account_platform_t1]
+      resources: &locked_listed
+        - entity_locked_listed_role_t1
+        - entity_locked_listed_team_t1
+        - entity_locked_listed_person_t1
+        - entity_locked_listed_owner_t1
+      actions: [update, delete, set_value]
+    expected:
+      - principals: [admin_t1]
+        resources: *locked_listed
+        actions:
+          update: EFFECT_ALLOW
+          delete: EFFECT_ALLOW
+          set_value: EFFECT_ALLOW
+      - principals: [member_platform_t1, agent_platform_t1, service_account_platform_t1]
+        resources: *locked_listed
+        actions:
+          update: EFFECT_DENY
+          delete: EFFECT_ALLOW
+          set_value: EFFECT_DENY
+        outputs: &by_lock
+          - action: update
+            expected: &locked_output
+              - src: resource.catalog_entity.vdefault#locked
+                val: locked
+          - action: set_value
+            expected: *locked_output
+
+  - name: A moderator, an integration and a workflow change no value of a locked entity
+    input:
+      principals:
+        [admin_t1, member_moderator_service_t1, integration_service_t1, workflow_service_t1]
+      resources: [entity_locked_platform_service_t1]
+      actions: [update, delete, set_value]
+    expected:
+      - principals: [admin_t1]
+        resources: [entity_locked_platform_service_t1]
+        actions:
+          update: EFFECT_ALLOW
+          delete: EFFECT_ALLOW
+          set_value: EFFECT_ALLOW
+      - principals: [member_moderator_service_t1, integration_service_t1, workflow_service_t1]
+        resources: [entity_locked_platform_service_t1]
+        actions:
+          update: EFFECT_DENY
+          delete: EFFECT_ALLOW
+          set_value: EFFECT_DENY
+        outputs: *by_lock
+
+  # The lists are only of the writes.
+  - name: To read needs no isListed, and no list closes it
+    input:
+      principals:
+        [member_t1, member_platform_t1, unknown_role_t1, integration_service_t1, member_platform_t2]
+      resources: &read_resources
+        - entity_no_is_listed_unowned_t1
+        - entity_is_listed_text_true_t1
+        - entity_listed_empty_t1
+        - entity_listed_text_lists_t1
+      actions: [view, list]
+    expected:
+      - principals: [member_t1, member_platform_t1]
+        resources: *read_resources
+        actions:
+          view: EFFECT_ALLOW
+          list: EFFECT_ALLOW
+        outputs:
+          - action: view
+            expected: &read_output
+              - src: resource.catalog_entity.vdefault#read-member
+                val: read
+          - action: list
+            expected: *read_output
+      - principals: [unknown_role_t1, integration_service_t1, member_platform_t2]
+        resources: *read_resources
+        actions:
+          view: EFFECT_DENY
+          list: EFFECT_DENY
+
+  # The view of the owning team accepts any role, as in 002.
+  - name: The owning team reads its entity with any role, and gets no write from the lists
+    input:
+      principals: [unknown_role_platform_t1]
+      resources: [entity_listed_all_t1]
+      actions: [view, list, create, update, delete, set_value]
+    expected:
+      - principals: [unknown_role_platform_t1]
+        resources: [entity_listed_all_t1]
+        actions:
+          view: EFFECT_ALLOW
+          list: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY
+          set_value: EFFECT_DENY
+        outputs:
+          - action: view
+            expected:
+              - src: resource.catalog_entity.vdefault#read-owning-team
+                val: read

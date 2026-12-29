@@ -184,6 +184,10 @@ const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
     coverage: 'deleted by step 1',
     reason: 'who asked for more time, why, and who decided (057 D8); named, never by the cascade',
   },
+  'tenant table public.catalog_blueprint_permissions': {
+    coverage: 'deleted by step 1',
+    reason: 'who writes in each blueprint, with emails (014 D8); named, never by the cascade',
+  },
   'tenant table public.catalog_organization_appearance': {
     coverage: 'deleted by step 1',
     reason: 'the display name and the banner (047 D6); no foreign key, so nothing cascades to it',
@@ -719,6 +723,12 @@ async function seedCatalogRows(tenantId: string): Promise<void> {
        values ($1, $2, '{}'::jsonb, 1, now(), 'user', $3)`,
       [tenantId, serviceId, actorId],
     );
+    await client.query(
+      `insert into catalog_blueprint_permissions
+         (tenant_id, blueprint_id, permissions, version, updated_at, updated_by_type, updated_by_id)
+       values ($1, $2, '{}'::jsonb, 1, now(), 'user', $3)`,
+      [tenantId, serviceId, actorId],
+    );
     // A shared view (no owner) and a personal one.
     for (const [ownerType, ownerId] of [
       [null, null],
@@ -965,6 +975,7 @@ const STEP_1_TABLES = [
   'catalog_rule_deadline_walk',
   'catalog_rule_deadline_cursor',
   'catalog_rule_exception',
+  'catalog_blueprint_permissions',
   'catalog_organization_appearance',
   ...INTEGRATION_TENANT_TABLES,
   ...WORKFLOW_TABLES,

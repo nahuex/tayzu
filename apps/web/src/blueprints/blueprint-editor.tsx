@@ -3,13 +3,14 @@
  * version that the draft is based on, so it never overwrites one that nobody here has seen.
  */
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { cn } from '@/lib/utils';
 
 import { useApiClient } from '../api/api-client-context.js';
 import { distinctErrorCode, toApiError } from '../api/errors.js';
@@ -67,7 +68,7 @@ const TABS = {
   computed: ['mirrors', 'calculations', 'aggregations'],
   status: ['status'],
 } as const satisfies Record<string, readonly Kind[]>;
-type Tab = keyof typeof TABS | 'json';
+type Tab = keyof typeof TABS | 'permissions' | 'json';
 
 const tabOf = (kind: Kind): Tab =>
   kind === 'mirrors' || kind === 'calculations' || kind === 'aggregations' ? 'computed' : kind;
@@ -105,8 +106,13 @@ export function BlueprintEditor(props: {
   /** Keeps the text for the trip of a verification. False when it is not kept. */
   readonly keep?: (text: string, version: number) => boolean;
   readonly loadSaved?: () => Promise<Saved | undefined>;
+  /** The tab of the permissions, which is saved apart. */
+  readonly permissions?: {
+    readonly startsOpen: boolean;
+    readonly content: (saved: Definition) => ReactNode;
+  };
 }): React.JSX.Element {
-  const { start, kept } = props;
+  const { start, kept, permissions } = props;
   const { t, i18n } = useTranslation(['blueprints', 'catalog']);
   const locale = currentLocale(i18n);
   const apiClient = useApiClient();
@@ -116,7 +122,11 @@ export function BlueprintEditor(props: {
     kept === undefined ? start : { ...start, version: kept.version },
   );
   const draft = useDraft(start.definition, kept?.text);
-  const [tab, setTab] = useState<Tab>('properties');
+  const [tab, setTab] = useState<Tab>(
+    permissions?.startsOpen === true ? 'permissions' : 'properties',
+  );
+  // From the first time, it stays with what is chosen in it.
+  const [hasPermissions, setHasPermissions] = useState(tab === 'permissions');
   const [open, setOpen] = useState<OpenItem>();
   const [refusal, setRefusal] = useState<Refusal>();
   const [unplaced, setUnplaced] = useState<string>();
@@ -405,6 +415,7 @@ export function BlueprintEditor(props: {
         onValueChange={(value) => {
           leavePanel(() => {
             setTab(value as Tab);
+            if (value === 'permissions') setHasPermissions(true);
           });
         }}
       >
@@ -415,6 +426,9 @@ export function BlueprintEditor(props: {
                 {t(`tab.${value}`)}
               </TabsTrigger>
             ))}
+            {permissions !== undefined && (
+              <TabsTrigger value="permissions">{t('tab.permissions')}</TabsTrigger>
+            )}
           </TabsList>
         </div>
         {(Object.keys(TABS) as (keyof typeof TABS)[]).map((value) => (
@@ -442,6 +456,16 @@ export function BlueprintEditor(props: {
             )}
           </FormField>
         </TabsContent>
+        {permissions !== undefined && hasPermissions && (
+          <TabsContent
+            value="permissions"
+            forceMount
+            className="data-[state=inactive]:hidden"
+            hidden={tab !== 'permissions'}
+          >
+            {permissions.content(base.definition)}
+          </TabsContent>
+        )}
       </Tabs>
       {isFaulty && (
         <Alert variant="destructive">
@@ -463,7 +487,13 @@ export function BlueprintEditor(props: {
           }
         />
       )}
-      <div className="flex flex-wrap items-center gap-3">
+      <div
+        className={cn(
+          'flex flex-wrap items-center gap-3',
+          // The permissions have a button of their own.
+          tab === 'permissions' && 'border-t pt-6',
+        )}
+      >
         <Button
           ref={saveRef}
           type="button"

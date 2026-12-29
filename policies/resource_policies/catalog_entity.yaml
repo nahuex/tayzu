@@ -13,6 +13,26 @@
 # that itself checks the tenant), so no rule can cross tenants. Deny by
 # default: an action with no matching allow rule is denied, and a tenant
 # mismatch is denied explicitly.
+#
+# The lists of a blueprint (014 design D1 to D3, task 3.1) are attributes:
+# - `isListed`: boolean, the action (or, for `set_value`, the property) has a
+#   list of its own. The general rules of `create`, `update` and `delete` need it
+#   present and false, and the rules of the lists need it true, so a request that
+#   forgot it is denied. `view` and `list` do not read it;
+# - `permittedRoles`: list of role names. Only `member` counts;
+# - `permittedTeams`: list of team identifiers, compared with the caller's `teams`;
+# - `namedUser`: boolean. The identifier of a person is an email and never
+#   reaches Cerbos, so the service compares it and sends only the answer;
+# - `permitsOwner`: boolean, the owning team is in the list.
+# Each list is a rule of its own that checks the type of its attribute: an absent
+# or malformed one matches nothing. `in` also looks at the keys of a map, so the
+# lists are checked to be lists.
+#
+# `set_value` changes one value (a property or a relation) that has a list. With
+# no list, only an admin and a moderator have it.
+#
+# Every rule has an output with a fixed string: the reason that `explain` reads
+# (014 design D4). Do not rename one without changing its reader.
 ---
 apiVersion: api.cerbos.dev/v1
 resourcePolicy:
@@ -24,19 +44,24 @@ resourcePolicy:
     - owning_team_member
   rules:
     # Explicit fallback: a cross-tenant request is denied outright.
-    - actions: ['*']
+    - name: other-tenant
+      actions: ['*']
       effect: EFFECT_DENY
       roles: ['*']
       condition:
         match:
           expr: R.attr.tenantId != P.attr.tenantId
+      output:
+        when:
+          ruleActivated: '"other_tenant"'
 
     # Dynamic ABAC (task 8.6): a locked entity cannot be updated by anyone who
     # is not an admin. An explicit deny wins over every allow in Cerbos, so
-    # neither the member, moderator nor owning-team grants below can bypass it.
-    # An absent or non-true `locked` means "not locked": the deny does not
-    # match and does not error (has() guard).
-    - actions: [update]
+    # neither the member, moderator, owning-team nor list grants below can
+    # bypass it. An absent or non-true `locked` means "not locked": the deny
+    # does not match and does not error (has() guard).
+    - name: locked
+      actions: [update, set_value]
       effect: EFFECT_DENY
       roles: ['*']
       condition:
@@ -45,59 +70,167 @@ resourcePolicy:
             of:
               - expr: has(R.attr.locked) && R.attr.locked == true
               - expr: '!("admin" in P.roles)'
+      output:
+        when:
+          ruleActivated: '"locked"'
 
     # admin: every action within their own tenant.
-    - actions: ['*']
+    - name: admin
+      actions: ['*']
       effect: EFFECT_ALLOW
       derivedRoles: [same_tenant]
       condition:
         match:
           expr: '"admin" in P.roles'
+      output:
+        when:
+          ruleActivated: '"admin"'
 
     # member: read every entity.
-    - actions: [view, list]
+    - name: read-member
+      actions: [view, list]
       effect: EFFECT_ALLOW
       derivedRoles: [same_tenant]
       condition:
         match:
           expr: '"member" in P.roles'
+      output:
+        when:
+          ruleActivated: '"read"'
 
-    # Dynamic ABAC (task 8.6): a member may delete an entity they created.
-    # Without a `createdBy` attribute the rule does not match (no grant).
-    - actions: [delete]
-      effect: EFFECT_ALLOW
-      derivedRoles: [same_tenant]
-      condition:
-        match:
-          all:
-            of:
-              - expr: '"member" in P.roles'
-              - expr: has(R.attr.createdBy) && R.attr.createdBy == P.id
-
-    # member: create and update an entity that has no owning team. An owned
-    # entity is opened to its owning team's members by the rule below and to
-    # moderators by the rule after it, and to nobody else.
-    - actions: [create, update]
-      effect: EFFECT_ALLOW
-      derivedRoles: [same_tenant]
-      condition:
-        match:
-          all:
-            of:
-              - expr: '"member" in P.roles'
-              - expr: '!has(R.attr.ownerTeam)'
-
-    # Team ownership (task 8.5): a member of the owning team may read and
-    # update the entity. The same rule is the register-time creation rule:
-    # for `create`, `ownerTeam` is the team the new entity would be owned by,
-    # so an entity owned by a team the creator does not belong to matches no
-    # allow rule and is denied.
-    - actions: [view, update, create]
+    # Team ownership (task 8.5): a member of the owning team may read the entity.
+    - name: read-owning-team
+      actions: [view]
       effect: EFFECT_ALLOW
       derivedRoles: [owning_team_member]
+      output:
+        when:
+          ruleActivated: '"read"'
+
+    # The list names the role `member`.
+    - name: list-member-role
+      actions: [create, update, delete, set_value]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"member" in P.roles'
+              - expr: has(R.attr.isListed) && R.attr.isListed == true
+              - expr: has(R.attr.permittedRoles) && type(R.attr.permittedRoles) == list && "member" in R.attr.permittedRoles
+      output:
+        when:
+          ruleActivated: '"member_role"'
+
+    # The list names one of the caller's teams.
+    - name: list-team
+      actions: [create, update, delete, set_value]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"member" in P.roles'
+              - expr: has(R.attr.isListed) && R.attr.isListed == true
+              - expr: has(R.attr.permittedTeams) && type(R.attr.permittedTeams) == list
+              - expr: has(P.attr.teams) && type(P.attr.teams) == list
+              - expr: P.attr.teams.exists(team, team in R.attr.permittedTeams)
+      output:
+        when:
+          ruleActivated: '"team"'
+
+    # The list names the caller.
+    - name: list-person
+      actions: [create, update, delete, set_value]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"member" in P.roles'
+              - expr: has(R.attr.isListed) && R.attr.isListed == true
+              - expr: has(R.attr.namedUser) && R.attr.namedUser == true
+      output:
+        when:
+          ruleActivated: '"person"'
+
+    # The list names the owning team, and the caller belongs to it.
+    - name: list-owning-team
+      actions: [create, update, delete, set_value]
+      effect: EFFECT_ALLOW
+      derivedRoles: [owning_team_member]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"member" in P.roles'
+              - expr: has(R.attr.isListed) && R.attr.isListed == true
+              - expr: has(R.attr.permitsOwner) && R.attr.permitsOwner == true
+      output:
+        when:
+          ruleActivated: '"owning_team"'
+
+    # General rule of a member: create and update an entity that has no owning
+    # team. An owned entity is opened to its owning team's members by the rule
+    # below, to moderators and to who is in a list, and to nobody else.
+    - name: general-unowned
+      actions: [create, update]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"member" in P.roles'
+              - expr: has(R.attr.isListed) && R.attr.isListed == false
+              - expr: '!has(R.attr.ownerTeam)'
+      output:
+        when:
+          ruleActivated: '"general"'
+
+    # General rule of the owning team (task 8.5): a member of it may update the
+    # entity. The same rule is the register-time creation rule: for `create`,
+    # `ownerTeam` is the team the new entity would be owned by, so an entity
+    # owned by a team the creator does not belong to matches no general rule.
+    - name: general-owning-team
+      actions: [create, update]
+      effect: EFFECT_ALLOW
+      derivedRoles: [owning_team_member]
+      condition:
+        match:
+          expr: has(R.attr.isListed) && R.attr.isListed == false
+      output:
+        when:
+          ruleActivated: '"general"'
+
+    # Dynamic ABAC (task 8.6): a member may delete an entity they created, when
+    # `delete` has no list. Without a `createdBy` attribute the rule does not
+    # match (no grant).
+    - name: creator
+      actions: [delete]
+      effect: EFFECT_ALLOW
+      derivedRoles: [same_tenant]
+      condition:
+        match:
+          all:
+            of:
+              - expr: '"member" in P.roles'
+              - expr: has(R.attr.isListed) && R.attr.isListed == false
+              - expr: has(R.attr.createdBy) && R.attr.createdBy == P.id
+      output:
+        when:
+          ruleActivated: '"creator"'
 
     # Moderator (task 8.4): every action on entities of a moderated blueprint,
-    # regardless of team ownership.
-    - actions: ['*']
+    # regardless of team ownership and of the lists. The integrations and the
+    # workflows write by this rule only.
+    - name: moderator
+      actions: ['*']
       effect: EFFECT_ALLOW
       derivedRoles: [moderates_blueprint]
+      output:
+        when:
+          ruleActivated: '"moderator"'

@@ -43,7 +43,7 @@ such as "deployed in the last 30 days" breaks with no change of anything.
 
 ## Addendum, 2026-12-29: the dates of the rules
 
-[`057-scorecard-deadlines`](../../openspec/changes/057-scorecard-deadlines/design.md) (design D2, D3) stores something else
+[`057-scorecard-deadlines`](../../openspec/changes/archive/2026-12-29-057-scorecard-deadlines/design.md) (design D2, D3) stores something else
 about the rules: until when an entity has to pass each one that has a `deadline`.
 
 - **They are stored while a scorecard has a deadline**, with or without a trigger, only for the rules with one that are not

@@ -358,6 +358,13 @@ const DESIGN_SPANS: readonly SpanContract[] = [
     requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
     conditionalAttributes: ['tayzu.catalog.scorecard.rule.count', 'tayzu.catalog.result.count'],
   },
+  // 014-governance-and-policy-simulation design, Observability contract.
+  ...['get', 'set', 'explain'].map((operation): SpanContract => ({
+    name: `catalog.blueprint.permissions.${operation}`,
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.permissions.listed'],
+  })),
   // 057-scorecard-deadlines design, D6 and Observability contract.
   {
     name: 'catalog.rule_deadline.ofEntity',
@@ -612,6 +619,24 @@ const DESIGN_LOG_EVENTS: readonly LogEventContract[] = [
       'tayzu.catalog.rule_exception.scorecard.id',
       'tayzu.catalog.rule_exception.asked_by.type',
       'tayzu.catalog.rule_exception.asked_by.id',
+      // 014 design D5: present only for a `blueprint_permissions`. Internal ids, never an email.
+      'tayzu.catalog.permissions.changed',
+      'tayzu.catalog.permissions.added',
+      'tayzu.catalog.permissions.removed',
+    ],
+  },
+  // 014 design D4: who asked what somebody can do.
+  {
+    name: 'catalog.audit.permissions_explained',
+    severity: 'INFO',
+    attributes: [
+      'tayzu.tenant.id',
+      'tayzu.actor.type',
+      'tayzu.actor.id',
+      'tayzu.actor.on_behalf_of.type',
+      'tayzu.actor.on_behalf_of.id',
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.permissions.person.id',
     ],
   },
   {
@@ -693,6 +718,8 @@ const DESIGN_LOG_EVENTS: readonly LogEventContract[] = [
 /** Design.md, "Sampling exemption". */
 const DESIGN_SAMPLING_EXEMPT_SIGNALS: readonly string[] = [
   'catalog.audit.mutation',
+  // 014: the same kind of record.
+  'catalog.audit.permissions_explained',
   'catalog.security.context_rejected',
   'catalog.security.reserved_identifier_denied',
   // 053: a change of access is never silent.
@@ -738,7 +765,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Spans', () => {
-    it('declares exactly the 62 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 011 catalog.entity.computed and catalog.calculations.turn, 012 the eight of scorecards, 013 the five of groups and catalog.rule_result.refresh, 060 catalog.timers.turn, 057 the nine of the dates and the exceptions and the two of catalog.rule_deadlines), no more and no fewer', () => {
+    it('declares exactly the 65 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 011 catalog.entity.computed and catalog.calculations.turn, 012 the eight of scorecards, 013 the five of groups and catalog.rule_result.refresh, 060 catalog.timers.turn, 057 the nine of the dates and the exceptions and the two of catalog.rule_deadlines, 014 the three of catalog.blueprint.permissions), no more and no fewer', () => {
       expect(SPANS.map((span) => span.name).sort()).toEqual(
         DESIGN_SPANS.map((span) => span.name).sort(),
       );
@@ -789,7 +816,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Log events', () => {
-    it('declares exactly the 10 log events design.md names (013 adds the two of catalog.rule_result, 011 catalog.calculations_failed, 057 catalog.rule_deadlines.failed), no more and no fewer', () => {
+    it('declares exactly the 11 log events design.md names (013 adds the two of catalog.rule_result, 011 catalog.calculations_failed, 057 catalog.rule_deadlines.failed, 014 catalog.audit.permissions_explained), no more and no fewer', () => {
       expect(LOG_EVENTS.map((event) => event.name).sort()).toEqual(
         DESIGN_LOG_EVENTS.map((event) => event.name).sort(),
       );

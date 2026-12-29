@@ -76,7 +76,13 @@ const workflowSummarySchema = z.strictObject({
   /** The published ones that the caller may launch. */
   triggers: z.array(launchTriggerSchema),
   /** Null for who may not see the definition. */
-  management: managementSchema.extend({ triggerTypes: z.array(triggerTypeSchema) }).nullable(),
+  management: managementSchema
+    .extend({
+      triggerTypes: z.array(triggerTypeSchema),
+      /** The blueprints whose entities it writes. */
+      writesTo: z.array(z.string()).readonly(),
+    })
+    .nullable(),
 });
 
 const workflowDetailSchema = managementSchema.extend({

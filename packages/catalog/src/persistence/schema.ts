@@ -442,6 +442,33 @@ export const catalogBlueprintLayout = pgTable(
   ],
 );
 
+/**
+ * Who registers, changes and deletes the entities of a blueprint (014 design D8). It is not a column
+ * of the blueprint, so that saving a definition never deletes it. No row: the general rule.
+ */
+export const catalogBlueprintPermissions = pgTable(
+  'catalog_blueprint_permissions',
+  {
+    tenantId: text('tenant_id').notNull(),
+    blueprintId: uuid('blueprint_id').notNull(),
+    permissions: jsonb('permissions').notNull(),
+    version: integer('version').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull(),
+    updatedByType: text('updated_by_type').notNull(),
+    updatedById: text('updated_by_id').notNull(),
+  },
+  (t) => [
+    primaryKey({ name: 'catalog_blueprint_permissions_pk', columns: [t.tenantId, t.blueprintId] }),
+    foreignKey({
+      name: 'catalog_blueprint_permissions_blueprint_fk',
+      columns: [t.tenantId, t.blueprintId],
+      foreignColumns: [catalogBlueprint.tenantId, catalogBlueprint.id],
+    }).onDelete('cascade'),
+    check('catalog_blueprint_permissions_updated_by_type_check', actorTypeCheck(t.updatedByType)),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
 /** Saved table views (047 design D5). A view with no owner is shared with the tenant. */
 export const catalogSavedView = pgTable(
   'catalog_saved_view',

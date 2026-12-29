@@ -27,7 +27,7 @@
  *   | 'catalog_rule_result' | 'catalog_rule_result_cursor' | 'catalog_rule_result_walk'
  *   | 'catalog_entity_calculation' | 'catalog_calculation_cursor' | 'catalog_timer'
  *   | 'catalog_rule_deadline' | 'catalog_rule_deadline_walk' | 'catalog_rule_deadline_cursor'
- *   | 'catalog_rule_exception'
+ *   | 'catalog_rule_exception' | 'catalog_blueprint_permissions'
  *   | 'integration_event' | 'integration_entity' | 'integration_run' | 'integration'
  *   | 'workflow_node_log' | 'workflow_response' | 'workflow_node_run' | 'workflow_run' | 'workflow_trigger' | 'workflow_version' | 'workflow'
  *   | 'workflow_event_cursor' | 'workflow_secret';
@@ -109,6 +109,7 @@ const TENANT_TABLES = [
   'catalog_rule_deadline_walk',
   'catalog_rule_deadline_cursor',
   'catalog_rule_exception',
+  'catalog_blueprint_permissions',
   'catalog_organization_appearance',
   ...INTEGRATION_TABLES,
   ...WORKFLOW_TABLES,
@@ -139,6 +140,7 @@ const SEEDED: Record<TenantTable, number> = {
   catalog_rule_deadline_walk: 1,
   catalog_rule_deadline_cursor: 1,
   catalog_rule_exception: 1,
+  catalog_blueprint_permissions: 1,
   catalog_organization_appearance: 1,
   ...SEEDED_INTEGRATION_ROWS,
   integration_entity: 3,
@@ -274,6 +276,12 @@ async function seedTenantData(tenantId: string): Promise<void> {
     await client.query(
       `insert into catalog_blueprint_layout
          (tenant_id, blueprint_id, layout, version, updated_at, updated_by_type, updated_by_id)
+       values ($1, $2, '{}'::jsonb, 1, now(), 'user', $3)`,
+      [tenantId, serviceId, actorId],
+    );
+    await client.query(
+      `insert into catalog_blueprint_permissions
+         (tenant_id, blueprint_id, permissions, version, updated_at, updated_by_type, updated_by_id)
        values ($1, $2, '{}'::jsonb, 1, now(), 'user', $3)`,
       [tenantId, serviceId, actorId],
     );

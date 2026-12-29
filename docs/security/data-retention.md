@@ -441,6 +441,12 @@ request, which is personal data. It leaves the entity when the pull request does
 but the change history of the catalog keeps it until the purge of the
 organization. Tayzu stores no token of GitHub.
 
+## Permissions of a blueprint
+
+The lists of [who writes the entities](../catalog/entity-permissions.md) have the emails of people and the identifiers of teams. They stay when a
+person or a team is deleted, give nothing to anybody, and the page marks them until an administrator takes them out. They go with the
+blueprint and with the organization. The logs have internal ids and never the emails.
+
 ## Workflows
 
 What `006` keeps, and for how long (design D2, D5, D11 and D13). The worker deletes the

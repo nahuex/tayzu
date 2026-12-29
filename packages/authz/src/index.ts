@@ -4,7 +4,7 @@
  * attribute builders, ownership resolution, the `PlanResources` filter and the
  * redaction helper (openspec/changes/archive/2026-10-15-002-auth-and-rbac, D7-D11).
  */
-export { createCerbosClient } from './client.js';
+export { CERBOS_TIMEOUT_MS, createCerbosClient } from './client.js';
 export type { CerbosClient, CerbosClientOptions } from './client.js';
 export { RESOURCE_KINDS } from './resource-kinds.js';
 export type { ResourceKind } from './resource-kinds.js';

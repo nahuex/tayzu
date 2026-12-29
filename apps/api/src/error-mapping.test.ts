@@ -18,7 +18,7 @@ import { ResponseHeadersPlugin } from '@orpc/server/plugins';
 import { AuthRateLimitedError } from '@tayzu/auth';
 import { describe, expect, it } from 'vitest';
 
-import { errorMappingInterceptor } from './error-mapping.js';
+import { errorMappingInterceptor, toOrpcError } from './error-mapping.js';
 
 interface ErrorBody {
   readonly code?: unknown;
@@ -69,5 +69,37 @@ describe('AuthRateLimitedError mapping', () => {
     const response = await call(buildHandler(3600), '/scratch/plain');
     expect(response.status).toBe(500);
     expect(response.headers.get('retry-after')).toBeNull();
+  });
+});
+
+describe('AUTH_FORBIDDEN mapping (014 task 3.3, design D2)', () => {
+  const refusedFor = (error: object = {}) =>
+    toOrpcError(
+      Object.assign(new Error('Action is not permitted'), { code: 'AUTH_FORBIDDEN', ...error }),
+    );
+  const TIER = '/spec/properties/tier';
+
+  it('has the names of the values that were refused', () => {
+    const mapped = refusedFor({ fields: [TIER] });
+    expect(mapped.status).toBe(403);
+    expect(mapped.code).toBe('AUTH_FORBIDDEN');
+    expect(mapped.data).toEqual({ fields: [TIER] });
+  });
+
+  it.each([
+    ['an empty list', { fields: [] }],
+    ['no list', {}],
+  ])('has no data with %s', (_what, error) => {
+    const mapped = refusedFor(error);
+    expect(mapped.status).toBe(403);
+    expect(mapped.data).toBeUndefined();
+  });
+
+  it('has at most 50, and only strings', () => {
+    const names = Array.from({ length: 60 }, (_, index) => `/spec/properties/p${String(index)}`);
+    expect(refusedFor({ fields: names }).data).toEqual({ fields: names.slice(0, 50) });
+    expect(refusedFor({ fields: [TIER, 7, null, { value: 'secret' }] }).data).toEqual({
+      fields: [TIER],
+    });
   });
 });

@@ -353,6 +353,13 @@ export const SPANS: readonly SpanContract[] = [
     requiredAttributes: [],
     conditionalAttributes: [],
   },
+  // 014-governance-and-policy-simulation design, Observability contract.
+  ...['get', 'set', 'explain'].map((operation): SpanContract => ({
+    name: `catalog.blueprint.permissions.${operation}`,
+    kind: 'operation',
+    requiredAttributes: ['tayzu.catalog.blueprint.identifier'],
+    conditionalAttributes: ['tayzu.catalog.permissions.listed'],
+  })),
   {
     // 047-catalog-ui-customization design, Spans table.
     name: 'catalog.layout.get',
@@ -686,6 +693,24 @@ export const LOG_EVENTS: readonly LogEventContract[] = [
       'tayzu.catalog.rule_exception.scorecard.id',
       'tayzu.catalog.rule_exception.asked_by.type',
       'tayzu.catalog.rule_exception.asked_by.id',
+      // 014 design D5: present only for a `blueprint_permissions`. Internal ids, never an email.
+      'tayzu.catalog.permissions.changed',
+      'tayzu.catalog.permissions.added',
+      'tayzu.catalog.permissions.removed',
+    ],
+  },
+  {
+    // 014 design D4: who asked what somebody can do. `person.id` is the internal id.
+    name: 'catalog.audit.permissions_explained',
+    severity: 'INFO',
+    attributes: [
+      sharedAttributeKeys.tenantId,
+      sharedAttributeKeys.actorType,
+      sharedAttributeKeys.actorId,
+      sharedAttributeKeys.actorOnBehalfOfType,
+      sharedAttributeKeys.actorOnBehalfOfId,
+      'tayzu.catalog.blueprint.identifier',
+      'tayzu.catalog.permissions.person.id',
     ],
   },
   {
@@ -784,7 +809,7 @@ export const SLIS: { readonly availability: SliDefinition; readonly latency: Sli
 };
 
 /**
- * design.md, "Sampling exemption": `catalog.audit.mutation`, every
+ * design.md, "Sampling exemption": `catalog.audit.*`, every
  * `catalog.security.*` event, and the two counters T5b alerts on MUST be
  * exempt from sampling and from filter or drop rules in any downstream
  * telemetry pipeline. `catalog.internal_error` is deliberately not named
@@ -792,6 +817,7 @@ export const SLIS: { readonly availability: SliDefinition; readonly latency: Sli
  */
 export const SAMPLING_EXEMPT_SIGNALS: readonly string[] = [
   'catalog.audit.mutation',
+  'catalog.audit.permissions_explained',
   'catalog.security.context_rejected',
   'catalog.security.reserved_identifier_denied',
   'catalog.security.team_membership_changed',

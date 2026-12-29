@@ -40,6 +40,7 @@
     "relations": "Relations",
     "computed": "Worked out by Tayzu",
     "status": "Status",
+    "permissions": "Permissions",
     "json": "JSON"
   },
   "json": {
@@ -294,5 +295,114 @@
     "seeEntities": "See its entities",
     "pointed": "Another blueprint uses it, so it was not deleted.",
     "pointedLabel": "Blueprints that point at it"
+  },
+  "permissions": {
+    "hint": "Who can write the entities of this blueprint. Administrators and its moderators always can, so they are not in the lists.",
+    "loadError": "The permissions could not be loaded. Try again later.",
+    "unreadable": "What is saved cannot be read, so only administrators and moderators write here. Choose the lists again and save them.",
+    "general": "The general rule",
+    "listed": "Only who is in this list",
+    "who": "Who can",
+    "action": {
+      "register": {
+        "title": "Register an entity",
+        "general": "Any member, for a team of theirs or with no owner."
+      },
+      "update": {
+        "title": "Change an entity",
+        "general": "Any member of the team that owns it. With no owner, any member.",
+        "listed": "This list does not let them give an entity to a team that is not theirs, nor take the one of another team, unless the owner has a list of its own."
+      },
+      "unregister": {
+        "title": "Delete an entity",
+        "general": "Only the member who created it."
+      }
+    },
+    "list": {
+      "member": "Any member",
+      "owner": "Who belongs to the team that owns the entity",
+      "newOwner": "Who belongs to the team that will own the entity",
+      "teams": "Teams",
+      "people": "People",
+      "addTeam": "Add team",
+      "addPerson": "Add person",
+      "remove": "Remove {{name}}",
+      "gone": "does not exist any more: it gives nothing to anybody",
+      "nobody": "With nobody in the list, only administrators and moderators can."
+    },
+    "fields": {
+      "title": "Properties and relations with their own list",
+      "hint": "Only who is in the list changes the value, whoever can change the entity. And who is only here can change nothing else.",
+      "empty": "None: who can change the entity can change all of them.",
+      "add": "Property or relation",
+      "addButton": "Add list",
+      "remove": "Remove the list of {{title}}",
+      "gone": "It is not in the blueprint any more. If it comes back, this list protects it again."
+    },
+    "choose": {
+      "team": "Add a team",
+      "person": "Add a person",
+      "checked": "Choose a person",
+      "entity": "Choose an entity",
+      "text": "Search by name or identifier.",
+      "search": "Name or identifier",
+      "results": "Found",
+      "loading": "Searching…",
+      "empty": "Nothing was found.",
+      "more": "There are more. Write more to find the one you want.",
+      "error": "The search did not work. Try again later.",
+      "cancel": "Cancel"
+    },
+    "workflows": {
+      "title": "Workflows that write here",
+      "hint": "They write as moderators, so these lists do not stop them, nor the integrations. Who can start each one is in the workflow.",
+      "empty": "No workflow writes here.",
+      "error": "The workflows could not be loaded."
+    },
+    "save": "Save permissions",
+    "saved": "Permissions saved.",
+    "unsaved": "These permissions are not saved yet.",
+    "leave": "What you changed in the permissions is lost.",
+    "returned": "This is what you had chosen. It is not saved yet: press “Save permissions”.",
+    "error": {
+      "save": "The permissions could not be saved. Try again later.",
+      "limit": "There are more than Tayzu allows: 20 teams and 50 people in each list, and 50 lists of properties and relations.",
+      "conflict": "Somebody else saved other permissions. Nothing was overwritten.",
+      "load": "Load the new permissions",
+      "validation": "Tayzu does not accept these permissions: a team, a person or a property may not be there any more."
+    },
+    "check": {
+      "title": "Check a person",
+      "hint": "What they could do with what is on this page, even if it is not saved.",
+      "person": "Person",
+      "entity": "Entity",
+      "noPerson": "Nobody chosen",
+      "noEntity": "Any one that nobody owns",
+      "choosePerson": "Choose person",
+      "chooseEntity": "Choose entity",
+      "clearEntity": "No entity",
+      "run": "Check",
+      "running": "Checking…",
+      "result": "What {{name}} can do",
+      "yes": "Yes",
+      "no": "No",
+      "disabled": "This person is disabled, so they can do nothing.",
+      "notFound": "The person or the entity is not there any more.",
+      "error": "The check did not work. Try again later.",
+      "field": "Change {{title}}",
+      "why": {
+        "admin": "they are an administrator",
+        "moderator": "they moderate this blueprint",
+        "member_role": "any member is in the list",
+        "team": "a team of theirs is in the list",
+        "person": "they are in the list",
+        "owning_team": "they belong to the team that owns it",
+        "general": "by the general rule",
+        "creator": "they created it",
+        "locked": "the entity is locked",
+        "not_listed": "they are not in the list",
+        "disabled": "they are disabled"
+      }
+    }
   }
 }

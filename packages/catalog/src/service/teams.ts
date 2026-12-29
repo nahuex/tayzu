@@ -19,6 +19,7 @@ import { CatalogError, isCatalogError } from '../domain/errors.js';
 import {
   ENTITY_IDENTIFIER_PATTERN,
   TEAM_BLUEPRINT_IDENTIFIER,
+  USER_BLUEPRINT_IDENTIFIER,
   guardIdentifier,
 } from '../domain/identifiers.js';
 import { defaultCatalogLimits, type CatalogLimits } from '../domain/limits.js';
@@ -66,8 +67,6 @@ export interface TeamService {
   ) => Promise<TeamMembershipOutput>;
   readonly delete: (rawContext: unknown, input: DeleteTeamInput) => Promise<DeleteTeamOutput>;
 }
-
-const USER_BLUEPRINT_IDENTIFIER = '_user';
 
 const TEAM_IDENTIFIER_ATTRIBUTE = 'tayzu.catalog.team.identifier';
 

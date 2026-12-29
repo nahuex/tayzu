@@ -244,7 +244,7 @@ describe('the ways to the editor', () => {
 });
 
 describe('the editor', () => {
-  it('has the titles above, and five tabs', async () => {
+  it('has the titles above, and six tabs', async () => {
     await openEditor(OF_SERVICE);
 
     expect(main().getByRole('heading', { level: 1, name: 'Service' })).toBeVisible();
@@ -256,7 +256,7 @@ describe('the editor', () => {
       main()
         .getAllByRole('tab')
         .map(({ textContent }) => textContent),
-    ).toEqual(['Properties', 'Relations', 'Worked out by Tayzu', 'Status', 'JSON']);
+    ).toEqual(['Properties', 'Relations', 'Worked out by Tayzu', 'Status', 'JSON', 'Permissions']);
     expect(rows()).toEqual(['Tier', 'Docs']);
   });
 

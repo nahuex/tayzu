@@ -38,6 +38,7 @@ export type CatalogPurgeTable =
   | 'catalog_entity'
   | 'catalog_relation_definition'
   | 'catalog_blueprint_layout'
+  | 'catalog_blueprint_permissions'
   | 'catalog_saved_view'
   | 'catalog_scorecard'
   | 'catalog_scorecard_group'
@@ -143,6 +144,10 @@ const CATALOG_DELETES: readonly { readonly table: CatalogPurgeTable; readonly sq
   {
     table: 'catalog_blueprint_layout',
     sql: 'delete from catalog_blueprint_layout where tenant_id = $1',
+  },
+  {
+    table: 'catalog_blueprint_permissions',
+    sql: 'delete from catalog_blueprint_permissions where tenant_id = $1',
   },
   { table: 'catalog_saved_view', sql: 'delete from catalog_saved_view where tenant_id = $1' },
   { table: 'catalog_scorecard', sql: 'delete from catalog_scorecard where tenant_id = $1' },

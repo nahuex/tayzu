@@ -200,6 +200,7 @@ describe('the workflows', () => {
       management: {
         version: 1,
         triggerTypes: expect.arrayContaining(['manual', 'event', 'schedule']) as string[],
+        writesTo: ['service'],
         createdAt,
         updatedAt,
         lastProblem: null,
@@ -211,6 +212,23 @@ describe('the workflows', () => {
 
     const one = await world.workflows.list(admin, { workflow: WORKFLOW });
     expect(one).toEqual({ items: [items[1]] });
+  });
+
+  it('tells an administrator the blueprints that each one writes to, each once', async () => {
+    const plain = simple('writes');
+    const writers = ['service', 'deployment', 'service'].map((blueprintIdentifier, index) => ({
+      identifier: `write-${String(index)}`,
+      config: { type: 'UPSERT_ENTITY', blueprintIdentifier, mapping: { identifier: 'api' } },
+    }));
+    const writes = { ...plain, nodes: [...(plain['nodes'] as readonly Json[]), ...writers] };
+    const tenantId = await tenantWith(simple('closed'), writes);
+
+    const { items } = await world.workflows.list(person(tenantId), {});
+
+    expect(items.map(({ identifier, management }) => [identifier, management])).toEqual([
+      ['closed', expect.objectContaining({ writesTo: [] })],
+      ['writes', expect.objectContaining({ writesTo: ['deployment', 'service'] })],
+    ]);
   });
 
   it('gives an administrator the definition as it was saved, and every form of it', async () => {

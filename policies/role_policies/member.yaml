@@ -11,9 +11,10 @@
 #
 # `delete` is on the `catalog_entity` ceiling so that the Moderator grant
 # ("every entity-level action", spec "Moderator grant") and the attribute rule
-# "member deletes an entity they created" (task 8.6) can reach it. No other
-# resource-policy rule gives a plain member `delete`; moderator_test.yaml,
-# role_policies_test.yaml and dynamic_abac_test.yaml assert that.
+# "member deletes an entity they created" (task 8.6) can reach it. Besides them,
+# only a list of the blueprint (014 design D1) gives a plain member `delete`;
+# moderator_test.yaml, role_policies_test.yaml, dynamic_abac_test.yaml and
+# catalog_entity_lists_test.yaml assert that.
 #
 # `user` and `team`: members may only view and list them (Checkpoint 3, Q3a).
 # Everything else on those kinds stays admin-only.
@@ -43,8 +44,10 @@ apiVersion: api.cerbos.dev/v1
 rolePolicy:
   role: member
   rules:
+    # `set_value`: 014 task 3.1 (design D3). catalog_entity.yaml gives it to a plain
+    # member only by the list of the property.
     - resource: catalog_entity
-      allowActions: [view, list, create, update, delete]
+      allowActions: [view, list, create, update, delete, set_value]
     - resource: catalog_blueprint
       allowActions: [view, list]
     - resource: team
