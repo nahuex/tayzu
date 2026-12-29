@@ -26,7 +26,7 @@ import { areCanonicallyEqual } from '../domain/canonical.js';
 import type { ActorType, CatalogContext, Principal } from '../domain/context.js';
 import { assertEntitySpecSize, assertEntityStatusSize } from '../domain/entity-limits.js';
 import { AuthorizationError, CatalogError, isCatalogError } from '../domain/errors.js';
-import { parseEntityIdentifier } from '../domain/identifiers.js';
+import { OWNER_TEAM_RELATION, parseEntityIdentifier } from '../domain/identifiers.js';
 import { defaultCatalogLimits, type CatalogLimits } from '../domain/limits.js';
 import {
   assertCursorLength,
@@ -57,6 +57,7 @@ import {
   findEntityIdsByIdentifiers,
   insertEntityRelationEdges,
   insertEntityRow,
+  lockReferrers,
   selectBackwardRelatedPage,
   selectBlueprintIdentifierById,
   selectDistinctStatusReferrerIds,
@@ -74,25 +75,35 @@ import {
 } from '../persistence/entities-repository.js';
 import { selectIgnoredTimers } from '../persistence/timers-repository.js';
 import { entityMutationsCounter, logger, tracer } from '../telemetry/instruments.js';
-import {
-  MAX_RESOURCES_PER_CHECK,
-  RESOURCE_KINDS,
-  redactUnreadable,
-  type CerbosClient,
-} from '@tayzu/authz';
+import { RESOURCE_KINDS, redactUnreadable, type CerbosClient } from '@tayzu/authz';
 import { withTenantTransaction } from '@tayzu/db';
 import {
   assertAuthorizedStateUnchanged,
+  type EntityAuthzAttributes,
   type EntityOwnershipOptions,
   loadEntityAuthzAttributes,
   loadEntityAuthzAttributesByIds,
   newEntityAuthzAttributes,
 } from './entity-authz-attributes.js';
+import { callerMayEach } from './caller-may.js';
 import {
   type CompareEntitiesInput,
   type CompareEntitiesOutput,
   defineEntityCompare,
 } from './entity-compare.js';
+import {
+  askToCreate,
+  askToDelete,
+  askToUpdate,
+  changedNames,
+  decide,
+  decidesAfterLocks,
+  type EntityLists,
+  entityCheck,
+  findEntityLists,
+  GENERAL_RULE,
+  loadEntityLists,
+} from './entity-permissions.js';
 import {
   type ComputedValuesInput,
   type ComputedValuesOutput,
@@ -118,9 +129,10 @@ import {
   type QueryEntitiesInput,
 } from './entity-query.js';
 import {
+  type AuthorizationDeclaration,
   type CatalogOperationHandler,
+  type CatalogOperationHandlerParams,
   PLAN_AUTHORIZED,
-  buildCheckRequest,
   defineCatalogOperation,
   inputString,
   maskUserIdentifier,
@@ -765,10 +777,10 @@ async function throwReferenceViolation(
 }
 
 /**
- * design Q65: whether the caller may `update` every referrer, each judged on its own stored
- * attributes. One that cannot be loaded is a deny (fail closed). The checks go in batches,
- * because the deleted entity is locked meanwhile. Only "all of them" is asked, so a shared
- * identifier across blueprints never confuses the decisions.
+ * design Q65, 014 design D2: whether the caller may take the entity out of every referrer, each
+ * judged on its own stored attributes and on the list of each relation that points to it. The
+ * referrers are locked first, so nobody changes them in between. One that cannot be loaded is a deny
+ * (fail closed). The checks go in batches, because all of it is locked meanwhile.
  */
 async function mayUpdateReferrers(
   authz: CerbosClient,
@@ -777,38 +789,33 @@ async function mayUpdateReferrers(
   referrers: readonly SpecReferrerRow[],
   ownership: EntityOwnershipOptions | undefined,
 ): Promise<boolean> {
-  const stored = await loadEntityAuthzAttributesByIds({
+  const entityIds = [...new Set(referrers.map((referrer) => referrer.source_entity_id))];
+  await lockReferrers(drizzle(client), ctx.tenantId, entityIds);
+  const stored = await loadEntityAuthzAttributesByIds({ ctx, client, entityIds, ownership });
+  const listsOf = await loadEntityLists(
     ctx,
     client,
-    entityIds: referrers.map((referrer) => referrer.source_entity_id),
-    ownership,
-  });
-  const requests: ReturnType<typeof buildCheckRequest>[] = [];
+    referrers.map((referrer) => referrer.source_blueprint_identifier),
+  );
+  const checks: AuthorizationDeclaration[] = [];
   for (const referrer of referrers) {
     const attributes = stored.get(referrer.source_entity_id);
     if (attributes === undefined) return false;
-    const blueprint = referrer.source_blueprint_identifier;
-    requests.push(
-      buildCheckRequest(ctx, {
-        kind: RESOURCE_KINDS.catalogEntity,
-        action: 'update',
-        resourceId: maskUserIdentifier(blueprint, referrer.source_identifier),
-        attributes: { blueprintId: blueprint, ...attributes },
-      }),
+    const { relation_identifier: relation, source_blueprint_identifier: blueprint } = referrer;
+    const isOwner = relation === OWNER_TEAM_RELATION;
+    const questions = askToUpdate(
+      { blueprint, identifier: referrer.source_identifier },
+      attributes,
+      listsOf(blueprint),
+      {
+        changed: { scope: 'spec', relations: [relation] },
+        // It is left without one, and then a member can make it theirs.
+        newOwner: isOwner ? { tenantId: ctx.tenantId, createdBy: ctx.actor.id } : undefined,
+      },
     );
+    checks.push(...questions.map(({ declaration }) => declaration));
   }
-  for (let start = 0; start < requests.length; start += MAX_RESOURCES_PER_CHECK) {
-    const batch = requests.slice(start, start + MAX_RESOURCES_PER_CHECK);
-    const [first] = batch;
-    if (first === undefined || first.principal.roles.length === 0) return false;
-    const { results } = await authz.checkResources({
-      principal: first.principal,
-      resources: batch.flatMap((request) => request.resources),
-    });
-    const allowed = results.filter((result) => result.isAllowed('update') === true);
-    if (allowed.length !== batch.length) return false;
-  }
-  return true;
+  return (await callerMayEach(authz, ctx, checks)).every((allowed) => allowed);
 }
 
 interface BumpReferrerOptions {
@@ -893,6 +900,55 @@ interface EntityWriteDependencies {
   readonly recheck?: boolean;
 }
 
+/**
+ * After the locks of a write (014 design D3): the lists to decide with, when the blueprint has
+ * permissions, or `undefined` when what was authorized before is still so.
+ */
+async function listsToDecide(
+  {
+    ctx,
+    client,
+    input,
+    authorizedAttributes,
+    decision,
+  }: CatalogOperationHandlerParams<{ readonly blueprint: string }>,
+  { isNew = false, ownership }: Pick<EntityWriteDependencies, 'ownership'> & { isNew?: boolean },
+): Promise<EntityLists | undefined> {
+  const lists = await findEntityLists(ctx, client, input.blueprint);
+  if (lists !== undefined) return lists;
+  // Its permissions were there before the locks, and are not: the blueprint is another one.
+  if (decision.isPending) throw new AuthorizationError();
+  if (!isNew) {
+    await assertAuthorizedStateUnchanged({
+      ctx,
+      client,
+      input,
+      authorized: authorizedAttributes,
+      ownership,
+    });
+  }
+  return undefined;
+}
+
+/**
+ * What the entity would be with the owner that `input` gives it, or `undefined` when it keeps the
+ * one it has.
+ */
+function withNewOwner(
+  input: unknown,
+  stored: NonNullable<AuthorizationDeclaration['attributes']>,
+  next: EntityAuthzAttributes,
+): EntityAuthzAttributes | undefined {
+  const replaces = (input as { mode?: unknown }).mode === 'replace';
+  // Task 13.6b (002 VCDM M15): a replace that omits `ownerTeam` would silently release
+  // ownership, so it is refused; naming a team (or `merge`) is the way to change it.
+  if (replaces && stored['ownerTeam'] !== undefined && next['ownerTeam'] === undefined) {
+    throw new AuthorizationError();
+  }
+  if (next['ownerTeam'] === undefined && !replaces) return undefined;
+  return next['ownerTeam'] === stored['ownerTeam'] ? undefined : next;
+}
+
 /** The body of `entity.upsert`, in the transaction that it receives. */
 export function upsertEntityHandler({
   limits,
@@ -903,7 +959,8 @@ export function upsertEntityHandler({
   UpsertEntityInput,
   InternalUpsertOutput
 > {
-  return async ({ ctx, client, input: rawInput, authorizedAttributes }) => {
+  return async (params) => {
+    const { ctx, client, input: rawInput, authorizedAttributes, decision } = params;
     const input = parseSafeEntityInput(rawInput, limits) as UpsertEntityInput;
     const tx = drizzle(client);
     trace.getActiveSpan()?.setAttribute(BLUEPRINT_IDENTIFIER_ATTRIBUTE, input.blueprint);
@@ -927,15 +984,7 @@ export function upsertEntityHandler({
     if (mustExist && (!currentRow || authorizedAttributes === undefined)) {
       throw new CatalogError('CATALOG_NOT_FOUND', 'Entity not found');
     }
-    if (recheck) {
-      await assertAuthorizedStateUnchanged({
-        ctx,
-        client,
-        input: rawInput,
-        authorized: authorizedAttributes,
-        ownership,
-      });
-    }
+    const lists = recheck ? await listsToDecide(params, { ownership }) : undefined;
 
     if (
       currentRow &&
@@ -1000,6 +1049,44 @@ export function upsertEntityHandler({
     }
 
     const now = new Date();
+    const titleIconUnchanged =
+      currentRow !== undefined &&
+      title === currentRow.title &&
+      (icon ?? null) === (currentRow.icon ?? null);
+
+    if (lists !== undefined) {
+      const entity = { blueprint: input.blueprint, identifier };
+      const next = await newEntityAuthzAttributes({
+        ctx,
+        input,
+        ownership,
+        withClient: (read) => read(client),
+      });
+      const stored =
+        currentRow && (await loadEntityAuthzAttributes({ ctx, client, input: entity, ownership }));
+      await decide(
+        decision,
+        currentRow === undefined || stored === undefined
+          ? askToCreate(entity, next, lists, input.spec)
+          : askToUpdate(entity, stored, lists, {
+              changed: {
+                scope: 'spec',
+                properties: changedNames(
+                  currentRow.spec_properties as Record<string, unknown>,
+                  validatedProperties,
+                  input.spec?.properties,
+                ),
+                relations: changedNames(
+                  currentSpecRelations,
+                  relationValues,
+                  input.spec?.relations,
+                ),
+              },
+              changesTitle: !titleIconUnchanged,
+              newOwner: withNewOwner(input, stored, next),
+            }),
+      );
+    }
 
     if (currentRow) {
       const propertiesUnchanged = areCanonicallyEqual(
@@ -1007,8 +1094,6 @@ export function upsertEntityHandler({
         currentRow.spec_properties,
       );
       const relationsUnchanged = areCanonicallyEqual(relationValues, currentSpecRelations);
-      const titleIconUnchanged =
-        title === currentRow.title && (icon ?? null) === (currentRow.icon ?? null);
 
       if (propertiesUnchanged && relationsUnchanged && titleIconUnchanged) {
         const output: UpsertEntityOutput = {
@@ -1195,7 +1280,8 @@ export function deleteEntityHandler({
   Pick<InternalEntityServiceOptions, 'deletion'> & {
     readonly authz: CerbosClient;
   }): CatalogOperationHandler<DeleteEntityInput, { readonly detached: number }> {
-  return async ({ ctx, client, input, authorizedAttributes }) => {
+  return async (params) => {
+    const { ctx, client, input, decision } = params;
     const tx = drizzle(client);
     trace.getActiveSpan()?.setAttribute(BLUEPRINT_IDENTIFIER_ATTRIBUTE, input.blueprint);
     trace
@@ -1216,14 +1302,10 @@ export function deleteEntityHandler({
     const row = await selectEntityRow(tx, ctx.tenantId, blueprintRow.id, input.identifier, {
       forUpdate: true,
     });
-    if (recheck) {
-      await assertAuthorizedStateUnchanged({
-        ctx,
-        client,
-        input,
-        authorized: authorizedAttributes,
-        ownership,
-      });
+    const lists = recheck ? await listsToDecide(params, { ownership }) : undefined;
+    if (lists !== undefined) {
+      const stored = await loadEntityAuthzAttributes({ ctx, client, input, ownership });
+      await decide(decision, askToDelete(input, stored ?? {}, lists));
     }
     if (!row) throw new CatalogError('CATALOG_NOT_FOUND', 'Entity not found');
     if (input.expectedVersion !== undefined && input.expectedVersion !== row.version) {
@@ -1269,7 +1351,7 @@ export function deleteEntityHandler({
     }
 
     // Q65: every referrer must be updatable by the caller before any edge is detached.
-    if (!(await mayUpdateReferrers(authz, ctx, client, [...referrersById.values()], ownership))) {
+    if (!(await mayUpdateReferrers(authz, ctx, client, specReferrers, ownership))) {
       return refuse('Entity is still referenced');
     }
 
@@ -1365,6 +1447,12 @@ export function createInternalEntityService(
       withClient: (read) => withTenantTransaction(pool, ctx, read),
     });
 
+  /** Of the input that nobody checked yet. */
+  const entityOf = (input: unknown) => ({
+    blueprint: inputString(input, 'blueprint'),
+    identifier: inputString(input, 'identifier'),
+  });
+
   const create = defineCatalogOperation<CreateEntityInput, EntityOutput>({
     name: 'entity.create',
     pool,
@@ -1372,16 +1460,10 @@ export function createInternalEntityService(
     ...(deadlockIsConflict && { mapError: deadlockAsConflict }),
     loadAttributes: ({ ctx, client, input }) =>
       newEntityAuthzAttributes({ ctx, input, ownership, withClient: (read) => read(client) }),
-    authorization: ({ input }) => ({
-      kind: RESOURCE_KINDS.catalogEntity,
-      action: 'create',
-      resourceId: maskUserIdentifier(
-        inputString(input, 'blueprint'),
-        inputString(input, 'identifier'),
-      ),
-      attributes: { blueprintId: inputString(input, 'blueprint') },
-    }),
-    handler: async ({ ctx, client, input: rawInput }) => {
+    authorization: ({ input }) => entityCheck(entityOf(input), 'create', GENERAL_RULE),
+    decidesInside: decidesAfterLocks,
+    handler: async (params) => {
+      const { ctx, client, input: rawInput, decision } = params;
       const input = parseSafeEntityInput(rawInput, limits) as CreateEntityInput;
       const tx = drizzle(client);
       trace.getActiveSpan()?.setAttribute(BLUEPRINT_IDENTIFIER_ATTRIBUTE, input.blueprint);
@@ -1398,6 +1480,18 @@ export function createInternalEntityService(
         forShare: true,
       });
       if (!blueprintRow) throw new CatalogError('CATALOG_NOT_FOUND', 'Blueprint not found');
+
+      const lists = await listsToDecide(params, { isNew: true, ownership });
+      if (lists !== undefined) {
+        const next = await newEntityAuthzAttributes({
+          ctx,
+          input,
+          ownership,
+          withClient: (read) => read(client),
+        });
+        const entity = { blueprint: input.blueprint, identifier };
+        await decide(decision, askToCreate(entity, next, lists, input.spec));
+      }
 
       const relationDefs = await loadEntityRelationDefinitions(tx, ctx.tenantId, blueprintRow.id);
 
@@ -1520,49 +1614,21 @@ export function createInternalEntityService(
     ...(deadlockIsConflict && { mapError: deadlockAsConflict }),
     loadAttributes: loadEntityAttributes,
     ...(!upsertMustExist && {
-      authorizationWhenMissing: async ({ ctx, input }) => ({
-        kind: RESOURCE_KINDS.catalogEntity,
-        action: 'create',
-        resourceId: maskUserIdentifier(
-          inputString(input, 'blueprint'),
-          inputString(input, 'identifier'),
+      authorizationWhenMissing: async ({ ctx, input }) =>
+        entityCheck(
+          entityOf(input),
+          'create',
+          await upsertedEntityAttributes(ctx, input),
+          GENERAL_RULE,
         ),
-        attributes: {
-          blueprintId: inputString(input, 'blueprint'),
-          ...(await upsertedEntityAttributes(ctx, input)),
-        },
-      }),
     }),
     // Design Q63: handing an entity to another team also needs `create` for it.
     additionalAuthorization: async ({ ctx, input, stored }) => {
-      const next = await upsertedEntityAttributes(ctx, input);
-      const replaces = (input as { mode?: unknown }).mode === 'replace';
-      // Task 13.6b (002 VCDM M15): a replace that omits `ownerTeam` would silently release
-      // ownership, so it is refused; naming a team (or `merge`) is the way to change it.
-      if (replaces && stored['ownerTeam'] !== undefined && next['ownerTeam'] === undefined) {
-        throw new AuthorizationError();
-      }
-      if (next['ownerTeam'] === undefined && !replaces) return undefined;
-      if (next['ownerTeam'] === stored['ownerTeam']) return undefined;
-      return {
-        kind: RESOURCE_KINDS.catalogEntity,
-        action: 'create',
-        resourceId: maskUserIdentifier(
-          inputString(input, 'blueprint'),
-          inputString(input, 'identifier'),
-        ),
-        attributes: { blueprintId: inputString(input, 'blueprint'), ...next },
-      };
+      const next = withNewOwner(input, stored, await upsertedEntityAttributes(ctx, input));
+      return next && entityCheck(entityOf(input), 'create', next, GENERAL_RULE);
     },
-    authorization: ({ input }) => ({
-      kind: RESOURCE_KINDS.catalogEntity,
-      action: 'update',
-      resourceId: maskUserIdentifier(
-        inputString(input, 'blueprint'),
-        inputString(input, 'identifier'),
-      ),
-      attributes: { blueprintId: inputString(input, 'blueprint') },
-    }),
+    authorization: ({ input }) => entityCheck(entityOf(input), 'update', GENERAL_RULE),
+    decidesInside: decidesAfterLocks,
     handler: upsertEntityHandler({ limits, ownership, mustExist: upsertMustExist }),
   });
 
@@ -1571,16 +1637,10 @@ export function createInternalEntityService(
     pool,
     authz,
     loadAttributes: loadEntityAttributes,
-    authorization: ({ input }) => ({
-      kind: RESOURCE_KINDS.catalogEntity,
-      action: 'update',
-      resourceId: maskUserIdentifier(
-        inputString(input, 'blueprint'),
-        inputString(input, 'identifier'),
-      ),
-      attributes: { blueprintId: inputString(input, 'blueprint') },
-    }),
-    handler: async ({ ctx, client, input: rawInput }) => {
+    authorization: ({ input }) => entityCheck(entityOf(input), 'update', GENERAL_RULE),
+    decidesInside: decidesAfterLocks,
+    handler: async (params) => {
+      const { ctx, client, input: rawInput, decision } = params;
       const input = parseSafeEntityInput(rawInput, limits) as WriteEntityStatusInput;
       const tx = drizzle(client);
       trace.getActiveSpan()?.setAttribute(BLUEPRINT_IDENTIFIER_ATTRIBUTE, input.blueprint);
@@ -1657,6 +1717,16 @@ export function createInternalEntityService(
       );
       if (totalTargets > 0) {
         trace.getActiveSpan()?.setAttribute('tayzu.catalog.relation.target.count', totalTargets);
+      }
+
+      const lists = await listsToDecide(params, { ownership });
+      if (lists !== undefined) {
+        const entity = { blueprint: input.blueprint, identifier };
+        const stored = await loadEntityAuthzAttributes({ ctx, client, input: entity, ownership });
+        const bags = await loadEntityRelationBags(tx, ctx.tenantId, currentRow.id, relationDefs);
+        const relations = changedNames(bags.status, statusRelationValues, input.relations);
+        const changed = { scope: 'status', relations } as const;
+        await decide(decision, askToUpdate(entity, stored ?? {}, lists, { changed }));
       }
 
       const now = new Date();
@@ -1807,15 +1877,8 @@ export function createInternalEntityService(
     authz,
     ...(deadlockIsConflict && { mapError: deadlockAsConflict }),
     loadAttributes: loadEntityAttributes,
-    authorization: ({ input }) => ({
-      kind: RESOURCE_KINDS.catalogEntity,
-      action: 'delete',
-      resourceId: maskUserIdentifier(
-        inputString(input, 'blueprint'),
-        inputString(input, 'identifier'),
-      ),
-      attributes: { blueprintId: inputString(input, 'blueprint') },
-    }),
+    authorization: ({ input }) => entityCheck(entityOf(input), 'delete', GENERAL_RULE),
+    decidesInside: decidesAfterLocks,
     handler: deleteEntityHandler({ authz, limits, ownership, deletion }),
   });
 

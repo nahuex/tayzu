@@ -6,6 +6,7 @@ import type { CerbosClient } from '@tayzu/authz';
 import type { Pool } from 'pg';
 
 import { createAppearanceService } from '../appearance.js';
+import { createBlueprintPermissionsService } from '../blueprint-permissions.js';
 import { createLayoutService } from '../layouts.js';
 import { createRuleDeadlineService } from '../rule-deadline-reads.js';
 import { createRuleExceptionService } from '../rule-exceptions.js';
@@ -19,6 +20,10 @@ export function customizationServices(options: {
   readonly authz: CerbosClient;
 }) {
   return {
+    blueprintPermissions: createBlueprintPermissionsService({
+      ...options,
+      readCaller: () => Promise.resolve(undefined),
+    }),
     layouts: createLayoutService(options),
     views: createSavedViewService(options),
     appearance: createAppearanceService(options),

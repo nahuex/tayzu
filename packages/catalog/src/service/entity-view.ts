@@ -2,6 +2,7 @@
 import { RESOURCE_KINDS } from '@tayzu/authz';
 
 import { loadEntityAuthzAttributes } from './entity-authz-attributes.js';
+import { GENERAL_RULE, loadEntityLists } from './entity-permissions.js';
 import {
   type AuthorizationDeclaration,
   type DefineCatalogOperationOptions,
@@ -17,6 +18,20 @@ export interface EntityInput {
 type LoadAttributes = NonNullable<
   DefineCatalogOperationOptions<EntityInput, unknown>['loadAttributes']
 >;
+
+/** The check of one that needs to change it, with the list of `update` of its blueprint (014 design D3). */
+export const entityUpdateCheck = {
+  loadAttributes: (async (params) => {
+    const { ctx, client, input } = params;
+    const stored = await entityViewCheck.loadAttributes(params);
+    const listsOf = await loadEntityLists(ctx, client, [inputString(input, 'blueprint')]);
+    return stored && { ...stored, ...listsOf(input.blueprint).ofAction('update') };
+  }) satisfies LoadAttributes,
+  authorization: (params: { readonly input: EntityInput }): AuthorizationDeclaration => {
+    const view = entityViewCheck.authorization(params);
+    return { ...view, action: 'update', attributes: { ...view.attributes, ...GENERAL_RULE } };
+  },
+};
 
 export const entityViewCheck = {
   loadAttributes: (({ ctx, client, input: { blueprint, entity: identifier } }) =>

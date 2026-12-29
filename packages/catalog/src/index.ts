@@ -10,6 +10,11 @@ export {
   type CreateBlueprintInput,
 } from './service/blueprints.js';
 export { createEntityService, type EntityService } from './service/entities.js';
+export {
+  createBlueprintPermissionsService,
+  type BlueprintPermissionsService,
+} from './service/blueprint-permissions.js';
+export type { Caller, ReadCaller } from './service/blueprint-permissions-explain.js';
 export { createLayoutService, type LayoutService } from './service/layouts.js';
 export { createQueryPlaces } from './service/query-places.js';
 export { createScorecardService, type ScorecardService } from './service/scorecards.js';

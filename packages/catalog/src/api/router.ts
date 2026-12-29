@@ -22,6 +22,7 @@ import { implement } from '@orpc/server';
 import type { AppearanceService } from '../service/appearance.js';
 import type { BlueprintService } from '../service/blueprints.js';
 import type { EntityService } from '../service/entities.js';
+import type { BlueprintPermissionsService } from '../service/blueprint-permissions.js';
 import type { LayoutService } from '../service/layouts.js';
 import type { SavedViewService } from '../service/saved-views.js';
 import type { RuleDeadlineService } from '../service/rule-deadline-reads.js';
@@ -35,6 +36,7 @@ import { withApiErrors as run } from './errors.js';
 export interface CatalogRouterServices {
   readonly blueprints: BlueprintService;
   readonly entities: EntityService;
+  readonly blueprintPermissions: BlueprintPermissionsService;
   readonly layouts: LayoutService;
   readonly views: SavedViewService;
   readonly appearance: AppearanceService;
@@ -151,6 +153,17 @@ export function createCatalogRouter(services: CatalogRouterServices) {
     search: {
       entities: os.search.entities.handler(({ context, input }) =>
         run(() => services.entities.search(context, input)),
+      ),
+    },
+    blueprintPermissions: {
+      get: os.blueprintPermissions.get.handler(({ context, input }) =>
+        run(() => services.blueprintPermissions.get(context, input)),
+      ),
+      set: os.blueprintPermissions.set.handler(({ context, input }) =>
+        run(() => services.blueprintPermissions.set(context, input)),
+      ),
+      explain: os.blueprintPermissions.explain.handler(({ context, input }) =>
+        run(() => services.blueprintPermissions.explain(context, input)),
       ),
     },
     layouts: {

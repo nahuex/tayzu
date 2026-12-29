@@ -30,6 +30,9 @@ export const OWNER_TEAM_RELATION = 'ownerTeam';
 /** The blueprint of the teams, the only target `ownerTeam` may have. */
 export const TEAM_BLUEPRINT_IDENTIFIER = '_team';
 
+/** The people and the service accounts of an organization. */
+export const USER_BLUEPRINT_IDENTIFIER = '_user';
+
 /** The fixed value a guarded identifier is replaced with (048 design D10, Q32). */
 export const GUARDED_IDENTIFIER_PLACEHOLDER = '_';
 

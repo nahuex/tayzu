@@ -61,7 +61,7 @@ import {
   loadEntityAuthzAttributes,
 } from './entity-authz-attributes.js';
 import { planEntityList } from './entity-list-plan.js';
-import { entityViewCheck } from './entity-view.js';
+import { entityUpdateCheck, entityViewCheck } from './entity-view.js';
 import { loadFilterBlueprint } from './filter-blueprints.js';
 import {
   type AuthorizationDeclaration,
@@ -387,11 +387,7 @@ export function createRuleExceptionService({
     name: 'rule_exception.ask',
     pool,
     authz,
-    loadAttributes: entityViewCheck.loadAttributes,
-    authorization: ({ input }) => ({
-      ...entityViewCheck.authorization({ input }),
-      action: 'update',
-    }),
+    ...entityUpdateCheck,
     validateInput: (input) => {
       parseExceptionRequest(input);
     },

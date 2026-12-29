@@ -116,6 +116,11 @@ export interface AuthRepository {
     userId: string,
     db?: Pick<Pool, 'query'>,
   ) => Promise<MemberRead | undefined>;
+  /** The member with this (canonical) email, and whether they are disabled everywhere. */
+  memberByEmail: (
+    tenantId: string,
+    email: string,
+  ) => Promise<{ userId: string; role: string; banned: boolean } | undefined>;
   userInTenant: (tenantId: string, userId: string) => Promise<UserRead | undefined>;
   sessionsOf: (tenantId: string, userId: string) => Promise<SessionRead[]>;
   /** Deletes one membership of the tenant; true when a row went. */
@@ -464,6 +469,17 @@ export function createAuthRepository(authPool: Pool): AuthRepository {
       );
       const row = result.rows[0];
       return row === undefined ? undefined : toMember(row);
+    },
+
+    async memberByEmail(tenantId, email) {
+      requireTenant(tenantId);
+      const { rows } = await authPool.query<{ userId: string; role: string; banned: boolean }>(
+        `select m.user_id as "userId", m.role, coalesce(u.banned, false) as banned
+         from auth.member m join auth."user" u on u.id = m.user_id
+         where m.organization_id = $1 and u.email = $2`,
+        [tenantId, email],
+      );
+      return rows[0];
     },
 
     async userInTenant(tenantId, userId) {

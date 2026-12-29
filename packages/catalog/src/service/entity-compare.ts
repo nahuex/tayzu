@@ -2,7 +2,7 @@
  * Which entities a write would leave as they are (056 design D1), for a sync that reads a whole
  * page. It writes nothing. Whatever it does not say to be unchanged, `writeEntity` decides.
  */
-import { RESOURCE_KINDS, type CerbosClient } from '@tayzu/authz';
+import type { CerbosClient } from '@tayzu/authz';
 import { withTenantTransaction } from '@tayzu/db';
 import { trace } from '@opentelemetry/api';
 import { drizzle } from 'drizzle-orm/node-postgres';
@@ -29,12 +29,13 @@ import {
   type EntityOwnershipOptions,
   loadEntityAuthzAttributesByIds,
 } from './entity-authz-attributes.js';
+import { entityCheck, type EntityLists, loadEntityLists } from './entity-permissions.js';
 import {
   type LoadedRelationDefinitions,
   loadEntityRelationDefinitions,
   loadSpecRelationsByIds,
 } from './entity-page.js';
-import { CHECKED_INSIDE, defineCatalogOperation, maskUserIdentifier } from './pipeline.js';
+import { CHECKED_INSIDE, defineCatalogOperation } from './pipeline.js';
 import { getCachedSpecValidator } from './schema-validator-cache.js';
 import type { EntityRef, EntityToWrite } from './write-entity.js';
 
@@ -64,6 +65,7 @@ interface StoredEntity {
   readonly row: EntityRow;
   readonly relations: Record<string, string | string[]>;
   readonly attributes: EntityAuthzAttributes;
+  readonly lists: EntityLists;
 }
 
 const UNKNOWN: CompareResult = { outcome: 'unknown' };
@@ -95,6 +97,11 @@ async function readStored(
 ): Promise<ReadonlyMap<string, StoredEntity>> {
   const tx = drizzle(client);
   const stored = new Map<string, StoredEntity>();
+  const listsOf = await loadEntityLists(
+    ctx,
+    client,
+    entities.map(({ blueprint }) => blueprint),
+  );
   for (const name of new Set(entities.map(({ blueprint }) => blueprint))) {
     const blueprint = await selectBlueprintRow(tx, ctx.tenantId, name);
     if (!blueprint) continue;
@@ -118,6 +125,7 @@ async function readStored(
         row,
         relations: relations.get(row.id) ?? {},
         attributes: ofRow,
+        lists: listsOf(name),
       });
     }
   }
@@ -212,13 +220,11 @@ export function defineEntityCompare({
       const answers = await callerMayEach(
         authz,
         ctx,
-        ['view', 'update'].flatMap((action) =>
-          equal.map(({ entity: { blueprint, identifier }, found }) => ({
-            kind: RESOURCE_KINDS.catalogEntity,
-            action,
-            resourceId: maskUserIdentifier(blueprint, identifier),
-            attributes: { ...found.attributes, blueprintId: blueprint },
-          })),
+        (['view', 'update'] as const).flatMap((action) =>
+          equal.map(({ entity, found: { attributes, lists } }) =>
+            // A write that changes nothing asks for the whole entity.
+            entityCheck(entity, action, attributes, lists.ofAction('update')),
+          ),
         ),
       );
       const unchanged = new Map(

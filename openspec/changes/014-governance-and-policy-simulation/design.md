@@ -73,10 +73,11 @@ gives the access, also for a form that is not saved.
   and the deny of a locked entity covers it.
 - **What is asked**: `update`, when something without a list changes or when nothing changes, and `set_value` for each value with a
   list that changes. There is never an empty set of questions. They go in groups of 50, and one without an answer is a "no".
-- The lists are read with the attributes of the entity. **After the write takes its lock, it works out again what changes**, and reads
-  the version of the permissions again (none is a version too). A difference is a version conflict, so nobody writes over what
-  somebody else changed in between without having the permission. To save permissions waits for the writes of that blueprint.
-  This is for registering, changing, the status and deleting.
+- **When the blueprint has lists, it is decided after the write takes its locks**, over what is stored in that moment: what changes is
+  worked out once, and nothing can happen between the decision and the write. It is the same for registering, changing, the status and
+  deleting. To save permissions takes the lock of the blueprint, so it waits for the writes that are on their way. A write that
+  waited for this decision and did not take it is undone.
+- Without lists it is decided before, as today. If the blueprint gets its first list in between, it is decided again.
 - The integrations and the workflows write as moderators of the blueprints that an administrator named for them, so the lists do not
   stop them. Who can launch a workflow is in the workflow, and the page of the permissions says it.
 - An agent and a service account pass by the same rules as a person: no code looks at the type of the actor.
@@ -97,6 +98,14 @@ gives the access, also for a form that is not saved.
   only a deny is read as the reason.
 - It is a read: no decision is recorded as denied, and the audit says who asked, about which blueprint, and the internal id of whom.
   Its requests to Cerbos have an id that starts with `explain-`, so that the log of decisions does not mix them with the real ones.
+
+- The input is `{ person, entity?, permissions? }`; without `permissions`, the saved ones, and with `null`, none. The answer is
+  `{ isActive, actions: { register, update, unregister }, properties, relations }`, each one with `allowed` and `reason`, and the last
+  two with `name`. `register` is about an entity with the same owner.
+- The reasons, as data: `admin`, `moderator`, `member_role`, `team`, `person`, `owning_team`, `general`, `creator`, `locked`, `not_listed` and
+  `disabled`. A "no" with `general` is the general rule that does not let them.
+- A service account can have several credentials, and what one of them creates is of that credential: it created the entity when any
+  of them did.
 
 ### D5. Who can
 
@@ -177,3 +186,8 @@ No name of a person, team or property is in a span or a metric.
 | Q7 | To delete a locked entity | As today, so that this change does not take a permission away without being asked (T4) |
 | Q8 | Checkpoint 3: the migration `0030` | **Approved by the human in chat** (2026-12-29) |
 | Q9 | Checkpoint 3: the policies `catalog_entity`, the role `member`, `blueprint_layout` and `saved_view` | **Approved by the human in chat** (2026-12-29) |
+| Q10 | When to decide, with lists | After the locks, and not before with a comparison later: there is one calculation of what changes, and no moment in between |
+| Q11 | Permissions that nobody can read | As a list with nobody: administrators and moderators still write, so that the syncs do not stop, and an administrator saves them again |
+| Q12 | What is left of the owner and of the `status`, with lists | As today: a `replace` without `ownerTeam` is refused, and the `status` relations that a deletion takes away need nothing |
+| Q13 | Who learns what is wrong with a write, when it is decided after the locks | Only who sees the entity: `view` is asked before |
+| Q14 | The measurement of T3 | Without lists: to compare a page of a sync goes from 25.0 to 25.7 ms (3 %), and one write from 5.9 to 6.4 ms (two short reads, 7 %; 5 % with the read that a sync does before it). With a list in each of 50 properties that change, 8.2 ms. It stays as it is |

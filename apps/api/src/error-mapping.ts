@@ -63,6 +63,14 @@ function validationError(error: ORPCError<string, unknown>): ORPCError<string, u
   });
 }
 
+/** The names of the values that somebody cannot change (014 design D2), and never the values. */
+function refusedFields(error: Error): string[] {
+  const { fields } = error as { fields?: unknown };
+  return (Array.isArray(fields) ? (fields as unknown[]) : [])
+    .filter((field): field is string => typeof field === 'string')
+    .slice(0, MAX_ISSUES);
+}
+
 export function toOrpcError(error: unknown): ORPCError<string, unknown> {
   // The SSO step-up interceptor (Q36) already built this one, carrying the
   // re-authorization URL as `data`; it holds no tenant text.
@@ -85,10 +93,12 @@ export function toOrpcError(error: unknown): ORPCError<string, unknown> {
   }
   const { issues, details } = error as { issues?: unknown; details?: unknown };
   const isCatalog = Object.hasOwn(CATALOG_ERROR_HTTP_STATUS, code);
+  const fields = code === 'AUTH_FORBIDDEN' ? refusedFields(error) : [];
   return new ORPCError(code, {
     status,
     message: error.message,
     ...(isCatalog ? { data: { issues, details } } : {}),
+    ...(fields.length > 0 && { data: { fields } }),
   });
 }
 

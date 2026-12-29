@@ -92,12 +92,15 @@ export function withIssuePaths<Result>(
  * Raised by the pipeline's authorization stage when Cerbos denies an action
  * (002 design D11). Distinct from `CatalogError` and from
  * `CATALOG_NOT_FOUND`: an in-tenant deny is visible as such. It carries no
- * message detail beyond the fixed text.
+ * message detail beyond the fixed text, and never a value.
  */
 export class AuthorizationError extends Error {
   readonly code = 'AUTH_FORBIDDEN' as const;
 
-  constructor() {
+  constructor(
+    /** The values with a list of their own that were refused (014 design D2). None: it is the whole action. */
+    readonly fields: readonly string[] = [],
+  ) {
     super('Action is not permitted');
     this.name = 'AuthorizationError';
   }

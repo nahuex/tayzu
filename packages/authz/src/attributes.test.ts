@@ -29,6 +29,11 @@ describe('CERBOS_RESOURCE_ATTRIBUTE_KEYS', () => {
         'responderType',
         'isAsker',
         'deciderType',
+        // 014 design D3.
+        'isListed',
+        'permittedRoles',
+        'permittedTeams',
+        'permitsOwner',
       ].sort(),
     );
   });

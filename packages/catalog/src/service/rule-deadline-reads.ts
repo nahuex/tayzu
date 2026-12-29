@@ -34,6 +34,7 @@ import { readBrokenRules } from './broken-rules.js';
 import { callerMay, callerMayEach } from './caller-may.js';
 import { isOwnedBySql } from './entity-authz-attributes.js';
 import { planEntityList } from './entity-list-plan.js';
+import { entityCheck, loadEntityLists } from './entity-permissions.js';
 import { type EntityInput, entityViewCheck } from './entity-view.js';
 import { defineCatalogOperation } from './pipeline.js';
 import {
@@ -163,7 +164,9 @@ export function createRuleDeadlineService({
           const isBroken = await withinTime(() =>
             readBrokenRules(tx, tenantId, blueprintRow, dated, [entity.identifier]),
           );
+          const listsOf = await loadEntityLists(ctx, client, [blueprint]);
           return {
+            lists: listsOf(blueprint),
             scorecards,
             deadlines: deadlines.filter((own) =>
               isBroken(own.scorecard_id, own.rule, entity.identifier),
@@ -173,9 +176,13 @@ export function createRuleDeadlineService({
         },
         { statementTimeoutMs },
       );
-      const update = { ...entityViewCheck.authorization({ input }), action: 'update' };
       const checks = [
-        { ...update, attributes: { ...update.attributes, ...authorizedAttributes } },
+        entityCheck(
+          { blueprint, identifier: input.entity },
+          'update',
+          { ...authorizedAttributes },
+          found.lists.ofAction('update'),
+        ),
         ...found.scorecards.map(({ identifier }) => scorecardCheck('view', blueprint, identifier)),
       ];
       const [canAsk, ...canView] = await callerMayEach(authz, ctx, checks);

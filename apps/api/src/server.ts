@@ -48,6 +48,7 @@ import type { createPool } from '@tayzu/db';
 import type { WorkflowApiKeys } from '@tayzu/workflows';
 import {
   createAppearanceService,
+  createBlueprintPermissionsService,
   createBlueprintService,
   createCatalogRouter,
   createEntityService,
@@ -79,6 +80,7 @@ import { createIdentityRouter } from './identity-router.js';
 import { createAcceptFlow } from './identity/accept-flow.js';
 import { createAcceptRateLimitPreHandler } from './identity/accept-rate-limit.js';
 import { createAuthRepository } from './identity/auth-repository.js';
+import { createReadCaller } from './identity/read-caller.js';
 import { createDbEmailCapStore } from './identity/email-cap-store.js';
 import { createEmailTenantGate } from './identity/email-tenant-gate.js';
 import { createWithUserLock } from './identity/user-lock.js';
@@ -691,9 +693,9 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     github: options.github,
   });
 
-  const { memberNames } = createAuthRepository(options.authPool);
+  const readRepository = createAuthRepository(options.authPool);
   const readNames = ({ tenantId }: { readonly tenantId: string }, ids: readonly string[]) =>
-    memberNames(tenantId, ids);
+    readRepository.memberNames(tenantId, ids);
   const workflows = createWorkflowsHost({
     pool: appPool,
     authz,
@@ -709,6 +711,11 @@ export async function createApp(options: CreateAppOptions): Promise<App> {
     ...createCatalogRouter({
       blueprints: createBlueprintService({ pool: appPool, authz }),
       entities: createEntityService({ pool: appPool, authz, query: { places: searchPlaces } }),
+      blueprintPermissions: createBlueprintPermissionsService({
+        pool: appPool,
+        authz,
+        readCaller: createReadCaller({ appPool, authRepository: readRepository }),
+      }),
       layouts: createLayoutService({ pool: appPool, authz }),
       views: createSavedViewService({ pool: appPool, authz }),
       appearance: createAppearanceService({ pool: appPool, authz }),

@@ -142,7 +142,10 @@ export function parseBlueprintPermissions(
 
 /** A list only protects what a person writes: not the status, nor what Tayzu works out. */
 export function assertPermissionFields(
-  { updateProperties, updateRelations }: BlueprintPermissions,
+  {
+    updateProperties,
+    updateRelations,
+  }: Pick<BlueprintPermissions, 'updateProperties' | 'updateRelations'>,
   { schema, relations }: Pick<ParsedBlueprintDefinition, 'schema' | 'relations'>,
 ): void {
   const has = (known: object, lists: object): boolean =>
