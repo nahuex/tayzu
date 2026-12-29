@@ -1,7 +1,7 @@
 /**
  * The fake API of `catalog-app.tsx` with workflows, their runs and their secrets, for the tests of
- * 006 tasks 11.1 to 11.5 (design D12 and D14), of 055 tasks 7.3 and 7.4 (design D8) and of 007 tasks
- * 7.2 to 7.4 (design D3 and D9).
+ * 006 tasks 11.1 to 11.5 (design D12 and D14), of 055 tasks 7.3 and 7.4 (design D8), of 007 tasks
+ * 7.2 to 7.4 (design D3 and D9) and of 010 tasks 5.1 to 5.5 (design D1, D4 to D7).
  *
  * Every answer goes through the contract, so it cannot drift. It answers as the API does: to write a
  * workflow or a secret needs a verification, and a member gets no `management` and no definition. No
@@ -20,6 +20,8 @@ type Secrets = Awaited<ReturnType<WorkflowsContractClient['workflowSecrets']['li
 type Summary = Awaited<ReturnType<Workflows['list']>>['items'][number];
 export type TriggerFixture = Summary['triggers'][number];
 export type InputFixture = TriggerFixture['inputs'][number];
+export type FormAnswer = Awaited<ReturnType<Workflows['getForm']>>;
+export type FormFieldFixture = FormAnswer['fields'][number];
 export type RunFixture = Awaited<ReturnType<Workflows['getRun']>>;
 export type NodeFixture = RunFixture['nodes'][number];
 export type LogLineFixture = Awaited<ReturnType<Workflows['listRunLogs']>>['items'][number];
@@ -69,6 +71,9 @@ export const ROUTES = {
   update: 'PUT /v1/workflows/deploy',
   delete: 'DELETE /v1/workflows/deploy',
   run: 'POST /v1/workflows/deploy/runs',
+  getForm: 'POST /v1/workflows/deploy/triggers/form/form',
+  searchServices: 'POST /v1/blueprints/service/entities/search',
+  listServices: 'GET /v1/blueprints/service/entities',
   listRuns: 'GET /v1/workflow-runs',
   getRun: 'GET /v1/workflow-runs/run-1',
   cancelRun: 'POST /v1/workflow-runs/run-1/cancellation',
@@ -108,13 +113,44 @@ export function inputFixture(
     description: null,
     required: false,
     reference: null,
+    sort: null,
     ...change,
     definition: { type: 'string', title: { en: title }, ...change.definition },
   };
 }
 
 export function triggerFixture(change: Partial<TriggerFixture> = {}): TriggerFixture {
-  return { identifier: 'form', title: null, inputs: [], ...change };
+  return {
+    identifier: 'form',
+    title: null,
+    inputs: [],
+    isLive: false,
+    steps: null,
+    offers: [],
+    isListed: true,
+    variant: 'default',
+    openText: null,
+    launchText: null,
+    ...change,
+  };
+}
+
+/** A field that can be written, unless `change` says something else. */
+export function formFieldFixture(
+  identifier: string,
+  change: Partial<FormFieldFixture> = {},
+): FormFieldFixture {
+  return {
+    identifier,
+    visible: true,
+    disabled: false,
+    readOnly: false,
+    list: null,
+    filter: null,
+    failed: false,
+    failedOptions: null,
+    ...change,
+  };
 }
 
 export function workflowFixture(change: Partial<WorkflowFixture> = {}): WorkflowFixture {
@@ -270,6 +306,7 @@ const outputs = {
   list: workflowsContract.workflows.list['~orpc'].outputSchema,
   detail: workflowsContract.workflows.get['~orpc'].outputSchema,
   run: workflowsContract.workflows.run['~orpc'].outputSchema,
+  form: workflowsContract.workflows.getForm['~orpc'].outputSchema,
   runs: workflowsContract.workflows.listRuns['~orpc'].outputSchema,
   runDetail: workflowsContract.workflows.getRun['~orpc'].outputSchema,
   logs: workflowsContract.workflows.listRunLogs['~orpc'].outputSchema,
@@ -288,12 +325,34 @@ function answerAs(output: keyof typeof outputs, body: unknown): Response {
   return answer(200, schema.parse(body));
 }
 
-/** The texts that a filter looks for with `contains`. */
-function wantedTexts(rule: unknown): readonly string[] {
-  if (typeof rule !== 'object' || rule === null) return [];
-  const { rules, operator, value } = rule as Json;
-  if (Array.isArray(rules)) return rules.flatMap(wantedTexts);
-  return operator === 'contains' && typeof value === 'string' ? [value.toLowerCase()] : [];
+type EntityFixture = ReturnType<typeof entityFixture>;
+
+function fieldOf({ identifier, title, spec }: EntityFixture, property: unknown): unknown {
+  if (property === '$title') return title;
+  return property === '$identifier' ? identifier : spec.properties[String(property)];
+}
+
+/** The meaning of the operators in 005 design D1: `contains` ignores case. */
+function passes(entity: EntityFixture, rule: Json): boolean {
+  const { combinator, rules } = rule;
+  if (Array.isArray(rules)) {
+    const passesOne = (item: Json): boolean => passes(entity, item);
+    return combinator === 'and' ? rules.every(passesOne) : rules.some(passesOne);
+  }
+  const value = String(fieldOf(entity, rule['property']));
+  const wanted = [rule['value']].flat().map(String);
+  switch (rule['operator']) {
+    case '=':
+    case 'in':
+      return wanted.includes(value);
+    case '!=':
+    case 'notIn':
+      return !wanted.includes(value);
+    case 'contains':
+      return value.toLowerCase().includes(wanted.join().toLowerCase());
+    default:
+      throw new Error(`The fake API has no operator for ${JSON.stringify(rule)}`);
+  }
 }
 
 function page<Item>(items: readonly Item[], search: URLSearchParams, size: number) {
@@ -353,7 +412,9 @@ export function createWorkflowsServer(
     readonly verified?: boolean;
     /** The most items of a page. */
     readonly pageCap?: number;
-    readonly entities?: readonly ReturnType<typeof entityFixture>[];
+    readonly entities?: readonly EntityFixture[];
+    /** How a form is with what is written. Without it, every field can be written. */
+    readonly form?: (inputs: Record<string, unknown>) => FormAnswer;
   } = {},
 ) {
   const isAdministrator = options.role !== 'member';
@@ -410,9 +471,16 @@ export function createWorkflowsServer(
 
   function list(search: URLSearchParams): Response {
     const only = search.get('workflow');
+    const place = search.get('offeredFor');
+    const isOffered = ({ offers }: TriggerFixture): boolean =>
+      offers.some(({ blueprint }) => blueprint === place);
     const visible = workflows
       .filter(({ triggers }) => isAdministrator || triggers.length > 0)
-      .filter(({ identifier }) => only === null || identifier === only);
+      .filter(({ identifier }) => only === null || identifier === only)
+      .map((item) =>
+        place === null ? item : { ...item, triggers: item.triggers.filter(isOffered) },
+      )
+      .filter(({ triggers }) => place === null || triggers.length > 0);
     return answerAs('list', page(visible.map(summary), search, pageCap));
   }
 
@@ -486,6 +554,18 @@ export function createWorkflowsServer(
     return answerAs('run', runSummary(run));
   }
 
+  function getForm(workflow: string, trigger: string, { inputs }: Json): Response {
+    const found = workflows
+      .find(({ identifier }) => identifier === workflow)
+      ?.triggers.find(({ identifier }) => identifier === trigger);
+    if (found === undefined) return failed(NOT_FOUND);
+    const fields = found.inputs.map(({ identifier, reference }) =>
+      formFieldFixture(identifier, { list: reference?.type === 'entity' ? 'all' : null }),
+    );
+    const given = (inputs ?? {}) as Record<string, unknown>;
+    return answerAs('form', options.form?.(given) ?? { fields, rules: [] });
+  }
+
   function create({ definition }: Json): Response {
     const sent = definition as Record<string, unknown>;
     const identifier = String(sent['identifier']);
@@ -546,12 +626,10 @@ export function createWorkflowsServer(
   }
 
   function searchEntities(blueprint: string, body: Json): Response {
-    const wanted = wantedTexts(body['query']);
-    const items = entities.filter((entity) => {
-      const texts = [entity.title, entity.identifier].map((text) => text.toLowerCase());
-      const isFound = wanted.length === 0 || wanted.some((text) => texts.join(' ').includes(text));
-      return entity.blueprint === blueprint && isFound;
-    });
+    const query = (body['query'] ?? { combinator: 'and', rules: [] }) as Json;
+    const items = entities.filter(
+      (entity) => entity.blueprint === blueprint && passes(entity, query),
+    );
     return answer(200, { items });
   }
 
@@ -598,6 +676,9 @@ export function createWorkflowsServer(
     if (secret !== undefined) return secretRouteAnswer(request.method, secret);
     const searched = /^\/v1\/blueprints\/([^/]+)\/entities\/search$/.exec(pathname)?.[1];
     if (searched !== undefined) return searchEntities(searched, body);
+    const [, workflow, trigger] =
+      /^\/v1\/workflows\/([^/]+)\/triggers\/([^/]+)\/form$/.exec(pathname) ?? [];
+    if (workflow !== undefined && trigger !== undefined) return getForm(workflow, trigger, body);
     return workflowRoute(request.method, pathname, body);
   }
 
@@ -616,6 +697,8 @@ export function createWorkflowsServer(
 
   return {
     fetch,
+    /** Every request, in order. */
+    calls: (): readonly WorkflowCall[] => calls,
     /** Every request to `call` (`METHOD /path`), refused ones included. */
     callsTo: (call: string): readonly WorkflowCall[] => calls.filter((item) => item.call === call),
     /** What was sent to `call`. */

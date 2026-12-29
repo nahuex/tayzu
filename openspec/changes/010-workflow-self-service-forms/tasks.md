@@ -46,14 +46,14 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 5. The page
 
-- [ ] 5.1 The fields follow what is written (D1, D4). Verify: hidden, disabled, a default that somebody changed, a late
+- [x] 5.1 The fields follow what is written (D1, D4). Verify: hidden, disabled, a default that somebody changed, a late
       answer, and what a screen reader says.
-- [ ] 5.2 The pages of a form (D2). Verify: next, back, an error of an earlier page, and where the focus is.
-- [ ] 5.3 The list with a filter (D5). Verify: it changes with another field, and what was chosen and does not fit is
+- [x] 5.2 The pages of a form (D2). Verify: next, back, an error of an earlier page, and where the focus is.
+- [x] 5.3 The list with a filter (D5). Verify: it changes with another field, and what was chosen and does not fit is
       said.
-- [ ] 5.4 "Actions" on the page of an entity, and next to "Create" (D6). Verify: filled in, one that is dangerous, and
+- [x] 5.4 "Actions" on the page of an entity, and next to "Create" (D6). Verify: filled in, one that is dangerous, and
       none.
-- [ ] 5.5 The link (D7). Verify: it never launches, values that do not fit, too long, a key that is not safe, the address
+- [x] 5.5 The link (D7). Verify: it never launches, values that do not fit, too long, a key that is not safe, the address
       afterwards, and nothing goes to the server before "Use these values".
 
 ### 6. The editor

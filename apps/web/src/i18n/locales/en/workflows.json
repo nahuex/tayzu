@@ -53,7 +53,8 @@
     "byItself": "It starts by itself.",
     "confirm": {
       "title": "Run {{title}}?",
-      "description": "It starts now, with your name."
+      "description": "It starts now, with your name.",
+      "danger": "It is marked as dangerous. It starts now, with your name."
     },
     "error": {
       "server": "It could not be started. Try again later.",
@@ -64,6 +65,44 @@
       "notAvailable": "This workflow is not available any more.",
       "notAllowed": "A rule of the workflow does not let you run it with these values."
     }
+  },
+  "form": {
+    "loading": "Getting the form...",
+    "error": "The form could not be read. Try again later.",
+    "tooMany": "Too many changes in a minute. Wait a moment.",
+    "tryAgain": "Try again",
+    "added_one": "New field: {{titles}}",
+    "added_other": "New fields: {{titles}}",
+    "removed_one": "This field does not apply any more: {{titles}}",
+    "removed_other": "These fields do not apply any more: {{titles}}",
+    "page": "Page {{number}} of {{count}}: {{title}}",
+    "next": "Next",
+    "back": "Back",
+    "emptyPage": "There is nothing to fill in on this page.",
+    "ruleFailed": "A rule of the form could not be worked out, so it cannot be run."
+  },
+  "link": {
+    "title": "A link brings these values",
+    "description": "Nothing was run, and nothing was sent. Check them before you use them.",
+    "use": "Use these values",
+    "discard": "Do not use them",
+    "ignored": "The form cannot use these: {{names}}",
+    "invalid": "The values of the link cannot be read.",
+    "tooLong": "The values of the link are too long.",
+    "otherForm": "The form of the link is not here.",
+    "from": "From the link.",
+    "review": "What the link filled in",
+    "empty": "Empty",
+    "copy": "Copy the link",
+    "warning": "Whoever gets the link can read the values.",
+    "copied": "Link copied.",
+    "copyFailed": "The link could not be copied.",
+    "copyTooLong": "The values are too long for a link."
+  },
+  "actions": {
+    "open": "Actions",
+    "create": "Create",
+    "error": "The actions could not be read."
   },
   "input": {
     "required": "{{title}} (required)",
@@ -77,8 +116,23 @@
     },
     "error": {
       "required": "This is required.",
-      "invalid": "This value is not valid."
-    }
+      "invalid": "This value is not valid.",
+      "failed": "This field could not be worked out, so it cannot be run."
+    },
+    "readOnly": "It cannot be changed.",
+    "disabled": "It does not apply now.",
+    "yes": "Yes",
+    "no": "No",
+    "failedOptions": "What failed: {{options}}.",
+    "option": {
+      "visible": "Visible",
+      "disabled": "Disabled",
+      "readOnly": "Read-only",
+      "default": "Default",
+      "dataset": "List"
+    },
+    "notOffered_one": "This is not in the list any more: {{titles}}",
+    "notOffered_other": "These are not in the list any more: {{titles}}"
   },
   "search": {
     "label": "Search by name or identifier",
@@ -86,7 +140,8 @@
     "loading": "Searching...",
     "empty": "Nothing matches.",
     "more": "There are more that match. Keep typing to find them.",
-    "error": "The search failed. Try again later."
+    "error": "The search failed. Try again later.",
+    "nothing": "Nothing can be chosen yet. Fill in the fields above first."
   },
   "definition": {
     "title": "Definition",

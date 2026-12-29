@@ -57,6 +57,30 @@ export function workflowQuery(apiClient: Workflows, workflow: string) {
   });
 }
 
+/** The most pages that a menu needs. */
+const MAX_OFFERED_PAGES = 4;
+
+/** What is offered on the entities of a blueprint, or when one is created. */
+export function offeredQuery(apiClient: Workflows, blueprint: string) {
+  return queryOptions({
+    queryKey: [...ALL, 'offered', { blueprint }],
+    queryFn: async () => {
+      const items: WorkflowSummary[] = [];
+      let cursor: string | undefined;
+      for (let page = 0; page < MAX_OFFERED_PAGES; page += 1) {
+        const read = await apiClient.workflows.list({
+          offeredFor: blueprint,
+          ...(cursor !== undefined && { cursor }),
+        });
+        items.push(...read.items);
+        ({ cursor } = read);
+        if (cursor === undefined) break;
+      }
+      return items;
+    },
+  });
+}
+
 /** Only for administrators. */
 export function definitionQuery(apiClient: Workflows, workflow: string) {
   return queryOptions({

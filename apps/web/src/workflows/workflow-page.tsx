@@ -4,7 +4,7 @@
  */
 import { useQuery } from '@tanstack/react-query';
 import { useParams, useRouter, useSearch } from '@tanstack/react-router';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { useApiClient } from '../api/api-client-context.js';
@@ -18,6 +18,7 @@ import { failureKey } from '../settings/failure-key.js';
 
 import { DefinitionSection } from './definition-section.js';
 import { DeleteWorkflow } from './delete-workflow.js';
+import { readLaunchLink, type LaunchLink } from './launch-link.js';
 import { LaunchSection } from './launch-section.js';
 import { RunsSection } from './runs-section.js';
 import { isUnpublished } from './workflow-labels.js';
@@ -85,6 +86,34 @@ function useRunAgain() {
   return { run: data, error };
 }
 
+/**
+ * The values that a link brings (010 design D7). They leave the address at once, so that they do not
+ * stay in the history or go with a copy of it.
+ */
+function useLaunchLink(): LaunchLink | undefined {
+  const router = useRouter();
+  const [link] = useState(() => readLaunchLink(router.history.location.hash));
+  useEffect(() => {
+    if (link === undefined) return;
+    const { pathname, search } = router.history.location;
+    router.history.replace(pathname + search);
+  }, [link, router]);
+  return link;
+}
+
+function LinkProblem(props: {
+  readonly link: LaunchLink | undefined;
+  readonly triggers: WorkflowSummary['triggers'];
+}): React.JSX.Element | null {
+  const { link, triggers } = props;
+  if (link === undefined) return null;
+  if (link.state !== 'read') {
+    return <FailureAlert texts="workflows" messageKey={`link.${link.state}`} />;
+  }
+  const isHere = triggers.some(({ identifier }) => identifier === link.trigger);
+  return isHere ? null : <FailureAlert texts="workflows" messageKey="link.otherForm" />;
+}
+
 function WorkflowContent({ identifier }: { readonly identifier: string }): React.JSX.Element {
   const { t } = useTranslation('workflows');
   const me = useMe();
@@ -93,6 +122,7 @@ function WorkflowContent({ identifier }: { readonly identifier: string }): React
   const query = useQuery(workflowQuery(apiClient, identifier));
   const definition = useQuery({ ...definitionQuery(apiClient, identifier), enabled: canWrite });
   const again = useRunAgain();
+  const link = useLaunchLink();
   const workflow = query.data;
   // The text starts from a fresh read.
   const detail = definition.isFetchedAfterMount ? definition.data : undefined;
@@ -124,6 +154,7 @@ function WorkflowContent({ identifier }: { readonly identifier: string }): React
       {workflow !== undefined && (
         <>
           {again.error !== null && <FailureAlert texts="workflows" messageKey="error.loadRun" />}
+          <LinkProblem link={link} triggers={workflow.triggers} />
           {workflow.triggers.map((trigger) => (
             // A form with other inputs starts again.
             <LaunchSection
@@ -132,6 +163,9 @@ function WorkflowContent({ identifier }: { readonly identifier: string }): React
               workflowTitle={workflow.title}
               trigger={trigger}
               again={again.run?.trigger === trigger.identifier ? again.run : undefined}
+              link={
+                link?.state === 'read' && link.trigger === trigger.identifier ? link : undefined
+              }
             />
           ))}
           {workflow.triggers.length === 0 && (

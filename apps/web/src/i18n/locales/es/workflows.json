@@ -53,7 +53,8 @@
     "byItself": "Empieza por sí solo.",
     "confirm": {
       "title": "¿Ejecutar {{title}}?",
-      "description": "Empieza ahora, con tu nombre."
+      "description": "Empieza ahora, con tu nombre.",
+      "danger": "Está marcado como peligroso. Empieza ahora, con tu nombre."
     },
     "error": {
       "server": "No se pudo iniciar. Inténtalo de nuevo más tarde.",
@@ -64,6 +65,46 @@
       "notAvailable": "Este workflow ya no está disponible.",
       "notAllowed": "Una regla del workflow no te deja ejecutarlo con estos valores."
     }
+  },
+  "form": {
+    "loading": "Buscando el formulario...",
+    "error": "No se pudo leer el formulario. Inténtalo de nuevo más tarde.",
+    "tooMany": "Demasiados cambios en un minuto. Espera un momento.",
+    "tryAgain": "Reintentar",
+    "added_one": "Campo nuevo: {{titles}}",
+    "added_many": "Campos nuevos: {{titles}}",
+    "added_other": "Campos nuevos: {{titles}}",
+    "removed_one": "Este campo ya no corresponde: {{titles}}",
+    "removed_many": "Estos campos ya no corresponden: {{titles}}",
+    "removed_other": "Estos campos ya no corresponden: {{titles}}",
+    "page": "Página {{number}} de {{count}}: {{title}}",
+    "next": "Siguiente",
+    "back": "Atrás",
+    "emptyPage": "No hay nada que completar en esta página.",
+    "ruleFailed": "No se pudo calcular una regla del formulario, así que no se puede ejecutar."
+  },
+  "link": {
+    "title": "Un enlace trae estos valores",
+    "description": "No se ejecutó ni se envió nada. Revísalos antes de usarlos.",
+    "use": "Usar estos valores",
+    "discard": "No usarlos",
+    "ignored": "El formulario no puede usar estos: {{names}}",
+    "invalid": "No se pueden leer los valores del enlace.",
+    "tooLong": "Los valores del enlace son demasiado largos.",
+    "otherForm": "El formulario del enlace no está aquí.",
+    "from": "Viene del enlace.",
+    "review": "Lo que completó el enlace",
+    "empty": "Vacío",
+    "copy": "Copiar el enlace",
+    "warning": "Quien reciba el enlace puede leer los valores.",
+    "copied": "Enlace copiado.",
+    "copyFailed": "No se pudo copiar el enlace.",
+    "copyTooLong": "Los valores son demasiado largos para un enlace."
+  },
+  "actions": {
+    "open": "Acciones",
+    "create": "Crear",
+    "error": "No se pudieron leer las acciones."
   },
   "input": {
     "required": "{{title}} (obligatorio)",
@@ -77,8 +118,24 @@
     },
     "error": {
       "required": "Esto es obligatorio.",
-      "invalid": "Este valor no es válido."
-    }
+      "invalid": "Este valor no es válido.",
+      "failed": "No se pudo calcular este campo, así que no se puede ejecutar."
+    },
+    "readOnly": "No se puede cambiar.",
+    "disabled": "Ahora no corresponde.",
+    "yes": "Sí",
+    "no": "No",
+    "failedOptions": "Lo que falló: {{options}}.",
+    "option": {
+      "visible": "Visible",
+      "disabled": "Deshabilitado",
+      "readOnly": "Solo lectura",
+      "default": "Valor por defecto",
+      "dataset": "Lista"
+    },
+    "notOffered_one": "Ya no está en la lista: {{titles}}",
+    "notOffered_many": "Ya no están en la lista: {{titles}}",
+    "notOffered_other": "Ya no están en la lista: {{titles}}"
   },
   "search": {
     "label": "Buscar por nombre o identificador",
@@ -86,7 +143,8 @@
     "loading": "Buscando...",
     "empty": "No hay coincidencias.",
     "more": "Hay más que coinciden. Sigue escribiendo para encontrarlos.",
-    "error": "La búsqueda falló. Inténtalo de nuevo más tarde."
+    "error": "La búsqueda falló. Inténtalo de nuevo más tarde.",
+    "nothing": "Todavía no se puede elegir nada. Completa antes los campos de arriba."
   },
   "definition": {
     "title": "Definición",
