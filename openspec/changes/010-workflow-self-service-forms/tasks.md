@@ -20,16 +20,16 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 3. The form
 
-- [ ] 3.1 Evaluate a form, field by field (D3, D4). Verify: a chain of three, one hidden that another one reads, and one
+- [x] 3.1 Evaluate a form, field by field (D3, D4). Verify: a chain of three, one hidden that another one reads, and one
       that reads a later one.
-- [ ] 3.2 What fails (D4). Verify: an error, one that never ends, a result of another type, and that nothing of it is in
+- [x] 3.2 What fails (D4). Verify: an error, one that never ends, a result of another type, and that nothing of it is in
       the answer.
-- [ ] 3.3 The rules of the form and of a page (D2). Verify: met, not met with its message, and a page that reads a later
+- [x] 3.3 The rules of the form and of a page (D2). Verify: met, not met with its message, and a page that reads a later
       one.
-- [ ] 3.4 The filter of a list (D5). Verify: a value from another field, one that is missing, and a filter that `005`
+- [x] 3.4 The filter of a list (D5). Verify: a value from another field, one that is missing, and a filter that `005`
       accepts.
-- [ ] 3.5 A runner of jq for each organization, and one time for the whole form (D1). Verify: two organizations at once, a
-      slow one, more than 20, and one that is idle.
+- [x] 3.5 A runner of jq for each organization, and one time for the whole form (D1). Verify: two organizations at once, a
+      slow one, more than 8, and one that is idle.
 - [ ] 3.6 `workflows.getForm` (D1). Verify: who may not launch, another tenant, a trigger that is not published, the
       limits, an agent and its email, and that no expression comes out, here or in the list.
 

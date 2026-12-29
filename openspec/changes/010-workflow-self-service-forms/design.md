@@ -31,8 +31,9 @@ form.
 - **No jq runs inside a transaction.** The launch evaluates first, with no connection and no lock, and then compares the
   version of the workflow under the lock. When it changed, it evaluates once more, and after that it answers with a
   conflict.
-- Each organization has its own runner of jq, in a set of at most 20 that closes the ones that are idle. The whole form
-  has 2 seconds, the wait included, and its results 256 KiB.
+- Each organization has its own runner of jq, in a set of at most 8 that closes the ones that are idle: each one takes
+  some 25 MB of the 1 GB of the API. A small form takes 15 ms, and one of 60 expressions 150 ms. The whole form has 2
+  seconds, the wait included, and its results 256 KiB.
 - _Rejected: jq in the browser._ It is 1 MB of WebAssembly, the CSP would need `wasm-unsafe-eval`, everybody could read
   the expressions, and the launch has to evaluate them again anyway.
 
@@ -154,17 +155,17 @@ without a value.
 of the workflow. 2 seconds and 256 KiB for each evaluation of a form.
 
 `getForm` and the launches that are refused allow 120 a minute for each person or machine and 600 for each organization,
-and answer with 429 after that. The operation counts them, not the route. The count is of each replica, as the other
-limits of requests: with three replicas it is three times that. That is accepted, because what protects the others is the
-time and the runner of each organization.
+and answer with `CATALOG_LIMIT_EXCEEDED` after that, as the launches of a minute. The operation counts them, not the
+route. The count is of each replica, as the other limits of requests: with three replicas it is three times that. That is
+accepted, because what protects the others is the time and the runner of each organization.
 
 ## Observability contract
 
 - Span `workflows.getForm`, with the attributes of every operation, and its value in `tayzu.catalog.operation.duration`.
-- Attribute `workflow.form.expressions` (number) in that span and in `workflows.run`.
-- A form that could not be evaluated: the counter `tayzu.workflow.form.failures`, with `reason` (`error`, `timeout`,
-  `too_large`, `busy`).
-- A launch that sent a field that the form does not let them write: the counter `tayzu.workflow.form.refusals`, with
+- Attribute `tayzu.workflow.form.expressions` (number) in that span and in `workflows.run`.
+- A form that could not be evaluated: the counter `tayzu.workflows.form.failures`, with `tayzu.workflow.reason` (`error`,
+  `timeout`, `too_large`, `busy`).
+- A launch that sent a field that the form does not let them write: the counter `tayzu.workflows.form.refusals`, with
   `reason` (`hidden`, `read_only`, `rule`, `dataset`). Many of them are a sign that somebody is trying.
 
 Never the name of a field, a value or a message.

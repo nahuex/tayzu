@@ -14,6 +14,8 @@ export interface EvaluateInput {
   /** The program runs once for each. */
   readonly objects: readonly unknown[];
   readonly timeoutMs: number;
+  /** How long it waits to start. After that it fails with `busy`, and never runs. */
+  readonly queueMs?: number | undefined;
   readonly maxObjectBytes: number;
   /** Of all the outputs together. */
   readonly maxTotalBytes: number;
@@ -44,11 +46,26 @@ function givePlaces(): void {
   }
 }
 
-async function inPlace<Value>(owner: unknown, work: () => Promise<Value>): Promise<Value> {
-  await new Promise<void>((start) => {
-    waitingForPlace.push({ owner, start });
-    givePlaces();
-  });
+async function inPlace<Value>(
+  owner: unknown,
+  queueMs: number | undefined,
+  work: () => Promise<Value>,
+): Promise<Value> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    await new Promise<void>((start, reject) => {
+      const waiting = { owner, start };
+      waitingForPlace.push(waiting);
+      givePlaces();
+      if (queueMs === undefined || !waitingForPlace.includes(waiting)) return;
+      timer = setTimeout(() => {
+        waitingForPlace.splice(waitingForPlace.indexOf(waiting), 1);
+        reject(new ExpressionError('busy'));
+      }, queueMs);
+    });
+  } finally {
+    clearTimeout(timer);
+  }
   try {
     return await work();
   } finally {
@@ -139,11 +156,21 @@ export function createJqRunner(owner: string | symbol = Symbol('runner')): JqRun
       return reply.broken;
     },
 
-    async evaluate({ program, objects, timeoutMs, maxObjectBytes, maxTotalBytes, onStart }) {
+    async evaluate({
+      program,
+      objects,
+      timeoutMs,
+      queueMs,
+      maxObjectBytes,
+      maxTotalBytes,
+      onStart,
+    }) {
+      const startBy = queueMs === undefined ? undefined : performance.now() + queueMs;
+      const left = () => startBy && Math.max(0, startBy - performance.now());
       const reply = await inTurn(
-        (turn) => turn,
+        (turn) => (queueMs === undefined ? turn : waitFor(turn, { ms: queueMs, code: 'busy' })),
         () =>
-          inPlace(owner, () => {
+          inPlace(owner, left(), () => {
             onStart?.();
             const until = performance.now() + timeoutMs;
             const run = (groupSize: number, ms: number) =>

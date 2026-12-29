@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type { Worker } from 'node:worker_threads';
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createJqRunner, type JqRunner } from './index.js';
 
@@ -333,4 +333,99 @@ describe('the memory of large results (056 task 2.1)', () => {
     // With the limit it takes less than 200, and without it more than 350.
     expect(peak).toBeLessThan(320);
   }, 60_000);
+});
+
+/** 010 design D1: a form has one time, and the wait is part of it. */
+describe('the time to start (010, 3.5)', () => {
+  const one = (program: string) => ({ ...LIMITS, program, objects: [null] });
+  const BUSY = { code: 'busy' };
+
+  /** Loaded, so that what takes long is only what a test says. */
+  async function loaded(owner?: string): Promise<JqRunner> {
+    const created = runner(owner);
+    await created.evaluate({ ...one('1'), timeoutMs: 10_000 });
+    return created;
+  }
+
+  it('one that waits too long for an earlier one of its runner is busy, and never runs', async () => {
+    const same = await loaded();
+    const order: string[] = [];
+    const slow = same.evaluate(one(ENDLESS)).catch(() => order.push('slow'));
+    const startedAt = performance.now();
+    const onStart = vi.fn();
+    const busy = same
+      .evaluate({ ...one(ENDLESS), timeoutMs: 10_000, queueMs: 200, onStart })
+      .finally(() => order.push('busy'));
+    const next = same.evaluate({ ...one('2'), onStart: () => order.push('next') });
+    const last = same.evaluate({ ...one('3'), queueMs: 10_000, onStart: () => order.push('last') });
+
+    await expect(busy).rejects.toMatchObject(BUSY);
+    expect(performance.now() - startedAt).toBeLessThan(800);
+    expect(await next).toEqual([text('2')]);
+    expect(await last).toEqual([text('3')]);
+    await slow;
+    expect(order).toEqual(['busy', 'slow', 'next', 'last']);
+    expect(onStart).not.toHaveBeenCalled();
+  });
+
+  it('one that waits too long for a place is busy, and does not take one later', async () => {
+    const open = await Promise.all([loaded(), loaded(), loaded(), loaded()]);
+    const [first, second, third, fourth] = open;
+    const slow = [first, second, third].map((each) => each.evaluate(one(ENDLESS)));
+    const ended = Promise.allSettled(slow);
+    const startedAt = performance.now();
+    const onStart = vi.fn();
+    const busy = fourth.evaluate({ ...one('1'), queueMs: 200, onStart });
+    const next = fourth.evaluate(one('2'));
+
+    await expect(busy).rejects.toMatchObject(BUSY);
+    expect(performance.now() - startedAt).toBeLessThan(800);
+    expect(await next).toEqual([text('2')]);
+    await ended;
+    expect(onStart).not.toHaveBeenCalled();
+
+    // The three places are free: each one starts before any other ends.
+    let running = 0;
+    let most = 0;
+    const together = [runner(), runner(), runner()].map((each) =>
+      each
+        .evaluate({
+          ...one('now as $start | until(now - $start > 0.3; .)'),
+          timeoutMs: 10_000,
+          onStart: () => (most = Math.max(most, (running += 1))),
+        })
+        .finally(() => (running -= 1)),
+    );
+    await Promise.all(together);
+    expect(most).toBe(3);
+  });
+
+  it('the two waits have one time together', async () => {
+    const [same, second, third, other] = await Promise.all([
+      loaded(),
+      loaded(),
+      loaded(),
+      loaded(),
+    ]);
+    const long = { ...one(ENDLESS), timeoutMs: 10_000 };
+    const ended = Promise.allSettled([
+      same.evaluate({ ...one(ENDLESS), timeoutMs: 600 }),
+      second.evaluate(long),
+      third.evaluate(long),
+      // It takes the place that the first one leaves.
+      other.evaluate(long),
+    ]);
+    const startedAt = performance.now();
+    await expect(same.evaluate({ ...one('1'), queueMs: 900 })).rejects.toMatchObject(BUSY);
+    expect(performance.now() - startedAt).toBeLessThan(1_300);
+    await Promise.all([same, second, third, other].map((each) => each.close()));
+    await ended;
+  });
+
+  it('it is not the time to run: one that started goes on after it', async () => {
+    const same = await loaded();
+    const program = 'now as $start | until(now - $start > 0.5; .)';
+    const outputs = await same.evaluate({ ...one(program), queueMs: 100 });
+    expect(outputs).toEqual([text('null')]);
+  });
 });
