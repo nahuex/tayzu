@@ -50,5 +50,5 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
       sees the way that it took. And the same with only the keyboard. Accessibility in both themes and both widths.
 - [x] 6.2 The documents: an ADR on one definition and no positions, a guide of the canvas, and the diagram. Verify:
       markdownlint.
-- [ ] 6.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
-- [ ] 6.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
+- [x] 6.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
+- [x] 6.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.

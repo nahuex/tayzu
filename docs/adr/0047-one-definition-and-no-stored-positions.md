@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-28
-- **Change**: [`008-workflow-canvas`](../../openspec/changes/008-workflow-canvas/design.md)
+- **Change**: [`008-workflow-canvas`](../../openspec/changes/archive/2026-12-29-008-workflow-canvas/design.md)
   (design D1, D2, D4, D6, D7)
 
 ## Context
