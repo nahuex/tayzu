@@ -133,3 +133,4 @@ Never a reason, the name of a rule or the one of an entity.
 
 | Id | Question | Decision |
 | --- | --- | --- |
+| Q1 | Checkpoint 1 | **Approved by the human in chat** (2026-12-29), with the pull request to `master` and its merge when CI is green: an exception gives time and does not change the level (D4), an administrator or a moderator decides and never who asked (D5), what was already broken gets all its days (D1), and the notices are of the workflows (D3). Checkpoint 3 of the migration and of the policy are apart |
