@@ -424,6 +424,7 @@ Aprobado por el humano el 2026-09-28. Surge de un relevamiento de toda la docume
 | `056-integration-and-expression-throughput` | Throughput of the integrations and the expressions: writing and authorizing in batches, skipping early what did not change, grouping the calls to jq and keeping it loaded, and a fixed measurement in CI (decision D22) | 004, 006 |
 | `057-scorecard-deadlines` | Deadlines of the rules of a scorecard: how many days there are to repair one, reminders, what is late, and exceptions with an approval (decision D23) | 011, 013 |
 | `058-workflow-test-runs` | Testing a workflow before it is published: a run of a draft, with invented results for some of its steps, and one step with the ones before it (decision D24) | 008 |
+| `059-workflow-secret-inputs` | Secret inputs of a form: a secret that somebody types, locked for the worker, hidden in what a run shows and says, and deleted when the run ends (decision D25) | 010 |
 
 **Execution order note (2026-09-28, amended 2026-11-18, 2026-11-27, 2026-11-30 and 2026-12-21):** `002-auth-and-rbac` runs before
 `043-identity-lifecycle-and-org-admin`, which runs before
@@ -591,3 +592,6 @@ dependency chain, not its position in the table.
 - **D24. Testing a draft gets its own change: approved (2026-12-28, `008` Q1).** It is a run of a definition that
   nobody published, with its own permissions, storage and metrics. `008` has the canvas and the graph of a run;
   `058-workflow-test-runs` runs after it, when it is prioritized.
+- **D25. The secret inputs of a form get their own change: approved (2026-12-29, `010` Q1).** They need storage
+  that only the worker opens, and a review of everything that a run shows. `010` has the rest of the forms;
+  `059-workflow-secret-inputs` runs after it, when it is prioritized.
