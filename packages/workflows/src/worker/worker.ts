@@ -33,6 +33,10 @@ export interface WorkerIntervals {
   readonly calculationsMs: number;
   /** To write the end of the timers whose date came. */
   readonly timersMs: number;
+  /** Between two looks for the dates of the rules that can have changed. */
+  readonly deadlinesMs: number;
+  /** Between two looks for the ones that came. */
+  readonly noticesMs: number;
   /** To look for the runs that ended and nobody concluded. */
   readonly conclusionsMs: number;
   /** To hide the secrets of what the receivers say, so that it can be seen. */
@@ -50,6 +54,8 @@ const DEFAULT_INTERVALS: WorkerIntervals = {
   resultsMs: 5_000,
   calculationsMs: 2_000,
   timersMs: 10_000,
+  deadlinesMs: 2_000,
+  noticesMs: 10_000,
   conclusionsMs: 5_000,
   logsMs: 2_000,
   cleanMs: 3_600_000,
@@ -172,6 +178,14 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
     return (await triggers.endTimers(round(beat))) ? 'worked' : 'idle';
   }
 
+  async function refreshDeadlines(beat: () => void): Promise<TurnResult> {
+    return (await triggers.refreshDeadlines(round(beat))) ? 'worked' : 'idle';
+  }
+
+  async function tellDeadlines(beat: () => void): Promise<TurnResult> {
+    return (await triggers.tellDeadlines(round(beat))) ? 'worked' : 'idle';
+  }
+
   async function showLogs(beat: () => void): Promise<TurnResult> {
     return (await options.showLogs(round(beat))) ? 'worked' : 'idle';
   }
@@ -195,6 +209,8 @@ export function createWorkflowWorker(options: WorkflowWorkerOptions): WorkflowWo
       start(intervals.resultsMs, refreshResults),
       start(intervals.calculationsMs, refreshCalculations),
       start(intervals.timersMs, endTimers),
+      start(intervals.deadlinesMs, refreshDeadlines),
+      start(intervals.noticesMs, tellDeadlines),
       start(intervals.conclusionsMs, concludeOthers),
       start(intervals.logsMs, showLogs),
       start(intervals.cleanMs, clean),

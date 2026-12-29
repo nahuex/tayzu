@@ -20,10 +20,10 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 3. The notices
 
-- [ ] 3.1 The turn, with its telemetry (D3). Verify: once with two workers, after a stop of 3 days with two reminders, one
+- [x] 3.1 The turn, with its telemetry (D3). Verify: once with two workers, after a stop of 3 days with two reminders, one
       that is repaired in between, another organization, and one that is being deleted.
-- [ ] 3.2 The trigger (D3). Verify: each `propertyIdentifier` and none, what the output has, and `ANY_ENTITY_CHANGE`.
-- [ ] 3.3 The cause (D3). Verify: who broke the rule cannot approve the run, more than 50 of them, and after a deadline is added nobody is the cause.
+- [x] 3.2 The trigger (D3). Verify: each `propertyIdentifier` and none, what the output has, and `ANY_ENTITY_CHANGE`.
+- [x] 3.3 The cause (D3). Verify: who broke the rule cannot approve the run, more than 50 of them, and after a deadline is added nobody is the cause.
 
 ### 4. The exceptions
 

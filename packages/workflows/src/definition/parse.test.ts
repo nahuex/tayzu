@@ -648,15 +648,50 @@ describe('the end of a timer (060 task 3.5; design D3)', () => {
       expectInvalid(() => parseDefinition(on({ type: TIMER, propertyIdentifier })), PROPERTY);
     },
   );
+});
 
-  it('refuses the results of the rules, which have no timer', () => {
-    const blueprintIdentifier = '_rule_result';
-    expectInvalid(
-      () => parseDefinition(on({ type: TIMER, blueprintIdentifier })),
-      `${EVENT}/event/type`,
-    );
-    const event = { type: 'ENTITY_UPDATED', blueprintIdentifier, propertyIdentifier: 'result' };
-    expectInvalid(() => parseDefinition(on(event)), PROPERTY);
+describe('the deadline of a rule (057 task 3.2; design D3)', () => {
+  const PROPERTY = `${EVENT}/event/propertyIdentifier`;
+  const on = (event: Json): Json =>
+    having(`${EVENT}/event`, {
+      type: 'TIMER_PROPERTY_EXPIRED',
+      blueprintIdentifier: '_rule_result',
+      ...event,
+    });
+
+  it.each<[string, Json]>([
+    ['both notices', {}],
+    ['the reminders', { propertyIdentifier: 'reminder_date' }],
+    ['the end', { propertyIdentifier: 'due_date' }],
+  ])('accepts %s, and keeps the event as it is', (_which, property) => {
+    const { config } = parseDefinition(on(property)).nodes[1] ?? {};
+    expect(config).toHaveProperty('event', {
+      type: 'TIMER_PROPERTY_EXPIRED',
+      blueprintIdentifier: '_rule_result',
+      ...property,
+    });
+  });
+
+  it.each(['result', 'expiresAt', 'reminder', 'dueDate', 'DUE_DATE', '', null, 3, '__proto__'])(
+    'refuses the property %j',
+    (propertyIdentifier) => {
+      expectInvalid(() => parseDefinition(on({ propertyIdentifier })), PROPERTY);
+    },
+  );
+
+  it.each(['ENTITY_UPDATED', 'ANY_ENTITY_CHANGE'])('refuses a property with %s', (type) => {
+    expectInvalid(() => parseDefinition(on({ type, propertyIdentifier: 'due_date' })), PROPERTY);
+  });
+
+  it('the names are free in a blueprint of the organization', () => {
+    for (const propertyIdentifier of ['due_date', 'other']) {
+      expectAccepted(on({ blueprintIdentifier: 'release', propertyIdentifier }));
+    }
+  });
+
+  it('it is not a blueprint that must exist', () => {
+    const { blueprints } = namesOf(parseDefinition(on({})));
+    expect(blueprints.filter(({ name }) => name === '_rule_result')).toEqual([]);
   });
 });
 

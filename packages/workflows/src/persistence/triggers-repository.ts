@@ -3,7 +3,7 @@
  * The two first questions are across tenants, as `tayzu_workflows`; the rest, as `tayzu_app`.
  */
 import type { RunResult } from '../definition/composition.js';
-import { RULE_RESULT } from '../definition/nodes.js';
+import { RULE_RESULT, TIMER_EVENT } from '../definition/nodes.js';
 import { NOW, notBeingDeleted } from '@tayzu/db/worker';
 
 import type { Pool, PoolClient } from './database.js';
@@ -157,10 +157,13 @@ export interface ResultSnapshot {
   readonly scorecard: string;
   readonly rule: string;
   readonly level: string;
-  readonly before: Readonly<Record<string, unknown>>;
+  /** Null when a date came, and nothing changed (057 design D3). */
+  readonly before: Readonly<Record<string, unknown>> | null;
   readonly after: Readonly<Record<string, unknown>>;
   /** There were more changes than the ones of `causes`. */
   readonly moreCauses?: boolean;
+  /** Only when a date came: which one. */
+  readonly timer?: { readonly property: string };
 }
 
 /** As the catalog writes it. */
@@ -224,7 +227,7 @@ export async function selectEvents(
            then split_part(m.actor_id, ':', 2)::uuid end
        where m.tenant_id = e.tenant_id and m.seq = any(case
          -- Who set a timer, and not the time.
-         when e.action = 'timer_expired'
+         when e.action = 'timer_expired' and e.resource_kind = 'entity'
            then array[(e.snapshot #>> '{timer,setSeq}')::bigint]
          when e.resource_kind = 'entity' then array[e.seq]
          else array(select jsonb_array_elements_text(e.snapshot -> 'causes')::bigint) end)
@@ -250,6 +253,43 @@ export async function selectTenantsWithResults(
      where (s.last_seq > c.last_seq or c.next_at <= ${NOW})
        and ${notBeingDeleted('c.tenant_id')}
      order by array_position($2::text[], c.tenant_id) nulls first, c.tenant_id
+     limit ${String(MAX_TENANTS)}`,
+    [now, past],
+  );
+  return rows.map(({ tenant_id }) => tenant_id);
+}
+
+/** Those whose dates of rules can have changed, as `selectTenantsWithEvents` (057 design D2). */
+export async function selectTenantsWithDeadlines(
+  pool: Pool,
+  past: readonly string[],
+  now: Date | undefined,
+): Promise<readonly string[]> {
+  const { rows } = await pool.query<{ tenant_id: string }>(
+    `select c.tenant_id
+     from catalog_rule_deadline_cursor c
+     left join catalog_tenant_sequence s on s.tenant_id = c.tenant_id
+     where (s.last_seq > c.last_seq or c.next_at <= ${NOW})
+       and ${notBeingDeleted('c.tenant_id')}
+     order by array_position($2::text[], c.tenant_id) nulls first, c.tenant_id
+     limit ${String(MAX_TENANTS)}`,
+    [now, past],
+  );
+  return rows.map(({ tenant_id }) => tenant_id);
+}
+
+/** Those with a reminder or a date of a rule that came, as `selectTenantsWithEvents`. */
+export async function selectTenantsWithNotices(
+  pool: Pool,
+  past: readonly string[],
+  now: Date | undefined,
+): Promise<readonly string[]> {
+  const { rows } = await pool.query<{ tenant_id: string }>(
+    `select t.tenant_id from (
+       select distinct tenant_id from catalog_rule_deadline where notice_at <= ${NOW}
+     ) t
+     where ${notBeingDeleted('t.tenant_id')}
+     order by array_position($2::text[], t.tenant_id) nulls first, t.tenant_id
      limit ${String(MAX_TENANTS)}`,
     [now, past],
   );
@@ -299,6 +339,23 @@ export async function hasResultTrigger(client: PoolClient, tenantId: string): Pr
     `select 1 from workflow_trigger
      where tenant_id = $1 and type = 'event' and published and blueprint_identifier = $2 limit 1`,
     [tenantId, RULE_RESULT],
+  );
+  return rows.length > 0;
+}
+
+/** Whether something starts with a date of a rule. */
+export async function hasNoticeTrigger(client: PoolClient, tenantId: string): Promise<boolean> {
+  const { rows } = await client.query(
+    `select 1 from workflow_trigger t
+     join workflow w on w.tenant_id = t.tenant_id and w.id = t.workflow_id
+     join workflow_version v on v.tenant_id = w.tenant_id and v.workflow_id = w.id
+       and v.version = w.version
+     where t.tenant_id = $1 and t.type = 'event' and t.published and t.blueprint_identifier = $2
+       and jsonb_path_exists(v.definition, '$.nodes[*].config.event ? (
+         @.blueprintIdentifier == $blueprint && @.type == $type)',
+         jsonb_build_object('blueprint', $2::text, 'type', $3::text))
+     limit 1`,
+    [tenantId, RULE_RESULT, TIMER_EVENT],
   );
   return rows.length > 0;
 }

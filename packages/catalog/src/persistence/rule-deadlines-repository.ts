@@ -263,3 +263,78 @@ export async function endExceptions(
     where tenant_id = ${tenantId} and id = any(${uuidsOf(ids)})
   `);
 }
+
+/** For who writes a date or decides an exception. False when nobody keeps the dates. */
+export async function holdDeadlines(tx: Tx, tenantId: string): Promise<boolean> {
+  const { rowCount } = await tx.execute(
+    sql`select 1 from catalog_rule_deadline_cursor where tenant_id = ${tenantId} for update`,
+  );
+  return rowCount === 1;
+}
+
+const isDue = (tenantId: string, now: Date): SQL => sql`
+  d.tenant_id = ${tenantId} and d.notice_at <= ${now}`;
+
+export async function hasDueNotices(tx: Tx, tenantId: string, now: Date): Promise<boolean> {
+  const { rowCount } = await tx.execute(
+    sql`select 1 from catalog_rule_deadline d where ${isDue(tenantId, now)} limit 1`,
+  );
+  return rowCount === 1;
+}
+
+export type DueNotice = {
+  readonly scorecard_id: string;
+  readonly entity_id: string;
+  readonly rule: string;
+  readonly since: string;
+  readonly due_at: string;
+  readonly notice_at: string;
+  readonly told_due_at: string | null;
+  readonly causes: readonly string[];
+  readonly more_causes: boolean;
+  readonly blueprint: string;
+  readonly scorecard: string;
+  readonly entity: string;
+  /** False when the loop did not look at it since its scorecard or its blueprint changed. */
+  readonly is_current: boolean;
+};
+
+/** The oldest first. The caller has the place. */
+export async function selectDueNotices(
+  tx: Tx,
+  tenantId: string,
+  now: Date,
+  limit: number,
+): Promise<DueNotice[]> {
+  const { rows } = await tx.execute<DueNotice>(sql`
+    select d.scorecard_id, d.entity_id, d.rule, d.since, d.due_at, d.notice_at, d.told_due_at,
+      d.causes::text[] as causes, d.more_causes, b.identifier as blueprint, s.identifier as scorecard,
+      e.identifier as entity,
+      coalesce(w.scorecard_version = s.version and w.blueprint_version = b.version
+        and (not w.is_walking or d.entity_id <= w.position), false) as is_current
+    from catalog_rule_deadline d
+    join catalog_scorecard s on s.tenant_id = d.tenant_id and s.id = d.scorecard_id
+    join catalog_blueprint b on b.tenant_id = s.tenant_id and b.id = s.blueprint_id
+    join catalog_entity e on e.tenant_id = d.tenant_id and e.id = d.entity_id
+    left join catalog_rule_deadline_walk w on w.tenant_id = d.tenant_id
+      and w.scorecard_id = d.scorecard_id
+    where ${isDue(tenantId, now)}
+    order by d.notice_at, d.scorecard_id, d.entity_id, d.rule limit ${limit}
+  `);
+  return rows;
+}
+
+export async function saveNotices(
+  tx: Tx,
+  tenantId: string,
+  notices: readonly (RuleOfEntity & Pick<Deadline, 'noticeAt' | 'toldDueAt'>)[],
+): Promise<void> {
+  if (notices.length === 0) return;
+  await tx.execute(sql`
+    update catalog_rule_deadline d set notice_at = n."noticeAt", told_due_at = n."toldDueAt"
+    from jsonb_to_recordset(${jsonOf(notices)}) as n("scorecardId" uuid, "entityId" uuid, rule text,
+      "noticeAt" timestamptz, "toldDueAt" timestamptz)
+    where d.tenant_id = ${tenantId} and d.scorecard_id = n."scorecardId"
+      and d.entity_id = n."entityId" and d.rule = n.rule
+  `);
+}

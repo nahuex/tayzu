@@ -339,14 +339,16 @@ export interface ResultEvent {
 /** Nobody did it: the changes of the entity are in the snapshot. */
 const ACTOR = { type: 'system', id: 'rule-results' } as const;
 
-/** As `appendChangeEvent`, many at once. */
+/** As `appendChangeEvent`, many at once. `timer_expired`: of a deadline, and nothing of the result changed. */
 export async function appendResultEvents(
   tx: Tx,
   tenantId: string,
   events: readonly ResultEvent[],
   now: Date,
+  action: 'updated' | 'timer_expired' = 'updated',
 ): Promise<void> {
   if (events.length === 0) return;
+  const changed = action === 'updated' ? ['result'] : [];
   await tx.execute(sql`
     with counted as (
       insert into catalog_tenant_sequence (tenant_id, last_seq)
@@ -359,8 +361,8 @@ export async function appendResultEvents(
       (tenant_id, seq, occurred_at, actor_type, actor_id, action, resource_kind,
        blueprint_identifier, resource_identifier, version, changed_fields, snapshot)
     select ${tenantId}, c.last_seq - ${events.length}::int + e.place, ${now}, ${ACTOR.type},
-      ${ACTOR.id}, 'updated', 'rule_result', ${RULE_RESULT_IDENTIFIER}, e.value ->> 'identifier', 1,
-      '{result}', e.value -> 'snapshot'
+      ${ACTOR.id}, ${action}, 'rule_result', ${RULE_RESULT_IDENTIFIER}, e.value ->> 'identifier', 1,
+      ${textsOf(changed)}, e.value -> 'snapshot'
     from counted c, jsonb_array_elements(${jsonOf(events)}) with ordinality as e(value, place)
   `);
 }

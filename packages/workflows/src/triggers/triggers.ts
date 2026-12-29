@@ -3,6 +3,8 @@ import {
   type Calculations,
   CALCULATIONS_TURN_MS,
   closeRuleResults,
+  createRuleDeadlines,
+  createRuleNotices,
   createRuleResults,
   createTimers,
 } from '@tayzu/catalog/pipeline';
@@ -11,10 +13,13 @@ import { createTurns } from '@tayzu/db/worker';
 
 import { lockTenantWorkflows, type Pool } from '../persistence/database.js';
 import {
+  hasNoticeTrigger,
   hasResultTrigger,
   hasUnreadResults,
   selectTenantsWithCalculations,
+  selectTenantsWithDeadlines,
   selectTenantsWithEvents,
+  selectTenantsWithNotices,
   selectTenantsWithResults,
   selectTenantsWithSchedules,
   selectTenantsWithTimers,
@@ -27,6 +32,8 @@ import { readEvents, type ReadEventsOptions, type ReadEventsResult } from './rea
 const RESULTS_TURN_MS = 5_000;
 /** For the timers of one tenant that ended. */
 const TIMERS_TURN_MS = 5_000;
+/** For the dates of the rules of one tenant, and for their notices. */
+const DEADLINES_TURN_MS = 5_000;
 /** With so many changes of results to read, no more are written: other triggers would wait too. */
 const MAX_UNREAD_RESULTS = 1_000;
 
@@ -55,6 +62,10 @@ export interface Triggers {
   refreshCalculations(options: RoundOptions): Promise<boolean>;
   /** Writes the end of the timers whose date came (060 design D2). True when there can be more now. */
   endTimers(options: RoundOptions): Promise<boolean>;
+  /** Keeps until when each rule has to be passed (057 design D2). True when there can be more now. */
+  refreshDeadlines(options: RoundOptions): Promise<boolean>;
+  /** Writes the reminders and the dates that came (057 design D3). True when there can be more now. */
+  tellDeadlines(options: RoundOptions): Promise<boolean>;
 }
 
 export async function forEachTenant(
@@ -83,9 +94,13 @@ export function createTriggers({
   const resultTurns = createTurns();
   const calculationTurns = createTurns();
   const timerTurns = createTurns();
+  const deadlineTurns = createTurns();
+  const noticeTurns = createTurns();
   const { pool, now } = options;
   const timers = createTimers({ pool, ...(now && { now }) });
   const results = createRuleResults({ pool, ...(now && { now }) });
+  const deadlines = createRuleDeadlines({ pool, ...(now && { now }) });
+  const notices = createRuleNotices({ pool, ...(now && { now }) });
 
   /** What a step of `tenantId` is. Without a trigger, everything that was kept goes. */
   function nextStep(tenantId: string): Promise<'refresh' | 'wait' | 'closing' | 'closed'> {
@@ -136,6 +151,45 @@ export function createTriggers({
       beat?.();
       // Somebody is writing what is left when it is lost: it is for the next look.
       if ((await timers.end(tenantId)).outcome !== 'ended') return false;
+    }
+    return true;
+  }
+
+  /** Without a trigger nobody is told. With too many changes to read, they wait in their table. */
+  function whoIsTold(tenantId: string): Promise<'nobody' | 'wait' | 'workflows'> {
+    return withTenantTransaction(pool, { tenantId }, async (client) => {
+      if (!(await hasNoticeTrigger(client, tenantId))) return 'nobody';
+      const isFull = await hasUnreadResults(client, tenantId, MAX_UNREAD_RESULTS);
+      return isFull ? 'wait' : 'workflows';
+    });
+  }
+
+  /** True when there can be more. */
+  async function tellDeadlinesOf(
+    tenantId: string,
+    { beat, signal }: RoundOptions,
+  ): Promise<boolean> {
+    const endBy = performance.now() + DEADLINES_TURN_MS;
+    while (!signal.aborted && performance.now() < endBy) {
+      beat?.();
+      const who = await whoIsTold(tenantId);
+      if (who === 'wait') return false;
+      const { outcome } = await notices.tell(tenantId, { isTold: who === 'workflows' });
+      if (outcome !== 'told') return false;
+    }
+    return true;
+  }
+
+  /** True when there can be more. */
+  async function refreshDeadlinesOf(
+    tenantId: string,
+    { beat, signal }: RoundOptions,
+  ): Promise<boolean> {
+    const endBy = performance.now() + DEADLINES_TURN_MS;
+    while (!signal.aborted && performance.now() < endBy) {
+      beat?.();
+      // Somebody else has it when it is lost.
+      if ((await deadlines.refresh(tenantId)).outcome !== 'moved') return false;
     }
     return true;
   }
@@ -191,6 +245,26 @@ export function createTriggers({
       await forEachTenant(tenants, round, async (tenantId) => {
         timerTurns.took(tenantId);
         if (await endTimersOf(tenantId, round)) hasMore = true;
+      });
+      return hasMore;
+    },
+
+    async refreshDeadlines(round) {
+      let hasMore = false;
+      const tenants = await selectTenantsWithDeadlines(workerPool, deadlineTurns.past(), now?.());
+      await forEachTenant(tenants, round, async (tenantId) => {
+        deadlineTurns.took(tenantId);
+        if (await refreshDeadlinesOf(tenantId, round)) hasMore = true;
+      });
+      return hasMore;
+    },
+
+    async tellDeadlines(round) {
+      let hasMore = false;
+      const tenants = await selectTenantsWithNotices(workerPool, noticeTurns.past(), now?.());
+      await forEachTenant(tenants, round, async (tenantId) => {
+        noticeTurns.took(tenantId);
+        if (await tellDeadlinesOf(tenantId, round)) hasMore = true;
       });
       return hasMore;
     },

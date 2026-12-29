@@ -66,7 +66,7 @@ export interface StoredWorkflow {
 export interface ChangeSeed {
   readonly count?: number;
   readonly occurredAt?: Date;
-  readonly action?: 'created' | 'updated' | 'status_updated' | 'deleted';
+  readonly action?: 'created' | 'updated' | 'status_updated' | 'deleted' | 'timer_expired';
   readonly kind?: 'entity' | 'blueprint' | 'rule_result';
   readonly blueprint?: string;
   readonly identifier?: string;
