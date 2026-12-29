@@ -91,7 +91,7 @@ and after the date that the rule has. Only for a rule that has a date in the tab
 | See those of an entity | Who can see the entity |
 | See those of a scorecard | An administrator or a moderator of the blueprint, and only of the entities that they can see |
 | Ask | Who can edit that entity (`catalog_entity`, `update`) |
-| Take back one that waits | Who asked for it |
+| Take back one that waits | Who asked for it, and the person for whom an agent says that it asked |
 | Approve, refuse, and take back an approved one | An administrator or a moderator of the blueprint, that is a person and **not who asked** |
 
 - The last three rows and the list are a new resource of Cerbos, `scorecard_exception`. It is asked when somebody decides, so a role

@@ -27,7 +27,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 4. The exceptions
 
-- [ ] 4.1 _(setup)_ The policy `scorecard_exception` (D5). Verify: `pnpm policy:compile`, and **Checkpoint 3**.
+- [x] 4.1 _(setup)_ The policy `scorecard_exception` (D5). Verify: `pnpm policy:compile`, and **Checkpoint 3**.
 - [ ] 4.2 Ask and take back (D4, D5). Verify: a rule that is passed, one with no deadline, a second one, a date in the past, a locked
       entity, another organization, and an agent.
 - [ ] 4.3 Decide (D4, D5). Verify: who asked, the person of an agent that asked, an agent, a moderator of another blueprint, and two

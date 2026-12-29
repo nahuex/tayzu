@@ -1,0 +1,206 @@
+---
+name: ScorecardExceptionTest
+description: >-
+  057 task 4.1 (design D5). An admin, or a member who moderates the blueprint,
+  lists the exceptions of a scorecard, and decides one when they are a person
+  and did not ask for it. Who asked takes it back, whatever their type.
+  Everybody else, and every other action, is denied.
+tests:
+  - name: An admin lists those of any blueprint, a moderator only those of theirs, and a plain member none
+    input:
+      principals: [admin_t1, member_moderator_service_t1, member_t1]
+      resources: [exception_any_service_t1, exception_any_deployment_t1]
+      actions: [list]
+    expected:
+      - principals: [admin_t1]
+        resources: [exception_any_service_t1, exception_any_deployment_t1]
+        actions:
+          list: EFFECT_ALLOW
+      - principals: [member_moderator_service_t1]
+        resources: [exception_any_service_t1]
+        actions:
+          list: EFFECT_ALLOW
+      - principals: [member_moderator_service_t1]
+        resources: [exception_any_deployment_t1]
+        actions:
+          list: EFFECT_DENY
+      - principals: [member_t1]
+        resources: [exception_any_service_t1, exception_any_deployment_t1]
+        actions:
+          list: EFFECT_DENY
+
+  - name: With the attributes of a list only, nobody decides or takes back
+    input:
+      principals: [admin_t1, member_moderator_service_t1, member_t1]
+      resources: [exception_any_service_t1]
+      actions: [approve, reject, revoke, withdraw]
+    expected:
+      - principals: [admin_t1, member_moderator_service_t1, member_t1]
+        resources: [exception_any_service_t1]
+        actions:
+          approve: EFFECT_DENY
+          reject: EFFECT_DENY
+          revoke: EFFECT_DENY
+          withdraw: EFFECT_DENY
+
+  - name: An admin or a moderator of the blueprint that did not ask decides, and does not withdraw
+    input:
+      principals: [admin_t1, member_moderator_service_t1]
+      resources: [exception_not_asker_t1]
+      actions: [approve, reject, revoke, withdraw]
+    expected:
+      - principals: [admin_t1, member_moderator_service_t1]
+        resources: [exception_not_asker_t1]
+        actions: &decides
+          approve: EFFECT_ALLOW
+          reject: EFFECT_ALLOW
+          revoke: EFFECT_ALLOW
+          withdraw: EFFECT_DENY
+
+  # 4.3: a moderator of another blueprint.
+  - name: On another blueprint an admin decides, and a moderator of service does not
+    input:
+      principals: [admin_t1, member_moderator_service_t1]
+      resources: [exception_not_asker_deployment_t1]
+      actions: [approve, reject, revoke, withdraw]
+    expected:
+      - principals: [admin_t1]
+        resources: [exception_not_asker_deployment_t1]
+        actions: *decides
+      - principals: [member_moderator_service_t1]
+        resources: [exception_not_asker_deployment_t1]
+        actions: &nothing
+          approve: EFFECT_DENY
+          reject: EFFECT_DENY
+          revoke: EFFECT_DENY
+          withdraw: EFFECT_DENY
+
+  - name: A plain member that did not ask neither decides nor withdraws
+    input:
+      principals: [member_t1, member_platform_t1, machine_member_t1]
+      resources: [exception_not_asker_t1]
+      actions: [approve, reject, revoke, withdraw]
+    expected:
+      - principals: [member_t1, member_platform_t1, machine_member_t1]
+        resources: [exception_not_asker_t1]
+        actions: *nothing
+
+  # 4.3: who asked, and the person of an agent that asked.
+  - name: Who asked withdraws and never decides, also as an admin or a moderator
+    input:
+      principals: [admin_t1, member_moderator_service_t1, member_t1]
+      resources: [exception_asker_t1]
+      actions: [approve, reject, revoke, withdraw]
+    expected:
+      - principals: [admin_t1, member_moderator_service_t1, member_t1]
+        resources: [exception_asker_t1]
+        actions: &takes_back
+          approve: EFFECT_DENY
+          reject: EFFECT_DENY
+          revoke: EFFECT_DENY
+          withdraw: EFFECT_ALLOW
+
+  # 4.2: an agent takes back what it asked for.
+  - name: An agent that asked withdraws and never decides, whatever its role
+    input:
+      principals: [machine_admin_t1, machine_member_t1]
+      resources: [exception_asker_agent_t1]
+      actions: [approve, reject, revoke, withdraw]
+    expected:
+      - principals: [machine_admin_t1, machine_member_t1]
+        resources: [exception_asker_agent_t1]
+        actions: *takes_back
+
+  # 4.3: an agent.
+  - name: An actor that is not a person never decides, nor one whose type is missing or malformed
+    input:
+      principals: &deciders [admin_t1, machine_admin_t1, member_moderator_service_t1]
+      resources: &not_a_person
+        - exception_type_agent_t1
+        - exception_type_integration_t1
+        - exception_type_workflow_t1
+        - exception_type_absent_t1
+        - exception_type_malformed_t1
+      actions: [approve, reject, revoke, withdraw]
+    expected:
+      - principals: *deciders
+        resources: *not_a_person
+        actions: *nothing
+
+  - name: When who asked is missing or malformed, nobody decides or withdraws
+    input:
+      principals: *deciders
+      resources: [exception_asker_absent_t1, exception_asker_malformed_t1]
+      actions: [approve, reject, revoke, withdraw]
+    expected:
+      - principals: *deciders
+        resources: [exception_asker_absent_t1, exception_asker_malformed_t1]
+        actions: *nothing
+
+  - name: With no blueprint, or a malformed one, everybody is denied every action, also an admin
+    input:
+      principals: *deciders
+      resources: &no_blueprint
+        - exception_blueprint_absent_t1
+        - exception_blueprint_malformed_t1
+        - exception_asker_blueprint_absent_t1
+      actions: [list, approve, reject, revoke, withdraw]
+    expected:
+      - principals: *deciders
+        resources: *no_blueprint
+        actions: &all_denied
+          list: EFFECT_DENY
+          approve: EFFECT_DENY
+          reject: EFFECT_DENY
+          revoke: EFFECT_DENY
+          withdraw: EFFECT_DENY
+
+  # The workers carry the blueprints they write as moderated, but no `member`.
+  - name: An unknown role, and the roles of a workflow and of an integration, are denied every action
+    input:
+      principals: &no_member [unknown_role_t1, workflow_service_t1, integration_service_t1]
+      resources: &open [exception_any_service_t1, exception_not_asker_t1, exception_asker_t1]
+      actions: [list, approve, reject, revoke, withdraw]
+    expected:
+      - principals: *no_member
+        resources: *open
+        actions: *all_denied
+
+  - name: Callers of another tenant, or with no tenant, are denied every action
+    input:
+      principals: &outsiders
+        - admin_t2
+        - member_platform_t2
+        - member_moderator_service_t2
+        - admin_no_tenant
+      resources: *open
+      actions: [list, approve, reject, revoke, withdraw]
+    expected:
+      - principals: *outsiders
+        resources: *open
+        actions: *all_denied
+
+  - name: An exception with no tenant is denied to everybody
+    input:
+      principals: &anybody [admin_t1, member_moderator_service_t1, member_t1, admin_no_tenant]
+      resources: &no_tenant [exception_not_asker_no_tenant, exception_asker_no_tenant]
+      actions: [list, approve, reject, revoke, withdraw]
+    expected:
+      - principals: *anybody
+        resources: *no_tenant
+        actions: *all_denied
+
+  # To see those of an entity and to ask are `catalog_entity` `view` and `update`.
+  - name: An action that the design does not name is denied, even for an admin and a moderator
+    input:
+      principals: [admin_t1, member_moderator_service_t1]
+      resources: [exception_not_asker_t1, exception_asker_t1]
+      actions: [view, create, update, delete]
+    expected:
+      - principals: [admin_t1, member_moderator_service_t1]
+        resources: [exception_not_asker_t1, exception_asker_t1]
+        actions:
+          view: EFFECT_DENY
+          create: EFFECT_DENY
+          update: EFFECT_DENY
+          delete: EFFECT_DENY

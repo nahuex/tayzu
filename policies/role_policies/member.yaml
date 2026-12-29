@@ -76,3 +76,7 @@ rolePolicy:
     # 013 task 3.2 (design D6). Members only read, moderators included.
     - resource: scorecard_group
       allowActions: [list, view]
+    # 057 task 4.1 (design D5). scorecard_exception.yaml gives a plain member only
+    # `withdraw`, of what they asked for. The rest is for the Moderator grant.
+    - resource: scorecard_exception
+      allowActions: [list, approve, reject, revoke, withdraw]
