@@ -42,7 +42,8 @@ lock everybody out. Only an administrator changes a **locked** entity, and no li
 - **To give an entity to another team** still needs the general rule on both sides, unless `ownerTeam` has its own list. If
   not, anybody could make an entity theirs and then change what is for its team.
 - To delete an entity and take it out of the ones that point to it changes their relations, so the list of each one counts.
-- A write that is refused changes nothing. The answer is `AUTH_FORBIDDEN` with the names of the properties in `data.fields`, never their values.
+- A write that is refused changes nothing. The answer is `AUTH_FORBIDDEN` with the names in `data.fields`
+  (`/spec/properties/tier`), never the values.
 
 The limits are 20 teams and 50 people in each list, and 50 properties and relations with one. A name that does not exist is
 refused when it is saved. If it is deleted later, the list stays, gives nothing to anybody, and the page says so. Somebody who comes

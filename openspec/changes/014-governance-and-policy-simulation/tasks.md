@@ -42,7 +42,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 6. Close
 
-- [ ] 6.1 E2E. Verify: an administrator protects a property, checks a person before saving, and that person is refused and then allowed.
+- [x] 6.1 E2E. Verify: an administrator protects a property, checks a person before saving, and that person is refused and then allowed.
       Accessibility in both themes and both widths.
 - [x] 6.2 The documents: an ADR on the lists as data of one policy, the guides, the attack surfaces and the system diagram. Verify:
       markdownlint.

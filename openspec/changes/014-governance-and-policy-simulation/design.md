@@ -61,7 +61,7 @@ gives the access, also for a form that is not saved.
 - Who is only in the list of a property can send nothing else: not the title, the owner or another property.
 - The lists are of what a person declares (`spec`). The `status`, which a tool observes, needs the permission to change the entity,
   and also the list of each relation that it changes, because a relation is the same one in both.
-- Everything or nothing: one that is refused refuses the write, and the answer has the names of the properties, never the values.
+- Everything or nothing: one that is refused refuses the write, and the answer has their names (`/spec/properties/tier`), never the values.
 
 ### D3. The decision
 
