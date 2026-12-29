@@ -308,7 +308,7 @@ export const catalogChangeEvent = pgTable(
     ),
     check(
       'catalog_change_event_action_check',
-      sql`${t.action} in ('created', 'updated', 'status_updated', 'deleted')`,
+      sql`${t.action} in ('created', 'updated', 'status_updated', 'deleted', 'timer_expired')`,
     ),
     check(
       'catalog_change_event_resource_kind_check',
@@ -656,6 +656,30 @@ export const catalogEntityCalculation = pgTable(
       columns: [t.tenantId, t.entityId],
       foreignColumns: [catalogEntity.tenantId, catalogEntity.id],
     }).onDelete('cascade'),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
+/** A timer of an entity that has not ended (060 design D2). It goes when it ends. */
+export const catalogTimer = pgTable(
+  'catalog_timer',
+  {
+    tenantId: text('tenant_id').notNull(),
+    entityId: uuid('entity_id').notNull(),
+    property: text('property').notNull(),
+    endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+    /** The change that set it: who did it is the cause of what its end starts. */
+    setSeq: bigint('set_seq', { mode: 'bigint' }).notNull(),
+  },
+  (t) => [
+    primaryKey({ name: 'catalog_timer_pk', columns: [t.tenantId, t.entityId, t.property] }),
+    foreignKey({
+      name: 'catalog_timer_entity_fk',
+      columns: [t.tenantId, t.entityId],
+      foreignColumns: [catalogEntity.tenantId, catalogEntity.id],
+    }).onDelete('cascade'),
+    // First the date: each turn asks which tenants have one that ended.
+    index('catalog_timer_ends_idx').on(t.endsAt, t.tenantId),
     tenantIsolationPolicy(t.tenantId),
   ],
 );

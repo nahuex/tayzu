@@ -66,10 +66,10 @@ const NON_PURGE_ROLES = [
 
 /**
  * The tenant's tables `tayzu_purge` deletes from, named one by one (task 2.2;
- * the last twenty-two are 047's, migration `0020`, 012's, migration `0024`, 013's,
+ * the last twenty-three are 047's, migration `0020`, 012's, migration `0024`, 013's,
  * migration `0025`, 004's,
  * migration `0021`, 006's, migration `0022`, 055's, migration `0023`, 007's,
- * migration `0026`, and 011's, migration `0027`).
+ * migration `0026`, 011's, migration `0027`, and 060's, migration `0028`).
  */
 const TENANT_TABLES = [
   'catalog_blueprint',
@@ -88,6 +88,7 @@ const TENANT_TABLES = [
   'catalog_rule_result_walk',
   'catalog_entity_calculation',
   'catalog_calculation_cursor',
+  'catalog_timer',
   'catalog_organization_appearance',
   'integration',
   'integration_run',
@@ -127,6 +128,7 @@ const DELETE_ORDER: readonly TenantTable[] = [
   'catalog_rule_result_walk',
   'catalog_entity_calculation',
   'catalog_calculation_cursor',
+  'catalog_timer',
   'catalog_entity_relation',
   'catalog_entity',
   'catalog_relation_definition',
@@ -159,6 +161,7 @@ const SEEDED: Record<TenantTable, number> = {
   catalog_rule_result_walk: 1,
   catalog_entity_calculation: 1,
   catalog_calculation_cursor: 1,
+  catalog_timer: 1,
   catalog_organization_appearance: 1,
   integration: 1,
   integration_run: 2,
@@ -432,6 +435,11 @@ async function seedTenantData(tenantId: string): Promise<void> {
       `insert into catalog_calculation_cursor (tenant_id, last_seq, passes, next_at)
        values ($1, 1, '{}'::jsonb, now())`,
       [tenantId],
+    );
+    await client.query(
+      `insert into catalog_timer (tenant_id, entity_id, property, ends_at, set_seq)
+       values ($1, $2, 'expiresAt', now(), 1)`,
+      [tenantId, sourceEntityId],
     );
     await client.query(
       `insert into catalog_organization_appearance

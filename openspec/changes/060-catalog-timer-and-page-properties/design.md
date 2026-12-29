@@ -132,8 +132,7 @@ would let whoever writes an entity use the server to reach others, for a text th
 
 Migration `0028`, with the isolation, the grants and the purge of `0027`:
 
-- `catalog_timer`: `tenant_id`, `entity_id` and `property` (its key), `ends_at`, and `set_seq` and `set_at`, the change that
-  set it. An index by `tenant_id` and `ends_at`. It goes with its entity.
+- `catalog_timer`: `tenant_id`, `entity_id` and `property` (its key), `ends_at`, and `set_seq`, the change that set it. An index by `ends_at` and `tenant_id`. It goes with its entity.
 - `catalog_change_event` accepts the action `timer_expired`.
 
 The worker writes with `tayzu_app` inside of the organization, and `tayzu_workflows` gets `SELECT` on `tenant_id` and `ends_at`
@@ -164,3 +163,4 @@ Never the name of a property, a value or an address.
 | --- | --- | --- |
 | Q1 | The security review of the design: 2 blocking findings and 9 more | All of them are in the text (D1 to D7, D9): who set a timer is the cause also through a rule, and a stop of more than 24 hours loses nothing. **Orchestrator choice.** |
 | Q2 | Checkpoint 1 | **Approved by the human in chat**, with the pull request and its merge when CI is green: the sites that the installation names (D5), a viewer of its own with no "Try it" (D6), a date of more than 24 hours ago starts nothing and says so (D2), and no `specAuthentication` (D8) |
+| Q3 | T4, measured with 100 entities that have a Markdown of 100,000 characters each | A page of 100 takes 62 to 75 ms, with 10 MB of JSON in 14 to 24 ms more. It is under a second, so the lists stay as they are. **Orchestrator choice.** |

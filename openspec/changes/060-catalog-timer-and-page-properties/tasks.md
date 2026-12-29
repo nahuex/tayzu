@@ -15,7 +15,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
       characters and one more, and a link of 2,049.
 - [x] 2.3 What a save of the blueprint allows (D1, D2). Verify: a date with values that becomes a timer, a timer that is taken
       out, and a mirror of each kind.
-- [ ] 2.4 _(setup)_ The measurement of T4. Verify: it is in Resolved decisions.
+- [x] 2.4 _(setup)_ The measurement of T4. Verify: it is in Resolved decisions.
 
 ### 3. Timers
 
