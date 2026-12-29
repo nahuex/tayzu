@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-29
-- **Change**: [`057-scorecard-deadlines`](../../openspec/changes/057-scorecard-deadlines/design.md) (design D1, D2, D4 and D5;
+- **Change**: [`057-scorecard-deadlines`](../../openspec/changes/archive/2026-12-29-057-scorecard-deadlines/design.md) (design D1, D2, D4 and D5;
   Resolved decisions Q1 to Q7)
 
 ## Context
