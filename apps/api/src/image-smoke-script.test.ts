@@ -656,6 +656,8 @@ const E2E_HARNESS_ONLY = new Set([
   'PORT',
   'HOST',
   'WEB_DIST_DIR',
+  // The smoke runs with the headers of an environment that names no site (060 design D5).
+  'EMBED_HOSTS',
 ]);
 
 /** Left out too: the smoke runs as an environment without the App (`github_app_enabled` is off). */
@@ -1566,6 +1568,8 @@ describe('image-smoke.sh: The image serves the API and the web app (046 task 2.4
       expect(expected.has(name), name).toBe(true);
     }
     expect(checkProductionWithE2eValues(script(), e2e())).toEqual([]);
+    const [run] = apiServerRuns(script());
+    expect(run && apiRunEnv(script(), run).has('EMBED_HOSTS')).toBe(false);
   });
 
   it('runs as an environment without the GitHub App: the API is given no GITHUB_APP_* variable', () => {
