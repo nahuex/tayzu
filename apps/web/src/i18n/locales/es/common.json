@@ -19,7 +19,8 @@
   "userMenu": {
     "label": "Menú de usuario",
     "setUpMfa": "Configurar la autenticación de dos factores",
-    "workflowSecrets": "Secretos de workflows"
+    "workflowSecrets": "Secretos de workflows",
+    "blueprints": "Blueprints"
   },
   "role": {
     "owner": "Propietario",

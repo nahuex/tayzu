@@ -2,7 +2,7 @@
 
 - **Status**: Accepted
 - **Date**: 2026-12-29
-- **Change**: [`011-catalog-advanced-properties`](../../openspec/changes/011-catalog-advanced-properties/design.md)
+- **Change**: [`011-catalog-advanced-properties`](../../openspec/changes/archive/2026-12-29-011-catalog-advanced-properties/design.md)
   (design D3, D4, D5, D7)
 
 ## Context

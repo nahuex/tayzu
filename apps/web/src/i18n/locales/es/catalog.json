@@ -7,7 +7,8 @@
       "forbidden": "No tienes permiso para ver los blueprints.",
       "server": "No se pudieron cargar los blueprints. Inténtalo de nuevo más tarde.",
       "rateLimited": "Demasiadas solicitudes. Espera un momento y vuelve a intentarlo."
-    }
+    },
+    "newBlueprint": "Nuevo blueprint"
   },
   "table": {
     "loading": "Cargando entidades...",
@@ -223,7 +224,8 @@
       "none": "Sin nivel",
       "unavailable": "No disponible",
       "loading": "Cargando..."
-    }
+    },
+    "editBlueprint": "Editar blueprint"
   },
   "cells": {
     "empty": "Sin valor",

@@ -67,8 +67,10 @@ import { createApiClient } from './client.js';
 import {
   API_ERROR_KINDS,
   apiErrorFromResponse,
+  computedUsers,
   distinctErrorCode,
   exceededLimit,
+  incompatibleEntities,
   toApiError,
   type ApiError,
 } from './errors.js';
@@ -565,5 +567,105 @@ describe('the error model (design D4)', () => {
         expectNoServerText(model);
       });
     });
+  });
+});
+
+/** An object that has nothing of its own. */
+const inherited = (value: object): unknown => Object.create(value) as unknown;
+
+const refusal = (code: string, details: unknown): unknown =>
+  new ORPCError(code, { status: 409, message: MARKER, data: { details } });
+
+describe('why a blueprint was refused (061 design D4)', () => {
+  it('has the entities that would not be valid, with the paths and no text', async () => {
+    const body = errorBody('CATALOG_SCHEMA_INCOMPATIBLE', 409, {
+      details: {
+        violations: [
+          {
+            entityIdentifier: 'payments',
+            issues: [{ path: '/spec/properties/tier', message: MARKER }, { message: MARKER }],
+          },
+          { entityIdentifier: 'checkout' },
+          { entityIdentifier: 7, issues: [] },
+          null,
+        ],
+        notVisible: 3,
+      },
+    });
+    const found = incompatibleEntities(
+      await catalogRejection(() => Promise.resolve(jsonResponse(409, body))),
+    );
+    expect(found).toEqual({
+      entities: [
+        { identifier: 'payments', paths: ['/spec/properties/tier'] },
+        { identifier: 'checkout', paths: [] },
+      ],
+      notVisible: 3,
+    });
+  });
+
+  it('has the properties that are worked out with it', async () => {
+    const body = errorBody('CATALOG_REFERENCE_VIOLATION', 422, {
+      details: {
+        usedBy: [
+          { blueprint: 'library', property: 'openCount', title: MARKER },
+          { blueprint: 'library' },
+          { blueprint: 1, property: 'openCount' },
+          'library',
+        ],
+      },
+    });
+    const found = computedUsers(
+      await catalogRejection(() => Promise.resolve(jsonResponse(422, body))),
+    );
+    expect(found).toEqual([{ blueprint: 'library', property: 'openCount' }]);
+  });
+
+  it.each([undefined, null, 'text', [], {}, { violations: 'text', usedBy: {} }])(
+    'has nothing in details such as %j',
+    (details) => {
+      expect(incompatibleEntities(refusal('CATALOG_SCHEMA_INCOMPATIBLE', details))).toEqual({
+        entities: [],
+        notVisible: 0,
+      });
+      expect(computedUsers(refusal('CATALOG_REFERENCE_VIOLATION', details))).toEqual([]);
+    },
+  );
+
+  it.each([-1, 1.5, '3', null])('counts none that are hidden when the count is %j', (count) => {
+    const error = refusal('CATALOG_SCHEMA_INCOMPATIBLE', { violations: [], notVisible: count });
+    expect(incompatibleEntities(error)?.notVisible).toBe(0);
+  });
+
+  it('reads only own properties', () => {
+    const violation = { entityIdentifier: 'payments', issues: [] };
+    const user = { blueprint: 'library', property: 'openCount' };
+    for (const details of [
+      inherited({ violations: [violation], usedBy: [user], notVisible: 2 }),
+      { violations: [inherited(violation)], usedBy: [inherited(user)] },
+    ]) {
+      expect(incompatibleEntities(refusal('CATALOG_SCHEMA_INCOMPATIBLE', details))).toEqual({
+        entities: [],
+        notVisible: 0,
+      });
+      expect(computedUsers(refusal('CATALOG_REFERENCE_VIOLATION', details))).toEqual([]);
+    }
+  });
+
+  it('is not there for another code, or for what is not an answer of the API', () => {
+    const details = {
+      violations: [{ entityIdentifier: 'payments', issues: [] }],
+      usedBy: [{ blueprint: 'library', property: 'openCount' }],
+    };
+    for (const error of [
+      refusal('CATALOG_VERSION_CONFLICT', details),
+      { code: 'CATALOG_SCHEMA_INCOMPATIBLE', data: { details } },
+      { code: 'CATALOG_REFERENCE_VIOLATION', data: { details } },
+      new Error(MARKER),
+      undefined,
+    ]) {
+      expect(incompatibleEntities(error)).toBeUndefined();
+      expect(computedUsers(error)).toEqual([]);
+    }
   });
 });

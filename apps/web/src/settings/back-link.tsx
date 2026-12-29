@@ -3,7 +3,12 @@ import { Link } from '@tanstack/react-router';
 import { ChevronLeftIcon } from 'lucide-react';
 
 export function BackLink(props: {
-  readonly to: '/settings/teams' | '/settings/integrations' | '/workflows' | '/scorecards';
+  readonly to:
+    | '/settings/teams'
+    | '/settings/integrations'
+    | '/settings/blueprints'
+    | '/workflows'
+    | '/scorecards';
   /** The tab of the list. */
   readonly search?: { readonly tab: 'groups' };
   readonly children: string;

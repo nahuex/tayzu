@@ -120,6 +120,11 @@ describe('An external return path is ignored', () => {
     '/settings/appearance/',
     '/settings/teams/',
     '/settings/teams/payments/x',
+    '/settings/blueprints/',
+    '/settings/blueprints/1service',
+    '/settings/blueprints/team@example.com',
+    '/settings/blueprints/service/x',
+    '/new-blueprint',
     '/settings/integrations/',
     '/settings/integrations/7b1f0a52-3c55-4f0e-9d0a-5a1f6f2f9c11/x',
     // 004 D12: what GitHub adds to this address goes nowhere else, and is of no use later.
@@ -167,6 +172,10 @@ describe('safeReturnPath: in-app paths are kept', () => {
     ['the teams', '/settings/teams'],
     ['a team', '/settings/teams/payments'],
     ['a team with @, : and =', '/settings/teams/team@example.com:prod=1'],
+    // 061: also a step-up.
+    ['the blueprints', '/settings/blueprints'],
+    ['the editor of a blueprint', '/settings/blueprints/service'],
+    ['the editor of a blueprint with a query', '/settings/blueprints/service?tab=json'],
     // 004: also a step-up.
     ['the integrations', '/settings/integrations'],
     ['an integration', '/settings/integrations/7b1f0a52-3c55-4f0e-9d0a-5a1f6f2f9c11'],

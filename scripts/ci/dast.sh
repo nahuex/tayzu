@@ -318,10 +318,17 @@ prepare_zap() {
 run_zap() {
   local name="$1"
   shift
-  local code=0
-  docker run --rm -v "$ZAP_WORK:/zap/wrk/:rw" --network=host \
-    -e ZAP_AUTH_HEADER -e ZAP_AUTH_HEADER_VALUE -e ZAP_AUTH_HEADER_SITE -e ZAP_TARGET_URL \
-    "$ZAP_IMAGE" "$@" -P "$ZAP_PORT" -c "$RULES_FILE" || code=$?
+  local code attempt
+  # ZAP updates its own add-ons while it starts, and sometimes that ends in "Address already in
+  # use": it never listens, and nothing was scanned. Only that (exit 3) is tried again, once.
+  for attempt in 1 2; do
+    code=0
+    docker run --rm -v "$ZAP_WORK:/zap/wrk/:rw" --network=host \
+      -e ZAP_AUTH_HEADER -e ZAP_AUTH_HEADER_VALUE -e ZAP_AUTH_HEADER_SITE -e ZAP_TARGET_URL \
+      "$ZAP_IMAGE" "$@" -P "$ZAP_PORT" -c "$RULES_FILE" || code=$?
+    if [[ "$code" -ne 3 || "$attempt" -eq 2 ]]; then break; fi
+    log "ZAP $name could not run (exit 3), once more"
+  done
   case "$code" in
     0) log "ZAP $name passed (reports in $ZAP_WORK)" ;;
     1 | 2) fail "ZAP $name found alerts (exit $code, reports in $ZAP_WORK)" ;;

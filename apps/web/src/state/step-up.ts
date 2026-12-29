@@ -19,6 +19,8 @@ export type StepUpOutcome = 'verified' | 'cancelled';
 
 export interface StepUpRequest {
   readonly reauthorizationUrl?: string;
+  /** Called just before the browser leaves for Visma Connect (061 design D6). */
+  readonly beforeLeaving?: () => void;
 }
 
 export interface StepUpState {
@@ -56,12 +58,12 @@ export const useStepUpStore: UseBoundStore<StoreApi<StepUpState>> = create<StepU
         resolve = settle;
       });
       pending = { promise, resolve };
+      const { reauthorizationUrl, beforeLeaving } = request;
       set({
-        request: Object.freeze(
-          request.reauthorizationUrl === undefined
-            ? {}
-            : { reauthorizationUrl: request.reauthorizationUrl },
-        ),
+        request: Object.freeze({
+          ...(reauthorizationUrl !== undefined && { reauthorizationUrl }),
+          ...(beforeLeaving !== undefined && { beforeLeaving }),
+        }),
       });
       return promise;
     },
@@ -93,21 +95,23 @@ export function resetStepUpStore(): void {
  * `verified` it runs `call` exactly once more and answers (or rejects with) that second
  * result as is, never opening the dialog again; on `cancelled` it rejects with the
  * original error. Any other failure is rethrown without a dialog. A page wraps its
- * `mutationFn` with it.
+ * `mutationFn` with it. `beforeLeaving` runs when the user leaves for Visma Connect instead.
  */
-export async function withStepUp<T>(call: () => Promise<T>): Promise<T> {
+export async function withStepUp<T>(
+  call: () => Promise<T>,
+  beforeLeaving?: () => void,
+): Promise<T> {
   try {
     return await call();
   } catch (error) {
     const answer = toApiError(error);
     if (answer.kind !== 'step_up_required') throw error;
-    const outcome = await useStepUpStore
-      .getState()
-      .requestStepUp(
-        answer.reauthorizationUrl === undefined
-          ? {}
-          : { reauthorizationUrl: answer.reauthorizationUrl },
-      );
+    const outcome = await useStepUpStore.getState().requestStepUp({
+      ...(answer.reauthorizationUrl !== undefined && {
+        reauthorizationUrl: answer.reauthorizationUrl,
+      }),
+      ...(beforeLeaving !== undefined && { beforeLeaving }),
+    });
     if (outcome === 'cancelled') throw error;
     return call();
   }

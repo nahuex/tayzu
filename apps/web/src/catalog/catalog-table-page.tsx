@@ -63,6 +63,8 @@ import {
   type SortOrder,
   type TableSearch,
 } from '../app/search-params.js';
+import { isAdministrator } from '../app/session-gate.js';
+import { useMe } from '../app/use-me.js';
 import { currentLocale, localizedText, type Locale } from '../i18n/i18n.js';
 import { formatDate } from '../lib/format.js';
 import { IconText, PropertyLabel } from '../lib/icons/icon-text.js';
@@ -277,6 +279,9 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
   const { t, i18n } = useTranslation('catalog');
   const locale = currentLocale(i18n);
   const apiClient = useApiClient();
+  const me = useMe();
+  // Those of Tayzu cannot be changed.
+  const canEdit = me !== undefined && isAdministrator(me) && !blueprint.startsWith('_');
   const url = useTableUrl(blueprint);
   const { search, go } = url;
   const { view: viewParam, sort: chosenSort, order: chosenOrder, pageSize: chosenSize } = search;
@@ -425,7 +430,16 @@ function BlueprintTable({ blueprint }: { readonly blueprint: string }): React.JS
     <div className="flex min-w-0 flex-col gap-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-xl font-semibold">{title}</h1>
-        <CreateActions blueprint={blueprint} />
+        <div className="flex flex-wrap items-center gap-2">
+          {canEdit && (
+            <Button asChild variant="outline">
+              <Link to="/settings/blueprints/$blueprint" params={{ blueprint }}>
+                {t('table.editBlueprint')}
+              </Link>
+            </Button>
+          )}
+          <CreateActions blueprint={blueprint} />
+        </div>
       </div>
       <TableToolbar
         blueprint={blueprint}

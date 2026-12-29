@@ -1,0 +1,294 @@
+{
+  "title": "Blueprints",
+  "description": "De qué está hecho el catálogo: cada blueprint dice qué propiedades y relaciones tienen sus entidades.",
+  "loading": "Cargando…",
+  "loadError": "No se pudieron cargar los blueprints. Inténtalo de nuevo más tarde.",
+  "cancel": "Cancelar",
+  "new": "Nuevo blueprint",
+  "list": {
+    "empty": "Todavía no hay blueprints.",
+    "blueprint": "Blueprint",
+    "identifier": "Identificador",
+    "properties": "Propiedades",
+    "relations": "Relaciones",
+    "system": "De Tayzu: no se puede cambiar."
+  },
+  "table": "Ver sus entidades",
+  "system": "Este blueprint es de Tayzu y nadie puede cambiarlo.",
+  "titleEn": "Título en inglés",
+  "titleEs": "Título en español",
+  "optional": "Opcional.",
+  "descriptionEn": "Descripción en inglés",
+  "descriptionEs": "Descripción en español",
+  "identifier": {
+    "label": "Identificador",
+    "hint": "No se puede cambiar después de guardar.",
+    "fixed": "No se puede cambiar: otro identificador es otra cosa, y se perdería lo que tienen las entidades.",
+    "wrong": "Empieza con una letra, y después usa letras, números, “-” o “_”. Hasta 64.",
+    "taken": "Otro ya tiene este identificador."
+  },
+  "icon": {
+    "label": "Ícono",
+    "none": "Sin ícono",
+    "choose": "Ícono: {{name}}",
+    "search": "Buscar íconos",
+    "empty": "Ningún ícono se llama así."
+  },
+  "tab": {
+    "label": "Partes de la definición",
+    "properties": "Propiedades",
+    "relations": "Relaciones",
+    "computed": "Las que calcula Tayzu",
+    "status": "Estado",
+    "json": "JSON"
+  },
+  "json": {
+    "label": "Definición",
+    "hint": "La misma definición que muestran las otras pestañas. Lo que ellas no conocen queda aquí.",
+    "line": "No se puede leer: mira la línea {{line}}.",
+    "whole": "No se puede mostrar en las otras pestañas.",
+    "wait": "Las otras pestañas esperan hasta que el JSON se pueda leer. “Deshacer” saca el último cambio."
+  },
+  "kind": {
+    "properties": {
+      "title": "Propiedades",
+      "hint": "Lo que las personas escriben en cada entidad, en el orden de la tabla.",
+      "empty": "Todavía no tiene propiedades.",
+      "new": "Título de la nueva propiedad",
+      "add": "Agregar propiedad"
+    },
+    "status": {
+      "title": "Estado",
+      "hint": "Lo que las integraciones dicen de cada entidad. Nadie lo escribe a mano.",
+      "empty": "Todavía no tiene propiedades de estado.",
+      "new": "Título de la nueva propiedad de estado",
+      "add": "Agregar propiedad de estado"
+    },
+    "relations": {
+      "title": "Relaciones",
+      "hint": "Cómo se atan sus entidades con otras. “ownerTeam” es el equipo al que pertenecen.",
+      "empty": "Todavía no tiene relaciones.",
+      "new": "Título de la nueva relación",
+      "add": "Agregar relación"
+    },
+    "mirrors": {
+      "title": "Espejos",
+      "hint": "Muestran un valor de una entidad relacionada.",
+      "empty": "Todavía no tiene espejos.",
+      "new": "Título del nuevo espejo",
+      "add": "Agregar espejo"
+    },
+    "calculations": {
+      "title": "Cálculos",
+      "hint": "Calculan un valor a partir de la propia entidad.",
+      "empty": "Todavía no tiene cálculos.",
+      "new": "Título del nuevo cálculo",
+      "add": "Agregar cálculo"
+    },
+    "aggregations": {
+      "title": "Agregaciones",
+      "hint": "Cuentan o miden entidades relacionadas.",
+      "empty": "Todavía no tiene agregaciones.",
+      "new": "Título de la nueva agregación",
+      "add": "Agregar agregación"
+    }
+  },
+  "row": {
+    "required": "Obligatoria",
+    "edit": "Editar {{title}}",
+    "editShort": "Editar",
+    "up": "Subir {{title}}",
+    "down": "Bajar {{title}}",
+    "remove": "Eliminar {{title}}",
+    "moved": "{{title}} es ahora el número {{number}} de {{count}}.",
+    "removed": "Se eliminó {{title}}. “Deshacer” la trae de vuelta.",
+    "full": "No puede haber más."
+  },
+  "required": "Obligatoria",
+  "type": {
+    "label": "Tipo",
+    "text": "Texto",
+    "number": "Número",
+    "integer": "Número entero",
+    "boolean": "Sí o no",
+    "dateTime": "Fecha",
+    "url": "Enlace",
+    "email": "Correo",
+    "markdown": "Markdown",
+    "yaml": "YAML",
+    "list": "Lista",
+    "object": "Objeto",
+    "other": "Otro, en el JSON"
+  },
+  "item": {
+    "title": "Cada elemento",
+    "type": "Tipo de cada elemento",
+    "min": "Mínimo de elementos",
+    "max": "Máximo de elementos",
+    "unique": "Sin elementos repetidos"
+  },
+  "property": {
+    "default": "Valor por defecto",
+    "none": "Ninguno",
+    "yes": "Sí",
+    "no": "No",
+    "minLength": "Mínimo de caracteres",
+    "maxLength": "Máximo de caracteres",
+    "pattern": "Patrón",
+    "patternHint": "Una expresión regular que el texto tiene que cumplir.",
+    "minimum": "Número más bajo",
+    "maximum": "Número más alto",
+    "notNumber": "Escribe un número.",
+    "notWhole": "Escribe un número entero."
+  },
+  "values": {
+    "title": "Valores que acepta",
+    "any": "Cualquier valor.",
+    "new": "Valor nuevo",
+    "add": "Agregar valor",
+    "color": "Color de {{value}}",
+    "noColor": "Sin color",
+    "remove": "Eliminar el valor {{value}}",
+    "taken": "Ya está."
+  },
+  "color": {
+    "blue": "Azul",
+    "teal": "Turquesa",
+    "green": "Verde",
+    "yellow": "Amarillo",
+    "orange": "Naranja",
+    "red": "Rojo",
+    "pink": "Rosa",
+    "purple": "Violeta",
+    "brown": "Marrón",
+    "gray": "Gris"
+  },
+  "relation": {
+    "target": "Blueprint al que apunta",
+    "this": "{{title}} (este)",
+    "many": "A muchas",
+    "one": "A una",
+    "toOne": "Una de {{title}}",
+    "toMany": "Muchas de {{title}}",
+    "gone": "{{name}}, que no existe"
+  },
+  "choose": "Elige…",
+  "path": {
+    "title": "Camino",
+    "hint": "Desde este blueprint, una relación tras otra, y al final lo que se muestra.",
+    "step": "Paso {{number}}",
+    "through": "Pasar por",
+    "show": "Mostrar",
+    "end": "Terminar aquí, en {{title}}",
+    "gone": "“{{name}}” ya no existe."
+  },
+  "meta": {
+    "$identifier": "Identificador",
+    "$title": "Título",
+    "$team": "Equipo",
+    "$createdAt": "Creado",
+    "$updatedAt": "Actualizado"
+  },
+  "calculation": {
+    "expression": "Expresión",
+    "hint": "En jq, sobre la entidad: .properties.name lee una propiedad.",
+    "failed_one": "En la versión guardada, falló en {{count}} entidad.",
+    "failed_other": "En la versión guardada, falló en {{count}} entidades.",
+    "failed_many": "En la versión guardada, falló en {{count}} entidades."
+  },
+  "aggregation": {
+    "target": "Blueprint cuyas entidades se usan",
+    "func": "Qué hace",
+    "count": "Las cuenta",
+    "rate": "Las cuenta por período, en promedio",
+    "sum": "Suma un número",
+    "min": "El menor de un número",
+    "max": "El mayor de un número",
+    "median": "La mediana de un número",
+    "average": "El promedio de un número",
+    "other": "Otra cosa, en el JSON",
+    "property": "Número",
+    "period": "Período",
+    "total": "Todas juntas",
+    "hour": "Hora",
+    "day": "Día",
+    "week": "Semana",
+    "month": "Mes",
+    "time": "Fecha que las ubica en un período",
+    "way": "Cómo se relacionan",
+    "direct": "Con una relación, en cualquier dirección",
+    "from": "Yendo desde aquí hacia ellas",
+    "to": "Yendo de ellas hacia aquí",
+    "arrives": "El camino tiene que terminar en “{{title}}”.",
+    "conditions": "Solo las que cumplen",
+    "matchLabel": "Condiciones",
+    "all": "Todas las condiciones",
+    "any": "Cualquiera de las condiciones",
+    "everyOne": "Sin condiciones, se usan todas.",
+    "addCondition": "Agregar condición"
+  },
+  "undo": "Deshacer",
+  "save": "Guardar",
+  "create": "Crear blueprint",
+  "saved": "Guardado.",
+  "returned": "Esto es lo que habías escrito. Todavía no está guardado: pulsa “Guardar”.",
+  "leave": "Se pierde lo que cambiaste en el blueprint.",
+  "fault": {
+    "field": "Tayzu no acepta esto.",
+    "empty": "Escribe un título.",
+    "expression": "Tayzu no acepta esta expresión.",
+    "mine": "Algo de lo escrito no se puede usar. Mira el campo en rojo.",
+    "server": "Tayzu no acepta la definición. Mira el campo en rojo.",
+    "part": "Tayzu no acepta “{{path}}” de la definición.",
+    "whole": "Tayzu no acepta la definición."
+  },
+  "error": {
+    "limit": "La definición tiene más de lo que Tayzu permite: 200 propiedades, 50 relaciones, 20 espejos, 20 cálculos, 10 agregaciones o 256 KiB.",
+    "conflict": "Otra persona guardó otra versión. No se sobrescribió nada.",
+    "load": "Cargar la versión nueva",
+    "save": "No se pudo guardar el blueprint. Inténtalo de nuevo más tarde.",
+    "delete": "No se pudo eliminar el blueprint. Inténtalo de nuevo más tarde.",
+    "forbidden": "No puedes hacer esto.",
+    "rateLimited": "Demasiados pedidos. Inténtalo de nuevo en un momento.",
+    "notFound": "El blueprint ya no existe.",
+    "busy": "Tayzu está ocupado. Inténtalo de nuevo."
+  },
+  "incompatible": {
+    "text": "No se guardó nada: estas entidades no serían válidas con esta definición.",
+    "label": "Entidades que no serían válidas",
+    "entity": "{{entity}} (se abre en otra pestaña)",
+    "hidden_one": "Y {{count}} más que no puedes ver.",
+    "hidden_other": "Y {{count}} más que no puedes ver.",
+    "allHidden": "Hay más que estas, y Tayzu nombra las primeras.",
+    "hidden_many": "Y {{count}} más que no puedes ver."
+  },
+  "used": {
+    "text": "No se guardó nada: Tayzu calcula estas propiedades con algo que ya no está.",
+    "label": "Propiedades que lo usan",
+    "one": "{{property}}, de {{blueprint}}"
+  },
+  "confirm": {
+    "title": "¿Guardar estos cambios?",
+    "text": "Lo que se elimina o pasa a ser otra cosa deja de calcularse y de mostrarse. Mientras una entidad tenga un valor que no entra, Tayzu no guarda nada.",
+    "label": "Qué cambia",
+    "deleted": "Se elimina {{title}}",
+    "type": "{{title}} tiene otro tipo",
+    "target": "{{title}} apunta a otra cosa",
+    "scorecards": "Scorecards que lo usan, con reglas que ya no se podrían comprobar",
+    "none": "Ningún scorecard lo usa.",
+    "unknown": "No se pudieron leer los scorecards, así que Tayzu no puede decir cuáles lo usan.",
+    "others": "No se buscan los workflows ni las integraciones que lo usan.",
+    "save": "Guardar igual"
+  },
+  "delete": {
+    "open": "Eliminar",
+    "title": "¿Eliminar {{title}}?",
+    "text": "Se eliminan su definición, su diseño y sus vistas. No se puede deshacer.",
+    "label": "Escribe “{{identifier}}” para eliminarlo",
+    "wrong": "No es el identificador.",
+    "entities": "Tiene entidades, así que no se eliminó. Elimínalas primero.",
+    "seeEntities": "Ver sus entidades",
+    "pointed": "Otro blueprint lo usa, así que no se eliminó.",
+    "pointedLabel": "Blueprints que apuntan a él"
+  }
+}
