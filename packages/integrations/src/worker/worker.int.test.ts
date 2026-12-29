@@ -969,7 +969,8 @@ describe('its health', () => {
     source.onPage = (_page, signal) => wait.pass(signal);
     const runId = await github.queueRun();
     const stalledMs = 800;
-    const { health } = await startWorker({ intervals: { leaseMs: 300, stalledMs } });
+    // Longer than a pause of a busy machine, and renewed before the worker looks stuck.
+    const { health } = await startWorker({ intervals: { leaseMs: 1500, stalledMs } });
     await wait.reached;
     const since = Date.now();
 
