@@ -78,6 +78,8 @@ export interface CatalogLimits {
     /** In one question about the levels of many. */
     maxEntities: number;
   };
+  /** 057 design D4: those that wait, of one person or machine and of an organization. */
+  ruleException: { maxWaitingPerAsker: number; maxWaiting: number; maxDays: number };
   scorecardGroup: { maxPerTenant: number; maxBlueprints: number; maxBytes: number };
   /** 011 design, Limits: the properties that Tayzu works out, in one blueprint. */
   computed: {
@@ -155,6 +157,7 @@ export const defaultCatalogLimits: CatalogLimits = {
     maxPageSize: 100,
     maxEntities: 100,
   },
+  ruleException: { maxWaitingPerAsker: 100, maxWaiting: 1_000, maxDays: 365 },
   scorecardGroup: { maxPerTenant: 50, maxBlueprints: 20, maxBytes: 256 * KIB },
   computed: {
     maxMirrors: 20,

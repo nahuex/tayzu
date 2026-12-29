@@ -113,6 +113,19 @@ and after the date that the rule has. Only for a rule that has a date in the tab
 - **The list of scorecards** says how many exceptions wait for the person.
 - The editor is JSON, as in `012`, with an example of `deadline`.
 
+The operations, in the API of the catalog. They are apart from the ones of the scorecards, whose answers stay as they are:
+
+| Operation | Route |
+| --- | --- |
+| `ruleDeadlines.ofEntity` | `GET /v1/blueprints/{blueprint}/entities/{entity}/deadlines` |
+| `ruleDeadlines.list` | `GET /v1/blueprints/{blueprint}/scorecards/{scorecard}/deadlines` |
+| `ruleExceptions.ask` | `POST /v1/blueprints/{blueprint}/entities/{entity}/exceptions` |
+| `ruleExceptions.list` | `GET /v1/blueprints/{blueprint}/scorecards/{scorecard}/exceptions` |
+| `ruleExceptions.waiting` | `GET /v1/exceptions/waiting` |
+| `ruleExceptions.withdraw`, `approve`, `reject`, `revoke` | `POST /v1/exceptions/{exception}/…` |
+
+One that is over when somebody decides it, or that somebody else decided, is a `409` with `RULE_EXCEPTION_CLOSED`.
+
 ### D7. What is not here
 
 - **Messages of Tayzu itself**: `034`. The guide has the workflow for a chat and the one for an issue.
@@ -149,6 +162,9 @@ an organization, and each one reads the exceptions after it. The loop and the no
   `withdrawn` or `revoked`.
 - The operations have the span, the metric and the audit of any other.
 
+- The event `catalog.audit.mutation` of an exception has `tayzu.catalog.rule_exception.state`, `.until`, `.entity.id`,
+  `.scorecard.id`, `.asked_by.type` and `.asked_by.id`. The ids are internal.
+
 Never a reason, the name of a rule or the one of an entity.
 
 ## Risks
@@ -170,3 +186,4 @@ Never a reason, the name of a rule or the one of an entity.
 | Q4 | A rule that is passed and breaks again before the end of an exception | An approved one still counts until its end, and one that waits ends. **Orchestrator choice**, the option that the review recommended |
 | Q5 | Checkpoint 3: the migration `0029` | **Approved by the human on 2026-12-29**: the four tables, and what `tayzu_workflows` can read |
 | Q6 | Checkpoint 3: the policy `scorecard_exception`, also in the roles `admin` and `member` | **Approved by the human on 2026-12-29** |
+| Q7 | T1, measured with 10 rules with a deadline and 100,000 entities that pass none of them: a million dates | The first pass takes about a minute. A page of the deadlines takes 10 ms, one of the teams of the caller 50 to 130 ms, one of 100,000 exceptions 100 to 150 ms, and the count of those that wait 30 ms. 1,000 notices take 13 s. There is no other limit of rules. **Orchestrator choice** |

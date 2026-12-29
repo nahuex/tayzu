@@ -95,7 +95,7 @@ export interface ResolvedScorecard {
   rules: { identifier: string; level: number; query: ResolvedGroup | null }[];
 }
 
-const RULE_IDENTIFIER_PATTERN = /^[A-Za-z0-9@_=-]{1,100}$/;
+export const RULE_IDENTIFIER_PATTERN = /^[A-Za-z0-9@_=-]{1,100}$/;
 
 export const DEFAULT_LEVELS: readonly ScorecardLevel[] = [
   { title: 'Basic', color: 'paleBlue' },

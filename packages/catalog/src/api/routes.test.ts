@@ -231,6 +231,46 @@ const OPERATIONS: readonly OperationExpectation[] = [
     method: 'post',
     path: '/v1/blueprints/{blueprint}/entities/scorecards',
   },
+  // 057-scorecard-deadlines tasks 4.2 to 4.5 (design D6).
+  {
+    operationId: 'ruleDeadlines.ofEntity',
+    method: 'get',
+    path: '/v1/blueprints/{blueprint}/entities/{entity}/deadlines',
+    queryParams: [],
+  },
+  {
+    operationId: 'ruleDeadlines.list',
+    method: 'get',
+    path: '/v1/blueprints/{blueprint}/scorecards/{scorecard}/deadlines',
+    queryParams: [
+      { name: 'late', type: 'boolean' },
+      { name: 'mine', type: 'boolean' },
+      { name: 'pageSize' },
+      { name: 'cursor' },
+    ],
+  },
+  {
+    operationId: 'ruleExceptions.ask',
+    method: 'post',
+    path: '/v1/blueprints/{blueprint}/entities/{entity}/exceptions',
+  },
+  {
+    operationId: 'ruleExceptions.list',
+    method: 'get',
+    path: '/v1/blueprints/{blueprint}/scorecards/{scorecard}/exceptions',
+    queryParams: [{ name: 'pageSize' }, { name: 'cursor' }],
+  },
+  {
+    operationId: 'ruleExceptions.waiting',
+    method: 'get',
+    path: '/v1/exceptions/waiting',
+    queryParams: [],
+  },
+  ...['withdraw', 'approve', 'reject', 'revoke'].map((action) => ({
+    operationId: `ruleExceptions.${action}`,
+    method: 'post' as const,
+    path: `/v1/exceptions/{exception}/${action}`,
+  })),
   // 013-scorecards-integrations-and-groups task 6.1 (design D5).
   {
     operationId: 'scorecardGroups.list',
@@ -756,6 +796,42 @@ describe('the group of a scorecard in the contract (013 task 6.1, design D4)', (
 
     expect(scorecard['properties']).toMatchObject({ group: { type: 'string' } });
     expect(sortedStrings(scorecard['required'])).not.toContain('group');
+  });
+});
+
+describe('the dates and the exceptions in the contract (057 tasks 4.2 to 4.5, design D4, D5)', () => {
+  it.each([
+    ['ruleExceptions.ask', ['reason', 'rule', 'scorecard', 'until']],
+    ...['withdraw', 'approve', 'reject', 'revoke'].map((action): [string, string[]] => [
+      `ruleExceptions.${action}`,
+      [],
+    ]),
+  ])('%s takes %j in its body, and nothing of who asks or decides', async (id, fields) => {
+    const operation = await loadOperation(id);
+    const body = operation['requestBody'] as
+      { content?: Record<string, { schema?: Record<string, unknown> }> } | undefined;
+    const schema = body?.content?.['application/json']?.schema ?? {};
+
+    expect(Object.keys(schema['properties'] ?? {}).sort()).toEqual(fields);
+    expect(sortedStrings(schema['required'])).toEqual(fields);
+    const names = new Set<string>();
+    collectNames(operation['parameters'], names);
+    collectNames(operation['requestBody'], names);
+    for (const field of [...FORBIDDEN_CONTEXT_FIELDS, 'askedBy', 'askedFor', 'decidedBy']) {
+      expect(names.has(field), field).toBe(false);
+    }
+  });
+
+  it('an exception says its people with a name or none, and never with an email', async () => {
+    const list = okResponseSchema(await loadOperation('ruleExceptions.list'));
+    const { items } = list['properties'] as {
+      items: { items: { properties: Record<string, { properties?: object }> } };
+    };
+    const { askedBy, askedFor, decidedBy } = items.items.properties;
+
+    for (const person of [askedBy, askedFor, decidedBy]) {
+      expect(Object.keys(person?.properties ?? {}).sort()).toEqual(['id', 'name', 'type']);
+    }
   });
 });
 

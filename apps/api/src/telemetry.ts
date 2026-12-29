@@ -87,6 +87,8 @@ const ROUTE_TEMPLATES: readonly (readonly string[])[] = [
   '/v1/blueprints/_user/entities/{entity}/status',
   '/v1/blueprints/_user/entities/{entity}/related',
   '/v1/blueprints/_user/entities/{entity}/scorecards',
+  '/v1/blueprints/_user/entities/{entity}/deadlines',
+  '/v1/blueprints/_user/entities/{entity}/exceptions',
   '/v1/blueprints/_user/entities/{entity}/workflow-runs',
   '/v1/teams/{team}',
   '/v1/teams/{team}/members',

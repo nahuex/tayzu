@@ -27,6 +27,8 @@ describe('CERBOS_RESOURCE_ATTRIBUTE_KEYS', () => {
         'respondTeams',
         'causedByCaller',
         'responderType',
+        'isAsker',
+        'deciderType',
       ].sort(),
     );
   });

@@ -47,7 +47,6 @@ import { selectBlueprintRow, type BlueprintRow } from '../persistence/blueprints
 import {
   isForeignKeyViolationCode,
   pgErrorInfo,
-  QUERY_CANCELED_SQLSTATE,
   UNIQUE_VIOLATION_SQLSTATE,
 } from '../persistence/db-errors.js';
 import {
@@ -77,6 +76,7 @@ import { createQueryPlaces, type TakePlace } from './query-places.js';
 import { refuseSearch } from './query-refusal.js';
 import { startDeadlines } from './rule-deadlines.js';
 import { scorecardCheck } from './scorecard-check.js';
+import { assertPageSize, tooSlow, withinTime } from './scorecard-reads.js';
 
 export interface ListScorecardsInput {
   readonly blueprint?: string;
@@ -227,12 +227,7 @@ function recordRules(definitions: readonly ScorecardDefinition[]): void {
 const CURSOR_SEPARATOR = '/';
 
 function parsePage({ pageSize = 50, cursor }: ListScorecardsInput, limits: CatalogLimits) {
-  if (!Number.isInteger(pageSize) || pageSize < 1) {
-    invalidField('/pageSize', 'Must be a whole number from 1');
-  }
-  if (pageSize > limits.scorecard.maxPageSize) {
-    limitExceeded('scorecard.maxPageSize', 'Page size exceeds the limit');
-  }
+  assertPageSize(pageSize, limits);
   if (cursor === undefined) return { limit: pageSize };
   assertCursorLength(cursor, limits);
   const [blueprint, identifier, ...rest] = decodeCursor(cursor).split(CURSOR_SEPARATOR);
@@ -318,18 +313,6 @@ function throwMappedInsertError(error: unknown): never {
   }
   throw error;
 }
-
-/** Runs the queries of a read, and `refuse` when they pass its time. */
-async function withinTime<Result>(read: () => Promise<Result>, refuse: () => never) {
-  try {
-    return await read();
-  } catch (error) {
-    if (pgErrorInfo(error).code !== QUERY_CANCELED_SQLSTATE) throw error;
-    return refuse();
-  }
-}
-
-const tooSlow = (): never => limitExceeded('scorecard.duration', 'The scorecards took too long');
 
 const hasPassed = (results: RuleResults, index: number): boolean => results?.[index] === true;
 
