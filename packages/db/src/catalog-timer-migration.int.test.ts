@@ -48,7 +48,7 @@ const EXPECTED_COLUMNS = {
   tenant_id: 'text not null',
   entity_id: 'uuid not null',
   property: 'text not null',
-  ends_at: 'timestamp with time zone not null',
+  ends_at: 'timestamp with time zone',
   set_seq: 'bigint not null',
 };
 

@@ -667,7 +667,8 @@ export const catalogTimer = pgTable(
     tenantId: text('tenant_id').notNull(),
     entityId: uuid('entity_id').notNull(),
     property: text('property').notNull(),
-    endsAt: timestamp('ends_at', { withTimezone: true }).notNull(),
+    /** Null for one that was already too old when it was written: it never ends, and the page says so. */
+    endsAt: timestamp('ends_at', { withTimezone: true }),
     /** The change that set it: who did it is the cause of what its end starts. */
     setSeq: bigint('set_seq', { mode: 'bigint' }).notNull(),
   },

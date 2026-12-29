@@ -42,7 +42,8 @@ wait for while it waits itself. So:
 - Writing the same value again does nothing. Another value starts it again, and no value takes it out.
 - **A value that is already in the past** ends at once if it is of the last 24 hours, and not if it is older. A sync that is
   late still takes an access away, and an import of old data does not start thousands of workflows. The triggers have the
-  same 24 hours (`006` D5). An older one is counted in a metric, and the page says that nothing was started.
+  same 24 hours (`006` D5). An older one is counted in a metric and kept without its date, so that `entities.get` gives
+  its name in `ignoredTimers` and the page says that nothing was started.
 - An entity that is deleted takes its timers with it, and so does a save of the blueprint that takes the property out.
 
 _Rejected:_ **to look for dates in the entities in each turn.** It is a read of every entity, every 10 seconds, and nothing
@@ -135,7 +136,8 @@ would let whoever writes an entity use the server to reach others, for a text th
 
 Migration `0028`, with the isolation, the grants and the purge of `0027`:
 
-- `catalog_timer`: `tenant_id`, `entity_id` and `property` (its key), `ends_at`, and `set_seq`, the change that set it. An index by `ends_at` and `tenant_id`. It goes with its entity.
+- `catalog_timer`: `tenant_id`, `entity_id` and `property` (its key), `ends_at`, and `set_seq`, the change that set it.
+  `ends_at` is null for one that was too old when it was written. An index by `ends_at` and `tenant_id`. It goes with its entity.
 - `catalog_change_event` accepts the action `timer_expired`.
 
 The worker writes with `tayzu_app` inside of the organization, and `tayzu_workflows` gets `SELECT` on `tenant_id` and `ends_at`

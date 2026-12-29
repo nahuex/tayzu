@@ -3,7 +3,7 @@ CREATE TABLE "catalog_timer" (
 	"tenant_id" text NOT NULL,
 	"entity_id" uuid NOT NULL,
 	"property" text NOT NULL,
-	"ends_at" timestamp with time zone NOT NULL,
+	"ends_at" timestamp with time zone,
 	"set_seq" bigint NOT NULL,
 	CONSTRAINT "catalog_timer_pk" PRIMARY KEY("tenant_id","entity_id","property")
 );
