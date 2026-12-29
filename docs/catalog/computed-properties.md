@@ -73,7 +73,8 @@ written with a value for one of them.
 - It can read a mirror or an aggregation of the same blueprint, by its name:
   `.properties.openIncidents`. It cannot read another calculation of the same blueprint.
 - The result has to be a good value for its type. A `url` that starts with `javascript:` has failed.
-- `blueprints.get` says how many entities have a value that failed, in `computed.<name>.failed`.
+- `blueprints.get` says how many entities have a value that failed, in `computed.<name>.failed`, to who can
+  list everything.
 
 ### When
 
@@ -81,7 +82,8 @@ written with a value for one of them.
   with `stale`.
 - After a change of the definition, Tayzu goes over every entity. Until then there is no value.
 - Every hour when the expression uses `now`, a mirror or an aggregation.
-- One that takes more than 2 seconds for a group of entities has failed for them. It is tried again
+- One that takes more than 2 seconds for a group of entities, or whose mirrors and aggregations take more
+  than 5, has failed for them. It is tried again
   when the entity or the definition changes, or in the hourly pass.
 
 The workflows worker does it. When the worker is stopped, everything else works, and the calculations

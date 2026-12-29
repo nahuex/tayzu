@@ -49,7 +49,9 @@ export function useComputedValues(input: {
       }),
     enabled: entities.length > 0 && properties.length > 0,
     refetchInterval: ({ state }) =>
-      state.data !== undefined && state.dataUpdateCount < MAX_ANSWERS && isWaiting(state.data)
+      state.data !== undefined &&
+      state.dataUpdateCount + state.errorUpdateCount < MAX_ANSWERS &&
+      isWaiting(state.data)
         ? ASK_AGAIN_MS
         : false,
   });

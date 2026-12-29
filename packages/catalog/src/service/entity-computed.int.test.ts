@@ -204,6 +204,16 @@ describe('an entity that is not there', () => {
     }
   });
 
+  it('with no entity that they can see, an unknown property is as a real one', async () => {
+    const viewer = as(tenantId, OF_WEB);
+    for (const absent of [['ledger'], ['missing'], ['ledger', 'missing']]) {
+      for (const name of ['openIncidents', 'nothing', 'tier', 'constructor']) {
+        const answer = await ask(viewer, { identifiers: absent, properties: [name] });
+        expect(answer, `${absent.join()} ${name}`).toEqual({ items: [] });
+      }
+    }
+  });
+
   it('a blueprint that does not exist is not found, as one of another tenant', async () => {
     const other = await seeds.organization({});
     await createBlueprintService({ pool, authz }).create(as(other, ADMIN), {

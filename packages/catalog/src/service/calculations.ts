@@ -29,7 +29,11 @@ import {
   selectEntitiesToCalculate,
 } from '../persistence/calculations-repository.js';
 import { selectComputedValues } from '../persistence/computed-repository.js';
-import { LOCK_NOT_AVAILABLE_SQLSTATE, pgErrorInfo } from '../persistence/db-errors.js';
+import {
+  LOCK_NOT_AVAILABLE_SQLSTATE,
+  pgErrorInfo,
+  QUERY_CANCELED_SQLSTATE,
+} from '../persistence/db-errors.js';
 import {
   giveWay,
   keepRows,
@@ -53,8 +57,8 @@ import {
 const HOUR_MS = 3_600_000;
 /** Of one tenant, before the next one has its turn. */
 export const CALCULATIONS_TURN_MS = 10_000;
-/** For the queries of one step. */
-const READ_TIMEOUT_MS = 15_000;
+/** For each query. Half of a turn, so that a new turn always gets through one. */
+const READ_TIMEOUT_MS = 5_000;
 /** The entities of one evaluation. */
 const GROUP_SIZE = 50;
 /** One that did not end fails for this long without running, or its tenant would never move on. */
@@ -66,7 +70,7 @@ export interface CalculationsOptions {
   readonly pool: Pool;
   readonly now?: () => Date;
   /** Of one step. */
-  readonly limits?: { readonly entities?: number };
+  readonly limits?: { readonly entities?: number; readonly readMs?: number };
 }
 
 export interface CalculationsStep {
@@ -95,7 +99,7 @@ interface Own {
   readonly calculations: readonly ComputedCalculation[];
 }
 
-interface Entity extends EntityOfCalculation {
+interface Entity extends Pick<EntityOfCalculation, 'entity'> {
   readonly id: string;
   readonly version: number;
   /** Its first change since the place, when that is why it is here. */
@@ -139,7 +143,7 @@ const NOTHING = { entities: 0, failed: 0 } as const;
 export function createCalculations({
   pool,
   now = () => new Date(),
-  limits: { entities: maxEntities = 200 } = {},
+  limits: { entities: maxEntities = 200, readMs = READ_TIMEOUT_MS } = {},
 }: CalculationsOptions): Calculations {
   // One for all of them, so they never take more than one of the places of the process.
   const jq = createJqRunner();
@@ -236,6 +240,62 @@ export function createCalculations({
     };
   }
 
+  const keyOf = (tenantId: string, { basis }: ComputedCalculation): string =>
+    `${tenantId}:${basis}`;
+
+  function markSlow(tenantId: string, calculation: ComputedCalculation): void {
+    countTimeout();
+    // The oldest one goes.
+    const [oldest] = slow.keys();
+    if (slow.size >= MAX_SLOW && oldest !== undefined) slow.delete(oldest);
+    slow.set(keyOf(tenantId, calculation), performance.now() + SLOW_MS);
+  }
+
+  /**
+   * The mirrors and the aggregations that the expressions name, by entity. When they take too long,
+   * the calculations that need them are slow, and the others go on. Undefined when it is late.
+   */
+  async function loadInputs(
+    tenantId: string,
+    { own, entities }: Group,
+    running: readonly ComputedCalculation[],
+    endBy: number,
+  ): Promise<ReadonlyMap<string, Record<string, unknown>> | undefined> {
+    const reads = [...new Set(running.flatMap((calculation) => calculation.reads))].flatMap(
+      (name) => own.properties.get(name) ?? [],
+    );
+    const inputs = new Map<string, Record<string, unknown>>();
+    if (reads.length === 0) return inputs;
+    const left = Math.floor(endBy - performance.now());
+    if (left <= 0) return undefined;
+    try {
+      const values = await withTenantTransaction(
+        pool,
+        { tenantId },
+        (client) =>
+          selectComputedValues(
+            drizzle(client),
+            reads,
+            entities.map(({ id }) => id),
+            { tenantId },
+          ),
+        { statementTimeoutMs: Math.min(readMs, left), isSnapshot: true },
+      );
+      for (const { entity_id, property, value } of values) {
+        const name = reads[property]?.name;
+        if (name === undefined || value === null) continue;
+        inputs.set(entity_id, { ...inputs.get(entity_id), [name]: value });
+      }
+    } catch (error) {
+      if (pgErrorInfo(error).code !== QUERY_CANCELED_SQLSTATE) throw error;
+      if (left < readMs) return undefined;
+      for (const calculation of running) {
+        if (calculation.reads.length > 0) markSlow(tenantId, calculation);
+      }
+    }
+    return inputs;
+  }
+
   /** The groups that there was time for, in order. */
   async function evaluate(
     tenantId: string,
@@ -243,20 +303,21 @@ export function createCalculations({
     endBy: number,
   ): Promise<{ readonly done: number; readonly rows: readonly Row[] }> {
     const rows: Row[] = [];
-    const keyOf = ({ basis }: ComputedCalculation): string => `${tenantId}:${basis}`;
-    for (const [done, { own, entities }] of groups.entries()) {
+    const isSlow = (calculation: ComputedCalculation): boolean =>
+      (slow.get(keyOf(tenantId, calculation)) ?? 0) > performance.now();
+    for (const [done, group] of groups.entries()) {
+      const { own, entities } = group;
+      const running = own.calculations.filter((calculation) => !isSlow(calculation));
+      const inputs = await loadInputs(tenantId, group, running, endBy);
+      if (inputs === undefined) return { done, rows };
       const results = await evaluateCalculations({
         jq,
         calculations: own.calculations,
-        entities,
+        entities: entities.map(({ id, entity }) => ({ entity, computed: inputs.get(id) ?? {} })),
         endBy,
-        isSlow: (calculation) => (slow.get(keyOf(calculation)) ?? 0) > performance.now(),
+        isSlow,
         onSlow: (calculation) => {
-          countTimeout();
-          // The oldest one goes.
-          const [oldest] = slow.keys();
-          if (slow.size >= MAX_SLOW && oldest !== undefined) slow.delete(oldest);
-          slow.set(keyOf(calculation), performance.now() + SLOW_MS);
+          markSlow(tenantId, calculation);
         },
       });
       if (results === undefined) return { done, rows };
@@ -295,7 +356,7 @@ export function createCalculations({
       pool,
       { tenantId },
       (client) => plan(drizzle(client), tenantId, at),
-      { statementTimeoutMs: READ_TIMEOUT_MS, isSnapshot: true },
+      { statementTimeoutMs: readMs, isSnapshot: true },
     );
     if (planned === undefined) return { outcome: 'idle', ...NOTHING };
     const { place, passes, work } = planned;
@@ -330,33 +391,30 @@ export function createCalculations({
     }
 
     const { groups } = work;
-    if (work.kind === 'changes') {
-      recordCalculationLag(at.getTime() - new Date(work.changedAt).getTime());
-    }
     const { done, rows } = await evaluate(tenantId, groups, endBy);
     // What fails while it closes did not fail.
     if (isClosed || (done === 0 && groups.length > 0)) return { outcome: 'late', ...NOTHING };
     const { position, own } = placeAfter(work, done, planned, at);
+    let saved = rows;
     const isDone = await trySave(tenantId, async (tx) => {
       if (!(await move(tx, position, own))) return false;
       const ids = rows.map(({ entity_id }) => entity_id);
       // What was deleted meanwhile is left out.
       const kept = await keepRows(tx, 'catalog_entity', tenantId, ids);
-      await saveCalculations(
-        tx,
-        tenantId,
-        rows.filter(({ entity_id }) => kept.has(entity_id)),
-        at,
-      );
+      saved = rows.filter(({ entity_id }) => kept.has(entity_id));
+      await saveCalculations(tx, tenantId, saved, at);
       return true;
     });
     if (!isDone) return { outcome: 'lost', ...NOTHING };
+    if (work.kind === 'changes') {
+      recordCalculationLag(at.getTime() - new Date(work.changedAt).getTime());
+    }
     const counts = { stored: 0, failed: 0, too_large: 0 };
-    for (const result of rows.flatMap(({ results }) => Object.values(results))) {
+    for (const result of saved.flatMap(({ results }) => Object.values(results))) {
       counts['problem' in result ? result.problem : 'stored'] += 1;
     }
     countCalculations(tenantId, counts);
-    return { outcome: 'moved', entities: rows.length, failed: counts.failed + counts.too_large };
+    return { outcome: 'moved', entities: saved.length, failed: counts.failed + counts.too_large };
   }
 
   return {
@@ -439,7 +497,7 @@ async function loadOwn(tx: NodePgDatabase, tenantId: string): Promise<readonly O
 async function loadEntities(
   tx: NodePgDatabase,
   tenantId: string,
-  { id, properties, calculations }: Own,
+  { id }: Own,
   which: EntitiesToCalculate,
 ): Promise<Entity[]> {
   const rows = await selectEntitiesToCalculate(tx, tenantId, id, which);
@@ -452,23 +510,10 @@ async function loadEntities(
     .filter(([, { target }]) => !target.startsWith('_') || target === TEAM_BLUEPRINT_IDENTIFIER)
     .map(([name]) => name);
 
-  const reads = [...new Set(calculations.flatMap((calculation) => calculation.reads))].flatMap(
-    (name) => properties.get(name) ?? [],
-  );
-  const computed = new Map<string, Record<string, unknown>>();
-  for (const { entity_id, property, value } of await selectComputedValues(tx, reads, ids, {
-    tenantId,
-  })) {
-    const name = reads[property]?.name;
-    if (name === undefined || value === null) continue;
-    computed.set(entity_id, { ...computed.get(entity_id), [name]: value });
-  }
-
   return rows.map((row) => ({
     id: row.id,
     version: row.version,
     entity: entityOf(row, relations.get(row.id) ?? {}, shown),
-    computed: computed.get(row.id) ?? {},
   }));
 }
 

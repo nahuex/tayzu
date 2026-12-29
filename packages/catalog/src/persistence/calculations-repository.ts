@@ -5,6 +5,7 @@
 import { sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
+import { pgErrorInfo, QUERY_CANCELED_SQLSTATE } from './db-errors.js';
 import type { Seq } from './rule-results-repository.js';
 import { textsOf } from './sql-arrays.js';
 
@@ -225,8 +226,37 @@ export async function deleteCalculations(
   return (rowCount ?? 0) < DELETED_AT_ONCE;
 }
 
-/** In how many entities each calculation has no value because it failed. Only those with some. */
+const COUNT_TIMEOUT_MS = 1_000;
+
+/**
+ * In how many entities each calculation has no value because it failed. Only those with some, and
+ * undefined when counting takes too long: nobody waits for it to read a blueprint.
+ */
 export async function countFailedCalculations(
+  tx: Tx,
+  tenantId: string,
+  blueprintId: string,
+  basis: string,
+): Promise<ReadonlyMap<string, number> | undefined> {
+  const setTimeLimit = (value: string) =>
+    sql`select current_setting('statement_timeout') as before,
+      set_config('statement_timeout', ${value}, true)`;
+  // `tx.transaction` would end the one of the caller, and its tenant with it.
+  await tx.execute(sql`savepoint count_failures`);
+  try {
+    const { rows } = await tx.execute<{ before: string }>(setTimeLimit(String(COUNT_TIMEOUT_MS)));
+    const counts = await countFailures(tx, tenantId, blueprintId, basis);
+    await tx.execute(setTimeLimit(rows[0]?.before ?? '0'));
+    return counts;
+  } catch (error) {
+    if (pgErrorInfo(error).code !== QUERY_CANCELED_SQLSTATE) throw error;
+    // The time limit goes back too.
+    await tx.execute(sql`rollback to savepoint count_failures`);
+    return undefined;
+  }
+}
+
+async function countFailures(
   tx: Tx,
   tenantId: string,
   blueprintId: string,

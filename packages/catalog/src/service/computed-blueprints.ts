@@ -95,16 +95,14 @@ export async function withFailures(
   if (blueprint?.computed?.calculationProperties === undefined) return computed;
   const basis = calculationsBasis(blueprint);
   const failures = await countFailedCalculations(tx, ctx.tenantId, blueprintId, basis);
-  if (failures.size === 0) return computed;
-  // With one that was worked out with everything, it would be a hint about what they cannot see.
-  const isAnyRestricted = [...failures.keys()].some((name) => computed[name]?.restricted);
-  const plan = isAnyRestricted ? await planEntityList(authz, ctx) : undefined;
-  const listsAll = plan?.kind === 'allowed' && plan.filter === undefined;
+  if (failures === undefined || failures.size === 0) return computed;
+  // The count is of every entity, so it would be a hint about the ones that they cannot see.
+  const plan = await planEntityList(authz, ctx);
+  if (plan.kind !== 'allowed' || plan.filter !== undefined) return computed;
   return Object.fromEntries(
     Object.entries(computed).map(([name, output]) => {
       const failed = failures.get(name);
-      const isTold = failed !== undefined && (!output.restricted || listsAll);
-      return [name, { ...output, ...(isTold && { failed }) }];
+      return [name, { ...output, ...(failed !== undefined && { failed }) }];
     }),
   );
 }

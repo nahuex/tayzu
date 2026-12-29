@@ -4,7 +4,7 @@
  *
  * Each test has its own organization. What one entity gives is tested in `evaluate-calculations.test.ts`.
  */
-import { runMigrations } from '@tayzu/db';
+import { runMigrations, withTenantTransaction } from '@tayzu/db';
 import { sql } from 'drizzle-orm';
 import type { Pool } from 'pg';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -28,10 +28,17 @@ import {
   MEMBER,
   moderatorOf,
 } from './__fixtures__/entity-computed-helpers.js';
+import {
+  condition,
+  ruleOf,
+  scorecardOf,
+  scorecardService,
+} from './__fixtures__/scorecard-helpers.js';
 import { teamSeeds } from './__fixtures__/team-test-helpers.js';
 import { createBlueprintService, type CreateBlueprintInput } from './blueprints.js';
 import { createCalculations } from './calculations.js';
 import { createEntityService } from './entities.js';
+import { createRuleResults, openRuleResults } from './rule-results.js';
 
 type Json = Record<string, unknown>;
 type Calculations = ReturnType<typeof createCalculations>;
@@ -585,6 +592,192 @@ describe('the pass over a blueprint', () => {
   });
 });
 
+describe('a slow read', () => {
+  /** The pool of the service. The read of the mirrors and the aggregations ends by its timeout. */
+  function slowReads() {
+    const reads = { isSlow: true, count: 0 };
+    const { pool: own } = observedPool(pool, {
+      // Every query of a worked out value starts from `base`.
+      statement: ({ text }, client) => {
+        if (!/\bbase\b/.test(text)) return undefined;
+        reads.count += 1;
+        return reads.isSlow ? client.query('select pg_sleep(30)') : undefined;
+      },
+    });
+    return { pool: own, reads };
+  }
+
+  /** `link` names nothing, and `count` and `twice` an aggregation. */
+  async function createCounting(tenantId: string, identifier = 'item'): Promise<void> {
+    const part = `${identifier}-part`;
+    await create(tenantId, definitionOf({}, {}, identifier));
+    const relations = { whole: { title, target: identifier, many: false } };
+    await create(tenantId, definitionOf({}, { relations }, part));
+    const parts = {
+      title: 'A',
+      target: part,
+      calculationSpec: { calculationBy: 'entities', func: 'count' },
+    };
+    await save(
+      tenantId,
+      definitionOf(
+        {
+          ...LINK,
+          count: calculation('.properties.parts', { type: 'number' }),
+          twice: calculation('.properties.parts * 2', { type: 'number' }),
+        },
+        { aggregationProperties: { parts } },
+        identifier,
+      ),
+    );
+  }
+
+  async function counting(...identifiers: string[]): Promise<string> {
+    const tenantId = await teams.newTenant('web');
+    await createCounting(tenantId);
+    for (const identifier of identifiers) await put(tenantId, identifier);
+    return tenantId;
+  }
+
+  const NAMES = ['link', 'count', 'twice'];
+  const slowOf = (name: string) => ({
+    link: { value: `v1 ${name}` },
+    count: FAILED,
+    twice: FAILED,
+  });
+
+  /** The place of the calculations, and the last change. */
+  async function places(tenantId: string) {
+    const { rows } = await owner.execute<{ place: string; last: string }>(sql`
+      select c.last_seq::text as place, s.last_seq::text as last
+      from catalog_calculation_cursor c join catalog_tenant_sequence s using (tenant_id)
+      where c.tenant_id = ${tenantId}`);
+    return rows[0];
+  }
+
+  it('fails the calculations that need it, and the others and the place go on', async () => {
+    const tenantId = await counting('a', 'b');
+    const slow = slowReads();
+    const service = calculationsWith({ pool: slow.pool, limits: { readMs: 400 } });
+
+    expect(await service.refresh(tenantId)).toEqual({ outcome: 'moved', entities: 2, failed: 4 });
+
+    expect(slow.reads.count).toBe(1);
+    expect(await values(tenantId, ['a', 'b'], NAMES)).toEqual({ a: slowOf('a'), b: slowOf('b') });
+    const { place, last } = (await places(tenantId)) ?? {};
+    expect(place).toBeDefined();
+    expect(place).toBe(last);
+  });
+
+  it('a rule with no calculation gets its event', async () => {
+    const tenantId = await teams.newTenant('web');
+    await createCounting(tenantId);
+    await put(tenantId, 'a', { properties: { tier: 'gold' } });
+    await scorecardService({ pool }).create(as(tenantId, ADMIN), {
+      ...scorecardOf('plain', [ruleOf('tiered', 'Gold', condition('tier', '=', 'gold'))]),
+      blueprint: 'item',
+    });
+    const { last = '0' } = (await places(tenantId)) ?? {};
+    await withTenantTransaction(pool, { tenantId }, (client) =>
+      openRuleResults(client, tenantId, { lastSeq: last, now: new Date() }),
+    );
+    const service = calculationsWith({ pool: slowReads().pool, limits: { readMs: 400 } });
+    const results = createRuleResults({ pool });
+    const turn = async () => {
+      await drain(tenantId, service);
+      for (let step = 0; step < 30; step += 1) {
+        if ((await results.refresh(tenantId)).outcome === 'idle') return;
+      }
+      throw new Error('it is never idle');
+    };
+    const events = async () => {
+      const { rows } = await owner.execute(sql`
+        select snapshot->>'rule' as rule, snapshot->'after'->>'result' as after
+        from catalog_change_event
+        where tenant_id = ${tenantId} and resource_kind = 'rule_result'`);
+      return rows;
+    };
+    await turn();
+    expect(await events(), 'precondition').toEqual([]);
+
+    await put(tenantId, 'a', { properties: { tier: 'bronze' } });
+    await turn();
+
+    expect(await events()).toEqual([{ rule: 'tiered', after: 'Not passed' }]);
+    expect(await valueOf(tenantId, 'a', 'count')).toEqual(FAILED);
+  });
+
+  it('is not tried again by the next groups and steps', async () => {
+    const many = Array.from({ length: 70 }, (_, index) => `e${String(index)}`);
+    const tenantId = await counting(...many);
+    const slow = slowReads();
+    // Two groups in the first step, and another in the second.
+    const service = calculationsWith({ pool: slow.pool, limits: { readMs: 400, entities: 60 } });
+
+    const steps = await drain(tenantId, service);
+
+    expect(steps.length).toBeGreaterThanOrEqual(2);
+    expect(sum(steps, 'entities')).toBe(70);
+    expect(await values(tenantId, many, NAMES)).toEqual(
+      Object.fromEntries(many.map((name) => [name, slowOf(name)])),
+    );
+    await put(tenantId, 'e0', { title: 'after' });
+    await drain(tenantId, service);
+    expect(await values(tenantId, ['e0'], NAMES)).toEqual({ e0: slowOf('after') });
+    expect(slow.reads.count).toBe(1);
+  }, 30_000);
+
+  it('with less of the turn left than it may take, it is late and nothing failed', async () => {
+    const tenantId = await counting('a');
+    const before = await places(tenantId);
+    const slow = slowReads();
+    const service = calculationsWith({ pool: slow.pool, limits: { readMs: 5_000 } });
+
+    const step = await service.refresh(tenantId, { endBy: performance.now() + 500 });
+
+    expect(step).toEqual({ outcome: 'late', entities: 0, failed: 0 });
+    expect(slow.reads.count, 'it was tried').toBe(1);
+    expect(await stored(tenantId)).toEqual([]);
+    expect(await places(tenantId)).toEqual(before);
+
+    slow.reads.isSlow = false;
+    await drain(tenantId, service);
+    expect(await values(tenantId, ['a'], NAMES)).toEqual({
+      a: { link: { value: 'v1 a' }, count: { value: 0 }, twice: { value: 0 } },
+    });
+  });
+
+  it('of several blueprints, the turn ends on time, and new turns end the work', async () => {
+    const own = ['one', 'two', 'three', 'four', 'five'];
+    const tenantId = await teams.newTenant('web');
+    for (const identifier of own) {
+      await createCounting(tenantId, identifier);
+      await put(tenantId, 'a', {}, identifier);
+    }
+    const readMs = 400;
+    const service = calculationsWith({ pool: slowReads().pool, limits: { readMs } });
+
+    let isIdle = false;
+    let turns = 0;
+    while (!isIdle) {
+      turns += 1;
+      expect(turns, 'the turns come to an end').toBeLessThanOrEqual(own.length);
+      const endBy = performance.now() + 1_000;
+      while (!isIdle && performance.now() < endBy) {
+        const { outcome } = await service.refresh(tenantId, { endBy });
+        expect(['moved', 'late', 'idle']).toContain(outcome);
+        isIdle = outcome === 'idle';
+      }
+      expect(performance.now() - endBy, 'after the end').toBeLessThan(readMs);
+    }
+
+    expect(turns, 'precondition: one turn is not enough').toBeGreaterThan(1);
+    for (const identifier of own) {
+      expect(await values(tenantId, ['a'], NAMES, identifier)).toEqual({ a: slowOf('a') });
+    }
+  }, 30_000);
+});
+
 /** Only the entities that the caller created. */
 const ONLY_MINE = {
   kind: 'KIND_CONDITIONAL',
@@ -627,7 +820,7 @@ describe('in a read and in a filter', () => {
     const computed = await get(admin);
     expect(computed['picky']).toMatchObject({ kind: 'calculation', restricted: false, failed: 2 });
     expect(computed['link']).not.toHaveProperty('failed');
-    // It is not of what somebody reads, so it is for everybody.
+    // This one can list every entity too.
     expect((await get(as(tenantId, MEMBER)))['picky']).toHaveProperty('failed', 2);
 
     for (const name of ['a', 'b']) await put(tenantId, name, { properties: { tier: 'good' } });
@@ -665,6 +858,64 @@ describe('in a read and in a filter', () => {
       expect(own, plan.kind).toMatchObject({ kind: 'calculation', restricted: true });
       expect(own, plan.kind).not.toHaveProperty('failed');
     }
+  });
+
+  it('how many of one that is not restricted, only for who can list everything', async () => {
+    const tenantId = await organization({ picky: picky('"x"') });
+    await put(tenantId, 'a', { properties: { tier: 'bad' } });
+    await drain(tenantId);
+    expect((await get(as(tenantId, MEMBER)))['picky'], 'precondition').toHaveProperty('failed', 1);
+
+    for (const plan of [ONLY_MINE, { kind: 'KIND_ALWAYS_DENIED' }]) {
+      const service = createBlueprintService({ pool, authz: authzWithPlan(plan) });
+      const { computed } = await service.get(as(tenantId, MEMBER), { identifier: 'item' });
+      const { picky: own } = computed as unknown as Record<string, Json>;
+      expect(own, plan.kind).toMatchObject({ kind: 'calculation', restricted: false });
+      expect(own, plan.kind).not.toHaveProperty('failed');
+    }
+  });
+
+  it.each([
+    ['too slow', true],
+    ['on time', false],
+  ])('a count of the failed ones that is %s, in a read of the blueprint', async (_what, isSlow) => {
+    const tenantId = await organization({ picky: picky('"x"') });
+    await put(tenantId, 'a', { properties: { tier: 'bad' } });
+    await drain(tenantId);
+    const usual = await blueprints.get(as(tenantId, ADMIN), { identifier: 'item' });
+    expect(usual.computed?.['picky'], 'precondition').toHaveProperty('failed', 1);
+
+    const isCount = (text: string) => text.includes('jsonb_each(c.results)');
+    /** The settings of the transaction before the count, at it, and when it ends. */
+    const settings: Partial<Record<'before' | 'count' | 'end', Json>> = {};
+    const { pool: own } = observedPool(pool, {
+      statement: async ({ text }, client) => {
+        // The ones that set them say nothing.
+        if (/^\s*(begin|rollback)\b/i.test(text) || text.includes('set_config')) return;
+        const isEnd = /^\s*commit\b/i.test(text);
+        if (settings.count !== undefined && !isEnd) return;
+        const { rows } = await client.query<Json>(
+          `select current_setting('statement_timeout') as "limit",
+             current_setting('app.tenant_id', true) as tenant`,
+        );
+        settings[isCount(text) ? 'count' : isEnd ? 'end' : 'before'] = rows[0] ?? {};
+        if (isCount(text) && isSlow) await client.query('select pg_sleep(10)');
+      },
+    });
+    const start = performance.now();
+    const answer = await createBlueprintService({ pool: own, authz }).get(as(tenantId, ADMIN), {
+      identifier: 'item',
+    });
+
+    expect(performance.now() - start).toBeLessThan(2_500);
+    const { failed, ...rest } = usual.computed?.['picky'] ?? {};
+    expect(answer).toEqual(isSlow ? { ...usual, computed: { picky: rest } } : usual);
+    expect(failed).toBe(1);
+    expect(settings.count).toEqual({ limit: '1s', tenant: tenantId });
+    expect(settings.before).toMatchObject({ tenant: tenantId });
+    expect(settings.before).not.toHaveProperty('limit', '1s');
+    // It is still the transaction of before, with its organization and its limit.
+    expect(settings.end).toEqual(settings.before);
   });
 
   it('a filter over one that failed and one that is ready', async () => {

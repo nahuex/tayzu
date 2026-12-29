@@ -97,7 +97,8 @@ export function defineEntityComputed(
   const { statementTimeoutMs = 3000, places: takePlace = createQueryPlaces(options) } = options;
 
   interface Found {
-    readonly properties: readonly ComputedProperty[];
+    /** By their names. One that is not there is not a property that Tayzu works out. */
+    readonly known: ReadonlyMap<string, ComputedProperty>;
     readonly entities: readonly {
       readonly id: string;
       readonly identifier: string;
@@ -106,7 +107,7 @@ export function defineEntityComputed(
   }
 
   function read(ctx: CatalogContext, input: ComputedValuesInput): Promise<Found> {
-    const { identifiers, properties: names } = parseInput(input, limits);
+    const { identifiers } = parseInput(input, limits);
     return withTenantTransaction(pool, ctx, async (client) => {
       const tx = drizzle(client);
       const { tenantId } = ctx;
@@ -116,14 +117,6 @@ export function defineEntityComputed(
         row.computed === null
           ? new Map<string, ComputedProperty>()
           : resolveIn(await loadComputedBlueprints(tx, tenantId), row.identifier);
-      const properties = names.map(
-        (name) =>
-          known.get(name) ??
-          invalidField(
-            `/properties/${String(input.properties.indexOf(name))}`,
-            'Not a property that Tayzu works out',
-          ),
-      );
       // PostgreSQL refuses some of the texts that are not an identifier.
       const rows = await selectEntityRowsByIdentifiers(
         tx,
@@ -138,7 +131,7 @@ export function defineEntityComputed(
         ownership,
       });
       return {
-        properties,
+        known,
         entities: identifiers.flatMap((identifier) => {
           const id = rows.find((each) => each.identifier === identifier)?.id;
           const ofRow = id === undefined ? undefined : attributes.get(id);
@@ -164,7 +157,7 @@ export function defineEntityComputed(
     // No connection is held while Cerbos answers.
     compose: async ({ ctx, input }) => {
       const { blueprint } = input;
-      const { properties, entities } = await read(ctx, input);
+      const { known, entities } = await read(ctx, input);
       const answers = await callerMayEach(
         authz,
         ctx,
@@ -176,6 +169,19 @@ export function defineEntityComputed(
         })),
       );
       const visible = entities.filter((_each, index) => answers[index] === true);
+      // Before the names are looked at: who sees none of them learns nothing of the definition.
+      if (visible.length === 0) {
+        trace.getActiveSpan()?.setAttribute(OUTCOME_ATTRIBUTE, 'ok');
+        return { items: [] };
+      }
+      const properties = parseInput(input, limits).properties.map(
+        (name) =>
+          known.get(name) ??
+          invalidField(
+            `/properties/${String(input.properties.indexOf(name))}`,
+            'Not a property that Tayzu works out',
+          ),
+      );
       const plan = await planEntityList(authz, ctx);
       const { tenantId } = ctx;
       try {

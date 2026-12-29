@@ -172,8 +172,8 @@ The worker writes with `tayzu_app` inside of the organization, and `tayzu_workfl
 ## Limits
 
 For each blueprint: 20 mirrors, 20 calculations of 4,096 characters, and 10 aggregations. 5 relations in a path, and 20
-rules in the filter of an aggregation. Each calculation has 2 seconds for a group of 50 entities. A mirror or a calculation has
-4 KiB for each value, and 16 KiB for an entity.
+rules in the filter of an aggregation. Each calculation has 2 seconds for a group of 50 entities, and what
+they read for it has 5. A mirror or a calculation has 4 KiB for each value, and 16 KiB for an entity.
 
 ## Observability contract
 
@@ -209,3 +209,4 @@ Never the name of a property, a value or an expression.
 | Q4 | A gauge of the oldest change, or how late each step is | A histogram, as the results of the rules have: a gauge would mix all the organizations. **Orchestrator choice.** |
 | Q5 | A calculation that does not end | It has failed for that group of entities, and it does not run again for 10 minutes in that process. Without it, an organization with many of them would never move on. **Orchestrator choice.** |
 | Q6 | A rule of a scorecard over a calculation that is not worked out yet | Its first pass waits until every entity has its value, and a change waits for the calculations of that change. Otherwise every value that arrives late would be told as a rule that changed. **Orchestrator choice.** |
+| Q7 | The findings of the security review of the code | What an expression names is read for each group of 50 entities, in 5 seconds at most and never after the turn. When it takes longer, the calculations that need it are as one that does not end (Q5). The count of the ones that failed has 1 second and is only for who can list everything, and who sees none of the entities is not told whether a property exists. **Orchestrator choice.** |

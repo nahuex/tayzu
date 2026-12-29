@@ -37,6 +37,7 @@ import {
   createTableServer,
   expectHeaders,
   headers,
+  limitError,
   openColumns,
   openTable,
   savedView,
@@ -233,6 +234,24 @@ describe('a value that is not ready', () => {
   it('is asked for at most 20 times', async () => {
     const values = () => ({ deploys: { problem: 'not_ready' } }) as const;
     const server = showing(['computed:deploys'], { values });
+    await openTable(PATH, server);
+    await expectCell('api', 'Deploys', 'Being worked out…');
+
+    for (let turn = 0; turn < 26; turn += 1) await pass(3000);
+
+    expect(server.computedCalls.length).toBeGreaterThanOrEqual(20);
+    expect(server.computedCalls.length).toBeLessThanOrEqual(21);
+  }, 20_000);
+
+  it('is asked for at most 20 times, also when the next requests fail', async () => {
+    let calls = 0;
+    const respond = () => {
+      calls += 1;
+      if (calls > 1) return limitError('filter.duration');
+      const values = { deploys: { problem: 'not_ready' } };
+      return Response.json({ items: ROWS.map((identifier) => ({ identifier, values })) });
+    };
+    const server = showing(['computed:deploys'], { respond });
     await openTable(PATH, server);
     await expectCell('api', 'Deploys', 'Being worked out…');
 
