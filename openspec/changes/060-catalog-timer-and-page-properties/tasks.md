@@ -19,7 +19,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 3. Timers
 
-- [ ] 3.1 _(setup)_ Migration `0028` (D9). Verify: up, down and up again, the isolation, the purge (`purge-job.ts` and the
+- [x] 3.1 _(setup)_ Migration `0028` (D9). Verify: up, down and up again, the isolation, the purge (`purge-job.ts` and the
       harness of `packages/db`), and **Checkpoint 3**.
 - [x] 3.2 A write keeps them (D2). Verify: create, change, the same value, no value, delete, in the past by an hour and by two
       days, and a write that fails.
@@ -53,4 +53,4 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 - [x] 5.2 The documents: an ADR on the pages of others, a change to ADR-0008, the guides, and the system diagram. Verify:
       markdownlint.
 - [x] 5.3 _(setup)_ `pnpm ci:local`, the `observability-auditor` and a security review. Verify: zero blocking findings.
-- [ ] 5.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
+- [x] 5.4 _(setup)_ Checkpoint 2. Verify: the approval is a Resolved decision.
