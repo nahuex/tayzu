@@ -218,6 +218,10 @@ const CONDITIONAL_LOG_ATTRIBUTES: ReadonlySet<string> = new Set([
   'tayzu.catalog.rule_exception.scorecard.id',
   'tayzu.catalog.rule_exception.asked_by.type',
   'tayzu.catalog.rule_exception.asked_by.id',
+  // Only of a `blueprint_permissions` (014 design D5).
+  'tayzu.catalog.permissions.changed',
+  'tayzu.catalog.permissions.added',
+  'tayzu.catalog.permissions.removed',
 ]);
 
 /** Tracks new spans of `name` appended after this call, without depending on a `forceFlush()` (`SimpleSpanProcessor` exports synchronously on `span.end()`). */
@@ -301,6 +305,13 @@ const TEAM_OPERATIONS = [
   'team.member.add',
   'team.member.remove',
   'team.delete',
+] as const;
+
+/** 014 design, Observability contract: the values `tayzu.catalog.operation` gains. */
+const PERMISSION_OPERATIONS = [
+  'blueprint.permissions.set',
+  'blueprint.permissions.get',
+  'blueprint.permissions.explain',
 ] as const;
 
 /** 012 design, Observability contract: the values `tayzu.catalog.operation` gains. */
@@ -507,7 +518,12 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     const router = createCatalogRouter({
       blueprints,
       entities,
-      ...customizationServices({ pool, authz }),
+      ...customizationServices({
+        pool,
+        authz,
+        readCaller: () =>
+          Promise.resolve({ isActive: true, ids: ['u1'], principal: { roles: ['member'] } }),
+      }),
     });
     client = createRouterClient(router, { context: (raw: Record<string, unknown>) => raw });
     world = await openResultsWorld();
@@ -1518,6 +1534,44 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       expect(attributes['tayzu.catalog.operation']).toBe(operation);
       expect(attributes['tayzu.catalog.team.identifier'], operation).toBe('platform');
       expectOnlyDeclaredAttributes(capture());
+    }
+
+    // ---------------------------------------------------------------
+    // The three operations on the permissions of a blueprint (014 task 6.3), in the same
+    // organization, because the lists name its people.
+    // ---------------------------------------------------------------
+    await client.blueprints.create(
+      { identifier: 'service', title: { en: 'Service' }, schema: { properties: {}, required: [] } },
+      teamsContext,
+    );
+    const ofService = { blueprint: 'service' };
+    const unregister = { teams: ['payments'], users: [person] };
+    const captureStale = spanTracker(harness.spanExporter, 'catalog.blueprint.permissions.set');
+    await expectCatalogErrorCode(
+      client.blueprintPermissions.set(
+        { ...ofService, permissions: { entities: {} }, expectedVersion: 9 },
+        teamsContext,
+      ),
+      'CATALOG_VERSION_CONFLICT',
+    );
+    expect(captureStale().attributes['error.type']).toBe('CATALOG_VERSION_CONFLICT');
+    const capturePermissions = PERMISSION_OPERATIONS.map(
+      (operation) =>
+        [operation, spanTracker(harness.spanExporter, `catalog.${operation}`)] as const,
+    );
+    await client.blueprintPermissions.set(
+      { ...ofService, permissions: { entities: { unregister } } },
+      teamsContext,
+    );
+    await client.blueprintPermissions.get(ofService, teamsContext);
+    await client.blueprintPermissions.explain({ ...ofService, person }, teamsContext);
+    for (const [operation, capture] of capturePermissions) {
+      const { attributes, status } = capture();
+      expect(status.code, operation).not.toBe(2 /* SpanStatusCode.ERROR */);
+      expect(attributes['tayzu.catalog.operation']).toBe(operation);
+      expect(attributes['tayzu.catalog.permissions.listed'], operation).toBe(1);
+      expectOnlyDeclaredAttributes(capture());
+      expect(JSON.stringify(attributes), operation).not.toContain(person);
     }
 
     // ---------------------------------------------------------------

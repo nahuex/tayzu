@@ -277,6 +277,7 @@ export function defineExplain({
         return answer;
       };
 
+      const { onBehalfOf } = ctx.actor;
       logger.emit({
         eventName: 'catalog.audit.permissions_explained',
         severityNumber: SeverityNumber.INFO,
@@ -284,6 +285,10 @@ export function defineExplain({
           'tayzu.tenant.id': tenantId,
           'tayzu.actor.type': ctx.actor.type,
           'tayzu.actor.id': ctx.actor.id,
+          ...(onBehalfOf && {
+            'tayzu.actor.on_behalf_of.type': onBehalfOf.type,
+            'tayzu.actor.on_behalf_of.id': onBehalfOf.id,
+          }),
           'tayzu.catalog.blueprint.identifier': input.blueprint,
           'tayzu.catalog.permissions.person.id': personId,
         },

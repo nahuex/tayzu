@@ -146,9 +146,9 @@ that saving a definition never deletes them.
 |---|---|---|
 | Span | `catalog.blueprint.permissions.get`, `.set`, `.explain` | By the pipeline |
 | Span attribute | `tayzu.catalog.permissions.listed` | How many lists the permissions have |
-| Audit | `catalog.audit.mutation` | Resource kind `blueprint_permissions`, with the names of the actions and the internal ids that changed |
-| Log event | `catalog.audit.permissions_explained` | Who asked, the blueprint, and the internal id of the person |
-| Existing | `tayzu.authz.decisions` | A `set_value` counts as one more action |
+| Audit | `catalog.audit.mutation` | Resource kind `blueprint_permissions`, with `tayzu.catalog.permissions.changed` (names of the actions), `.added` and `.removed` (internal ids) |
+| Log event | `catalog.audit.permissions_explained` | Who asked and for whom, the blueprint, and `tayzu.catalog.permissions.person.id`, the internal id. Never sampled |
+| Existing | `tayzu.authz.decisions` | A `set_value` counts as one more action. `explain` counts nothing here and has no `authz.check` of its own: its span has the time |
 
 No name of a person, team or property is in a span or a metric.
 

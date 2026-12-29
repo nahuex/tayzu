@@ -7,6 +7,7 @@ import type { Pool } from 'pg';
 
 import { createAppearanceService } from '../appearance.js';
 import { createBlueprintPermissionsService } from '../blueprint-permissions.js';
+import type { ReadCaller } from '../blueprint-permissions-explain.js';
 import { createLayoutService } from '../layouts.js';
 import { createRuleDeadlineService } from '../rule-deadline-reads.js';
 import { createRuleExceptionService } from '../rule-exceptions.js';
@@ -18,11 +19,13 @@ import { createTeamService } from '../teams.js';
 export function customizationServices(options: {
   readonly pool: Pool;
   readonly authz: CerbosClient;
+  /** Without it, nobody is of the organization. */
+  readonly readCaller?: ReadCaller;
 }) {
   return {
     blueprintPermissions: createBlueprintPermissionsService({
-      ...options,
       readCaller: () => Promise.resolve(undefined),
+      ...options,
     }),
     layouts: createLayoutService(options),
     views: createSavedViewService(options),
