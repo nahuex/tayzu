@@ -32,8 +32,10 @@ as a `date-time`.
 ### D2. It ends once
 
 A write that gives a timer another value keeps it in `catalog_timer`, in the same transaction. A turn of the worker looks
-every 10 seconds, takes up to 200 that ended, and in one transaction writes their event and takes them out. The turn locks
-those entities in the order of a write, and reads their timers again: one that was renewed in between does not end. So:
+every 10 seconds, takes up to 200 that ended, and in one transaction writes their event and takes them out. The turn first
+takes the place of the next change, then the entities that nobody is writing, and reads their timers again: one that was
+renewed in between does not end, and one that is being written waits for the next turn. It holds nothing that a write can
+wait for while it waits itself. So:
 
 - It ends once, also with two workers, and also after a stop, however long: the event has the time at which it is written,
   and the date of the timer apart. With the date of the timer, the triggers would skip it after 24 hours.
@@ -58,7 +60,8 @@ says which ones were already told.
 - **Whoever set the timer is the cause of the run**, and not the time. Otherwise somebody could set one of 1 second to start
   a workflow and then approve it (`055`). Wherever this event is a cause, the change that set the timer takes its place, also
   when a rule of a scorecard breaks because of it (`013`).
-- A workflow that sets a timer that starts it again counts in the chain of `006` if the timer lasted less than an hour.
+- A workflow that sets a timer that starts it again counts in the chain of `006` if the timer lasted less than an hour: from
+  the change that caused an event to the event, also through a rule.
   With an hour or more it is a repetition that somebody wants, as a schedule.
 - Tayzu does nothing else to the entity. What an end means is of the workflow, as in Port.
 
@@ -143,7 +146,8 @@ only, to know whose turn it is. An organization that is being deleted has no tur
 - Span `catalog.timers.turn`, with the organization, `tayzu.catalog.timers.count` and `error.type`.
 - Counter `tayzu.catalog.timers`, with `tayzu.catalog.timers.outcome`: `ended`, and `too_old` for a date that was already
   more than 24 hours old when it was written.
-- Histogram `tayzu.catalog.timers.lag`, in seconds, from the end to its event.
+- Histogram `tayzu.catalog.timers.lag`, in seconds, from the end to its event. For a date that was already in the past, from
+  its write.
 
 Never the name of a property, a value or an address.
 
