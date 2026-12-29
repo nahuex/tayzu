@@ -113,6 +113,38 @@ describe('parseScorecardGroup (013 task 2.1; design D4)', () => {
     ]);
   });
 
+  // 057 task 2.1 (design D1).
+  it('the rules of the group can have a deadline, and each blueprint gets it', () => {
+    const written = [
+      rule('has-owner', { deadline: { days: 30, remindDays: [1, 7] } }),
+      rule('no-deadline'),
+    ];
+    const kept = [
+      rule('has-owner', { deadline: { days: 30, remindDays: [7, 1] } }),
+      rule('no-deadline'),
+    ];
+
+    const { definition, scorecards } = parseScorecardGroup(shared({ rules: written }));
+
+    expect(definition.rules).toEqual(kept);
+    expect(scorecards.map(({ blueprint }) => blueprint)).toEqual(['service', 'library']);
+    for (const member of scorecards) {
+      expect(member.definition.rules).toEqual(kept);
+      expect(member.definition.rules[1]).not.toHaveProperty('deadline');
+    }
+  });
+
+  it('the rules of each blueprint can have their own deadline', () => {
+    const ofService = [rule('a', { deadline: { days: 30, remindDays: [7, 1] } })];
+    const ofLibrary = [rule('a', { deadline: { days: 90 } })];
+
+    const { scorecards } = parseScorecardGroup(
+      own({ service: { rules: ofService }, library: { rules: ofLibrary } }),
+    );
+
+    expect(scorecards.map(({ definition }) => definition.rules)).toEqual([ofService, ofLibrary]);
+  });
+
   it.each(SHAPES)("$shape: without levels, Port's, in the group and in each one", ({ make }) => {
     const { definition, scorecards } = parseScorecardGroup(make({ levels: undefined }));
     expect(definition.levels).toEqual(DEFAULT_LEVELS);
@@ -238,6 +270,11 @@ describe('parseScorecardGroup (013 task 2.1; design D4)', () => {
       ownLibrary({ rules: [rule('one', { query: badQuery })] }),
     ],
     ['/scorecards/library/filter/conditions/0/operator', ownLibrary({ filter: badQuery })],
+    ['/rules/0/deadline/days', shared({ rules: [rule('one', { deadline: { days: 366 } })] })],
+    [
+      '/scorecards/library/rules/0/deadline/days',
+      ownLibrary({ rules: [rule('one', { deadline: { days: 366 } })] }),
+    ],
   ])('a mistake is at its place in what was written: %s', (path, input) => {
     expectInvalid(parsing(input), path);
   });

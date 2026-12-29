@@ -724,6 +724,9 @@ const scorecardRuleSchema = z.object({
   description: z.string().optional(),
   level: z.string(),
   query: scorecardQuerySchema,
+  deadline: z
+    .object({ days: z.number().int(), remindDays: z.array(z.number().int()).readonly().optional() })
+    .optional(),
 });
 
 /** `../service/scorecards.ts`'s `ScorecardOutput`. */
@@ -833,7 +836,7 @@ const entityScorecardsOutputSchema = z.object({
         rules: z
           .array(
             scorecardRuleSchema
-              .omit({ query: true })
+              .omit({ query: true, deadline: true })
               .extend({ result: z.enum(['passed', 'notPassed', 'cannotBeChecked']) }),
           )
           .readonly(),

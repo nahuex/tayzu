@@ -1,12 +1,18 @@
 /**
  * Task 5.2 of 011-catalog-advanced-properties (design D6): which scorecards are evaluated every hour.
+ * Task 2.1 of 057-scorecard-deadlines (design D1): a deadline does not start the results again.
  * The rest of `rule-result.ts` is tested in `../service/rule-results.int.test.ts`.
  */
 import { describe, expect, it } from 'vitest';
 
 import type { FilterBlueprint } from './filter.js';
-import { dependsOnTime } from './rule-result.js';
-import { DEFAULT_LEVELS, type ScorecardDefinition, type ScorecardQuery } from './scorecard.js';
+import { basisOf, dependsOnTime } from './rule-result.js';
+import {
+  DEFAULT_LEVELS,
+  parseScorecard,
+  type ScorecardDefinition,
+  type ScorecardQuery,
+} from './scorecard.js';
 
 const TEXT = { type: 'string' } as const;
 const blueprint = (
@@ -61,5 +67,27 @@ describe('dependsOnTime', () => {
 
   it('is false with the name of something that every object has', () => {
     expect(dependsOnTime(scorecard(isSet('toString')), SERVICE)).toBe(false);
+  });
+});
+
+describe('basisOf', () => {
+  /** The basis of a scorecard whose first rule has `overrides`, as it is saved. */
+  const basisWith = (overrides: Record<string, unknown>): string => {
+    const written = scorecard(isSet('tier'));
+    const rules = written.rules.map((rule, index) =>
+      index === 0 ? { ...rule, ...overrides } : rule,
+    );
+    return basisOf(parseScorecard({ ...written, rules }), SERVICE);
+  };
+
+  it('is the same when a deadline is added, changed or removed', () => {
+    const without = basisWith({});
+    const added = basisWith({ deadline: { days: 30 } });
+
+    expect(added).toBe(without);
+    expect(basisWith({ deadline: { days: 60 } })).toBe(added);
+    expect(basisWith({ deadline: { days: 60, remindDays: [7, 1] } })).toBe(added);
+    // Another query is still another basis, with the deadline or without it.
+    expect(basisWith({ deadline: { days: 30 }, query: isSet('docs') })).not.toBe(added);
   });
 });

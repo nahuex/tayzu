@@ -246,6 +246,98 @@ describe('parseScorecard (012 task 2.1; design D1)', () => {
     });
   });
 
+  describe('the deadline of a rule (057 task 2.1; design D1)', () => {
+    const DEADLINE = '/rules/1/deadline';
+    const REMIND = `${DEADLINE}/remindDays`;
+    /** The second of two rules has it. */
+    const withDeadline = (deadline: unknown): Json =>
+      scorecard({ rules: [rule('one'), rule('two', { deadline })] });
+    const parsed = (deadline: unknown) => parseScorecard(withDeadline(deadline)).rules[1];
+
+    it.each([1, 30, 365])('can be of %j days, with no reminder', (days) => {
+      expect(parsed({ days })).toEqual(rule('two', { deadline: { days } }));
+    });
+
+    it.each([
+      { days: 2, remindDays: [1] },
+      { days: 30, remindDays: [7, 1] },
+      { days: 365, remindDays: [364, 7, 1] },
+    ])('keeps its reminders: %j', (deadline) => {
+      expect(parsed(deadline)).toEqual(rule('two', { deadline }));
+    });
+
+    it('has its reminders from the largest to the smallest, as numbers', () => {
+      expect(parsed({ days: 30, remindDays: [2, 14, 7] })).toEqual(
+        rule('two', { deadline: { days: 30, remindDays: [14, 7, 2] } }),
+      );
+    });
+
+    it('can have an empty list of reminders', () => {
+      const deadline = parsed({ days: 1, remindDays: [] });
+      expect(deadline).toMatchObject({ deadline: { days: 1 } });
+      expect(deadline).not.toHaveProperty('deadline.remindDays.0');
+    });
+
+    it('is a copy without a prototype', () => {
+      const own = parsed({ days: 30, remindDays: [7] }) as unknown as Json;
+      expect(Object.getPrototypeOf(own['deadline'])).toBeNull();
+    });
+
+    it('a rule without it is as before, with no key for it', () => {
+      const { rules } = parseScorecard(withDeadline({ days: 30 }));
+      expect(rules[0]).toEqual(rule('one'));
+      expect(rules[0]).not.toHaveProperty('deadline');
+      expect(rules[1]).toHaveProperty('deadline');
+    });
+
+    // In objects: `it.each` would spread a list.
+    it.each([
+      { deadline: null },
+      { deadline: [] },
+      { deadline: [30] },
+      { deadline: 30 },
+      { deadline: MARKER },
+    ])('cannot be another thing: %j', ({ deadline }) => {
+      expectInvalid(parsing(withDeadline(deadline)), DEADLINE);
+    });
+
+    it('an unknown key is refused in it, and never named', () => {
+      expectInvalid(parsing(withDeadline({ days: 30, [MARKER]: MARKER })), DEADLINE);
+    });
+
+    it.each([
+      { days: 0 },
+      { days: -1 },
+      { days: 366 },
+      { days: 1.5 },
+      { days: '30' },
+      { days: MARKER },
+      { days: null },
+      { days: [30] },
+      {},
+    ])('needs from 1 to 365 whole days, and not %j', (deadline) => {
+      expectInvalid(parsing(withDeadline(deadline)), `${DEADLINE}/days`);
+    });
+
+    it.each<[string, unknown]>([
+      ['four', [4, 3, 2, 1]],
+      ['one repeated', [7, 1, 7]],
+      ['one equal to the days', [30, 1]],
+      ['one over the days', [1, 31]],
+      ['zero', [0]],
+      ['a negative number', [-1]],
+      ['a part of a day', [1.5]],
+      ['a text', ['7']],
+      ['a text of the caller', [MARKER]],
+      ['null in the list', [null]],
+      ['a number, and not a list', 7],
+      ['null, and not a list', null],
+      ['an object, and not a list', { 0: 7 }],
+    ])('cannot have as reminders: %s', (_name, remindDays) => {
+      expectInvalidWithin(parsing(withDeadline({ days: 30, remindDays })), REMIND);
+    });
+  });
+
   describe('queries', () => {
     it.each([
       { what: 'no query', value: undefined, path: '' },

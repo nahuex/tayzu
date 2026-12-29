@@ -145,11 +145,42 @@ describe('a scorecard is created and read', () => {
     expect(created).not.toHaveProperty('filter');
   });
 
+  // 057 task 2.1 (design D1).
+  it('a rule keeps its deadline when it is created, read and changed', async () => {
+    const admin = await newTenant();
+    const withDeadline = (deadline: Json): Json[] => [
+      { ...ruleOf('has-tier', 'Bronze', condition('tier', 'isNotEmpty')), deadline },
+      ruleOf('has-owner', 'Gold', condition('owner', 'isNotEmpty')),
+    ];
+    const rules = withDeadline({ days: 30, remindDays: [7, 1] });
+
+    const created = await scorecards.create(admin, { ...READINESS, rules });
+    expect(created.rules).toEqual(rules);
+    expect(created.rules[1]).not.toHaveProperty('deadline');
+    expect(await scorecards.get(admin, target)).toEqual(created);
+
+    const changed = withDeadline({ days: 60 });
+    const updated = await scorecards.update(admin, changeOf({ rules: changed }));
+    expect(updated).toMatchObject({ version: 2 });
+    expect(updated.rules).toEqual(changed);
+    expect(await scorecards.get(admin, target)).toEqual(updated);
+
+    const removed = await scorecards.update(admin, changeOf({ expectedVersion: 2 }));
+    expect(removed.rules).toEqual(RULES);
+    expect(removed.rules[0]).not.toHaveProperty('deadline');
+    expect(await scorecards.get(admin, target)).toEqual(removed);
+  });
+
   const CONDITION = '/rules/0/query/conditions/0';
   const withCondition = (item: unknown): Json => ({ rules: [ruleOf('one', 'Bronze', item)] });
   it.each<[string, Json, string]>([
     ['an unknown key', { [MARKER]: 1 }, ''],
     ['a level that does not exist', { rules: [ruleOf('one', MARKER)] }, '/rules/0/level'],
+    [
+      'a deadline of too many days',
+      { rules: [{ ...ruleOf('one', 'Bronze'), deadline: { days: 366 } }] },
+      '/rules/0/deadline/days',
+    ],
     [
       'a property that does not exist',
       withCondition(condition(MARKER, 'isEmpty')),

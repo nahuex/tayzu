@@ -9016,6 +9016,28 @@
                     "rules": {
                       "items": {
                         "properties": {
+                          "deadline": {
+                            "properties": {
+                              "days": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "remindDays": {
+                                "items": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "readOnly": true,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "days"
+                            ],
+                            "type": "object"
+                          },
                           "description": {
                             "type": "string"
                           },
@@ -9315,6 +9337,28 @@
                     "rules": {
                       "items": {
                         "properties": {
+                          "deadline": {
+                            "properties": {
+                              "days": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "remindDays": {
+                                "items": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "readOnly": true,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "days"
+                            ],
+                            "type": "object"
+                          },
                           "description": {
                             "type": "string"
                           },
@@ -9598,6 +9642,28 @@
                     "rules": {
                       "items": {
                         "properties": {
+                          "deadline": {
+                            "properties": {
+                              "days": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "remindDays": {
+                                "items": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "readOnly": true,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "days"
+                            ],
+                            "type": "object"
+                          },
                           "description": {
                             "type": "string"
                           },
@@ -10469,6 +10535,28 @@
                     "rules": {
                       "items": {
                         "properties": {
+                          "deadline": {
+                            "properties": {
+                              "days": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "remindDays": {
+                                "items": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "readOnly": true,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "days"
+                            ],
+                            "type": "object"
+                          },
                           "description": {
                             "type": "string"
                           },
@@ -10573,6 +10661,28 @@
                           "rules": {
                             "items": {
                               "properties": {
+                                "deadline": {
+                                  "properties": {
+                                    "days": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": -9007199254740991,
+                                      "type": "integer"
+                                    },
+                                    "remindDays": {
+                                      "items": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "readOnly": true,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "days"
+                                  ],
+                                  "type": "object"
+                                },
                                 "description": {
                                   "type": "string"
                                 },
@@ -10892,6 +11002,28 @@
                     "rules": {
                       "items": {
                         "properties": {
+                          "deadline": {
+                            "properties": {
+                              "days": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "remindDays": {
+                                "items": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "readOnly": true,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "days"
+                            ],
+                            "type": "object"
+                          },
                           "description": {
                             "type": "string"
                           },
@@ -10996,6 +11128,28 @@
                           "rules": {
                             "items": {
                               "properties": {
+                                "deadline": {
+                                  "properties": {
+                                    "days": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": -9007199254740991,
+                                      "type": "integer"
+                                    },
+                                    "remindDays": {
+                                      "items": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "readOnly": true,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "days"
+                                  ],
+                                  "type": "object"
+                                },
                                 "description": {
                                   "type": "string"
                                 },
@@ -11309,6 +11463,28 @@
                     "rules": {
                       "items": {
                         "properties": {
+                          "deadline": {
+                            "properties": {
+                              "days": {
+                                "maximum": 9007199254740991,
+                                "minimum": -9007199254740991,
+                                "type": "integer"
+                              },
+                              "remindDays": {
+                                "items": {
+                                  "maximum": 9007199254740991,
+                                  "minimum": -9007199254740991,
+                                  "type": "integer"
+                                },
+                                "readOnly": true,
+                                "type": "array"
+                              }
+                            },
+                            "required": [
+                              "days"
+                            ],
+                            "type": "object"
+                          },
                           "description": {
                             "type": "string"
                           },
@@ -11413,6 +11589,28 @@
                           "rules": {
                             "items": {
                               "properties": {
+                                "deadline": {
+                                  "properties": {
+                                    "days": {
+                                      "maximum": 9007199254740991,
+                                      "minimum": -9007199254740991,
+                                      "type": "integer"
+                                    },
+                                    "remindDays": {
+                                      "items": {
+                                        "maximum": 9007199254740991,
+                                        "minimum": -9007199254740991,
+                                        "type": "integer"
+                                      },
+                                      "readOnly": true,
+                                      "type": "array"
+                                    }
+                                  },
+                                  "required": [
+                                    "days"
+                                  ],
+                                  "type": "object"
+                                },
                                 "description": {
                                   "type": "string"
                                 },
