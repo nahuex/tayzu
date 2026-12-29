@@ -61,6 +61,8 @@ export function basisOf(definition: ScorecardDefinition, blueprint: FilterBluepr
         : [
             typeOf(own(blueprint.schema.properties, condition.property)),
             typeOf(own(blueprint.statusSchema?.properties, condition.property)),
+            // Nothing without one, so the hash of the other rules stays.
+            ...[own(blueprint.computed, condition.property)?.plan?.basis].filter(Boolean),
           ],
     );
   const parts = [

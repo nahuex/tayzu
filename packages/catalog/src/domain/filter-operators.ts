@@ -160,14 +160,22 @@ export function findField(blueprint: FilterBlueprint, property: string): FilterF
   const name = isStatus ? property.slice(STATUS_PREFIX.length) : property;
   const schema = isStatus ? blueprint.statusSchema : blueprint.schema;
   const written = schema && ownValue(schema.properties, name);
-  const definition =
-    written ?? (isStatus || !blueprint.computed ? undefined : ownValue(blueprint.computed, name));
+  const computed =
+    written === undefined && !isStatus ? ownValue(blueprint.computed ?? {}, name) : undefined;
+  const definition = written ?? computed?.property;
   if (definition === undefined) return undefined;
-  const source = isStatus ? 'status' : written ? 'spec' : 'computed';
 
   const { type, valueType } = typesOf(definition);
   return {
-    field: { source, name, valueType: type },
+    field:
+      computed === undefined
+        ? { source: isStatus ? 'status' : 'spec', name, valueType: type }
+        : {
+            source: 'computed',
+            name,
+            valueType: type,
+            ...(computed.plan && { plan: computed.plan }),
+          },
     operators: [...OPERATORS[type], ...EMPTY],
     valueType,
   };

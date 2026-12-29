@@ -4,6 +4,7 @@
  * layout on read. Every function here is pure.
  */
 import type { ParsedBlueprintDefinition } from './blueprint-definition.js';
+import { computedNames } from './computed-definition.js';
 import {
   invalidField,
   isRecord,
@@ -40,7 +41,7 @@ export interface ResolvedLayout {
 /** The part of a blueprint that layout ids refer to. */
 export type LayoutBlueprint = Pick<
   ParsedBlueprintDefinition,
-  'schema' | 'statusSchema' | 'relations'
+  'schema' | 'statusSchema' | 'relations' | 'computedDefinitions'
 >;
 
 /** The link to the entity, so it is always shown. */
@@ -130,6 +131,10 @@ function prefixed(prefix: string, record: Readonly<Record<string, unknown>> = {}
   return Object.keys(record).map((name) => `${prefix}:${name}`);
 }
 
+/** The ids of what Tayzu works out (011 design D6), in a table and in the details. */
+const computedIds = ({ computedDefinitions }: LayoutBlueprint): string[] =>
+  computedNames(computedDefinitions).map((name) => `computed:${name}`);
+
 /** The column ids of a blueprint, in the default order. */
 function columnIds(blueprint: LayoutBlueprint): string[] {
   return [
@@ -146,6 +151,7 @@ function detailIds(blueprint: LayoutBlueprint): string[] {
   return [
     ...prefixed('property', blueprint.schema.properties),
     ...prefixed('status', blueprint.statusSchema?.properties),
+    ...computedIds(blueprint),
   ];
 }
 
@@ -160,6 +166,12 @@ function isScorecardColumn(id: string): boolean {
     id.startsWith(SCORECARD_PREFIX) &&
     SCORECARD_IDENTIFIER_PATTERN.test(id.slice(SCORECARD_PREFIX.length))
   );
+}
+
+/** Columns that nobody sees until somebody shows them, so a layout that lacks them is complete. */
+function isOptionalColumn(blueprint: LayoutBlueprint): (id: string) => boolean {
+  const computed = new Set(computedIds(blueprint));
+  return (id) => isScorecardColumn(id) || computed.has(id);
 }
 
 function assertKnownIds(
@@ -178,11 +190,8 @@ function assertKnownIds(
 export function assertLayoutIds(layout: CatalogLayout, blueprint: LayoutBlueprint): void {
   const { table, details } = layout;
   const columns = new Set(columnIds(blueprint));
-  assertKnownIds(
-    table?.columns,
-    (id) => columns.has(id) || isScorecardColumn(id),
-    '/table/columns',
-  );
+  const isOptional = isOptionalColumn(blueprint);
+  assertKnownIds(table?.columns, (id) => columns.has(id) || isOptional(id), '/table/columns');
   if (table?.sort !== undefined && !SORT_FIELDS.includes(table.sort.field)) {
     invalidField('/table/sort/field', 'Entities cannot be sorted by this field');
   }
@@ -218,7 +227,8 @@ function withMissing(items: readonly LayoutItem[], known: readonly string[]): La
 /** The stored columns the blueprint still has, without adding the others (D5). */
 export function knownColumns(stored: unknown, blueprint: LayoutBlueprint): LayoutItem[] {
   const columns = new Set(columnIds(blueprint));
-  return knownItems(stored, (id) => columns.has(id) || isScorecardColumn(id));
+  const isOptional = isOptionalColumn(blueprint);
+  return knownItems(stored, (id) => columns.has(id) || isOptional(id));
 }
 
 /** The stored sort, or `undefined` when it is malformed. */

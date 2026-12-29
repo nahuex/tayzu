@@ -5,6 +5,9 @@
  * Nothing here can need itself: a mirror reads an aggregation or a calculation, an aggregation only
  * reads calculations, and what a calculation gave is stored.
  */
+import { createHash } from 'node:crypto';
+
+import { canonicalize } from './canonical.js';
 import {
   type AggregationDefinition,
   type CalculationDefinition,
@@ -48,21 +51,19 @@ export type ComputedType = PlainType | { type: 'object' } | { type: 'array'; ite
 
 interface Resolved {
   readonly name: string;
+  /** The one that has it. */
+  readonly blueprint: string;
   readonly property: ComputedType;
   /** It was worked out with entities that its reader may not see (D5). */
   readonly restricted: boolean;
-}
-
-/** `computed` is there when `field` is a property that Tayzu works out. */
-export interface FieldToRead {
-  readonly field: ResolvedField;
-  readonly computed?: ComputedProperty | undefined;
+  /** A hash of its definition, and of those that it reads. */
+  readonly basis: string;
 }
 
 export interface ComputedMirror extends Resolved {
   readonly kind: 'mirror';
   readonly steps: readonly string[];
-  readonly end: FieldToRead;
+  readonly end: ResolvedField;
   /** One of its relations is to many, so its value is a list. */
   readonly many: boolean;
 }
@@ -74,22 +75,32 @@ export interface ComputedCalculation extends Resolved {
   readonly reads: readonly string[];
   /** Its result can change with no change of the entity. */
   readonly isTimed: boolean;
+  /** Of every calculation of the blueprint: their results are stored together. */
+  readonly storedBasis: string;
 }
 
 export interface ComputedAggregation extends Resolved {
   readonly kind: 'aggregation';
   readonly target: string;
-  /** Without it, one relation away in any direction. */
+  /** Without a `route`, one relation away: how many there are to the target, and from it. */
+  readonly relations: { readonly to: number; readonly from: number };
   readonly route?: { readonly from: 'here' | 'target'; readonly steps: readonly string[] };
   readonly spec: CalculationSpec;
-  readonly measured?: FieldToRead;
-  readonly time?: FieldToRead;
+  readonly measured?: ResolvedField;
+  readonly time?: ResolvedField;
   readonly query?: ResolvedGroup;
-  /** The calculations that `query` names. */
-  readonly queried: ReadonlyMap<string, ComputedProperty>;
 }
 
 export type ComputedProperty = ComputedMirror | ComputedCalculation | ComputedAggregation;
+
+/** How `field` is worked out, or `undefined` when somebody writes it. */
+export function planOf(field: ResolvedField): ComputedProperty | undefined {
+  // The filter only carries it: `filter-types.ts` cannot name its type.
+  return field.source === 'computed' ? (field.plan as ComputedProperty | undefined) : undefined;
+}
+
+const hashOf = (...parts: readonly unknown[]): string =>
+  createHash('sha256').update(canonicalize(parts)).digest('hex');
 
 export interface ComputedProblem {
   name: string;
@@ -137,29 +148,73 @@ function targetOf(blueprint: ComputedBlueprint): FilterBlueprint {
     ...(blueprint.statusSchema && { statusSchema: blueprint.statusSchema }),
     relations: blueprint.relations,
     computed: Object.fromEntries(
-      calculations.map(([name, definition]) => [name, calculationType(definition)]),
+      calculations.map(([name, definition]) => [
+        name,
+        {
+          property: calculationType(definition),
+          plan: resolveCalculation(name, definition, blueprint),
+        },
+      ]),
     ),
   };
+}
+
+/** The definitions of the mirrors and the aggregations that an expression reads. */
+function readsOf({ calculation }: CalculationDefinition, { computed }: ComputedBlueprint) {
+  return [...namedInputs(calculation)].flatMap((name) => {
+    const definition =
+      ownValue(computed?.mirrorProperties ?? {}, name) ??
+      ownValue(computed?.aggregationProperties ?? {}, name);
+    return definition === undefined ? [] : [{ name, definition }];
+  });
+}
+
+/** A title says nothing of the results. */
+const withoutTitle = (definition: object): unknown => ({
+  ...definition,
+  title: undefined,
+  icon: undefined,
+});
+
+/** The same blueprint is asked for its hash once for each of its calculations. */
+const bases = new WeakMap<ComputedBlueprint, string>();
+
+/** What decides the results of every calculation of a blueprint. */
+export function calculationsBasis(blueprint: ComputedBlueprint): string {
+  const known = bases.get(blueprint);
+  if (known !== undefined) return known;
+  const { calculationProperties = {} } = blueprint.computed ?? {};
+  const basis = hashOf(
+    Object.entries(calculationProperties).map(([name, definition]) => [
+      name,
+      withoutTitle(definition),
+      readsOf(definition, blueprint).map((read) => withoutTitle(read.definition)),
+    ]),
+  );
+  bases.set(blueprint, basis);
+  return basis;
 }
 
 function resolveCalculation(
   name: string,
   definition: CalculationDefinition,
-  { computed }: ComputedBlueprint,
+  blueprint: ComputedBlueprint,
 ): ComputedCalculation {
-  const reads = [...namedInputs(definition.calculation)].filter(
-    (used) =>
-      ownValue(computed?.mirrorProperties ?? {}, used) !== undefined ||
-      ownValue(computed?.aggregationProperties ?? {}, used) !== undefined,
-  );
+  const reads = readsOf(definition, blueprint);
   return {
     kind: 'calculation',
     name,
+    blueprint: blueprint.identifier,
     definition,
     property: calculationType(definition),
-    reads,
+    reads: reads.map((read) => read.name),
     restricted: reads.length > 0,
     isTimed: reads.length > 0 || usesTime(definition.calculation),
+    basis: hashOf(
+      withoutTitle(definition),
+      reads.map((read) => withoutTitle(read.definition)),
+    ),
+    storedBasis: calculationsBasis(blueprint),
   };
 }
 
@@ -203,28 +258,33 @@ function resolveMirror(
   const { steps, end: last } = splitPath(written);
   const { end, many } = walk(blueprint, steps, find, () => path);
 
-  const found = findField({ ...targetOf(end), computed: {} }, last);
-  const computed = found === undefined ? resolveEnd(last, end, path, { find, now }) : undefined;
-  const field = found?.field ?? {
-    source: 'computed' as const,
-    name: last,
-    // Nobody compares the field itself, only the value of the mirror.
-    valueType: 'object' as const,
-  };
-  const own = computed?.property ?? writtenType(field, end);
+  const field =
+    findField({ ...targetOf(end), computed: {} }, last)?.field ??
+    computedEnd(resolveEnd(last, end, path, { find, now }));
+  const own = planOf(field)?.property ?? writtenType(field, end);
   if (many && own.type === 'object') {
     invalidField(path, 'Shows a list of objects, through a relation to many');
   }
   return {
     kind: 'mirror',
     name,
+    blueprint: blueprint.identifier,
     steps,
-    end: { field, computed },
+    end: field,
     many,
     property: many && own.type !== 'array' && own.type !== 'object' ? listOf(own) : own,
-    restricted: computed?.restricted ?? false,
+    restricted: planOf(field)?.restricted ?? false,
+    basis: hashOf(written, planOf(field)?.basis),
   };
 }
+
+const computedEnd = (plan: ComputedProperty): ResolvedField => ({
+  source: 'computed',
+  name: plan.name,
+  // Nobody compares the end itself, only the value of the mirror.
+  valueType: 'object',
+  plan,
+});
 
 const listOf = (items: PlainType): ComputedType => ({ type: 'array', items });
 
@@ -265,19 +325,24 @@ interface Scope {
 
 function resolveAggregation(
   name: string,
-  { target: targetName, calculationSpec: spec, query, pathFilter }: AggregationDefinition,
+  definition: AggregationDefinition,
   blueprint: ComputedBlueprint,
   { find, now }: Scope,
 ): ComputedAggregation {
   const path = `/aggregationProperties/${name}`;
+  const { target: targetName, calculationSpec: spec, query, pathFilter } = definition;
   const target = isSystem(targetName) ? undefined : find(targetName);
   if (target === undefined) invalidField(`${path}/target`, 'Unknown blueprint, or of the system');
 
   const [filter] = pathFilter ?? [];
+  const countTo = (from: ComputedBlueprint, to: string): number =>
+    Object.values(from.relations).filter((relation) => relation.target === to).length;
+  const relations = {
+    to: countTo(blueprint, targetName),
+    from: countTo(target, blueprint.identifier),
+  };
   if (filter === undefined) {
-    const points = (from: ComputedBlueprint, to: string): boolean =>
-      Object.values(from.relations).some((relation) => relation.target === to);
-    if (!points(blueprint, targetName) && !points(target, blueprint.identifier)) {
+    if (relations.to === 0 && relations.from === 0) {
       invalidField(`${path}/target`, 'No relation to it: write the path in "pathFilter"');
     }
   } else {
@@ -295,7 +360,7 @@ function resolveAggregation(
   }
 
   const known = targetOf(target);
-  const readField = (property: string, type: 'number' | 'date', at: string): FieldToRead => {
+  const readField = (property: string, type: 'number' | 'date', at: string): ResolvedField => {
     const found = findField(known, property)?.field;
     const isOfType =
       found !== undefined &&
@@ -308,7 +373,7 @@ function resolveAggregation(
         `Must be a ${type} of the target, that somebody writes or a calculation gives`,
       );
     }
-    return { field: found, computed: calculationOf(found, target) };
+    return found;
   };
   const measured = 'property' in spec ? readField(spec.property, 'number', 'property') : undefined;
   const time =
@@ -326,17 +391,17 @@ function resolveAggregation(
         return group;
       },
     );
-  const queried = new Map<string, ComputedProperty>();
-  for (const rule of resolved?.rules ?? []) {
-    const calculation = rule.kind === 'property' ? calculationOf(rule.field, target) : undefined;
-    if (calculation !== undefined) queried.set(calculation.name, calculation);
-  }
-
-  const used = [measured?.computed, time?.computed, ...queried.values()];
+  const plans = [
+    measured,
+    time,
+    ...(resolved?.rules ?? []).map((rule) => (rule.kind === 'property' ? rule.field : undefined)),
+  ].map((field) => field && planOf(field));
   return {
     kind: 'aggregation',
     name,
+    blueprint: blueprint.identifier,
     target: targetName,
+    relations,
     ...(filter && {
       route: { from: filter.fromBlueprint === undefined ? 'here' : 'target', steps: filter.path },
     }),
@@ -344,19 +409,13 @@ function resolveAggregation(
     ...(measured && { measured }),
     ...(time && { time }),
     ...(resolved && { query: resolved }),
-    queried,
     property: { type: 'number' },
-    restricted: used.some((property) => property?.restricted === true),
+    restricted: plans.some((plan) => plan?.restricted === true),
+    basis: hashOf(
+      withoutTitle(definition),
+      plans.map((plan) => plan?.basis),
+    ),
   };
-}
-
-function calculationOf(
-  field: ResolvedField,
-  blueprint: ComputedBlueprint,
-): ComputedCalculation | undefined {
-  if (field.source !== 'computed') return undefined;
-  const definition = ownValue(blueprint.computed?.calculationProperties ?? {}, field.name);
-  return definition && resolveCalculation(field.name, definition, blueprint);
 }
 
 function resolveOne(name: string, blueprint: ComputedBlueprint, scope: Scope): ComputedProperty {

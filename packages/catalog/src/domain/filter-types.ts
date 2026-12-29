@@ -70,8 +70,15 @@ export interface FilterBlueprint {
   schema: FilterPropertySchema;
   statusSchema?: FilterPropertySchema;
   relations: Record<string, { target: string }>;
-  /** What Tayzu works out (011 design D6). */
-  computed?: Record<string, FilterPropertyDefinition>;
+  /** What Tayzu works out, as a blueprint is read (011 design D6). Only the server has the plan. */
+  computed?: Record<string, { property: FilterPropertyDefinition; plan?: ComputedPlan }>;
+}
+
+/** How a property is worked out. `ComputedProperty` of `computed-resolve.ts`, that the app cannot reach. */
+export interface ComputedPlan {
+  readonly kind: 'mirror' | 'calculation' | 'aggregation';
+  /** A hash of its definition. With another one, it is another property. */
+  readonly basis: string;
 }
 
 export interface FilterPropertySchema {
@@ -98,12 +105,20 @@ export interface ResolvedGroup {
   rules: ResolvedRule[];
 }
 
+export type StoredType = 'text' | 'number' | 'boolean' | 'date' | 'list' | 'object';
+
 export type ResolvedField =
   | {
-      /** `computed`: Tayzu works it out (011 design D2). */
-      source: 'spec' | 'status' | 'computed';
+      source: 'spec' | 'status';
       name: string;
-      valueType: 'text' | 'number' | 'boolean' | 'date' | 'list' | 'object';
+      valueType: StoredType;
+    }
+  | {
+      /** Tayzu works it out (011 design D2). */
+      source: 'computed';
+      name: string;
+      valueType: StoredType;
+      plan?: ComputedPlan;
     }
   | {
       source: 'meta';

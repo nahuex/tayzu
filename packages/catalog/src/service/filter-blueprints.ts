@@ -14,27 +14,38 @@ import {
   type BlueprintRepositoryTx,
   type BlueprintRow,
 } from '../persistence/blueprints-repository.js';
+import { loadComputedBlueprints, resolveIn } from './computed-blueprints.js';
 import { loadEntityRelationDefinitions, type LoadedRelationDefinitions } from './entity-page.js';
 
-/** The blueprint of `row` as a filter needs it. */
-export function filterBlueprintOf(
+/** The blueprint of `row` as a filter needs it, with how its properties are worked out. */
+export async function loadFilterBlueprint(
+  tx: BlueprintRepositoryTx,
+  tenantId: string,
   row: BlueprintRow,
-  { definitions }: Pick<LoadedRelationDefinitions, 'definitions'>,
-): FilterBlueprint {
+  loaded?: Pick<LoadedRelationDefinitions, 'definitions'>,
+): Promise<FilterBlueprint> {
+  const { definitions } = loaded ?? (await loadEntityRelationDefinitions(tx, tenantId, row.id));
+  const computed =
+    row.computed === null ? undefined : await loadComputedFields(tx, tenantId, row.identifier);
   return {
     identifier: row.identifier,
     schema: row.schema as FilterPropertySchema,
     statusSchema: (row.status_schema ?? undefined) as FilterPropertySchema | undefined,
     relations: definitions,
+    ...(computed && { computed }),
   };
 }
 
-export async function loadFilterBlueprint(
+/** The properties of a blueprint that Tayzu works out, as a filter needs them. */
+export async function loadComputedFields(
   tx: BlueprintRepositoryTx,
   tenantId: string,
-  row: BlueprintRow,
-): Promise<FilterBlueprint> {
-  return filterBlueprintOf(row, await loadEntityRelationDefinitions(tx, tenantId, row.id));
+  identifier: string,
+): Promise<NonNullable<FilterBlueprint['computed']>> {
+  const properties = resolveIn(await loadComputedBlueprints(tx, tenantId), identifier);
+  return Object.fromEntries(
+    [...properties].map(([name, plan]) => [name, { property: plan.property, plan }]),
+  );
 }
 
 /** Whether a rule names another blueprint, or leads to one. */

@@ -10,6 +10,7 @@ import type { ResolvedScorecard, ScorecardDefinition } from '../domain/scorecard
 import { catalogEntity } from './schema.js';
 import { readyEntities } from './scorecard-sql.js';
 import { scorecardColumns, type RuleResults } from './scorecards-repository.js';
+import { textsOf, uuidsOf } from './sql-arrays.js';
 
 type Tx = NodePgDatabase;
 
@@ -17,8 +18,6 @@ type Tx = NodePgDatabase;
 export type Seq = string;
 
 const jsonOf = (rows: readonly unknown[]): SQL => sql`${JSON.stringify(rows)}::jsonb`;
-const textsOf = (values: readonly string[]): SQL => sql`${sql.param([...values])}::text[]`;
-const uuidsOf = (values: readonly string[]): SQL => sql`${sql.param([...values])}::uuid[]`;
 
 export type Place = {
   /** Another one after each step of any worker. */
@@ -204,12 +203,14 @@ export async function evaluateEntities(
       ? sql`and ${identifier} = any(${textsOf(selection.identifiers)}) order by ${id}`
       : sql`and (${selection.after}::uuid is null or ${id} > ${selection.after}::uuid)
           order by ${id} limit ${selection.limit}`;
+  const selected = sql`from catalog_entity
+    where ${catalogEntity.tenantId} = ${tenantId}
+      and ${catalogEntity.blueprintId} = ${blueprintId} ${rest}`;
+  const among = sql`select ${id} ${selected}`;
   const { rows } = await tx.execute<{ id: string; identifier: string } & Record<string, unknown>>(
     sql`
-      select ${id}, ${identifier}${scorecardColumns(scorecards, tenantId)}
-      from ${readyEntities(sql`from catalog_entity
-        where ${catalogEntity.tenantId} = ${tenantId}
-          and ${catalogEntity.blueprintId} = ${blueprintId} ${rest}`)}
+      select ${id}, ${identifier}${scorecardColumns(scorecards, { tenantId, among })}
+      from ${readyEntities(selected)}
       order by ${id}
     `,
   );

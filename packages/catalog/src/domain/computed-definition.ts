@@ -447,6 +447,25 @@ const LIMITS = {
   aggregationProperties: 'maxAggregations',
 } as const satisfies Record<ComputedList, keyof CatalogLimits['computed']>;
 
+/** As it is stored: `jsonb` does not keep the order of the keys of an object, and it does of a list. */
+export function storeComputedDefinitions(definitions: ComputedDefinitions): unknown {
+  return Object.fromEntries(
+    COMPUTED_KINDS.map((list) => [list, Object.entries(definitions[list])]),
+  );
+}
+
+/** What `storeComputedDefinitions` gave. */
+export function readComputedDefinitions(stored: unknown): ComputedDefinitions | undefined {
+  if (stored === null || stored === undefined) return undefined;
+  const lists = stored as Record<ComputedList, [string, never][]>;
+  const read = (list: ComputedList) => Object.fromEntries(lists[list]);
+  return {
+    mirrorProperties: read('mirrorProperties'),
+    calculationProperties: read('calculationProperties'),
+    aggregationProperties: read('aggregationProperties'),
+  };
+}
+
 /** The names of every property that Tayzu works out. */
 export function computedNames(definitions: ComputedDefinitions | undefined): string[] {
   return definitions === undefined

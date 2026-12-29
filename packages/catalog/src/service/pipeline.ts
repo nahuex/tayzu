@@ -258,6 +258,14 @@ interface CommonOperationOptions<Input> {
    */
   readonly takePlace?: (ctx: CatalogContext) => () => void;
   /**
+   * Optional (011 design D4): slow work on the input, once the caller is authorized and before a
+   * connection is taken. It throws a `CatalogError` to reject.
+   */
+  readonly prepare?: (params: {
+    readonly ctx: CatalogContext;
+    readonly input: Input;
+  }) => Promise<void>;
+  /**
    * Optional (053 design D4): the error to record and to throw for the one that ended
    * the operation, the commit included. Return the same one when it has no other meaning.
    */
@@ -675,6 +683,7 @@ export function defineCatalogOperation<Input, Output>(
     authorization,
     validateInput,
     takePlace,
+    prepare,
     mapError = (error) => error,
     loadAttributes,
     authorizationWhenMissing,
@@ -736,6 +745,7 @@ export function defineCatalogOperation<Input, Output>(
             if (extra !== undefined) await authorize(authz, ctx, extra);
           }
         }
+        await prepare?.({ ctx, input });
         const result: CatalogOperationResult<Output> =
           options.compose !== undefined
             ? { output: await options.compose({ ctx, input, authorizedAttributes: authorized }) }

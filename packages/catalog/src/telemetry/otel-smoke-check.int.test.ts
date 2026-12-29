@@ -1588,6 +1588,95 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
     });
     expectOnlyDeclaredAttributes(compareSpan);
 
+    // entity.computed (011), which no route has: right, and then once per reason to refuse it.
+    await client.blueprints.create(
+      {
+        identifier: 'mirroring',
+        title: { en: 'Mirroring' },
+        schema: { properties: {}, required: [] },
+        relations: { source: { title: { en: 'Source' }, target: 'widget', many: false } },
+        mirrorProperties: { copy: { title: 'Copy', path: 'source.$title' } },
+      },
+      { context: hostContext },
+    );
+    await client.entities.create(
+      {
+        blueprint: 'widget',
+        identifier: 'mirrored',
+        title: 'Mirrored',
+        spec: { properties: { name: 'mirrored' }, relations: {} },
+      },
+      { context: hostContext },
+    );
+    await client.entities.create(
+      {
+        blueprint: 'mirroring',
+        identifier: 'm-1',
+        title: 'M',
+        spec: { properties: {}, relations: { source: 'mirrored' } },
+      },
+      { context: hostContext },
+    );
+    const computedInput = {
+      blueprint: 'mirroring',
+      identifiers: ['m-1', 'nobody'],
+      properties: ['copy'],
+    };
+    const captureComputed = spanTracker(harness.spanExporter, 'catalog.entity.computed');
+    expect(await comparing.computed(hostContext, computedInput)).toEqual({
+      items: [{ identifier: 'm-1', values: { copy: { value: 'Mirrored' } } }],
+    });
+    const computedSpan = captureComputed();
+    expect(computedSpan.attributes).toMatchObject({
+      'tayzu.catalog.operation': 'entity.computed',
+      'tayzu.catalog.computed.count': 2,
+      'tayzu.catalog.computed.outcome': 'ok',
+    });
+    expectOnlyDeclaredAttributes(computedSpan);
+
+    const { pool: slowComputedPool } = observedPool(pool, {
+      // Every query of a worked out value starts from `base`.
+      statement: ({ text }, connection) =>
+        /\bbase\b/.test(text) ? connection.query('select pg_sleep(30)') : undefined,
+    });
+    const slowComputed = createEntityService({
+      pool: slowComputedPool,
+      authz,
+      query: { statementTimeoutMs: 100 },
+    });
+    const fullComputed = createEntityService({ pool, authz, query: { places: () => undefined } });
+    const tooManyIdentifiers = Array.from({ length: 1_000 }, (_, index) => `m-${String(index)}`);
+    // The count is absent when the input is refused, and the outcome when nothing was worked out.
+    const computedRefusals = [
+      [comparing, { ...computedInput, blueprint: 'nothing' }, 'CATALOG_NOT_FOUND', 2, undefined],
+      [
+        comparing,
+        { ...computedInput, properties: ['nothing'] },
+        'CATALOG_VALIDATION_FAILED',
+        2,
+        undefined,
+      ],
+      [
+        comparing,
+        { ...computedInput, identifiers: tooManyIdentifiers },
+        'CATALOG_LIMIT_EXCEEDED',
+        undefined,
+        undefined,
+      ],
+      [fullComputed, computedInput, 'CATALOG_LIMIT_EXCEEDED', 2, undefined],
+      [slowComputed, computedInput, 'CATALOG_LIMIT_EXCEEDED', 2, 'timeout'],
+    ] as const;
+    for (const [service, input, code, count, outcome] of computedRefusals) {
+      const captureRefusal = spanTracker(harness.spanExporter, 'catalog.entity.computed');
+      await expectCatalogErrorCode(service.computed(hostContext, input), code);
+      const span = captureRefusal();
+      expect(span.status.code).toBe(2 /* SpanStatusCode.ERROR */);
+      expect(span.attributes['error.type']).toBe(code);
+      expect(span.attributes['tayzu.catalog.computed.count']).toBe(count);
+      expect(span.attributes['tayzu.catalog.computed.outcome']).toBe(outcome);
+      expectOnlyDeclaredAttributes(span);
+    }
+
     // validation failed (entity-level: an entity property fails the
     // compiled Ajv schema), which also exercises catalog.entity.validate's
     // conditional tayzu.catalog.validation.issue.count.
@@ -1860,13 +1949,13 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
       ).toBe(true);
     }
 
-    // 005 design, Observability contract: one refusal for each reason, and no other attribute.
+    // 005 design, Observability contract: a refusal of entity.query and one of entity.computed (011) for each reason, and no other attribute.
     const refusalPoints = sumDataPoints(harness.metricExporter, 'tayzu.catalog.query.refusals');
     for (const reason of ['duration', 'concurrency']) {
       const values = refusalPoints
         .filter((point) => point.attributes['tayzu.catalog.query.refusal.reason'] === reason)
         .map(({ value }) => value);
-      expect(Math.max(0, ...values), `refusals because of ${reason}`).toBe(1);
+      expect(Math.max(0, ...values), `refusals because of ${reason}`).toBe(2);
     }
     expect(
       refusalPoints.map(({ attributes }) => Object.keys(attributes)),
@@ -1905,6 +1994,22 @@ describe('otel-smoke-check (tasks 10.1, 10.2, 10.3; design.md "Observability con
             attributes['tayzu.catalog.outcome'] === outcome,
         ),
         `a duration of entity.compare, ${outcome}`,
+      ).toBe(true);
+    }
+
+    // 011: and so is reading what Tayzu works out.
+    for (const outcome of ['success', 'client_error']) {
+      expect(
+        allMetricDataPointAttributes(
+          harness.metricExporter,
+          'tayzu.catalog.operation.duration',
+        ).some(
+          (attributes) =>
+            attributes['tayzu.catalog.operation'] === 'entity.computed' &&
+            attributes['tayzu.tenant.id'] === tenantId &&
+            attributes['tayzu.catalog.outcome'] === outcome,
+        ),
+        `a duration of entity.computed, ${outcome}`,
       ).toBe(true);
     }
 

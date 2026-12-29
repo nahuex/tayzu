@@ -191,11 +191,17 @@ function entitiesOf(
 /** Which rules an entity passes, in their order. `null` when it has no level. */
 export type RuleResults = readonly boolean[] | null;
 
-/** A column for each of `scorecards`, `s0` and on, with its `RuleResults`. Each begins with a comma. */
-export function scorecardColumns(scorecards: readonly ResolvedScorecard[], tenantId: string): SQL {
+/**
+ * A column for each of `scorecards`, `s0` and on, with its `RuleResults`. Each begins with a comma.
+ * `among` gives the ids of the entities.
+ */
+export function scorecardColumns(
+  scorecards: readonly ResolvedScorecard[],
+  { tenantId, among }: { readonly tenantId: string; readonly among: SQL },
+): SQL {
   const columns = scorecards.map((scorecard, index) => {
     // From each entity, which are few: a set would be as large as the blueprint (D2).
-    const { filter, rules } = compileScorecard(scorecard, { tenantId, fromEntity: true });
+    const { filter, rules } = compileScorecard(scorecard, { tenantId, fromEntity: true, among });
     const results = sql.join(
       rules.map(({ passed }) => passed),
       sql`, `,
@@ -212,9 +218,14 @@ export async function selectScorecardResults(
   identifiers: readonly string[],
   scorecards: readonly ResolvedScorecard[],
 ): Promise<ReadonlyMap<string, readonly RuleResults[]>> {
+  const { tenantId, blueprintId } = scope;
+  const isNamed = sql`${catalogEntity.identifier} = any(${sql.param([...identifiers])}::text[])`;
+  const among = sql`select ${catalogEntity.id} from catalog_entity
+    where ${catalogEntity.tenantId} = ${tenantId} and ${catalogEntity.blueprintId} = ${blueprintId}
+      and ${isNamed}`;
   const { rows } = await tx.execute<{ identifier: string } & Record<string, unknown>>(sql`
-    select ${catalogEntity.identifier}${scorecardColumns(scorecards, scope.tenantId)}
-    from ${entitiesOf(scope, sql`${catalogEntity.identifier} = any(${sql.param([...identifiers])}::text[])`)}
+    select ${catalogEntity.identifier}${scorecardColumns(scorecards, { tenantId, among })}
+    from ${entitiesOf(scope, isNamed)}
   `);
   return new Map(
     rows.map((row) => [

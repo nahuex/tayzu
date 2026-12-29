@@ -177,10 +177,11 @@ rules in the filter of an aggregation. Each calculation has 2 seconds for a grou
 
 ## Observability contract
 
-- Span `catalog.entity.computed`, for the read of the values: `tayzu.catalog.computed.count` and `outcome` (`ok`,
-  `timeout`).
-- Span `catalog.calculations.turn`, with the organization and `outcome`.
-- Counter `tayzu.catalog.calculations`, with `outcome` (`stored`, `failed`, `timeout`, `too_large`).
+- Span `catalog.entity.computed`, for the read of the values: `tayzu.catalog.computed.count` and
+  `tayzu.catalog.computed.outcome` (`ok`, `timeout`).
+- Span `catalog.calculations.turn`, with the organization and `tayzu.catalog.calculations.outcome`.
+- Counter `tayzu.catalog.calculations`, with `tayzu.catalog.calculations.outcome` (`stored`, `failed`, `timeout`,
+  `too_large`).
 - Gauge `tayzu.catalog.calculations.age`, the seconds since the oldest change that was not worked out.
 - Log event `catalog.calculations_failed`, once for each turn, with the organization and how many.
 
@@ -202,3 +203,4 @@ Never the name of a property, a value or an expression.
 | --- | --- | --- |
 | Q1 | Checkpoint 1 | **Approved by the human in chat on 2026-12-29**, with the pull request and its merge when CI is green: split in two (D1), mirrors and aggregations worked out when they are read (D3), calculations stored some seconds later (D4), and `061-blueprint-editor` right after this change (T5) |
 | Q2 | The six blocking findings of the security review of the design | Fixed in the text before Checkpoint 1: a denied plan, every entity of a path, what a calculation reads, how an expression is read, the places of jq, and the limits of a read (D2 to D6). **Orchestrator choice.** |
+| Q3 | The names of the outcomes in the telemetry | With the prefix of the catalog, as every other attribute has it. **Orchestrator choice.** |

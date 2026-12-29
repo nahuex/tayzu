@@ -185,6 +185,7 @@ catalog error code, or to `internal` for unexpected errors.
 | `catalog.entity.get`                    | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`                                                                                                                           | —                                                                                                                           |
 | `catalog.entity.list`                   | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.page.size`, `tayzu.catalog.sort.field`, `tayzu.catalog.sort.order`                                                                           | `tayzu.catalog.result.count`                                                                                                |
 | `catalog.entity.search`                 | operation | `tayzu.catalog.search.query_length`, `tayzu.catalog.page.size`                                                                                                                                    | `tayzu.catalog.result.count`                                                                                                |
+| `catalog.entity.computed`               | operation |                                                                                                                                                                                                   | `tayzu.catalog.computed.count`, `tayzu.catalog.computed.outcome`                                                            |
 | `catalog.entity.compare`                | operation | `tayzu.catalog.compare.count`                                                                                                                                                                     | `tayzu.catalog.compare.unchanged`                                                                                           |
 | `catalog.entity.query`                  | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.page.size`, `tayzu.catalog.sort.field`, `tayzu.catalog.sort.order`, `tayzu.catalog.filter.rule.count`, `tayzu.catalog.filter.relation.count` | `tayzu.catalog.result.count`                                                                                                |
 | `catalog.entity.delete`                 | operation | `tayzu.catalog.blueprint.identifier`, `tayzu.catalog.entity.identifier`, `tayzu.catalog.detach_references`                                                                                        | `tayzu.catalog.detached.count`                                                                                              |
@@ -237,6 +238,9 @@ titles of the results never reach any signal.
 `catalog.rule_result.refresh` is of the worker of the workflows, and no operation has it: one step
 of [the notices of the scorecards](scorecards.md#a-workflow-when-a-rule-breaks). `tayzu.catalog.rule_result.reason` says
 why it read those entities: `change`, `time` or `first`. A step that failed has only its code in `error.type`.
+
+`catalog.entity.computed` reads the values that Tayzu works out (011). It says how many were asked for,
+and whether they were ready in time (`ok` or `timeout`), and never of which properties.
 
 `catalog.entity.compare` is of the syncs, and no route has it. It says how many entities
 it compared and how many a write would leave as they are, never which ones. An entity

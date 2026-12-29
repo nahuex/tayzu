@@ -6,6 +6,7 @@
  * (`CATALOG_REFERENCE_VIOLATION`, checked by the service layer in task 7.1).
  */
 import { RE2JS } from 're2js';
+import { parseComputedDefinitions, type ComputedDefinitions } from './computed-definition.js';
 import { CatalogError } from './errors.js';
 import {
   parseBlueprintIdentifier,
@@ -32,6 +33,8 @@ export interface ParsedBlueprintDefinition {
   schema: ParsedPropertySchema;
   statusSchema?: ParsedPropertySchema;
   relations: Record<string, RelationDefinition>;
+  /** What Tayzu works out (011 design D2). Not there when it has none. */
+  computedDefinitions?: ComputedDefinitions;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -189,5 +192,19 @@ export function parseBlueprintDefinition(
     relations[identifier] = relation;
   }
 
-  return { identifier, title, description, icon, schema, statusSchema, relations };
+  const computedDefinitions = parseComputedDefinitions(value, {
+    taken: new Set([...propertyIdentifiers, ...Object.keys(relations)]),
+    limits,
+  });
+
+  return {
+    identifier,
+    title,
+    description,
+    icon,
+    schema,
+    statusSchema,
+    relations,
+    ...(computedDefinitions && { computedDefinitions }),
+  };
 }

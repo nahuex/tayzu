@@ -190,6 +190,13 @@ const DESIGN_SPANS: readonly SpanContract[] = [
     conditionalAttributes: ['tayzu.catalog.compare.unchanged'],
   },
   {
+    // 011 design, Observability contract: how many values, never of which properties.
+    name: 'catalog.entity.computed',
+    kind: 'operation',
+    requiredAttributes: [],
+    conditionalAttributes: ['tayzu.catalog.computed.count', 'tayzu.catalog.computed.outcome'],
+  },
+  {
     name: 'catalog.entity.delete',
     kind: 'operation',
     requiredAttributes: [
@@ -610,7 +617,7 @@ describe('telemetry/contract.ts mirrors design.md, "Observability contract" (tas
   });
 
   describe('Spans', () => {
-    it('declares exactly the 48 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 012 the eight of scorecards, 013 the five of groups and catalog.rule_result.refresh), no more and no fewer', () => {
+    it('declares exactly the 49 spans design.md names (003 adds catalog.entity.search, 047 the ten customization spans, 005 catalog.entity.query, 053 the five of teams, 056 catalog.entity.compare, 011 catalog.entity.computed, 012 the eight of scorecards, 013 the five of groups and catalog.rule_result.refresh), no more and no fewer', () => {
       expect(SPANS.map((span) => span.name).sort()).toEqual(
         DESIGN_SPANS.map((span) => span.name).sort(),
       );

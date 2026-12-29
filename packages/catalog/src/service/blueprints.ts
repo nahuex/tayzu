@@ -29,6 +29,12 @@ import {
   type ParsedBlueprintDefinition,
   type ParsedPropertySchema,
 } from '../domain/blueprint-definition.js';
+import {
+  COMPUTED_KINDS,
+  readComputedDefinitions,
+  type ComputedDefinitions,
+} from '../domain/computed-definition.js';
+import { invalidField } from '../domain/customization-document.js';
 import type { ActorType, CatalogContext, Principal } from '../domain/context.js';
 import { applyDisplayOrder, displayOrderOf, parseDisplayOrder } from '../domain/display-order.js';
 import { CatalogError, isCatalogError } from '../domain/errors.js';
@@ -46,6 +52,7 @@ import {
   findBlueprintIdByIdentifier,
   insertBlueprintRow,
   insertRelationDefinitionRow,
+  lockBlueprintsOf,
   selectBlueprintRow,
   selectBlueprintsPage,
   selectRelationDefinitions,
@@ -65,6 +72,14 @@ import {
 } from '../persistence/db-errors.js';
 import { blueprintMutationsCounter, logger, tracer } from '../telemetry/instruments.js';
 import { RESOURCE_KINDS, redactUnreadable, type CerbosClient } from '@tayzu/authz';
+import { compileOnly, createJqRunner, ExpressionError, type JqRunner } from '@tayzu/expressions';
+import {
+  describeComputed,
+  loadComputedBlueprints,
+  refuseBrokenComputed,
+  type ComputedBlueprints,
+  type ComputedPropertyOutput,
+} from './computed-blueprints.js';
 import { defineCatalogOperation, inputString } from './pipeline.js';
 import { getCachedSpecValidator, getCachedStatusValidator } from './schema-validator-cache.js';
 
@@ -90,6 +105,10 @@ export interface CreateBlueprintInput {
       readonly required?: boolean;
     }
   >;
+  /** Only the domain validates them (011 design D2). */
+  readonly mirrorProperties?: Record<string, unknown>;
+  readonly calculationProperties?: Record<string, unknown>;
+  readonly aggregationProperties?: Record<string, unknown>;
 }
 
 export type UpdateBlueprintInput = CreateBlueprintInput & { readonly expectedVersion?: number };
@@ -109,7 +128,7 @@ export interface ListBlueprintsOutput {
 }
 
 /** `ParsedBlueprintDefinition` (`domain/blueprint-definition.js`) plus the server-managed fields. */
-export interface BlueprintOutput {
+export interface BlueprintOutput extends Partial<ComputedDefinitions> {
   readonly identifier: string;
   readonly title: LocalizedText;
   readonly description?: LocalizedText;
@@ -117,6 +136,8 @@ export interface BlueprintOutput {
   readonly schema: ParsedPropertySchema;
   readonly statusSchema?: ParsedPropertySchema;
   readonly relations: Record<string, RelationDefinition>;
+  /** By its name, what each property of the three lists gives. Not there when there are none. */
+  readonly computed?: Readonly<Record<string, ComputedPropertyOutput>>;
   readonly version: number;
   readonly createdAt: string;
   readonly createdBy: CatalogContext['actor'];
@@ -129,6 +150,8 @@ export interface CreateBlueprintServiceOptions {
   /** The Cerbos client every operation authorizes through (design Q27). */
   readonly authz: CerbosClient;
   readonly limits?: CatalogLimits;
+  /** It only compiles the calculations. One of its own by default, with a thread when it is used. */
+  readonly jq?: Pick<JqRunner, 'compile'>;
 }
 
 export interface BlueprintService {
@@ -141,6 +164,8 @@ export interface BlueprintService {
 
 /** Design Risks: "`statement_timeout` raised only for this operation (30 s)" (blueprint update's compatibility check). */
 const COMPATIBILITY_CHECK_STATEMENT_TIMEOUT_MS = 30_000;
+
+const NO_BLUEPRINTS: ComputedBlueprints = new Map();
 
 const BLUEPRINT_IDENTIFIER_ATTRIBUTE = 'tayzu.catalog.blueprint.identifier';
 
@@ -395,6 +420,7 @@ function toParsedDefinition(
     schema: row.schema as ParsedPropertySchema,
     statusSchema: (row.status_schema as ParsedPropertySchema | null) ?? undefined,
     relations,
+    ...(row.computed !== null && { computedDefinitions: readComputedDefinitions(row.computed) }),
   };
 }
 
@@ -437,9 +463,11 @@ async function mapBlueprintRowToOutput(
   tx: BlueprintRepositoryTx,
   tenantId: string,
   row: BlueprintRow,
+  blueprints: ComputedBlueprints,
 ): Promise<BlueprintOutput> {
   return buildBlueprintOutput(
     await loadBlueprintDefinition(tx, tenantId, row),
+    blueprints,
     row.version,
     new Date(row.created_at),
     { type: row.created_by_type as ActorType, id: row.created_by_id },
@@ -450,6 +478,7 @@ async function mapBlueprintRowToOutput(
 
 function buildBlueprintOutput(
   definition: ParsedBlueprintDefinition,
+  blueprints: ComputedBlueprints,
   version: number,
   createdAt: Date,
   createdBy: Principal,
@@ -464,6 +493,10 @@ function buildBlueprintOutput(
     schema: definition.schema,
     statusSchema: definition.statusSchema,
     relations: definition.relations,
+    ...(definition.computedDefinitions && {
+      ...definition.computedDefinitions,
+      computed: describeComputed(definition.identifier, blueprints),
+    }),
     version,
     createdAt: createdAt.toISOString(),
     createdBy,
@@ -484,8 +517,42 @@ function buildSnapshot(
     schema: definition.schema,
     statusSchema: definition.statusSchema,
     relations: definition.relations,
+    ...definition.computedDefinitions,
     version,
   };
+}
+
+const changedComputed = (
+  ...definitions: readonly ParsedBlueprintDefinition[]
+): readonly string[] =>
+  definitions.some(({ computedDefinitions }) => computedDefinitions !== undefined)
+    ? COMPUTED_KINDS
+    : [];
+
+/** As a node of a workflow (006 design D4). */
+const COMPILE_TIMEOUT_MS = 5_000;
+const COMPILE_QUEUE_MS = 10_000;
+
+async function compileCalculations(
+  { computedDefinitions }: ParsedBlueprintDefinition,
+  jq: Pick<JqRunner, 'compile'>,
+): Promise<void> {
+  const calculations = Object.entries(computedDefinitions?.calculationProperties ?? {});
+  if (calculations.length === 0) return;
+  let broken: number | undefined;
+  try {
+    broken = await jq.compile(
+      calculations.map(([, { calculation }]) => compileOnly(calculation)),
+      { timeoutMs: COMPILE_TIMEOUT_MS, queueMs: COMPILE_QUEUE_MS },
+    );
+  } catch (error) {
+    if (!(error instanceof ExpressionError) || error.code !== 'timeout') throw error;
+    invalidField('/calculationProperties', 'Take too long to check');
+  }
+  const name = broken === undefined ? undefined : calculations[broken]?.[0];
+  if (name !== undefined) {
+    invalidField(`/calculationProperties/${name}/calculation`, 'Is not a valid jq expression');
+  }
 }
 
 /**
@@ -552,6 +619,23 @@ async function runCompatibilityCheck(
 export function createBlueprintService(options: CreateBlueprintServiceOptions): BlueprintService {
   const { pool, authz } = options;
   const limits = options.limits ?? defaultCatalogLimits;
+  const jq = options.jq ?? createJqRunner();
+
+  /** The definition of a save, that the caller may write. */
+  function readDefinition(ctx: CatalogContext, rawInput: unknown) {
+    const input = parseSafeBlueprintInput(rawInput, limits);
+    const definition = parseBlueprintDefinition(input, limits);
+    trace.getActiveSpan()?.setAttribute(BLUEPRINT_IDENTIFIER_ATTRIBUTE, definition.identifier);
+    denyIfReserved(ctx, definition.identifier, 'blueprint_write');
+    return { input, definition };
+  }
+
+  async function prepare(params: { readonly ctx: CatalogContext; readonly input: unknown }) {
+    const { ctx, input } = params;
+    // Nothing else is slow, and the handler reads the definition anyway.
+    if (typeof input !== 'object' || input === null || !('calculationProperties' in input)) return;
+    await compileCalculations(readDefinition(ctx, input).definition, jq);
+  }
 
   const create = defineCatalogOperation<CreateBlueprintInput, BlueprintOutput>({
     name: 'blueprint.create',
@@ -562,13 +646,12 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
       action: 'create',
       resourceId: inputString(input, 'identifier'),
     }),
+    prepare,
     handler: async ({ ctx, client, input: rawInput }) => {
-      const input = parseSafeBlueprintInput(rawInput, limits) as CreateBlueprintInput;
-      const definition = parseBlueprintDefinition(input, limits);
-      trace.getActiveSpan()?.setAttribute(BLUEPRINT_IDENTIFIER_ATTRIBUTE, definition.identifier);
-      denyIfReserved(ctx, definition.identifier, 'blueprint_write');
+      const { definition } = readDefinition(ctx, rawInput);
 
       const tx = drizzle(client);
+      await lockBlueprintsOf(tx, ctx.tenantId);
       const id = uuidv7();
       const now = new Date();
       // The blueprint row is inserted *before* relation targets are
@@ -588,6 +671,7 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
           schema: definition.schema,
           statusSchema: definition.statusSchema,
           displayOrder: displayOrderOf(definition),
+          computed: definition.computedDefinitions,
           version: 1,
           now,
           actor: ctx.actor,
@@ -598,6 +682,7 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
 
       const targetIds = await resolveRelationTargets(tx, ctx.tenantId, definition.relations);
       await writeRelationDefinitions(tx, ctx.tenantId, id, definition.relations, targetIds);
+      const blueprints = await refuseBrokenComputed({ tx, authz, ctx }, definition.identifier);
 
       const traceId = trace.getActiveSpan()?.spanContext().traceId;
       const changeEventSeq = await appendChangeEvent(tx, {
@@ -616,6 +701,7 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
           'schema',
           'statusSchema',
           'relations',
+          ...changedComputed(definition),
         ],
         snapshot: buildSnapshot(definition, 1),
         traceId,
@@ -627,7 +713,15 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
         'tayzu.actor.type': ctx.actor.type,
       });
 
-      const output = buildBlueprintOutput(definition, 1, now, ctx.actor, now, ctx.actor);
+      const output = buildBlueprintOutput(
+        definition,
+        blueprints,
+        1,
+        now,
+        ctx.actor,
+        now,
+        ctx.actor,
+      );
 
       return {
         output,
@@ -658,7 +752,9 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
       const row = await selectBlueprintRow(tx, ctx.tenantId, input.identifier);
       if (!row) throw new CatalogError('CATALOG_NOT_FOUND', 'Blueprint not found');
 
-      const output = await mapBlueprintRowToOutput(tx, ctx.tenantId, row);
+      const blueprints =
+        row.computed === null ? NO_BLUEPRINTS : await loadComputedBlueprints(tx, ctx.tenantId);
+      const output = await mapBlueprintRowToOutput(tx, ctx.tenantId, row, blueprints);
       return { output };
     },
   });
@@ -694,8 +790,11 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
       });
       const hasMore = rows.length > pageSize;
       const pageRows = hasMore ? rows.slice(0, pageSize) : rows;
+      const blueprints = pageRows.some((row) => row.computed !== null)
+        ? await loadComputedBlueprints(tx, ctx.tenantId)
+        : NO_BLUEPRINTS;
       const items = await Promise.all(
-        pageRows.map((row) => mapBlueprintRowToOutput(tx, ctx.tenantId, row)),
+        pageRows.map((row) => mapBlueprintRowToOutput(tx, ctx.tenantId, row, blueprints)),
       );
 
       const lastItem = pageRows[pageRows.length - 1];
@@ -717,13 +816,14 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
       resourceId: inputString(input, 'identifier'),
     }),
     statementTimeoutMs: COMPATIBILITY_CHECK_STATEMENT_TIMEOUT_MS,
+    prepare,
     handler: async ({ ctx, client, input: rawInput }) => {
-      const input = parseSafeBlueprintInput(rawInput, limits) as UpdateBlueprintInput;
-      const definition = parseBlueprintDefinition(input, limits);
-      trace.getActiveSpan()?.setAttribute(BLUEPRINT_IDENTIFIER_ATTRIBUTE, definition.identifier);
-      denyIfReserved(ctx, definition.identifier, 'blueprint_write');
+      const read = readDefinition(ctx, rawInput);
+      const input = read.input as UpdateBlueprintInput;
+      const { definition } = read;
 
       const tx = drizzle(client);
+      await lockBlueprintsOf(tx, ctx.tenantId);
       const row = await selectBlueprintRow(tx, ctx.tenantId, definition.identifier, {
         forUpdate: true,
       });
@@ -783,6 +883,7 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
         schema: definition.schema,
         statusSchema: definition.statusSchema,
         displayOrder: displayOrderOf(definition),
+        computed: definition.computedDefinitions,
         version: newVersion,
         now,
         actor: ctx.actor,
@@ -795,6 +896,7 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
         targetIds,
         previousRelationRows,
       );
+      const blueprints = await refuseBrokenComputed({ tx, authz, ctx }, definition.identifier);
 
       const traceId = trace.getActiveSpan()?.spanContext().traceId;
       const changeEventSeq = await appendChangeEvent(tx, {
@@ -805,7 +907,15 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
         blueprintIdentifier: definition.identifier,
         resourceIdentifier: definition.identifier,
         version: newVersion,
-        changedFields: ['title', 'description', 'icon', 'schema', 'statusSchema', 'relations'],
+        changedFields: [
+          'title',
+          'description',
+          'icon',
+          'schema',
+          'statusSchema',
+          'relations',
+          ...changedComputed(definition, previousDefinition),
+        ],
         snapshot: buildSnapshot(definition, newVersion),
         traceId,
       });
@@ -818,6 +928,7 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
 
       const output = buildBlueprintOutput(
         definition,
+        blueprints,
         newVersion,
         new Date(row.created_at),
         { type: row.created_by_type as ActorType, id: row.created_by_id },
@@ -853,6 +964,7 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
       denyIfReserved(ctx, input.identifier, 'blueprint_write');
 
       const tx = drizzle(client);
+      await lockBlueprintsOf(tx, ctx.tenantId);
       const row = await selectBlueprintRow(tx, ctx.tenantId, input.identifier);
       if (!row) throw new CatalogError('CATALOG_NOT_FOUND', 'Blueprint not found');
 
@@ -880,6 +992,7 @@ export function createBlueprintService(options: CreateBlueprintServiceOptions): 
       } catch (error) {
         throwMappedDeleteError(error);
       }
+      await refuseBrokenComputed({ tx, authz, ctx }, input.identifier);
 
       const traceId = trace.getActiveSpan()?.spanContext().traceId;
       const changeEventSeq = await appendChangeEvent(tx, {

@@ -14,19 +14,19 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 - [x] 2.2 What they point at (D2). Verify: a path that does not exist, one through `_user`, a mirror of a mirror, and an
       aggregation of a text.
 - [ ] 2.3 _(setup)_ Migration `0027` (D8). Verify: up, down and up again, the isolation, and **Checkpoint 3**.
-- [ ] 2.4 Save and read a blueprint with them. Verify: the version, another tenant, and who may not write it.
-- [ ] 2.5 A property or a relation that one of them uses is not taken out (D2). Verify: from its blueprint and from
+- [x] 2.4 Save and read a blueprint with them. Verify: the version, another tenant, and who may not write it.
+- [x] 2.5 A property or a relation that one of them uses is not taken out (D2). Verify: from its blueprint and from
       another one, and deleting the blueprint.
 
 ### 3. Mirrors and aggregations
 
-- [ ] 3.1 The value of a mirror (D2, D3). Verify: 1 and 5 relations, many, none, and each `$` property.
-- [ ] 3.2 The value of an aggregation (D2, D3). Verify: each function, a filter, both directions, a path, none, and the
+- [x] 3.1 The value of a mirror (D2, D3). Verify: 1 and 5 relations, many, none, and each `$` property.
+- [x] 3.2 The value of an aggregation (D2, D3). Verify: each function, a filter, both directions, a path, none, and the
       periods.
-- [ ] 3.3 `entities.computed` (D3, D6). Verify: only the ones that were asked for, 101 entities, one that the caller cannot
+- [x] 3.3 `entities.computed` (D3, D6). Verify: only the ones that were asked for, 101 entities, one that the caller cannot
       see, no place, one that takes too long, one that is too large, and a write that has one.
-- [ ] 3.4 In a filter (D3). Verify: each type, and the measurement of T1.
-- [ ] 3.5 Who sees them (D5). Verify: a viewer of a team, a moderator who is not a member, a machine and another
+- [x] 3.4 In a filter (D3). Verify: each type, and the measurement of T1.
+- [x] 3.5 Who sees them (D5). Verify: a viewer of a team, a moderator who is not a member, a machine and another
       tenant, at each step of a path, in a read and in a filter.
 
 ### 4. Calculations

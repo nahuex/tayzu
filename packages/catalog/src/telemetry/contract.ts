@@ -144,6 +144,14 @@ export const SPANS: readonly SpanContract[] = [
     ],
   },
   {
+    // 011 design, Observability contract: how many values, never of which properties.
+    name: 'catalog.entity.computed',
+    kind: 'operation',
+    requiredAttributes: [],
+    // The count is absent when the input is refused, and the outcome when nothing was worked out.
+    conditionalAttributes: ['tayzu.catalog.computed.count', 'tayzu.catalog.computed.outcome'],
+  },
+  {
     name: 'catalog.entity.delete',
     kind: 'operation',
     requiredAttributes: [
