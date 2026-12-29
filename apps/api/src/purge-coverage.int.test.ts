@@ -168,6 +168,22 @@ const SCHEMA_CLASSIFICATION: Readonly<Record<string, Classification>> = {
     coverage: 'deleted by step 1',
     reason: 'the timers that have not ended (060 D9); named, never by the cascade',
   },
+  'tenant table public.catalog_rule_deadline': {
+    coverage: 'deleted by step 1',
+    reason: 'when each broken rule has to be repaired (057 D8); named, never by the cascade',
+  },
+  'tenant table public.catalog_rule_deadline_walk': {
+    coverage: 'deleted by step 1',
+    reason: 'how far each pass is (057 D8); named, never by the cascade',
+  },
+  'tenant table public.catalog_rule_deadline_cursor': {
+    coverage: 'deleted by step 1',
+    reason: 'the last change seen (057 D8); no foreign key, so nothing cascades to it',
+  },
+  'tenant table public.catalog_rule_exception': {
+    coverage: 'deleted by step 1',
+    reason: 'who asked for more time, why, and who decided (057 D8); named, never by the cascade',
+  },
   'tenant table public.catalog_organization_appearance': {
     coverage: 'deleted by step 1',
     reason: 'the display name and the banner (047 D6); no foreign key, so nothing cascades to it',
@@ -764,6 +780,32 @@ async function seedCatalogRows(tenantId: string): Promise<void> {
       [tenantId, apiId],
     );
     await client.query(
+      `insert into catalog_rule_deadline
+         (tenant_id, scorecard_id, entity_id, rule, basis, since, due_at, notice_at, causes,
+          more_causes)
+       values ($1, $2, $3, 'has-owner', 'basis-1', now(), now(), now(), '{1}'::bigint[], false)`,
+      [tenantId, scorecardId, apiId],
+    );
+    await client.query(
+      `insert into catalog_rule_deadline_walk
+         (tenant_id, scorecard_id, scorecard_version, blueprint_version, basis, is_walking)
+       values ($1, $2, 1, 1, 'basis-1', false)`,
+      [tenantId, scorecardId],
+    );
+    await client.query(
+      `insert into catalog_rule_deadline_cursor (tenant_id, last_seq, next_at)
+       values ($1, 1, now())`,
+      [tenantId],
+    );
+    await client.query(
+      `insert into catalog_rule_exception
+         (tenant_id, id, scorecard_id, entity_id, rule, basis, reason, until, state, asked_at,
+          asked_by_type, asked_by_id)
+       values ($1, $2, $3, $4, 'has-owner', 'basis-1', 'The team is moving', now(), 'waiting', now(),
+               'user', $5)`,
+      [tenantId, randomUUID(), scorecardId, apiId, actorId],
+    );
+    await client.query(
       `insert into catalog_organization_appearance
          (tenant_id, display_name, version, updated_at, updated_by_type, updated_by_id)
        values ($1, 'Acme', 1, now(), 'user', $2)`,
@@ -919,6 +961,10 @@ const STEP_1_TABLES = [
   'catalog_entity_calculation',
   'catalog_calculation_cursor',
   'catalog_timer',
+  'catalog_rule_deadline',
+  'catalog_rule_deadline_walk',
+  'catalog_rule_deadline_cursor',
+  'catalog_rule_exception',
   'catalog_organization_appearance',
   ...INTEGRATION_TENANT_TABLES,
   ...WORKFLOW_TABLES,

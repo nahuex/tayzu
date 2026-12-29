@@ -53,6 +53,7 @@ const WORKER: Actor = { role: 'workflows' };
 const TAG = '0022_workflows';
 /** They go down first, in this order: they depend on the role or on the tables of this one. */
 const NEXT_TAGS = [
+  '0029_rule_deadlines',
   '0028_catalog_timer',
   '0027_computed_properties',
   '0026_workflow_run_management',
@@ -722,6 +723,9 @@ const WORKER_REACH: Reach = {
   'public.catalog_calculation_cursor': { SELECT: ['last_seq', 'next_at', 'passes', 'tenant_id'] },
   // 060 design D9, migration `0028`: neither the entity nor the property.
   'public.catalog_timer': { SELECT: ['ends_at', 'tenant_id'] },
+  // 057 design D8, migration `0029`: neither the entity nor the rule.
+  'public.catalog_rule_deadline_cursor': { SELECT: ['last_seq', 'next_at', 'tenant_id'] },
+  'public.catalog_rule_deadline': { SELECT: ['notice_at', 'tenant_id'] },
   'public.tenant_deletion_marker': { SELECT: ['state', 'tenant_id'] },
 };
 
@@ -793,7 +797,8 @@ describe('What its database role can reach: tayzu_workflows (006 task 2.2; desig
          from pg_class c join pg_namespace n on n.oid = c.relnamespace
         where c.relkind in ('r', 'p')
           and c.relname not in ('catalog_tenant_sequence', 'catalog_rule_result_cursor',
-                                'catalog_calculation_cursor', 'catalog_timer')
+                                'catalog_calculation_cursor', 'catalog_timer',
+                                'catalog_rule_deadline_cursor', 'catalog_rule_deadline')
           and (n.nspname = 'auth' or (n.nspname = 'public' and c.relname like 'catalog\\_%'))`,
     );
     const names = rows.map(({ name }) => String(name));

@@ -39,6 +39,8 @@ import {
 import { getOwnerPool, getTestDatabase } from './harness.js';
 
 const TAG = '0025_scorecard_groups_and_results';
+/** It goes down first in the scratch database: its tables depend on a constraint of this one. */
+const NEXT_TAG = '0029_rule_deadlines';
 const SCORECARD = 'catalog_scorecard';
 const EVENT = 'catalog_change_event';
 const GROUP = 'catalog_scorecard_group';
@@ -636,6 +638,7 @@ describe(`the migration ${TAG} (013 task 3.1)`, () => {
 
     beforeAll(async () => {
       scratch = await createScratch('tayzu_scorecard_groups');
+      await scratch.pool.query(await read('down', `${NEXT_TAG}.down.sql`));
     }, 120_000);
 
     afterAll(async () => {

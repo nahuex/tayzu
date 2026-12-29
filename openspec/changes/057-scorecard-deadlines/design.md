@@ -31,6 +31,8 @@ whoever has a permission approves or takes them back. OpsLevel has campaigns, wi
   another rule, of a title or of a level moves nothing.
 - A rule that is passed again has no date. If it breaks later, it starts again.
 - A rule that cannot be checked has no date: it is of the scorecard, and not of whoever has the entity.
+- A scorecard of a system blueprint, whose entities are people and teams, cannot have deadlines: a notice would have a person in
+  it, and an exception would be about one.
 
 ### D2. What is stored
 
@@ -137,6 +139,8 @@ an organization, and each one reads the exceptions after it. The loop and the no
 
 ## Observability contract
 
+- Span `catalog.rule_deadlines.refresh`, a step of the loop, with the organization, `tayzu.catalog.rule_deadlines.count` (the
+  entities) and `error.type`. Log event `catalog.rule_deadlines.failed`, with the organization and `error.type`, for both spans.
 - Span `catalog.rule_deadlines.turn`, with the organization, `tayzu.catalog.rule_deadlines.count` and `error.type`.
 - Counter `tayzu.catalog.rule_deadlines`, with `tayzu.catalog.rule_deadlines.notice`: `reminder` or `due`.
 - Histogram `tayzu.catalog.rule_deadlines.lag`, in seconds, from the time of a notice to its event.

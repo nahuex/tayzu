@@ -687,6 +687,159 @@ export const catalogTimer = pgTable(
   ],
 );
 
+/** How long an entity has to repair a rule that it does not pass (057 design D2). */
+export const catalogRuleDeadline = pgTable(
+  'catalog_rule_deadline',
+  {
+    tenantId: text('tenant_id').notNull(),
+    scorecardId: uuid('scorecard_id').notNull(),
+    entityId: uuid('entity_id').notNull(),
+    /** The identifier of the rule. */
+    rule: text('rule').notNull(),
+    /** A hash of what gives the result of the rule. With another one it starts again. */
+    basis: text('basis').notNull(),
+    since: timestamp('since', { withTimezone: true }).notNull(),
+    /** The later of its own date and the end of its exception. */
+    dueAt: timestamp('due_at', { withTimezone: true }).notNull(),
+    /** Null when there is nothing more to tell. */
+    noticeAt: timestamp('notice_at', { withTimezone: true }),
+    /** The last end that was told. */
+    toldDueAt: timestamp('told_due_at', { withTimezone: true }),
+    /** The changes that broke it. None when a deadline was added. */
+    causes: bigint('causes', { mode: 'bigint' }).array().notNull(),
+    moreCauses: boolean('more_causes').notNull(),
+  },
+  (t) => [
+    primaryKey({
+      name: 'catalog_rule_deadline_pk',
+      columns: [t.tenantId, t.scorecardId, t.entityId, t.rule],
+    }),
+    foreignKey({
+      name: 'catalog_rule_deadline_scorecard_fk',
+      columns: [t.tenantId, t.scorecardId],
+      foreignColumns: [catalogScorecard.tenantId, catalogScorecard.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'catalog_rule_deadline_entity_fk',
+      columns: [t.tenantId, t.entityId],
+      foreignColumns: [catalogEntity.tenantId, catalogEntity.id],
+    }).onDelete('cascade'),
+    index('catalog_rule_deadline_entity_idx').on(t.tenantId, t.entityId),
+    index('catalog_rule_deadline_due_idx').on(
+      t.tenantId,
+      t.scorecardId,
+      t.dueAt,
+      t.entityId,
+      t.rule,
+    ),
+    // First the time: each turn asks which tenants have something to tell.
+    index('catalog_rule_deadline_notice_idx').on(t.noticeAt, t.tenantId),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
+/** A tenant with deadlines, and when it has its turn (057 design D2). Its row is the first lock. */
+export const catalogRuleDeadlineCursor = pgTable(
+  'catalog_rule_deadline_cursor',
+  {
+    tenantId: text('tenant_id').notNull().primaryKey(),
+    lastSeq: bigint('last_seq', { mode: 'bigint' }).notNull(),
+    nextAt: timestamp('next_at', { withTimezone: true }).notNull(),
+  },
+  (t) => [tenantIsolationPolicy(t.tenantId)],
+);
+
+/** How far the pass over the entities of a scorecard is (057 design D2). */
+export const catalogRuleDeadlineWalk = pgTable(
+  'catalog_rule_deadline_walk',
+  {
+    tenantId: text('tenant_id').notNull(),
+    scorecardId: uuid('scorecard_id').notNull(),
+    /** Those that `basis` comes from. */
+    scorecardVersion: integer('scorecard_version').notNull(),
+    blueprintVersion: integer('blueprint_version').notNull(),
+    /** A hash of its deadlines and of what gives the result of their rules. */
+    basis: text('basis').notNull(),
+    isWalking: boolean('is_walking').notNull(),
+    /** The last entity of the pass under way. */
+    position: uuid('position'),
+    /** Of the next pass. Null when no rule can change with the time. */
+    nextAt: timestamp('next_at', { withTimezone: true }),
+  },
+  (t) => [
+    primaryKey({ name: 'catalog_rule_deadline_walk_pk', columns: [t.tenantId, t.scorecardId] }),
+    foreignKey({
+      name: 'catalog_rule_deadline_walk_scorecard_fk',
+      columns: [t.tenantId, t.scorecardId],
+      foreignColumns: [catalogScorecard.tenantId, catalogScorecard.id],
+    }).onDelete('cascade'),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
+/** More time for a rule of an entity, that somebody asked for and somebody else decides (057 design D4). */
+export const catalogRuleException = pgTable(
+  'catalog_rule_exception',
+  {
+    tenantId: text('tenant_id').notNull(),
+    id: uuid('id').notNull(),
+    scorecardId: uuid('scorecard_id').notNull(),
+    entityId: uuid('entity_id').notNull(),
+    rule: text('rule').notNull(),
+    /** Of the rule when somebody asked. With another one, the exception ends. */
+    basis: text('basis').notNull(),
+    reason: text('reason').notNull(),
+    until: timestamp('until', { withTimezone: true }).notNull(),
+    state: text('state').notNull(),
+    askedAt: timestamp('asked_at', { withTimezone: true }).notNull(),
+    askedByType: text('asked_by_type').notNull(),
+    askedById: text('asked_by_id').notNull(),
+    askedForType: text('asked_for_type'),
+    askedForId: text('asked_for_id'),
+    /** Who approved or refused it, or took an approved one back. */
+    decidedAt: timestamp('decided_at', { withTimezone: true }),
+    decidedByType: text('decided_by_type'),
+    decidedById: text('decided_by_id'),
+  },
+  (t) => [
+    primaryKey({ name: 'catalog_rule_exception_pk', columns: [t.tenantId, t.id] }),
+    foreignKey({
+      name: 'catalog_rule_exception_scorecard_fk',
+      columns: [t.tenantId, t.scorecardId],
+      foreignColumns: [catalogScorecard.tenantId, catalogScorecard.id],
+    }).onDelete('cascade'),
+    foreignKey({
+      name: 'catalog_rule_exception_entity_fk',
+      columns: [t.tenantId, t.entityId],
+      foreignColumns: [catalogEntity.tenantId, catalogEntity.id],
+    }).onDelete('cascade'),
+    check(
+      'catalog_rule_exception_state_check',
+      sql`${t.state} in ('waiting', 'approved', 'rejected', 'withdrawn', 'revoked', 'ended')`,
+    ),
+    check('catalog_rule_exception_reason_check', sql`char_length(${t.reason}) between 1 and 1000`),
+    check('catalog_rule_exception_asked_by_type_check', actorTypeCheck(t.askedByType)),
+    check(
+      'catalog_rule_exception_asked_for_check',
+      sql`(${t.askedForType} is null) = (${t.askedForId} is null) and (${t.askedForType} is null or ${actorTypeCheck(t.askedForType)})`,
+    ),
+    // Only a person decides.
+    check(
+      'catalog_rule_exception_decided_check',
+      sql`(${t.decidedAt} is null) = (${t.decidedById} is null) and (${t.decidedAt} is null) = (${t.decidedByType} is null) and (${t.decidedByType} is null or ${t.decidedByType} = 'user') and (${t.state} not in ('approved', 'rejected', 'revoked') or ${t.decidedAt} is not null)`,
+    ),
+    uniqueIndex('catalog_rule_exception_open_key')
+      .on(t.tenantId, t.entityId, t.scorecardId, t.rule)
+      .where(sql`${t.state} in ('waiting', 'approved')`),
+    index('catalog_rule_exception_entity_idx').on(t.tenantId, t.entityId, t.scorecardId),
+    index('catalog_rule_exception_scorecard_idx').on(t.tenantId, t.scorecardId, t.askedAt, t.id),
+    index('catalog_rule_exception_waiting_idx')
+      .on(t.tenantId, t.askedById)
+      .where(sql`${t.state} = 'waiting'`),
+    tenantIsolationPolicy(t.tenantId),
+  ],
+);
+
 /** A tenant with calculations, and when it has its turn (011 design D4). */
 export const catalogCalculationCursor = pgTable(
   'catalog_calculation_cursor',

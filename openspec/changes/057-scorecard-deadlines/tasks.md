@@ -11,7 +11,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 - [x] 2.1 `deadline` in a rule, and in the rules of a group (D1). Verify: each limit, a reminder that is not less than `days`, an
       unknown key, and a scorecard without it.
-- [ ] 2.2 _(setup)_ Migration `0029` (D8). Verify: up, down and up again, the isolation, the purge, and **Checkpoint 3**.
+- [x] 2.2 _(setup)_ Migration `0029` (D8). Verify: up, down and up again, the isolation, the purge, and **Checkpoint 3**.
 - [ ] 2.3 The loop keeps the dates (D1, D2). Verify: breaks, is repaired, breaks again, is new, enters and leaves the filter,
       other days, another `query`, a change of another rule, one that cannot be checked, and two workers.
 - [ ] 2.4 It opens and closes (D2). Verify: with a deadline and no trigger there are dates and no event, it stops when the last
