@@ -10,11 +10,13 @@ entity. Nothing in the policies reads it.
 
 ## Who can do what
 
-|                                                            | Administrator | Moderator of the blueprint | Member |
-| ---------------------------------------------------------- | ------------- | -------------------------- | ------ |
-| See the scorecards, their rules and the levels             | Yes           | Yes                        | Yes    |
-| Create, change and delete                                  | Yes           | Yes                        | No     |
-| Write a [group](#the-same-standard-for-several-blueprints) | Yes           | No                         | No     |
+|                                                            | Administrator           | Moderator of the blueprint | Member                  |
+| ---------------------------------------------------------- | ----------------------- | -------------------------- | ----------------------- |
+| See the scorecards, their rules and the levels             | Yes                     | Yes                        | Yes                     |
+| Create, change and delete                                  | Yes                     | Yes                        | No                      |
+| Ask for an [exception](#an-exception)                      | Who can edit the entity | Who can edit the entity    | Who can edit the entity |
+| Decide it, when somebody else asked                        | Yes                     | Yes                        | No                      |
+| Write a [group](#the-same-standard-for-several-blueprints) | Yes                     | No                         | No                      |
 
 Every member can read a whole definition, with the values of its conditions. Do not write
 in it something that not everybody may know, such as the name of a secret project.
@@ -138,6 +140,63 @@ With rules of each one, `scorecards` takes the place of `blueprints`, `rules` an
 - The page of the group adds the numbers of its scorecards. When one has too many entities to count, the page
   says that it is missing from the total.
 
+## A deadline for a rule
+
+A rule can say how many days there are to repair it, and when to remind it _(not in Port)_:
+
+```json
+{
+  "identifier": "has-owner",
+  "title": "Has an owner",
+  "level": "Bronze",
+  "query": {
+    "combinator": "and",
+    "conditions": [{ "property": "$team", "operator": "isNotEmpty" }]
+  },
+  "deadline": { "days": 30, "remindDays": [7, 1] }
+}
+```
+
+`days` goes from 1 to 365. `remindDays` is optional: up to 3 different numbers, each one less than `days`. The rules of a
+group can have it too. The scorecards of the system blueprints, such as the teams, cannot.
+
+| When                                                             | The date                                  |
+| ---------------------------------------------------------------- | ----------------------------------------- |
+| An entity stops passing the rule                                 | That moment, and `days` more              |
+| The deadline is added, and the rule was already broken           | From now, with all the days               |
+| The entity is new, or enters the `filter`, and does not pass it  | The same                                  |
+| It is repaired                                                   | None. If it breaks again, it starts again |
+| `days` changes                                                   | It moves, from the same start             |
+| The `query` changes                                              | It starts again, for that rule            |
+| The rule cannot be checked, or the entity is out of the `filter` | None                                      |
+
+It appears some seconds after the change, or within an hour when only time breaks the rule. The first time, with
+100,000 entities and 10 rules, it takes about a minute.
+
+- **The page of an entity**, tab _Scorecards_, says how much is left, or since when it is late.
+- **The page of the scorecard** has _Deadlines_, with the first to end at the top. It can show only what is late, or only the
+  entities of your teams.
+
+### An exception
+
+It gives more time to one rule of one entity. **The level does not change**: the rule is still not passed. Why is in
+[ADR-0051](../adr/0051-an-exception-gives-time-and-no-level.md).
+
+1. Who can edit the entity opens it, tab _Scorecards_, and then _Ask for an exception_ next to the rule. They say why, and until
+   when: after the date that the rule has, and up to 365 days from now.
+2. An administrator or a moderator of the blueprint finds it in the page of the scorecard, in _Exceptions_. The list of
+   scorecards says how many wait for them.
+3. They approve or refuse it. It cannot be who asked. Later they can take it back.
+
+- A request does not change. To ask for something else, withdraw it and ask again.
+- One that waits ends when the rule is passed. One that is approved stays until its end, also when the rule is
+  repaired and breaks again.
+- A change of the `query` ends it: it was for another rule.
+- An agent or an integration can ask, and cannot decide. When it does not say for whom it asks, the page says that
+  nobody knows it.
+- **With one administrator and no moderator, nobody can approve what they ask for themselves.**
+- Everybody who can see the entity can read the reason. Do not write a secret in it.
+
 ## A workflow when a rule breaks
 
 A workflow can start when an entity stops passing a rule, or passes it again: the
@@ -217,6 +276,26 @@ the service writes: `@uri` keeps it inside this address, and the token should re
 }
 ```
 
+### When a date comes
+
+With `"type": "TIMER_PROPERTY_EXPIRED"`, the trigger is a reminder or the end of a [deadline](#a-deadline-for-a-rule).
+`propertyIdentifier` is `reminder_date` or `due_date`. This one tells the chat what is late, with the `WEBHOOK` of
+[above](#to-a-chat):
+
+```json
+{
+  "type": "EVENT_TRIGGER",
+  "event": {
+    "type": "TIMER_PROPERTY_EXPIRED",
+    "blueprintIdentifier": "_rule_result",
+    "propertyIdentifier": "due_date"
+  }
+}
+```
+
+Each date starts it once. A rule that is repaired before starts nothing. The first workflow that is published gets nothing
+of before. An exception moves the date, and its reason is not in what the workflow gets.
+
 An organization can have 1,000 runs waiting. When a change can break a rule for many entities, use a
 condition so that only the important ones start something.
 
@@ -231,35 +310,44 @@ condition so that only the important ones start something.
 
 ## The operations
 
-| Operation                                   | Route                                                                         |
-| ------------------------------------------- | ----------------------------------------------------------------------------- |
-| `scorecards.list`                           | `GET /v1/scorecards`, for one blueprint with `?blueprint=`                    |
-| `scorecards.create`                         | `POST /v1/blueprints/{blueprint}/scorecards`                                  |
-| `scorecards.get`, `.update`, `.delete`      | `GET`, `PUT`, `DELETE /v1/blueprints/{blueprint}/scorecards/{scorecard}`      |
-| `scorecards.summary`                        | `GET /v1/blueprints/{blueprint}/scorecards/{scorecard}/summary`               |
-| `scorecards.ofEntity`                       | `GET /v1/blueprints/{blueprint}/entities/{entity}/scorecards`                 |
-| `scorecards.levels`                         | `POST /v1/blueprints/{blueprint}/entities/scorecards`, for up to 100 entities |
-| `scorecardGroups.list`, `.create`           | `GET`, `POST /v1/scorecard-groups`                                            |
-| `scorecardGroups.get`, `.update`, `.delete` | `GET`, `PUT`, `DELETE /v1/scorecard-groups/{group}`                           |
+| Operation                                                   | Route                                                                         |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `scorecards.list`                                           | `GET /v1/scorecards`, for one blueprint with `?blueprint=`                    |
+| `scorecards.create`                                         | `POST /v1/blueprints/{blueprint}/scorecards`                                  |
+| `scorecards.get`, `.update`, `.delete`                      | `GET`, `PUT`, `DELETE /v1/blueprints/{blueprint}/scorecards/{scorecard}`      |
+| `scorecards.summary`                                        | `GET /v1/blueprints/{blueprint}/scorecards/{scorecard}/summary`               |
+| `scorecards.ofEntity`                                       | `GET /v1/blueprints/{blueprint}/entities/{entity}/scorecards`                 |
+| `scorecards.levels`                                         | `POST /v1/blueprints/{blueprint}/entities/scorecards`, for up to 100 entities |
+| `ruleDeadlines.ofEntity`                                    | `GET /v1/blueprints/{blueprint}/entities/{entity}/deadlines`                  |
+| `ruleDeadlines.list`                                        | `GET /v1/blueprints/{blueprint}/scorecards/{scorecard}/deadlines`             |
+| `ruleExceptions.ask`                                        | `POST /v1/blueprints/{blueprint}/entities/{entity}/exceptions`                |
+| `ruleExceptions.list`                                       | `GET /v1/blueprints/{blueprint}/scorecards/{scorecard}/exceptions`            |
+| `ruleExceptions.waiting`                                    | `GET /v1/exceptions/waiting`                                                  |
+| `ruleExceptions.withdraw`, `.approve`, `.reject`, `.revoke` | `POST /v1/exceptions/{exception}/withdraw`, `/approve`, `/reject`, `/revoke`  |
+| `scorecardGroups.list`, `.create`                           | `GET`, `POST /v1/scorecard-groups`                                            |
+| `scorecardGroups.get`, `.update`, `.delete`                 | `GET`, `PUT`, `DELETE /v1/scorecard-groups/{group}`                           |
 
 `update` replaces the whole definition and needs `expectedVersion`. A machine credential can use
-them all, with the role that it has. Each change is in the audit log, and gives no change
+them all, with the role that it has, except to decide an exception. One that somebody else decided, or that
+ended, answers `RULE_EXCEPTION_CLOSED`. Each change is in the audit log, and gives no change
 event.
 
 ## Limits
 
-| Limit                                 | Value   | In the error                      |
-| ------------------------------------- | ------- | --------------------------------- |
-| Scorecards of a blueprint             | 10      | `scorecard.maxPerBlueprint`       |
-| Levels                                | 10      | `scorecard.maxLevels`             |
-| Rules                                 | 30      | `scorecard.maxRules`              |
-| Conditions of a rule                  | 10      | `scorecard.maxConditions`         |
-| Conditions of a scorecard             | 100     | `scorecard.maxTotalConditions`    |
-| Conditions about relations or `$team` | 10      | `scorecard.maxRelationConditions` |
-| Size of the definition                | 32 KiB  | `scorecard.maxBytes`              |
-| Groups of an organization             | 50      | `scorecardGroup.maxPerTenant`     |
-| Blueprints of a group                 | 20      | `scorecardGroup.maxBlueprints`    |
-| Size of the definition of a group     | 256 KiB | `scorecardGroup.maxBytes`         |
+| Limit                                   | Value   | In the error                       |
+| --------------------------------------- | ------- | ---------------------------------- |
+| Scorecards of a blueprint               | 10      | `scorecard.maxPerBlueprint`        |
+| Levels                                  | 10      | `scorecard.maxLevels`              |
+| Rules                                   | 30      | `scorecard.maxRules`               |
+| Conditions of a rule                    | 10      | `scorecard.maxConditions`          |
+| Conditions of a scorecard               | 100     | `scorecard.maxTotalConditions`     |
+| Conditions about relations or `$team`   | 10      | `scorecard.maxRelationConditions`  |
+| Size of the definition                  | 32 KiB  | `scorecard.maxBytes`               |
+| Exceptions waiting, for who asked       | 100     | `ruleException.maxWaitingPerAsker` |
+| Exceptions waiting, in the organization | 1,000   | `ruleException.maxWaiting`         |
+| Groups of an organization               | 50      | `scorecardGroup.maxPerTenant`      |
+| Blueprints of a group                   | 20      | `scorecardGroup.maxBlueprints`     |
+| Size of the definition of a group       | 256 KiB | `scorecardGroup.maxBytes`          |
 
 `summary` is a search, so it has the time and the number at once of [one](search-and-query.md#limits). Measured with 100,000
 entities of about 3 KB: 1.7 seconds with 20 rules about properties, and 3.7 seconds with 5 more about relations and a filter.

@@ -136,6 +136,11 @@ Its `type` is `ENTITY_UPDATED` or `ANY_ENTITY_CHANGE`.
 | `.diff.before`, `.diff.after` | `title`, of the rule, and `properties`: `result` (`Passed` or `Not passed`), `result_last_change`, `blueprint`, `entity`, `scorecard`, `rule`, `level` (of the rule) and `scorecard_level` (of the entity, or `null`) |
 | `.impactedEntity`             | The entity, when the trigger is read, with its `title`, `properties` and `relations`. `null` when it does not exist any more                                                                                          |
 
+With `"type": "TIMER_PROPERTY_EXPIRED"`, a date of the [deadline](../catalog/scorecards.md#a-deadline-for-a-rule) of a rule
+came _(not in Port)_. `propertyIdentifier` is `reminder_date` or `due_date`. Without it, any of the two. `.event.property` says which one,
+`.diff.before` is `null`, and `.diff.after` has the properties of above with `due_date` and `days_left`, which is 0 when it is late.
+`ANY_ENTITY_CHANGE` does not have it.
+
 Each rule is one event. `scorecard_level` is not of Port: with it, "it fell from Gold" is a condition.
 
 ### By time

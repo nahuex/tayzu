@@ -40,3 +40,16 @@ such as "deployed in the last 30 days" breaks with no change of anything.
 - The first time, with 100,000 entities, takes less than a minute with 3 scorecards of 10 rules, and 11 minutes with 10
   scorecards at their limits.
 - `catalog_change_event` grows with one row for each result that changes. Its retention is for `015`.
+
+## Addendum, 2026-12-29: the dates of the rules
+
+[`057-scorecard-deadlines`](../../openspec/changes/057-scorecard-deadlines/design.md) (design D2, D3) stores something else
+about the rules: until when an entity has to pass each one that has a `deadline`.
+
+- **They are stored while a scorecard has a deadline**, with or without a trigger, only for the rules with one that are not
+  passed. The page of an entity needs the date, and it cannot be calculated: it says since when the rule is broken.
+- **They have tables and a loop of their own.** The two open, start again and wait for different reasons, so an organization
+  with a trigger and a deadline evaluates twice. The evaluation is the same code.
+- The pages still calculate if a rule is passed. They read only the date, and never show one of a rule that is passed.
+- The dates give notices of `_rule_result` too, with `TIMER_PROPERTY_EXPIRED`. Point 4 is the same for them.
+- An organization without a deadline still pays nothing for this.
