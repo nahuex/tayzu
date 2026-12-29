@@ -4,6 +4,8 @@
  *
  * `readValues` checks on every run that each entity has exactly one row.
  */
+import { randomUUID } from 'node:crypto';
+
 import { runMigrations } from '@tayzu/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -106,6 +108,35 @@ describe('a mirror', () => {
   ])('shows %s, and nothing without a related entity', async (_case, name, value) => {
     expect(await read(name)).toMatchObject({ api: value, child: null });
   });
+
+  it('works out each step once in a database with no statistics, as a new one', async () => {
+    const name = `scratch_computed_${randomUUID().replaceAll('-', '')}`;
+    const url = new URL(databaseUrl());
+    url.pathname = `/${name}`;
+    await owner.execute(sql`create database ${sql.identifier(name)}`);
+    const [ownerThere, appThere] = [connectAsOwner(url.href), connect(url.href)];
+    try {
+      await runMigrations(ownerThere.$client);
+      const others = Array.from({ length: 200 }, (_, index) => `other${String(index)}`);
+      const world = await seedComputed(ownerThere, {
+        domain: {
+          money: { relations: { parent: 'finance' } },
+          finance: { relations: { parent: 'group' } },
+          group: { relations: { parent: 'world' } },
+          world: { title: 'World' },
+        },
+        system: {
+          payments: { relations: { domain: 'money' } },
+          ...Object.fromEntries(others.map((other) => [other, {}])),
+        },
+        service: { api: { relations: { system: 'payments' } } },
+      });
+      expect(await readValues(appThere, world, 'service', 'far')).toEqual({ api: 'World' });
+    } finally {
+      await Promise.all([endQuietly(ownerThere.$client), endQuietly(appThere.$client)]);
+      await owner.execute(sql`drop database if exists ${sql.identifier(name)} with (force)`);
+    }
+  }, 60_000);
 
   it('shows $identifier through a relation of a blueprint to itself', async () => {
     expect(await read('parentId')).toMatchObject({ api: null, child: 'api' });

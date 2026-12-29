@@ -45,6 +45,14 @@ const NO_PROBLEM = sql`null::text`;
 type Direction = 'forward' | 'backward';
 
 /**
+ * `query`, worked out once. A step is in the next one, and without good statistics, as in a new
+ * organization, PostgreSQL reads a side of a join again for each row of the other: with 5 steps, that
+ * is a power of 5.
+ */
+const once = (query: SQL): SQL =>
+  sql`(with once as materialized (${query}) select once.id, once.at from once)`;
+
+/**
  * One relation away from the `at` of `from`, still without the filter of what the caller may list.
  * `offset 0` makes PostgreSQL follow the relations first: it would check that filter for every
  * entity of the organization, and then keep a few.
@@ -55,7 +63,7 @@ function step(from: SQL, direction: Direction, definition: SQL, tenantId: string
   const [near, far] = direction === 'forward' ? [source, target] : [target, source];
   return sql`
     select p.id, ${far} as at
-    from (${from}) p
+    from ${once(from)} p
     join catalog_entity_relation r
       on r.tenant_id = ${tenantId} and ${near} = p.at and r.scope = 'spec'
     join catalog_relation_definition d
@@ -65,7 +73,7 @@ function step(from: SQL, direction: Direction, definition: SQL, tenantId: string
 
 /** `edge` and its entity, that the caller may list, as the row of `catalog_entity`. */
 const joinListed = (edges: SQL, { tenantId, authorizationFilter }: ComputedScope): SQL => sql`
-  from (${edges}) edge
+  from ${once(edges)} edge
   join catalog_entity on ${catalogEntity.tenantId} = ${tenantId} and ${catalogEntity.id} = edge.at
     and (${authorizationFilter ?? sql`true`})`;
 
