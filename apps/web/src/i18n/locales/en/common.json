@@ -340,5 +340,8 @@
       "sync_too_long": "The sync took more than 30 minutes and stopped before it ended.",
       "worker_died": "The sync was interrupted twice."
     }
+  },
+  "markdown": {
+    "asText": "This text is too complex to show with its format."
   }
 }

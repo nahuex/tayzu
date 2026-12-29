@@ -1508,6 +1508,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "cause": {
+          "name": "cause",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {

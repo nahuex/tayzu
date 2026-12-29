@@ -25,7 +25,7 @@ import { buildEntityOutput, buildEntitySnapshot, loadRelationBags } from './enti
 
 /** One that was over for longer when it was written starts nothing, as an old change (006 D5). */
 const TOO_OLD_MS = 24 * 3_600_000;
-const TIMERS_AT_ONCE = 200;
+const TIMERS_AT_ONCE = 25;
 /** Nobody did it: time did. Who set the timer is in the change. */
 const ACTOR = { type: 'system', id: 'timers' } as const;
 

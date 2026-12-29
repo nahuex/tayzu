@@ -288,6 +288,87 @@ describe('The end of a timer (060 task 3.6, design D3)', () => {
     expect(await tenant.causes()).toEqual({ 'trial-goes-on:api': [byAna, byEva] });
   });
 
+  describe('many timers of one person count as one author', () => {
+    const NAMES = ['trial', 'access', 'old', 'fourth', 'fifth'] as const;
+    const TIMERS = Object.fromEntries(NAMES.map((name) => [name, TIMER]));
+
+    async function withFive() {
+      const { tenant } = await withTimers(notEnded('trial'));
+      await tenant.setProperties({ ...PROPERTIES, ...TIMERS });
+      /** Sets the five to `date`, each with a change of its own. Gives the properties of the last one. */
+      const setAll = async (
+        date: Date,
+        before: Record<string, string>,
+        byOf: (index: number) => Parameters<typeof tenant.put>[2],
+      ): Promise<Record<string, string>> => {
+        const properties = { ...before };
+        for (const [index, name] of NAMES.entries()) {
+          properties[name] = date.toISOString();
+          await tenant.put('api', properties, byOf(index));
+        }
+        return properties;
+      };
+      /** The people of the changes that the only event names, and whether there were more. */
+      const named = async () => {
+        const [event, ...others] = await tenant.events();
+        expect(others).toEqual([]);
+        const { rows } = await world.owner.query<{ person: string }>(
+          `select distinct coalesce(on_behalf_of_id, actor_id) as person from catalog_change_event
+            where tenant_id = $1 and seq = any($2::bigint[])`,
+          [tenant.tenantId, event?.snapshot.causes ?? []],
+        );
+        const people = rows.map(({ person }) => person).sort();
+        return { people, moreCauses: event?.snapshot.moreCauses };
+      };
+      return { tenant, setAll, named };
+    }
+
+    it.each([
+      ['one person', 'ana', ['ana']],
+      ['two people with the same agent stay two', 'bea', ['ana', 'bea']],
+    ])('55 ends that are written: %s', async (_who, first, people) => {
+      const { tenant, setAll, named } = await withFive();
+      const agent = (person: string) => ({
+        ...tenant.as('agent', 'helper'),
+        actor: { type: 'agent', id: 'helper', onBehalfOf: { type: 'user', id: person } } as const,
+      });
+      let properties: Record<string, string> = {};
+      for (let round = 0; round < 11; round += 1) {
+        const date = new Date(tenant.clock.now.getTime() + MINUTE);
+        properties = await setAll(date, properties, (index) =>
+          agent(round === 0 && index === 0 ? first : 'ana'),
+        );
+        // So only the end of the first timer is of who set it.
+        if (round === 0) await tenant.drain();
+        tenant.advance(2 * MINUTE);
+        const timers = createTimers({ pool: world.app, now: () => tenant.clock.now });
+        expect(await timers.end(tenant.tenantId)).toEqual({ outcome: 'ended', ended: 5 });
+      }
+      await tenant.drain();
+
+      expect(await named()).toEqual({ people, moreCauses: undefined });
+    });
+
+    it('five that ended and are not written, of one of the 50 people that changed it', async () => {
+      const { tenant, setAll, named } = await withFive();
+      const ana = tenant.as('user', 'ana');
+      const date = new Date(tenant.clock.now.getTime() + MINUTE);
+      const properties = await setAll(date, {}, () => ana);
+      await tenant.drain();
+      expect(await tenant.causes()).toEqual({});
+
+      tenant.advance(2 * MINUTE);
+      await tenant.put('api', { ...properties, note: 'ana' }, ana);
+      const others = Array.from({ length: 49 }, (_, index) => `u-${String(index)}`);
+      for (const note of others) {
+        await tenant.put('api', { ...properties, note }, tenant.as('user', note));
+      }
+      await tenant.drain();
+
+      expect(await named()).toEqual({ people: ['ana', ...others].sort(), moreCauses: undefined });
+    });
+  });
+
   describe('when the rule breaks before the turn of the timer', () => {
     /** `trial` of ana comes in ten minutes. `access` of eva does not come, and `old` of bea was too old. */
     async function withThree() {

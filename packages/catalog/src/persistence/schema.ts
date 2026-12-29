@@ -291,6 +291,8 @@ export const catalogChangeEvent = pgTable(
     changedFields: text('changed_fields').array().notNull(),
     snapshot: jsonb('snapshot').notNull(),
     traceId: text('trace_id'),
+    /** Of a change by a workflow: who caused its run, which can be deleted before a timer ends. */
+    cause: jsonb('cause'),
   },
   (t) => [
     primaryKey({ name: 'catalog_change_event_pkey', columns: [t.tenantId, t.seq] }),

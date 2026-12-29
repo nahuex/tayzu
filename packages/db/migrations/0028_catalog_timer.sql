@@ -10,6 +10,7 @@ CREATE TABLE "catalog_timer" (
 --> statement-breakpoint
 ALTER TABLE "catalog_timer" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "catalog_change_event" DROP CONSTRAINT "catalog_change_event_action_check";--> statement-breakpoint
+ALTER TABLE "catalog_change_event" ADD COLUMN "cause" jsonb;--> statement-breakpoint
 ALTER TABLE "catalog_timer" ADD CONSTRAINT "catalog_timer_entity_fk" FOREIGN KEY ("tenant_id","entity_id") REFERENCES "public"."catalog_entity"("tenant_id","id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "catalog_timer_ends_idx" ON "catalog_timer" USING btree ("ends_at","tenant_id");--> statement-breakpoint
 ALTER TABLE "catalog_change_event" ADD CONSTRAINT "catalog_change_event_action_check" CHECK ("catalog_change_event"."action" in ('created', 'updated', 'status_updated', 'deleted', 'timer_expired'));--> statement-breakpoint

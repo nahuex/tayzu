@@ -202,6 +202,17 @@ describe('the timers (060 task 3.1; design D9)', () => {
     const refused = await insert(OWNER, EVENT, { ...eventOf(tenantId, 'other'), seq: 2 });
     expectCode(refused, CHECK_VIOLATION, 'other');
   });
+
+  it('a change can keep who caused its run, or nothing (3.6)', async () => {
+    expect((await columnsOf(EVENT))['cause']).toBe('jsonb');
+    const tenantId = newTenantId();
+    const cause = { by: [{ type: 'user', id: 'ana' }], unknown: false };
+    await seed(EVENT, eventOf(tenantId, 'updated'));
+    await seed(EVENT, { ...eventOf(tenantId, 'updated'), seq: 2, cause: JSON.stringify(cause) });
+    const stored = (await tenantRows(EVENT, tenantId)).map((row) => row['cause']);
+    expect(stored).toHaveLength(2);
+    expect(stored).toEqual(expect.arrayContaining([null, cause]));
+  });
 });
 
 describe('isolation and roles (060 task 3.1; design D9)', () => {
@@ -352,10 +363,16 @@ describe(`the migration ${TAG} (060 task 3.1)`, () => {
 
       await pool.query(await read('down', `${TAG}.down.sql`));
 
-      const isOther = ({ object, definition }: SchemaPart): boolean =>
-        object !== TIMER && !definition.includes('catalog_change_event_action_check');
+      const isCause = ({ object, definition }: SchemaPart): boolean =>
+        object === EVENT && definition.startsWith('column cause ');
+      const isOther = (part: SchemaPart): boolean =>
+        part.object !== TIMER &&
+        !part.definition.includes('catalog_change_event_action_check') &&
+        !isCause(part);
       const down = await schemaOf(pool);
       expect(down.filter(({ object }) => object === TIMER)).toEqual([]);
+      expect(migrated.filter(isCause), 'the cause of a change').toHaveLength(1);
+      expect(down.filter(isCause)).toEqual([]);
       expect(down.filter(isOther), 'the rest is as it was').toEqual(migrated.filter(isOther));
       expect(await tenantRows(ENTITY, tenantId, pool)).toMatchObject([{ id: entityId }]);
       expect(await tenantRows(EVENT, tenantId, pool), 'the change stays').toHaveLength(1);

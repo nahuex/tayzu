@@ -180,7 +180,10 @@ async function timersLeft(tenantId: string): Promise<number> {
 const onEnd = (options: NonNullable<Parameters<typeof onEvent>[1]> = {}, identifier = 'ended') =>
   onEvent(identifier, { type: ENDED, ...options });
 
-type CausedRun = TriggeredRun & { readonly caused_by: readonly Cause[] | null };
+type CausedRun = TriggeredRun & {
+  readonly caused_by: readonly Cause[] | null;
+  readonly cause_unknown: boolean;
+};
 
 const runsOf = async (tenantId: string) =>
   (await world.runsOf(tenantId)) as unknown as readonly CausedRun[];
@@ -212,16 +215,38 @@ const asRun = (tenantId: string, workflow: string, runId: string) =>
     definition: parseDefinition(startedBy(onEvent('changed'))),
   });
 
-/** Who writes as a run that `causedBy` caused after `chain` others. */
-async function runBy(tenantId: string, chain: number, causedBy: readonly Cause[]) {
+/**
+ * Who writes as a run that `causedBy` caused after `chain` others: null for a schedule. Nobody launched
+ * it by hand. The write says the cause, as the node that writes an entity does.
+ */
+async function runBy(
+  tenantId: string,
+  chain: number,
+  causedBy: readonly Cause[] | null,
+  isUnknown = false,
+) {
   const writer = await world.db.workflow({ tenantId, identifier: 'writer' });
   const runId = await world.db.run(writer, { state: 'running', createdAt: new Date() });
-  await world.db.owner.query('update workflow_run set chain = $2, caused_by = $3 where id = $1', [
-    runId,
-    chain,
-    JSON.stringify(causedBy),
-  ]);
-  return asRun(tenantId, 'writer', runId);
+  await world.db.owner.query(
+    'update workflow_run set chain = $2, caused_by = $3, cause_unknown = $4 where id = $1',
+    [runId, chain, causedBy && JSON.stringify(causedBy), isUnknown],
+  );
+  return {
+    ...asRun(tenantId, 'writer', runId),
+    cause: { by: causedBy, unknown: isUnknown },
+  };
+}
+
+/** Deletes the run of `runBy`, alone or with its workflow. */
+async function forgetWriter(tenantId: string, what: 'run' | 'workflow'): Promise<void> {
+  const { rowCount } = await world.db.owner.query(
+    what === 'workflow'
+      ? `delete from workflow where tenant_id = $1 and identifier = 'writer'`
+      : `delete from workflow_run where tenant_id = $1 and workflow_id in (
+           select id from workflow where tenant_id = $1 and identifier = 'writer')`,
+    [tenantId],
+  );
+  expect(rowCount).toBe(1);
 }
 
 /** Executes every run that waits for a worker. */
@@ -698,6 +723,85 @@ describe('3.6 who caused it', () => {
     await read();
 
     await expectOnlyEvaApproves(tenantId);
+  });
+
+  describe('a run set the timer, and is gone when it ends', () => {
+    it.each(['run', 'workflow'] as const)(
+      'the %s was deleted: who caused it cannot approve, and somebody else can',
+      async (what) => {
+        const tenantId = await world.tenant();
+        await workflows.create(world.admin(tenantId), { definition: asking(onEnd()) });
+        await setTimer(tenantId, minutes(1), { by: await runBy(tenantId, 0, [ANA]) });
+        await forgetWriter(tenantId, what);
+
+        pass(minutes(2));
+        await endTimers();
+        await read();
+
+        await expectOnlyEvaApproves(tenantId);
+      },
+    );
+
+    it.each(['run', 'workflow'] as const)(
+      'the %s was deleted, through a rule: the same',
+      async (what) => {
+        const tenantId = await tenantWithRule(asking(onBroken));
+        await setTimer(tenantId, minutes(1), { by: await runBy(tenantId, 0, [ANA]) });
+        await refresh();
+        await read();
+        await forgetWriter(tenantId, what);
+
+        pass(minutes(2));
+        await endTimers();
+        await refresh();
+        await read();
+
+        await expectOnlyEvaApproves(tenantId);
+      },
+    );
+
+    it.each([
+      ['somebody not known, with a person', [ANA], true],
+      ['nobody known', null, true],
+      ['nobody, for a schedule', null, false],
+    ] as const)('%s: it stays so', async (_who, causedBy, isUnknown) => {
+      const tenantId = await world.tenant();
+      await world.publish(tenantId, [onEnd()]);
+      await setTimer(tenantId, minutes(1), {
+        by: await runBy(tenantId, 0, causedBy, isUnknown),
+      });
+      await forgetWriter(tenantId, 'run');
+
+      pass(minutes(2));
+      await endTimers();
+      await read();
+
+      const { caused_by, cause_unknown } = await onlyRun(tenantId);
+      expect({ caused_by, cause_unknown }).toEqual({
+        caused_by: causedBy,
+        cause_unknown: isUnknown,
+      });
+    });
+  });
+
+  it('somebody joined the cause of the run after it set the timer: the run has the last word', async () => {
+    const tenantId = await world.tenant();
+    await world.publish(tenantId, [onEnd()]);
+    await setTimer(tenantId, minutes(1), { by: await runBy(tenantId, 0, [ANA]) });
+    await world.db.owner.query(
+      `update workflow_run set caused_by = $2, cause_unknown = true where tenant_id = $1`,
+      [tenantId, JSON.stringify([ANA, EVA])],
+    );
+
+    pass(minutes(2));
+    await endTimers();
+    await read();
+
+    const { caused_by, cause_unknown } = await onlyRun(tenantId);
+    expect({ caused_by: sorted(caused_by), cause_unknown }).toEqual({
+      caused_by: [ANA, EVA],
+      cause_unknown: true,
+    });
   });
 });
 

@@ -32,7 +32,7 @@ as a `date-time`.
 ### D2. It ends once
 
 A write that gives a timer another value keeps it in `catalog_timer`, in the same transaction. A turn of the worker looks
-every 10 seconds, takes up to 200 that ended, and in one transaction writes their event and takes them out. The turn first
+every 10 seconds, takes up to 25 that ended, and in one transaction writes their event and takes them out. The turn first
 takes the place of the next change, then the entities that nobody is writing, and reads their timers again: one that was
 renewed in between does not end, and one that is being written waits for the next turn. It holds nothing that a write can
 wait for while it waits itself. So:
@@ -61,6 +61,11 @@ says which ones were already told.
 - **Whoever set the timer is the cause of the run**, and not the time. Otherwise somebody could set one of 1 second to start
   a workflow and then approve it (`055`). Wherever this event is a cause, the change that set the timer takes its place, also
   when a rule of a scorecard breaks because of it (`013`), before or after the event is written.
+- **A change that a workflow makes keeps who caused its run** (`cause`, D9). Until now it was read from the run, and a run is
+  deleted after 90 days, or with its workflow. A timer can wait for longer, and then the one who caused it all could approve.
+  While the run exists it has the last word, because somebody can join it later.
+- Many timers of one person count as one author, so nobody makes their own cause unknown with more than 50 of them.
+- The cause is who set the date, and not who changed the rest of the entity before it ended. The guide says it.
 - A workflow that sets a timer that starts it again counts in the chain of `006` if the timer lasted less than an hour: from
   the change that caused an event to the event, also through a rule.
   With an hour or more it is a repetition that somebody wants, as a schedule.
@@ -73,6 +78,9 @@ has a value. The table and "Details" show a link to that tab.
 
 - **Markdown** is what `format: "markdown"` already is. Its first line stays in the table. It is shown with the same safe
   renderer: no HTML and no images from others.
+- The parser takes quadratic time with some texts, so one of 100,000 characters could stop the page for a minute. One that
+  is too costly is shown as its text, and says so: more than 1,000 marks of emphasis or links in one paragraph, more than 32
+  quotes and lists opened in one line, or more than 5,000 lines. The same when the parser fails.
 - The others are chosen with `spec`, as in Port: `embedded-url`, `open-api` and `async-api`. It goes with a `url`, a `yaml`
   or an `object`, and any other pair is refused.
 - Up to 10 with `spec` in a blueprint. Markdown has no limit of its own, because it exists today. What a tab has is read
@@ -108,7 +116,8 @@ sign-in of Tayzu, inside of Tayzu.
 each one what it needs, what it answers and the shape of its data. OpenAPI 3.0 and 3.1.
 
 - It reads only what is in the value: a `$ref` to another place is shown as text, and one that goes in a circle stops.
-- It has a limit of depth, of parts and of YAML aliases, so that a small text that grows cannot freeze the page. Its
+- It has a limit of depth, of parts, of references that it follows (20,000), of text (300,000 characters in all) and of YAML
+  aliases, so that a small text that grows cannot freeze the page. It says that something is left out. Its
   addresses and its descriptions go through the same safe link and the same Markdown as the others.
 - With an address, or with something that it cannot read, the tab shows the link or the text, and says why.
 - `async-api` is accepted, and is shown as its text.
@@ -138,7 +147,8 @@ Migration `0028`, with the isolation, the grants and the purge of `0027`:
 
 - `catalog_timer`: `tenant_id`, `entity_id` and `property` (its key), `ends_at`, and `set_seq`, the change that set it.
   `ends_at` is null for one that was too old when it was written. An index by `ends_at` and `tenant_id`. It goes with its entity.
-- `catalog_change_event` accepts the action `timer_expired`.
+- `catalog_change_event` accepts the action `timer_expired`, and gets `cause` (`jsonb`, null): for a change that a workflow
+  makes, who caused its run (`by`, null for a schedule) and if somebody is not known (`unknown`). Only `actor` references go in it.
 
 The worker writes with `tayzu_app` inside of the organization, and `tayzu_workflows` gets `SELECT` on `tenant_id` and `ends_at`
 only, to know whose turn it is. An organization that is being deleted has no turn, and the purge has the new table.
@@ -157,7 +167,7 @@ Never the name of a property, a value or an address.
 
 | Id | Risk | Answer |
 | --- | --- | --- |
-| T1 | Thousands end at the same time | 200 in each turn, and the runs wait when the queue is full, as with any event |
+| T1 | Thousands end at the same time | 25 in each step, and as many steps as fit in 5 seconds of each turn, and the runs wait when the queue is full, as with any event |
 | T2 | Somebody uses a timer to hide who starts a workflow | The cause is who set it (D3) |
 | T3 | A page of others takes the place of Tayzu | The list of the installation and `sandbox` (D5) |
 | T4 | Values of 100,000 characters make the lists slow | Measured with a page of 100 entities before the limit goes up. If it is slower than 1 second, the lists give only the start of each text |
@@ -170,3 +180,6 @@ Never the name of a property, a value or an address.
 | Q1 | The security review of the design: 2 blocking findings and 9 more | All of them are in the text (D1 to D7, D9): who set a timer is the cause also through a rule, and a stop of more than 24 hours loses nothing. **Orchestrator choice.** |
 | Q2 | Checkpoint 1 | **Approved by the human in chat**, with the pull request and its merge when CI is green: the sites that the installation names (D5), a viewer of its own with no "Try it" (D6), a date of more than 24 hours ago starts nothing and says so (D2), and no `specAuthentication` (D8) |
 | Q3 | T4, measured with 100 entities that have a Markdown of 100,000 characters each | A page of 100 takes 62 to 75 ms, with 10 MB of JSON in 14 to 24 ms more. It is under a second, so the lists stay as they are. **Orchestrator choice.** |
+| Q4 | The security review of the code: 3 blocking findings and 5 more | All fixed or written down. The change keeps who caused its run, because a run is deleted before a long timer ends (D3, D9). The viewer has a total of references and of text (D6), and a costly Markdown is shown as its text (D4). Many timers of one person are one author, and a step ends 25 timers, and not 200. That the cause is who set the date, and not who changed the rest, is in the guide. The new `CHECK` reads the whole log of changes once, which is small today. **Orchestrator choice**, with the options that the review recommended; the column of `0028` is part of Checkpoint 3. |
+| Q5 | A rule that breaks in the pass by time, before the event of the timer is written | Whoever set the timer is a cause there too. **Orchestrator choice.** |
+| Q6 | The audit of the telemetry | No blocking finding. A turn that gives its place to a write has a `count` of 0 and no error, and the guide says it. **Orchestrator choice.** |

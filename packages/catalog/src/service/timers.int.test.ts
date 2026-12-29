@@ -251,7 +251,7 @@ describe('how many in one step (3.3)', () => {
     expect(names(await tenant.ended())).toEqual(['a.trial', 'b.trial', 'c.trial']);
   });
 
-  it('201 at the same time: 200, and then one', async () => {
+  it('201 at the same time: 25 in each step, and then one', async () => {
     const tenant = await world.tenant();
     const date = fromNow(MINUTE);
     const setSeq = await tenant.put('e0', { trial: date.toISOString() });
@@ -271,7 +271,9 @@ describe('how many in one step (3.3)', () => {
     );
     const now = after(date, SECOND);
 
-    expect(await endAt(tenant, now)).toEqual(ended(200));
+    for (let step = 0; step < 8; step += 1) {
+      expect(await endAt(tenant, now)).toEqual(ended(25));
+    }
     expect(await endAt(tenant, now)).toEqual(ended(1));
     expect(await endAt(tenant, now)).toEqual(IDLE);
     expect(new Set(names(await tenant.ended())).size).toBe(201);

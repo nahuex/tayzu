@@ -165,6 +165,33 @@ describe('6.2 writing an entity', () => {
     ]);
   });
 
+  it.each([
+    ['a person', 'event', [MEMBER], false],
+    ['nobody, for a schedule', 'schedule', null, false],
+    ['a person and somebody not known', 'event', [MEMBER], true],
+  ] as const)(
+    'the change keeps who caused its run: %s (060 task 3.6)',
+    async (_who, triggerType, by, unknown) => {
+      const tenantId = await newTenant();
+      const definition = chain(entity('write'));
+      const { runId } = await world.queued(definition, { tenantId, triggerType });
+      await world.db.owner.query(
+        'update workflow_run set caused_by = $2, cause_unknown = $3 where id = $1',
+        [runId, by && JSON.stringify(by), unknown],
+      );
+
+      await world.work(executors());
+
+      expect((await world.stored(runId)).run.state).toBe('succeeded');
+      const { rows } = await world.db.owner.query(
+        `select actor_id, cause from catalog_change_event
+          where tenant_id = $1 and resource_identifier = 'api'`,
+        [tenantId],
+      );
+      expect(rows).toEqual([{ actor_id: `graph:${runId}`, cause: { by, unknown } }]);
+    },
+  );
+
   it('What the member could not do: the entity of another team changes', async () => {
     const tenantId = await newTenant();
     await byHand(tenantId, 'api', { relations: { ownerTeam: 'payments' } });

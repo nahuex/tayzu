@@ -17,7 +17,7 @@
  */
 import { sql, type SQL } from 'drizzle-orm';
 
-import type { Principal } from '../domain/context.js';
+import type { ChangeCause, Principal } from '../domain/context.js';
 
 export type ChangeEventAction =
   'created' | 'updated' | 'status_updated' | 'deleted' | 'timer_expired';
@@ -27,6 +27,8 @@ export interface ChangeEventInput {
   readonly tenantId: string;
   /** The context actor. `onBehalfOf`, when present, is recorded alongside it. */
   readonly actor: Principal & { onBehalfOf?: Principal };
+  /** Of the context. */
+  readonly cause?: ChangeCause | undefined;
   readonly action: ChangeEventAction;
   readonly resourceKind: ChangeEventResourceKind;
   readonly blueprintIdentifier: string;
@@ -89,13 +91,14 @@ export async function appendChangeEvent(
     insert into catalog_change_event
       (tenant_id, seq, occurred_at, actor_type, actor_id, on_behalf_of_type, on_behalf_of_id,
        action, resource_kind, blueprint_identifier, resource_identifier, version, changed_fields,
-       snapshot, trace_id)
+       snapshot, trace_id, cause)
     values
       (${event.tenantId}, ${seq}, ${occurredAt}, ${event.actor.type}, ${event.actor.id},
        ${onBehalfOf?.type ?? null}, ${onBehalfOf?.id ?? null},
        ${event.action}, ${event.resourceKind}, ${event.blueprintIdentifier}, ${event.resourceIdentifier},
        ${event.version}, ${changedFields}::text[],
-       ${JSON.stringify(event.snapshot)}::jsonb, ${event.traceId ?? null})
+       ${JSON.stringify(event.snapshot)}::jsonb, ${event.traceId ?? null},
+       ${event.cause === undefined ? null : JSON.stringify(event.cause)}::jsonb)
   `);
 
   return seq;

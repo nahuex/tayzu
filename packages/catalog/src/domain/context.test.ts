@@ -237,3 +237,66 @@ describe('parseCatalogContext: the actor `workflow` (006 task 2.5)', () => {
     },
   );
 });
+
+/** 060 task 3.6 (design D3, D9): who caused the run whose workflow makes the change. */
+describe('parseCatalogContext: the cause (060 task 3.6)', () => {
+  const BASE = {
+    tenantId: VALID_TENANT_ID,
+    actor: { type: 'workflow', id: 'deploy-service:3f2b8c1e-5d47-4a9b-8e60-1c2d3e4f5a6b' },
+  };
+  const ANA = { type: 'user', id: 'ana' };
+
+  it.each([
+    { name: 'a person', cause: { by: [ANA], unknown: false } },
+    {
+      name: 'every type of actor',
+      cause: {
+        by: ['user', 'agent', 'integration', 'system', 'workflow'].map((type) => ({
+          type,
+          id: 'actor-1',
+        })),
+        unknown: false,
+      },
+    },
+    { name: 'nobody, for a schedule', cause: { by: null, unknown: false } },
+    { name: 'a person and somebody not known', cause: { by: [ANA], unknown: true } },
+    { name: 'nobody known', cause: { by: null, unknown: true } },
+  ])('keeps it: $name', ({ cause }) => {
+    expect(parseCatalogContext({ ...BASE, cause })).toEqual({ ...BASE, cause });
+  });
+
+  it('gives a fresh copy, with only the references of the actors', () => {
+    const person = { ...ANA, name: 'Ana Example' };
+    const cause = { by: [person], unknown: false, note: 'other' };
+
+    const context = parseCatalogContext({ ...BASE, cause });
+    person.id = 'eva';
+    cause.by.push({ ...person });
+    cause.unknown = true;
+
+    expect(context).toEqual({ ...BASE, cause: { by: [ANA], unknown: false } });
+  });
+
+  it.each([
+    ['null', null],
+    ['a text', 'ana'],
+    ['a list', [ANA]],
+    ['an empty object', {}],
+    ['no `by`', { unknown: false }],
+    ['no `unknown`', { by: [ANA] }],
+    ['an `unknown` that is not a boolean', { by: [ANA], unknown: 'false' }],
+    ['a `by` that is not a list', { by: ANA, unknown: false }],
+    ['a type that does not exist', { by: [{ type: 'robot', id: 'x' }], unknown: false }],
+    ['a malformed id', { by: [{ type: 'user', id: 'ana@example.com' }], unknown: false }],
+    ['one that is wrong among others', { by: [ANA, { type: 'user' }], unknown: false }],
+  ])('a malformed one is of somebody who is not known: %s', (_label, cause) => {
+    expect(parseCatalogContext({ ...BASE, cause })).toEqual({
+      ...BASE,
+      cause: { by: null, unknown: true },
+    });
+  });
+
+  it('invents none when none is given', () => {
+    expect(parseCatalogContext(BASE)).not.toHaveProperty('cause');
+  });
+});

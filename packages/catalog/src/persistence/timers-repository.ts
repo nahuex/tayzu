@@ -3,7 +3,7 @@ import { sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 
 import { ENTITY_COLUMNS, type EntityRow } from './entities-repository.js';
-import type { Seq } from './rule-results-repository.js';
+import { type Author, authorOf, type Seq } from './rule-results-repository.js';
 import { textsOf, uuidsOf } from './sql-arrays.js';
 
 type Tx = NodePgDatabase;
@@ -75,19 +75,32 @@ export async function selectIgnoredTimers(
   return rows.map(({ property }) => property);
 }
 
-/** Who set the ones that ended and have no change yet: the change that set each one, by its entity. */
+export type Setter = {
+  /** Their last change that set one. */
+  readonly seq: Seq;
+  readonly author: Author;
+};
+
+/** Who set the ones that ended and have no change yet, by the entity. */
 export async function selectSettersOfEnded(
   tx: Tx,
   tenantId: string,
   entityIds: readonly string[],
   now: Date,
-): Promise<ReadonlyMap<string, readonly Seq[]>> {
-  const { rows } = await tx.execute<{ entity_id: string; causes: Seq[] }>(sql`
-    select entity_id, array_agg(distinct set_seq)::text[] as causes from catalog_timer
-    where tenant_id = ${tenantId} and entity_id = any(${uuidsOf(entityIds)}) and ends_at <= ${now}
-    group by entity_id
+): Promise<ReadonlyMap<string, readonly Setter[]>> {
+  const { rows } = await tx.execute<{ entity_id: string } & Setter>(sql`
+    select t.entity_id, max(t.set_seq)::text as seq, ${authorOf(sql`s`)} as author
+    from catalog_timer t
+    join catalog_change_event s on s.tenant_id = t.tenant_id and s.seq = t.set_seq
+    where t.tenant_id = ${tenantId} and t.entity_id = any(${uuidsOf(entityIds)})
+      and t.ends_at <= ${now}
+    group by t.entity_id, author
   `);
-  return new Map(rows.map(({ entity_id, causes }) => [entity_id, causes]));
+  const setters = new Map<string, Setter[]>();
+  for (const { entity_id, ...setter } of rows) {
+    setters.set(entity_id, [...(setters.get(entity_id) ?? []), setter]);
+  }
+  return setters;
 }
 
 export async function hasEndedTimers(tx: Tx, tenantId: string, now: Date): Promise<boolean> {

@@ -100,16 +100,25 @@ const MAX_REF_LENGTH = 500;
 const MAX_YAML_ALIASES = 100;
 const METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'trace'] as const;
 
-/** What is still allowed. `parts` is all that is not a shape: parameters, answers, names, values. */
+/**
+ * What is still allowed. `parts` is all that is not a shape: parameters, answers, names, values. `refs` are
+ * the references followed, and `text` the characters shown: many places can lead to one long text.
+ */
 interface Limits {
   operations: number;
   shapes: number;
   parts: number;
+  refs: number;
+  text: number;
 }
+
+type Listed = Exclude<keyof Limits, 'refs' | 'text'>;
 
 interface Reader {
   readonly root: Fields;
   readonly left: Limits;
+  /** What each reference leads to. */
+  readonly found: Map<string, unknown>;
   isCut: boolean;
 }
 
@@ -134,8 +143,20 @@ function listOf(value: unknown): readonly unknown[] {
   return Array.isArray(value) ? value : [];
 }
 
+/** A text to show, whole. One that does not fit any more is left out. */
+function takeText(reader: Reader, value: unknown): string | undefined {
+  const text = textOf(value);
+  if (text === undefined) return undefined;
+  if (text.length > reader.left.text) {
+    reader.isCut = true;
+    return undefined;
+  }
+  reader.left.text -= text.length;
+  return text;
+}
+
 /** The first of `list` that the limit still allows. */
-function take<T>(reader: Reader, kind: keyof Limits, list: readonly T[]): readonly T[] {
+function take<T>(reader: Reader, kind: Listed, list: readonly T[]): readonly T[] {
   const taken = list.slice(0, reader.left[kind]);
   reader.left[kind] -= taken.length;
   if (taken.length < list.length) reader.isCut = true;
@@ -144,7 +165,7 @@ function take<T>(reader: Reader, kind: keyof Limits, list: readonly T[]): readon
 
 function takeEntries(
   reader: Reader,
-  kind: keyof Limits,
+  kind: Listed,
   value: unknown,
 ): readonly (readonly [string, unknown])[] {
   if (!isFields(value)) return [];
@@ -188,6 +209,11 @@ function lookUp(root: Fields, ref: string): unknown {
   }
 }
 
+function find(reader: Reader, ref: string): unknown {
+  if (!reader.found.has(ref)) reader.found.set(ref, lookUp(reader.root, ref));
+  return reader.found.get(ref);
+}
+
 /** Follows the `$ref` of `value`, and the one of what it finds, while they stay in the description. */
 function follow(reader: Reader, value: unknown, trail: readonly string[] = []): Followed {
   let target = value;
@@ -200,7 +226,12 @@ function follow(reader: Reader, value: unknown, trail: readonly string[] = []): 
     if (!ref.startsWith('#')) return stop('elsewhere', ref);
     if (seen.includes(ref)) return stop('circle', ref);
     if (seen.length >= MAX_REFS) return stop('depth', ref);
-    target = lookUp(reader.root, ref);
+    if (reader.left.refs === 0) {
+      reader.isCut = true;
+      return stop('depth', ref);
+    }
+    reader.left.refs -= 1;
+    target = find(reader, ref);
     if (target === undefined) return stop('missing', ref);
     seen = [...seen, ref];
     ref = textOf(own(target, '$ref'));
@@ -272,7 +303,8 @@ function valuesOf(reader: Reader, parts: readonly Part[]): readonly string[] | u
   if (values === undefined) return undefined;
   return take(reader, 'parts', values)
     .filter((value) => value === null || typeof value !== 'object')
-    .map(String);
+    .map((value) => (value === '' ? '' : takeText(reader, String(value))))
+    .filter(isDefined);
 }
 
 function propertiesOf(
@@ -290,6 +322,7 @@ function propertiesOf(
     ),
   );
   const properties = [...new Map(entries)].flatMap(([name, { value, trail }]) => {
+    if (name !== '' && takeText(reader, name) === undefined) return [];
     const shape = readShape(reader, value, trail, depth);
     return shape === undefined ? [] : [{ name, isRequired: required.has(name), shape }];
   });
@@ -325,9 +358,10 @@ function hasMore({ schema }: Part): boolean {
   });
 }
 
-/** The name at the end of a `$ref`, as `Pet` of `#/components/schemas/Pet`. */
-function nameOf(ref: string): string {
-  return ref.slice(ref.lastIndexOf('/') + 1);
+/** With the name at the end of its `$ref`, as `Pet` of `#/components/schemas/Pet`. */
+function readStop(reader: Reader, { stopped, ref }: Stop): Shape {
+  const label = takeText(reader, ref.slice(ref.lastIndexOf('/') + 1));
+  return { label: label ?? 'any', stopped, ref: takeText(reader, ref) };
 }
 
 /** Reads a schema that is already counted in the limit. */
@@ -338,13 +372,16 @@ function readShape(
   depth: number,
 ): Shape | undefined {
   const { parts, stop } = partsOf(reader, value, trail);
-  if (parts.length === 0) return stop && { label: nameOf(stop.ref), ...stop };
+  const end = stop && readStop(reader, stop);
+  if (parts.length === 0) return end;
+  const label = parts.map(({ schema }) => typeLabel(schema)).find(isDefined);
+  const description = parts.map(({ schema }) => textOf(own(schema, 'description'))).find(isDefined);
   const shape: Shape = {
-    label: parts.map(({ schema }) => typeLabel(schema)).find(isDefined) ?? 'any',
-    description: parts.map(({ schema }) => textOf(own(schema, 'description'))).find(isDefined),
+    ...end,
+    label: takeText(reader, label) ?? 'any',
+    description: takeText(reader, description),
     isNullable: parts.some(isNullable),
     enum: valuesOf(reader, parts),
-    ...stop,
   };
   if (!parts.some(hasMore)) return shape;
   if (depth > MAX_DEPTH) {
@@ -376,15 +413,18 @@ function takeShape(
 
 function readParameter(reader: Reader, source: unknown): Parameter | undefined {
   const { value, trail, stop } = follow(reader, source);
-  if (stop !== undefined) return { name: stop.ref, isRequired: false };
-  const name = textOf(own(value, 'name'));
-  const place = textOf(own(value, 'in'));
+  if (stop !== undefined) {
+    const ref = takeText(reader, stop.ref);
+    return ref === undefined ? undefined : { name: ref, isRequired: false };
+  }
+  const name = takeText(reader, own(value, 'name'));
+  const place = takeText(reader, own(value, 'in'));
   if (name === undefined || place === undefined) return undefined;
   return {
     name,
     in: place,
     isRequired: own(value, 'required') === true,
-    description: textOf(own(value, 'description')),
+    description: takeText(reader, own(value, 'description')),
     schema: takeShape(reader, own(value, 'schema'), trail),
   };
 }
@@ -403,10 +443,11 @@ function readParameters(reader: Reader, item: unknown, operation: unknown): read
 }
 
 function readContents(reader: Reader, { value, trail }: Followed): readonly Content[] {
-  return takeEntries(reader, 'parts', own(value, 'content')).map(([type, content]) => ({
-    type,
-    schema: takeShape(reader, own(content, 'schema'), trail),
-  }));
+  return takeEntries(reader, 'parts', own(value, 'content')).flatMap(([type, content]) =>
+    takeText(reader, type) === undefined
+      ? []
+      : [{ type, schema: takeShape(reader, own(content, 'schema'), trail) }],
+  );
 }
 
 function readRequest(reader: Reader, source: unknown): RequestBody | undefined {
@@ -414,21 +455,24 @@ function readRequest(reader: Reader, source: unknown): RequestBody | undefined {
   if (followed.stop === undefined && !isFields(followed.value)) return undefined;
   return {
     isRequired: own(followed.value, 'required') === true,
-    description: textOf(own(followed.value, 'description')),
+    description: takeText(reader, own(followed.value, 'description')),
     contents: readContents(reader, followed),
-    ref: followed.stop?.ref,
+    ref: takeText(reader, followed.stop?.ref),
   };
 }
 
 function readAnswers(reader: Reader, source: unknown): readonly Answer[] {
-  return takeEntries(reader, 'parts', source).map(([status, answer]) => {
+  return takeEntries(reader, 'parts', source).flatMap(([status, answer]) => {
+    if (takeText(reader, status) === undefined) return [];
     const followed = follow(reader, answer);
-    return {
-      status,
-      description: textOf(own(followed.value, 'description')),
-      contents: readContents(reader, followed),
-      ref: followed.stop?.ref,
-    };
+    return [
+      {
+        status,
+        description: takeText(reader, own(followed.value, 'description')),
+        contents: readContents(reader, followed),
+        ref: takeText(reader, followed.stop?.ref),
+      },
+    ];
   });
 }
 
@@ -460,8 +504,8 @@ function readOperation(reader: Reader, found: FoundOperation): Operation {
     id: `${method} ${path}`,
     method,
     path,
-    summary: textOf(own(operation, 'summary')),
-    description: textOf(own(operation, 'description')),
+    summary: takeText(reader, own(operation, 'summary')),
+    description: takeText(reader, own(operation, 'description')),
     isDeprecated: own(operation, 'deprecated') === true,
     parameters: readParameters(reader, item, operation),
     request: readRequest(reader, own(operation, 'requestBody')),
@@ -478,6 +522,7 @@ function readGroups(reader: Reader): readonly OperationGroup[] {
   }
   const others: Operation[] = [];
   for (const found of take(reader, 'operations', findOperations(reader))) {
+    if (takeText(reader, found.path) === undefined) continue;
     const operation = readOperation(reader, found);
     // Only its first tag, so that an operation is on the page once.
     const name = textOf(listOf(own(found.operation, 'tags'))[0]);
@@ -493,23 +538,23 @@ function readGroups(reader: Reader): readonly OperationGroup[] {
 function readDescription(root: Fields): ApiDescription {
   const reader: Reader = {
     root,
-    left: { operations: 500, shapes: 5000, parts: 50_000 },
+    left: { operations: 500, shapes: 5000, parts: 50_000, refs: 20_000, text: 300_000 },
+    found: new Map(),
     isCut: false,
   };
   const info = own(root, 'info');
   const version = own(info, 'version');
-  const groups = readGroups(reader);
-  return {
-    title: textOf(own(info, 'title')),
+  const top = {
+    title: takeText(reader, own(info, 'title')),
     // YAML reads `version: 1.1` as a number.
-    version: typeof version === 'number' ? String(version) : textOf(version),
-    description: textOf(own(info, 'description')),
+    version: typeof version === 'number' ? String(version) : takeText(reader, version),
+    description: takeText(reader, own(info, 'description')),
     servers: listOf(own(root, 'servers'))
-      .map((server) => textOf(own(server, 'url')))
+      .map((server) => takeText(reader, own(server, 'url')))
       .filter(isDefined),
-    groups,
-    isCut: reader.isCut,
   };
+  const groups = readGroups(reader);
+  return { ...top, groups, isCut: reader.isCut };
 }
 
 /** The value of a YAML text. JSON is YAML too. It throws when it cannot be read. */

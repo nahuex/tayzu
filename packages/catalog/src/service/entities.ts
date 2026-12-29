@@ -633,7 +633,6 @@ function buildFreshEntityOutput(params: FreshEntityOutputParams): EntityOutput {
   };
 }
 
-/** Spec "Actor attribution and change events": `{ title, icon, spec, status }`, the last state for a delete. */
 function emitEntityMutation(
   tenantId: string,
   blueprintIdentifier: string,
@@ -861,6 +860,7 @@ async function bumpReferrerAndAppendEvent(
   await appendChangeEvent(tx, {
     tenantId: ctx.tenantId,
     actor: ctx.actor,
+    cause: ctx.cause,
     action: options.action,
     resourceKind: 'entity',
     blueprintIdentifier,
@@ -1071,6 +1071,7 @@ export function upsertEntityHandler({
       const changeEventSeq = await appendChangeEvent(tx, {
         tenantId: ctx.tenantId,
         actor: ctx.actor,
+        cause: ctx.cause,
         action: 'updated',
         resourceKind: 'entity',
         blueprintIdentifier: input.blueprint,
@@ -1150,6 +1151,7 @@ export function upsertEntityHandler({
     const changeEventSeq = await appendChangeEvent(tx, {
       tenantId: ctx.tenantId,
       actor: ctx.actor,
+      cause: ctx.cause,
       action: 'created',
       resourceKind: 'entity',
       blueprintIdentifier: input.blueprint,
@@ -1305,6 +1307,7 @@ export function deleteEntityHandler({
     const changeEventSeq = await appendChangeEvent(tx, {
       tenantId: ctx.tenantId,
       actor: ctx.actor,
+      cause: ctx.cause,
       action: 'deleted',
       resourceKind: 'entity',
       blueprintIdentifier: input.blueprint,
@@ -1478,6 +1481,7 @@ export function createInternalEntityService(
       const changeEventSeq = await appendChangeEvent(tx, {
         tenantId: ctx.tenantId,
         actor: ctx.actor,
+        cause: ctx.cause,
         action: 'created',
         resourceKind: 'entity',
         blueprintIdentifier: input.blueprint,
@@ -1703,6 +1707,7 @@ export function createInternalEntityService(
       const changeEventSeq = await appendChangeEvent(tx, {
         tenantId: ctx.tenantId,
         actor: ctx.actor,
+        cause: ctx.cause,
         action: 'status_updated',
         resourceKind: 'entity',
         blueprintIdentifier: input.blueprint,

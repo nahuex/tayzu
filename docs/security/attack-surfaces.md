@@ -730,8 +730,10 @@ with `tayzu.auth.method` `visma_connect`; a failed one logs
   that cannot move the page of Tayzu. A site where anybody can publish could show a false sign-in, so it
   must not be named. Without `EMBED_HOSTS`, which is how it is deployed, there is no frame.
 - **The description of an API** (`060` D6) is a text of an entity that the browser parses. It has a limit of
-  size, depth, parts and YAML aliases, asks for no address, and its links and texts go through the same
-  safe link and Markdown as any other value.
+  size, depth, parts, references, text and YAML aliases, asks for no address, and its links and texts go
+  through the same safe link and Markdown as any other value.
+- **A Markdown that freezes the page** (`060` D4). The parser takes quadratic time with some texts, so the
+  app counts their marks, levels and lines first, and shows a costly one as its text.
 - **Same origin only.** The CSP allows no other origin for scripts, styles,
   images, fonts, connections or workers, no frame but the ones above, and `form-action 'self'`.
   The app leaves the origin only by a top-level navigation to an absolute

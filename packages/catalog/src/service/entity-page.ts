@@ -272,7 +272,7 @@ export function buildEntityOutput(
   };
 }
 
-/** What a change of an entity keeps of it. */
+/** Spec "Actor attribution and change events": `{ title, icon, spec, status }`, the last state for a delete. */
 export function buildEntitySnapshot(output: EntityOutput): Record<string, unknown> {
   return { title: output.title, icon: output.icon, spec: output.spec, status: output.status };
 }

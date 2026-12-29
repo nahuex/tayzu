@@ -207,9 +207,10 @@ export async function selectEvents(
          -- After an hour it is a repetition that somebody wants, as a schedule (060 design D3).
          'chain', case when e.occurred_at - m.occurred_at < interval '1 hour'
            then coalesce(r.chain + 1, 0) else 0 end,
-         'causeUnknown', coalesce(r.cause_unknown, false), 'causedBy',
-         -- Without its run, nobody knows who caused what a workflow wrote.
+         'causeUnknown', coalesce(r.cause_unknown, (m.cause -> 'unknown')::boolean, false), 'causedBy',
+         -- The run has the last word: somebody can join it later. The change has it when the run is gone.
          case when m.actor_type = 'workflow' and r.id is not null then r.caused_by
+           when m.cause is not null then m.cause -> 'by'
            when m.on_behalf_of_id is null then jsonb_build_array(
              jsonb_build_object('type', m.actor_type, 'id', m.actor_id))
            else jsonb_build_array(

@@ -247,7 +247,7 @@ of [the notices of the scorecards](scorecards.md#a-workflow-when-a-rule-breaks).
 why it read those entities: `change`, `time` or `first`. A step that failed has only its code in `error.type`.
 
 `catalog.calculations.turn` is of the worker of the workflows too: one step over the calculations of an organization.
-`catalog.timers.turn` is one step of the same worker over the timers of an organization that ended.
+`catalog.timers.turn` is one step of the same worker over the timers of an organization that ended. A `count` of 0 with no error is a step that found them being written, and they wait for the next one.
 `tayzu.catalog.calculations.outcome` says how it ended: `moved`, `idle`, `lost` when another worker was first, or `late`
 when its time was over before the first group of entities was done.
 

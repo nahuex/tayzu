@@ -45,7 +45,7 @@ import {
   selectStoredResults,
   type Seq,
 } from '../persistence/rule-results-repository.js';
-import { selectSettersOfEnded } from '../persistence/timers-repository.js';
+import { selectSettersOfEnded, type Setter } from '../persistence/timers-repository.js';
 import {
   countRuleChanges,
   emitFirstDone,
@@ -588,15 +588,17 @@ function resultsOf(
   return { results: toStore, events };
 }
 
-type Cause = Pick<ChangedEntity, 'causes' | 'authors'>;
+type Cause = Pick<ChangedEntity, 'causes' | 'by' | 'authors'>;
 
 /** Those who set a timer that ended are a cause too. More authors than places: nobody knows. */
-function withSetters(cause: Cause | undefined, setters: readonly Seq[] = []): Cause | undefined {
-  if (setters.length === 0) return cause;
-  const all = [...new Set([...(cause?.causes ?? []), ...setters])];
+function withSetters(cause: Cause | undefined, setters: readonly Setter[] = []): Cause | undefined {
+  const others = setters.filter(({ author }) => cause?.by.includes(author) !== true);
+  if (others.length === 0) return cause;
+  const all = [...(cause?.causes ?? []), ...others.map(({ seq }) => seq)];
   all.sort((a, b) => Number(BigInt(a) - BigInt(b)));
-  const authors = (cause?.authors ?? 0) + setters.length;
-  return { causes: all.slice(-MAX_CAUSES), authors };
+  const by = [...(cause?.by ?? []), ...others.map(({ author }) => author)];
+  const authors = (cause?.authors ?? 0) + others.length;
+  return { causes: all.slice(-MAX_CAUSES), by, authors };
 }
 
 /** As `levelOf`, with indexes. */

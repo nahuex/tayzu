@@ -2,8 +2,9 @@
  * Reading an OpenAPI description (task 4.5, 060 design D6; spec "The description of an API").
  *
  * D6: "It reads only what is in the value: a `$ref` to another place is shown as text, and one
- * that goes in a circle stops." and "It has a limit of depth, of parts and of YAML aliases, so that
- * a small text that grows cannot freeze the page."
+ * that goes in a circle stops." and "It has a limit of depth, of parts, of references that it follows
+ * (20,000), of text (300,000 characters in all) and of YAML aliases, so that a small text that grows
+ * cannot freeze the page. It says that something is left out."
  */
 import { describe, expect, it } from 'vitest';
 
@@ -11,6 +12,8 @@ import { readApi, type ApiDescription, type Operation, type Shape } from './read
 
 const MAX_SHAPES = 5000;
 const MAX_OPERATIONS = 500;
+const MAX_FOLLOWED = 20_000;
+const MAX_TEXT = 300_000;
 
 function described(source: string | object): ApiDescription {
   const result = readApi(source);
@@ -560,6 +563,242 @@ describe('The limits', () => {
     const text = `openapi: 3.0.0\ninfo: { title: T, version: '1' }\npaths: {}\n${lines.join('\n')}\n`;
 
     expect(['too_large', 'unreadable']).toContain(quickly(() => reasonOf(text)));
+  });
+});
+
+describe('The limit of references that are followed', () => {
+  /** `count` operations, each with the answers `responses`. */
+  function answeringTimes(count: number, responses: object, more: object = {}): object {
+    return {
+      openapi: '3.0.0',
+      info: { title: 'T', version: '1' },
+      paths: Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [`/p${String(index)}`, { get: { responses } }]),
+      ),
+      components: { responses: { Empty: {} } },
+      ...more,
+    };
+  }
+
+  it('stops a long chain that many schemas follow many times', () => {
+    // Each `$ref` of the chain goes down 120 keys, with each letter as an escape.
+    const down = '%61/'.repeat(119);
+    const linkRef = (index: number): string =>
+      `#/${down}${String(index).padStart(2, '0').replaceAll(/\d/g, '%3$&')}`;
+    expect(linkRef(0).length).toBeGreaterThan(480);
+    expect(linkRef(0).length).toBeLessThanOrEqual(500);
+
+    // Counts what is followed. Far over the limit the chain ends, so that a failure is not a hang.
+    let followed = 0;
+    const links = Object.fromEntries(
+      Array.from({ length: 60 }, (_, index) => {
+        const link = {
+          get $ref(): string | undefined {
+            followed += 1;
+            return followed > 10 * MAX_FOLLOWED ? undefined : linkRef(index + 1);
+          },
+        };
+        return [String(index).padStart(2, '0'), index === 59 ? { type: 'string' } : link];
+      }),
+    );
+    let nested: object = links;
+    for (let level = 0; level < 118; level += 1) nested = { a: nested };
+
+    const properties = Object.fromEntries(
+      Array.from({ length: 100 }, (_, index) => [`p${String(index)}`, { $ref: '#/big' }]),
+    );
+    const source = {
+      ...answering({ type: 'object', properties }),
+      a: nested,
+      s: { $ref: linkRef(0) },
+      big: { allOf: Array.from({ length: 2000 }, () => ({ $ref: '#/s' })) },
+    };
+    const start = performance.now();
+    const api = described(source);
+    const time = performance.now() - start;
+
+    expect(api.isCut).toBe(true);
+    // The chain is really followed, and each step may read its `$ref` twice.
+    expect(followed).toBeGreaterThan(60);
+    expect(followed).toBeLessThanOrEqual(2 * MAX_FOLLOWED);
+    expect(time).toBeLessThan(2000);
+  });
+
+  it('counts the ones of all the operations together: 20,000 are fine and one more is not', () => {
+    const empty = { $ref: '#/components/responses/Empty' };
+    const answers = (count: number): object =>
+      Object.fromEntries(Array.from({ length: count }, (_, index) => [String(200 + index), empty]));
+    const most = answeringTimes(MAX_OPERATIONS, answers(MAX_FOLLOWED / MAX_OPERATIONS));
+    const oneMore = answeringTimes(MAX_OPERATIONS, answers(MAX_FOLLOWED / MAX_OPERATIONS));
+    Object.assign(oneMore, {
+      paths: {
+        ...(oneMore as { paths: object }).paths,
+        '/p0': { get: { responses: answers(MAX_FOLLOWED / MAX_OPERATIONS + 1) } },
+      },
+    });
+
+    expect(described(most).isCut).toBe(false);
+    expect(described(oneMore).isCut).toBe(true);
+  });
+
+  it('does not cut an ordinary large description: 400 operations with 5 references each', () => {
+    const schema = { $ref: '#/components/schemas/Pet' };
+    const content = { 'application/json': { schema } };
+    const operation = {
+      summary: 'Change one of the pets of the store',
+      description: 'It answers with the pet as it is after the change.',
+      parameters: [
+        { $ref: '#/components/parameters/Id' },
+        { $ref: '#/components/parameters/Trace' },
+      ],
+      requestBody: { content },
+      responses: {
+        '200': { description: 'The pet', content },
+        '404': { $ref: '#/components/responses/Missing' },
+      },
+    };
+    const api = described({
+      openapi: '3.0.0',
+      info: { title: 'Pets', version: '1' },
+      paths: Object.fromEntries(
+        Array.from({ length: 400 }, (_, index) => [
+          `/pets${String(index)}/{id}`,
+          { put: operation },
+        ]),
+      ),
+      components: {
+        parameters: {
+          Id: { name: 'id', in: 'path', required: true, schema: { type: 'string' } },
+          Trace: { name: 'trace', in: 'header', schema: { type: 'string' } },
+        },
+        responses: { Missing: { description: 'No such pet' } },
+        schemas: {
+          Pet: {
+            type: 'object',
+            properties: { name: { type: 'string', description: 'What it is called' } },
+          },
+        },
+      },
+    });
+    const last = operationsOf(api).at(-1);
+
+    expect(api.isCut).toBe(false);
+    expect(operationsOf(api)).toHaveLength(400);
+    expect(last?.parameters.map(({ name }) => name)).toEqual(['id', 'trace']);
+    expect(property(last?.request?.contents[0]?.schema, 'name').label).toBe('string');
+    expect(property(last?.responses[0]?.contents[0]?.schema, 'name').label).toBe('string');
+    expect(last?.responses[1]?.description).toBe('No such pet');
+  });
+});
+
+describe('The limit of text', () => {
+  /** Every text of `value`, at any depth. */
+  function textsOf(value: unknown): string[] {
+    if (typeof value === 'string') return [value];
+    if (typeof value !== 'object' || value === null) return [];
+    return Object.values(value).flatMap(textsOf);
+  }
+
+  /** A text whose half is easy to know: it starts with `<` and ends with `>`. */
+  function longText(length: number): string {
+    return `<${'x'.repeat(length - 2)}>`;
+  }
+
+  /** It is cut, all its text is within the limit, and `text` is there whole or not at all. */
+  function expectWithinLimit(api: ApiDescription, text: string): void {
+    const texts = textsOf(api);
+    const total = texts.reduce((sum, { length }) => sum + length, 0);
+    const parts = texts.filter((candidate) => candidate.includes('xx') || /[<>]/.test(candidate));
+
+    expect(api.isCut).toBe(true);
+    // A tenth more, for what the design does not call text: ids, methods and types.
+    expect(total).toBeLessThanOrEqual(MAX_TEXT * 1.1);
+    expect(parts.length).toBeGreaterThan(0);
+    expect(parts.filter((candidate) => !candidate.includes(text))).toHaveLength(0);
+  }
+
+  function propertiesTo(count: number, ref: string): object {
+    return {
+      type: 'object',
+      properties: Object.fromEntries(
+        Array.from({ length: count }, (_, index) => [`p${String(index)}`, { $ref: ref }]),
+      ),
+    };
+  }
+
+  it('counts a summary each time that it is shown: 500 paths that point to one', () => {
+    const summary = longText(50_000);
+    const api = described({
+      openapi: '3.1.0',
+      info: { title: 'T', version: '1' },
+      paths: Object.fromEntries(
+        Array.from({ length: 500 }, (_, index) => [`/p${String(index)}`, { $ref: '#/item' }]),
+      ),
+      item: { get: { summary } },
+    });
+
+    expectWithinLimit(api, summary);
+  });
+
+  it('counts a description each time that it is shown: 3,000 properties that point to one', () => {
+    const description = longText(400);
+    const schemas = { Long: { type: 'string', description } };
+    const api = described(answering(propertiesTo(3000, '#/components/schemas/Long'), schemas));
+
+    expectWithinLimit(api, description);
+  });
+
+  const TEXT = longText(5000);
+
+  it.each<[string, object]>([
+    ['the values of an enum', { enum: [TEXT, TEXT] }],
+    ['the name of a property', { type: 'object', properties: { [TEXT]: { type: 'string' } } }],
+    ['a type', { type: TEXT }],
+    ['a format', { type: 'string', format: TEXT }],
+    ['a $ref that is not followed', { $ref: `other.yaml#${TEXT}` }],
+  ])('counts %s', (_name, schema) => {
+    const api = described(
+      answering(propertiesTo(500, '#/components/schemas/Long'), { Long: schema }),
+    );
+
+    expectWithinLimit(api, TEXT);
+  });
+
+  it.each<[string, object]>([
+    ['the description of an operation', { description: TEXT }],
+    ['the name of a parameter', { parameters: [{ name: TEXT, in: 'query' }] }],
+    [
+      'the description of a parameter',
+      { parameters: [{ name: 'a', in: 'query', description: TEXT }] },
+    ],
+    ['the description of a request body', { requestBody: { description: TEXT } }],
+    ['the type of a content', { requestBody: { content: { [TEXT]: {} } } }],
+    ['the status of an answer', { responses: { [TEXT]: {} } }],
+    ['the description of an answer', { responses: { '200': { description: TEXT } } }],
+  ])('counts %s', (_name, operation) => {
+    const api = described({
+      openapi: '3.1.0',
+      info: { title: 'T', version: '1' },
+      paths: Object.fromEntries(
+        Array.from({ length: 500 }, (_, index) => [`/p${String(index)}`, { $ref: '#/item' }]),
+      ),
+      item: { get: operation },
+    });
+
+    expectWithinLimit(api, TEXT);
+  });
+
+  it('does not cut one text of 90,000 characters', () => {
+    const description = longText(90_000);
+    const api = described({
+      openapi: '3.0.0',
+      info: { title: 'T', version: '1', description },
+      paths: { '/p': { get: { summary: 'One' } } },
+    });
+
+    expect(api.isCut).toBe(false);
+    expect(api.description).toBe(description);
+    expect(operationsOf(api)[0]?.summary).toBe('One');
   });
 });
 

@@ -289,6 +289,37 @@ describe('entities.upsert (service; design D3, D9, D11; task 8.3)', () => {
     expect(updated.spec.properties).toEqual({ language: 'rust' });
   });
 
+  it('who caused the run is in the changes, and never in what it gives back (060 task 3.6)', async () => {
+    const tenantId = randomTenantId();
+    await blueprints.create(ctx(tenantId), SERVICE_BLUEPRINT_WITH_LANGUAGE_AND_TIER);
+    const cause = { by: [{ type: 'user', id: 'who-caused-it' }], unknown: true };
+    const c = { ...ctx(tenantId), cause };
+    const write = (tier: string) =>
+      entityInput('service', 'payments', {
+        mode: 'merge',
+        spec: { properties: { tier } },
+      });
+
+    const outputs = [
+      await entities.create(c, entityInput('service', 'billing')),
+      await entities.upsert(c, write('gold')),
+      await entities.upsert(c, write('silver')),
+      await entities.get(c, { blueprint: 'service', identifier: 'payments' }),
+    ];
+
+    const { rows } = await db.$client.query(
+      `select resource_identifier as entity, action, cause from catalog_change_event
+        where tenant_id = $1 and resource_kind = 'entity' order by seq`,
+      [tenantId],
+    );
+    expect(rows).toEqual([
+      { entity: 'billing', action: 'created', cause },
+      { entity: 'payments', action: 'created', cause },
+      { entity: 'payments', action: 'updated', cause },
+    ]);
+    expect(JSON.stringify(outputs)).not.toMatch(/who-caused-it|"cause"/);
+  });
+
   it('Merge keeps unspecified keys', async () => {
     const tenantId = randomTenantId();
     const c = ctx(tenantId);

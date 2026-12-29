@@ -29,12 +29,17 @@ what the end means is of the workflow.
 - A property that has values does not become a timer. Make a new one.
 - A timer has no default: a fixed date would be in the past for every new entity.
 
-Whoever wrote the date is who the run is for. They cannot approve what it asks, as with any other change.
+Whoever wrote the date is who the run is for. They cannot approve what it asks, as with any other change,
+also when a workflow wrote it for them and its run is already deleted. Who only changed another value of
+the entity before the end is not a cause, and can approve: the text of the approval should say what it is for.
 
 ## Pages
 
 Each property that is a page has its own tab in the page of the entity, only when it has a value. The
 table and "Details" have a link to it. A Markdown, a YAML and a Proto can have 100,000 characters, and an entity 256 KiB.
+
+A Markdown that would take too long to read is shown as its text, and says so: more than 1,000 marks of emphasis or links in
+one paragraph, more than 5,000 lines, or more than 32 quotes or lists opened in one line.
 
 ### Pages of other sites
 

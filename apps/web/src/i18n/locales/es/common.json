@@ -341,5 +341,8 @@
       "sync_too_long": "La sincronización tardó más de 30 minutos y se detuvo antes de terminar.",
       "worker_died": "La sincronización se interrumpió dos veces."
     }
+  },
+  "markdown": {
+    "asText": "Este texto es demasiado complejo para mostrarlo con formato."
   }
 }

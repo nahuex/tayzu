@@ -15,6 +15,7 @@ import { insertLog, saveLinks } from '../persistence/logs-repository.js';
 import type { NodeState } from '../persistence/runs-repository.js';
 import type { TriggerType } from '../persistence/workflows-repository.js';
 import type { RunRef, TakenRun } from '../queue/run-queue.js';
+import type { Cause } from './cause.js';
 import { repeatsRequest } from './repeat.js';
 
 type Actor = CatalogContext['actor'];
@@ -50,6 +51,7 @@ export interface StoredRun {
   readonly triggerOutput: unknown;
   /** Nobody, for an event or a schedule. */
   readonly launchedBy?: Pick<Actor, 'type' | 'id'>;
+  readonly cause: Cause;
   readonly traceParent?: string;
   readonly createdAt: Date;
   /** One for each node. */
@@ -144,6 +146,8 @@ interface StoredRow {
   readonly launched_by_id: string | null;
   readonly trace_parent: string | null;
   readonly created_at: Date;
+  readonly caused_by: Cause['causedBy'];
+  readonly cause_unknown: boolean;
 }
 
 /** Null in place of what is absent: `jsonb` has no undefined. */
@@ -313,7 +317,8 @@ export function createRunStore({ pool, now }: RunStoreOptions): RunStore {
         );
         const { rows } = await client.query<StoredRow>(
           `select w.identifier, w.title, r.version, v.definition, r.trigger, r.trigger_type,
-             r.trigger_output, r.launched_by_type, r.launched_by_id, r.trace_parent, r.created_at
+             r.trigger_output, r.launched_by_type, r.launched_by_id, r.trace_parent, r.created_at,
+             r.caused_by, r.cause_unknown
            from workflow_run r
            join workflow w on w.tenant_id = r.tenant_id and w.id = r.workflow_id
            join workflow_version v on v.tenant_id = r.tenant_id
@@ -343,6 +348,7 @@ export function createRunStore({ pool, now }: RunStoreOptions): RunStore {
           triggerType: row.trigger_type,
           triggerOutput: row.trigger_output,
           ...(type !== null && actorId !== null && { launchedBy: { type, id: actorId } }),
+          cause: { causedBy: row.caused_by, causeUnknown: row.cause_unknown },
           ...(row.trace_parent !== null && { traceParent: row.trace_parent }),
           createdAt: row.created_at,
           nodeRuns,

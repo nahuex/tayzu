@@ -3,6 +3,8 @@ import type { CatalogContext } from '@tayzu/catalog/pipeline';
 
 import type { WorkflowDefinition } from '../definition/parse.js';
 
+import type { Cause } from './cause.js';
+
 type Actor = CatalogContext['actor'];
 
 export interface WorkflowPrincipalInput {
@@ -14,6 +16,8 @@ export interface WorkflowPrincipalInput {
   readonly definition: WorkflowDefinition;
   /** Nobody, for an event or a schedule. */
   readonly launchedBy?: NonNullable<Actor['onBehalfOf']>;
+  /** Who caused the run. */
+  readonly cause?: Cause;
 }
 
 /**
@@ -26,6 +30,7 @@ export function workflowPrincipal({
   runId,
   definition,
   launchedBy,
+  cause,
 }: WorkflowPrincipalInput): CatalogContext {
   const blueprints = definition.nodes.flatMap(({ config }) =>
     config.type === 'UPSERT_ENTITY' ? [config.blueprintIdentifier] : [],
@@ -37,6 +42,7 @@ export function workflowPrincipal({
       id: `${workflow}:${runId}`,
       ...(launchedBy && { onBehalfOf: { type: launchedBy.type, id: launchedBy.id } }),
     },
+    ...(cause && { cause: { by: cause.causedBy, unknown: cause.causeUnknown } }),
     principal: { roles: ['workflow'], teams: [], moderatedBlueprints: [...new Set(blueprints)] },
   };
 }

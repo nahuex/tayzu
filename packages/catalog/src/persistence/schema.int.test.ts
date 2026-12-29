@@ -737,6 +737,7 @@ describe('0000_catalog_core migration (design D4)', () => {
         changed_fields: { type: 'text[]', nullable: false },
         snapshot: { type: 'jsonb', nullable: false },
         trace_id: { type: 'text', nullable: true },
+        cause: { type: 'jsonb', nullable: true },
       },
       { exact: true },
     );
