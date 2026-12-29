@@ -35,11 +35,16 @@ gives the access, also for a form that is not saved.
   locks everybody out. An empty list is only for them.
 - **A list replaces the general rule of that action**, and an action with none keeps it. So with `roles: ["member"]` in `register`,
   a member registers an entity of any team; today they cannot.
-- `ownedByTeam` is who belongs to the owning team, as today. To give an entity to another team, the list has to allow both.
-- A locked entity is still only for an administrator (`002`).
+- `ownedByTeam` is who belongs to the owning team that is stored. In `register` it is the one that the entity would have.
+- **To change the owner keeps the rule of `002` on both sides**, whatever the lists say: it needs to change the entity as the
+  general rule says for the old owner, and to register one of the new owner. If not, anybody could make an entity theirs, and then
+  change what is for its team. `ownerTeam` can have a list, which counts in place of it. As today, one with no owner can be claimed.
+- Only an administrator changes a locked entity, and a list does not open it, the one of `locked` included. To delete it is as
+  today (ticket T4).
 - Up to 20 teams and 50 people in each list, and 50 properties and relations with one.
 - A name that does not exist is refused when it is saved. If the team, the person or the property is deleted later, the list
   stays as it is, gives nothing to anybody, and the page says it: a property that comes back is protected again.
+- `users` has people. A service account is a member: it is in `roles`, and cannot be named yet (ticket T5).
 - `_user`, `_team` and the rest of the system blueprints cannot have them: they have rules of their own.
 
 ### D2. The list of a property
@@ -51,20 +56,29 @@ gives the access, also for a form that is not saved.
 - What counts is **what changes**: the service compares what is sent with what is stored, so a tool that sends the whole entity
   with the same value is not refused. To take a value out is to change it. When it is registered, every value that is
   sent counts, and a default of the blueprint does not.
-- To delete an entity that others point to and take it out of them changes their relation, so its list counts there too.
+- To delete an entity that others point to and take it out of them changes their relations: the list of **each relation** of
+  each one counts, and they are locked before it is asked.
 - Who is only in the list of a property can send nothing else: not the title, the owner or another property.
+- The lists are of what a person declares (`spec`). The `status`, which a tool observes, needs the permission to change the entity,
+  and also the list of each relation that it changes, because a relation is the same one in both.
 - Everything or nothing: one that is refused refuses the write, and the answer has the names of the properties, never the values.
 
 ### D3. The decision
 
 - **Cerbos decides, with the lists as attributes**, as for the workflows (`006` D6): `isListed`, `permittedRoles`,
   `permittedTeams`, `namedUser` and `permitsOwner`. The email of a person never leaves: only if they are named.
-- `isListed` is required in the rules of a member for `create`, `update` and `delete`: a request that forgot it is denied.
-- A property is the new action `set_value`, one resource for each different list, in the same request.
-- The lists are read with the attributes of the entity. After the write takes its lock, the version of the permissions and the
-  values that have a list are compared again, and a difference refuses the write, as for the owner today.
+- `isListed` is required in the general rules (the ones of a member and of the owning team) for `create`, `update` and `delete`: a
+  request that forgot it is denied. So is one whose stored permissions cannot be read: that is never "no list".
+- A property is the new action `set_value`, one resource for each different list. It is also in the ceiling of the role `member`,
+  and the deny of a locked entity covers it.
+- **What is asked**: `update`, when something without a list changes or when nothing changes, and `set_value` for each value with a
+  list that changes. There is never an empty set of questions. They go in groups of 50, and one without an answer is a "no".
+- The lists are read with the attributes of the entity. **After the write takes its lock, it works out again what changes**, and reads
+  the version of the permissions again (none is a version too). A difference is a version conflict, so nobody writes over what
+  somebody else changed in between without having the permission. To save permissions waits for the writes of that blueprint.
+  This is for registering, changing, the status and deleting.
 - The integrations and the workflows write as moderators of the blueprints that an administrator named for them, so the lists do not
-  stop them. Who can launch a workflow is in the workflow.
+  stop them. Who can launch a workflow is in the workflow, and the page of the permissions says it.
 - An agent and a service account pass by the same rules as a person: no code looks at the type of the actor.
 
 ### D4. The reason
@@ -75,16 +89,21 @@ gives the access, also for a form that is not saved.
   returns with the decision (tried with the version of Tayzu). There is no second copy of the rules to keep equal.
 - The reasons: administrator, moderator, the role, the team, the person, the owning team, the general rule, they created it, it is
   locked, and not in the list.
-- The roles, the teams and the blueprints that somebody moderates are read by the code of the sign-in. Somebody disabled can do
-  nothing, and the answer says so.
-- It is a read: no decision is recorded as denied, and the audit says who asked, about which blueprint, and not about whom.
+- The decision is the answer, and the output only its reason. When more than one rule has one, a deny goes first, then the
+  order of the list above.
+- The roles, the teams, the blueprints that somebody moderates and their internal id come from one function, the one of the sign-in.
+  Somebody disabled can do nothing, and the answer says so.
+- It is a read: no decision is recorded as denied, and the audit says who asked, about which blueprint, and the internal id of whom.
+  Its requests to Cerbos have an id that starts with `explain-`, so that the log of decisions does not mix them with the real ones.
 
 ### D5. Who can
 
 - Only an administrator sees, changes and asks for the permissions, in the policy of `catalog_blueprint`: they are part of the
   blueprint, and who edits it is an administrator. In Port a moderator can too.
-- To change them needs a recent second factor, as the other changes of who can do what (`002` D4).
-- Each change is in the audit log with the names of the actions that changed, without people.
+- To change them needs a recent confirmation of who they are, as the other changes of who can do what (`002` D4): the route is
+  marked as high risk.
+- Each change is in the audit log with the names of the actions that changed, and the internal ids of the people and teams that enter
+  or leave, never the emails.
 
 ### D6. The screens
 
@@ -116,7 +135,8 @@ that saving a definition never deletes them.
 |---|---|---|
 | Span | `catalog.blueprint.permissions.get`, `.set`, `.explain` | By the pipeline |
 | Span attribute | `tayzu.catalog.permissions.listed` | How many lists the permissions have |
-| Audit | `catalog.audit.mutation` | `blueprint.permissions.set`, with the names of the actions that changed |
+| Audit | `catalog.audit.mutation` | Resource kind `blueprint_permissions`, with the names of the actions and the internal ids that changed |
+| Log event | `catalog.audit.permissions_explained` | Who asked, the blueprint, and the internal id of the person |
 | Existing | `tayzu.authz.decisions` | A `set_value` counts as one more action |
 
 No name of a person, team or property is in a span or a metric.
@@ -127,13 +147,18 @@ No name of a person, team or property is in a span or a metric.
   and take out of others, batches) with one list for each action.
 - **More work for each write**: one more table in a query that exists, and one resource for each different list. T3 measures it before
   the web.
-- A person with the same email after being deleted is in the lists again. The page shows who does not exist, to clean it.
+- A person with the same email after being deleted, or a team that is created again, is in the lists again. The page shows who does not
+  exist, to clean it. The emails of a list stay until somebody takes them out: it goes in the document of retention.
+- A blueprint that is deleted and created again has no lists. Only an administrator can, and only when it is empty.
+- A member that can launch a workflow can make it write a property that has a list. The page says which workflows write there.
 
 ## Tickets
 
 - T1: a condition that compares the person and the entity.
 - T2: to know who gains and who loses with a change.
 - T3: the cost of a write with 50 properties with a list, and of a sync in batches without one: under 5 % more.
+- T4: a locked entity can be deleted by who created it, as today.
+- T5: to name a service account in a list.
 
 ## Resolved decisions
 
@@ -143,3 +168,6 @@ No name of a person, team or property is in a span or a metric.
 | Q2 | A list of a property against the one of the entity | **Approved** (2026-12-29): the one of the property decides (D2) |
 | Q3 | Who changes the permissions | **Approved** (2026-12-29): only administrators (D5) |
 | Q4 | The pull request | **Approved** (2026-12-29): to `master`, and merged when CI is green |
+| Q5 | The security review of the design: 4 blocking, 6 important, 4 minor | All in the text: a locked entity (D1, D3), what changes in between (D3), the owner (D1) and each relation (D2) were the blocking ones |
+| Q6 | The owner of an entity, with lists | The recommended option: the rule of `002` stays on both sides |
+| Q7 | To delete a locked entity | As today, so that this change does not take a permission away without being asked (T4) |

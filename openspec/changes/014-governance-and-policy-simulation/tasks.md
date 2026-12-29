@@ -4,7 +4,7 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 1. Approval
 
-- [ ] 1.1 _(setup)_ Checkpoint 1, and a security review of the design. Verify: the approval is a Resolved decision, and zero
+- [x] 1.1 _(setup)_ Checkpoint 1, and a security review of the design. Verify: the approval is a Resolved decision, and zero
       blocking findings.
 
 ### 2. What is stored
@@ -17,14 +17,15 @@ Each task is one red, green, refactor cycle, except the ones marked _(setup)_.
 
 ### 3. The decision
 
-- [ ] 3.1 _(setup)_ The policy `catalog_entity` with the lists, `set_value` and its outputs, and the repair of `blueprint_layout` and
+- [ ] 3.1 _(setup)_ The policy `catalog_entity` with the lists, `set_value` and its outputs, the ceiling of `member`, and the repair of `blueprint_layout` and
       `saved_view` (D3, D4). Verify: `pnpm policy:compile`, and **Checkpoint 3**.
 - [ ] 3.2 The lists of the actions (D1, D3). Verify: each kind of list in each action, none, an empty one, a locked entity, another
-      owner, an integration, a workflow, and a person, a service account and an agent with the same answer.
+      owner (D1), permissions that cannot be read, who asks for an exception of a rule, an integration, a workflow, and a person, a service account and an agent with the same answer.
 - [ ] 3.3 The lists of the properties (D2). Verify: protected, only that one, with the same value, taken out, when it is registered, a
-      default, a relation, and one that is refused with others that are not.
-- [ ] 3.4 To delete and take out of others (D2). Verify: a list in the relation of who points.
-- [ ] 3.5 What changes in between (D3). Verify: the permissions, the owner and a value with a list, between the decision and the write.
+      default, a relation in `spec` and in `status`, nothing that changes, more than 50 lists, and one that is refused with others that are not.
+- [ ] 3.4 To delete and take out of others (D2). Verify: two relations of the same entity, one with a list.
+- [ ] 3.5 What changes in between (D3). Verify: the permissions (also the first ones), the owner, the title and a value with a list, between the decision and the write, in
+      each of the four writes.
 - [ ] 3.6 _(setup)_ The measurement of T3. Verify: it is in Resolved decisions.
 
 ### 4. The reason
